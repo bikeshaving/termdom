@@ -16,6 +16,7 @@ import {
 	dispatchAsUserAgent,
 	type Document,
 	flushObservers,
+	type GraphicsSetting,
 	revealPendingCaret,
 	revealPendingEditingCaret,
 	revealTextControlCaret,
@@ -26,6 +27,7 @@ import {
 	syncMediaQueries,
 	type Window,
 } from "./dom.ts";
+import type {ColorDepth, Exchange} from "./exchange.ts";
 import {
 	adoptCellPixels,
 	type Caret,
@@ -38,8 +40,28 @@ import {
 } from "./framebuffer.ts";
 import {framePainted, Layout} from "./layout.ts";
 import {paint, Painter} from "./painter.ts";
-import {getDocumentLoader} from "./resources.ts";
+import {getDocumentLoader, type ResourceLoader} from "./resources.ts";
 import {_} from "./slots.ts";
+import type {CellSizeSetting, PixelRatioSetting} from "./units.ts";
+
+/**
+ * What a frame's engine takes from where it is shown: the terminal's
+ * colors and cell, and how its document loads and reports errors.
+ */
+export interface FrameSettings {
+	colorDepth: ColorDepth;
+	exchange: Exchange;
+	cellSize: CellSizeSetting;
+	devicePixelRatio: PixelRatioSetting;
+	images: GraphicsSetting;
+	canvas: GraphicsSetting;
+	load: ResourceLoader;
+	loadSignal: AbortSignal;
+	reportUncaught(error: unknown): void;
+	// The size of a cell in pixels and the pixel ratio, as they are now.
+	cellPixels(): {width: number; height: number};
+	pixelRatio(): number | null;
+}
 
 /**
  * A frame document's engine, given the attached document the iframe is in
@@ -52,13 +74,42 @@ export function buildFrameRenderer(
 	changed: () => void,
 ): BoxRenderer {
 	const parentSlots = _(parent).extra;
+	const loader = getDocumentLoader(window);
+	return createFrameEngine(
+		document,
+		window,
+		{
+			colorDepth: parentSlots.framebuffer.writer.colorDepth,
+			exchange: parentSlots.exchange,
+			cellSize: parentSlots.cellSize,
+			devicePixelRatio: parentSlots.devicePixelRatio,
+			images: parentSlots.images,
+			canvas: parentSlots.canvas,
+			load: loader === null
+				? parentSlots.load
+				: (request, context) => loader(document, request, context),
+			loadSignal: parentSlots.loadSignal,
+			reportUncaught: (error) => parentSlots.reportUncaught(error),
+			cellPixels: () => parentSlots.framebuffer.cellPixels,
+			pixelRatio: () => parentSlots.framebuffer.pixelRatio,
+		},
+		changed,
+	);
+}
+
+/**
+ * The engine that paints `document` into cells at the size it is asked
+ * for, and calls `changed` when it has something new to paint.
+ */
+export function createFrameEngine(
+	document: Document,
+	window: Window,
+	settings: FrameSettings,
+	changed: () => void,
+): BoxRenderer {
 	const layout = new Layout(window, 0, 0);
 	const cascade = new Cascade(window, layout);
-	const framebuffer = new Framebuffer(
-		0,
-		0,
-		parentSlots.framebuffer.writer.colorDepth,
-	);
+	const framebuffer = new Framebuffer(0, 0, settings.colorDepth);
 	// Painted again only once something in the frame asked for a frame:
 	// its own mutations, an animation frame, a load, a resize.
 	let stale = true;
@@ -92,25 +143,22 @@ export function buildFrameRenderer(
 			changed();
 		}
 	};
-	const loader = getDocumentLoader(window);
 	const unloaded = new AbortController();
 	attachDocument(document, {
 		layout,
 		cascade,
-		exchange: parentSlots.exchange,
+		exchange: settings.exchange,
 		framebuffer,
-		cellSize: parentSlots.cellSize,
-		devicePixelRatio: parentSlots.devicePixelRatio,
-		images: parentSlots.images,
-		canvas: parentSlots.canvas,
+		cellSize: settings.cellSize,
+		devicePixelRatio: settings.devicePixelRatio,
+		images: settings.images,
+		canvas: settings.canvas,
 		pty: "framed",
-		load: loader === null
-			? parentSlots.load
-			: (request, context) => loader(document, request, context),
+		load: settings.load,
 		// A frame's handler attributes stay inert.
 		allowsInlineHandler: () => false,
 		allowsPlugin: () => false,
-		loadSignal: AbortSignal.any([parentSlots.loadSignal, unloaded.signal]),
+		loadSignal: AbortSignal.any([settings.loadSignal, unloaded.signal]),
 		buildFrameRenderer,
 		render: () => {
 			stale = true;
@@ -121,7 +169,7 @@ export function buildFrameRenderer(
 			}
 			return Promise.resolve();
 		},
-		reportUncaught: (error) => parentSlots.reportUncaught(error),
+		reportUncaught: (error) => settings.reportUncaught(error),
 		// A frame's history is its own, and the embedder follows the top's.
 		historyChanged: () => {},
 		historyTraversed: () => {},
@@ -153,7 +201,7 @@ export function buildFrameRenderer(
 	};
 
 	function fitFrame(cols: number, rows: number): CellGrid {
-		const cell = parentSlots.framebuffer.cellPixels;
+		const cell = settings.cellPixels();
 		if (
 			framebuffer.cellPixels.width !== cell.width ||
 			framebuffer.cellPixels.height !== cell.height
@@ -161,7 +209,7 @@ export function buildFrameRenderer(
 			adoptCellPixels(framebuffer, cell.width, cell.height);
 			stale = true;
 		}
-		framebuffer.pixelRatio = parentSlots.framebuffer.pixelRatio;
+		framebuffer.pixelRatio = settings.pixelRatio();
 		if (cols !== grid.cols || rows !== grid.rows) {
 			resizeFrame(framebuffer, layout, cascade, window, cols, rows);
 			grid = new CellGrid(rows, cols);
