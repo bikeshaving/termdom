@@ -989,7 +989,7 @@ export function checkPartialFrame(
 	previousCaret: Caret | null,
 ): void {
 	const whole = new CellContext(
-		new CellGrid(ctx.rows, ctx.cols),
+		new CellGrid(ctx.rows, ctx.cols, ctx.grid.links),
 		ctx.rows,
 		ctx.cols,
 		ctx.viewportOffset,
@@ -1010,6 +1010,7 @@ export function checkPartialFrame(
 			a.bg[index] !== b.bg[index] ||
 			a.attrs[index] !== b.attrs[index] ||
 			a.border[index] !== b.border[index] ||
+			a.link[index] !== b.link[index] ||
 			(a.border[index] !== 0 &&
 				ctx.layers !== null &&
 				ctx.layers[index] !== whole.layers![index])
@@ -1066,6 +1067,28 @@ const PAINT_STYLE: StyleGroup<PaintStyle> = {
 	name: "paint",
 	read: readPaintStyle,
 };
+
+// The absolute URL of the nearest enclosing link, for the terminal to
+// open (OSC 8). A fragment or a relative URL means nothing outside the
+// document, and an anchor without href is not a link.
+const LINK_SCHEMES = /^(?:https?|mailto|file|ftp):/i;
+
+function getLinkURL(element: Element): string | null {
+	for (
+		let node: Element | null = element;
+		node !== null;
+		node = flatParentElement(node)
+	) {
+		if (
+			(node.localName === "a" || node.localName === "area") &&
+			node.hasAttribute("href")
+		) {
+			const url = (node as HTMLAnchorElement).href;
+			return LINK_SCHEMES.test(url) ? url : null;
+		}
+	}
+	return null;
+}
 
 function getPaintStyle(painter: Painter, element: Element): PaintStyle {
 	const key = painter.cascade.getStyleKey(element);
@@ -2429,7 +2452,11 @@ function paintText(
 	if (!style.visible) {
 		return;
 	}
-	const cell = getDecoratedCell(painter, parentElement);
+	// Elements whose values match share one paint style, and a link is not
+	// one of those values, so it joins per text node.
+	const decorated = getDecoratedCell(painter, parentElement);
+	const link = getLinkURL(parentElement);
+	const cell = link === null ? decorated : {...decorated, link};
 	let painted = false;
 	for (let index = 0; index < fragments.length; index++) {
 		const fragment = fragments[index];
