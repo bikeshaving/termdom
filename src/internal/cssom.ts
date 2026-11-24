@@ -118,6 +118,7 @@ import {
 	MATHML_NAMESPACE,
 	nextInTree,
 	nodeContains,
+	SVG_NAMESPACE,
 } from "./tree.ts";
 import {cellsFromPx, getCellSize, pxFromCells, UNIT_CELL} from "./units.ts";
 import {
@@ -3723,7 +3724,7 @@ class CSSStyleSheet {
 	_sync?(this: Slots<CSSStyleSheet>): void {
 		const slots = this;
 		const node = slots.ownerNode;
-		if (!node || getHTMLLocalName(node as Element) !== "style") {
+		if (!node || !holdsSheetText(node as Element)) {
 			return;
 		}
 		const text = node.textContent ?? "";
@@ -7464,9 +7465,16 @@ function isListElement(element: Element): boolean {
 	return name === "ul" || name === "ol";
 }
 
+// A <style> of HTML or of SVG: its text is a stylesheet.
+function holdsSheetText(element: Element): boolean {
+	const namespace = getNamespace(element);
+	return (namespace === HTML_NAMESPACE || namespace === SVG_NAMESPACE) &&
+		element.localName === "style";
+}
+
 function isStyleElement(element: Element): boolean {
 	return (
-		getHTMLLocalName(element) === "style" ||
+		holdsSheetText(element) ||
 		(getHTMLLocalName(element) === "link" &&
 			getAttributeValue(element, "rel") === "stylesheet")
 	);
@@ -7950,7 +7958,7 @@ export class Cascade {
 				handleAttributeMutation(this, batch, mutation);
 			} else if (mutation.type === "characterData") {
 				const owner = mutation.target.parentElement;
-				if (owner !== null && getHTMLLocalName(owner) === "style") {
+				if (owner !== null && holdsSheetText(owner)) {
 					noteStyleText(batch, owner);
 				}
 			}
@@ -8193,7 +8201,7 @@ function noteStyleText(batch: MutationBatch, style: Element): void {
 // be a shadow tree. A <style> whose text changed while it was out of
 // the document, where no record follows it, is parsed again.
 function noteSheetMoved(batch: MutationBatch, style: Element | null): void {
-	if (style !== null && getHTMLLocalName(style) === "style") {
+	if (style !== null && holdsSheetText(style)) {
 		const parsed = _(getSheet(style)).text;
 		if (parsed !== null && parsed !== (style.textContent ?? "")) {
 			noteStyleText(batch, style);
@@ -8294,7 +8302,7 @@ function handleChildListMutation(
 	mutation: MutationRecord,
 ): void {
 	// A <style>'s children ARE its stylesheet text.
-	if (getHTMLLocalName(mutation.target as Element) === "style") {
+	if (holdsSheetText(mutation.target as Element)) {
 		noteStyleText(batch, mutation.target as Element);
 	}
 	// A list's gutter is derived from its items' markers, so a
@@ -8309,10 +8317,7 @@ function handleChildListMutation(
 		if (getNodeType(node) === ELEMENT_NODE) {
 			const element = node as Element;
 			if (isStyleElement(element)) {
-				noteSheetMoved(
-					batch,
-					getHTMLLocalName(element) === "style" ? element : null,
-				);
+				noteSheetMoved(batch, holdsSheetText(element) ? element : null);
 			} else {
 				// A detached tree's pseudo-elements and shadow roots wait
 				// for the record that brings it into the document. Its
