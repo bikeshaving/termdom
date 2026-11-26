@@ -268,7 +268,14 @@ function decodeNamedKey(key: string | undefined, mod: number): WireKey | null {
 
 // `shifted` is the key Shift makes, which the kitty protocol's flag 4
 // reports as a subparameter. Without it, the key is upper-cased.
-function decodeCodedKey(codepoint: number, mod: number, shifted = 0): WireKey {
+function decodeCodedKey(
+	codepoint: number,
+	mod: number,
+	shifted = 0,
+): WireKey | null {
+	if (codepoint > 0x10ffff || shifted > 0x10ffff) {
+		return null;
+	}
 	const modifiers = decodeModifiers(mod);
 	const named =
 		KEY_BY_CODE[codepoint] ??
@@ -437,6 +444,9 @@ const CLIPBOARD_START = "\x1b]52;";
 const CLIPBOARD_BODY = /[^A-Za-z0-9+/=;]/g;
 // A discarded reply that stops arriving for this long has ended.
 const DISCARD_QUIET_MS = 500;
+
+// The largest cell side, in the terminal's own pixels, it is believed about.
+const MAX_CELL_PIXELS = 1000;
 
 // OSC 11 answered: the default background, each channel one to four hex
 // digits.
@@ -1604,7 +1614,12 @@ function askCellPixels(
 			until,
 			// A terminal with no window reports zeroes. That is not a cell.
 			read: ({width, height}) =>
-				width > 0 && height > 0 ? {width, height} : null,
+				width > 0 &&
+					height > 0 &&
+					width <= MAX_CELL_PIXELS &&
+					height <= MAX_CELL_PIXELS
+					? {width, height}
+					: null,
 		},
 	);
 	void queryDeviceAttributes(exchange).then(answered);
@@ -1954,7 +1969,8 @@ export function detectAnchor(
 		sequence: exchange.dsrSequence++,
 		// The 1-based row the command started on becomes the 0-based
 		// anchor.
-		read: ({row}) => {
+		read: (report) => {
+			const row = Math.max(1, Math.min(report.row, exchange.framebuffer.rows));
 			exchange.framebuffer.documentTop = row - 1;
 			exchange.hasDetectedAnchor = true;
 			return row;
