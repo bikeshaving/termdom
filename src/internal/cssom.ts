@@ -5344,6 +5344,11 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 // it shares. Nothing reads or writes it.
 const UNRESOLVED = new ResolvedValues();
 
+// How many substitutions have been cut at the longest chain. A value
+// resolved while this moved is not one to keep: read by itself, its own
+// chain may be short enough.
+let substitutionCuts = 0;
+
 interface ComputedStyleDeclaration {
 	readonly [internals]: ComputedStyleDeclarationSlots;
 }
@@ -5497,8 +5502,11 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		const values = isOwnProperty(property) ? this.own : this.resolved;
 		let value = values.get(property);
 		if (value === undefined) {
+			const cuts = substitutionCuts;
 			value = resolveBaseValue(this, property);
-			values.set(property, value);
+			if (cuts === substitutionCuts) {
+				values.set(property, value);
+			}
 		}
 		return value;
 	}
@@ -6153,6 +6161,8 @@ function resolveFromParent(
 // of time or memory. Each custom property keeps its own copy, so the cap
 // sits well under what browsers allow, and still fits an inline image.
 const MAX_SUBSTITUTED_LENGTH = 64 * 1024;
+// The longest chain of custom properties each naming the next.
+const MAX_SUBSTITUTION_DEPTH = 256;
 
 // The custom properties being substituted, innermost last. One that comes
 // back to a property on this stack closes a cycle, and every property from
@@ -6164,13 +6174,17 @@ const substitutingProperties: Array<{
 }> = [];
 
 // A custom property's value with its own var() substituted. A property in
-// a cycle, or one whose value would be too long, is the guaranteed-invalid
-// value, as an empty string.
+// a cycle, past the longest chain, or whose value would be too long is the
+// guaranteed-invalid value, as an empty string.
 function substituteCustomProperty(
 	declaration: ComputedStyleDeclaration,
 	name: string,
 	value: string,
 ): string {
+	if (substitutingProperties.length >= MAX_SUBSTITUTION_DEPTH) {
+		substitutionCuts++;
+		return "";
+	}
 	const entry = {declaration, name, cyclic: false};
 	substitutingProperties.push(entry);
 	let substituted: string | null;
@@ -6874,8 +6888,11 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	_baseValue(this: Slots<PseudoStyleDeclaration>, property: string): string {
 		let value = this.resolved.get(property);
 		if (value === undefined) {
+			const cuts = substitutionCuts;
 			value = resolvePseudoBaseValue(this, property);
-			this.resolved.set(property, value);
+			if (cuts === substitutionCuts) {
+				this.resolved.set(property, value);
+			}
 		}
 		return value;
 	}
