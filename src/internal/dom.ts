@@ -21,7 +21,6 @@ import {
 	registerDrawable,
 	resetContextState,
 } from "./canvas.ts";
-import type * as CSSOM from "./cssom.ts";
 import type {Cascade} from "./cssom.ts";
 import {
 	closestSelector,
@@ -168,33 +167,24 @@ import {
 	runInRealm,
 } from "./webidl.ts";
 
-/**
- * What the DOM asks of the CSSOM and the cascade: the style objects it
- * hands out, the computed values it reads, and the changes it reports.
- * cssom.ts gives them as it loads, so this module never imports it.
- */
-type StyleHooks = Pick<
-	typeof CSSOM,
-	"adoptStyleSheets" |
-	"getAdoptedStyleSheets" |
-	"getBoxModel" |
-	"getComputedValue" |
-	"getInlineStyle" |
-	"getStyleSheets" |
-	"getWhiteSpace" |
-	"handleFocusChange" |
-	"handleMutations" |
-	"handleStateChange" |
-	"mediaQueryMatches" |
-	"styleAttributeChanged" |
-	"styleElementSheet" |
-	"styleShadowAttached"
->;
+// A document nothing draws has no cascade, and its elements no values.
+function getComputedValue(element: Element, property: string): string {
+	const attached = getAttachedDocument(element);
+	return attached === undefined
+		? ""
+		: _(attached).extra.cascade.getComputedValue(element, property);
+}
 
-let cssom: StyleHooks;
+function getWhiteSpace(element: Element): string {
+	return _maybe(getAttachedDocument(element))?.extra.cascade.getWhiteSpace(
+		element,
+	) ?? "";
+}
 
-export function setStyleHooks(given: StyleHooks): void {
-	cssom = given;
+function getBoxModel(element: Element): CSSValues.BoxModel | undefined {
+	return _maybe(getAttachedDocument(element))?.extra.cascade.getBoxModel(
+		element,
+	);
 }
 
 // Safe to call more than once, and synchronous: the shadow tree exists
@@ -6541,7 +6531,7 @@ export function setSystemFocus(
 		const active = getInnermostActive(level);
 		const levelAttached = getAttachedDocument(level as unknown as Node);
 		if (levelAttached !== undefined) {
-			cssom.handleFocusChange(_(levelAttached).extra.cascade, active);
+			_(levelAttached).extra.cascade.handleFocusChange(active);
 			invalidate(_(levelAttached).extra.framebuffer);
 			void _(levelAttached).extra.render();
 		}
@@ -8207,7 +8197,7 @@ function removeNode(node: Node, suppressObservers = false): void {
 					: getNodeType(parent) === ELEMENT_NODE ? (parent as Element) : null;
 				const attached = getAttachedDocument(document);
 				if (left !== null && attached !== undefined) {
-					cssom.handleFocusChange(_(attached).extra.cascade, left);
+					_(attached).extra.cascade.handleFocusChange(left);
 				}
 				break;
 			}
@@ -10709,7 +10699,10 @@ function setExistingAttributeValue(attribute: Attr, value: string): void {
 // them. An element's own steps read the element, and they must see the
 // tree the rest of the world will see.
 function notifyAttributeChange(element: Element, localName: string): void {
-	cssom.styleAttributeChanged(element, localName);
+	_maybe(getAttachedDocument(element))?.extra.cascade.attributeChanged(
+		element,
+		localName,
+	);
 }
 
 function changeAttribute(attribute: Attr, value: string): void {
@@ -12440,7 +12433,7 @@ function getInnerText(element: Element): string {
 
 function isElementRendered(layout: Layout, element: Element): boolean {
 	return (
-		cssom.getComputedValue(element, "display") === "contents" ||
+		getComputedValue(element, "display") === "contents" ||
 		layout.getRects(element).length > 0
 	);
 }
@@ -12453,8 +12446,7 @@ function collectRenderedText(
 	if (getNodeType(node) === TEXT_NODE) {
 		const parent = node.parentElement as Element | null;
 		if (
-			parent === null ||
-			cssom.getComputedValue(parent, "visibility") === "visible"
+			parent === null || getComputedValue(parent, "visibility") === "visible"
 		) {
 			items.push(layout.getRenderedText(node as unknown as globalThis.Text));
 		}
@@ -12464,13 +12456,13 @@ function collectRenderedText(
 		return;
 	}
 	const element = node as Element;
-	const display = cssom.getComputedValue(element, "display");
+	const display = getComputedValue(element, "display");
 	if (display === "none") {
 		return;
 	}
 	const shown =
 		isElementRendered(layout, element) &&
-		cssom.getComputedValue(element, "visibility") === "visible";
+		getComputedValue(element, "visibility") === "visible";
 	const around = !shown
 		? 0
 		: getLocalName(element) === "p" && getNamespace(element) === HTML_NAMESPACE
@@ -12526,7 +12518,7 @@ function hasLaterSibling(element: Element, display: string): boolean {
 		next !== null;
 		next = next.nextElementSibling as Element | null
 	) {
-		if (cssom.getComputedValue(next, "display") === display) {
+		if (getComputedValue(next, "display") === display) {
 			return true;
 		}
 	}
@@ -12581,6 +12573,7 @@ export interface HTMLElement {
 }
 
 export class HTMLElement extends Element {
+	declare style: globalThis.CSSStyleDeclaration;
 	declare onfullscreenchange: globalThis.HTMLElement["onfullscreenchange"];
 	declare onfullscreenerror: globalThis.HTMLElement["onfullscreenerror"];
 	declare accessKey: globalThis.HTMLElement["accessKey"];
@@ -12765,14 +12758,6 @@ export class HTMLElement extends Element {
 		slots.definition = definition;
 		slots.isValue = null;
 		slots.registry = definition.registry;
-	}
-
-	get style(): globalThis.CSSStyleDeclaration {
-		return cssom.getInlineStyle(this);
-	}
-
-	set style(value: unknown) {
-		cssom.getInlineStyle(this).cssText = value == null ? "" : `${value}`;
 	}
 
 	// Inherited. An element that sets no mode takes its parent's, and the
@@ -13132,7 +13117,7 @@ export class HTMLElement extends Element {
 		if (attached === undefined) {
 			return;
 		}
-		cssom.handleFocusChange(_(attached).extra.cascade, this, null);
+		_(attached).extra.cascade.handleFocusChange(this, null);
 		invalidate(_(attached).extra.framebuffer);
 		void _(attached).extra.render();
 		reportProgramFocus(this as unknown as Element, false);
@@ -13305,7 +13290,7 @@ function runFocusingSteps(element: HTMLElement): void {
 	// :focus rules match live and a focus move is not a mutation, so both
 	// elements' resolved styles are stale whether or not a listener changes
 	// anything.
-	cssom.handleFocusChange(_(attached).extra.cascade, previous, element);
+	_(attached).extra.cascade.handleFocusChange(previous, element);
 	invalidate(_(attached).extra.framebuffer);
 	void _(attached).extra.render();
 	// An edit the user made in the control focus is leaving is committed
@@ -13530,14 +13515,14 @@ Object.defineProperties(HTMLElement.prototype, {
 	// The border widths, which only the cascade decides.
 	clientLeft: {
 		get(this: HTMLElement): number {
-			return pxFromCells(cssom.getBoxModel(this).borderLeftWidth, false, this);
+			return pxFromCells(getBoxModel(this)?.borderLeftWidth ?? 0, false, this);
 		},
 		configurable: true,
 		enumerable: true,
 	},
 	clientTop: {
 		get(this: HTMLElement): number {
-			return pxFromCells(cssom.getBoxModel(this).borderTopWidth, true, this);
+			return pxFromCells(getBoxModel(this)?.borderTopWidth ?? 0, true, this);
 		},
 		configurable: true,
 		enumerable: true,
@@ -13747,6 +13732,7 @@ Object.defineProperty(HTMLUnknownElement.prototype, Symbol.toStringTag, {
 });
 
 export class SVGElement extends Element {
+	declare style: globalThis.CSSStyleDeclaration;
 	declare onabort: globalThis.SVGElement["onabort"];
 	declare onanimationcancel: globalThis.SVGElement["onanimationcancel"];
 	declare onanimationend: globalThis.SVGElement["onanimationend"];
@@ -13854,13 +13840,6 @@ export class SVGElement extends Element {
 	declare tabIndex: globalThis.SVGElement["tabIndex"];
 	declare blur: globalThis.SVGElement["blur"];
 	declare focus: globalThis.SVGElement["focus"];
-	get style(): globalThis.CSSStyleDeclaration {
-		return cssom.getInlineStyle(this);
-	}
-
-	set style(value: unknown) {
-		cssom.getInlineStyle(this).cssText = value == null ? "" : `${value}`;
-	}
 
 	override get className(): any {
 		return getAttributeValue(this, "class") ?? "";
@@ -13933,7 +13912,8 @@ Object.defineProperty(SVGElement.prototype, Symbol.toStringTag, {
 	configurable: true,
 });
 
-class MathMLElement extends Element {
+export class MathMLElement extends Element {
+	declare style: globalThis.CSSStyleDeclaration;
 	declare onabort: globalThis.MathMLElement["onabort"];
 	declare onanimationcancel: globalThis.MathMLElement["onanimationcancel"];
 	declare onanimationend: globalThis.MathMLElement["onanimationend"];
@@ -14041,13 +14021,6 @@ class MathMLElement extends Element {
 	declare tabIndex: globalThis.MathMLElement["tabIndex"];
 	declare blur: globalThis.MathMLElement["blur"];
 	declare focus: globalThis.MathMLElement["focus"];
-	get style(): globalThis.CSSStyleDeclaration {
-		return cssom.getInlineStyle(this);
-	}
-
-	set style(value: unknown) {
-		cssom.getInlineStyle(this).cssText = value == null ? "" : `${value}`;
-	}
 
 	get attributeStyleMap(): globalThis.StylePropertyMap {
 		throw domError("NotSupportedError", "Typed OM is not implemented");
@@ -15122,6 +15095,8 @@ export interface ShadowRoot {
 export class ShadowRoot
 	extends DocumentFragment
 	implements globalThis.ShadowRoot {
+	declare styleSheets: globalThis.StyleSheetList;
+	declare adoptedStyleSheets: globalThis.CSSStyleSheet[];
 	declare readonly childElementCount: globalThis.ShadowRoot["childElementCount"];
 	declare readonly children: globalThis.ShadowRoot["children"];
 	declare readonly firstElementChild: globalThis.ShadowRoot["firstElementChild"];
@@ -15149,18 +15124,6 @@ export class ShadowRoot
 		if (!internalConstruction) {
 			throw new TypeError("Illegal constructor");
 		}
-	}
-
-	get styleSheets(): globalThis.StyleSheetList {
-		return cssom.getStyleSheets(this);
-	}
-
-	get adoptedStyleSheets(): globalThis.CSSStyleSheet[] {
-		return cssom.getAdoptedStyleSheets(this);
-	}
-
-	set adoptedStyleSheets(value: globalThis.CSSStyleSheet[]) {
-		cssom.adoptStyleSheets(this, value);
 	}
 
 	// Retargeted into this tree: the shadow-including ancestor of the
@@ -15440,7 +15403,7 @@ function attachShadowRoot(
 	shadowSlots.extra.serializable = serializable;
 	shadowSlots.registry = registry;
 	elementSlots.shadowRoot = shadow;
-	cssom.styleShadowAttached(shadow);
+	_maybe(getAttachedDocument(shadow))?.extra.cascade.registerShadowRoot(shadow);
 }
 
 // The same ShadowRoot an author's attachShadow builds, so slot
@@ -16769,7 +16732,7 @@ class HTMLCanvasElement extends HTMLElement {
 				cellPixels: () => getImageCellSize(this as unknown as Node),
 				drawsPixels: () => _maybe(getAttachedDocument(this))?.extra.canvas !==
 					"none",
-				color: () => cssom.getComputedValue(this, "color"),
+				color: () => getComputedValue(this, "color"),
 				direction: () => getCanvasDirection(this),
 			});
 		} else {
@@ -17661,7 +17624,7 @@ function getProgramColors(
 		element !== null;
 		element = getFlatTreeParent(element)
 	) {
-		const value = cssom.getComputedValue(element, "background-color");
+		const value = getComputedValue(element, "background-color");
 		if (CSSValues.isCanvasColor(value)) {
 			break;
 		}
@@ -17672,9 +17635,7 @@ function getProgramColors(
 		}
 	}
 	background ??= exchange?.terminalBackground ?? null;
-	const color = CSSValues.numberFromCSSColor(
-		cssom.getComputedValue(embed, "color"),
-	);
+	const color = CSSValues.numberFromCSSColor(getComputedValue(embed, "color"));
 	let foreground = color === 0 ? null : color & 0xffffff;
 	if (foreground === null && background !== null) {
 		const luminance =
@@ -17840,7 +17801,7 @@ function startProgram(embed: HTMLEmbedElement): void {
 		flushLayout(embed as unknown as Node);
 		const rect = attachedSlots.extra.layout.getRect(embed);
 		if (rect) {
-			const box = cssom.getBoxModel(embed);
+			const box = attachedSlots.extra.cascade.getBoxModel(embed);
 			program.resize(
 				Math.round(
 					rect.width -
@@ -22302,7 +22263,7 @@ function getGaugeGlyphs(host: Element, glyph: string): string {
 
 // What a canvas context's "inherit" direction resolves to.
 function getCanvasDirection(canvas: Element): "ltr" | "rtl" {
-	return cssom.getComputedValue(canvas, "direction") === "rtl" ? "rtl" : "ltr";
+	return getComputedValue(canvas, "direction") === "rtl" ? "rtl" : "ltr";
 }
 
 // A full-width track holding a bar whose width is the fraction filled.
@@ -23893,10 +23854,7 @@ export class HTMLStyleElement extends HTMLElement {
 	declare blocking: globalThis.HTMLStyleElement["blocking"];
 	declare media: globalThis.HTMLStyleElement["media"];
 
-	/** Null outside a tree. */
-	get sheet(): CSSStyleSheet | null {
-		return cssom.styleElementSheet(this);
-	}
+	declare sheet: CSSStyleSheet | null;
 
 	get disabled(): boolean {
 		return false;
@@ -25187,7 +25145,7 @@ function stateChanged(element: Element, states: readonly string[]): void {
 	if (attached === undefined) {
 		return;
 	}
-	cssom.handleStateChange(_(attached).extra.cascade, element, states);
+	_(attached).extra.cascade.handleStateChange(element, states);
 	invalidate(_(attached).extra.framebuffer);
 	queueMicrotask(() => {
 		void _(attached).extra.render();
@@ -27718,7 +27676,7 @@ export function *flatDescendants(
 // The flow is the flat tree seen through style: a `display: contents`
 // element is not a box, so the flow passes through it to its children.
 function isDisplayContents(node: globalThis.Node): boolean {
-	return cssom.getComputedValue(node as Element, "display") === "contents";
+	return getComputedValue(node as Element, "display") === "contents";
 }
 
 /**
@@ -28841,6 +28799,8 @@ export interface Document {
 }
 
 export class Document extends Node implements globalThis.Document {
+	declare styleSheets: globalThis.StyleSheetList;
+	declare adoptedStyleSheets: globalThis.CSSStyleSheet[];
 	declare readonly childElementCount: globalThis.Document["childElementCount"];
 	declare readonly children: globalThis.Document["children"];
 	declare readonly firstElementChild: globalThis.Document["firstElementChild"];
@@ -29528,18 +29488,6 @@ export class Document extends Node implements globalThis.Document {
 			"NotSupportedError",
 			"Fragment directives are not implemented",
 		);
-	}
-
-	get styleSheets(): globalThis.StyleSheetList {
-		return cssom.getStyleSheets(this);
-	}
-
-	get adoptedStyleSheets(): globalThis.CSSStyleSheet[] {
-		return cssom.getAdoptedStyleSheets(this);
-	}
-
-	set adoptedStyleSheets(value: globalThis.CSSStyleSheet[]) {
-		cssom.adoptStyleSheets(this, value);
 	}
 
 	/** Parses declarative shadow roots too. */
@@ -34218,7 +34166,7 @@ function getEnclosingBlock(node: Node): Element | null {
 		ancestor !== null;
 		ancestor = ancestor.parentElement as Element | null
 	) {
-		const display = cssom.getComputedValue(ancestor, "display");
+		const display = getComputedValue(ancestor, "display");
 		if (!display.startsWith("inline") && display !== "contents") {
 			return ancestor;
 		}
@@ -34612,9 +34560,7 @@ export function selectUnits(
 			return true;
 		}
 		const parent = flatParentElement(part.node);
-		const whiteSpace = parent === null
-			? ""
-			: cssom.getWhiteSpace(parent as Element);
+		const whiteSpace = parent === null ? "" : getWhiteSpace(parent as Element);
 		return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(whiteSpace);
 	};
 	const [anchorStart, anchorEnd] = getUnitBounds(run.text, from, unit, isBreak);
@@ -38330,7 +38276,7 @@ class MediaQueryList extends EventTarget {
 		const attached = getAttachedDocument(_(this).mediaQueryDocument);
 		return (
 			attached !== undefined &&
-			cssom.mediaQueryMatches(_(attached).extra.cascade, this.media)
+			_(attached).extra.cascade.mediaQueryMatches(this.media)
 		);
 	}
 
@@ -38743,7 +38689,7 @@ export function revealPendingCaret(document: globalThis.Document): void {
 	}
 	// Widened to the text control's edge when the caret is on its first or
 	// last row, so the border shows instead of a cropped box.
-	const boxModel = cssom.getBoxModel(element);
+	const boxModel = attachedSlots.extra.cascade.getBoxModel(element);
 	let revealTop = caretY;
 	let revealBottom = caretY + 1;
 	if (caretY <= Math.round(rect.top) + (boxModel.borderTopWidth || 0)) {
@@ -38832,7 +38778,7 @@ function handleMutationRecords(
 			syncUAShadowTree(textarea);
 		}
 	}
-	cssom.handleMutations(_(attached).extra.cascade, relevant);
+	_(attached).extra.cascade.handleMutations(relevant);
 	_(attached).extra.layout.handleMutations(relevant);
 	focusAutofocusedNodes(relevant);
 	dropUnfocusableFocus(document);
@@ -38936,7 +38882,7 @@ function dropUnfocusableFocus(document: Document): void {
 	) {
 		if (
 			hasAttributeByName(node, "inert") ||
-			cssom.getComputedValue(node as Element, "display") === "none"
+			getComputedValue(node as Element, "display") === "none"
 		) {
 			(active as globalThis.HTMLElement).blur();
 			return;
@@ -43459,7 +43405,6 @@ export type {
 	NamedNodeMap,
 	ElementRegistry,
 	HTMLUnknownElement,
-	MathMLElement,
 	CustomElementRegistry,
 	HTMLSlotElement,
 	HTMLTemplateElement,

@@ -29,9 +29,14 @@ import {
 	beginReactions,
 	constructInternal,
 	dispatchAsUserAgent,
-	type Document as DOMDocument,
+	Document as DOMDocument,
 	type Element as DOMElement,
+	HTMLElement as DOMHTMLElement,
+	HTMLStyleElement as DOMHTMLStyleElement,
+	MathMLElement as DOMMathMLElement,
 	type Node as DOMNode,
+	ShadowRoot as DOMShadowRoot,
+	SVGElement as DOMSVGElement,
 	dropPseudoElement,
 	endReactions,
 	ensurePseudoElement,
@@ -60,7 +65,6 @@ import {
 	releaseRemovedNodes,
 	reobserveShadowRoot,
 	setAttributeByName,
-	setStyleHooks,
 	takeStyleTrees,
 	TransitionEvent,
 	type Window,
@@ -7732,6 +7736,42 @@ export class Cascade {
 		}
 	}
 
+	getComputedValue(element: Element, property: string): string {
+		return getComputedValue(element, property);
+	}
+
+	getBoxModel(element: Element): CSSValues.BoxModel {
+		return getBoxModel(element);
+	}
+
+	handleFocusChange(...elements: Array<Element | null>): void {
+		handleFocusChange(this, ...elements);
+	}
+
+	handleStateChange(element: Element, states: readonly string[]): void {
+		handleStateChange(this, element, states);
+	}
+
+	handleMutations(mutations: MutationRecord[]): void {
+		handleMutations(this, mutations);
+	}
+
+	mediaQueryMatches(mediaText: string): boolean {
+		return mediaQueryMatches(this, mediaText);
+	}
+
+	getWhiteSpace(element: Element): string {
+		return getWhiteSpace(element);
+	}
+
+	// Called from the DOM's own attribute change algorithms, so classList,
+	// className and the parser invalidate the same way setAttribute does.
+	attributeChanged(element: Element, localName: string): void {
+		if (localName === "style" || localName === "class" || localName === "id") {
+			invalidateElement(this, element);
+		}
+	}
+
 	// user-select, with `auto` resolved through the parent per css-ui-4.
 	// `text`, `all` and `contain` all behave as plain isSelectable. Nothing
 	// implements the shapes `all` and `contain` ask for yet.
@@ -14440,31 +14480,6 @@ function syncAdoptedSheets(tree: Node, rulesChanged: boolean): void {
 	}
 }
 
-/** A style element's sheet. Null out of the document, as in a browser. */
-export function styleElementSheet(
-	element: Element,
-): globalThis.CSSStyleSheet | null {
-	return element.isConnected
-		? (getSheet(element) as unknown as globalThis.CSSStyleSheet)
-		: null;
-}
-
-/**
- * Called from the DOM's own attribute change algorithms, so classList,
- * className and the parser invalidate the same way setAttribute does.
- */
-export function styleAttributeChanged(
-	element: Element,
-	localName: string,
-): void {
-	if (localName === "style" || localName === "class" || localName === "id") {
-		const cascade = documentCascades.get(element.ownerDocument as object);
-		if (cascade) {
-			invalidateElement(cascade, element);
-		}
-	}
-}
-
 /**
  * The layout engine moved geometry, so the used values measured under it are
  * stale.
@@ -14476,26 +14491,49 @@ export function usedValuesChanged(document: object): void {
 	}
 }
 
-/** A shadow root registers with the cascade the moment it attaches. */
-export function styleShadowAttached(root: ShadowRoot): void {
-	documentCascades
-		.get((root.host as Element).ownerDocument as object)
-		?.registerShadowRoot(root);
+const inlineStyle: PropertyDescriptor = {
+	get(this: Element): globalThis.CSSStyleDeclaration {
+		return getInlineStyle(this);
+	},
+	set(this: Element, value: unknown): void {
+		getInlineStyle(this).cssText = value == null ? "" : `${value}`;
+	},
+	configurable: true,
+	enumerable: true,
+};
+for (const type of [DOMHTMLElement, DOMSVGElement, DOMMathMLElement]) {
+	Object.defineProperty(type.prototype, "style", inlineStyle);
 }
 
-setStyleHooks({
-	adoptStyleSheets,
-	getAdoptedStyleSheets,
-	getBoxModel,
-	getComputedValue,
-	getInlineStyle,
-	getStyleSheets,
-	getWhiteSpace,
-	handleFocusChange,
-	handleMutations,
-	handleStateChange,
-	mediaQueryMatches,
-	styleAttributeChanged,
-	styleElementSheet,
-	styleShadowAttached,
+const treeSheets: PropertyDescriptorMap = {
+	styleSheets: {
+		get(this: DOMDocument | DOMShadowRoot): globalThis.StyleSheetList {
+			return getStyleSheets(this);
+		},
+		configurable: true,
+		enumerable: true,
+	},
+	adoptedStyleSheets: {
+		get(this: DOMDocument | DOMShadowRoot): globalThis.CSSStyleSheet[] {
+			return getAdoptedStyleSheets(this);
+		},
+		set(this: DOMDocument | DOMShadowRoot, value: unknown): void {
+			adoptStyleSheets(this, value);
+		},
+		configurable: true,
+		enumerable: true,
+	},
+};
+Object.defineProperties(DOMDocument.prototype, treeSheets);
+Object.defineProperties(DOMShadowRoot.prototype, treeSheets);
+
+Object.defineProperty(DOMHTMLStyleElement.prototype, "sheet", {
+	// Null out of the document, as in a browser.
+	get(this: DOMHTMLStyleElement): globalThis.CSSStyleSheet | null {
+		return this.isConnected
+			? (getSheet(this) as unknown as globalThis.CSSStyleSheet)
+			: null;
+	},
+	configurable: true,
+	enumerable: true,
 });
