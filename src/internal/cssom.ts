@@ -91,7 +91,6 @@ import {
 	getOwner,
 	implementsInterface,
 	type internals,
-	seal,
 	type Slots,
 	type Step,
 } from "./slots.ts";
@@ -124,7 +123,13 @@ import {
 	UA_DOCUMENT_STYLES,
 	UA_ELEMENT_STYLES,
 } from "./useragent.ts";
-import {getActiveRealm, isInRealm, runInRealm, windowMember} from "./webidl.ts";
+import {
+	getActiveRealm,
+	isInRealm,
+	runInRealm,
+	seal,
+	windowMember,
+} from "./webidl.ts";
 
 // Per-element defaults that are STATE, not stylesheet: the fullscreen
 // element's viewport block, a select sized to its widest option label so

@@ -20,7 +20,7 @@ import {
 	inheritsInterface,
 	isInterfaceObject,
 	isSealedClass,
-	onSeal,
+	seal as sealSlots,
 } from "./slots.ts";
 
 export interface IdlInterface {
@@ -1260,7 +1260,6 @@ export function installInterfaces(
 
 	nodeClass = byName.get("Node") ?? null;
 	documentClass = byName.get("Document") ?? null;
-	onSeal(defineInstanceMembers);
 	listingClassCaches = false;
 	return interfaceObjects;
 }
@@ -1534,7 +1533,22 @@ export function forgetClasses(): void {
 	forgetRecentClasses();
 }
 
-function defineInstanceMembers(target: object, type: Constructor): void {
+/**
+ * Gives a newly constructed object its slots and the members its
+ * interface puts on the object itself. The root class of each public
+ * hierarchy calls this first in its constructor, before any state is
+ * written.
+ */
+export function seal(
+	target: object,
+	constructor: Constructor,
+	root: Constructor,
+): void {
+	const type = sealSlots(target, constructor, root);
+	if (installedClasses.size === 0) {
+		return;
+	}
+
 	const activeRealm = getActiveRealm();
 	if (activeRealm !== null || documentRealmOverride !== undefined) {
 		if (documentClass !== null && inheritsInterface(type, documentClass)) {
