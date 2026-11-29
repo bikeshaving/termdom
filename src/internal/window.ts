@@ -49,6 +49,18 @@ import {
 	windowMember,
 } from "./webidl.ts";
 
+// The classes a window exposes by name.
+export const WINDOW_CLASSES = {
+	...platform,
+	...CSSOM_INTERFACES,
+	CanvasGradient,
+	CanvasPattern,
+	CanvasRenderingContext2D,
+	ImageBitmap,
+	ImageData,
+	Path2D,
+} as unknown as Readonly<Record<string, Constructor>>;
+
 // A window starts with its interfaces and the timers any script expects
 // to find. The display fills in the rest (sizing, scrolling, animation
 // frames, the clipboard) as it mounts the document. A frame's window is
@@ -106,7 +118,7 @@ export function buildWindow(
 	};
 	Object.assign(
 		window,
-		getWindowClasses(),
+		WINDOW_CLASSES,
 		Object.fromEntries(realm?.interfaces ?? getInterfaceObjects()),
 		{
 		// The platform's DOMException, which is the one the DOM and the CSSOM
@@ -218,36 +230,15 @@ export function buildWindow(
 			);
 		}
 	}
-	prepareClasses(Object.values(getWindowClasses()));
+	prepareClasses(Object.values(WINDOW_CLASSES));
 	startPendingImages(document as unknown as globalThis.Document);
 	return window as unknown as Window;
-}
-
-// The classes a window exposes by name. Read when a window is made rather
-// than in the module's interface table: canvas.ts is part of the import
-// cycle through cssvalues, and a table built at module load would read
-// its classes before they exist when canvas.ts is the first module
-// imported.
-let windowClasses: Readonly<Record<string, Constructor>> | null = null;
-
-export function getWindowClasses(): Readonly<Record<string, Constructor>> {
-	windowClasses ??= {
-		...platform,
-		...CSSOM_INTERFACES,
-		CanvasGradient,
-		CanvasPattern,
-		CanvasRenderingContext2D,
-		ImageBitmap,
-		ImageData,
-		Path2D,
-	} as unknown as Record<string, Constructor>;
-	return windowClasses;
 }
 
 // The window's interface objects, laid out before the first document is
 // made, so that every platform object has its unforgeable members.
 export function getInterfaceObjects(): ReadonlyMap<string, Constructor> {
-	return installInterfaces(getWindowClasses());
+	return installInterfaces(WINDOW_CLASSES);
 }
 
 // A frame's document and window, built in a realm of their own where the
