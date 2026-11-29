@@ -7019,10 +7019,12 @@ function getListMarker(listItem: Element, listParent: Element): string {
 	return "";
 }
 
-// Filled on first use, not at evaluation. cssvalues imports this module
-// back around through cssselectors and dom, so whichever end is imported
-// first runs before the other's tables exist.
-let inheritedLonghands: ReadonlySet<string> | null = null;
+const INHERITED_LONGHANDS: ReadonlySet<string> = new Set(
+	CSS_PROPERTIES.filter((name) =>
+		CSSValues.isInheritedProperty(name) &&
+		CSSValues.getLonghands(name) === undefined,
+	),
+);
 
 // What a value read finds missing from the memo, apart from the lookup,
 // which runs for every read: a closure in the lookup would make each call
@@ -7078,13 +7080,7 @@ function readPseudoDeclared(
 	) {
 		return declared;
 	}
-	inheritedLonghands ??= new Set(
-		CSS_PROPERTIES.filter((name) =>
-			CSSValues.isInheritedProperty(name) &&
-		CSSValues.getLonghands(name) === undefined,
-		),
-	);
-	if (!inheritedLonghands.has(property)) {
+	if (!INHERITED_LONGHANDS.has(property)) {
 		return declared;
 	}
 	return _(slots.cascade.declarationFor(slots.element))
