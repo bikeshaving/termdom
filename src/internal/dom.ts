@@ -19591,14 +19591,17 @@ function ensureFrameDocument(frame: HTMLIFrameElement): void {
 		ensureFrameRenderer(frame);
 		return;
 	}
+	// A document with no window has no browsing context for a frame to
+	// be a child of.
+	const parent = _(frameSlots.document).extra.defaultView as Window | null;
+	if (parent === null) {
+		return;
+	}
 	const srcdoc = getAttributeValue(frame, "srcdoc");
 	const url = srcdoc === null ? "about:blank" : "about:srcdoc";
 	const registry = createWindowRegistry();
-	const parent = _(frameSlots.document).extra.defaultView as Window | null;
 	const built =
-		(parent &&
-			_(parent).buildFrameWindow?.(srcdoc ?? "", url, registry, frame)) ??
-		null;
+		_(parent).buildFrameWindow?.(srcdoc ?? "", url, registry, frame) ?? null;
 	if (built !== null) {
 		frameSlots.extra.contentDocument = built.document;
 		frameSlots.extra.contentWindow = built.window;

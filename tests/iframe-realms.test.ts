@@ -459,3 +459,17 @@ withRealms("a frame's stylesheet errors are its own realm's", () => {
 	other.dispose();
 	dom.dispose();
 });
+
+test("an iframe in a document with no window has no document or window, and gains them in one that has", () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const bare = dom.document.implementation.createHTMLDocument("");
+	const iframe = bare.createElement("iframe");
+	bare.body.append(iframe);
+	expect(bare.defaultView).toBe(null);
+	expect(iframe.contentDocument).toBe(null);
+	expect(iframe.contentWindow).toBe(null);
+	dom.document.body.append(iframe);
+	expect(iframe.contentDocument).not.toBe(null);
+	expect((iframe.contentWindow as any).parent).toBe(dom.window);
+	dom.dispose();
+});
