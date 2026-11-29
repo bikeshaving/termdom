@@ -10,9 +10,11 @@ import {Cascade, dispose} from "./cssom.ts";
 import {
 	applyMutations,
 	attachDocument,
+	type BoxRenderer,
 	clampScrollOffsets,
 	constructInternal,
 	dispatchAsUserAgent,
+	type Document,
 	flushObservers,
 	revealPendingCaret,
 	revealPendingEditingCaret,
@@ -20,7 +22,6 @@ import {
 	runFocusFixup,
 	runFrameCallbacks,
 	runScrollSteps,
-	setFrameEngineFactory,
 	syncFormControls,
 	syncMediaQueries,
 	type Window,
@@ -40,7 +41,16 @@ import {paint, Painter} from "./painter.ts";
 import {getDocumentLoader} from "./resources.ts";
 import {_} from "./slots.ts";
 
-setFrameEngineFactory((document, window, parent, changed) => {
+/**
+ * A frame document's engine, given the attached document the iframe is in
+ * and what to call when the frame changes.
+ */
+export function buildFrameRenderer(
+	document: Document,
+	window: Window,
+	parent: Document,
+	changed: () => void,
+): BoxRenderer {
 	const parentSlots = _(parent).extra;
 	const layout = new Layout(window, 0, 0);
 	const cascade = new Cascade(window, layout);
@@ -101,6 +111,7 @@ setFrameEngineFactory((document, window, parent, changed) => {
 		allowsInlineHandler: () => false,
 		allowsPlugin: () => false,
 		loadSignal: AbortSignal.any([parentSlots.loadSignal, unloaded.signal]),
+		buildFrameRenderer,
 		render: () => {
 			stale = true;
 			if (fitting) {
@@ -186,7 +197,7 @@ setFrameEngineFactory((document, window, parent, changed) => {
 			: {...context.caret, row: context.caret.row + context.viewportOffset};
 		return grid;
 	}
-});
+}
 
 // A frame resized with its iframe's box, as the document a TermDOM shows
 // is with the terminal: a size can flip any @media result and every vw

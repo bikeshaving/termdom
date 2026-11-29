@@ -1,4 +1,3 @@
-import "./internal/frames.ts";
 import "./internal/inspector.ts";
 
 import type {CanvasCellGridContext} from "./internal/canvas.ts";
@@ -103,6 +102,7 @@ import {
 	repaintAll,
 	scrollTo,
 } from "./internal/framebuffer.ts";
+import {buildFrameRenderer} from "./internal/frames.ts";
 import {
 	releaseDecoder,
 	retainDecoder,
@@ -787,6 +787,7 @@ export class TermDOM extends EventTarget {
 			allowsPlugin: (element, violations) =>
 				checkPlugin(element, requestPolicy, violations),
 			loadSignal: slots.loads.signal,
+			buildFrameRenderer,
 			render: () => render(this),
 			reportUncaught: (error) => {
 				slots.errored = true;
