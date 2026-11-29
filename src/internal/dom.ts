@@ -22,16 +22,6 @@ import {
 	resetContextState,
 } from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
-import {
-	closestSelector,
-	getDirectionality,
-	matchesSelector,
-	type MatchOptions,
-	selectAll,
-	selectFirst,
-	SelectorError,
-	setElementStates,
-} from "./cssselectors.ts";
 import * as CSSValues from "./cssvalues.ts";
 import type {Exchange} from "./exchange.ts";
 import {defineFlags} from "./flags.ts";
@@ -115,6 +105,7 @@ import {
 	getAttachedDocument,
 	getAttributeByName,
 	getAttributeValue,
+	getDirectionality,
 	getElementChildren,
 	getHTMLLocalName,
 	getLocalName,
@@ -1142,7 +1133,7 @@ export const DOMException = globalThis.DOMException;
 
 export type DOMException = globalThis.DOMException;
 
-function domError(name: string, message: string): DOMException {
+export function domError(name: string, message: string): DOMException {
 	return new DOMException(message, name);
 }
 
@@ -9551,7 +9542,7 @@ function createChildNodeList(node: Node): NodeList {
 	return list;
 }
 
-function createStaticNodeList(nodes: Node[]): NodeList {
+export function createStaticNodeList(nodes: Node[]): NodeList {
 	const list = new NodeList(() => nodes, false);
 	ensureList(list);
 	return list;
@@ -12168,54 +12159,7 @@ Object.defineProperty(Element.prototype, Symbol.toStringTag, {
 	configurable: true,
 });
 
-// A query's `:scope` is the node, and its `:host` the host of the shadow
-// tree the node is in.
-function getQueryOptions(node: Node): MatchOptions {
-	const root = getRoot(node);
-	return {scope: node, shadow: isShadowRoot(root) ? root : null};
-}
-
-function elementMatches(this: Element, selectors: string): boolean {
-	if (arguments.length < 1) {
-		throw new TypeError("matches needs a selector");
-	}
-	try {
-		return matchesSelector(this, String(selectors), getQueryOptions(this));
-	} catch (error) {
-		throw asSyntaxError(error);
-	}
-}
-
 Object.defineProperties(Element.prototype, {
-	matches: {
-		value: elementMatches,
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	webkitMatchesSelector: {
-		value: elementMatches,
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	closest: {
-		value(this: Element, selectors: string): Element | null {
-			if (arguments.length < 1) {
-				throw new TypeError("closest needs a selector");
-			}
-			try {
-				// `:scope` refers to the element closest() was called on, for
-				// every ancestor it tries.
-				return closestSelector(this, String(selectors), getQueryOptions(this));
-			} catch (error) {
-				throw asSyntaxError(error);
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
 	// How far a box is scrolled from its content origin. html and body scroll
 	// the document itself, so their offset is the document scroll's. On a
 	// headless document a write is stored and read back but moves nothing.
@@ -31220,38 +31164,6 @@ const parentNodeMembers = {
 		enumerable: true,
 		writable: true,
 	},
-	querySelector: {
-		value(this: Node, selectors: string): Element | null {
-			if (arguments.length < 1) {
-				throw new TypeError("querySelector needs a selector");
-			}
-			try {
-				return selectFirst(this, String(selectors), getQueryOptions(this));
-			} catch (error) {
-				throw asSyntaxError(error);
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	querySelectorAll: {
-		value(this: Node, selectors: string): NodeList {
-			if (arguments.length < 1) {
-				throw new TypeError("querySelectorAll needs a selector");
-			}
-			try {
-				return createStaticNodeList(
-					selectAll(this, String(selectors), getQueryOptions(this)),
-				);
-			} catch (error) {
-				throw asSyntaxError(error);
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
 };
 
 const childNodeMembers = {
@@ -36604,13 +36516,6 @@ export function getRangeMatch(element: Element): "in" | "out" | null {
 	}
 	const flags = getValidityFlags(element);
 	return flags.rangeUnderflow || flags.rangeOverflow ? "out" : "in";
-}
-
-/** A selector the matcher rejects becomes a SyntaxError, per the DOM. */
-function asSyntaxError(error: unknown): unknown {
-	return error instanceof SelectorError
-		? domError("SyntaxError", error.message)
-		: error;
 }
 
 interface ParseAttribute {
@@ -43546,38 +43451,3 @@ export function setRequestDestination(
 		configurable: true,
 	});
 }
-
-setElementStates({
-	getClassTokens,
-	getHeadingLevel,
-	getMeterLevel,
-	getPartNames,
-	getRangeMatch,
-	getShadowHost,
-	getSlotOf,
-	getUserValidityMatch,
-	getValidityMatch,
-	hasCustomState,
-	hasFocus,
-	hasFocusWithin,
-	isActive,
-	isActuallyDisabled,
-	isCheckedControl,
-	isDefaultControl,
-	isDefinedElement,
-	isFocusVisible,
-	isFormAssociatedCustom,
-	isFullscreenElement,
-	isHovered,
-	isHTMLNode,
-	isIndeterminateControl,
-	isInQuirksMode,
-	isMeterValue,
-	isModalDialog,
-	isOpenElement,
-	isPlaceholderShown,
-	isShowingPopover,
-	isTargetElement,
-	READONLY_INPUT_TYPES,
-	REQUIRED_INPUT_TYPES,
-});
