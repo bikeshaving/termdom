@@ -21,7 +21,7 @@ import {
 	rememberObject,
 	type Slots,
 } from "./slots.ts";
-import {toASCIILowercase} from "./text.ts";
+import {getParagraphDirection, toASCIILowercase} from "./text.ts";
 import type {CellSizeSetting, PixelRatioSetting} from "./units.ts";
 
 export const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
@@ -324,4 +324,106 @@ export function getCellPixels(
 ): Readonly<{width: number; height: number}> | null {
 	return _maybe(getAttachedDocument(node))?.extra.framebuffer.cellPixels ??
 		null;
+}
+
+const AUTO_INPUT_TYPES = new Set([
+	"email",
+	"hidden",
+	"password",
+	"search",
+	"submit",
+	"text",
+	"url",
+]);
+
+// Elements whose text a `dir=auto` scan above them never reads.
+const OPAQUE_TO_AUTO = new Set(["bdi", "script", "style", "textarea"]);
+
+// Per HTML: the element's own `dir`, the first strong character under a
+// `dir=auto`, or the inherited direction. The first-strong scan is the
+// bidirectional algorithm's own paragraph rule, so a run of spaces,
+// digits or punctuation before the first letter decides nothing, which
+// is the point of `dir=auto`.
+export function getDirectionality(element: Element): "ltr" | "rtl" {
+	for (
+		let node: Element | null = element;
+		node !== null;
+		node = parentElement(node)
+	) {
+		const stated = getDeclaredDirection(node);
+		if (stated === "ltr" || stated === "rtl") {
+			return stated;
+		}
+		if (stated === "auto") {
+			return getAutoDirection(node);
+		}
+	}
+	return "ltr";
+}
+
+// Includes `bdi`'s default.
+function getDeclaredDirection(element: Element): "ltr" | "rtl" | "auto" | null {
+	if (getNodeType(element) !== ELEMENT_NODE) {
+		return null;
+	}
+	const html = getNamespace(element) === HTML_NAMESPACE;
+	const value = toASCIILowercase(getAttributeValue(element, "dir") ?? "");
+	if (html && (value === "ltr" || value === "rtl" || value === "auto")) {
+		return value;
+	}
+	// A bdi with no direction of its own is what `dir=auto` was invented
+	// for. It isolates its content and reads the direction from it.
+	return html && getLocalName(element) === "bdi" ? "auto" : null;
+}
+
+function getAutoDirection(element: Element): "ltr" | "rtl" {
+	if (getNamespace(element) === HTML_NAMESPACE) {
+		const name = getLocalName(element);
+		if (name === "input") {
+			const type = toASCIILowercase(
+				getAttributeValue(element, "type") ?? "text",
+			);
+			if (type === "tel") {
+				return "ltr";
+			}
+			if (!AUTO_INPUT_TYPES.has(type)) {
+				return "ltr";
+			}
+			return getParagraphDirection(getAttributeValue(element, "value") ?? "");
+		}
+		if (name === "textarea") {
+			return getParagraphDirection(getTextUnder(element, true));
+		}
+	}
+	return getParagraphDirection(getTextUnder(element, false));
+}
+
+function getTextUnder(element: Element, all: boolean): string {
+	let text = "";
+	for (
+		let child = getFirstChildNode(element);
+		child !== null;
+		child = getNextSiblingNode(child)
+	) {
+		if (
+			getNodeType(child) === TEXT_NODE ||
+			getNodeType(child) === CDATA_SECTION_NODE
+		) {
+			text += child.nodeValue ?? "";
+			continue;
+		}
+		if (!isElement(child) || all) {
+			continue;
+		}
+		// A child that states its own direction, and one that isolates its
+		// content, both keep their text out of the scan above them.
+		if (
+			OPAQUE_TO_AUTO.has(getLocalName(child)) ||
+			getDeclaredDirection(child) !== null
+		) {
+			continue;
+		}
+		text += getTextUnder(child, false);
+	}
+	return text;
 }

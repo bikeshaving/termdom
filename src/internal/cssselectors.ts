@@ -1,17 +1,54 @@
 import * as CSSTree from "./csstree.ts";
-import type * as DOM from "./dom.ts";
-import type {Element, Node} from "./dom.ts";
+import {serializeCSSIdentifier, serializeCSSString} from "./cssvalues.ts";
 import {
-	getParagraphDirection,
-	splitOnASCIIWhitespace,
-	toASCIILowercase,
-} from "./text.ts";
+	createStaticNodeList,
+	Document,
+	DocumentFragment,
+	domError,
+	Element,
+	getClassTokens,
+	getHeadingLevel,
+	getMeterLevel,
+	getPartNames,
+	getRangeMatch,
+	getShadowHost,
+	getSlotOf,
+	getUserValidityMatch,
+	getValidityMatch,
+	hasCustomState,
+	hasFocus,
+	hasFocusWithin,
+	isActive,
+	isActuallyDisabled,
+	isCheckedControl,
+	isDefaultControl,
+	isDefinedElement,
+	isFocusVisible,
+	isFormAssociatedCustom,
+	isFullscreenElement,
+	isHovered,
+	isHTMLNode,
+	isIndeterminateControl,
+	isInQuirksMode,
+	isMeterValue,
+	isModalDialog,
+	isOpenElement,
+	isPlaceholderShown,
+	isShadowRoot,
+	isShowingPopover,
+	isTargetElement,
+	type Node,
+	READONLY_INPUT_TYPES,
+	REQUIRED_INPUT_TYPES,
+} from "./dom.ts";
+import {splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";
 import {
 	CDATA_SECTION_NODE,
 	DOCUMENT_NODE,
 	ELEMENT_NODE,
 	getAttributeList,
 	getAttributeValue,
+	getDirectionality,
 	getElementChildren,
 	getFirstChildNode,
 	getLocalName,
@@ -32,53 +69,6 @@ import {
 	XML_NAMESPACE,
 } from "./tree.ts";
 
-/**
- * What the matcher asks the DOM about an element's state: focus, hover,
- * a form control's validity and the rest, which only dom.ts can answer.
- * dom.ts hands them over as it loads, so this module never imports it.
- */
-type ElementStates = Pick<
-	typeof DOM,
-	"getClassTokens" |
-	"getHeadingLevel" |
-	"getMeterLevel" |
-	"getPartNames" |
-	"getRangeMatch" |
-	"getShadowHost" |
-	"getSlotOf" |
-	"getUserValidityMatch" |
-	"getValidityMatch" |
-	"hasCustomState" |
-	"hasFocus" |
-	"hasFocusWithin" |
-	"isActive" |
-	"isActuallyDisabled" |
-	"isCheckedControl" |
-	"isDefaultControl" |
-	"isDefinedElement" |
-	"isFocusVisible" |
-	"isFormAssociatedCustom" |
-	"isFullscreenElement" |
-	"isHovered" |
-	"isHTMLNode" |
-	"isIndeterminateControl" |
-	"isInQuirksMode" |
-	"isMeterValue" |
-	"isModalDialog" |
-	"isOpenElement" |
-	"isPlaceholderShown" |
-	"isShowingPopover" |
-	"isTargetElement" |
-	"READONLY_INPUT_TYPES" |
-	"REQUIRED_INPUT_TYPES"
->;
-
-let states: ElementStates;
-
-export function setElementStates(given: ElementStates): void {
-	states = given;
-}
-
 // CSS Selectors: the language, and the matcher a selector compiles to.
 // css-tree parses the selector. It is checked against the pseudo-classes
 // and pseudo-elements this engine knows and compiled into one closure per
@@ -86,8 +76,7 @@ export function setElementStates(given: ElementStates): void {
 // document state around it: which element the pointer is over, which has
 // focus, what a shadow root's host is, whether a dialog is modal. A bug
 // in a pseudo-class is a bug in one function rather than in generated
-// source. getParagraphDirection finds the first strong character for
-// `:dir(auto)`.
+// source.
 // Matching runs right to left, from the subject compound outwards, which
 // makes a long descendant selector cheap: the first compound that fails
 // ends the walk.
@@ -978,7 +967,7 @@ function compileSimple(
 				if (value === null) {
 					return false;
 				}
-				return states.isInQuirksMode(element)
+				return isInQuirksMode(element)
 					? toASCIILowercase(value) === folded
 					: value === id;
 			});
@@ -992,8 +981,8 @@ function compileSimple(
 			compound.classes.push(name);
 			const folded = toASCIILowercase(name);
 			compound.tests.push((element) => {
-				const tokens = states.getClassTokens(element);
-				if (!states.isInQuirksMode(element)) {
+				const tokens = getClassTokens(element);
+				if (!isInQuirksMode(element)) {
 					return tokens.has(name);
 				}
 				for (const token of tokens) {
@@ -1101,7 +1090,7 @@ function compileType(
 		}
 		return (
 			elementNamespace === HTML_NAMESPACE &&
-			states.isHTMLNode(element) &&
+			isHTMLNode(element) &&
 			toASCIILowercase(elementLocal) === folded
 		);
 	});
@@ -1185,7 +1174,7 @@ function compileAttribute(
 	// HTML document lowercases its attribute names.
 	const read = (element: Element): string | null => {
 		const fold =
-			getNamespace(element) === HTML_NAMESPACE && states.isHTMLNode(element);
+			getNamespace(element) === HTML_NAMESPACE && isHTMLNode(element);
 		const attributes = getAttributeList(element);
 		for (let index = 0; index < attributes.length; index++) {
 			const attribute = attributes[index];
@@ -1226,7 +1215,7 @@ function compileAttribute(
 			flags === "i" ||
 			(flags === "" &&
 				getNamespace(element) === HTML_NAMESPACE &&
-				states.isHTMLNode(element) &&
+				isHTMLNode(element) &&
 				CASE_INSENSITIVE_ATTRIBUTES.has(folded));
 		const subject = insensitive ? toASCIILowercase(value) : value;
 		const target = insensitive ? foldedWanted : wanted;
@@ -1277,45 +1266,45 @@ const PSEUDO_CLASS_TESTS: Readonly<Record<string, Predicate>> = {
 	// A terminal has never recorded a visited link, and answering would
 	// leak history even if it had.
 	visited: matchNothing,
-	target: (element) => states.isTargetElement(element),
-	hover: (element) => states.isHovered(element),
+	target: (element) => isTargetElement(element),
+	hover: (element) => isHovered(element),
 	// Between a mouse press and its release, which a terminal's mouse
 	// reporting sends apart.
-	active: (element) => states.isActive(element),
-	focus: (element) => states.hasFocus(element),
-	"focus-visible": (element) => states.isFocusVisible(element),
-	"focus-within": (element) => states.hasFocusWithin(element),
+	active: (element) => isActive(element),
+	focus: (element) => hasFocus(element),
+	"focus-visible": (element) => isFocusVisible(element),
+	"focus-within": (element) => hasFocusWithin(element),
 	// A dialog shown modally, or an element in fullscreen.
 	modal: (element) =>
-		states.isModalDialog(element) || states.isFullscreenElement(element),
-	"popover-open": (element) => states.isShowingPopover(element),
-	fullscreen: (element) => states.isFullscreenElement(element),
-	defined: (element) => states.isDefinedElement(element),
-	open: (element) => states.isOpenElement(element),
-	closed: (element) => canOpen(element) && !states.isOpenElement(element),
-	checked: (element) => states.isCheckedControl(element),
-	indeterminate: (element) => states.isIndeterminateControl(element),
-	"low-value": (element) => states.isMeterValue(element, "low"),
-	"high-value": (element) => states.isMeterValue(element, "high"),
-	"optimal-value": (element) => states.getMeterLevel(element) === "optimum",
+		isModalDialog(element) || isFullscreenElement(element),
+	"popover-open": (element) => isShowingPopover(element),
+	fullscreen: (element) => isFullscreenElement(element),
+	defined: (element) => isDefinedElement(element),
+	open: (element) => isOpenElement(element),
+	closed: (element) => canOpen(element) && !isOpenElement(element),
+	checked: (element) => isCheckedControl(element),
+	indeterminate: (element) => isIndeterminateControl(element),
+	"low-value": (element) => isMeterValue(element, "low"),
+	"high-value": (element) => isMeterValue(element, "high"),
+	"optimal-value": (element) => getMeterLevel(element) === "optimum",
 	"-moz-meter-optimum": (element) =>
-		states.getMeterLevel(element) === "optimum",
+		getMeterLevel(element) === "optimum",
 	"-moz-meter-sub-optimum": (element) =>
-		states.getMeterLevel(element) === "suboptimum",
+		getMeterLevel(element) === "suboptimum",
 	"-moz-meter-sub-sub-optimum": (element) =>
-		states.getMeterLevel(element) === "even-less-good",
-	"placeholder-shown": (element) => states.isPlaceholderShown(element),
-	default: (element) => states.isDefaultControl(element),
-	disabled: (element) => states.isActuallyDisabled(element),
+		getMeterLevel(element) === "even-less-good",
+	"placeholder-shown": (element) => isPlaceholderShown(element),
+	default: (element) => isDefaultControl(element),
+	disabled: (element) => isActuallyDisabled(element),
 	enabled: (element) =>
-		isDisableable(element) && !states.isActuallyDisabled(element),
-	valid: (element) => states.getValidityMatch(element) === "valid",
-	invalid: (element) => states.getValidityMatch(element) === "invalid",
-	"user-valid": (element) => states.getUserValidityMatch(element) === "valid",
+		isDisableable(element) && !isActuallyDisabled(element),
+	valid: (element) => getValidityMatch(element) === "valid",
+	invalid: (element) => getValidityMatch(element) === "invalid",
+	"user-valid": (element) => getUserValidityMatch(element) === "valid",
 	"user-invalid": (element) =>
-		states.getUserValidityMatch(element) === "invalid",
-	"in-range": (element) => states.getRangeMatch(element) === "in",
-	"out-of-range": (element) => states.getRangeMatch(element) === "out",
+		getUserValidityMatch(element) === "invalid",
+	"in-range": (element) => getRangeMatch(element) === "in",
+	"out-of-range": (element) => getRangeMatch(element) === "out",
 	required: (element) =>
 		isRequirable(element) && getAttributeValue(element, "required") !== null,
 	optional: (element) =>
@@ -1394,7 +1383,7 @@ function compilePseudoClass(
 			const context = name === "host-context";
 			compound.tests.push((element, state) => {
 				const shadow = state.shadow;
-				if (shadow === null || states.getShadowHost(shadow) !== element) {
+				if (shadow === null || getShadowHost(shadow) !== element) {
 					return false;
 				}
 				if (inner === null) {
@@ -1437,21 +1426,19 @@ function compilePseudoClass(
 			// Bare, any heading. With arguments, a heading at one of the
 			// listed levels (selectors-5 §7.4).
 			if (args.length === 0) {
-				compound.tests.push(
-					(element) => states.getHeadingLevel(element) !== null,
-				);
+				compound.tests.push((element) => getHeadingLevel(element) !== null);
 				return;
 			}
 			const levels = getIntegerArguments(args, "heading");
 			compound.tests.push((element) => {
-				const level = states.getHeadingLevel(element);
+				const level = getHeadingLevel(element);
 				return level !== null && levels.includes(level);
 			});
 			return;
 		}
 		case "state": {
 			const wanted = getIdentifierArgument(args, "state");
-			compound.tests.push((element) => states.hasCustomState(element, wanted));
+			compound.tests.push((element) => hasCustomState(element, wanted));
 			return;
 		}
 		default:
@@ -1619,10 +1606,10 @@ function compilePseudoElement(
 		compound.originTests = compound.tests;
 		compound.tests = [];
 		compound.pseudoElement = pseudoElement;
-		compound.origin = (element) => states.getSlotOf(element);
+		compound.origin = (element) => getSlotOf(element);
 		compound.tests.push(
 			(element, state) =>
-				states.getSlotOf(element) !== null &&
+				getSlotOf(element) !== null &&
 				inner.some((complex) => matchComplex(complex, element, state, false)),
 		);
 		return pseudoElement;
@@ -1639,9 +1626,9 @@ function compilePseudoElement(
 		compound.originTests = compound.tests;
 		compound.tests = [];
 		compound.pseudoElement = pseudoElement;
-		compound.origin = (element) => states.getShadowHost(getRoot(element));
+		compound.origin = (element) => getShadowHost(getRoot(element));
 		compound.tests.push((element) => {
-			const names = states.getPartNames(element);
+			const names = getPartNames(element);
 			for (let index = 0; index < wanted.length; index++) {
 				const name = wanted[index];
 				if (!names.includes(name)) {
@@ -1821,8 +1808,7 @@ const DISABLEABLE = new Set([
 function isDisableable(element: Element): boolean {
 	return (
 		(getNamespace(element) === HTML_NAMESPACE &&
-			DISABLEABLE.has(getLocalName(element))) ||
-		states.isFormAssociatedCustom(element)
+			DISABLEABLE.has(getLocalName(element))) || isFormAssociatedCustom(element)
 	);
 }
 
@@ -1838,9 +1824,7 @@ function isRequirable(element: Element): boolean {
 		return false;
 	}
 	// The type property, which an unknown type reads as text.
-	return states.REQUIRED_INPUT_TYPES.has(
-		(element as unknown as {type: string}).type,
-	);
+	return REQUIRED_INPUT_TYPES.has((element as unknown as {type: string}).type);
 }
 
 // `:read-write`: a text control the user can type into, or anything an
@@ -1852,10 +1836,10 @@ function isMutable(element: Element): boolean {
 			const type = name === "input"
 				? (element as unknown as {type: string}).type
 				: "text";
-			if (states.READONLY_INPUT_TYPES.has(type)) {
+			if (READONLY_INPUT_TYPES.has(type)) {
 				return (
 					getAttributeValue(element, "readonly") === null &&
-					!states.isActuallyDisabled(element)
+					!isActuallyDisabled(element)
 				);
 			}
 		}
@@ -1959,7 +1943,7 @@ function getLanguageParent(node: Element): Element | null {
 	if (parent === null) {
 		return null;
 	}
-	return isElement(parent) ? parent : states.getShadowHost(parent);
+	return isElement(parent) ? parent : getShadowHost(parent);
 }
 
 // The nearest lang attribute, climbing out of a shadow tree into its host
@@ -2016,113 +2000,11 @@ function rangeMatchesTag(range: string, tag: string): boolean {
 	return true;
 }
 
-// Elements whose text a `dir=auto` scan above them never reads.
-const OPAQUE_TO_AUTO = new Set(["bdi", "script", "style", "textarea"]);
-
-const AUTO_INPUT_TYPES = new Set([
-	"email",
-	"hidden",
-	"password",
-	"search",
-	"submit",
-	"text",
-	"url",
-]);
-
 function compileDir(args: CSSTree.SelectorNode[]): Predicate {
 	const wanted = toASCIILowercase(getIdentifierArgument(args, "dir"));
 	return (element) =>
 		getNodeType(element) === ELEMENT_NODE &&
 		getDirectionality(element) === wanted;
-}
-
-// Per HTML: the element's own `dir`, the first strong character under a
-// `dir=auto`, or the inherited direction. The first-strong scan is the
-// bidirectional algorithm's own paragraph rule, so a run of spaces,
-// digits or punctuation before the first letter decides nothing, which
-// is the point of `dir=auto`.
-export function getDirectionality(element: Element): "ltr" | "rtl" {
-	for (
-		let node: Element | null = element;
-		node !== null;
-		node = parentElement(node)
-	) {
-		const stated = getDeclaredDirection(node);
-		if (stated === "ltr" || stated === "rtl") {
-			return stated;
-		}
-		if (stated === "auto") {
-			return getAutoDirection(node);
-		}
-	}
-	return "ltr";
-}
-
-// Includes `bdi`'s default.
-function getDeclaredDirection(element: Element): "ltr" | "rtl" | "auto" | null {
-	if (getNodeType(element) !== ELEMENT_NODE) {
-		return null;
-	}
-	const html = getNamespace(element) === HTML_NAMESPACE;
-	const value = toASCIILowercase(getAttributeValue(element, "dir") ?? "");
-	if (html && (value === "ltr" || value === "rtl" || value === "auto")) {
-		return value;
-	}
-	// A bdi with no direction of its own is what `dir=auto` was invented
-	// for. It isolates its content and reads the direction from it.
-	return html && getLocalName(element) === "bdi" ? "auto" : null;
-}
-
-function getAutoDirection(element: Element): "ltr" | "rtl" {
-	if (getNamespace(element) === HTML_NAMESPACE) {
-		const name = getLocalName(element);
-		if (name === "input") {
-			const type = toASCIILowercase(
-				getAttributeValue(element, "type") ?? "text",
-			);
-			if (type === "tel") {
-				return "ltr";
-			}
-			if (!AUTO_INPUT_TYPES.has(type)) {
-				return "ltr";
-			}
-			return getParagraphDirection(getAttributeValue(element, "value") ?? "");
-		}
-		if (name === "textarea") {
-			return getParagraphDirection(getTextUnder(element, true));
-		}
-	}
-	return getParagraphDirection(getTextUnder(element, false));
-}
-
-function getTextUnder(element: Element, all: boolean): string {
-	let text = "";
-	for (
-		let child = getFirstChildNode(element);
-		child !== null;
-		child = getNextSiblingNode(child)
-	) {
-		if (
-			getNodeType(child) === TEXT_NODE ||
-			getNodeType(child) === CDATA_SECTION_NODE
-		) {
-			text += child.nodeValue ?? "";
-			continue;
-		}
-		if (!isElement(child) || all) {
-			continue;
-		}
-		// A child that states its own direction, and one that isolates its
-		// content, both keep their text out of the scan above them.
-		if (
-			OPAQUE_TO_AUTO.has(getLocalName(child)) ||
-			getDeclaredDirection(child) !== null
-		) {
-			continue;
-		}
-		text += getTextUnder(child, false);
-	}
-	return text;
 }
 
 // Matches right to left.
@@ -2246,7 +2128,7 @@ function getParentStep(
 	element: Element,
 	state: MatchState,
 ): {element: Element; featureless: boolean} | null {
-	if (state.shadow !== null && states.getShadowHost(state.shadow) === element) {
+	if (state.shadow !== null && getShadowHost(state.shadow) === element) {
 		return null;
 	}
 	const parent = getParentNode(element);
@@ -2260,7 +2142,7 @@ function getParentStep(
 	// the host is featureless. Only `:host` and its two functional forms can
 	// match it.
 	if (state.shadow !== null && parent === state.shadow) {
-		const host = states.getShadowHost(parent);
+		const host = getShadowHost(parent);
 		return host === null ? null : {element: host, featureless: true};
 	}
 	return null;
@@ -2279,7 +2161,7 @@ function hasMatch(
 	// Asked of the host from inside its shadow tree, :has() searches that
 	// tree, and the answer is not the one a light-tree rule would get.
 	const hostOfShadow =
-		state.shadow !== null && states.getShadowHost(state.shadow) === element;
+		state.shadow !== null && getShadowHost(state.shadow) === element;
 	const store = cacheable && !hostOfShadow ? state.hasResults : null;
 	let answers = store?.get(element);
 	const known = answers?.get(inner);
@@ -2307,7 +2189,7 @@ function findHasMatch(
 	// to.
 	const inside: MatchState = {...state, anchor: element};
 	const hostOfShadow =
-		state.shadow !== null && states.getShadowHost(state.shadow) === element;
+		state.shadow !== null && getShadowHost(state.shadow) === element;
 	for (let index = 0; index < inner.length; index++) {
 		const complex = inner[index];
 		const leading = complex.combinators[0] ?? " ";
@@ -2662,4 +2544,456 @@ function matchesUnder(
 		}
 	}
 	return false;
+}
+
+function serializeIdentifierSource(name: string): string {
+	return serializeCSSIdentifier(CSSTree.ident.decode(name));
+}
+
+function serializeQualifiedName(
+	name: string,
+	namespaces: SelectorNamespaces | undefined,
+	attribute = false,
+): string {
+	const bar = name.lastIndexOf("|");
+	const local = bar === -1 ? name : name.slice(bar + 1);
+	const prefix = bar === -1 ? null : name.slice(0, bar);
+	const localText = local === "*" ? "*" : serializeIdentifierSource(local);
+	if (prefix === null) {
+		return localText;
+	}
+	// A prefix is written only where it says something an unprefixed name
+	// does not. `*|E` means "any namespace", which is what `E` already means
+	// with no default namespace declared, and a prefix bound to the default
+	// namespace resolves to the same namespace `E` does.
+	const declared = namespaces?.default ?? null;
+	if (prefix === "*") {
+		return declared === null && !attribute ? localText : `*|${localText}`;
+	}
+	if (prefix === "") {
+		// `|E` means "no namespace", which a bare `E` never means, whether or
+		// not a default namespace was declared, so the bar stays. An attribute
+		// is the exception: an unprefixed attribute is already in no namespace,
+		// so `[|attr]` and `[attr]` are the same selector.
+		return attribute ? localText : `|${localText}`;
+	}
+	const decoded = CSSTree.ident.decode(prefix);
+	if (
+		!attribute &&
+		declared !== null &&
+		namespaces?.prefixes.get(decoded) === declared
+	) {
+		return localText;
+	}
+	return `${serializeCSSIdentifier(decoded)}|${localText}`;
+}
+
+export function serializeSelectorList(
+	list: CSSTree.SelectorNode,
+	namespaces?: SelectorNamespaces,
+): string {
+	return getChildren(list)
+		.map((selector) => serializeSelector(selector, namespaces))
+		.join(", ");
+}
+
+function serializeSelector(
+	selector: CSSTree.SelectorNode,
+	namespaces: SelectorNamespaces | undefined,
+): string {
+	let out = "";
+	const parts = getChildren(selector);
+	for (const [index, part] of parts.entries()) {
+		// A universal selector adds nothing to the compound around it, so it is
+		// written only when it stands alone.
+		if (part.type === "TypeSelector") {
+			const text = serializeQualifiedName(part.name as string, namespaces);
+			const next = parts[index + 1];
+			const alone = !next || next.type === "Combinator";
+			if (text === "*" && !alone) {
+				continue;
+			}
+			out += text;
+			continue;
+		}
+		out += serializeSimpleSelector(part, namespaces);
+	}
+	// A nested selector may open with a combinator, which serializes
+	// without the space that would separate it from a compound before it.
+	return out.trimStart();
+}
+
+function serializeSimpleSelector(
+	node: CSSTree.SelectorNode,
+	namespaces: SelectorNamespaces | undefined,
+): string {
+	switch (node.type) {
+		case "TypeSelector":
+			return serializeQualifiedName(node.name as string, namespaces);
+		case "ClassSelector":
+			return `.${serializeIdentifierSource(node.name as string)}`;
+		case "IdSelector":
+			return `#${serializeIdentifierSource(node.name as string)}`;
+		case "NestingSelector":
+			return "&";
+		case "Combinator": {
+			const name = node.name as string;
+			return name === " " ? " " : ` ${name} `;
+		}
+		case "AttributeSelector": {
+			const name = node.name as {name: string};
+			let out = `[${serializeQualifiedName(name.name, undefined, true)}`;
+			if (node.matcher && node.value) {
+				const value = node.value.type === "String"
+					? (node.value.value ?? "")
+					: (node.value.name ?? "");
+				out += `${node.matcher}${serializeCSSString(value)}`;
+				if (node.flags) {
+					out += ` ${toASCIILowercase(node.flags)}`;
+				}
+			}
+			return `${out}]`;
+		}
+		case "PseudoClassSelector":
+		case "PseudoElementSelector": {
+			// A CSS 2 pseudo-element may be written with one colon. It
+			// serializes with two, the spelling every pseudo-element has.
+			const decoded = pseudoName(node.name as string);
+			const element =
+				node.type === "PseudoElementSelector" || isLegacyPseudoElement(decoded);
+			const colons = element ? "::" : ":";
+			const name = serializeCSSIdentifier(decoded);
+			const args = getChildren(node);
+			if (args.length === 0) {
+				return `${colons}${name}`;
+			}
+			const text = args
+				.map((argument) => serializeSelectorArgument(argument, namespaces))
+				.join(", ");
+			return `${colons}${name}(${text})`;
+		}
+		default:
+			return "";
+	}
+}
+
+function serializeSelectorArgument(
+	node: CSSTree.SelectorNode,
+	namespaces: SelectorNamespaces | undefined,
+): string {
+	switch (node.type) {
+		case "SelectorList":
+			return serializeSelectorList(node, namespaces);
+		case "Selector":
+			return serializeSelector(node, namespaces);
+		case "Nth": {
+			const nth = node.nth
+				? serializeSelectorArgument(node.nth, namespaces)
+				: "";
+			const of = node.selector
+				? ` of ${serializeSelectorList(node.selector, namespaces)}`
+				: "";
+			return `${nth}${of}`;
+		}
+		case "AnPlusB":
+			return serializeAnPlusB(node.a ?? null, node.b ?? null);
+		case "Identifier": {
+			// `even` and `odd` are An+B written in words.
+			const word = toASCIILowercase((node.name as string) ?? "");
+			if (word === "even") {
+				return "2n";
+			}
+			if (word === "odd") {
+				return "2n+1";
+			}
+			return serializeIdentifierSource((node.name as string) ?? "");
+		}
+		case "String":
+			return serializeCSSString(node.value?.value ?? "");
+		case "Raw": {
+			const text = String((node as {value?: string}).value ?? "").trim();
+			// An argument that is one identifier (`::highlight(name)`,
+			// `:lang(ja)`) serializes as the identifier its escapes spell.
+			// Anything else the parser passed through whole stays as written.
+			return /^-?(?:[-\w\u0080-\uFFFF]|\\[^\n])+$/.test(text) &&
+				!/^-?\d/.test(text)
+				? serializeIdentifierSource(text)
+				: text;
+		}
+		default:
+			return "";
+	}
+}
+
+// The one spelling CSSOM writes: `2n`, `2n+1`, `-n+5`, `10`.
+function serializeAnPlusB(a: string | null, b: string | null): string {
+	if (a === null) {
+		return String(Number(b ?? 0));
+	}
+	const step = Number(a);
+	let out = step === 1 ? "n" : step === -1 ? "-n" : `${step}n`;
+	const offset = Number(b ?? 0);
+	if (offset > 0) {
+		out += `+${offset}`;
+	} else if (offset < 0) {
+		out += `${offset}`;
+	}
+	return out;
+}
+
+// "" means the argument names no pseudo-element and is ignored, which
+// is how getComputedStyle(el, "before") returns the element's own
+// style. Null means it names something that is not a pseudo-element, and
+// the result is an empty declaration.
+export function parsePseudoElementArgument(text: string): string | null {
+	if (!text.startsWith(":")) {
+		return "";
+	}
+	const double = text.startsWith("::");
+	let name = text.slice(double ? 2 : 1);
+	// CSS tokenization closes a function left open at the end of the input,
+	// so `::highlight( name ` names the same pseudo-element as
+	// `::highlight(name)`. Anything after the name that is not inside a
+	// function is a trailing token, and a trailing token is not part of the
+	// selector.
+	let open = 0;
+	for (let index = 0; index < name.length; index++) {
+		const char = name[index];
+		if (char === "\\") {
+			index++;
+		} else if (char === "(") {
+			open++;
+		} else if (char === ")") {
+			open--;
+		} else if (char === "," && open === 0) {
+			// A comma outside the arguments starts a second selector, and a
+			// list of selectors names no single pseudo-element.
+			return null;
+		}
+	}
+	if (open > 0) {
+		name += ")".repeat(open);
+	} else if (name !== name.trimEnd()) {
+		return null;
+	}
+	// One colon is the CSS 2 spelling, which only the four CSS 2
+	// pseudo-elements accept.
+	if (!double && !isLegacyPseudoElement(pseudoName(name))) {
+		return null;
+	}
+	const selectors = parseSelectorList(`*::${name}`);
+	if (!selectors) {
+		return null;
+	}
+	// One pseudo-element, not a list of them.
+	const list = getChildren(selectors);
+	if (list.length !== 1) {
+		return null;
+	}
+	const compound = getChildren(list[0] ?? {type: ""});
+	const pseudo = compound[compound.length - 1];
+	if (
+		compound.length !== 2 || !pseudo || pseudo.type !== "PseudoElementSelector"
+	) {
+		return null;
+	}
+	return serializeSimpleSelector(pseudo, undefined);
+}
+
+// A nested rule's selector, made absolute against the rule it is nested
+// in (css-nesting-1 §3). Each `&` stands for the parent's whole list, as
+// :is() does, which also gives it the list's specificity. A selector with
+// no `&` reaches down from the parent, or across from it when it opens
+// with a combinator.
+export function resolveNestedSelector(
+	selector: string,
+	parent: string,
+): string {
+	const replacement = `:is(${parent})`;
+	let out = "";
+	let found = false;
+	let quote = "";
+	let brackets = 0;
+	for (let index = 0; index < selector.length; index++) {
+		const char = selector[index];
+		if (char === "\\") {
+			out += selector.slice(index, index + 2);
+			index++;
+			continue;
+		}
+		if (quote) {
+			if (char === quote) {
+				quote = "";
+			}
+		} else if (char === '"' || char === "'") {
+			quote = char;
+		} else if (char === "[") {
+			brackets++;
+		} else if (char === "]") {
+			brackets--;
+		} else if (char === "&" && brackets === 0) {
+			out += replacement;
+			found = true;
+			continue;
+		}
+		out += char;
+	}
+	if (found) {
+		return out;
+	}
+	return `${replacement} ${selector.trim()}`;
+}
+
+export function splitSelectorList(text: string): string[] {
+	const selectors: string[] = [];
+	let depth = 0;
+	let start = 0;
+	let quote = "";
+	for (let index = 0; index < text.length; index++) {
+		const char = text[index];
+		if (quote) {
+			if (char === "\\") {
+				index++;
+			} else if (char === quote) {
+				quote = "";
+			}
+		} else if (char === '"' || char === "'") {
+			quote = char;
+		} else if (char === "(" || char === "[") {
+			depth++;
+		} else if (char === ")" || char === "]") {
+			depth--;
+		} else if (char === "," && depth === 0) {
+			selectors.push(text.slice(start, index).trim());
+			start = index + 1;
+		}
+	}
+	selectors.push(text.slice(start).trim());
+	return selectors.filter(Boolean);
+}
+
+// A prefix no `@namespace` declared names no namespace, and a selector
+// using one does not parse. The prefixes stay in the selector, and the
+// matcher resolves them against the sheet's map.
+export function namespacePrefixesDeclared(
+	selector: string,
+	namespaces: SelectorNamespaces | undefined,
+): boolean {
+	try {
+		compileSelector(selector, {namespaces, pseudoElements: true});
+		return true;
+	} catch (_err) {
+		return false;
+	}
+}
+
+// A selector this engine cannot read selects nothing and is dropped.
+export function compileSelectors(
+	text: string,
+	options: {namespaces?: SelectorNamespaces; relative?: boolean},
+): CompiledSelector[] {
+	const compiled: CompiledSelector[] = [];
+	for (const selector of splitSelectorList(text)) {
+		try {
+			compiled.push(compileSelector(selector, options));
+		} catch (_err) {
+			// A prelude sliced out of its at-rule has passed no grammar check.
+		}
+	}
+	return compiled;
+}
+
+// A query's `:scope` is the node, and its `:host` the host of the shadow
+// tree the node is in.
+function getQueryOptions(node: Node): MatchOptions {
+	const root = getRoot(node);
+	return {scope: node, shadow: isShadowRoot(root) ? root : null};
+}
+
+/** A selector the matcher rejects becomes a SyntaxError, per the DOM. */
+function asSyntaxError(error: unknown): unknown {
+	return error instanceof SelectorError
+		? domError("SyntaxError", error.message)
+		: error;
+}
+
+function elementMatches(this: Element, selectors: string): boolean {
+	if (arguments.length < 1) {
+		throw new TypeError("matches needs a selector");
+	}
+	try {
+		return matchesSelector(this, String(selectors), getQueryOptions(this));
+	} catch (error) {
+		throw asSyntaxError(error);
+	}
+}
+
+Object.defineProperties(Element.prototype, {
+	matches: {
+		value: elementMatches,
+		configurable: true,
+		enumerable: true,
+		writable: true,
+	},
+	webkitMatchesSelector: {
+		value: elementMatches,
+		configurable: true,
+		enumerable: true,
+		writable: true,
+	},
+	closest: {
+		value(this: Element, selectors: string): Element | null {
+			if (arguments.length < 1) {
+				throw new TypeError("closest needs a selector");
+			}
+			try {
+				// `:scope` refers to the element closest() was called on, for
+				// every ancestor it tries.
+				return closestSelector(this, String(selectors), getQueryOptions(this));
+			} catch (error) {
+				throw asSyntaxError(error);
+			}
+		},
+		configurable: true,
+		enumerable: true,
+		writable: true,
+	},
+});
+
+const queryMembers: PropertyDescriptorMap = {
+	querySelector: {
+		value(this: Node, selectors: string): Element | null {
+			if (arguments.length < 1) {
+				throw new TypeError("querySelector needs a selector");
+			}
+			try {
+				return selectFirst(this, String(selectors), getQueryOptions(this));
+			} catch (error) {
+				throw asSyntaxError(error);
+			}
+		},
+		configurable: true,
+		enumerable: true,
+		writable: true,
+	},
+	querySelectorAll: {
+		value(this: Node, selectors: string): globalThis.NodeList {
+			if (arguments.length < 1) {
+				throw new TypeError("querySelectorAll needs a selector");
+			}
+			try {
+				return createStaticNodeList(
+					selectAll(this, String(selectors), getQueryOptions(this)),
+				);
+			} catch (error) {
+				throw asSyntaxError(error);
+			}
+		},
+		configurable: true,
+		enumerable: true,
+		writable: true,
+	},
+};
+for (const type of [Document, DocumentFragment, Element]) {
+	Object.defineProperties(type.prototype, queryMembers);
 }

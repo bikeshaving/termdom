@@ -11,15 +11,21 @@ import {
 	type CompiledCompound,
 	type CompiledSelector,
 	compileSelector,
+	compileSelectors,
 	type FilteredSiblingIndexes,
 	type HasResults,
 	matchesCompiled,
 	matchesCompound,
+	namespacePrefixesDeclared,
 	opensWithCombinator,
+	parsePseudoElementArgument,
 	parseSelectorList,
+	resolveNestedSelector,
 	selectAllCompiled,
 	type SelectorNamespaces,
+	serializeSelectorList,
 	type SiblingIndexes,
+	splitSelectorList,
 	writesCombinator,
 } from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
@@ -886,8 +892,8 @@ const CSSNamespace = {
 			throw typeError("supports requires a condition or a property");
 		}
 		return arguments.length === 1
-			? CSSValues.cssSupports(conditionOrProperty)
-			: CSSValues.cssSupports(conditionOrProperty, value);
+			? cssSupports(conditionOrProperty)
+			: cssSupports(conditionOrProperty, value);
 	},
 };
 // A namespace object's class string is its name, and is not writable.
@@ -897,6 +903,116 @@ Object.defineProperty(CSSNamespace, Symbol.toStringTag, {
 	enumerable: false,
 	configurable: true,
 });
+
+function supportsCondition(text: string): boolean {
+	let nodes: CSSTree.SupportsNode[];
+	try {
+		const ast = CSSTree.parse(text, {
+			context: "atrulePrelude",
+			atrule: "supports",
+			positions: true,
+		}) as unknown as {children?: {toArray(): CSSTree.SupportsNode[]} | null};
+		nodes = ast.children ? ast.children.toArray() : [];
+	} catch (_err) {
+		return false;
+	}
+	if (nodes.length !== 1 || nodes[0].type !== "Condition") {
+		return false;
+	}
+	return supportsConditionMatches(nodes[0], text);
+}
+
+// css-conditional-3's grammar is narrow: `not` opens its own condition,
+// a joined condition uses `and` throughout or `or` throughout, and
+// operands and joiners alternate. A condition outside that grammar
+// supports nothing.
+function supportsConditionMatches(
+	condition: CSSTree.SupportsNode,
+	source: string,
+): boolean {
+	let matches: boolean | null = null;
+	let joiner: string | null = null;
+	let negate = false;
+	let awaited = true;
+	for (const part of condition.children?.toArray() ?? []) {
+		if (part.type === "Identifier") {
+			const word = toASCIILowercase(part.name ?? "");
+			if (word === "not") {
+				if (matches !== null || negate || !awaited) {
+					return false;
+				}
+				negate = true;
+				continue;
+			}
+			if ((word !== "and" && word !== "or") || awaited) {
+				return false;
+			}
+			if (joiner !== null && joiner !== word) {
+				return false;
+			}
+			joiner = word;
+			awaited = true;
+			continue;
+		}
+		if (!awaited || (joiner !== null && matches === null)) {
+			return false;
+		}
+		let operand = supportsOperandMatches(part, source);
+		if (negate) {
+			operand = !operand;
+		}
+		matches = matches === null
+			? operand
+			: joiner === "or" ? matches || operand : matches && operand;
+		awaited = false;
+	}
+	// A negated operand is a whole condition, so nothing may be joined to
+	// it.
+	if (awaited || matches === null || (negate && joiner !== null)) {
+		return false;
+	}
+	return matches;
+}
+
+// A condition of any other shape (font-format(), font-tech()) is not
+// supported.
+function supportsOperandMatches(
+	part: CSSTree.SupportsNode,
+	source: string,
+): boolean {
+	const getSlice = (
+		node: CSSTree.SupportsNode | null | undefined,
+	): string | null =>
+		node?.loc ? source.slice(node.loc.start.offset, node.loc.end.offset) : null;
+	if (part.type === "Condition") {
+		return supportsConditionMatches(part, source);
+	}
+	if (part.type === "SupportsDeclaration") {
+		const value = getSlice(part.declaration?.value);
+		return (
+			value !== null &&
+			CSSValues.supportsDeclaration(part.declaration?.property ?? "", value)
+		);
+	}
+	// `selector(...)` asks whether a selector parses, which is exactly what
+	// the cascade's own selector parser decides.
+	if (part.type === "FeatureFunction" && part.feature === "selector") {
+		const selector = getSlice(part.value);
+		return selector !== null && parseSelectorList(selector) !== null;
+	}
+	return false;
+}
+
+// The one-argument form parses its text as a condition, and failing
+// that, as a condition with the parentheses left off. That is
+// css-conditional-3's pair of steps.
+function cssSupports(conditionOrProperty: string, value?: string): boolean {
+	if (value === undefined) {
+		const condition = String(conditionOrProperty).trim();
+		return supportsCondition(condition) || supportsCondition(`(${condition})`);
+	}
+	return CSSValues.supportsDeclaration(conditionOrProperty, value);
+}
 
 // The highlight registry belongs to one document, so each window gets a
 // CSS of its own. A namespace object's members are its own properties,
@@ -2205,7 +2321,7 @@ class CSSStyleRule extends CSSGroupingRule {
 	get selectorText(): string {
 		const slots = _(this);
 		return (
-			slots.selectorText ??= CSSValues.serializeSelectorList(
+			slots.selectorText ??= serializeSelectorList(
 				slots.selectors,
 				getSheetNamespaces(this.parentStyleSheet),
 			)
@@ -3864,8 +3980,7 @@ function convertRule(
 		// A prefix no @namespace declared names no namespace, and a selector
 		// using one does not parse.
 		if (
-			prelude.includes("|") &&
-			!CSSValues.namespacePrefixesDeclared(prelude, namespaces)
+			prelude.includes("|") && !namespacePrefixesDeclared(prelude, namespaces)
 		) {
 			return null;
 		}
@@ -10261,7 +10376,7 @@ function getResolvedStyle(
 
 	let pseudoElement = "";
 	if (pseudoElt) {
-		const parsed = CSSValues.parsePseudoElementArgument(String(pseudoElt));
+		const parsed = parsePseudoElementArgument(String(pseudoElt));
 		// ::part() and ::slotted() name other elements, which have styles of
 		// their own, so the element has no such pseudo-element to report.
 		if (
@@ -12247,14 +12362,12 @@ function readScopeCondition(rule: CSSScopeRule): CSSValues.ScopeCondition {
 	const start = rule.start;
 	const owner = rule.parentStyleSheet?.ownerNode ?? null;
 	return {
-		roots: start === null
-			? null
-			: CSSValues.compileSelectors(start, {namespaces}),
+		roots: start === null ? null : compileSelectors(start, {namespaces}),
 		rootsInOuter: start === null
 			? []
-			: CSSValues.compileSelectors(start, {namespaces, relative: true}),
+			: compileSelectors(start, {namespaces, relative: true}),
 		limits: rule.end
-			? CSSValues.compileSelectors(rule.end, {namespaces, relative: true})
+			? compileSelectors(rule.end, {namespaces, relative: true})
 			: [],
 		owner: owner ? owner.parentElement : null,
 	};
@@ -12274,11 +12387,9 @@ function parseStyleRule(
 	// `#a::before, #b` is one pseudo rule and one ordinary rule.
 	const block = getDeclarationBlock(styleRule.style);
 	const namespaces = getSheetNamespaces(styleRule.parentStyleSheet);
-	const selectors = CSSValues.splitSelectorList(styleRule.selectorText)
+	const selectors = splitSelectorList(styleRule.selectorText)
 		.map((selector) =>
-			parent === null
-				? selector
-				: CSSValues.resolveNestedSelector(selector, parent),
+			parent === null ? selector : resolveNestedSelector(selector, parent),
 		);
 	for (const selector of selectors) {
 		parseSelector(
@@ -12315,7 +12426,7 @@ function parseNestedRules(
 		if (rule instanceof CSSNestedDeclarations) {
 			const block = getDeclarationBlock(rule.style);
 			const namespaces = getSheetNamespaces(rule.parentStyleSheet);
-			for (const selector of CSSValues.splitSelectorList(parent)) {
+			for (const selector of splitSelectorList(parent)) {
 				parseSelector(
 					cascade,
 					selector,
