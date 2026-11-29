@@ -7860,20 +7860,153 @@ export class Cascade {
 		return getBoxModel(element);
 	}
 
+	// Focus is not a mutation, and nothing else invalidates. The cached
+	// declarations of the two moved elements hold rule sets matched BEFORE
+	// the move, so a :focus rule would never apply or stop applying.
 	handleFocusChange(...elements: Array<Element | null>): void {
-		handleFocusChange(this, ...elements);
+		if (FOCUS_STATES.some((state) => hasStateRules(this, state))) {
+			restyleAll(this);
+			return;
+		}
+		for (const element of elements) {
+			// The whole flat-tree chain can observe focus (:focus-within,
+			// :host(:focus)), so every element on it goes stale together.
+			for (
+				let node: Element | null = element; node; node = flatParentElement(node)
+			) {
+				invalidateForState(this, node, FOCUS_STATES);
+			}
+		}
 	}
 
+	// State no attribute or tree records changed: a checkbox was checked, a
+	// custom element defined, a popover shown. `states` names the
+	// pseudo-classes that read it. A rule can test the state on the element
+	// itself, on an ancestor of what it styles, or before a sibling
+	// combinator, so the element's subtree and its later siblings restyle.
+	// One that tests it inside :has() can style anything, so everything
+	// restyles.
 	handleStateChange(element: Element, states: readonly string[]): void {
-		handleStateChange(this, element, states);
+		if (states.some((state) => hasStateRules(this, state))) {
+			restyleAll(this);
+			return;
+		}
+		invalidateForState(this, element, states);
+		refreshCounters(this);
+		// No mutation record describes the change, so the frame that decides
+		// whether anything needs painting is notified here. The elements
+		// restyled name their rows.
+		this.layout.invalidateFrame(false);
+	}
+
+	// The same staleness a focus move leaves, scoped to the symmetric
+	// difference of the two flat-tree chains. The shared ancestors above the
+	// fork were hovered before and are hovered still.
+	handleHoverChange(previous: Element | null, next: Element | null): void {
+		chainStateChange(this, previous, next, "hover");
+	}
+
+	// The same for the element a mouse button is held down on, which with
+	// its ancestors is :active.
+	handleActiveChange(previous: Element | null, next: Element | null): void {
+		chainStateChange(this, previous, next, "active");
 	}
 
 	handleMutations(mutations: MutationRecord[]): void {
-		handleMutations(this, mutations);
+		this.listNumberings = new WeakMap();
+		this.flatTree = null;
+		// Siblings keep their order through an attribute change, which can
+		// change only which of them an `of S` list keeps. Nor does one move an
+		// element under other ancestors, so only a class or id changes the
+		// filters, and only those it is in.
+		if (mutations.some((mutation) => mutation.type === "childList")) {
+			this.siblingIndexesForMatching = null;
+			this.ancestorFilters = new WeakMap();
+		} else {
+			for (let index = 0; index < mutations.length; index++) {
+				const {attributeName, target} = mutations[index];
+				if (attributeName === "class" || attributeName === "id") {
+					dropFiltersUnder(this, target as Element);
+				}
+			}
+		}
+		this.filteredSiblingsForMatching = null;
+		const batch: MutationBatch = {
+			rootsToSync: new Set(),
+			sheetTextChanged: false,
+			sheetsMoved: false,
+			removedElements: false,
+			changedParents: new Map(),
+			invalidated: new Map(),
+			reattached: new Map(),
+		};
+		invalidateHasAnchors(this, batch, mutations);
+		for (const mutation of mutations) {
+			if (mutation.type === "childList") {
+				handleChildListMutation(this, batch, mutation);
+			} else if (mutation.type === "attributes") {
+				handleAttributeMutation(this, batch, mutation);
+			} else if (mutation.type === "characterData") {
+				const owner = mutation.target.parentElement;
+				if (owner !== null && getHTMLLocalName(owner) === "style") {
+					noteStyleText(batch, owner);
+				}
+			}
+		}
+		for (const root of batch.rootsToSync) {
+			syncShadowRoot(this, root);
+		}
+
+		for (const [parent, from] of batch.changedParents) {
+			invalidateChildren(this, parent, from);
+		}
+		// What left the document is let go: elements given a pseudo-element,
+		// and shadow roots with their rules. A host connected again registers
+		// its root on the way in.
+		if (batch.removedElements) {
+			for (const host of this.pseudoHosts) {
+				if (!host.isConnected) {
+					this.pseudoHosts.delete(host);
+				}
+			}
+			for (const root of this.shadowRoots) {
+				if (!root.host.isConnected) {
+					this.shadowRoots.delete(root);
+					forgetShadowRoot(this, root);
+				}
+			}
+			releaseRemovedNodes(this.document);
+		}
+		refreshCounters(this);
+		if (batch.sheetTextChanged) {
+			this.syncStylesheets();
+		} else if (batch.sheetsMoved) {
+			parseStylesheetsIfStale(this);
+			// As syncStylesheets() does, for the boxes built under the styles
+			// before, even when a read in the same tick caught the sheets up.
+			const body = this.document.body;
+			if (body) {
+				this.layout.invalidate(body);
+			}
+		}
 	}
 
+	// Public because window.matchMedia uses the SAME evaluator @media
+	// does, so a stylesheet and a script can never disagree. A query that
+	// does not parse is `not all`, and the rest of its list still counts.
 	mediaQueryMatches(mediaText: string): boolean {
-		return mediaQueryMatches(this, mediaText);
+		const text = mediaText.trim();
+		if (!text) {
+			return true;
+		}
+		const queries = CSSValues.parseMediaQueryList(text);
+		if (queries) {
+			return queries.some((query) => mediaQueryNodeMatches(this, query));
+		}
+		return CSSValues.splitMediaQueryList(text).some((piece) => {
+			const parsed = CSSValues.parseMediaQueryList(piece);
+			return parsed?.length === 1 && mediaQueryNodeMatches(this, parsed[0]);
+		});
 	}
 
 	getWhiteSpace(element: Element): string {
@@ -8070,88 +8203,6 @@ function noteSheetMoved(batch: MutationBatch, style: Element | null): void {
 		batch.rootsToSync.add(root);
 	} else {
 		batch.sheetsMoved = true;
-	}
-}
-
-export function handleMutations(
-	cascade: Cascade,
-	mutations: MutationRecord[],
-): void {
-	cascade.listNumberings = new WeakMap();
-	cascade.flatTree = null;
-	// Siblings keep their order through an attribute change, which can
-	// change only which of them an `of S` list keeps. Nor does one move an
-	// element under other ancestors, so only a class or id changes the
-	// filters, and only those it is in.
-	if (mutations.some((mutation) => mutation.type === "childList")) {
-		cascade.siblingIndexesForMatching = null;
-		cascade.ancestorFilters = new WeakMap();
-	} else {
-		for (let index = 0; index < mutations.length; index++) {
-			const {attributeName, target} = mutations[index];
-			if (attributeName === "class" || attributeName === "id") {
-				dropFiltersUnder(cascade, target as Element);
-			}
-		}
-	}
-	cascade.filteredSiblingsForMatching = null;
-	const batch: MutationBatch = {
-		rootsToSync: new Set(),
-		sheetTextChanged: false,
-		sheetsMoved: false,
-		removedElements: false,
-		changedParents: new Map(),
-		invalidated: new Map(),
-		reattached: new Map(),
-	};
-	invalidateHasAnchors(cascade, batch, mutations);
-	for (const mutation of mutations) {
-		if (mutation.type === "childList") {
-			handleChildListMutation(cascade, batch, mutation);
-		} else if (mutation.type === "attributes") {
-			handleAttributeMutation(cascade, batch, mutation);
-		} else if (mutation.type === "characterData") {
-			const owner = mutation.target.parentElement;
-			if (owner !== null && getHTMLLocalName(owner) === "style") {
-				noteStyleText(batch, owner);
-			}
-		}
-	}
-	for (const root of batch.rootsToSync) {
-		syncShadowRoot(cascade, root);
-	}
-
-	for (const [parent, from] of batch.changedParents) {
-		invalidateChildren(cascade, parent, from);
-	}
-	// What left the document is let go: elements given a pseudo-element,
-	// and shadow roots with their rules. A host connected again registers
-	// its root on the way in.
-	if (batch.removedElements) {
-		for (const host of cascade.pseudoHosts) {
-			if (!host.isConnected) {
-				cascade.pseudoHosts.delete(host);
-			}
-		}
-		for (const root of cascade.shadowRoots) {
-			if (!root.host.isConnected) {
-				cascade.shadowRoots.delete(root);
-				forgetShadowRoot(cascade, root);
-			}
-		}
-		releaseRemovedNodes(cascade.document);
-	}
-	refreshCounters(cascade);
-	if (batch.sheetTextChanged) {
-		cascade.syncStylesheets();
-	} else if (batch.sheetsMoved) {
-		parseStylesheetsIfStale(cascade);
-		// As syncStylesheets() does, for the boxes built under the styles
-		// before, even when a read in the same tick caught the sheets up.
-		const body = cascade.document.body;
-		if (body) {
-			cascade.layout.invalidate(body);
-		}
 	}
 }
 
@@ -8468,73 +8519,6 @@ function invalidateSlotted(cascade: Cascade, element: Element): void {
 	}
 }
 
-// Focus is not a mutation, and nothing else invalidates. The cached
-// declarations of the two moved elements hold rule sets matched BEFORE
-// the move, so a :focus rule would never apply or stop applying.
-export function handleFocusChange(
-	cascade: Cascade,
-	...elements: Array<Element | null>
-): void {
-	if (FOCUS_STATES.some((state) => hasStateRules(cascade, state))) {
-		restyleAll(cascade);
-		return;
-	}
-	for (const element of elements) {
-		// The whole flat-tree chain can observe focus (:focus-within,
-		// :host(:focus)), so every element on it goes stale together.
-		for (
-			let node: Element | null = element; node; node = flatParentElement(node)
-		) {
-			invalidateForState(cascade, node, FOCUS_STATES);
-		}
-	}
-}
-
-// State no attribute or tree records changed: a checkbox was checked, a
-// custom element defined, a popover shown. `states` names the
-// pseudo-classes that read it. A rule can test the state on the element
-// itself, on an ancestor of what it styles, or before a sibling
-// combinator, so the element's subtree and its later siblings restyle.
-// One that tests it inside :has() can style anything, so everything
-// restyles.
-export function handleStateChange(
-	cascade: Cascade,
-	element: Element,
-	states: readonly string[],
-): void {
-	if (states.some((state) => hasStateRules(cascade, state))) {
-		restyleAll(cascade);
-		return;
-	}
-	invalidateForState(cascade, element, states);
-	refreshCounters(cascade);
-	// No mutation record describes the change, so the frame that decides
-	// whether anything needs painting is notified here. The elements
-	// restyled name their rows.
-	cascade.layout.invalidateFrame(false);
-}
-
-// The same staleness a focus move leaves, scoped to the symmetric
-// difference of the two flat-tree chains. The shared ancestors above the
-// fork were hovered before and are hovered still.
-export function handleHoverChange(
-	cascade: Cascade,
-	previous: Element | null,
-	next: Element | null,
-): void {
-	chainStateChange(cascade, previous, next, "hover");
-}
-
-// The same for the element a mouse button is held down on, which with
-// its ancestors is :active.
-export function handleActiveChange(
-	cascade: Cascade,
-	previous: Element | null,
-	next: Element | null,
-): void {
-	chainStateChange(cascade, previous, next, "active");
-}
-
 // A dirty sheet list parses first, so a value read between frames still
 // describes the current document.
 export function hoverRulesExist(cascade: Cascade): boolean {
@@ -8607,27 +8591,6 @@ export function declaredPseudoProperties(
 		return declared;
 	}
 	return null;
-}
-
-// Public because window.matchMedia uses the SAME evaluator @media
-// does, so a stylesheet and a script can never disagree. A query that
-// does not parse is `not all`, and the rest of its list still counts.
-export function mediaQueryMatches(
-	cascade: Cascade,
-	mediaText: string,
-): boolean {
-	const text = mediaText.trim();
-	if (!text) {
-		return true;
-	}
-	const queries = CSSValues.parseMediaQueryList(text);
-	if (queries) {
-		return queries.some((query) => mediaQueryNodeMatches(cascade, query));
-	}
-	return CSSValues.splitMediaQueryList(text).some((piece) => {
-		const parsed = CSSValues.parseMediaQueryList(piece);
-		return parsed?.length === 1 && mediaQueryNodeMatches(cascade, parsed[0]);
-	});
 }
 
 /** The text a list item's marker draws, or null when it draws none. */
@@ -11871,7 +11834,7 @@ function parseStyleSheet(
 		if (container.disabled) {
 			return;
 		}
-		if (!mediaQueryMatches(cascade, container.media.mediaText)) {
+		if (!cascade.mediaQueryMatches(container.media.mediaText)) {
 			return;
 		}
 	}
@@ -11879,7 +11842,7 @@ function parseStyleSheet(
 		if (implementsInterface(rule, CSSStyleRule)) {
 			parseStyleRule(cascade, rule, scope, uaOrigin, context);
 		} else if (implementsInterface(rule, CSSMediaRule)) {
-			if (mediaQueryMatches(cascade, rule.conditionText)) {
+			if (cascade.mediaQueryMatches(rule.conditionText)) {
 				parseStyleSheet(cascade, rule, scope, uaOrigin, context);
 			}
 		} else if (implementsInterface(rule, CSSSupportsRule)) {
@@ -12445,7 +12408,7 @@ function parseNestedRules(
 		} else if (implementsInterface(rule, CSSStyleRule)) {
 			parseStyleRule(cascade, rule, scope, uaOriginSheet, context, parent);
 		} else if (implementsInterface(rule, CSSMediaRule)) {
-			if (mediaQueryMatches(cascade, rule.conditionText)) {
+			if (cascade.mediaQueryMatches(rule.conditionText)) {
 				parseNestedRules(cascade, rule, parent, scope, uaOriginSheet, context);
 			}
 		} else if (implementsInterface(rule, CSSSupportsRule)) {

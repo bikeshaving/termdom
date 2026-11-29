@@ -1,11 +1,4 @@
-import {
-	type Cascade,
-	getComputedValue,
-	getViewportOverflow,
-	handleActiveChange,
-	handleFocusChange,
-	handleHoverChange,
-} from "./cssom.ts";
+import {type Cascade, getComputedValue, getViewportOverflow} from "./cssom.ts";
 import {
 	commitRangeThumb,
 	constructInternal,
@@ -752,7 +745,7 @@ function updateHoveredDocuments(input: Input, target: Element): void {
 		setHoveredElement(document, now);
 		const attached = getAttachedDocument(document);
 		if (attached !== undefined) {
-			handleHoverChange(_(attached).extra.cascade, was, now);
+			_(attached).extra.cascade.handleHoverChange(was, now);
 			if (document !== input.document) {
 				requestRender(document);
 			}
@@ -1576,7 +1569,7 @@ function setPressed(input: Input, target: Element | null): void {
 		return;
 	}
 	setActiveElement(document, target);
-	handleActiveChange(input.cascade, previous, target);
+	input.cascade.handleActiveChange(previous, target);
 	requestRender(document);
 }
 
@@ -1599,7 +1592,7 @@ function dispatchPress(
 	input.popoverPressTarget = lightDismissPress(target);
 	input.textControlDragAnchor = null;
 	if (setDocumentFocusVisible(input.document, false)) {
-		handleFocusChange(input.cascade, getFocusedElement(input.document));
+		input.cascade.handleFocusChange(getFocusedElement(input.document));
 		requestRender(input.document);
 	}
 	const mousedown = constructInternal(() =>
@@ -1803,7 +1796,7 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 	const keyCode = getLegacyKeyCode(keyName);
 
 	if (setDocumentFocusVisible(input.document, true)) {
-		handleFocusChange(input.cascade, getFocusedElement(input.document));
+		input.cascade.handleFocusChange(getFocusedElement(input.document));
 		requestRender(input.document);
 	}
 
