@@ -47,10 +47,10 @@ import {
 	declareSealedRoot,
 	implementsInterface,
 	type internals,
-	seal,
 	type Slots,
 } from "./slots.ts";
 import {getStringWidth, graphemeSegmenter, toVisualOrder} from "./text.ts";
+import {seal} from "./webidl.ts";
 
 // ---------------------------------------------------------------------------
 // What drawImage() and createPattern() take.

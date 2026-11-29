@@ -129,7 +129,6 @@ interface FamilyPlan {
 const sealedRoots = new WeakSet<Constructor>();
 // The function a page constructs a class through, and the class.
 const interfaceObjects = new WeakMap<Constructor, Constructor>();
-let sealedHook: ((target: object, type: Constructor) => void) | null = null;
 const sealedParents = new WeakMap<Constructor, Constructor>();
 const familyRoots = new WeakSet<Constructor>();
 const families = new WeakMap<Constructor, Family>();
@@ -160,15 +159,14 @@ let priorSealedType: Constructor | null = null;
 let priorSealedPlan: FamilyPlan | null = null;
 
 /**
- * Gives a newly constructed object its slots. The root class of each
- * public hierarchy calls this first in its constructor, before any state
- * is written.
+ * Gives a newly constructed object its slots, and returns the class it
+ * is sealed as.
  */
 export function seal(
 	target: object,
 	constructor: Constructor,
 	root: Constructor,
-): void {
+): Constructor {
 	let type: Constructor;
 	let plan: FamilyPlan | null;
 	if (constructor === lastSealedConstructor) {
@@ -214,8 +212,7 @@ export function seal(
 				plan.Extra === null ? null : new plan.Extra(),
 			),
 		);
-		sealedHook?.(target, type);
-		return;
+		return type;
 	}
 
 	let Record = recordTypes.get(type);
@@ -234,7 +231,7 @@ export function seal(
 	record[kObject] = target;
 	record[kType] = type;
 	new Slot(target, record);
-	sealedHook?.(target, type);
+	return type;
 }
 
 /**
@@ -253,13 +250,6 @@ export function declareInterfaceObject(
 /** Whether `value` is a function a page constructs a class through. */
 export function isInterfaceObject(value: unknown): boolean {
 	return interfaceObjects.has(value as Constructor);
-}
-
-/** Calls `hook` with each object sealed from now on, and its class. */
-export function onSeal(
-	hook: (target: object, type: Constructor) => void,
-): void {
-	sealedHook = hook;
 }
 
 /**

@@ -76,7 +76,6 @@ import {
 	type internals,
 	isSealed,
 	rememberObject,
-	seal,
 	type Slots,
 	type Step,
 	superStep,
@@ -155,6 +154,7 @@ import {
 	placeInRealm,
 	type Realm,
 	runInRealm,
+	seal,
 } from "./webidl.ts";
 
 // A document nothing draws has no cascade, and its elements no values.
