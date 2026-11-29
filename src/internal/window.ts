@@ -17,9 +17,11 @@ import {
 	cloneStructured,
 	constructOnto,
 	createWindowRegistry,
+	type CustomElementRegistry,
 	type Document,
 	DOMException,
 	HTMLAudioElement,
+	type HTMLIFrameElement,
 	HTMLImageElement,
 	parseHTMLDocument,
 	parseXMLDocument,
@@ -28,7 +30,6 @@ import {
 	runtime,
 	setAttributeByName,
 	setDocumentURL,
-	setFrameWindowFactory,
 	startPendingImages,
 	toImageDimension,
 	Window,
@@ -81,6 +82,13 @@ export function buildWindow(
 			constructOnto(realm.global, () => new Window(document))) as unknown as
 			Record<string, unknown>;
 	}
+	_(window as unknown as Window).buildFrameWindow = (
+		source,
+		url,
+		registry,
+		frame,
+	) =>
+		buildFrameWindow(window as unknown as Window, source, url, registry, frame);
 	// HTML reports an exception a timer or a microtask lets escape, as it
 	// does a listener's, and the page goes on. The runtime's own would end
 	// the process.
@@ -245,7 +253,13 @@ export function getInterfaceObjects(): ReadonlyMap<string, Constructor> {
 // runtime can make one. Its handler attributes stay inert, as a frame's
 // did before it had a realm, and its requests are the window's it is in:
 // held to the same policy, and offered to the same fetch listeners.
-setFrameWindowFactory((source, url, registry, parent, frame) => {
+function buildFrameWindow(
+	parent: Window,
+	source: string,
+	url: string,
+	registry: CustomElementRegistry,
+	frame: HTMLIFrameElement,
+): {document: Document; window: Window} | null {
 	const realm = createRealm();
 	if (realm === null) {
 		return null;
@@ -258,7 +272,7 @@ setFrameWindowFactory((source, url, registry, parent, frame) => {
 		windowSlots.parentWindow = parent;
 		windowSlots.frameOwner = frame;
 		windowSlots.realm = realm;
-		const loader = parent === null ? null : getDocumentLoader(parent);
+		const loader = getDocumentLoader(parent);
 		if (loader !== null) {
 			setDocumentLoader(window, loader);
 			(window as unknown as Record<string, unknown>).fetch = windowMember(
@@ -269,7 +283,7 @@ setFrameWindowFactory((source, url, registry, parent, frame) => {
 		}
 		return {document, window};
 	});
-});
+}
 
 /**
  * Parse a document from markup and display it in a window of its own. An

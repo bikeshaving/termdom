@@ -19208,17 +19208,14 @@ interface FrameWindowLike {
 }
 
 // A frame's document and the window that shows it, built in a realm of
-// their own, or null where the runtime cannot make a realm. window.ts
-// gives the factory, since a window is built above the DOM.
-type FrameWindowFactory = (
+// their own, or null where the runtime cannot make a realm. A window
+// holds the builder for the frames in its document.
+export type FrameWindowBuilder = (
 	source: string,
 	url: string,
 	registry: CustomElementRegistry,
-	parent: Window | null,
 	frame: HTMLIFrameElement,
 ) => {document: Document; window: Window} | null;
-
-let frameWindowFactory: FrameWindowFactory | null = null;
 
 /**
  * What draws into an element's box from a world of its own: an iframe's
@@ -19234,22 +19231,6 @@ export interface BoxRenderer {
 	// as a frame's focused field or a program puts it, or null.
 	readonly caret: Caret | null;
 	dispose(): void;
-}
-
-// Builds a frame document's engine, given the attached document the
-// iframe is in and what to call when the frame changes. index.ts gives
-// the factory, since the engine is built above the DOM.
-type FrameEngineFactory = (
-	document: Document,
-	window: Window,
-	parent: Document,
-	changed: () => void,
-) => BoxRenderer;
-
-let frameEngineFactory: FrameEngineFactory | null = null;
-
-export function setFrameEngineFactory(factory: FrameEngineFactory): void {
-	frameEngineFactory = factory;
 }
 
 // The window at the top of `window`'s frames: itself, unless it is a frame's.
@@ -19305,10 +19286,6 @@ function syncFrameIndexes(document: Document): void {
 		});
 	}
 	slots.frameIndexes = count;
-}
-
-export function setFrameWindowFactory(factory: FrameWindowFactory): void {
-	frameWindowFactory = factory;
 }
 
 // A nested document. On insertion the iframe gets a content document (its
@@ -19642,12 +19619,11 @@ function ensureFrameRenderer(frame: HTMLIFrameElement): void {
 	const document = slots.extra.contentDocument;
 	if (
 		slots.extra.frameRenderer === null &&
-		frameEngineFactory !== null &&
 		parent !== undefined &&
 		document !== null &&
 		implementsInterface(window, Window)
 	) {
-		slots.extra.frameRenderer = frameEngineFactory(
+		slots.extra.frameRenderer = _(parent).extra.buildFrameRenderer(
 			document,
 			window,
 			parent,
@@ -19677,7 +19653,9 @@ function ensureFrameDocument(frame: HTMLIFrameElement): void {
 	const registry = createWindowRegistry();
 	const parent = _(frameSlots.document).extra.defaultView as Window | null;
 	const built =
-		frameWindowFactory?.(srcdoc ?? "", url, registry, parent, frame) ?? null;
+		(parent &&
+			_(parent).buildFrameWindow?.(srcdoc ?? "", url, registry, frame)) ??
+		null;
 	if (built !== null) {
 		frameSlots.extra.contentDocument = built.document;
 		frameSlots.extra.contentWindow = built.window;
@@ -28642,6 +28620,7 @@ export interface DocumentExtra extends NodeExtra {
 	// headless document has none and behaves as a document with no browsing
 	// context.
 	render: () => Promise<void>;
+	buildFrameRenderer: DocumentEngine["buildFrameRenderer"];
 	visible: boolean;
 	// Whether the terminal has the system focus, as mode 1004 reports it.
 	// A terminal that never reports is taken as focused.
@@ -38395,6 +38374,14 @@ export interface DocumentEngine {
 	// Aborts when the TermDOM is disposed, and the document's loads with it.
 	loadSignal: globalThis.AbortSignal;
 	render(): Promise<void>;
+	// The engine of a frame's document, given the attached document the
+	// iframe is in and what to call when the frame changes.
+	buildFrameRenderer(
+		document: Document,
+		window: Window,
+		parent: Document,
+		changed: () => void,
+	): BoxRenderer;
 	reportUncaught(error: unknown): void;
 	// The page added or changed an entry of its document's history.
 	historyChanged(url: string, state: unknown, replace: boolean): void;
@@ -38419,6 +38406,7 @@ export function attachDocument(
 		engine;
 	const render = () => engine.render();
 	attachedSlots.extra.render = render;
+	attachedSlots.extra.buildFrameRenderer = engine.buildFrameRenderer;
 	attachedSlots.extra.reportUncaught = (error) => engine.reportUncaught(error);
 	attachedSlots.extra.historyChanged = (url, state, replace) =>
 		engine.historyChanged(url, state, replace);
@@ -41882,6 +41870,7 @@ export interface WindowSlots extends EventTargetSlots {
 	// none of them.
 	parentWindow: Window | null;
 	frameOwner: HTMLIFrameElement | null;
+	buildFrameWindow: FrameWindowBuilder | null;
 	realm: Realm | null;
 	// A frame's window whose iframe left the page or showed another
 	// document.
@@ -42178,6 +42167,7 @@ export class Window extends EventTarget {
 		Object.setPrototypeOf(this, slots.namedProperties);
 		slots.parentWindow = null;
 		slots.frameOwner = null;
+		slots.buildFrameWindow = null;
 		slots.realm = null;
 		slots.discarded = false;
 		slots.frameIndexes = 0;
