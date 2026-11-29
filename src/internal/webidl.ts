@@ -706,15 +706,6 @@ let documentClass: Constructor | null = null;
 let documentRealmOverride: Realm | null | undefined;
 const documentRealms = new WeakMap<object, Realm>();
 
-/** Names the classes whose objects take their realm from a document. */
-export function declareNodeClasses(
-	node: Constructor,
-	document: Constructor,
-): void {
-	nodeClass = node;
-	documentClass = document;
-}
-
 /** The realm `document` is in, or null for the engine's own. */
 export function getDocumentRealm(document: object): Realm | null {
 	return documentRealms.get(document) ?? null;
@@ -1267,6 +1258,8 @@ export function installInterfaces(
 		});
 	}
 
+	nodeClass = byName.get("Node") ?? null;
+	documentClass = byName.get("Document") ?? null;
 	onSeal(defineInstanceMembers);
 	listingClassCaches = false;
 	return interfaceObjects;
