@@ -152,7 +152,6 @@ import type {DefaultColors} from "./vt.ts";
 import {
 	applyInRealm,
 	createDocumentIn,
-	declareNodeClasses,
 	findRuntimeTypes,
 	forgetClasses,
 	getActiveRealm,
@@ -43042,8 +43041,6 @@ export const platform = {
 	Window,
 	XMLDocument,
 } as const;
-
-declareNodeClasses(Node, Document);
 
 // The runtime's own, as the module found them. installGlobals() puts the
 // window's in their place, and the window's call these.
