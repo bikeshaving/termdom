@@ -17,6 +17,7 @@ import {
 	type Document,
 	flushObservers,
 	type GraphicsSetting,
+	type IsolatedFrameBuilder,
 	revealPendingCaret,
 	revealPendingEditingCaret,
 	revealTextControlCaret,
@@ -58,6 +59,7 @@ export interface FrameSettings {
 	canvas: GraphicsSetting;
 	// Where the frame's own frames start their documents, if anywhere.
 	isolateFrame: FrameIsolator | null;
+	buildIsolatedFrame: IsolatedFrameBuilder | null;
 	load: ResourceLoader;
 	loadSignal: AbortSignal;
 	reportUncaught(error: unknown): void;
@@ -89,6 +91,7 @@ export function buildFrameRenderer(
 			images: parentSlots.images,
 			canvas: parentSlots.canvas,
 			isolateFrame: parentSlots.isolateFrame,
+			buildIsolatedFrame: parentSlots.buildIsolatedFrame,
 			load: loader === null
 				? parentSlots.load
 				: (request, context) => loader(document, request, context),
@@ -159,6 +162,7 @@ export function createFrameEngine(
 		canvas: settings.canvas,
 		pty: "framed",
 		isolateFrame: settings.isolateFrame,
+		buildIsolatedFrame: settings.buildIsolatedFrame,
 		load: settings.load,
 		// A frame's handler attributes stay inert.
 		allowsInlineHandler: () => false,

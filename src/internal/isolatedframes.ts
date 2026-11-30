@@ -12,10 +12,10 @@ import {
 	type Document,
 	Event,
 	type HTMLIFrameElement,
+	type IsolatedFrameBuilder,
 	type IsolatedFrameView,
 	navigateFrameParent,
 	receiveFrameMessage,
-	setIsolatedFrameFactory,
 	setRequestDestination,
 	type Window,
 } from "./dom.ts";
@@ -681,6 +681,11 @@ export function findFrameIsolator(): FrameIsolator | null {
 	return found;
 }
 
-setIsolatedFrameFactory((frame, window, url, parent, isolate, changed) =>
-	new RemoteFrame(frame, window, url, parent, isolate, changed),
-);
+export const buildIsolatedFrame: IsolatedFrameBuilder = (
+	frame,
+	window,
+	url,
+	parent,
+	isolate,
+	changed,
+) => new RemoteFrame(frame, window, url, parent, isolate, changed);

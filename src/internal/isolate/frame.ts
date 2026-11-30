@@ -162,6 +162,7 @@ function createFrame(init: FrameInit): Frame {
 			images: "cells",
 			canvas: "cells",
 			isolateFrame: null,
+			buildIsolatedFrame: null,
 			load: (request) => fetch(request),
 			loadSignal: loads.signal,
 			reportUncaught: (error) => {

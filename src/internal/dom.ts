@@ -19221,7 +19221,7 @@ export interface IsolatedFrameView extends BoxRenderer, ProgramInput {
 
 // Builds a frame whose document at `url` is in another isolate, standing
 // in `window` for it, given the attached document the iframe is in.
-type IsolatedFrameFactory = (
+export type IsolatedFrameBuilder = (
 	frame: HTMLIFrameElement,
 	window: Window,
 	url: string,
@@ -19229,12 +19229,6 @@ type IsolatedFrameFactory = (
 	isolate: FrameIsolator,
 	changed: () => void,
 ) => IsolatedFrameView;
-
-let isolatedFrameFactory: IsolatedFrameFactory | null = null;
-
-export function setIsolatedFrameFactory(factory: IsolatedFrameFactory): void {
-	isolatedFrameFactory = factory;
-}
 
 // The window at the top of `window`'s frames: itself, unless it is a frame's.
 function getTopWindow(window: Window): Window {
@@ -19930,7 +19924,7 @@ function getIsolatedSource(frame: HTMLIFrameElement): string | null {
 	if (
 		attached === undefined ||
 		_(attached).extra.isolateFrame === null ||
-		isolatedFrameFactory === null ||
+		_(attached).extra.buildIsolatedFrame === null ||
 		getAttributeValue(frame, "srcdoc") !== null
 	) {
 		return null;
@@ -20157,7 +20151,7 @@ function ensureFrameDocument(frame: HTMLIFrameElement): void {
 		windowSlots.windowName = getAttributeValue(frame, "name") ?? "";
 		frameSlots.extra.contentDocument = built.document;
 		frameSlots.extra.contentWindow = built.window;
-		const view = isolatedFrameFactory!(
+		const view = _(attached).extra.buildIsolatedFrame!(
 			frame,
 			built.window,
 			isolated,
@@ -29168,6 +29162,7 @@ export interface DocumentExtra extends NodeExtra {
 	// Starts a frame's document in an isolate of its own, or null where
 	// frames are drawn in the engine's heap.
 	isolateFrame: FrameIsolator | null;
+	buildIsolatedFrame: IsolatedFrameBuilder | null;
 	load: ResourceLoader;
 	loadSignal: globalThis.AbortSignal;
 	// Whether the document's policies let an element's inline handler run.
@@ -38852,6 +38847,7 @@ export interface DocumentEngine {
 	canvas: GraphicsSetting;
 	pty: PTYSpawner | "none" | "unavailable" | "framed";
 	isolateFrame?: FrameIsolator | null;
+	buildIsolatedFrame?: IsolatedFrameBuilder | null;
 	// Answers the loads the document's markup asks for.
 	load: ResourceLoader;
 	allowsInlineHandler(element: globalThis.Element): boolean;
@@ -38907,6 +38903,7 @@ export function attachDocument(
 		engine.allowsPlugin(element, violations);
 	attachedSlots.extra.loadSignal = engine.loadSignal;
 	attachedSlots.extra.isolateFrame = engine.isolateFrame ?? null;
+	attachedSlots.extra.buildIsolatedFrame = engine.buildIsolatedFrame ?? null;
 	attachedSlots.extra.visible = false;
 	attachedSlots.extra.systemFocused = true;
 	attachedSlots.extra.layout = layout;

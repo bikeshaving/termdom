@@ -109,7 +109,10 @@ import {
 	setDecodeWorkerURL,
 } from "./internal/images.ts";
 import {Input, resolvePendingHover} from "./internal/input.ts";
-import {findFrameIsolator} from "./internal/isolatedframes.ts";
+import {
+	buildIsolatedFrame,
+	findFrameIsolator,
+} from "./internal/isolatedframes.ts";
 import {
 	compressKittyUploads,
 	forgetKittyImages,
@@ -777,6 +780,7 @@ export class TermDOM extends EventTarget {
 			canvas: canvas.setting,
 			pty,
 			isolateFrame,
+			buildIsolatedFrame,
 			load: (request, context) =>
 				answerRequest(
 					slots.fetchTarget,
