@@ -963,7 +963,14 @@ function setPanicState(exchange: Exchange): void {
 	}
 }
 
+// The exchanges whose reset of the alternate screen is queued and not
+// yet written.
+const leavingAltScreen = new WeakSet<Exchange>();
+
 function setPanicAltScreen(exchange: Exchange, on: boolean): void {
+	if (!on && leavingAltScreen.has(exchange)) {
+		return;
+	}
 	const styled =
 		(_(exchange).transport as Partial<ProcessTransport>)[kPanicState];
 	if (styled !== undefined) {
@@ -1518,8 +1525,24 @@ export function reclaimModes(exchange: Exchange): void {
 export function restoreEngagedModes(exchange: Exchange): void {
 	const slots = _(exchange);
 	for (const name of MODE_RESTORE_ORDER) {
-		if (slots.engagedModes.delete(name)) {
-			void exchange.write(getModeEscape(slots, name, false));
+		if (!slots.engagedModes.delete(name)) {
+			continue;
+		}
+		const written = exchange.write(getModeEscape(slots, name, false));
+		if (name === "altScreen") {
+			// The reset is queued, and the transport's own restore is written
+			// ahead of it when the exchange is disposed next. Until the
+			// terminal has the reset, that restore leaves the alternate screen
+			// as the reset does: kitty takes ?1049l for nothing once ?1047l has
+			// left the screen, and the cursor the shell had is never put back.
+			leavingAltScreen.add(exchange);
+			const settle = () => {
+				leavingAltScreen.delete(exchange);
+				if (!slots.engagedModes.has("altScreen")) {
+					setPanicAltScreen(exchange, false);
+				}
+			};
+			void written.then(settle, settle);
 		}
 	}
 	setPanicAltScreen(exchange, false);
