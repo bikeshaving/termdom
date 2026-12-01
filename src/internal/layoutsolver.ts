@@ -7523,16 +7523,22 @@ function roundToGrid(
 	const width = !Number.isNaN(node.result.width) ? node.result.width : 0;
 	const height = !Number.isNaN(node.result.height) ? node.result.height : 0;
 	const {translate} = node.style;
-	const absLeft =
+	let absLeft =
 		parentLeft +
 		node.result.left +
 		translate.x +
 		(translate.xPercent * width) / 100;
-	const absTop =
+	let absTop =
 		parentTop +
 		node.result.top +
 		translate.y +
 		(translate.yPercent * height) / 100;
+	// A box taken out of flow rounds from the cell it lands on, so that
+	// where it is put never changes how large it and its contents are.
+	if (isOutOfFlowType(node.style.positionType)) {
+		absLeft = roundValue(absLeft, false);
+		absTop = roundValue(absTop, false);
+	}
 	const kept =
 		node.keptChildren &&
 		absLeft === node.rawAbsoluteLeft &&
