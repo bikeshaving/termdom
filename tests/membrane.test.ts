@@ -182,6 +182,35 @@ test("performance keeps a page's marks and measures on the runtime's clock", () 
 	expect(() => performance.measure("x", "missing")).toThrow(
 		window.DOMException,
 	);
+	// A measure may name a navigation time in place of a mark, as Next.js
+	// does, and a mark may not take one's name.
+	performance.mark("rendered", {startTime: 40});
+	const hydration = performance.measure(
+		"hydration",
+		"navigationStart",
+		"rendered",
+	);
+	expect([hydration.startTime, hydration.duration]).toEqual([0, 40]);
+	expect(
+		performance.measure("loaded", "domInteractive", "loadEventEnd")
+			.duration,
+	).toBe(0);
+	let thrown: unknown;
+	try {
+		performance.measure("x", "redirectStart");
+	} catch (error) {
+		thrown = error;
+	}
+	expect((thrown as DOMException).name).toBe("InvalidAccessError");
+	try {
+		performance.mark("navigationStart");
+	} catch (error) {
+		thrown = error;
+	}
+	expect((thrown as DOMException).name).toBe("SyntaxError");
+	performance.clearMarks("rendered");
+	performance.clearMeasures("hydration");
+	performance.clearMeasures("loaded");
 	expect(performance.getEntriesByType("mark").map((entry) => entry.name))
 		.toEqual(["start", "end"]);
 	performance.clearMarks("start");

@@ -41469,6 +41469,38 @@ export class PerformanceEntry {
 
 declareSealedRoot(PerformanceEntry);
 
+// PerformanceTiming's attributes, which User Timing lets a measure name
+// in place of a mark. A document here is made whole at the time origin,
+// so each is that moment, but for the ones nothing happened for: there
+// was no document before it, no redirect and no connection.
+const NAVIGATION_TIMES = new Map<string, number | null>([
+	...[
+		"navigationStart",
+		"fetchStart",
+		"domainLookupStart",
+		"domainLookupEnd",
+		"connectStart",
+		"connectEnd",
+		"requestStart",
+		"responseStart",
+		"responseEnd",
+		"domLoading",
+		"domInteractive",
+		"domContentLoadedEventStart",
+		"domContentLoadedEventEnd",
+		"domComplete",
+		"loadEventStart",
+		"loadEventEnd",
+	].map((name): [string, number] => [name, 0]),
+	...[
+		"unloadEventStart",
+		"unloadEventEnd",
+		"redirectStart",
+		"redirectEnd",
+		"secureConnectionStart",
+	].map((name): [string, null] => [name, null]),
+]);
+
 export interface PerformanceMarkSlots extends PerformanceEntrySlots {
 	detail: unknown;
 }
@@ -41568,6 +41600,12 @@ export class Performance extends EventTarget {
 		markName: string,
 		markOptions?: PerformanceMarkOptions,
 	): PerformanceMark {
+		if (NAVIGATION_TIMES.has(String(markName))) {
+			throw domError(
+				"SyntaxError",
+				`${String(markName)} is a navigation time's name`,
+			);
+		}
 		const mark = new PerformanceMark(markName, markOptions);
 		_(this).entries.push(mark);
 		return mark;
@@ -41614,6 +41652,13 @@ export class Performance extends EventTarget {
 					throw new TypeError("A time cannot be before the time origin");
 				}
 				return mark;
+			}
+			const navigation = NAVIGATION_TIMES.get(mark);
+			if (navigation === null) {
+				throw domError("InvalidAccessError", `${mark} has no time`);
+			}
+			if (navigation !== undefined) {
+				return navigation;
 			}
 			for (let index = entries.length - 1; index >= 0; index--) {
 				const entry = entries[index];
