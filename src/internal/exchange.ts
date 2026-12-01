@@ -144,6 +144,22 @@ function createModeQuery(mode: string): string {
 		: `\x1b[${parseInt(mode, 10)}$p`;
 }
 
+// The kitty keyboard flags asked for.
+const KITTY_FLAGS = 5;
+
+// A set or a reset that says something of the exchange is spelled from it.
+type Spelling = string | ((slots: ExchangeSlots) => string);
+
+// Something of the terminal the engine sets and puts back.
+interface Mode {
+	set: Spelling;
+	reset: Spelling;
+	// What the transport's own restore writes for a mode it does not owe
+	// the reset of: true for the reset, where that is nothing to a terminal
+	// the mode never touched, another spelling that is, or false for none.
+	panic: boolean | string;
+}
+
 // Every mode the engine sets, so teardown can reset what was engaged
 // (in this order) and the panic paths can reset the union. A mode
 // written anywhere else is a restore leak.
@@ -164,13 +180,15 @@ const MODE_SPELLINGS = {
 	// own. The kitty keyboard protocol's flags 1 and 4: Escape and keys
 	// with modifiers as CSI u, with the key Shift makes. The flags are set
 	// rather than pushed, so a reset that says what they were is safe to
-	// write twice, as the panic path and the queued restore both do. These
-	// spellings are for a terminal whose flags were 0. getModeEscape keeps
-	// any it had.
-	kittyKeys: {set: "\x1b[=5;1u", reset: "\x1b[=0;1u", panic: false},
-	// The panic spelling is ?1047, without the cursor restore. A bare
-	// ?1049l restores a saved cursor even when the alternate screen is not
-	// active (tmux and xterm both), which would teleport the queued output.
+	// write twice, as the transport's restore and the queued one both do.
+	kittyKeys: {
+		set: (slots) => `\x1b[=${(slots.keyFlags ?? 0) | KITTY_FLAGS};1u`,
+		reset: (slots) => `\x1b[=${slots.keyFlags ?? 0};1u`,
+		panic: false,
+	},
+	// Unowed, it is ?1047, without the cursor restore. A bare ?1049l
+	// restores a saved cursor even when the alternate screen is not active
+	// (tmux and xterm both), which would teleport the queued output.
 	altScreen: {set: "\x1b[?1049h", reset: "\x1b[?1049l", panic: "\x1b[?1047l"},
 	// Negotiated. A terminal that ignored the offer must not see the reset.
 	clusterWidths: {set: "\x1b[?2027h", reset: "\x1b[?2027l", panic: false},
@@ -178,29 +196,30 @@ const MODE_SPELLINGS = {
 	// when its extended-keys option is on. The reset is the terminal's
 	// initial level.
 	otherKeys: {set: "\x1b[>4;1m", reset: "\x1b[>4m", panic: false},
-} as const;
-
-// The kitty keyboard flags asked for.
-const KITTY_FLAGS = 5;
-
-const KEYBOARD_MODES = ["kittyKeys", "otherKeys"] as const;
+	// DECSCUSR, CSI Ps SP q, for the cursor's style, and OSC 12 and 112 for
+	// its color. Engaged while the page styles the cursor, so a terminal it
+	// never styled the cursor of is never reset either, which would take
+	// back what the shell itself set.
+	cursorShape: {
+		set: (slots) => `\x1b[${slots.cursorShape} q`,
+		reset: "\x1b[0 q",
+		panic: false,
+	},
+	cursorColor: {
+		set: (slots) => {
+			const color = slots.cursorColor ?? 0;
+			const channel = (shift: number) =>
+				((color >> shift) & 0xff).toString(16).padStart(2, "0");
+			return `\x1b]12;rgb:${channel(16)}/${channel(8)}/${channel(0)}\x07`;
+		},
+		reset: "\x1b]112\x07",
+		panic: false,
+	},
+} satisfies Record<string, Mode>;
 
 type ModeName = keyof typeof MODE_SPELLINGS;
 
 const MODE_RESTORE_ORDER = Object.keys(MODE_SPELLINGS) as ModeName[];
-
-const CURSOR_SHAPE_RESET = "\x1b[0 q";
-// OSC 112.
-const CURSOR_COLOR_RESET = "\x1b]112\x07";
-
-// Written engaged or not, so each reset must be a no-op on a terminal
-// the mode never touched.
-const PANIC_RESTORE = MODE_RESTORE_ORDER.filter(
-	(name) => MODE_SPELLINGS[name].panic,
-).map((name) => {
-	const {panic, reset} = MODE_SPELLINGS[name];
-	return typeof panic === "string" ? panic : reset;
-}).join("");
 
 const CLIPBOARD_START = "\x1b]52;";
 
@@ -933,17 +952,14 @@ interface PendingReply {
 // terminal answers cannot be read, and nothing is asked of it.
 const kReadsNoReplies = Symbol("readsNoReplies");
 
-// Whether the page has styled the cursor shape or color of a process
-// transport's terminal, so the panic paths reset those too, and only
-// those, since a reset takes back what the shell itself set. A flag stays
-// set once the page has styled, because the reset the page writes later
-// may still be queued when the panic path runs. `keys` is the reset of
-// the keyboard modes the terminal agreed to, kept once set for that reason.
+// What a process transport's own restore owes its terminal, written
+// straight to it when the transport lets go or the process ends, ahead of
+// whatever the exchange has queued. A reset is owed from when its set is
+// queued until the reset itself has been written, and is kept as it was
+// spelled for this terminal. A mode that is not owed gets its `panic`
+// spelling.
 interface PanicState {
-	shape: boolean;
-	color: boolean;
-	keys: string;
-	altScreen: boolean;
+	owed: Map<ModeName, {reset: string}>;
 }
 
 const kPanicState = Symbol("panicState");
@@ -951,31 +967,8 @@ const kPanicState = Symbol("panicState");
 type ProcessTransport =
 	TerminalTransport & {[kReadsNoReplies]: boolean; [kPanicState]: PanicState};
 
-function setPanicState(exchange: Exchange): void {
-	const slots = _(exchange);
-	const styled = (slots.transport as Partial<ProcessTransport>)[kPanicState];
-	if (styled !== undefined) {
-		styled.shape ||= slots.cursorShape !== 0;
-		styled.color ||= slots.cursorColor !== null;
-		styled.keys ||= KEYBOARD_MODES.filter((name) =>
-			slots.engagedModes.has(name),
-		).map((name) => getModeEscape(slots, name, false)).join("");
-	}
-}
-
-// The exchanges whose reset of the alternate screen is queued and not
-// yet written.
-const leavingAltScreen = new WeakSet<Exchange>();
-
-function setPanicAltScreen(exchange: Exchange, on: boolean): void {
-	if (!on && leavingAltScreen.has(exchange)) {
-		return;
-	}
-	const styled =
-		(_(exchange).transport as Partial<ProcessTransport>)[kPanicState];
-	if (styled !== undefined) {
-		styled.altScreen = on;
-	}
+function getPanicState(exchange: Exchange): PanicState | undefined {
+	return (_(exchange).transport as Partial<ProcessTransport>)[kPanicState];
 }
 
 // How long a question to the terminal waits for an answer before it is
@@ -1392,65 +1385,71 @@ export function setDisplayType(
 	} else {
 		slots.engagedModes.delete(name);
 	}
-	if (name === "altScreen") {
-		setPanicAltScreen(exchange, on);
-	}
-	let output = getModeEscape(slots, name, on);
+	let also = "";
 	// tmux clears every mouse mode when any one of ?1000 to ?1003 is
 	// reset, so turning motion reporting off took the button mode with
 	// it and clicks stopped arriving. The base capture is asserted again.
 	if (
 		name === "motionReporting" && !on && slots.engagedModes.has("mouseCapture")
 	) {
-		output += MODE_SPELLINGS.mouseCapture.set;
+		also = MODE_SPELLINGS.mouseCapture.set;
 	}
 	// The screen switched back to keeps the kitty flags of its own.
 	if (name === "altScreen" && !on && slots.engagedModes.has("kittyKeys")) {
-		output += getModeEscape(slots, "kittyKeys", true);
+		also = getModeEscape(slots, "kittyKeys", true);
 	}
-	void exchange.write(output);
+	writeMode(exchange, name, on, also);
+}
+
+// Write a mode's set or its reset, with anything that goes with it. The
+// transport's restore owes the terminal the reset from when the set is
+// queued until the reset has been written, unless the mode has been set
+// again by then.
+function writeMode(
+	exchange: Exchange,
+	name: ModeName,
+	on: boolean,
+	also = "",
+): void {
+	const slots = _(exchange);
+	const owed = getPanicState(exchange)?.owed;
+	const output = getModeEscape(slots, name, on) + also;
+	if (on) {
+		owed?.set(name, {reset: spell(slots, name, false)});
+		void exchange.write(output);
+		return;
+	}
+	const entry = owed?.get(name);
+	const forget = () => {
+		if (owed?.get(name) === entry) {
+			owed?.delete(name);
+		}
+	};
+	void exchange.write(output).then(forget, forget);
+}
+
+function spell(slots: ExchangeSlots, name: ModeName, on: boolean): string {
+	const mode: Mode = MODE_SPELLINGS[name];
+	const spelling = on ? mode.set : mode.reset;
+	return typeof spelling === "function" ? spelling(slots) : spelling;
 }
 
 /**
- * A mode's spelling, keeping the kitty keyboard flags the terminal had.
- * The alternate screen keeps kitty flags of its own, so entering it sets
- * them there, and leaving it resets them there and on the screen
- * switched back to.
+ * A mode's spelling as it is written. The alternate screen keeps kitty
+ * flags of its own, so entering it sets them there, and leaving it
+ * resets them there and on the screen switched back to.
  */
 function getModeEscape(
 	slots: ExchangeSlots,
 	name: ModeName,
 	on: boolean,
 ): string {
-	const flags = slots.keyFlags;
-	if (name === "kittyKeys") {
-		const before = flags ?? 0;
-		return `\x1b[=${on ? before | KITTY_FLAGS : before};1u`;
-	}
-	const spelling = on ? MODE_SPELLINGS[name].set : MODE_SPELLINGS[name].reset;
-	if (name !== "altScreen" || flags === null) {
+	const spelling = spell(slots, name, on);
+	if (name !== "altScreen" || slots.keyFlags === null) {
 		return spelling;
 	}
-	const kitty = getModeEscape(slots, "kittyKeys", on);
+	const kitty = spell(slots, "kittyKeys", on);
 	return on ? spelling + kitty : kitty + spelling + kitty;
-}
-
-/**
- * DECSCUSR, CSI Ps SP q, for the cursor's style, and OSC 12 for its
- * color. Each is written when it changes, so a terminal the page never
- * styled the cursor of is never reset either.
- */
-function getCursorShapeEscape(shape: number): string {
-	return `\x1b[${shape} q`;
-}
-
-function getCursorColorEscape(color: number | null): string {
-	if (color === null) {
-		return CURSOR_COLOR_RESET;
-	}
-	const channel = (shift: number) =>
-		((color >> shift) & 0xff).toString(16).padStart(2, "0");
-	return `\x1b]12;rgb:${channel(16)}/${channel(8)}/${channel(0)}\x07`;
 }
 
 /** Draws the cursor as the caret asks, writing only what changed. */
@@ -1463,25 +1462,29 @@ export function setCursorStyle(
 	if (!slots.interactive) {
 		return;
 	}
+	// Written again whenever the value changes, engaged or not before.
 	if (shape !== slots.cursorShape) {
 		slots.cursorShape = shape;
-		void exchange.write(getCursorShapeEscape(shape));
+		writeStyle(exchange, "cursorShape", shape !== 0);
 	}
 	if (color !== slots.cursorColor) {
 		slots.cursorColor = color;
-		void exchange.write(getCursorColorEscape(color));
+		writeStyle(exchange, "cursorColor", color !== null);
 	}
-	setPanicState(exchange);
 }
 
-function resetCursorStyle(exchange: Exchange): void {
-	const slots = _(exchange);
-	if (slots.cursorShape !== 0) {
-		void exchange.write(CURSOR_SHAPE_RESET);
+function writeStyle(
+	exchange: Exchange,
+	name: "cursorShape" | "cursorColor",
+	on: boolean,
+): void {
+	const {engagedModes} = _(exchange);
+	if (on) {
+		engagedModes.add(name);
+	} else {
+		engagedModes.delete(name);
 	}
-	if (slots.cursorColor !== null) {
-		void exchange.write(CURSOR_COLOR_RESET);
-	}
+	writeMode(exchange, name, on);
 }
 
 /**
@@ -1492,11 +1495,9 @@ export function releaseModes(exchange: Exchange): void {
 	const slots = _(exchange);
 	for (const name of MODE_RESTORE_ORDER) {
 		if (slots.engagedModes.has(name)) {
-			void exchange.write(getModeEscape(slots, name, false));
+			writeMode(exchange, name, false);
 		}
 	}
-	setPanicAltScreen(exchange, false);
-	resetCursorStyle(exchange);
 	if (slots.priorBidiMode === 1) {
 		void exchange.write(BIDI_IMPLICIT);
 	}
@@ -1510,44 +1511,19 @@ export function reclaimModes(exchange: Exchange): void {
 	}
 	for (const name of MODE_RESTORE_ORDER) {
 		if (slots.engagedModes.has(name)) {
-			void exchange.write(getModeEscape(slots, name, true));
+			writeMode(exchange, name, true);
 		}
-	}
-	setPanicAltScreen(exchange, slots.engagedModes.has("altScreen"));
-	if (slots.cursorShape !== 0) {
-		void exchange.write(getCursorShapeEscape(slots.cursorShape));
-	}
-	if (slots.cursorColor !== null) {
-		void exchange.write(getCursorColorEscape(slots.cursorColor));
 	}
 }
 
 export function restoreEngagedModes(exchange: Exchange): void {
 	const slots = _(exchange);
 	for (const name of MODE_RESTORE_ORDER) {
-		if (!slots.engagedModes.delete(name)) {
-			continue;
-		}
-		const written = exchange.write(getModeEscape(slots, name, false));
-		if (name === "altScreen") {
-			// The reset is queued, and the transport's own restore is written
-			// ahead of it when the exchange is disposed next. Until the
-			// terminal has the reset, that restore leaves the alternate screen
-			// as the reset does: kitty takes ?1049l for nothing once ?1047l has
-			// left the screen, and the cursor the shell had is never put back.
-			leavingAltScreen.add(exchange);
-			const settle = () => {
-				leavingAltScreen.delete(exchange);
-				if (!slots.engagedModes.has("altScreen")) {
-					setPanicAltScreen(exchange, false);
-				}
-			};
-			void written.then(settle, settle);
+		if (slots.engagedModes.delete(name)) {
+			writeMode(exchange, name, false);
 		}
 	}
-	setPanicAltScreen(exchange, false);
 	slots.keyFlags = null;
-	resetCursorStyle(exchange);
 	slots.cursorShape = 0;
 	slots.cursorColor = null;
 }
@@ -1985,7 +1961,6 @@ export async function negotiateKeyboard(exchange: Exchange): Promise<void> {
 	} else if (name !== null && /^(?:tmux|XTerm)\b/.test(name)) {
 		setDisplayType(exchange, "otherKeys", true);
 	}
-	setPanicState(exchange);
 }
 
 /**
@@ -2802,30 +2777,30 @@ export interface ProcessLike {
 // last to let go hands its terminal back.
 const engagedProcesses = new Map<ProcessLike, Set<PanicState>>();
 
-function getPanicRestore(styles: Iterable<PanicState>): string {
-	let shape = false;
-	let color = false;
-	let keys = "";
-	let altScreen = false;
-	for (const styled of styles) {
-		shape ||= styled.shape;
-		color ||= styled.color;
-		keys ||= styled.keys;
-		altScreen ||= styled.altScreen;
+function getPanicRestore(states: Iterable<PanicState>): string {
+	const owed = new Map<ModeName, string>();
+	for (const state of states) {
+		for (const [name, {reset}] of state.owed) {
+			if (!owed.has(name)) {
+				owed.set(name, reset);
+			}
+		}
 	}
-	const restore = altScreen
-		? PANIC_RESTORE.replace(
-			MODE_SPELLINGS.altScreen.panic,
-			MODE_SPELLINGS.altScreen.reset,
-		)
-		: PANIC_RESTORE;
-	// The keyboard resets go on both sides of leaving the alternate
-	// screen, which keeps flags of its own.
-	return keys +
-		restore +
-		keys +
-		(shape ? CURSOR_SHAPE_RESET : "") +
-		(color ? CURSOR_COLOR_RESET : "");
+	let restore = "";
+	for (const name of MODE_RESTORE_ORDER) {
+		const {panic, reset}: Mode = MODE_SPELLINGS[name];
+		restore +=
+			owed.get(name) ??
+			(typeof panic === "string"
+				? panic
+				: panic && typeof reset === "string" ? reset : "");
+		// The alternate screen keeps kitty flags of its own, so they are
+		// given back again on the screen it was left for.
+		if (name === "altScreen") {
+			restore += owed.get("kittyKeys") ?? "";
+		}
+	}
+	return restore;
 }
 
 const ownSignalListeners = new WeakSet<object>();
@@ -3028,12 +3003,7 @@ export function transportFromProcess(
 		}));
 	};
 
-	const styled: PanicState = {
-		shape: false,
-		color: false,
-		keys: "",
-		altScreen: false,
-	};
+	const panicState: PanicState = {owed: new Map()};
 	let engaged = false;
 	let stopWatching: (() => void) | undefined;
 	let dataListener:
@@ -3054,7 +3024,7 @@ export function transportFromProcess(
 		}
 		signalListeners.length = 0;
 		const others = engagedProcesses.get(proc);
-		others?.delete(styled);
+		others?.delete(panicState);
 		if (others !== undefined && others.size > 0) {
 			return;
 		}
@@ -3064,7 +3034,7 @@ export function transportFromProcess(
 		// terminal had modes to restore.
 		if (proc.stdout.isTTY === true) {
 			try {
-				proc.stdout.write(getPanicRestore([styled]));
+				proc.stdout.write(getPanicRestore([panicState]));
 			} catch (_err) {
 				// The terminal is gone, and its modes with it.
 			}
@@ -3108,7 +3078,7 @@ export function transportFromProcess(
 				stdin.on("data", dataListener);
 
 				const others = engagedProcesses.get(proc) ?? new Set();
-				engagedProcesses.set(proc, others.add(styled));
+				engagedProcesses.set(proc, others.add(panicState));
 				installCursorRestoreOnExit();
 
 				// A SIGINT here is an external kill, since raw mode delivers
@@ -3179,7 +3149,7 @@ export function transportFromProcess(
 		sharesScreen,
 		interactive: proc.stdout.isTTY === true,
 		[kReadsNoReplies]: proc.stdin?.isTTY !== true,
-		[kPanicState]: styled,
+		[kPanicState]: panicState,
 		writeSync(text: string): void {
 			try {
 				proc.stdout.write(text);
