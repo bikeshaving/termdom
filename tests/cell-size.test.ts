@@ -72,6 +72,34 @@ test("lengths round to the nearest cell, and a border is at least one", () => {
 	dom.dispose();
 });
 
+test("where a positioned box is put does not change its size", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN, 100, 40);
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=\"box\" style=\"position: absolute; left: 0; width: 300px\">" +
+		"<div style=\"padding: 20px\">one</div>" +
+		"<div style=\"margin-top: 12px\">two</div>" +
+		"<div id=\"last\" style=\"padding-bottom: 24px\">three</div></div>";
+	const box = document.getElementById("box")!;
+	const last = document.getElementById("last")!;
+	const sizes = new Set<string>();
+	for (const top of [0, 4, 8, 12, 16, 150, 184, 200]) {
+		box.style.top = `${top}px`;
+		for (const left of [0, 4, 9]) {
+			box.style.left = `${left}px`;
+			const rect = box.getBoundingClientRect();
+			sizes.add(`${rect.width}x${rect.height} ${last.offsetHeight}`);
+		}
+	}
+	expect([...sizes]).toEqual(["304x128 48"]);
+
+	// Nor does a transform that moves it by part of a cell.
+	box.style.top = "50%";
+	box.style.transform = "translateY(-50%)";
+	expect(box.getBoundingClientRect().height).toBe(128);
+	dom.dispose();
+});
+
 test("em follows the font, ch the cell, and vw the viewport", () => {
 	const {dom} = make(EIGHT_BY_SIXTEEN);
 	const {document} = dom;
