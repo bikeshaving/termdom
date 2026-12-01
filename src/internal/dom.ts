@@ -41581,6 +41581,17 @@ export class PerformanceMeasure extends PerformanceEntry {
 
 export interface PerformanceSlots extends EventTargetSlots {
 	entries: PerformanceEntry[];
+	// The document of the window whose timeline it is.
+	document: Document | null;
+	observers: Set<PerformanceObserver>;
+	delivery: ReturnType<typeof setTimeout> | null;
+	// How many resource entries the timeline keeps, and whether it has
+	// said that it is full since it last had room.
+	resourceLimit: number;
+	resourceFull: boolean;
+	painted: boolean;
+	timing: PerformanceTiming | null;
+	navigation: PerformanceNavigation | null;
 }
 
 export interface Performance {
@@ -41588,8 +41599,8 @@ export interface Performance {
 }
 
 /**
- * The window's performance timeline: the runtime's clock, and the marks and
- * measures the page records.
+ * The window's performance timeline: the runtime's clock, the marks and
+ * measures the page records, and the document's loads and first paint.
  */
 export class Performance extends EventTarget {
 	constructor() {
@@ -41597,7 +41608,28 @@ export class Performance extends EventTarget {
 		if (!internalConstruction) {
 			throw new TypeError("Illegal constructor");
 		}
-		_(this).entries = [];
+		const slots = _(this);
+		slots.entries = [];
+		slots.document = null;
+		slots.observers = new Set();
+		slots.delivery = null;
+		slots.resourceLimit = 250;
+		slots.resourceFull = false;
+		slots.painted = false;
+		slots.timing = null;
+		slots.navigation = null;
+	}
+
+	get timing(): PerformanceTiming {
+		const slots = _(this);
+		slots.timing ??= constructInternal(() => new PerformanceTiming());
+		return slots.timing;
+	}
+
+	get navigation(): PerformanceNavigation {
+		const slots = _(this);
+		slots.navigation ??= constructInternal(() => new PerformanceNavigation());
+		return slots.navigation;
 	}
 
 	get timeOrigin(): number {
@@ -41625,7 +41657,7 @@ export class Performance extends EventTarget {
 			);
 		}
 		const mark = new PerformanceMark(markName, markOptions);
-		_(this).entries.push(mark);
+		queueEntry(this, mark);
 		return mark;
 	}
 
@@ -41716,25 +41748,35 @@ export class Performance extends EventTarget {
 			options?.detail ?? null,
 			"execute 'measure' on 'Performance'",
 		);
-		entries.push(measure);
+		queueEntry(this, measure);
 		return measure;
 	}
 
 	getEntries(): PerformanceEntry[] {
-		return [..._(this).entries].sort((a, b) => a.startTime - b.startTime);
+		return byStartTime(_(this).entries);
 	}
 
 	getEntriesByName(name: string, type?: string): PerformanceEntry[] {
-		return this.getEntries().filter((entry) =>
-			entry.name === String(name) &&
-			(type === undefined || entry.entryType === String(type)),
+		return filterEntries(
+			_(this).entries,
+			String(name),
+			type === undefined ? undefined : String(type),
 		);
 	}
 
 	getEntriesByType(type: string): PerformanceEntry[] {
-		return this.getEntries().filter((entry) =>
-			entry.entryType === String(type),
-		);
+		return filterEntries(_(this).entries, undefined, String(type));
+	}
+
+	clearResourceTimings(): void {
+		clearEntries(this, "resource", undefined);
+		_(this).resourceFull = false;
+	}
+
+	setResourceTimingBufferSize(maxSize: number): void {
+		const slots = _(this);
+		slots.resourceLimit = Number(maxSize) >>> 0;
+		slots.resourceFull = false;
 	}
 
 	clearMarks(markName?: string): void {
@@ -41757,6 +41799,744 @@ function clearEntries(
 		(name !== undefined && entry.name !== String(name)),
 	);
 }
+
+// Put an entry on the timeline and in the queue of each observer that
+// asked for its type. Observers hear of it in a task, all of a task's
+// entries at once.
+function queueEntry(
+	performance: Performance,
+	entry: PerformanceEntry,
+	kept = true,
+): void {
+	const slots = _(performance);
+	if (kept) {
+		slots.entries.push(entry);
+	}
+	const type = _(entry).entryType;
+	let queued = false;
+	for (const observer of slots.observers) {
+		const observerSlots = _(observer);
+		if (observerSlots.types.has(type)) {
+			observerSlots.queue.push(entry);
+			queued = true;
+		}
+	}
+	if (queued) {
+		scheduleEntryDelivery(performance);
+	}
+}
+
+function scheduleEntryDelivery(performance: Performance): void {
+	const slots = _(performance);
+	slots.delivery ??= setTimeout(() => {
+		slots.delivery = null;
+		for (const observer of [...slots.observers]) {
+			const observerSlots = _(observer);
+			if (observerSlots.queue.length === 0) {
+				continue;
+			}
+			const list = constructInternal(() => new PerformanceObserverEntryList());
+			_(list).entries = observerSlots.queue;
+			observerSlots.queue = [];
+			// The count of entries a full buffer dropped goes with the first
+			// call alone. Nothing is dropped here.
+			const options = observerSlots.called ? {} : {droppedEntriesCount: 0};
+			observerSlots.called = true;
+			try {
+				callInRealm(observerSlots.callback, observer, list, observer, options);
+			} catch (error) {
+				reportError(error, slots.document);
+			}
+		}
+	}, 0);
+}
+
+function byStartTime(entries: readonly PerformanceEntry[]): PerformanceEntry[] {
+	return [...entries].sort((a, b) => a.startTime - b.startTime);
+}
+
+function filterEntries(
+	entries: readonly PerformanceEntry[],
+	name: string | undefined,
+	type: string | undefined,
+): PerformanceEntry[] {
+	return byStartTime(entries).filter((entry) =>
+		(name === undefined || entry.name === name) &&
+		(type === undefined || entry.entryType === type),
+	);
+}
+
+export interface PerformanceObserverEntryListSlots {
+	entries: PerformanceEntry[];
+}
+
+export interface PerformanceObserverEntryList {
+	readonly [internals]: PerformanceObserverEntryListSlots;
+}
+
+/** Performance Timeline section 4.3: the entries one callback is told of. */
+export class PerformanceObserverEntryList {
+	constructor() {
+		seal(this, new.target, PerformanceObserverEntryList);
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
+		_(this).entries = [];
+	}
+
+	getEntries(): PerformanceEntry[] {
+		return byStartTime(_(this).entries);
+	}
+
+	getEntriesByType(type: string): PerformanceEntry[] {
+		return filterEntries(_(this).entries, undefined, String(type));
+	}
+
+	getEntriesByName(name: string, type?: string): PerformanceEntry[] {
+		return filterEntries(
+			_(this).entries,
+			String(name),
+			type === undefined ? undefined : String(type),
+		);
+	}
+}
+
+declareSealedRoot(PerformanceObserverEntryList);
+
+// The entry types a timeline here ever holds. The others a browser has
+// measure what a terminal page does not: input delay, layout shifts and
+// the largest paint.
+const SUPPORTED_ENTRY_TYPES: readonly string[] = Object.freeze([
+	"mark",
+	"measure",
+	"navigation",
+	"paint",
+	"resource",
+]);
+
+type PerformanceObserverCallback = (
+	entries: PerformanceObserverEntryList,
+	observer: PerformanceObserver,
+	options: {droppedEntriesCount?: number},
+) => void;
+
+export interface PerformanceObserverSlots {
+	callback: PerformanceObserverCallback;
+	// The timeline of the window the observer was made in.
+	performance: Performance | null;
+	types: Set<string>;
+	// Whether observe() was called with entryTypes or with type, which do
+	// not mix on one observer.
+	mode: "none" | "multiple" | "single";
+	queue: PerformanceEntry[];
+	called: boolean;
+}
+
+export interface PerformanceObserver {
+	readonly [internals]: PerformanceObserverSlots;
+}
+
+/** Performance Timeline section 4.1: told of entries as they are recorded. */
+export class PerformanceObserver {
+	constructor(callback: PerformanceObserverCallback) {
+		seal(this, new.target, PerformanceObserver);
+		if (typeof callback !== "function") {
+			throw new TypeError("A PerformanceObserver callback must be a function");
+		}
+		const view = getAmbientDocument()?.defaultView as Window | null | undefined;
+		const slots = _(this);
+		slots.callback = callback;
+		slots.performance = view == null
+			? null
+			: view.performance as unknown as Performance;
+		slots.types = new Set();
+		slots.mode = "none";
+		slots.queue = [];
+		slots.called = false;
+	}
+
+	static get supportedEntryTypes(): readonly string[] {
+		return SUPPORTED_ENTRY_TYPES;
+	}
+
+	observe(
+		init: {entryTypes?: Iterable<string>; type?: string; buffered?: boolean} =
+			{},
+	): void {
+		const options = toDictionary<{
+			entryTypes?: Iterable<string>;
+			type?: string;
+			buffered?: boolean;
+		}>(init, "Observe options");
+		const slots = _(this);
+		const single = options.type !== undefined;
+		if (options.entryTypes === undefined && !single) {
+			throw new TypeError("observe needs entryTypes or a type");
+		}
+		if (
+			options.entryTypes !== undefined &&
+			(single || options.buffered !== undefined)
+		) {
+			throw new TypeError("entryTypes takes neither a type nor buffered");
+		}
+		if (slots.mode !== "none" && (slots.mode === "single") !== single) {
+			throw domError(
+				"InvalidModificationError",
+				"An observer takes entryTypes or a type, not one then the other",
+			);
+		}
+		slots.mode = single ? "single" : "multiple";
+		const performance = slots.performance;
+		if (single) {
+			const type = String(options.type);
+			if (!SUPPORTED_ENTRY_TYPES.includes(type)) {
+				return;
+			}
+			slots.types.add(type);
+			if (options.buffered && performance !== null) {
+				slots.queue.push(
+					...filterEntries(_(performance).entries, undefined, type),
+				);
+				scheduleEntryDelivery(performance);
+			}
+		} else {
+			const types = toStringSequence(options.entryTypes!).filter((type) =>
+				SUPPORTED_ENTRY_TYPES.includes(type),
+			);
+			if (types.length === 0) {
+				return;
+			}
+			slots.types = new Set(types);
+		}
+		if (performance !== null) {
+			_(performance).observers.add(this);
+		}
+	}
+
+	disconnect(): void {
+		const slots = _(this);
+		slots.queue = [];
+		slots.types = new Set();
+		slots.mode = "none";
+		if (slots.performance !== null) {
+			_(slots.performance).observers.delete(this);
+		}
+	}
+
+	takeRecords(): PerformanceEntry[] {
+		const slots = _(this);
+		const records = slots.queue;
+		slots.queue = [];
+		return records;
+	}
+}
+
+declareSealedRoot(PerformanceObserver);
+
+const NO_SERVER_TIMING: readonly unknown[] = Object.freeze([]);
+
+// What a load took, as the document's loader saw it. The loader answers
+// with the response's headers, so its start and its end are one moment,
+// and nothing here sees a lookup or a connection.
+export interface ResourceTimes {
+	initiatorType: string;
+	responseEnd: number;
+	responseStatus: number;
+	bodySize: number;
+	contentType: string;
+	contentEncoding: string;
+}
+
+export interface PerformanceResourceTimingSlots extends PerformanceEntrySlots {
+	resource: ResourceTimes;
+}
+
+export interface PerformanceResourceTiming {
+	readonly [internals]: PerformanceResourceTimingSlots;
+}
+
+/** Resource Timing section 4: one load the document asked for. */
+export class PerformanceResourceTiming extends PerformanceEntry {
+	constructor() {
+		super();
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
+	}
+
+	get initiatorType(): string {
+		return _(this).resource.initiatorType;
+	}
+
+	get deliveryType(): string {
+		_(this);
+		return "";
+	}
+
+	get nextHopProtocol(): string {
+		_(this);
+		return "";
+	}
+
+	get workerStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get redirectStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get redirectEnd(): number {
+		_(this);
+		return 0;
+	}
+
+	get fetchStart(): number {
+		return _(this).startTime;
+	}
+
+	get domainLookupStart(): number {
+		return _(this).startTime;
+	}
+
+	get domainLookupEnd(): number {
+		return _(this).startTime;
+	}
+
+	get connectStart(): number {
+		return _(this).startTime;
+	}
+
+	get connectEnd(): number {
+		return _(this).startTime;
+	}
+
+	get secureConnectionStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get requestStart(): number {
+		return _(this).startTime;
+	}
+
+	get finalResponseHeadersStart(): number {
+		return _(this).resource.responseEnd;
+	}
+
+	get firstInterimResponseStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get responseStart(): number {
+		return _(this).resource.responseEnd;
+	}
+
+	get responseEnd(): number {
+		return _(this).resource.responseEnd;
+	}
+
+	get workerRouterEvaluationStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get workerCacheLookupStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get workerMatchedRouterSource(): string {
+		_(this);
+		return "";
+	}
+
+	get workerFinalRouterSource(): string {
+		_(this);
+		return "";
+	}
+
+	get transferSize(): number {
+		_(this);
+		return 0;
+	}
+
+	get encodedBodySize(): number {
+		return _(this).resource.bodySize;
+	}
+
+	get decodedBodySize(): number {
+		return _(this).resource.bodySize;
+	}
+
+	get responseStatus(): number {
+		return _(this).resource.responseStatus;
+	}
+
+	get renderBlockingStatus(): string {
+		_(this);
+		return "non-blocking";
+	}
+
+	get contentType(): string {
+		return _(this).resource.contentType;
+	}
+
+	get contentEncoding(): string {
+		return _(this).resource.contentEncoding;
+	}
+
+	get serverTiming(): readonly unknown[] {
+		_(this);
+		return NO_SERVER_TIMING;
+	}
+
+	override toJSON(): Record<string, unknown> {
+		return {
+			...super.toJSON(),
+			initiatorType: this.initiatorType,
+			deliveryType: this.deliveryType,
+			nextHopProtocol: this.nextHopProtocol,
+			workerStart: this.workerStart,
+			redirectStart: this.redirectStart,
+			redirectEnd: this.redirectEnd,
+			fetchStart: this.fetchStart,
+			domainLookupStart: this.domainLookupStart,
+			domainLookupEnd: this.domainLookupEnd,
+			connectStart: this.connectStart,
+			connectEnd: this.connectEnd,
+			secureConnectionStart: this.secureConnectionStart,
+			requestStart: this.requestStart,
+			responseStart: this.responseStart,
+			responseEnd: this.responseEnd,
+			transferSize: this.transferSize,
+			encodedBodySize: this.encodedBodySize,
+			decodedBodySize: this.decodedBodySize,
+			responseStatus: this.responseStatus,
+			renderBlockingStatus: this.renderBlockingStatus,
+			contentType: this.contentType,
+			contentEncoding: this.contentEncoding,
+			serverTiming: [],
+		};
+	}
+}
+
+/**
+ * Navigation Timing section 4: how the document came to be. One here is
+ * made whole at the time origin, so each of its moments is that one.
+ */
+export class PerformanceNavigationTiming extends PerformanceResourceTiming {
+	get unloadEventStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get unloadEventEnd(): number {
+		_(this);
+		return 0;
+	}
+
+	get domInteractive(): number {
+		_(this);
+		return 0;
+	}
+
+	get domContentLoadedEventStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get domContentLoadedEventEnd(): number {
+		_(this);
+		return 0;
+	}
+
+	get domComplete(): number {
+		_(this);
+		return 0;
+	}
+
+	get loadEventStart(): number {
+		_(this);
+		return 0;
+	}
+
+	get loadEventEnd(): number {
+		_(this);
+		return 0;
+	}
+
+	get type(): string {
+		_(this);
+		return "navigate";
+	}
+
+	get redirectCount(): number {
+		_(this);
+		return 0;
+	}
+
+	get criticalCHRestart(): number {
+		_(this);
+		return 0;
+	}
+
+	get notRestoredReasons(): null {
+		_(this);
+		return null;
+	}
+
+	get activationStart(): number {
+		_(this);
+		return 0;
+	}
+
+	override toJSON(): Record<string, unknown> {
+		return {
+			...super.toJSON(),
+			unloadEventStart: 0,
+			unloadEventEnd: 0,
+			domInteractive: 0,
+			domContentLoadedEventStart: 0,
+			domContentLoadedEventEnd: 0,
+			domComplete: 0,
+			loadEventStart: 0,
+			loadEventEnd: 0,
+			type: "navigate",
+			redirectCount: 0,
+			criticalCHRestart: 0,
+			notRestoredReasons: null,
+			activationStart: 0,
+		};
+	}
+}
+
+/** Paint Timing section 3: the first frame written to the terminal. */
+export class PerformancePaintTiming extends PerformanceEntry {
+	constructor() {
+		super();
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
+	}
+
+	get paintTime(): number {
+		return _(this).startTime;
+	}
+
+	// When the terminal showed the frame is not something it says.
+	get presentationTime(): null {
+		_(this);
+		return null;
+	}
+
+	override toJSON(): Record<string, unknown> {
+		return {
+			...super.toJSON(),
+			paintTime: this.paintTime,
+			presentationTime: null,
+		};
+	}
+}
+
+function makeEntry<T extends PerformanceEntry>(
+	construct: () => T,
+	name: string,
+	type: string,
+	startTime: number,
+	duration: number,
+): T {
+	const entry = constructInternal(construct);
+	const slots = _(entry);
+	slots.entryName = name;
+	slots.entryType = type;
+	slots.startTime = startTime;
+	slots.duration = duration;
+	return entry;
+}
+
+function getPerformance(document: Document): Performance | null {
+	const view = _(document).extra.defaultView as Window | null;
+	return view === null ? null : view.performance as unknown as Performance;
+}
+
+const INITIATOR_TYPES = new Set([
+	"audio",
+	"embed",
+	"iframe",
+	"img",
+	"input",
+	"link",
+	"object",
+	"script",
+	"track",
+	"video",
+]);
+
+/**
+ * Make a load, and put what it took on the timeline of the document that
+ * asked. A load that fails is recorded too, as Fetch reports a network
+ * error.
+ */
+export function loadTimed(
+	document: globalThis.Document,
+	request: Request,
+	context: Parameters<ResourceLoader>[1],
+	load: () => Promise<Response>,
+): Promise<Response> {
+	const startTime = runtimePerformance.now();
+	const record = (response: Response | null) => {
+		const performance = getPerformance(document as unknown as Document);
+		if (performance === null) {
+			return;
+		}
+		const initiator = context.initiator === null
+			? "fetch"
+			: getHTMLLocalName(context.initiator as unknown as Element);
+		const responseEnd = runtimePerformance.now();
+		const entry = makeEntry(() =>
+			new PerformanceResourceTiming(), request.url, "resource", startTime, responseEnd -
+			startTime);
+		_(entry).resource = {
+			initiatorType:
+				initiator === "fetch" ||
+				INITIATOR_TYPES.has(initiator ?? "")
+					? initiator!
+					: "other",
+			responseEnd,
+			responseStatus: response?.status ?? 0,
+			bodySize: Number(response?.headers.get("content-length") ?? 0) || 0,
+			contentType: response?.headers.get("content-type") ?? "",
+			contentEncoding: response?.headers.get("content-encoding") ?? "",
+		};
+		const slots = _(performance);
+		const held = () =>
+			slots.entries.filter((held) => held.entryType === "resource").length;
+		if (held() >= slots.resourceLimit && !slots.resourceFull) {
+			slots.resourceFull = true;
+			dispatch(
+				performance,
+				constructInternal(() => new Event("resourcetimingbufferfull")),
+			);
+		}
+		queueEntry(performance, entry, held() < slots.resourceLimit);
+	};
+	return load().then((response) => {
+		record(response);
+		return response;
+	}, (error) => {
+		record(null);
+		throw error;
+	});
+}
+
+/** The document's first frame reached the terminal. */
+export function notePaint(document: globalThis.Document): void {
+	const performance = getPerformance(document as unknown as Document);
+	if (performance === null || _(performance).painted) {
+		return;
+	}
+	_(performance).painted = true;
+	const now = runtimePerformance.now();
+	for (const name of ["first-paint", "first-contentful-paint"]) {
+		queueEntry(
+			performance,
+			makeEntry(() => new PerformancePaintTiming(), name, "paint", now, 0),
+		);
+	}
+}
+
+export interface PerformanceTiming {
+	readonly [internals]: object;
+}
+
+/**
+ * Navigation Timing's first interface: the navigation's moments on the
+ * wall clock, which pages still read.
+ */
+export class PerformanceTiming {
+	constructor() {
+		seal(this, new.target, PerformanceTiming);
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
+	}
+
+	toJSON(): Record<string, number> {
+		_(this);
+		return Object.fromEntries(
+			[...NAVIGATION_TIMES].map(([name, time]) => [name, toWallClock(time)]),
+		);
+	}
+}
+
+declareSealedRoot(PerformanceTiming);
+
+function toWallClock(time: number | null): number {
+	return time === null ? 0 : Math.round(runtimePerformance.timeOrigin + time);
+}
+
+for (const [name, time] of NAVIGATION_TIMES) {
+	Object.defineProperty(PerformanceTiming.prototype, name, {
+		get(this: PerformanceTiming): number {
+			_(this);
+			return toWallClock(time);
+		},
+		enumerable: true,
+		configurable: true,
+	});
+}
+
+const TYPE_NAVIGATE = 0;
+const TYPE_RELOAD = 1;
+const TYPE_BACK_FORWARD = 2;
+const TYPE_RESERVED = 255;
+
+export interface PerformanceNavigation {
+	readonly [internals]: object;
+}
+
+/** Navigation Timing's first interface: how the document was reached. */
+export class PerformanceNavigation {
+	static readonly TYPE_NAVIGATE = TYPE_NAVIGATE;
+	static readonly TYPE_RELOAD = TYPE_RELOAD;
+	static readonly TYPE_BACK_FORWARD = TYPE_BACK_FORWARD;
+	static readonly TYPE_RESERVED = TYPE_RESERVED;
+
+	constructor() {
+		seal(this, new.target, PerformanceNavigation);
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
+	}
+
+	get type(): number {
+		_(this);
+		return TYPE_NAVIGATE;
+	}
+
+	get redirectCount(): number {
+		_(this);
+		return 0;
+	}
+
+	toJSON(): {type: number; redirectCount: number} {
+		_(this);
+		return {type: TYPE_NAVIGATE, redirectCount: 0};
+	}
+}
+
+declareSealedRoot(PerformanceNavigation);
+
+Object.defineProperties(PerformanceNavigation.prototype, {
+	TYPE_NAVIGATE: {value: TYPE_NAVIGATE, enumerable: true},
+	TYPE_RELOAD: {value: TYPE_RELOAD, enumerable: true},
+	TYPE_BACK_FORWARD: {value: TYPE_BACK_FORWARD, enumerable: true},
+	TYPE_RESERVED: {value: TYPE_RESERVED, enumerable: true},
+});
 
 const RANDOM_VALUE_ARRAYS = [
 	Int8Array,
@@ -42473,7 +43253,22 @@ export class Window extends EventTarget {
 
 	get performance(): globalThis.Performance {
 		const slots = _(this);
-		slots.performance ??= constructInternal(() => new Performance());
+		if (slots.performance === undefined) {
+			const performance = constructInternal(() => new Performance());
+			slots.performance = performance;
+			_(performance).document = this.document;
+			const navigation = makeEntry(() =>
+				new PerformanceNavigationTiming(), this.document.URL, "navigation", 0, 0);
+			_(navigation).resource = {
+				initiatorType: "navigation",
+				responseEnd: 0,
+				responseStatus: 0,
+				bodySize: 0,
+				contentType: this.document.contentType,
+				contentEncoding: "",
+			};
+			_(performance).entries.push(navigation);
+		}
 		return slots.performance as unknown as globalThis.Performance;
 	}
 
@@ -42804,6 +43599,7 @@ export class Window extends EventTarget {
 // WindowEventHandlers, whose members exist as attributes whether or not
 // this engine fires them.
 installEventHandler(SealedAbortSignal.prototype, "onabort");
+installEventHandler(Performance.prototype, "onresourcetimingbufferfull");
 
 installEventHandlers(Window.prototype, GLOBAL_EVENT_HANDLERS);
 installEventHandlers(Window.prototype, WINDOW_EVENT_HANDLERS);
@@ -42984,6 +43780,13 @@ export const platform = {
 	PerformanceEntry,
 	PerformanceMark,
 	PerformanceMeasure,
+	PerformanceNavigation,
+	PerformanceNavigationTiming,
+	PerformanceObserver,
+	PerformanceObserverEntryList,
+	PerformancePaintTiming,
+	PerformanceResourceTiming,
+	PerformanceTiming,
 	Permissions,
 	PermissionStatus,
 	PointerEvent,
