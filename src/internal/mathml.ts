@@ -577,7 +577,7 @@ export function layoutMath(element: Element, display: boolean): MathBox {
 	const context: MathContext = {
 		display,
 		overline:
-			getDocumentExchange(element.ownerDocument)?.overlineNegotiated() ?? false,
+			getDocumentExchange(element.ownerDocument)?.overlineNegotiated ?? false,
 		tight: false,
 	};
 	return layoutRow(getLayoutChildren(element), element, context);
