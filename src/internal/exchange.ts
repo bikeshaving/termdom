@@ -5,7 +5,6 @@ import {
 	dispatchAsUserAgent,
 	Event,
 	EventTarget,
-	type EventTargetSlots,
 	focusTakesInterrupt,
 	requestRender,
 	syncMediaQueries,
@@ -29,7 +28,6 @@ import {
 	type Layout,
 } from "./layout.ts";
 import {CSI_KEYS, PASTE_END, SS3_KEYS, TILDE_KEYS} from "./pty.ts";
-import {_, type internals} from "./slots.ts";
 import {isControlByte, recordClusterAdvance} from "./text.ts";
 import {
 	clearInterval,
@@ -893,7 +891,15 @@ const ESCAPE_HOLD_MS = 50;
 // How long dispose reads the cursor replies still owed.
 const REPLY_DRAIN_MS = 200;
 
-export interface ExchangeSlots extends EventTargetSlots {
+/**
+ * One reader, one writer, and the demultiplexer between them. Every
+ * query is bounded by a timer, since most terminals reply with nothing.
+ * Silence means the terminal has no opinion and ours holds. What the
+ * terminal reports is applied to the screen and layout here. As an event
+ * target it receives every event dispatched in the document after the
+ * event's path, and dispatches seal and terminalclose on itself.
+ */
+export class Exchange extends EventTarget {
 	transport: TerminalTransport;
 	escapeTimer: ReturnType<typeof setTimeout> | null;
 	interactive: boolean;
@@ -935,7 +941,7 @@ export interface ExchangeSlots extends EventTargetSlots {
 	// Oldest first. Two mode negotiations can be outstanding at once. Each
 	// names its mode, so neither takes the other's reply.
 	pendingReplies: PendingReply[];
-	colorScheme: "light" | "dark" | null;
+	reportedColorScheme: "light" | "dark" | null;
 	interrupted: boolean;
 	statedColorScheme: "light" | "dark" | undefined;
 	terminalBackground: number | null;
@@ -952,21 +958,7 @@ export interface ExchangeSlots extends EventTargetSlots {
 	owedReplies: number;
 	endDrain: (() => void) | null;
 	drained: Promise<void>;
-}
 
-export interface Exchange {
-	readonly [internals]: ExchangeSlots;
-}
-
-/**
- * One reader, one writer, and the demultiplexer between them. Every
- * query is bounded by a timer, since most terminals reply with nothing.
- * Silence means the terminal has no opinion and ours holds. What the
- * terminal reports is applied to the screen and layout here. As an event
- * target it receives every event dispatched in the document after the
- * event's path, and dispatches seal and terminalclose on itself.
- */
-export class Exchange extends EventTarget {
 	constructor(
 		transport: TerminalTransport,
 		window: Window,
@@ -976,76 +968,57 @@ export class Exchange extends EventTarget {
 		colorScheme?: "light" | "dark",
 	) {
 		super();
-		const slots = _(this);
-		slots.statedColorScheme = colorScheme;
+		this.statedColorScheme = colorScheme;
 		const interactive = transport.interactive;
 		const asking =
 			interactive &&
 			(transport as {[kReadsNoReplies]?: boolean})[kReadsNoReplies] !== true;
-		slots.writer = null;
-		slots.reader = null;
-		slots.resizeReader = null;
-		slots.started = false;
-		slots.disposed = false;
-		slots.lastWrite = Promise.resolve();
-		slots.wireReader = new WireReader();
-		slots.escapeTimer = null;
-		slots.hasDetectedAnchor = false;
-		slots.cursorDetectionPromise = null;
-		slots.pendingReplies = [];
-		slots.colorScheme = null;
-		slots.interrupted = false;
-		slots.terminalBackground = null;
-		slots.priorBidiMode = null;
-		slots.graphemeClustersNegotiated = false;
-		slots.overlineNegotiated = false;
-		slots.dsrSequence = 0;
-		slots.probingEnded = false;
-		slots.widths = createWidthProbes(asking);
-		slots.owedReplies = 0;
-		slots.endDrain = null;
-		slots.drained = Promise.resolve();
-		slots.transport = transport;
-		slots.interactive = interactive;
-		slots.asking = asking;
-		slots.cellQuery = null;
-		slots.engagedModes = new Set<ModeName>();
-		slots.keyFlags = null;
-		slots.cursorShape = 0;
-		slots.cursorColor = null;
+		this.writer = null;
+		this.reader = null;
+		this.resizeReader = null;
+		this.started = false;
+		this.disposed = false;
+		this.lastWrite = Promise.resolve();
+		this.wireReader = new WireReader();
+		this.escapeTimer = null;
+		this.hasDetectedAnchor = false;
+		this.cursorDetectionPromise = null;
+		this.pendingReplies = [];
+		this.reportedColorScheme = null;
+		this.interrupted = false;
+		this.terminalBackground = null;
+		this.priorBidiMode = null;
+		this.graphemeClustersNegotiated = false;
+		this.overlineNegotiated = false;
+		this.dsrSequence = 0;
+		this.probingEnded = false;
+		this.widths = createWidthProbes(asking);
+		this.owedReplies = 0;
+		this.endDrain = null;
+		this.drained = Promise.resolve();
+		this.transport = transport;
+		this.interactive = interactive;
+		this.asking = asking;
+		this.cellQuery = null;
+		this.engagedModes = new Set<ModeName>();
+		this.keyFlags = null;
+		this.cursorShape = 0;
+		this.cursorColor = null;
 		// Anchor detection only makes sense when a shell's rows are above ours.
-		slots.anchorDetectionEnabled = transport.sharesScreen && asking;
-		slots.window = window;
-		slots.layout = layout;
-		slots.cascade = styles;
-		slots.framebuffer = framebuffer;
-		slots.input = null;
-		slots.resizeTimer = null;
-		slots.settlingResize = null;
-		slots.transportClosed = false;
-		slots.defersResize = false;
-	}
-
-	get interactive(): boolean {
-		return _(this).interactive;
+		this.anchorDetectionEnabled = transport.sharesScreen && asking;
+		this.window = window;
+		this.layout = layout;
+		this.cascade = styles;
+		this.framebuffer = framebuffer;
+		this.input = null;
+		this.resizeTimer = null;
+		this.settlingResize = null;
+		this.transportClosed = false;
+		this.defersResize = false;
 	}
 
 	get resizing(): boolean {
-		return _(this).settlingResize !== null;
-	}
-
-	get transportClosed(): boolean {
-		return _(this).transportClosed;
-	}
-
-	/** Whether Ctrl-C closed the window. */
-	get interrupted(): boolean {
-		return _(this).interrupted;
-	}
-
-	/** The terminal's background as packed RGB, once it has said. */
-	get terminalBackground(): number | null {
-		return _(this).terminalBackground;
+		return this.settlingResize !== null;
 	}
 
 	/**
@@ -1054,8 +1027,7 @@ export class Exchange extends EventTarget {
 	 * either.
 	 */
 	get colorScheme(): "light" | "dark" {
-		const slots = _(this);
-		return slots.statedColorScheme ?? slots.colorScheme ?? "light";
+		return this.statedColorScheme ?? this.reportedColorScheme ?? "light";
 	}
 
 	/**
@@ -1063,26 +1035,22 @@ export class Exchange extends EventTarget {
 	 * synchronous by contract.
 	 */
 	get cursorDetectionPending(): Promise<void> | null {
-		return _(this).cursorDetectionPromise;
+		return this.cursorDetectionPromise;
 	}
 
 	/**
 	 * A terminal is behind the transport and has not proven it never replies.
 	 */
 	probing(): boolean {
-		return _(this).widths.probing;
+		return this.widths.probing;
 	}
 
 	clusterWidthsNegotiated(): boolean {
-		return _(this).graphemeClustersNegotiated;
-	}
-
-	overlineNegotiated(): boolean {
-		return _(this).overlineNegotiated;
+		return this.graphemeClustersNegotiated;
 	}
 
 	wantsWidth(cluster: string): boolean {
-		return !_(this).widths.settled.has(cluster);
+		return !this.widths.settled.has(cluster);
 	}
 
 	/**
@@ -1091,7 +1059,7 @@ export class Exchange extends EventTarget {
 	 * room.
 	 */
 	deferredWidths(): ReadonlySet<string> {
-		return _(this).widths.deferred;
+		return this.widths.deferred;
 	}
 
 	/**
@@ -1100,7 +1068,7 @@ export class Exchange extends EventTarget {
 	 * because the layout that put it there will put it there again.
 	 */
 	deferWidth(cluster: string): void {
-		const widths = _(this).widths;
+		const widths = this.widths;
 		if (widths.asked.has(cluster) || widths.deferred.has(cluster)) {
 			return;
 		}
@@ -1121,11 +1089,10 @@ export class Exchange extends EventTarget {
 		width: number,
 	): string {
 		// A reply after the tty is handed back is typed into the next shell.
-		const slots = _(this);
-		if (slots.probingEnded) {
+		if (this.probingEnded) {
 			return "";
 		}
-		const widths = slots.widths;
+		const widths = this.widths;
 		widths.asked.add(cluster);
 		widths.deferred.delete(cluster);
 		widths.pending.push({
@@ -1134,7 +1101,7 @@ export class Exchange extends EventTarget {
 			batch: widths.writeBatch,
 			column,
 			width,
-			sequence: slots.dsrSequence++,
+			sequence: this.dsrSequence++,
 			sentAt: Date.now(),
 		});
 		armWidthProbeTimer(this);
@@ -1144,18 +1111,17 @@ export class Exchange extends EventTarget {
 	write(output: string): Promise<void> {
 		// Probes taken while building one frame go out with it. A write ends
 		// the batch that can share a drift correction.
-		const slots = _(this);
-		slots.widths.writeBatch = {};
-		if (slots.disposed && !slots.writer) {
+		this.widths.writeBatch = {};
+		if (this.disposed && !this.writer) {
 			return Promise.resolve();
 		}
-		if (!slots.writer) {
-			slots.writer = slots.transport.writable.getWriter();
+		if (!this.writer) {
+			this.writer = this.transport.writable.getWriter();
 		}
-		slots.lastWrite = slots.writer.write(output).catch(() => {
+		this.lastWrite = this.writer.write(output).catch(() => {
 			// A transport torn down mid-write is a close, not a crash.
 		});
-		return slots.lastWrite;
+		return this.lastWrite;
 	}
 
 	writeClipboard(text: string): Promise<void> {
@@ -1167,8 +1133,7 @@ export class Exchange extends EventTarget {
 	}
 
 	queryClipboard(): Promise<string | null> {
-		const slots = _(this);
-		if (!slots.interactive || slots.disposed) {
+		if (!this.interactive || this.disposed) {
 			return Promise.resolve(null);
 		}
 		// The reply carries no sequence, so one query at a time. Asking again
@@ -1190,36 +1155,35 @@ export class Exchange extends EventTarget {
 	 * scrubbed. Resolves once the reader is let go.
 	 */
 	dispose(): Promise<void> {
-		const slots = _(this);
-		if (slots.disposed) {
-			return slots.drained;
+		if (this.disposed) {
+			return this.drained;
 		}
-		slots.disposed = true;
+		this.disposed = true;
 		const owed =
-			slots.widths.pending.length +
-			slots.pendingReplies.filter((entry) => entry.sequence !== undefined)
+			this.widths.pending.length +
+			this.pendingReplies.filter((entry) => entry.sequence !== undefined)
 				.length;
-		slots.probingEnded = true;
-		const widths = slots.widths;
-		clearTimeout(slots.resizeTimer ?? undefined);
-		clearTimeout(slots.escapeTimer ?? undefined);
+		this.probingEnded = true;
+		const widths = this.widths;
+		clearTimeout(this.resizeTimer ?? undefined);
+		clearTimeout(this.escapeTimer ?? undefined);
 		clearTimeout(widths.timer ?? undefined);
 		clearTimeout(widths.deferralTimer ?? undefined);
-		slots.resizeTimer = null;
-		slots.escapeTimer = null;
+		this.resizeTimer = null;
+		this.escapeTimer = null;
 		widths.timer = null;
 		widths.deferralTimer = null;
 
 		// Only when it was set. Reset is where we left it anyway.
-		if (slots.priorBidiMode === 1) {
+		if (this.priorBidiMode === 1) {
 			void this.write(BIDI_IMPLICIT);
-			slots.priorBidiMode = null;
+			this.priorBidiMode = null;
 		}
 		restoreEngagedModes(this);
-		slots.graphemeClustersNegotiated = false;
-		slots.overlineNegotiated = false;
+		this.graphemeClustersNegotiated = false;
+		this.overlineNegotiated = false;
 		abandonClipboardQuery(this);
-		for (const entry of slots.pendingReplies.splice(0)) {
+		for (const entry of this.pendingReplies.splice(0)) {
 			entry.giveUp();
 		}
 		widths.pending.length = 0;
@@ -1227,45 +1191,45 @@ export class Exchange extends EventTarget {
 
 		// Cancelling the readable hands a process transport its tty back. The
 		// writer is released after the restores queued above.
-		slots.drained = new Promise((resolve) => {
-			const timer = setTimeout(() => slots.endDrain?.(), REPLY_DRAIN_MS);
-			slots.owedReplies = owed;
-			slots.endDrain = () => {
+		this.drained = new Promise((resolve) => {
+			const timer = setTimeout(() => this.endDrain?.(), REPLY_DRAIN_MS);
+			this.owedReplies = owed;
+			this.endDrain = () => {
 				clearTimeout(timer);
-				slots.endDrain = null;
-				if (slots.reader) {
-					void slots.reader.cancel().catch(() => {});
-					slots.reader = null;
+				this.endDrain = null;
+				if (this.reader) {
+					void this.reader.cancel().catch(() => {});
+					this.reader = null;
 				}
 				resolve();
 			};
 		});
-		if (owed === 0 || !slots.interactive || slots.transportClosed) {
-			slots.endDrain?.();
+		if (owed === 0 || !this.interactive || this.transportClosed) {
+			this.endDrain?.();
 		}
-		if (slots.resizeReader) {
-			void slots.resizeReader.cancel().catch(() => {});
-			slots.resizeReader = null;
+		if (this.resizeReader) {
+			void this.resizeReader.cancel().catch(() => {});
+			this.resizeReader = null;
 		}
-		if (slots.writer) {
-			const writer = slots.writer;
-			slots.writer = null;
-			void slots.lastWrite.then(() => writer.releaseLock());
+		if (this.writer) {
+			const writer = this.writer;
+			this.writer = null;
+			void this.lastWrite.then(() => writer.releaseLock());
 		}
-		return slots.drained;
+		return this.drained;
 	}
 }
 
 /** Leave the page's resize event to whoever handles terminalresize. */
 export function deferResizeEvent(exchange: Exchange): void {
-	_(exchange).defersResize = true;
+	exchange.defersResize = true;
 }
 
 // The kitty keyboard flags asked for.
 const KITTY_FLAGS = 5;
 
 // A set or a reset that says something of the exchange is spelled from it.
-type Spelling = string | ((slots: ExchangeSlots) => string);
+type Spelling = string | ((exchange: Exchange) => string);
 
 // Something of the terminal the engine sets and puts back.
 interface Mode {
@@ -1299,8 +1263,8 @@ const MODE_SPELLINGS = {
 	// rather than pushed, so a reset that says what they were is safe to
 	// write twice, as the transport's restore and the queued one both do.
 	kittyKeys: {
-		set: (slots) => `\x1b[=${(slots.keyFlags ?? 0) | KITTY_FLAGS};1u`,
-		reset: (slots) => `\x1b[=${slots.keyFlags ?? 0};1u`,
+		set: (exchange) => `\x1b[=${(exchange.keyFlags ?? 0) | KITTY_FLAGS};1u`,
+		reset: (exchange) => `\x1b[=${exchange.keyFlags ?? 0};1u`,
 		panic: false,
 	},
 	// Unowed, it is ?1047, without the cursor restore. A bare ?1049l
@@ -1318,13 +1282,13 @@ const MODE_SPELLINGS = {
 	// never styled the cursor of is never reset either, which would take
 	// back what the shell itself set.
 	cursorShape: {
-		set: (slots) => `\x1b[${slots.cursorShape} q`,
+		set: (exchange) => `\x1b[${exchange.cursorShape} q`,
 		reset: "\x1b[0 q",
 		panic: false,
 	},
 	cursorColor: {
-		set: (slots) => {
-			const color = slots.cursorColor ?? 0;
+		set: (exchange) => {
+			const color = exchange.cursorColor ?? 0;
 			const channel = (shift: number) =>
 				((color >> shift) & 0xff).toString(16).padStart(2, "0");
 			return `\x1b]12;rgb:${channel(16)}/${channel(8)}/${channel(0)}\x07`;
@@ -1354,12 +1318,12 @@ type ProcessTransport =
 	TerminalTransport & {[kReadsNoReplies]: boolean; [kPanicState]: PanicState};
 
 function getPanicState(exchange: Exchange): PanicState | undefined {
-	return (_(exchange).transport as Partial<ProcessTransport>)[kPanicState];
+	return (exchange.transport as Partial<ProcessTransport>)[kPanicState];
 }
 
 /** Whether the display type is engaged, including while suspended. */
 export function hasDisplayType(exchange: Exchange, name: ModeName): boolean {
-	return _(exchange).engagedModes.has(name);
+	return exchange.engagedModes.has(name);
 }
 
 /** Writes on change only. Teardown restores what was engaged. */
@@ -1368,27 +1332,28 @@ export function setDisplayType(
 	name: ModeName,
 	on: boolean,
 ): void {
-	const slots = _(exchange);
-	if (!slots.interactive || on === slots.engagedModes.has(name)) {
+	if (!exchange.interactive || on === exchange.engagedModes.has(name)) {
 		return;
 	}
 	if (on) {
-		slots.engagedModes.add(name);
+		exchange.engagedModes.add(name);
 	} else {
-		slots.engagedModes.delete(name);
+		exchange.engagedModes.delete(name);
 	}
 	let also = "";
 	// tmux clears every mouse mode when any one of ?1000 to ?1003 is
 	// reset, so turning motion reporting off took the button mode with
 	// it and clicks stopped arriving. The base capture is asserted again.
 	if (
-		name === "motionReporting" && !on && slots.engagedModes.has("mouseCapture")
+		name === "motionReporting" &&
+		!on &&
+		exchange.engagedModes.has("mouseCapture")
 	) {
 		also = MODE_SPELLINGS.mouseCapture.set;
 	}
 	// The screen switched back to keeps the kitty flags of its own.
-	if (name === "altScreen" && !on && slots.engagedModes.has("kittyKeys")) {
-		also = getModeEscape(slots, "kittyKeys", true);
+	if (name === "altScreen" && !on && exchange.engagedModes.has("kittyKeys")) {
+		also = getModeEscape(exchange, "kittyKeys", true);
 	}
 	writeMode(exchange, name, on, also);
 }
@@ -1403,11 +1368,10 @@ function writeMode(
 	on: boolean,
 	also = "",
 ): void {
-	const slots = _(exchange);
 	const owed = getPanicState(exchange)?.owed;
-	const output = getModeEscape(slots, name, on) + also;
+	const output = getModeEscape(exchange, name, on) + also;
 	if (on) {
-		owed?.set(name, {reset: spell(slots, name, false)});
+		owed?.set(name, {reset: spell(exchange, name, false)});
 		void exchange.write(output);
 		return;
 	}
@@ -1420,10 +1384,10 @@ function writeMode(
 	void exchange.write(output).then(forget, forget);
 }
 
-function spell(slots: ExchangeSlots, name: ModeName, on: boolean): string {
+function spell(exchange: Exchange, name: ModeName, on: boolean): string {
 	const mode: Mode = MODE_SPELLINGS[name];
 	const spelling = on ? mode.set : mode.reset;
-	return typeof spelling === "function" ? spelling(slots) : spelling;
+	return typeof spelling === "function" ? spelling(exchange) : spelling;
 }
 
 /**
@@ -1432,15 +1396,15 @@ function spell(slots: ExchangeSlots, name: ModeName, on: boolean): string {
  * resets them there and on the screen switched back to.
  */
 function getModeEscape(
-	slots: ExchangeSlots,
+	exchange: Exchange,
 	name: ModeName,
 	on: boolean,
 ): string {
-	const spelling = spell(slots, name, on);
-	if (name !== "altScreen" || slots.keyFlags === null) {
+	const spelling = spell(exchange, name, on);
+	if (name !== "altScreen" || exchange.keyFlags === null) {
 		return spelling;
 	}
-	const kitty = spell(slots, "kittyKeys", on);
+	const kitty = spell(exchange, "kittyKeys", on);
 	return on ? spelling + kitty : kitty + spelling + kitty;
 }
 
@@ -1450,17 +1414,16 @@ export function setCursorStyle(
 	shape: number,
 	color: number | null,
 ): void {
-	const slots = _(exchange);
-	if (!slots.interactive) {
+	if (!exchange.interactive) {
 		return;
 	}
 	// Written again whenever the value changes, engaged or not before.
-	if (shape !== slots.cursorShape) {
-		slots.cursorShape = shape;
+	if (shape !== exchange.cursorShape) {
+		exchange.cursorShape = shape;
 		writeStyle(exchange, "cursorShape", shape !== 0);
 	}
-	if (color !== slots.cursorColor) {
-		slots.cursorColor = color;
+	if (color !== exchange.cursorColor) {
+		exchange.cursorColor = color;
 		writeStyle(exchange, "cursorColor", color !== null);
 	}
 }
@@ -1470,7 +1433,7 @@ function writeStyle(
 	name: "cursorShape" | "cursorColor",
 	on: boolean,
 ): void {
-	const {engagedModes} = _(exchange);
+	const {engagedModes} = exchange;
 	if (on) {
 		engagedModes.add(name);
 	} else {
@@ -1484,73 +1447,69 @@ function writeStyle(
  * the shell's while the program is suspended.
  */
 export function releaseModes(exchange: Exchange): void {
-	const slots = _(exchange);
 	for (const name of MODE_RESTORE_ORDER) {
-		if (slots.engagedModes.has(name)) {
+		if (exchange.engagedModes.has(name)) {
 			writeMode(exchange, name, false);
 		}
 	}
-	if (slots.priorBidiMode === 1) {
+	if (exchange.priorBidiMode === 1) {
 		void exchange.write(BIDI_IMPLICIT);
 	}
 }
 
 /** Sets every engaged mode again once a suspended program continues. */
 export function reclaimModes(exchange: Exchange): void {
-	const slots = _(exchange);
-	if (slots.priorBidiMode === 1) {
+	if (exchange.priorBidiMode === 1) {
 		void exchange.write(BIDI_EXPLICIT);
 	}
 	for (const name of MODE_RESTORE_ORDER) {
-		if (slots.engagedModes.has(name)) {
+		if (exchange.engagedModes.has(name)) {
 			writeMode(exchange, name, true);
 		}
 	}
 }
 
 export function restoreEngagedModes(exchange: Exchange): void {
-	const slots = _(exchange);
 	for (const name of MODE_RESTORE_ORDER) {
-		if (slots.engagedModes.delete(name)) {
+		if (exchange.engagedModes.delete(name)) {
 			writeMode(exchange, name, false);
 		}
 	}
-	slots.keyFlags = null;
-	slots.cursorShape = 0;
-	slots.cursorColor = null;
+	exchange.keyFlags = null;
+	exchange.cursorShape = 0;
+	exchange.cursorColor = null;
 }
 
 export function flushExchange(exchange: Exchange): Promise<void> {
-	return _(exchange).lastWrite;
+	return exchange.lastWrite;
 }
 
 export function startExchange(exchange: Exchange, input: Input): void {
-	const slots = _(exchange);
-	if (slots.started) {
+	if (exchange.started) {
 		return;
 	}
-	slots.started = true;
-	slots.input = input;
+	exchange.started = true;
+	exchange.input = input;
 
 	// A transport that learns its size while it gets ready, as an SSH
 	// session does from its pty request, starts at that size.
-	const transport = slots.transport;
-	const framebuffer = slots.framebuffer;
+	const transport = exchange.transport;
+	const framebuffer = exchange.framebuffer;
 	if (
 		transport.cols !== framebuffer.cols || transport.rows !== framebuffer.rows
 	) {
 		terminalResized(exchange, transport.cols, transport.rows);
 	}
 
-	slots.reader = slots.transport.readable.getReader();
-	void readLoop(exchange, slots.reader);
+	exchange.reader = exchange.transport.readable.getReader();
+	void readLoop(exchange, exchange.reader);
 
-	slots.resizeReader = slots.transport.resizes.getReader();
-	void resizeLoop(exchange, slots.resizeReader);
+	exchange.resizeReader = exchange.transport.resizes.getReader();
+	void resizeLoop(exchange, exchange.resizeReader);
 
-	void slots.transport.closed.then(() => {
-		if (!slots.disposed) {
-			slots.transportClosed = true;
+	void exchange.transport.closed.then(() => {
+		if (!exchange.disposed) {
+			exchange.transportClosed = true;
 			exchange.dispatchEvent(
 				constructInternal(() => new Event("terminalclose")),
 			);
@@ -1559,16 +1518,15 @@ export function startExchange(exchange: Exchange, input: Input): void {
 }
 
 export function initializeCursorDetection(exchange: Exchange): void {
-	const slots = _(exchange);
-	slots.cursorDetectionPromise = null;
-	if (slots.anchorDetectionEnabled) {
-		slots.cursorDetectionPromise = detectAnchor(exchange)
+	exchange.cursorDetectionPromise = null;
+	if (exchange.anchorDetectionEnabled) {
+		exchange.cursorDetectionPromise = detectAnchor(exchange)
 			.then(() => {})
 			.catch(() => {
-				slots.hasDetectedAnchor = false;
+				exchange.hasDetectedAnchor = false;
 			})
 			.finally(() => {
-				slots.cursorDetectionPromise = null;
+				exchange.cursorDetectionPromise = null;
 			});
 	}
 }
@@ -1581,8 +1539,7 @@ export function initializeCursorDetection(exchange: Exchange): void {
  * 0 mean no bidi, which is the contract explicit gives.
  */
 export async function negotiateBidi(exchange: Exchange): Promise<void> {
-	const slots = _(exchange);
-	if (!slots.interactive) {
+	if (!exchange.interactive) {
 		return;
 	}
 
@@ -1590,9 +1547,9 @@ export async function negotiateBidi(exchange: Exchange): Promise<void> {
 	if (answer === null || answer === 0) {
 		return;
 	}
-	slots.priorBidiMode = answer;
+	exchange.priorBidiMode = answer;
 	if (answer === 1 || answer === 3) {
-		adoptTerminalReordering(slots.layout);
+		adoptTerminalReordering(exchange.layout);
 	}
 }
 
@@ -1605,12 +1562,11 @@ export async function negotiateBidi(exchange: Exchange): Promise<void> {
 export async function negotiateCellPixels(
 	exchange: Exchange,
 ): Promise<boolean> {
-	const slots = _(exchange);
 	const answer = await queryCellPixels(exchange);
 	return (
 		answer !== null &&
-		!slots.disposed &&
-		adoptCellPixels(slots.framebuffer, answer.width, answer.height)
+		!exchange.disposed &&
+		adoptCellPixels(exchange.framebuffer, answer.width, answer.height)
 	);
 }
 
@@ -1622,14 +1578,13 @@ export async function negotiateCellPixels(
 export function queryCellPixels(
 	exchange: Exchange,
 ): Promise<{width: number; height: number} | null> {
-	const slots = _(exchange);
-	if (!slots.interactive || slots.disposed) {
+	if (!exchange.interactive || exchange.disposed) {
 		return Promise.resolve(null);
 	}
-	slots.cellQuery ??= askCellPixels(exchange).finally(() => {
-		slots.cellQuery = null;
+	exchange.cellQuery ??= askCellPixels(exchange).finally(() => {
+		exchange.cellQuery = null;
 	});
-	return slots.cellQuery;
+	return exchange.cellQuery;
 }
 
 // The terminal answers its device attributes after anything asked before
@@ -1664,8 +1619,7 @@ function askCellPixels(
 export async function negotiateColorScheme(
 	exchange: Exchange,
 ): Promise<"light" | "dark" | null> {
-	const slots = _(exchange);
-	if (!slots.interactive) {
+	if (!exchange.interactive) {
 		return null;
 	}
 	return await nextReply<"background", "light" | "dark" | null>(
@@ -1676,14 +1630,15 @@ export async function negotiateColorScheme(
 			timeoutMs: QUERY_TIMEOUT_MS,
 			absent: null,
 			read: ({red, green, blue}) => {
-				slots.terminalBackground =
+				exchange.terminalBackground =
 					(Math.round(red * 255) << 16) |
 					(Math.round(green * 255) << 8) |
 					Math.round(blue * 255);
 				return (
-					slots.colorScheme =
-						0.2126 * red + 0.7152 * green + 0.0722 * blue <
-					0.5
+					exchange.reportedColorScheme =
+						0.2126 * red +
+						0.7152 * green +
+						0.0722 * blue < 0.5
 							? "dark"
 							: "light"
 				);
@@ -1703,7 +1658,7 @@ export async function negotiateColorScheme(
 export async function negotiateKittyGraphics(
 	exchange: Exchange,
 ): Promise<{drawn: boolean; tmux: boolean}> {
-	if (!_(exchange).interactive) {
+	if (!exchange.interactive) {
 		return {drawn: false, tmux: false};
 	}
 	const {ok, name} = await askKittyGraphics(exchange, (escape) => escape, () =>
@@ -1723,7 +1678,7 @@ export async function negotiateKittyGraphics(
 export async function negotiateKittyGraphicsInTmux(
 	exchange: Exchange,
 ): Promise<boolean> {
-	if (!_(exchange).interactive || _(exchange).disposed) {
+	if (!exchange.interactive || exchange.disposed) {
 		return false;
 	}
 	const {ok, name} = await askKittyGraphics(exchange, wrapForTmux, () =>
@@ -1764,7 +1719,7 @@ async function askKittyGraphics(
 		}),
 		behind().then(answered),
 	]);
-	if (!PLACEHOLDER_TERMINALS.test(name) || _(exchange).disposed) {
+	if (!PLACEHOLDER_TERMINALS.test(name) || exchange.disposed) {
 		return {ok: false, name};
 	}
 	until = new Promise<void>((resolve) => (answered = resolve));
@@ -1786,7 +1741,7 @@ async function askKittyGraphics(
  * asked before: a marker that the questions ahead of it are settled.
  */
 export function queryDeviceAttributes(exchange: Exchange): Promise<void> {
-	if (!_(exchange).interactive) {
+	if (!exchange.interactive) {
 		return Promise.resolve();
 	}
 	return nextReply<"device-attributes", boolean>(
@@ -1811,7 +1766,7 @@ export function queryDeviceAttributes(exchange: Exchange): Promise<void> {
 export async function negotiateColorDepth(
 	exchange: Exchange,
 ): Promise<ColorDepth> {
-	if (!_(exchange).interactive) {
+	if (!exchange.interactive) {
 		return "256";
 	}
 	const ask = <K extends WireItem["kind"]>(
@@ -1850,7 +1805,7 @@ export async function negotiateColorDepth(
 
 /** A terminal that answered a later question will not answer these. */
 export function abandonColorDepthQuery(exchange: Exchange): void {
-	const pending = _(exchange).pendingReplies;
+	const pending = exchange.pendingReplies;
 	for (const entry of pending.filter(
 		(entry) => entry.group === "color-depth",
 	)) {
@@ -1861,7 +1816,7 @@ export function abandonColorDepthQuery(exchange: Exchange): void {
 
 /** A terminal that answered a later question will not answer this. */
 export function abandonColorSchemeQuery(exchange: Exchange): void {
-	const pending = _(exchange).pendingReplies;
+	const pending = exchange.pendingReplies;
 	const index = pending.findIndex((entry) => entry.kind === "background");
 	if (index !== -1) {
 		const [entry] = pending.splice(index, 1);
@@ -1871,7 +1826,7 @@ export function abandonColorSchemeQuery(exchange: Exchange): void {
 
 /** A terminal without DECRQM may echo the request's final byte as text. */
 export function scrubProbeEcho(exchange: Exchange): void {
-	if (!_(exchange).asking) {
+	if (!exchange.asking) {
 		return;
 	}
 	void exchange.write("\r" + LINE_ERASE);
@@ -1886,8 +1841,7 @@ export function scrubProbeEcho(exchange: Exchange): void {
 export async function negotiateGraphemeClusters(
 	exchange: Exchange,
 ): Promise<void> {
-	const slots = _(exchange);
-	if (!slots.interactive) {
+	if (!exchange.interactive) {
 		return;
 	}
 
@@ -1896,11 +1850,11 @@ export async function negotiateGraphemeClusters(
 		"?2027",
 		MODE_SPELLINGS.clusterWidths.set,
 	);
-	slots.graphemeClustersNegotiated = answer === 1 || answer === 3;
+	exchange.graphemeClustersNegotiated = answer === 1 || answer === 3;
 	// The set went out with the query's own write. A terminal that ignored
 	// it must not see the reset, so only an agreed offer is engaged.
-	if (slots.graphemeClustersNegotiated) {
-		slots.engagedModes.add("clusterWidths");
+	if (exchange.graphemeClustersNegotiated) {
+		exchange.engagedModes.add("clusterWidths");
 	}
 }
 
@@ -1914,8 +1868,7 @@ export async function negotiateGraphemeClusters(
  * them ends the wait on a terminal that answers neither.
  */
 export async function negotiateKeyboard(exchange: Exchange): Promise<void> {
-	const slots = _(exchange);
-	if (!slots.interactive) {
+	if (!exchange.interactive) {
 		return;
 	}
 	let answered!: () => void;
@@ -1944,11 +1897,11 @@ export async function negotiateKeyboard(exchange: Exchange): Promise<void> {
 	);
 	void queryDeviceAttributes(exchange).then(answered);
 	const [before, name] = await Promise.all([flags, version]);
-	if (slots.disposed) {
+	if (exchange.disposed) {
 		return;
 	}
 	if (before !== null) {
-		slots.keyFlags = before;
+		exchange.keyFlags = before;
 		setDisplayType(exchange, "kittyKeys", true);
 	} else if (name !== null && /^(?:tmux|XTerm)\b/.test(name)) {
 		setDisplayType(exchange, "otherKeys", true);
@@ -1962,8 +1915,7 @@ export async function negotiateKeyboard(exchange: Exchange): Promise<void> {
  * style is what it was. A terminal that says nothing draws none.
  */
 export async function negotiateOverline(exchange: Exchange): Promise<boolean> {
-	const slots = _(exchange);
-	if (!slots.interactive) {
+	if (!exchange.interactive) {
 		return false;
 	}
 	const answer = await nextReply<"sgr-report", boolean>(
@@ -1977,7 +1929,7 @@ export async function negotiateOverline(exchange: Exchange): Promise<boolean> {
 				params !== null && params.split(";").includes("53"),
 		},
 	);
-	slots.overlineNegotiated = answer;
+	exchange.overlineNegotiated = answer;
 	return answer;
 }
 
@@ -1989,8 +1941,7 @@ export function detectAnchor(
 	exchange: Exchange,
 	silence?: number,
 ): Promise<number> {
-	const slots = _(exchange);
-	if (!slots.interactive) {
+	if (!exchange.interactive) {
 		return Promise.reject(
 			new Error("Cannot detect cursor position: not interactive"),
 		);
@@ -2000,12 +1951,12 @@ export function detectAnchor(
 		ask: CURSOR_QUERY,
 		timeoutMs: QUERY_TIMEOUT_MS,
 		absent: silence,
-		sequence: slots.dsrSequence++,
+		sequence: exchange.dsrSequence++,
 		// The 1-based row the command started on becomes the 0-based
 		// anchor.
 		read: ({row}) => {
-			slots.framebuffer.documentTop = row - 1;
-			slots.hasDetectedAnchor = true;
+			exchange.framebuffer.documentTop = row - 1;
+			exchange.hasDetectedAnchor = true;
 			return row;
 		},
 	});
@@ -2013,8 +1964,7 @@ export function detectAnchor(
 
 /** The 0-based cursor row, for the resize re-anchor. Rejects on timeout. */
 function queryCursorRow(exchange: Exchange): Promise<number> {
-	const slots = _(exchange);
-	if (!slots.interactive) {
+	if (!exchange.interactive) {
 		return Promise.reject(new Error("not interactive"));
 	}
 	// Short, because the redraw should feel immediate, and a slow terminal
@@ -2022,7 +1972,7 @@ function queryCursorRow(exchange: Exchange): Promise<number> {
 	return nextReply(exchange, "cursor-report", {
 		ask: CURSOR_QUERY,
 		timeoutMs: 200,
-		sequence: slots.dsrSequence++,
+		sequence: exchange.dsrSequence++,
 		read: ({row}) => row - 1,
 	});
 }
@@ -2052,7 +2002,7 @@ export function writeLines(exchange: Exchange, text: string): Promise<void> {
  * row the region starts at.
  */
 export function reserveRows(exchange: Exchange, rows: number): number {
-	const framebuffer = _(exchange).framebuffer;
+	const framebuffer = exchange.framebuffer;
 	const overflow = framebuffer.documentTop + rows - framebuffer.rows;
 	const push = overflow <= 0 ? 0 : Math.min(overflow, framebuffer.documentTop);
 	if (push > 0) {
@@ -2164,25 +2114,24 @@ function createWidthProbes(probing: boolean): WidthProbes {
 // A document still painting carries it on the next frame for free. Only
 // a quiet one needs a frame requested.
 function requestDeferredProbeFrame(session: Exchange): void {
-	const sessionSlots = _(session);
-	const widths = sessionSlots.widths;
+	const widths = session.widths;
 	if (widths.deferralTimer !== null) {
 		return;
 	}
 	widths.deferralTimer = setTimeout(() => {
 		widths.deferralTimer = null;
-		if (sessionSlots.disposed || widths.deferred.size === 0) {
+		if (session.disposed || widths.deferred.size === 0) {
 			return;
 		}
 		// Deferred probes go out with the next frame even if nothing changed.
-		flushProbes(sessionSlots.framebuffer);
-		requestRender(sessionSlots.window.document);
+		flushProbes(session.framebuffer);
+		requestRender(session.window.document);
 	}, WIDTH_DEFERRAL_WAIT_MS);
 }
 
 // One deadline, timed from the oldest outstanding probe.
 function armWidthProbeTimer(session: Exchange): void {
-	const widths = _(session).widths;
+	const widths = session.widths;
 	if (widths.timer !== null) {
 		return;
 	}
@@ -2232,8 +2181,7 @@ function settleWidthProbe(
 	},
 	replyColumn: number,
 ): void {
-	const sessionSlots = _(session);
-	const widths = sessionSlots.widths;
+	const widths = session.widths;
 	widths.answered = true;
 	if (widths.timer !== null) {
 		clearTimeout(widths.timer);
@@ -2267,9 +2215,9 @@ function settleWidthProbe(
 	// a screen that was never drawn. Drop it and paint again from the
 	// corrected measurements.
 	if (recordClusterAdvance(probe.cluster, advance)) {
-		invalidateTextMeasurement(sessionSlots.layout);
-		repaintAll(sessionSlots.framebuffer);
-		requestRender(sessionSlots.window.document);
+		invalidateTextMeasurement(session.layout);
+		repaintAll(session.framebuffer);
+		requestRender(session.window.document);
 	}
 }
 
@@ -2335,13 +2283,12 @@ const RESIZE_DEBOUNCE_MS = 40;
 // suppressed from the first SIGWINCH, or animation ticks paint at the
 // stale anchor.
 function scheduleResize(session: Exchange): void {
-	const sessionSlots = _(session);
-	sessionSlots.settlingResize = {};
-	if (sessionSlots.resizeTimer !== null) {
-		clearTimeout(sessionSlots.resizeTimer);
+	session.settlingResize = {};
+	if (session.resizeTimer !== null) {
+		clearTimeout(session.resizeTimer);
 	}
-	sessionSlots.resizeTimer = setTimeout(() => {
-		sessionSlots.resizeTimer = null;
+	session.resizeTimer = setTimeout(() => {
+		session.resizeTimer = null;
 		handleResize(session);
 	}, RESIZE_DEBOUNCE_MS);
 }
@@ -2351,17 +2298,16 @@ function terminalResized(
 	width: number,
 	height: number,
 ): void {
-	const sessionSlots = _(session);
-	const framebuffer = sessionSlots.framebuffer;
+	const framebuffer = session.framebuffer;
 	// A SIGWINCH with an unchanged size still redraws but fires no event.
 	const sizeChanged = width !== framebuffer.cols || height !== framebuffer.rows;
-	const window = sessionSlots.window;
+	const window = session.window;
 	applyMutations(window.document);
 	resize(framebuffer, height, width);
-	sessionSlots.layout.resize(width, height);
+	session.layout.resize(width, height);
 	// A size change can flip any @media result and every vw/vh value.
-	sessionSlots.cascade.syncStylesheets();
-	if (sizeChanged && !sessionSlots.defersResize) {
+	session.cascade.syncStylesheets();
+	if (sizeChanged && !session.defersResize) {
 		dispatchAsUserAgent(
 			window,
 			constructInternal(() => new window.Event("resize")),
@@ -2381,31 +2327,30 @@ function terminalResized(
 // new top. A terminal that does not reply gets the computed re-anchor,
 // exact for height changes.
 function handleResize(session: Exchange): void {
-	const sessionSlots = _(session);
-	const {cols: newWidth, rows: newHeight} = sessionSlots.transport;
+	const {cols: newWidth, rows: newHeight} = session.transport;
 	terminalResized(session, newWidth, newHeight);
 	// Where the frame is after the resize, for the re-anchor.
-	const framebuffer = sessionSlots.framebuffer;
-	const layout = sessionSlots.layout;
+	const framebuffer = session.framebuffer;
+	const layout = session.layout;
 	layout.performLayout();
 	const contentHeight = layout.documentPaintHeight();
 	const wrappedRowsAbove = wrappedRowsAbovePark(framebuffer, newWidth);
 	const documentTop = framebuffer.documentTop;
-	const settling = sessionSlots.settlingResize;
+	const settling = session.settlingResize;
 
 	// The frame now starts at startRow. Repaint it from there.
 	const redraw = (startRow: number) => {
 		framebuffer.documentTop = startRow;
 		replaced(framebuffer, startRow);
-		requestRender(sessionSlots.window.document);
+		requestRender(session.window.document);
 
 		// The frame is placed by the screen reset. Cursor detection is
 		// suspended until it is written.
-		sessionSlots.settlingResize = null;
-		const wasDetected = sessionSlots.hasDetectedAnchor;
-		sessionSlots.hasDetectedAnchor = false;
-		sessionSlots.window.requestAnimationFrame(() => {
-			sessionSlots.hasDetectedAnchor = wasDetected;
+		session.settlingResize = null;
+		const wasDetected = session.hasDetectedAnchor;
+		session.hasDetectedAnchor = false;
+		session.window.requestAnimationFrame(() => {
+			session.hasDetectedAnchor = wasDetected;
 		});
 	};
 
@@ -2422,16 +2367,16 @@ function handleResize(session: Exchange): void {
 		redraw(startRow + contentHeight <= newHeight ? startRow : 0);
 	};
 
-	if (sessionSlots.anchorDetectionEnabled && wrappedRowsAbove !== null) {
+	if (session.anchorDetectionEnabled && wrappedRowsAbove !== null) {
 		queryCursorRow(session)
 			.then((cursorRow) => {
-				if (settling !== sessionSlots.settlingResize) {
+				if (settling !== session.settlingResize) {
 					return;
 				}
 				place(Math.max(0, cursorRow - wrappedRowsAbove));
 			})
 			.catch(() => {
-				if (settling !== sessionSlots.settlingResize) {
+				if (settling !== session.settlingResize) {
 					return;
 				}
 				place(computedReanchor());
@@ -2444,23 +2389,21 @@ function handleResize(session: Exchange): void {
 // Contiguous keystrokes are one dispatch. Everything else is dispatched
 // in place, so a report glued to fast keystrokes eats neither side.
 function routeChunk(session: Exchange, chunk: string): void {
-	const sessionSlots = _(session);
-	if (sessionSlots.disposed) {
+	if (session.disposed) {
 		drainChunk(session, chunk);
 		return;
 	}
-	if (sessionSlots.escapeTimer !== null) {
-		clearTimeout(sessionSlots.escapeTimer);
-		sessionSlots.escapeTimer = null;
+	if (session.escapeTimer !== null) {
+		clearTimeout(session.escapeTimer);
+		session.escapeTimer = null;
 	}
-	const reader = sessionSlots.wireReader;
+	const reader = session.wireReader;
 	const replyDue =
-		sessionSlots.widths.pending.length > 0 ||
-		sessionSlots.pendingReplies.length > 0;
+		session.widths.pending.length > 0 || session.pendingReplies.length > 0;
 	routeItems(session, reader.feed(chunk, replyDue));
 	if (reader.holdsEscape()) {
-		sessionSlots.escapeTimer = setTimeout(() => {
-			sessionSlots.escapeTimer = null;
+		session.escapeTimer = setTimeout(() => {
+			session.escapeTimer = null;
 			routeItems(session, reader.release());
 		}, ESCAPE_HOLD_MS);
 	}
@@ -2469,14 +2412,13 @@ function routeChunk(session: Exchange, chunk: string): void {
 // After dispose, only the cursor replies still owed are read, and the
 // reader is let go once they are in.
 function drainChunk(session: Exchange, chunk: string): void {
-	const sessionSlots = _(session);
-	for (const item of sessionSlots.wireReader.feed(chunk, true)) {
+	for (const item of session.wireReader.feed(chunk, true)) {
 		if (item.kind === "cursor-report") {
-			sessionSlots.owedReplies--;
+			session.owedReplies--;
 		}
 	}
-	if (sessionSlots.owedReplies <= 0) {
-		sessionSlots.endDrain?.();
+	if (session.owedReplies <= 0) {
+		session.endDrain?.();
 	}
 }
 
@@ -2485,8 +2427,7 @@ function drainChunk(session: Exchange, chunk: string): void {
 // A reply is read where it falls in the stream.
 function routeItems(session: Exchange, items: WireItem[]): void {
 	let keys: WireKey[] = [];
-	const sessionSlots = _(session);
-	const input = sessionSlots.input!;
+	const input = session.input!;
 	const flushKeys = () => {
 		if (keys.length > 0) {
 			dispatchInput(input, keys);
@@ -2494,7 +2435,7 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 		}
 	};
 	for (let i = 0; i < items.length; i++) {
-		if (sessionSlots.disposed) {
+		if (session.disposed) {
 			return;
 		}
 		const item = items[i];
@@ -2506,13 +2447,13 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 				if (
 					item.ctrlKey &&
 					item.key === "c" &&
-					!focusTakesInterrupt(sessionSlots.window.document)
+					!focusTakesInterrupt(session.window.document)
 				) {
 					flushKeys();
-					sessionSlots.interrupted = true;
-					sessionSlots.window.close();
-					if (!sessionSlots.window.closed) {
-						sessionSlots.interrupted = false;
+					session.interrupted = true;
+					session.window.close();
+					if (!session.window.closed) {
+						session.interrupted = false;
 					}
 					break;
 				}
@@ -2603,8 +2544,7 @@ function nextReply<K extends WireItem["kind"], T>(
 		group?: string;
 	},
 ): Promise<T> {
-	const sessionSlots = _(session);
-	if (!sessionSlots.asking) {
+	if (!session.asking) {
 		return options.absent !== undefined
 			? Promise.resolve(options.absent)
 			: Promise.reject(new Error("The terminal's replies cannot be read"));
@@ -2619,14 +2559,14 @@ function nextReply<K extends WireItem["kind"], T>(
 			settle: (item) => {
 				clearTimeout(entry.timer);
 				if (options.clipboard) {
-					sessionSlots.wireReader.expectClipboardReply(false);
+					session.wireReader.expectClipboardReply(false);
 				}
 				resolve(options.read(item as ReplyItem<K>));
 			},
 			giveUp: () => {
 				clearTimeout(entry.timer);
 				if (options.clipboard) {
-					sessionSlots.wireReader.expectClipboardReply(false);
+					session.wireReader.expectClipboardReply(false);
 				}
 				if (options.absent !== undefined) {
 					resolve(options.absent);
@@ -2636,16 +2576,16 @@ function nextReply<K extends WireItem["kind"], T>(
 			},
 			timer: undefined,
 		};
-		startReplyTimer(entry, sessionSlots.pendingReplies, options.timeoutMs);
-		sessionSlots.pendingReplies.push(entry);
+		startReplyTimer(entry, session.pendingReplies, options.timeoutMs);
+		session.pendingReplies.push(entry);
 		if (options.clipboard) {
-			sessionSlots.wireReader.expectClipboardReply(true);
+			session.wireReader.expectClipboardReply(true);
 		}
 		void session.write(options.ask);
 		void options.until?.then(() => {
-			const index = sessionSlots.pendingReplies.indexOf(entry);
+			const index = session.pendingReplies.indexOf(entry);
 			if (index !== -1) {
-				sessionSlots.pendingReplies.splice(index, 1);
+				session.pendingReplies.splice(index, 1);
 				entry.giveUp();
 			}
 		});
@@ -2653,7 +2593,7 @@ function nextReply<K extends WireItem["kind"], T>(
 }
 
 function abandonClipboardQuery(session: Exchange): void {
-	const pending = _(session).pendingReplies;
+	const pending = session.pendingReplies;
 	const index = pending.findIndex((entry) => entry.clipboard);
 	if (index !== -1) {
 		const [entry] = pending.splice(index, 1);
@@ -2664,8 +2604,7 @@ function abandonClipboardQuery(session: Exchange): void {
 // A cursor report goes to whichever of the anchor queries and the width
 // probes was sent first, because a terminal replies to DSR in ask order.
 function dispatchReply(session: Exchange, item: WireItem): void {
-	const sessionSlots = _(session);
-	const pending = sessionSlots.pendingReplies;
+	const pending = session.pendingReplies;
 	let index = -1;
 	for (let i = 0; i < pending.length; i++) {
 		if (pending[i].kind !== item.kind) {
@@ -2678,12 +2617,12 @@ function dispatchReply(session: Exchange, item: WireItem): void {
 		break;
 	}
 	if (item.kind === "cursor-report") {
-		const width = sessionSlots.widths.pending[0];
+		const width = session.widths.pending[0];
 		if (
 			width !== undefined &&
 			(index === -1 || width.sequence < (pending[index].sequence ?? Infinity))
 		) {
-			sessionSlots.widths.pending.shift();
+			session.widths.pending.shift();
 			settleWidthProbe(session, width, item.col);
 			return;
 		}
