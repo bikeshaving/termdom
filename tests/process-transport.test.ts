@@ -153,6 +153,29 @@ test("an exception nothing handles restores the terminal before it is printed", 
 	await dom.dispose();
 });
 
+test("disposing in fullscreen never leaves the alternate screen without the cursor", async () => {
+	const proc = new MockProcess({cols: 30, rows: 6});
+	const written = captureRawOutput(proc);
+	const dom = new TermDOM({transport: transportFromProcess(proc)});
+	await dom.attach();
+	await dom.document.documentElement.requestFullscreen();
+	await nextFrame(dom);
+	const before = written().length;
+	await dom.dispose();
+	const after = written().slice(before);
+	expect(after).toContain("\x1b[?1049l");
+	expect(after).not.toContain("\x1b[?1047l");
+
+	// Once the terminal has the reset, a later restore is the bare one.
+	const again = new TermDOM({transport: transportFromProcess(proc)});
+	await again.attach();
+	await nextFrame(again);
+	const mark = written().length;
+	await again.dispose();
+	expect(written().slice(mark)).toContain("\x1b[?1047l");
+	expect(written().slice(mark)).not.toContain("\x1b[?1049l");
+});
+
 test("a panic in fullscreen leaves the alternate screen with the cursor the shell had", async () => {
 	const proc = new MockProcess({cols: 30, rows: 6});
 	const written = captureRawOutput(proc);
