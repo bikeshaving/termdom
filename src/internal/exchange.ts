@@ -137,92 +137,6 @@ const BELOW_ERASE = "\x1b[J";
 const SCREEN_CLEAR = "\x1b[2J\x1b[H";
 const SCROLL_STEP = "\x1bD";
 
-/** DECRQM. The mode is spelled as DECRPM reports it: "8", "?2027". */
-function createModeQuery(mode: string): string {
-	return mode.startsWith("?")
-		? `\x1b[?${parseInt(mode.slice(1), 10)}$p`
-		: `\x1b[${parseInt(mode, 10)}$p`;
-}
-
-// The kitty keyboard flags asked for.
-const KITTY_FLAGS = 5;
-
-// A set or a reset that says something of the exchange is spelled from it.
-type Spelling = string | ((slots: ExchangeSlots) => string);
-
-// Something of the terminal the engine sets and puts back.
-interface Mode {
-	set: Spelling;
-	reset: Spelling;
-	// What the transport's own restore writes for a mode it does not owe
-	// the reset of: true for the reset, where that is nothing to a terminal
-	// the mode never touched, another spelling that is, or false for none.
-	panic: boolean | string;
-}
-
-// Every mode the engine sets, so teardown can reset what was engaged
-// (in this order) and the panic paths can reset the union. A mode
-// written anywhere else is a restore leak.
-const MODE_SPELLINGS = {
-	motionReporting: {set: "\x1b[?1003h", reset: "\x1b[?1003l", panic: true},
-	mouseCapture: {
-		set: "\x1b[?1002h\x1b[?1006h",
-		reset: "\x1b[?1006l\x1b[?1002l",
-		panic: true,
-	},
-	cursorHidden: {set: "\x1b[?25l", reset: "\x1b[?25h", panic: true},
-	bracketedPaste: {set: "\x1b[?2004h", reset: "\x1b[?2004l", panic: true},
-	focusReporting: {set: "\x1b[?1004h", reset: "\x1b[?1004l", panic: true},
-	// XTWINOPS 22 and 23: push the title onto the terminal's stack and pop
-	// it back.
-	titleStack: {set: "\x1b[22;0t", reset: "\x1b[23;0t", panic: true},
-	// Negotiated, and before the alternate screen, which keeps flags of its
-	// own. The kitty keyboard protocol's flags 1 and 4: Escape and keys
-	// with modifiers as CSI u, with the key Shift makes. The flags are set
-	// rather than pushed, so a reset that says what they were is safe to
-	// write twice, as the transport's restore and the queued one both do.
-	kittyKeys: {
-		set: (slots) => `\x1b[=${(slots.keyFlags ?? 0) | KITTY_FLAGS};1u`,
-		reset: (slots) => `\x1b[=${slots.keyFlags ?? 0};1u`,
-		panic: false,
-	},
-	// Unowed, it is ?1047, without the cursor restore. A bare ?1049l
-	// restores a saved cursor even when the alternate screen is not active
-	// (tmux and xterm both), which would teleport the queued output.
-	altScreen: {set: "\x1b[?1049h", reset: "\x1b[?1049l", panic: "\x1b[?1047l"},
-	// Negotiated. A terminal that ignored the offer must not see the reset.
-	clusterWidths: {set: "\x1b[?2027h", reset: "\x1b[?2027l", panic: false},
-	// Negotiated. xterm's modifyOtherKeys at level 1, which tmux forwards
-	// when its extended-keys option is on. The reset is the terminal's
-	// initial level.
-	otherKeys: {set: "\x1b[>4;1m", reset: "\x1b[>4m", panic: false},
-	// DECSCUSR, CSI Ps SP q, for the cursor's style, and OSC 12 and 112 for
-	// its color. Engaged while the page styles the cursor, so a terminal it
-	// never styled the cursor of is never reset either, which would take
-	// back what the shell itself set.
-	cursorShape: {
-		set: (slots) => `\x1b[${slots.cursorShape} q`,
-		reset: "\x1b[0 q",
-		panic: false,
-	},
-	cursorColor: {
-		set: (slots) => {
-			const color = slots.cursorColor ?? 0;
-			const channel = (shift: number) =>
-				((color >> shift) & 0xff).toString(16).padStart(2, "0");
-			return `\x1b]12;rgb:${channel(16)}/${channel(8)}/${channel(0)}\x07`;
-		},
-		reset: "\x1b]112\x07",
-		panic: false,
-	},
-} satisfies Record<string, Mode>;
-
-type ModeName = keyof typeof MODE_SPELLINGS;
-
-const MODE_RESTORE_ORDER = Object.keys(MODE_SPELLINGS) as ModeName[];
-
-const CLIPBOARD_START = "\x1b]52;";
-
 /**
  * `key` is a name ("ArrowUp") or the character itself. `char` is empty when the
  * key produces none.
@@ -519,6 +433,7 @@ const HOLD_LIMIT = 4096;
 
 const STRING_OPENERS = "]P_^X";
 
+const CLIPBOARD_START = "\x1b]52;";
 // What a clipboard reply is made of past its opener: the selection and
 // base64.
 const CLIPBOARD_BODY = /[^A-Za-z0-9+/=;]/g;
@@ -540,6 +455,10 @@ const KEYBOARD_FLAGS_QUERY = "\x1b[?u";
 const VERSION_QUERY = "\x1b[>0q";
 const VERSION_REPLY = /^>\|(.*)$/s;
 const SECONDARY_ATTRIBUTES_QUERY = "\x1b[>c";
+
+// XTWINOPS 16: report the cell's size in pixels, as CSI 6 ; height ;
+// width t.
+const CELL_SIZE_QUERY = "\x1b[16t";
 
 // XTGETTCAP names its capabilities in hex.
 const RGB_CAPABILITY = "524742";
@@ -952,25 +871,6 @@ interface PendingReply {
 // terminal answers cannot be read, and nothing is asked of it.
 const kReadsNoReplies = Symbol("readsNoReplies");
 
-// What a process transport's own restore owes its terminal, written
-// straight to it when the transport lets go or the process ends, ahead of
-// whatever the exchange has queued. A reset is owed from when its set is
-// queued until the reset itself has been written, and is kept as it was
-// spelled for this terminal. A mode that is not owed gets its `panic`
-// spelling.
-interface PanicState {
-	owed: Map<ModeName, {reset: string}>;
-}
-
-const kPanicState = Symbol("panicState");
-
-type ProcessTransport =
-	TerminalTransport & {[kReadsNoReplies]: boolean; [kPanicState]: PanicState};
-
-function getPanicState(exchange: Exchange): PanicState | undefined {
-	return (_(exchange).transport as Partial<ProcessTransport>)[kPanicState];
-}
-
 // How long a question to the terminal waits for an answer before it is
 // taken as unanswered. A terminal that answers DA1 asked after it ends the
 // wait sooner.
@@ -981,10 +881,6 @@ const REPLY_WAIT_SLICE_MS = 100;
 // Most terminals refuse clipboard reads by silence. This is what every
 // readText() waits before rejecting.
 const CLIPBOARD_QUERY_TIMEOUT_MS = 500;
-
-// XTWINOPS 16: report the cell's size in pixels, as CSI 6 ; height ;
-// width t.
-const CELL_SIZE_QUERY = "\x1b[16t";
 
 // A terminal replying late is still replying. Only one that never
 // replies at all stops probing.
@@ -1363,6 +1259,102 @@ export class Exchange extends EventTarget {
 /** Leave the page's resize event to whoever handles terminalresize. */
 export function deferResizeEvent(exchange: Exchange): void {
 	_(exchange).defersResize = true;
+}
+
+// The kitty keyboard flags asked for.
+const KITTY_FLAGS = 5;
+
+// A set or a reset that says something of the exchange is spelled from it.
+type Spelling = string | ((slots: ExchangeSlots) => string);
+
+// Something of the terminal the engine sets and puts back.
+interface Mode {
+	set: Spelling;
+	reset: Spelling;
+	// What the transport's own restore writes for a mode it does not owe
+	// the reset of: true for the reset, where that is nothing to a terminal
+	// the mode never touched, another spelling that is, or false for none.
+	panic: boolean | string;
+}
+
+// Every mode the engine sets, so teardown can reset what was engaged
+// (in this order) and the panic paths can reset the union. A mode
+// written anywhere else is a restore leak.
+const MODE_SPELLINGS = {
+	motionReporting: {set: "\x1b[?1003h", reset: "\x1b[?1003l", panic: true},
+	mouseCapture: {
+		set: "\x1b[?1002h\x1b[?1006h",
+		reset: "\x1b[?1006l\x1b[?1002l",
+		panic: true,
+	},
+	cursorHidden: {set: "\x1b[?25l", reset: "\x1b[?25h", panic: true},
+	bracketedPaste: {set: "\x1b[?2004h", reset: "\x1b[?2004l", panic: true},
+	focusReporting: {set: "\x1b[?1004h", reset: "\x1b[?1004l", panic: true},
+	// XTWINOPS 22 and 23: push the title onto the terminal's stack and pop
+	// it back.
+	titleStack: {set: "\x1b[22;0t", reset: "\x1b[23;0t", panic: true},
+	// Negotiated, and before the alternate screen, which keeps flags of its
+	// own. The kitty keyboard protocol's flags 1 and 4: Escape and keys
+	// with modifiers as CSI u, with the key Shift makes. The flags are set
+	// rather than pushed, so a reset that says what they were is safe to
+	// write twice, as the transport's restore and the queued one both do.
+	kittyKeys: {
+		set: (slots) => `\x1b[=${(slots.keyFlags ?? 0) | KITTY_FLAGS};1u`,
+		reset: (slots) => `\x1b[=${slots.keyFlags ?? 0};1u`,
+		panic: false,
+	},
+	// Unowed, it is ?1047, without the cursor restore. A bare ?1049l
+	// restores a saved cursor even when the alternate screen is not active
+	// (tmux and xterm both), which would teleport the queued output.
+	altScreen: {set: "\x1b[?1049h", reset: "\x1b[?1049l", panic: "\x1b[?1047l"},
+	// Negotiated. A terminal that ignored the offer must not see the reset.
+	clusterWidths: {set: "\x1b[?2027h", reset: "\x1b[?2027l", panic: false},
+	// Negotiated. xterm's modifyOtherKeys at level 1, which tmux forwards
+	// when its extended-keys option is on. The reset is the terminal's
+	// initial level.
+	otherKeys: {set: "\x1b[>4;1m", reset: "\x1b[>4m", panic: false},
+	// DECSCUSR, CSI Ps SP q, for the cursor's style, and OSC 12 and 112 for
+	// its color. Engaged while the page styles the cursor, so a terminal it
+	// never styled the cursor of is never reset either, which would take
+	// back what the shell itself set.
+	cursorShape: {
+		set: (slots) => `\x1b[${slots.cursorShape} q`,
+		reset: "\x1b[0 q",
+		panic: false,
+	},
+	cursorColor: {
+		set: (slots) => {
+			const color = slots.cursorColor ?? 0;
+			const channel = (shift: number) =>
+				((color >> shift) & 0xff).toString(16).padStart(2, "0");
+			return `\x1b]12;rgb:${channel(16)}/${channel(8)}/${channel(0)}\x07`;
+		},
+		reset: "\x1b]112\x07",
+		panic: false,
+	},
+} satisfies Record<string, Mode>;
+
+type ModeName = keyof typeof MODE_SPELLINGS;
+
+const MODE_RESTORE_ORDER = Object.keys(MODE_SPELLINGS) as ModeName[];
+
+// What a process transport's own restore owes its terminal, written
+// straight to it when the transport lets go or the process ends, ahead of
+// whatever the exchange has queued. A reset is owed from when its set is
+// queued until the reset itself has been written, and is kept as it was
+// spelled for this terminal. A mode that is not owed gets its `panic`
+// spelling.
+interface PanicState {
+	owed: Map<ModeName, {reset: string}>;
+}
+
+const kPanicState = Symbol("panicState");
+
+type ProcessTransport =
+	TerminalTransport & {[kReadsNoReplies]: boolean; [kPanicState]: PanicState};
+
+function getPanicState(exchange: Exchange): PanicState | undefined {
+	return (_(exchange).transport as Partial<ProcessTransport>)[kPanicState];
 }
 
 /** Whether the display type is engaged, including while suspended. */
@@ -2701,6 +2693,13 @@ function dispatchReply(session: Exchange, item: WireItem): void {
 	}
 	const [entry] = pending.splice(index, 1);
 	entry.settle(item);
+}
+
+/** DECRQM. The mode is spelled as DECRPM reports it: "8", "?2027". */
+function createModeQuery(mode: string): string {
+	return mode.startsWith("?")
+		? `\x1b[?${parseInt(mode.slice(1), 10)}$p`
+		: `\x1b[${parseInt(mode, 10)}$p`;
 }
 
 // `prelude` goes in the same write as the DECRQM. DECRPM values: 0 not
