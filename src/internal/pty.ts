@@ -21,10 +21,12 @@ import {clearTimeout, setTimeout} from "./timers.ts";
 import {
 	BLINK,
 	BOLD,
+	decodeBase64,
 	DEFAULT_COLOR,
 	type DefaultColors,
 	DIM,
 	DOUBLE_UNDERLINE,
+	encodeBase64,
 	INVERSE,
 	INVISIBLE,
 	ITALIC,
@@ -552,30 +554,6 @@ export interface PTYSessionListeners {
 	readClipboard(): Promise<string | null>;
 }
 
-// Text as the base64 of its UTF-8, which is how OSC 52 carries it.
-function encodeBase64(text: string): string {
-	let binary = "";
-	for (const byte of new TextEncoder().encode(text)) {
-		binary += String.fromCharCode(byte);
-	}
-	return btoa(binary);
-}
-
-// Null for what is not base64.
-function decodeBase64(data: string): string | null {
-	let binary: string;
-	try {
-		binary = atob(data);
-	} catch (_err) {
-		return null;
-	}
-	const bytes = new Uint8Array(binary.length);
-	for (let index = 0; index < binary.length; index++) {
-		bytes[index] = binary.charCodeAt(index);
-	}
-	return new TextDecoder().decode(bytes);
-}
-
 // A screen's columns or rows, at most a thousand, so that a size the
 // markup asks for can't take all the memory there is.
 const MAX_SIZE = 1000;
@@ -746,14 +724,15 @@ export class PTYSession {
 		if (data === "?") {
 			void this.listeners.readClipboard().then((text) => {
 				if (text !== null && !this.disposed && !this.exited) {
-					this.write(`\x1b]52;c;${encodeBase64(text)}\x1b\\`);
+					const data = encodeBase64(new TextEncoder().encode(text));
+					this.write(`\x1b]52;c;${data}\x1b\\`);
 				}
 			});
 			return;
 		}
-		const text = decodeBase64(data);
-		if (text !== null) {
-			this.listeners.writeClipboard(text);
+		const bytes = decodeBase64(data);
+		if (bytes !== null) {
+			this.listeners.writeClipboard(new TextDecoder().decode(bytes));
 		}
 	}
 
