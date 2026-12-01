@@ -38,7 +38,13 @@ import {
 	setInterval,
 	setTimeout,
 } from "./timers.ts";
-import {OSC_LIMIT, Parser, type ParserHandlers} from "./vt.ts";
+import {
+	decodeBase64,
+	encodeBase64,
+	OSC_LIMIT,
+	Parser,
+	type ParserHandlers,
+} from "./vt.ts";
 
 export type ColorDepth = "ansi" | "rgb" | "256";
 
@@ -118,66 +124,6 @@ export interface TerminalTransport {
 	 * pane, a test) does nothing.
 	 */
 	close(info?: TerminalCloseInfo): void;
-}
-
-const BASE64_ALPHABET =
-	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const BASE64_CODES = new Int8Array(128).fill(-1);
-for (let i = 0; i < BASE64_ALPHABET.length; i++) {
-	BASE64_CODES[BASE64_ALPHABET.charCodeAt(i)] = i;
-}
-
-function encode64(bytes: Uint8Array): string {
-	let out = "";
-	let i = 0;
-	for (; i + 2 < bytes.length; i += 3) {
-		const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-		out +=
-			BASE64_ALPHABET[n >> 18] +
-			BASE64_ALPHABET[(n >> 12) & 63] +
-			BASE64_ALPHABET[(n >> 6) & 63] +
-			BASE64_ALPHABET[n & 63];
-	}
-	const rest = bytes.length - i;
-	if (rest === 1) {
-		const n = bytes[i] << 16;
-		out += BASE64_ALPHABET[n >> 18] + BASE64_ALPHABET[(n >> 12) & 63] + "==";
-	} else if (rest === 2) {
-		const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
-		out +=
-			BASE64_ALPHABET[n >> 18] +
-			BASE64_ALPHABET[(n >> 12) & 63] +
-			BASE64_ALPHABET[(n >> 6) & 63] +
-			"=";
-	}
-	return out;
-}
-
-// Tolerant, since terminals differ. Bytes outside the alphabet are
-// skipped and an unpadded tail decodes. Null when the digit count
-// carries no byte.
-function decode64(text: string): Uint8Array | null {
-	const bytes = new Uint8Array((text.length * 3) >> 2);
-	let held = 0;
-	let bits = 0;
-	let length = 0;
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		const value = code < 128 ? BASE64_CODES[code] : -1;
-		if (value < 0) {
-			continue;
-		}
-		held = (held << 6) | value;
-		bits += 6;
-		if (bits >= 8) {
-			bits -= 8;
-			bytes[length++] = (held >> bits) & 0xff;
-		}
-	}
-	if (bits >= 6) {
-		return null;
-	}
-	return bytes.subarray(0, length);
 }
 
 const CURSOR_QUERY = "\x1b[6n";
@@ -873,7 +819,7 @@ class WireReader implements ParserHandlers {
 	// A whole string is a reply, or is discarded.
 	osc(text: string): void {
 		if (this.expectingReply && text.startsWith("52;")) {
-			const decoded = decode64(text.slice(text.indexOf(";", 3) + 1));
+			const decoded = decodeBase64(text.slice(text.indexOf(";", 3) + 1));
 			this.item = {
 				kind: "clipboard",
 				text: text.length >= OSC_LIMIT.input
@@ -2165,7 +2111,7 @@ function createTitleEscape(text: string): string {
 }
 
 function createClipboardEscape(text: string): string {
-	return `\x1b]52;c;${encode64(new TextEncoder().encode(text))}\x07`;
+	return `\x1b]52;c;${encodeBase64(new TextEncoder().encode(text))}\x07`;
 }
 
 interface WidthProbes {
