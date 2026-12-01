@@ -1107,6 +1107,8 @@ function renderContextLayers(
 		return;
 	}
 	const contextClip = ctx.clipRect;
+	// A context in fixed space was entered with the scroll cancelled.
+	const fixedRoot = painter.layout.isInFixedSpace(root);
 	const paintMember = (element: Element) => {
 		// A layer member paints from its stacking context, not through its
 		// ancestors, so one inside a transparent ancestor is skipped here.
@@ -1127,7 +1129,7 @@ function renderContextLayers(
 		painter.scrolledRows = scrolledAncestorRows(painter.layout, element);
 		// Fixed space cancels the document scroll for the whole subtree. An
 		// absolute box inside a fixed bar moves with it.
-		if (painter.layout.isInFixedSpace(element)) {
+		if (!fixedRoot && painter.layout.isInFixedSpace(element)) {
 			ctx.viewportOffset = previousOffset + painter.framebuffer.scrollTop;
 		}
 		try {
