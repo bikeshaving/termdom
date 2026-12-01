@@ -136,6 +136,27 @@ test("an absolute box inside a fixed bar rides with it under a scroller", async 
 	dom.dispose();
 });
 
+test("a positioned box in a fixed bar with a z-index stays with the bar", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div id=\"bar\" style=\"position:fixed;top:0;left:0;width:100%;z-index:2\">" +
+		"<div style=\"position:relative\">REL</div>" +
+		"<div style=\"position:absolute;top:0;right:0\">ABS</div></div>" +
+		Array.from({length: 30}, (_, i) => `<div>row ${i}</div>`).join("");
+	await nextFrame(dom);
+
+	dom.window.scrollBy(0, 6);
+	await nextFrame(dom);
+
+	const rows = terminal.getVisibleText().split("\n");
+	expect(rows[0].startsWith("REL")).toBe(true);
+	expect(rows[0].trimEnd().endsWith("ABS")).toBe(true);
+	expect(rows.slice(1).join("\n")).not.toContain("REL");
+	expect(rows.slice(1).join("\n")).not.toContain("ABS");
+	dom.dispose();
+});
+
 test("a fixed box under nested scrollers ignores both", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 10});
 	const dom = new TermDOM({transport: terminal.transport});
