@@ -16,6 +16,8 @@ import {
 	dispatchAsUserAgent,
 	type Document,
 	flushObservers,
+	type GraphicsSetting,
+	type IsolatedFrameBuilder,
 	revealPendingCaret,
 	revealPendingEditingCaret,
 	revealTextControlCaret,
@@ -26,6 +28,7 @@ import {
 	syncMediaQueries,
 	type Window,
 } from "./dom.ts";
+import type {ColorDepth, Exchange} from "./exchange.ts";
 import {
 	adoptCellPixels,
 	type Caret,
@@ -36,10 +39,34 @@ import {
 	resize,
 	settleBorders,
 } from "./framebuffer.ts";
+import type {FrameIsolator} from "./isolateprotocol.ts";
 import {framePainted, Layout} from "./layout.ts";
 import {paint, Painter} from "./painter.ts";
-import {getDocumentLoader} from "./resources.ts";
+import {getDocumentLoader, type ResourceLoader} from "./resources.ts";
 import {_} from "./slots.ts";
+import type {CellSizeSetting, PixelRatioSetting} from "./units.ts";
+
+/**
+ * What a frame's engine takes from where it is shown: the terminal's
+ * colors and cell, and how its document loads and reports errors.
+ */
+export interface FrameSettings {
+	colorDepth: ColorDepth;
+	exchange: Exchange;
+	cellSize: CellSizeSetting;
+	devicePixelRatio: PixelRatioSetting;
+	images: GraphicsSetting;
+	canvas: GraphicsSetting;
+	// Where the frame's own frames start their documents, if anywhere.
+	isolateFrame: FrameIsolator | null;
+	buildIsolatedFrame: IsolatedFrameBuilder | null;
+	load: ResourceLoader;
+	loadSignal: AbortSignal;
+	reportUncaught(error: unknown): void;
+	// The size of a cell in pixels and the pixel ratio, as they are now.
+	cellPixels(): {width: number; height: number};
+	pixelRatio(): number | null;
+}
 
 /**
  * A frame document's engine, given the attached document the iframe is in
@@ -52,13 +79,44 @@ export function buildFrameRenderer(
 	changed: () => void,
 ): BoxRenderer {
 	const parentSlots = _(parent).extra;
+	const loader = getDocumentLoader(window);
+	return createFrameEngine(
+		document,
+		window,
+		{
+			colorDepth: parentSlots.framebuffer.writer.colorDepth,
+			exchange: parentSlots.exchange,
+			cellSize: parentSlots.cellSize,
+			devicePixelRatio: parentSlots.devicePixelRatio,
+			images: parentSlots.images,
+			canvas: parentSlots.canvas,
+			isolateFrame: parentSlots.isolateFrame,
+			buildIsolatedFrame: parentSlots.buildIsolatedFrame,
+			load: loader === null
+				? parentSlots.load
+				: (request, context) => loader(document, request, context),
+			loadSignal: parentSlots.loadSignal,
+			reportUncaught: (error) => parentSlots.reportUncaught(error),
+			cellPixels: () => parentSlots.framebuffer.cellPixels,
+			pixelRatio: () => parentSlots.framebuffer.pixelRatio,
+		},
+		changed,
+	);
+}
+
+/**
+ * The engine that paints `document` into cells at the size it is asked
+ * for, and calls `changed` when it has something new to paint.
+ */
+export function createFrameEngine(
+	document: Document,
+	window: Window,
+	settings: FrameSettings,
+	changed: () => void,
+): BoxRenderer {
 	const layout = new Layout(window, 0, 0);
 	const cascade = new Cascade(window, layout);
-	const framebuffer = new Framebuffer(
-		0,
-		0,
-		parentSlots.framebuffer.writer.colorDepth,
-	);
+	const framebuffer = new Framebuffer(0, 0, settings.colorDepth);
 	// Painted again only once something in the frame asked for a frame:
 	// its own mutations, an animation frame, a load, a resize.
 	let stale = true;
@@ -92,25 +150,24 @@ export function buildFrameRenderer(
 			changed();
 		}
 	};
-	const loader = getDocumentLoader(window);
 	const unloaded = new AbortController();
 	attachDocument(document, {
 		layout,
 		cascade,
-		exchange: parentSlots.exchange,
+		exchange: settings.exchange,
 		framebuffer,
-		cellSize: parentSlots.cellSize,
-		devicePixelRatio: parentSlots.devicePixelRatio,
-		images: parentSlots.images,
-		canvas: parentSlots.canvas,
+		cellSize: settings.cellSize,
+		devicePixelRatio: settings.devicePixelRatio,
+		images: settings.images,
+		canvas: settings.canvas,
 		pty: "framed",
-		load: loader === null
-			? parentSlots.load
-			: (request, context) => loader(document, request, context),
+		isolateFrame: settings.isolateFrame,
+		buildIsolatedFrame: settings.buildIsolatedFrame,
+		load: settings.load,
 		// A frame's handler attributes stay inert.
 		allowsInlineHandler: () => false,
 		allowsPlugin: () => false,
-		loadSignal: AbortSignal.any([parentSlots.loadSignal, unloaded.signal]),
+		loadSignal: AbortSignal.any([settings.loadSignal, unloaded.signal]),
 		buildFrameRenderer,
 		render: () => {
 			stale = true;
@@ -121,7 +178,7 @@ export function buildFrameRenderer(
 			}
 			return Promise.resolve();
 		},
-		reportUncaught: (error) => parentSlots.reportUncaught(error),
+		reportUncaught: (error) => settings.reportUncaught(error),
 		// A frame's history is its own, and the embedder follows the top's.
 		historyChanged: () => {},
 		historyTraversed: () => {},
@@ -153,7 +210,7 @@ export function buildFrameRenderer(
 	};
 
 	function fitFrame(cols: number, rows: number): CellGrid {
-		const cell = parentSlots.framebuffer.cellPixels;
+		const cell = settings.cellPixels();
 		if (
 			framebuffer.cellPixels.width !== cell.width ||
 			framebuffer.cellPixels.height !== cell.height
@@ -161,7 +218,7 @@ export function buildFrameRenderer(
 			adoptCellPixels(framebuffer, cell.width, cell.height);
 			stale = true;
 		}
-		framebuffer.pixelRatio = parentSlots.framebuffer.pixelRatio;
+		framebuffer.pixelRatio = settings.pixelRatio();
 		if (cols !== grid.cols || rows !== grid.rows) {
 			resizeFrame(framebuffer, layout, cascade, window, cols, rows);
 			grid = new CellGrid(rows, cols);
@@ -184,6 +241,10 @@ export function buildFrameRenderer(
 		revealTextControlCaret(page);
 		clearGrid(grid);
 		const context = new CellContext(grid, rows, cols, -framebuffer.scrollTop);
+		// A frame whose images are sent on by the page holds them in its
+		// framebuffer's table, and paints the placeholders that name them.
+		// The page draws them in kitty or in cells, as its terminal can.
+		context.graphics = framebuffer.graphics;
 		context.layers = layers;
 		paint(painter, context);
 		// Joined here, since the layers do not leave with the grid.

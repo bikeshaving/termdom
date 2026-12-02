@@ -110,6 +110,10 @@ import {
 } from "./internal/images.ts";
 import {Input, resolvePendingHover} from "./internal/input.ts";
 import {
+	buildIsolatedFrame,
+	findFrameIsolator,
+} from "./internal/isolatedframes.ts";
+import {
 	compressKittyUploads,
 	forgetKittyImages,
 	hasKittyUploads,
@@ -680,6 +684,7 @@ export class TermDOM extends EventTarget {
 		const images = toGraphicsOption("images", options.images);
 		const canvas = toGraphicsOption("canvas", options.canvas);
 		const pty = toPTYSpawner(options.ptyEmbeds);
+		const isolateFrame = findFrameIsolator();
 		const slots = _(this);
 		slots.colorDepth = toColorDepth(options.colorDepth);
 		slots.graphicsProtocols = {
@@ -774,6 +779,8 @@ export class TermDOM extends EventTarget {
 			images: images.setting,
 			canvas: canvas.setting,
 			pty,
+			isolateFrame,
+			buildIsolatedFrame,
 			load: (request, context) =>
 				answerRequest(
 					slots.fetchTarget,
