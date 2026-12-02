@@ -1,7 +1,7 @@
 /**
- * Generate SUPPORT.md by MEASURING what the engine does.
+ * Generate COMPATIBILITY.md by MEASURING what the engine does.
  *
- *   bun scripts/support-matrix.ts          # rewrite SUPPORT.md
+ *   bun scripts/support-matrix.ts          # rewrite COMPATIBILITY.md
  *   bun scripts/support-matrix.ts --check  # fail if it is out of date
  *
  * A hand-maintained support table is a promise that decays: the code moves and
@@ -181,6 +181,8 @@ const FEATURES: Record<string, Feature> = {
 	display: {value: "none"},
 	position: {value: "absolute"},
 	top: {value: "3px", setup: "#probe { position: absolute; }"},
+	translate: {value: "2ch 1px"},
+	transform: {value: "translate(2ch, 1px)"},
 	right: {value: "2ch", setup: "#probe { position: absolute; }"},
 	bottom: {value: "1px", setup: "#probe { position: absolute; }"},
 	left: {value: "4ch", setup: "#probe { position: absolute; }"},
@@ -404,11 +406,20 @@ const FEATURES: Record<string, Feature> = {
 			" #sibling { display: inline-block; height: 4px; }",
 	},
 	content: {value: '"X"', selector: "#probe::before"},
-	"counter-reset": {value: "c 3"},
-	"counter-increment": {value: "c 2"},
+	"counter-reset": {
+		value: "c 3",
+		setup: "#probe::before { content: counter(c); }",
+	},
+	"counter-increment": {
+		value: "c 2",
+		setup: "#probe::before { content: counter(c); }",
+	},
+	"counter-set": {
+		value: "c 4",
+		setup: "#probe::before { content: counter(c); }",
+	},
 
 	// Deliberately unsupported, probed so the claim stays honest
-	transition: {value: "color 1s"},
 	animation: {value: "spin 1s"},
 	"box-shadow": {value: "1px 1px red"},
 	filter: {value: "blur(1px)"},
@@ -656,11 +667,9 @@ const NOT_APPLICABLE: Array<[string, string[]]> = [
 			"perspective-origin",
 			"rotate",
 			"scale",
-			"transform",
 			"transform-box",
 			"transform-origin",
 			"transform-style",
-			"translate",
 			"zoom",
 		],
 	],
@@ -1138,6 +1147,8 @@ const CATEGORIES: Array<[string, string[]]> = [
 			"bottom",
 			"left",
 			"z-index",
+			"translate",
+			"transform",
 			"isolation",
 			"float",
 			"clear",
@@ -1218,12 +1229,10 @@ const CATEGORIES: Array<[string, string[]]> = [
 			"content",
 			"counter-reset",
 			"counter-increment",
+			"counter-set",
 		],
 	],
-	[
-		"Graphical effects",
-		["transition", "animation", "box-shadow", "filter", "cursor"],
-	],
+	["Graphical effects", ["animation", "box-shadow", "filter", "cursor"]],
 	["Images", ["object-fit", "object-position", "image-rendering"]],
 ];
 
@@ -1590,7 +1599,7 @@ async function main(): Promise<void> {
 		const existing = readFileSync(target, "utf8");
 		if (existing !== output) {
 			console.error(
-				"SUPPORT.md is out of date. Run: bun scripts/support-matrix.ts",
+				"COMPATIBILITY.md is out of date. Run: bun scripts/support-matrix.ts",
 			);
 			process.exit(1);
 		}

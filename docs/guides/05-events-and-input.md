@@ -49,9 +49,10 @@ bytes. These limits apply to every terminal program:
   them. Most do for `Ctrl` and `Alt`.
 - There's no held-key state, and `event.repeat` is always false.
 
-Terminals set up for extended key reports (CSI u or xterm's
-`modifyOtherKeys`) remove most of these limits. TermDOM decodes those
-reports but doesn't turn them on, so most terminals won't send them.
+TermDOM turns on extended key reports where the terminal has them: the
+kitty keyboard protocol, or xterm's `modifyOtherKeys` in xterm and tmux.
+With them, `Shift+Enter`, `Ctrl+Shift+letter` and Escape are keys of
+their own. Other terminals keep these limits.
 
 Three keys act before the page sees them:
 

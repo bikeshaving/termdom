@@ -43,7 +43,8 @@ System colors:
 forms, paint each cell with the color at its center. Stop positions
 take any length; `ch` counts along the gradient, so `3ch` down a column
 is three rows. A translucent stop blends with what is under it.
-`conic-gradient()`, `url()`, `opacity`, `filter`, `box-shadow`, and
+`opacity: 0` hides a box and everything in it; any other opacity draws
+it whole. `conic-gradient()`, `url()`, `filter`, `box-shadow`, and
 `mix-blend-mode` do nothing.
 
 ### Color depth
@@ -143,8 +144,8 @@ takes no space. `outline-offset` does nothing.
 
 ## Generated content
 
-`::before` and `::after` take string `content`. `counter()` isn't
-supported.
+`::before` and `::after` take string `content`, `counter()` and
+`counters()`, and counters reset, increment and set as in a browser.
 
 `::marker` styles list bullets and the `<summary>` arrow.
 `list-style-type` draws `•` for `disc`, `◦` for `circle`, and `▪` for

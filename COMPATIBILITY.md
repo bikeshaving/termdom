@@ -7,10 +7,10 @@ properties. Every row is a probe -- the feature applied to a real
 document and rendered, with the row recording whether the output
 changed.
 
-207 features supported, 29 probed and unsupported,
-153 CSS properties not applicable to a character grid,
+213 features supported, 25 probed and unsupported,
+151 CSS properties not applicable to a character grid,
 128 applicable and not implemented,
-9 not yet probed.
+10 not yet probed.
 
 ## DOM APIs
 
@@ -148,6 +148,8 @@ changed.
 | `bottom` | yes |
 | `left` | yes |
 | `z-index` | yes |
+| `translate` | yes |
+| `transform` | yes |
 | `isolation` | yes |
 | `float` | no (no effect) |
 | `clear` | no (no effect) |
@@ -192,7 +194,7 @@ changed.
 | `color` | yes |
 | `background-color` | yes |
 | `background-image: linear-gradient()` | yes |
-| `background-image: radial-gradient()` | no (no effect) |
+| `background-image: radial-gradient()` | yes |
 | `background-image: url()` | no (no effect) |
 | `user-select` | yes |
 | `background` | yes |
@@ -226,14 +228,14 @@ changed.
 | `table-layout` | yes |
 | `vertical-align` | yes |
 | `content` | yes |
-| `counter-reset` | no (no effect) |
-| `counter-increment` | no (no effect) |
+| `counter-reset` | yes |
+| `counter-increment` | yes |
+| `counter-set` | yes |
 
 ## Graphical effects
 
 | feature | supported |
 | --- | --- |
-| `transition` | no (no effect) |
 | `animation` | no (no effect) |
 | `box-shadow` | no (no effect) |
 | `filter` | no (no effect) |
@@ -312,7 +314,7 @@ changed.
 
 These properties have no rendering a grid of characters can carry.
 
-**Transforms, 3D and motion paths, which need sub-cell geometry.** `backface-visibility`, `offset`, `offset-anchor`, `offset-distance`, `offset-path`, `offset-position`, `offset-rotate`, `perspective`, `perspective-origin`, `rotate`, `scale`, `transform`, `transform-box`, `transform-origin`, `transform-style`, `translate`, `zoom`
+**Transforms, 3D and motion paths, which need sub-cell geometry.** `backface-visibility`, `offset`, `offset-anchor`, `offset-distance`, `offset-path`, `offset-position`, `offset-rotate`, `perspective`, `perspective-origin`, `rotate`, `scale`, `transform-box`, `transform-origin`, `transform-style`, `zoom`
 
 **Raster imagery and compositing, which need pixels.** `backdrop-filter`, `background-attachment`, `background-blend-mode`, `background-origin`, `background-position`, `background-position-x`, `background-position-y`, `background-repeat`, `background-size`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `clip-path`, `dynamic-range-limit`, `image-orientation`, `mask`, `mask-border`, `mask-border-mode`, `mask-border-outset`, `mask-border-repeat`, `mask-border-slice`, `mask-border-source`, `mask-border-width`, `mask-clip`, `mask-composite`, `mask-image`, `mask-mode`, `mask-origin`, `mask-position`, `mask-repeat`, `mask-size`, `mix-blend-mode`, `shape-image-threshold`, `shape-margin`, `shape-outside`
 
@@ -337,4 +339,4 @@ not act on them.
 
 No probe covers these and they are unclassified.
 
-`border-end-end-radius`, `border-end-start-radius`, `border-start-end-radius`, `border-start-start-radius`, `flex-line-count`, `path-length`, `scroll-axis-lock`, `text-fit`, `window-drag`
+`border-end-end-radius`, `border-end-start-radius`, `border-start-end-radius`, `border-start-start-radius`, `flex-line-count`, `path-length`, `scroll-axis-lock`, `text-fit`, `transition`, `window-drag`
