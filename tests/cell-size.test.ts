@@ -255,6 +255,33 @@ test("a frame, a field and a button laid over each other are one box", () => {
 	dom.dispose();
 });
 
+test("boxes with backgrounds laid over each other join as bare ones do", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	dom.document.body.innerHTML =
+		"<div style=\"width: 80px; border: 1px solid; background: navy\">a</div>" +
+		"<div style=\"width: 80px; margin-top: -1px; border: 1px solid; " +
+		"background: maroon\">b</div>";
+	expect(drawn(dom).slice(0, 5)).toEqual([
+		"┌────────┐",
+		"│a       │",
+		"├────────┤",
+		"│b       │",
+		"└────────┘",
+	]);
+	dom.dispose();
+});
+
+// Each is a row taller than its line, so it runs onto the next.
+test("a filled box that only overflows onto another covers its border", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const box =
+		"<div style=\"height: 16px\"><div style=\"width: 32px; height: 16px; " +
+		"border: 1px solid; background: navy\"></div></div>";
+	dom.document.body.innerHTML = box + box + box;
+	expect(drawn(dom).slice(0, 4)).toEqual(["┌──┐", "┌──┐", "┌──┐", "└──┘"]);
+	dom.dispose();
+});
+
 test("a wider negative margin is rounded as any length is", () => {
 	const {dom} = make(EIGHT_BY_SIXTEEN);
 	const {document} = dom;
