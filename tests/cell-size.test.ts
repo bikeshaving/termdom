@@ -173,6 +173,128 @@ test("a used width takes away the edges as they were drawn", () => {
 	dom.dispose();
 });
 
+function drawn(dom: TermDOM): string[] {
+	return dom.renderANSI().replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+}
+
+// A 32px control with 1px borders is two rows as cells, and its borders
+// are two rows as drawn.
+test("a fixed height keeps a row between two thin borders", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=\"box\" style=\"width: 80px; height: 32px; " +
+		"max-height: 32px; border: 1px solid\">x</div>" +
+		"<div id=\"roomy\" style=\"width: 80px; height: 64px; " +
+		"border: 1px solid\">y</div>";
+	expect(document.getElementById("box")!.offsetHeight).toBe(48);
+	expect(document.getElementById("roomy")!.offsetHeight).toBe(64);
+	expect(drawn(dom).slice(0, 3)).toEqual([
+		"┌────────┐",
+		"│x       │",
+		"└────────┘",
+	]);
+	dom.dispose();
+});
+
+// An image, a toggle or an empty box has no row of its own to keep.
+test("a fixed height with nothing to show stays the height it is", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	document.body.innerHTML =
+		"<canvas id=\"canvas\" width=\"16\" height=\"16\" style=\"display: " +
+		"block; width: 16px; height: 16px; border: 1px solid\"></canvas>" +
+		"<input id=\"radio\" type=\"radio\" style=\"display: block; " +
+		"height: 20px; border: 1px solid\">" +
+		"<div id=\"empty\" style=\"width: 80px; height: 20px; " +
+		"border: 1px solid\"></div>";
+	const empty = document.getElementById("empty")!;
+	// Two rows of border and none between them.
+	expect(document.getElementById("canvas")!.offsetHeight).toBe(32);
+	expect(document.getElementById("radio")!.offsetHeight).toBe(32);
+	expect(empty.offsetHeight).toBe(32);
+	empty.textContent = "x";
+	expect(empty.offsetHeight).toBe(48);
+	empty.textContent = "";
+	expect(empty.offsetHeight).toBe(32);
+	dom.dispose();
+});
+
+// A page lays one 1px border over another with a margin of -1px.
+test("a negative margin as thin as a thin border overlaps by a cell", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div style=\"display: flex; width: 160px\">" +
+		"<div id=\"a\" style=\"width: 80px; border: 1px solid\">a</div>" +
+		"<div id=\"b\" style=\"width: 88px; margin-left: -1px; " +
+		"border: 1px solid\">b</div></div>";
+	expect(document.getElementById("b")!.getBoundingClientRect().left)
+		.toBe(72);
+	expect(drawn(dom).slice(0, 3)).toEqual([
+		"┌────────┬─────────┐",
+		"│a       │b        │",
+		"└────────┴─────────┘",
+	]);
+	dom.dispose();
+});
+
+test("a frame, a field and a button laid over each other are one box", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	dom.document.body.innerHTML =
+		"<div style=\"display: flex; width: 240px; border: 1px solid\">" +
+		"<div style=\"flex-grow: 1; margin: -1px\"><div id=\"field\" " +
+		"style=\"height: 32px; border: 1px solid\">field</div></div>" +
+		"<div style=\"margin: -1px -1px -1px 0; min-height: 32px; " +
+		"padding: 0 8px; border: 1px solid\">go</div></div>";
+	expect(drawn(dom).slice(0, 3)).toEqual([
+		"┌───────────────────────┬────┐",
+		"│field                  │ go │",
+		"└───────────────────────┴────┘",
+	]);
+	dom.dispose();
+});
+
+test("a wider negative margin is rounded as any length is", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div style=\"height: 16px\"></div>" +
+		"<div id=\"a\" style=\"margin-top: -4px\">a</div>" +
+		"<div id=\"b\" style=\"margin-top: -12px\">b</div>";
+	expect(document.getElementById("a")!.getBoundingClientRect().top).toBe(16);
+	expect(document.getElementById("b")!.getBoundingClientRect().top).toBe(16);
+	dom.dispose();
+});
+
+test("a thin transparent border takes no cells", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=\"box\" style=\"width: 80px; border: 1px solid transparent\">" +
+		"x</div>";
+	const box = document.getElementById("box")!;
+	expect([box.offsetWidth, box.offsetHeight]).toEqual([80, 16]);
+	box.style.borderColor = "red";
+	expect([box.offsetWidth, box.offsetHeight]).toEqual([80, 48]);
+	dom.dispose();
+});
+
+test("at the unit cell borders and margins are as written", () => {
+	const {dom} = make("unit");
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=\"clear\" style=\"width: 10px; border: 1px solid transparent\">" +
+		"x</div>" +
+		"<div id=\"short\" style=\"width: 10px; height: 2px; " +
+		"border: 1px solid\">y</div>" +
+		"<div id=\"up\" style=\"margin-top: -1px\">z</div>";
+	expect(document.getElementById("clear")!.offsetHeight).toBe(3);
+	expect(document.getElementById("short")!.offsetHeight).toBe(2);
+	expect(document.getElementById("up")!.getBoundingClientRect().top).toBe(4);
+	dom.dispose();
+});
+
 // Padding the same on both sides stays the same once drawn.
 test("equal padding on opposite sides draws as equal rows", () => {
 	const {dom} = make({width: 7, height: 15});
