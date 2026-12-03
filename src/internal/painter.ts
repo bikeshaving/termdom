@@ -3,6 +3,8 @@ import {
 	declaredPseudoProperties,
 	getBoxModel,
 	getCellBorderWidths,
+	getCellMargin,
+	getCellPadding,
 	getComputedValue,
 	getDeclaredDisplay,
 	getMarkerContent,
@@ -1601,6 +1603,60 @@ function visibleChildren(
 	return visible;
 }
 
+type Edge = "top" | "right" | "bottom" | "left";
+const OPPOSITE_EDGE: Record<Edge, Edge> = {
+	top: "bottom",
+	right: "left",
+	bottom: "top",
+	left: "right",
+};
+
+// Whether a negative margin lays the box's edge over what is beside it:
+// its own, a neighbour's toward it, or that of a box around it whose
+// edge is the same edge.
+function isLaidOver(element: Element, edge: Edge): boolean {
+	const before = edge === "top" || edge === "left";
+	for (let box: Element | null = element; box !== null;) {
+		const own = getCellMargin(box, edge);
+		if (typeof own === "number" && own < 0) {
+			return true;
+		}
+		const beside = before ? box.previousElementSibling : box.nextElementSibling;
+		const toward = beside === null
+			? 0
+			: getCellMargin(beside, OPPOSITE_EDGE[edge]);
+		if (typeof toward === "number" && toward < 0) {
+			return true;
+		}
+		const parent: Element | null = flatParentElement(box);
+		if (
+			parent === null ||
+			getCellBorderWidths(parent)[edge] !== 0 ||
+			getCellPadding(parent)[edge] !== 0
+		) {
+			return false;
+		}
+		box = parent;
+	}
+	return false;
+}
+
+// The sides whose stroke joins the border under it: those a margin laid
+// there. A box that only overflows onto another covers it.
+function getJoinedSides(
+	element: Element,
+	border: BorderPaint,
+): Partial<Record<Edge, boolean>> | null {
+	let sides: Partial<Record<Edge, boolean>> | null = null;
+	for (const edge of ["top", "right", "bottom", "left"] as const) {
+		if (border[edge] && isLaidOver(element, edge)) {
+			sides ??= {};
+			sides[edge] = true;
+		}
+	}
+	return sides;
+}
+
 function paintBox(
 	painter: Painter,
 	element: Element,
@@ -1613,6 +1669,9 @@ function paintBox(
 		return;
 	}
 	if (style.fill !== null && element !== painter.canvasElement) {
+		const joined = fragments.length === 1 && style.border !== null
+			? getJoinedSides(element, style.border)
+			: null;
 		for (const fragment of fragments) {
 			drawRect(
 				ctx,
@@ -1621,6 +1680,7 @@ function paintBox(
 				Math.round(fragment.width),
 				Math.round(fragment.height),
 				style.fill,
+				joined,
 			);
 		}
 	}

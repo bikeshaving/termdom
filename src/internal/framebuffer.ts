@@ -1318,6 +1318,8 @@ export function drawRect(
 	width: number,
 	height: number,
 	background: number | null | undefined | "default" | "inverse",
+	strokes?: {top?: unknown; right?: unknown; bottom?: unknown; left?: unknown} |
+		null,
 ): void {
 	if (background == null) {
 		return;
@@ -1361,14 +1363,24 @@ export function drawRect(
 		const cols = context.cols | 0;
 		const grid = context.grid;
 		const attrs = 1 << ATTR.WidthShift;
+		// A border the box strokes next joins the one already in its cell,
+		// as it does for a box with no fill, so that one stays.
+		const keepTop = strokes?.top ? y : -1;
+		const keepBottom = strokes?.bottom ? y + height - 1 : -1;
+		const keepLeft = strokes?.left ? x : -1;
+		const keepRight = strokes?.right ? x + width - 1 : -1;
 		for (let row = top; row < bottom; row++) {
 			const start = ((row + offset) | 0) * cols;
+			const kept = row === keepTop || row === keepBottom;
 			for (let index = start + left; index < start + right; index++) {
 				grid.cluster[index] = 0x20;
 				grid.fg[index] = 0;
 				grid.bg[index] = bg;
 				grid.attrs[index] = attrs;
-				grid.border[index] = 0;
+				const col = index - start;
+				if (!kept && col !== keepLeft && col !== keepRight) {
+					grid.border[index] = 0;
+				}
 			}
 		}
 		return;
