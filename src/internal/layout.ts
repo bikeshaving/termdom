@@ -4,9 +4,9 @@ import {
 	endStyleReads,
 	establishesFixedContainingBlock,
 	getBoxModel,
-	getCellBlockMargin,
 	getCellBlockSize,
 	getCellBorderWidths,
+	getCellMargin,
 	getCellPadding,
 	getComputedValue,
 	getDeclaredDisplay,
@@ -15,6 +15,7 @@ import {
 	getFixedContainingBlock,
 	getStyleGroup,
 	getTabSize,
+	getThinBorderFloor,
 	getUsedOverflow,
 	givesViewportOverflow,
 	hasLayoutOrPaintContainment,
@@ -776,13 +777,57 @@ function applyMinMax(style: Style, element: Element): void {
 	}
 }
 
+const ROWLESS_INPUTS = new Set([
+	"checkbox",
+	"radio",
+	"range",
+	"color",
+	"hidden",
+	"file",
+	"image",
+]);
+
+// Whether the box shows a row of its own: text, children, or a control's
+// value. An image or an empty box is whatever size it is given.
+function holdsRow(element: Element): boolean {
+	if (isReplacedBox(element)) {
+		return false;
+	}
+	const name = getHTMLLocalName(element);
+	if (name === "input") {
+		const type = (getAttributeValue(element, "type") ?? "").toLowerCase();
+		return !ROWLESS_INPUTS.has(type);
+	}
+	return name === "textarea" ||
+		name === "select" ||
+		element.firstChild !== null;
+}
+
+/**
+ * A height or max-height in rows. One that leaves no row between a box's
+ * thin borders, for a box with a row to show, makes room for it.
+ */
+function getUsedBlockSize(
+	element: Element,
+	property: "height" | "max-height",
+): ReturnType<typeof getCellBlockSize> {
+	const rows = getCellBlockSize(element, property);
+	if (typeof rows !== "number" || rows < 1) {
+		return rows;
+	}
+	const floor = getThinBorderFloor(element);
+	return floor > rows && holdsRow(element) ? floor : rows;
+}
+
 function readMinMax(
 	element: Element,
 	property: string,
 	vertical: boolean,
 ): CSSValues.Value {
 	const value = vertical
-		? getCellBlockSize(element, property as "min-height" | "max-height")
+		? property === "max-height"
+			? getUsedBlockSize(element, "max-height")
+			: getCellBlockSize(element, "min-height")
 		: toCellLength(
 			CSSValues.parseUnitValue(getComputedValue(element, property)),
 			false,
@@ -1547,14 +1592,7 @@ function applyBoxEdges(style: Style, element: Element): void {
 	for (let index = 0; index < EDGES.length; index++) {
 		const edge = EDGES[index];
 		const property = `margin-${edge}`;
-		const vertical = edge === "top" || edge === "bottom";
-		const margin = vertical
-			? getCellBlockMargin(element, edge as "top" | "bottom")
-			: toCellLength(
-				CSSValues.parseSignedUnitValue(getComputedValue(element, property)),
-				false,
-				element,
-			);
+		const margin = getCellMargin(element, edge);
 		style.margin[edge] = toValue(
 			margin ??
 			(getComputedValue(element, property) === "auto" ? "auto" : undefined),
@@ -1672,7 +1710,7 @@ function styleLayoutNodeProperties(
 		);
 		style.widthSizing = getWidthSizingConstant(widthValue);
 
-		const height = getCellBlockSize(element, "height");
+		const height = getUsedBlockSize(element, "height");
 		style.height = toValue(
 			typeof height === "number"
 				? height + getContentBoxEdges(element, true)
@@ -4112,6 +4150,10 @@ function measureAtomicInline(
 	}
 
 	const boxModel = {...getBoxModel(element)};
+	const usedHeight = getUsedBlockSize(element, "height");
+	if (typeof usedHeight === "number") {
+		boxModel.height = usedHeight;
+	}
 
 	// getBoxModel carries only absolute widths. A percentage
 	// resolves here against the run's available width, which is
@@ -4401,7 +4443,7 @@ function measureAtomicInline(
 			maxWidthValue - horizontalBoxSpace,
 		);
 	}
-	const maxHeightValue = getCellBlockSize(element, "max-height");
+	const maxHeightValue = getUsedBlockSize(element, "max-height");
 	if (typeof maxHeightValue === "number") {
 		finalContentHeight = Math.min(
 			finalContentHeight,

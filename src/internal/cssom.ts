@@ -298,6 +298,37 @@ export function getCellBlockMargin(
 	return typeof margin === "number" ? toWholeCells(margin) : margin;
 }
 
+// The `medium` border width, in CSS pixels. A wider negative margin moves
+// a box, where one this thin lays its border on the next.
+const MAX_OVERLAP_MARGIN = 3;
+
+/**
+ * An element's margin in cells, or what toCellLength gives one it cannot
+ * resolve yet. A page lays one border over another with a negative margin
+ * the border's width, so where a thin border is a cell, such a margin is
+ * one too.
+ */
+export function getCellMargin(
+	element: Element,
+	edge: "top" | "right" | "bottom" | "left",
+): ReturnType<typeof toCellLength> {
+	const vertical = edge === "top" || edge === "bottom";
+	const px = CSSValues.parseSignedUnitValue(
+		getComputedValue(element, `margin-${edge}`),
+	);
+	if (
+		typeof px === "number" &&
+		px < 0 &&
+		px >= -MAX_OVERLAP_MARGIN &&
+		isThinBorder(-px, vertical, element)
+	) {
+		return -1;
+	}
+	return vertical
+		? getCellBlockMargin(element, edge as "top" | "bottom")
+		: toCellLength(px, false, element);
+}
+
 /** A vertical size in whole rows, as a vertical margin is. */
 export function getCellBlockSize(
 	element: Element,
@@ -309,6 +340,33 @@ export function getCellBlockSize(
 		element,
 	);
 	return typeof size === "number" ? toWholeCells(size) : size;
+}
+
+/**
+ * The rows a border-box takes to show one row between its thin top and
+ * bottom borders, which are rows where the page counted them as a pixel
+ * each. 0 for a box with neither.
+ */
+export function getThinBorderFloor(element: Element): number {
+	if (getCellSize(element).height === 1) {
+		return 0;
+	}
+	const top = readBorderEdge(element, "top");
+	const bottom = readBorderEdge(element, "bottom");
+	if (
+		!(top.thin || bottom.thin) ||
+		getComputedValue(element, "box-sizing") !== "border-box"
+	) {
+		return 0;
+	}
+	const padding = getCellPadding(element);
+	return (
+		top.cells +
+		bottom.cells +
+		(typeof padding.top === "number" ? padding.top : 0) +
+		(typeof padding.bottom === "number" ? padding.bottom : 0) +
+		1
+	);
 }
 
 /**
@@ -337,30 +395,55 @@ export function getCellPadding(
 	return padding;
 }
 
+// Under half a cell, where a cell is measured in pixels: a cell only for
+// its line to show.
+function isThinBorder(px: number, vertical: boolean, node: Node): boolean {
+	const cell = getCellSize(node);
+	return (
+		(vertical ? cell.height : cell.width) !== 1 &&
+		cellsFromPx(px, vertical, node) < 0.5
+	);
+}
+
+function readBorderEdge(
+	element: Element,
+	edge: "top" | "right" | "bottom" | "left",
+): {cells: number; thin: boolean} {
+	// The used width is 0 when the side's style is none or hidden
+	// (css-backgrounds §3.3). `border-style: none` must release the space.
+	const style = getComputedValue(element, `border-${edge}-style`);
+	if (!style || style === "none" || style === "hidden") {
+		return {cells: 0, thin: false};
+	}
+	const px = CSSValues.parseBorderWidthValue(
+		getComputedValue(element, `border-${edge}-width`),
+	);
+	if (typeof px !== "number" || px <= 0) {
+		return {cells: 0, thin: false};
+	}
+	const vertical = edge === "top" || edge === "bottom";
+	const thin = isThinBorder(px, vertical, element);
+	// A thin border with no line to show takes no cells.
+	if (
+		thin &&
+		CSSValues.isTransparentColor(
+			getComputedValue(element, `border-${edge}-color`),
+		)
+	) {
+		return {cells: 0, thin: false};
+	}
+	return {cells: toCellBorder(px, vertical, element) as number, thin};
+}
+
 /** An element's border widths in cells, 0 for a side that has none. */
 export function getCellBorderWidths(
 	element: Element,
 ): Record<"top" | "right" | "bottom" | "left", number> {
 	return {
-		top: cellBorderSide(element, "border-top-style", "border-top-width", true),
-		right: cellBorderSide(
-			element,
-			"border-right-style",
-			"border-right-width",
-			false,
-		),
-		bottom: cellBorderSide(
-			element,
-			"border-bottom-style",
-			"border-bottom-width",
-			true,
-		),
-		left: cellBorderSide(
-			element,
-			"border-left-style",
-			"border-left-width",
-			false,
-		),
+		top: readBorderEdge(element, "top").cells,
+		right: readBorderEdge(element, "right").cells,
+		bottom: readBorderEdge(element, "bottom").cells,
+		left: readBorderEdge(element, "left").cells,
 	};
 }
 
@@ -374,26 +457,6 @@ function cellPaddingSide(
 		vertical,
 		element,
 	);
-}
-
-// The used width is 0 when the side's style is none or hidden
-// (css-backgrounds §3.3). `border-style: none` must release the space.
-function cellBorderSide(
-	element: Element,
-	styleProperty: string,
-	widthProperty: string,
-	vertical: boolean,
-): number {
-	const style = getComputedValue(element, styleProperty);
-	if (!style || style === "none" || style === "hidden") {
-		return 0;
-	}
-	const width = toCellBorder(
-		CSSValues.parseBorderWidthValue(getComputedValue(element, widthProperty)),
-		vertical,
-		element,
-	);
-	return typeof width === "number" ? width : 0;
 }
 
 // The entry point for every read of the cascade from a node, including
@@ -742,10 +805,10 @@ function readBoxModel(element: Element): CSSValues.BoxModel {
 		left: paddingLeft,
 	} = getCellPadding(element);
 
-	const marginTop = getCellBlockMargin(element, "top");
-	const marginRight = length("margin-right", false, true);
-	const marginBottom = getCellBlockMargin(element, "bottom");
-	const marginLeft = length("margin-left", false, true);
+	const marginTop = getCellMargin(element, "top");
+	const marginRight = getCellMargin(element, "right");
+	const marginBottom = getCellMargin(element, "bottom");
+	const marginLeft = getCellMargin(element, "left");
 
 	const {
 		top: borderTopWidth,
@@ -6039,6 +6102,14 @@ function getEdgeLength(
 
 function toDrawnEdge(element: Element, property: string, px: number): number {
 	const vertical = /-(?:top|bottom)(?:-|$)/.test(property);
+	const border = /^border-(top|right|bottom|left)-width$/.exec(property);
+	if (border) {
+		return pxFromCells(
+			getCellBorderWidths(element)[border[1] as "top"],
+			vertical,
+			element,
+		);
+	}
 	if (property.startsWith("border-")) {
 		return pxFromCells(
 			toCellBorder(px, vertical, element) as number,
@@ -7078,11 +7149,12 @@ interface BorderSides {
 const LINE_KEYWORDS = new Set<string>(LINE_STYLES);
 
 export function resolveBorderSides(element: Element): BorderSides {
+	const cells = getCellBorderWidths(element);
 	return {
-		top: getBorderSide(element, "top"),
-		right: getBorderSide(element, "right"),
-		bottom: getBorderSide(element, "bottom"),
-		left: getBorderSide(element, "left"),
+		top: getBorderSide(element, "top", cells),
+		right: getBorderSide(element, "right", cells),
+		bottom: getBorderSide(element, "bottom", cells),
+		left: getBorderSide(element, "left", cells),
 		topLeft: getRoundedCorner(element, "top-left"),
 		topRight: getRoundedCorner(element, "top-right"),
 		bottomRight: getRoundedCorner(element, "bottom-right"),
@@ -7092,7 +7164,8 @@ export function resolveBorderSides(element: Element): BorderSides {
 
 function getBorderSide(
 	element: Element,
-	side: string,
+	side: "top" | "right" | "bottom" | "left",
+	cells: Record<"top" | "right" | "bottom" | "left", number>,
 ): LineStyle["style"] | undefined {
 	const width =
 		getComputedValue(element, `border-${side}-width`) ||
@@ -7103,6 +7176,9 @@ function getBorderSide(
 	const parsed = CSSValues.parseBorderWidthValue(width);
 	const widthValue = typeof parsed === "number" ? parsed : NaN;
 	if (isNaN(widthValue) || widthValue <= 0 || !style || style === "none") {
+		return undefined;
+	}
+	if (cells[side] === 0) {
 		return undefined;
 	}
 	// An unknown style keyword draws as solid rather than not at all.
