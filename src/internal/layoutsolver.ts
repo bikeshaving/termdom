@@ -2150,10 +2150,12 @@ function layoutFlexbox(
 			);
 		}
 
+		// A container sized to its content has no main size to justify
+		// within until its lines are measured, so they start packed.
 		positionMainAxis(
 			node,
 			line,
-			mainForItems,
+			mainSpace === "definite" ? mainForItems : NaN,
 			leadingPaddingBorderMain,
 			mainGap,
 			itemOwnerWidth,
@@ -2231,6 +2233,26 @@ function layoutFlexbox(
 
 	if (!placing) {
 		return;
+	}
+
+	// Its size can still pass its content's, by a minimum, and the lines
+	// are justified within what it came to.
+	if (mainSpace !== "definite") {
+		const innerMeasured = measuredMain - paddingBorderMain;
+		for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+			const line = lines[lineIndex];
+			if (innerMeasured > line.mainDim) {
+				positionMainAxis(
+					node,
+					line,
+					innerMeasured - mainGap * Math.max(0, line.items.length - 1),
+					leadingPaddingBorderMain,
+					mainGap,
+					itemOwnerWidth,
+					true,
+				);
+			}
+		}
 	}
 
 	const containerInnerCross =
