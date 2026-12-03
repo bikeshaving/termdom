@@ -1101,3 +1101,38 @@ for (const display of ["inline", "inline-block", "block"]) {
 		dom.dispose();
 	});
 }
+
+// An icon button: an inline-flex anchor that centers what it holds.
+test("a flex box sized to its content justifies within its own width", () => {
+	const terminal = new MockProcess({cols: 80, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<a id=\"fit\" style=\"display: inline-flex; justify-content: center\">" +
+		"<span id=\"icon\" style=\"display: block; width: 2px; height: 1px\">" +
+		"</span><span>Search</span></a>" +
+		"<div><a id=\"wide\" style=\"display: inline-flex; min-width: 12px; " +
+		"justify-content: flex-end\"><span id=\"end\">ab</span></a></div>";
+	const left = (id: string) =>
+		document.getElementById(id)!.getBoundingClientRect().left;
+	// Eight cells of content in eight cells: nothing to center in.
+	expect(document.getElementById("fit")!.getBoundingClientRect().width)
+		.toBe(8);
+	expect(left("icon")).toBe(left("fit"));
+	// Two cells of content in a minimum of twelve, at its end.
+	expect(left("end") - left("wide")).toBe(10);
+	dom.dispose();
+});
+
+test("a column flex box centers within a minimum height", () => {
+	const terminal = new MockProcess({cols: 80, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=\"box\" style=\"display: flex; flex-direction: column; " +
+		"justify-content: center; min-height: 5px\"><div id=\"item\">x</div></div>";
+	const top = (id: string) =>
+		document.getElementById(id)!.getBoundingClientRect().top;
+	expect(top("item") - top("box")).toBe(2);
+	dom.dispose();
+});

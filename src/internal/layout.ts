@@ -4474,6 +4474,28 @@ function measureAtomicInline(
 	if (inlineBlockResult !== undefined) {
 		inlineBlockResult.containerWidth = finalContentWidth;
 	}
+	// And a flex or grid box's items within the box a minimum made of it.
+	if (independentFormattingContext) {
+		const wider =
+			finalContentWidth > getComputedWidth(independentFormattingContext);
+		const taller =
+			finalContentHeight > getComputedHeight(independentFormattingContext);
+		if (wider || taller) {
+			// The width is the used one now, not a ceiling to fit under.
+			if (independentFormattingContext.style.widthSizing !== "none") {
+				independentFormattingContext.style.widthSizing = "none";
+				independentFormattingContext.invalidate();
+			}
+			independentFormattingContext.performLayout(
+				finalContentWidth,
+				taller || contentHeightMode === "definite"
+					? finalContentHeight
+					: Number.NaN,
+			);
+			computePaintExtents(layout, independentFormattingContext, 0, 0);
+			contextLayouts++;
+		}
+	}
 	return {
 		type: "inline-block",
 		node: element,
