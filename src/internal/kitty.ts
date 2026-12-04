@@ -390,6 +390,25 @@ export function takeKittyOutput(
 }
 
 /**
+ * Whether a cell of `grid` names an image the terminal no longer has: a
+ * frame's cells kept from before were freed while no cell showed them.
+ */
+export function namesForgottenImage(
+	images: KittyImages,
+	grid: CellGrid,
+): boolean {
+	const {cluster, fg} = grid;
+	for (let index = 0; index < cluster.length; index++) {
+		if (
+			isPlaceholderChar(cluster[index]) && !images.byId.has(fg[index] & MAX_ID)
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * `escapes` as tmux passes them on to the terminal it runs in: each one
  * in a DCS of its own, with the ESCs inside doubled.
  */

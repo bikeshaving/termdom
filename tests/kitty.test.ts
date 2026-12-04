@@ -22,6 +22,7 @@ import {
 	placeKittyImage,
 	takeKittyOutput,
 } from "../src/internal/kitty.ts";
+import {canCreateRealms} from "../src/internal/realms.ts";
 import {_} from "../src/internal/slots.ts";
 import {
 	captureRawOutput,
@@ -397,6 +398,58 @@ test("a box clipped by a scroller shows the placeholders of the rows it shows", 
 	expect(cell(terminal, 1, 0).char).toBe(getPlaceholder(1, 1));
 	dom.dispose();
 });
+
+// A message body drawn in an iframe, as an email client draws one, shows
+// its pictures in pixels too. Its frame painted them in cells.
+(canCreateRealms() ? test : test.skip)(
+	"an image in an iframe is sent and its box painted with placeholders",
+	async () => {
+		const {dom, terminal, output} = await mount(
+			`<iframe srcdoc='<body style="margin: 0"><img src="${BANDS}"></body>' style="display: block; border: 0; width: 10ch; height: 4px"></iframe>`,
+		);
+		await until(() => readUploads(output()).length > 0);
+		await nextFrame(dom);
+		const [upload] = readUploads(output());
+		expect(upload?.control).toMatchObject({c: "2", r: "2"});
+		const id = Number(upload.control.i);
+		for (const [col, row] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+			expect(cell(terminal, col, row)).toEqual({
+				char: getPlaceholder(row, col),
+				fg: id,
+			});
+		}
+		dom.dispose();
+	},
+);
+
+// On the alternate screen an image no cell shows is freed. A frame scrolled
+// back into view had kept its cells, which named the freed image.
+(canCreateRealms() ? test : test.skip)(
+	"an iframe's image freed while scrolled out of view is sent again when it shows",
+	async () => {
+		const {dom, terminal, output} = await mount(
+			`<div id="stage" style="height: 4px; overflow: hidden"><iframe srcdoc='<body style="margin: 0"><img src="${BANDS}"></body>' style="display: block; border: 0; width: 10ch; height: 4px"></iframe><div style="height: 20px"></div></div>`,
+		);
+		await until(() => readUploads(output()).length > 0);
+		const stage = dom.document.getElementById("stage")!;
+		await stage.requestFullscreen();
+		await nextFrame(dom);
+		stage.scrollTop = 10;
+		await nextFrame(dom);
+		const mark = output().length;
+		stage.scrollTop = 0;
+		await nextFrame(dom);
+		await until(() => readUploads(output().slice(mark)).length > 0);
+		await nextFrame(dom);
+		const [again] = readUploads(output().slice(mark));
+		expect(again?.control).toMatchObject({c: "2", r: "2"});
+		expect(cell(terminal, 0, 0)).toEqual({
+			char: getPlaceholder(0, 0),
+			fg: Number(again.control.i),
+		});
+		dom.dispose();
+	},
+);
 
 test("in fewer than 24-bit colors an image draws in cells", async () => {
 	const {dom, terminal, output} =

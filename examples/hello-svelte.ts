@@ -23,7 +23,6 @@ if (!import.meta.resolve("svelte").endsWith("index-client.js")) {
 
 const {installGlobals, TermDOM} = await import("@b9g/termdom");
 const {compile} = await import("svelte/compiler");
-const {mount} = await import("svelte");
 
 const SOURCE = `
 <script>
@@ -63,9 +62,6 @@ const code = js.code.replace(
       ? match
       : `${keyword}${quote}${import.meta.resolve(specifier)}${quote}`,
 );
-const {default: Hello} = await import(
-  `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`,
-);
 
 const term = new TermDOM();
 term.attach();
@@ -73,7 +69,14 @@ const {document} = term;
 // init_operations() takes the `firstChild` and `nextSibling` getters off
 // `Node.prototype` and caches lookups on `Element.prototype` and
 // `Text.prototype`; `Comment` identifies the anchor nodes the compiler emits.
+// Svelte 5.60 and later run it as the component loads, through the
+// `svelte/internal/init-operations` import the compiler emits, so the
+// globals go in before the runtime and the component are imported.
 installGlobals(term);
+const {mount} = await import("svelte");
+const {default: Hello} = await import(
+  `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`,
+);
 
 const style = document.createElement("style");
 style.textContent = `
