@@ -287,3 +287,47 @@ test("a document sheet added after trees adopted theirs ranks among their rules"
 		.toBe("rgb(0, 128, 0)");
 	dom.dispose();
 });
+
+test("a :has() in a sheet trees share answers for each tree's own elements", async () => {
+	const dom = created(
+		"<style>main:has(.flag) { color: red }</style><main><p id=\"out\">x</p></main>",
+	);
+	const {document, window} = dom;
+	const sheet = new window.CSSStyleSheet();
+	sheet.replaceSync(
+		"div:has(.on) { color: blue } :host(:has(.lit)) { color: green }",
+	);
+	const hosts: HTMLElement[] = [];
+	for (let index = 0; index < 3; index++) {
+		const host = document.createElement("section");
+		document.querySelector("main")!.append(host);
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [sheet];
+		root.innerHTML = "<div><i>i</i></div>";
+		hosts.push(host);
+	}
+	await nextFrame(dom);
+	const inner = (host: HTMLElement): string =>
+		window.getComputedStyle(host.shadowRoot!.querySelector("i")!).color;
+	expect(hosts.map(inner)).toEqual(Array(3).fill("rgb(0, 0, 0)"));
+
+	hosts[1].shadowRoot!.querySelector("i")!.className = "on";
+	await nextFrame(dom);
+	expect(hosts.map(inner)).toEqual([
+		"rgb(0, 0, 0)",
+		"rgb(0, 0, 255)",
+		"rgb(0, 0, 0)",
+	]);
+
+	hosts[2].innerHTML = "<b class=\"lit\">b</b>";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(hosts[2]).color).toBe("rgb(0, 128, 0)");
+	expect(window.getComputedStyle(hosts[0]).color).toBe("rgb(0, 0, 0)");
+
+	// The document's own :has() still follows a change inside a tree's host.
+	document.getElementById("out")!.className = "flag";
+	await nextFrame(dom);
+	expect(color(dom, "#out")).toBe("rgb(255, 0, 0)");
+	expect(inner(hosts[1])).toBe("rgb(0, 0, 255)");
+	dom.dispose();
+});

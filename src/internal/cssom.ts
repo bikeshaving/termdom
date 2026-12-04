@@ -7770,7 +7770,7 @@ export class Cascade {
 	// What each anchor answered the :has() compounds last, as a string of
 	// 0s and 1s in their order, so a change under an anchor that leaves
 	// every answer the same restyles nothing.
-	hasAnswers: WeakMap<Element, string>;
+	hasAnswers: WeakMap<Element, WeakMap<ScopeRules, string>>;
 
 	// Set by the layout engine when geometry changed under the used values.
 	usedStale: boolean;
@@ -8733,6 +8733,9 @@ interface ScopeRules {
 	// tested on its own.
 	hasCompounds: Set<CompiledCompound>;
 	hasUntestable: boolean;
+	// Counts the compounds added, which an answer kept from before one
+	// does not cover.
+	hasVersion: number;
 }
 
 function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
@@ -8748,6 +8751,7 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			hasStates: new Set(),
 			hasCompounds: new Set(),
 			hasUntestable: false,
+			hasVersion: 0,
 		};
 		cascade.summary.scopeRules.set(key, rules);
 	}
@@ -8824,7 +8828,7 @@ function noteHasRules(
 				rules.hasUntestable = true;
 			} else if (!rules.hasCompounds.has(compound)) {
 				rules.hasCompounds.add(compound);
-				cascade.hasAnswers = new WeakMap();
+				rules.hasVersion++;
 			}
 		}
 		for (const {name, args} of compound.pseudoClasses) {
@@ -8870,37 +8874,74 @@ function holdsComplexArgument(compound: CompiledCompound): boolean {
 		));
 }
 
+// The rules that reach an element: the document's, its own tree's, and
+// those of the tree it hosts and the tree it is slotted into. A page of
+// components has a set for each, and no other's is asked about it.
+function getReachingScopeRules(
+	cascade: Cascade,
+	element: Element,
+): ScopeRules[] {
+	const scopeRules = cascade.summary.scopeRules;
+	const reaching: ScopeRules[] = [];
+	for (
+		const tree of [
+			cascade.document,
+			element.getRootNode(),
+			getShadowRoot(element),
+			element.parentElement && getShadowRoot(element.parentElement),
+		]
+	) {
+		const rules = tree ? scopeRules.get(tree as Node) : undefined;
+		if (rules !== undefined && !reaching.includes(rules)) {
+			reaching.push(rules);
+		}
+	}
+	return reaching;
+}
+
 function couldAnchorHas(cascade: Cascade, element: Element): boolean {
 	const tag = toASCIILowercase(getLocalName(element));
 	const id = getAttributeValue(element, "id");
-	return someScopeRules(cascade, ({hasAnchors: anchors}) => {
-		if (anchors.size === 0) {
-			return false;
-		}
-		if (
-			anchors.has("*") ||
-			anchors.has(tag) ||
-			(id !== null && anchors.has(`#${id}`))
-		) {
-			return true;
-		}
-		for (const className of element.classList) {
-			if (anchors.has(`.${className}`)) {
+	return getReachingScopeRules(cascade, element).some(
+		({hasAnchors: anchors}) => {
+			if (anchors.size === 0) {
+				return false;
+			}
+			if (
+				anchors.has("*") ||
+				anchors.has(tag) ||
+				(id !== null && anchors.has(`#${id}`))
+			) {
 				return true;
 			}
-		}
-		return false;
-	});
+			for (const className of element.classList) {
+				if (anchors.has(`.${className}`)) {
+					return true;
+				}
+			}
+			return false;
+		},
+	);
 }
 
 // Whether the element answers any :has() compound otherwise than it did
 // when last asked, which a first ask always counts as.
 function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
-	if (someScopeRules(cascade, (rules) => rules.hasUntestable)) {
+	const reaching = getReachingScopeRules(cascade, element);
+	if (reaching.some((rules) => rules.hasUntestable)) {
 		return true;
 	}
-	let answers = "";
-	for (const rules of cascade.summary.scopeRules.values()) {
+	let known = cascade.hasAnswers.get(element);
+	if (known === undefined) {
+		known = new WeakMap();
+		cascade.hasAnswers.set(element, known);
+	}
+	let changed = false;
+	for (const rules of reaching) {
+		if (rules.hasCompounds.size === 0) {
+			continue;
+		}
+		let answers = `${rules.hasVersion}:`;
 		for (const compound of rules.hasCompounds) {
 			answers += matchesCompound(element as unknown as DOMElement, compound, {
 				hasResults: null,
@@ -8908,10 +8949,12 @@ function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
 				? "1"
 				: "0";
 		}
+		if (known.get(rules) !== answers) {
+			known.set(rules, answers);
+			changed = true;
+		}
 	}
-	const previous = cascade.hasAnswers.get(element);
-	cascade.hasAnswers.set(element, answers);
-	return previous !== answers;
+	return changed;
 }
 
 // In place rather than by a full parse, which renews every rule's id and
@@ -8959,7 +9002,6 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 	treeTables.delete(root);
 	cascade.summary.siblingRuleIndexes.delete(root);
 	cascade.summary.scopeRules.delete(root);
-	cascade.hasAnswers = new WeakMap();
 	const before = cascade.parsedRules.length;
 	for (const sheet of getShadowStyleSheets(root)) {
 		parseStyleSheet(cascade, sheet, root);
