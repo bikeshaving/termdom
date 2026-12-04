@@ -8410,6 +8410,20 @@ function handleAttributeMutation(
 	) {
 		return;
 	}
+	// A <style>'s media is its sheet's, and decides whether its rules
+	// apply at all.
+	if (
+		mutation.attributeName === "media" && getHTMLLocalName(element) === "style"
+	) {
+		const sheet = getSheet(element);
+		parseMediaText(_(sheet).media, getAttributeValue(element, "media") ?? "");
+		const root = element.getRootNode();
+		if (isShadowRoot(root)) {
+			batch.rootsToSync.add(root);
+		} else {
+			batch.sheetTextChanged = true;
+		}
+	}
 	// A list's numbering reads these, and renumbers markers that
 	// belong to other elements than the one changed.
 	if (

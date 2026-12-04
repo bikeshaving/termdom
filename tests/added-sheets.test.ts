@@ -331,3 +331,35 @@ test("a :has() in a sheet trees share answers for each tree's own elements", asy
 	expect(inner(hosts[1])).toBe("rgb(0, 0, 255)");
 	dom.dispose();
 });
+
+// How a page loads a sheet late: print, then all.
+test("a style element whose media changes applies or lets go of its rules", async () => {
+	const dom = created(
+		"<style id=\"late\" media=\"print\">p { color: red }</style><p>x</p><section></section>",
+	);
+	const {document, window} = dom;
+	await nextFrame(dom);
+	expect(color(dom, "p")).toBe("rgb(0, 0, 0)");
+	const style = document.getElementById("late") as HTMLStyleElement;
+	style.setAttribute("media", "all");
+	expect(color(dom, "p")).toBe("rgb(255, 0, 0)");
+	expect(style.sheet!.media.mediaText).toBe("all");
+	style.media = "print";
+	await nextFrame(dom);
+	expect(color(dom, "p")).toBe("rgb(0, 0, 0)");
+	style.removeAttribute("media");
+	await nextFrame(dom);
+	expect(color(dom, "p")).toBe("rgb(255, 0, 0)");
+
+	// In a shadow tree too.
+	const root = document.querySelector("section")!.attachShadow({mode: "open"});
+	root.innerHTML = "<style media=\"print\">i { color: blue }</style><i>y</i>";
+	await nextFrame(dom);
+	const inner =
+		(): string => window.getComputedStyle(root.querySelector("i")!).color;
+	expect(inner()).toBe("rgb(0, 0, 0)");
+	root.querySelector("style")!.setAttribute("media", "screen");
+	await nextFrame(dom);
+	expect(inner()).toBe("rgb(0, 0, 255)");
+	dom.dispose();
+});
