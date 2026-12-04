@@ -204,8 +204,8 @@ The user-agent stylesheet sets these, and any rule can override them:
 | --- | --- |
 | `b`, `strong`, `th`, `legend` | Bold |
 | `i`, `em`, `cite`, `dfn`, `var` | Italic |
-| `u` | Underline |
-| `s` | Strikethrough |
+| `u`, `ins` | Underline |
+| `s`, `del`, `strike` | Strikethrough |
 | `kbd` | Bold and underlined |
 | `small` | Dim |
 | `code` | A faint tinted background |
