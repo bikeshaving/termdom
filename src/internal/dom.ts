@@ -41378,6 +41378,14 @@ class VisualViewport extends EventTarget {
 	set onscroll(value: unknown) {
 		setEventHandler(this, "scroll", value);
 	}
+
+	get onscrollend(): EventHandlerValue | null {
+		return getEventHandlerValue(this, "scrollend");
+	}
+
+	set onscrollend(value: unknown) {
+		setEventHandler(this, "scrollend", value);
+	}
 }
 
 Object.defineProperty(VisualViewport.prototype, Symbol.toStringTag, {
