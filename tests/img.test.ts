@@ -1027,3 +1027,33 @@ test("a font zoom resizes an image under the unit cell", async () => {
 	expect([after.width, after.height]).toEqual([2, 1]);
 	dom.dispose();
 });
+
+// 20 columns by 40 rows. Under max-height its width follows its height
+// through the ratio, on its own or as a flex item: TermDOM kept the
+// natural width and squeezed the picture to the box.
+for (const place of ["block", "flex"] as const) {
+	test(`a tall image under max-height keeps its shape as a ${place} box`, async () => {
+		const terminal = new MockProcess({cols: 60, rows: 40});
+		const dom = new TermDOM({transport: terminal.transport});
+		const {document} = dom;
+		const img = document.createElement("img");
+		img.src = png(160, 640, () => WHITE);
+		img.style.cssText = "display: block; max-width: 100%; max-height: 10px";
+		if (place === "flex") {
+			const row = document.createElement("div");
+			row.style.cssText = "display: flex; align-items: center";
+			const item = document.createElement("div");
+			item.style.cssText = "display: flex; flex: 1; min-width: 0; justify-content: center";
+			item.append(img);
+			row.append(item);
+			document.body.append(row);
+		} else {
+			document.body.append(img);
+		}
+		await img.decode();
+		await nextFrame(dom);
+		const rect = img.getBoundingClientRect();
+		expect([rect.width, rect.height]).toEqual([5, 10]);
+		dom.dispose();
+	});
+}

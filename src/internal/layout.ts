@@ -88,7 +88,6 @@ import {forEachLineBreak} from "./linebreak.ts";
 import type {MathBox} from "./mathml.ts";
 import {
 	getNaturalRatio,
-	getNaturalSize,
 	getReplacedSize,
 	isReplacedBox,
 	measureReplaced,
@@ -1455,9 +1454,12 @@ function styleLayoutNode(
 
 // A block-level image or canvas with an auto width is as wide as its
 // natural size, or as its height through its natural ratio, and does not
-// stretch to its container (CSS 2 §10.3.4). Its height then follows from
-// the used width in its measure, after max-width has clamped it. In a
-// grid, `normal` self-alignment is `start` for a box with a ratio.
+// stretch to its container (CSS 2 §10.3.4). With an auto height too, a
+// min-height or max-height sets the width through the ratio, as it does
+// on a line: a tall picture under max-height is narrower, not squeezed.
+// Its height then follows from the used width in its measure, after
+// max-width has clamped it. In a grid, `normal` self-alignment is `start`
+// for a box with a ratio.
 function sizeReplacedBox(
 	element: Element,
 	style: Style,
@@ -1481,7 +1483,6 @@ function sizeReplacedBox(
 			box.paddingBottom +
 			box.borderTopWidth +
 			box.borderBottomWidth;
-		const natural = getNaturalSize(element);
 		const ratio = getNaturalRatio(element);
 		const height = getCellBlockSize(element, "height");
 		const contentWidth =
@@ -1490,7 +1491,7 @@ function sizeReplacedBox(
 				ratio > 0
 				? Math.max(0, height + getContentBoxEdges(element, true) - vertical) *
 				ratio
-				: (natural?.width ?? 0);
+				: getReplacedSize(element).width;
 		style.width = toValue(Math.round(contentWidth) + horizontal);
 	}
 	const parent = flatParentElement(element);
