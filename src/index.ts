@@ -37,6 +37,8 @@ import {
 	HistoryChangeEvent,
 	HistoryTraverseEvent,
 	hoverListenerCount,
+	loadTimed,
+	notePaint,
 	relayoutReplacedElements,
 	revealPendingCaret,
 	revealPendingEditingCaret,
@@ -733,7 +735,14 @@ export class TermDOM extends EventTarget {
 		// listeners as the markup's loads are, and so are a frame's, which
 		// takes the loader of the window it is in.
 		const loader: DocumentLoader = (target, request, context) =>
-			answerRequest(slots.fetchTarget, target, request, context, requestPolicy);
+			loadTimed(target, request, context, () =>
+				answerRequest(
+					slots.fetchTarget,
+					target,
+					request,
+					context,
+					requestPolicy,
+				));
 		setDocumentLoader(this.window, loader);
 		this.window.fetch = createWindowFetch(document, loader) as
 			typeof this.window.fetch;
@@ -774,14 +783,7 @@ export class TermDOM extends EventTarget {
 			images: images.setting,
 			canvas: canvas.setting,
 			pty,
-			load: (request, context) =>
-				answerRequest(
-					slots.fetchTarget,
-					document,
-					request,
-					context,
-					requestPolicy,
-				),
+			load: (request, context) => loader(document, request, context),
 			allowsInlineHandler: (element) =>
 				checkInlineHandler(document, element, requestPolicy),
 			allowsPlugin: (element, violations) =>
@@ -1779,6 +1781,7 @@ async function renderOnce(termDOM: TermDOM): Promise<void> {
 function afterRender(termDOM: TermDOM): void {
 	const termDOMSlots = _(termDOM);
 	termDOMSlots.renderCount++;
+	notePaint(termDOM.document);
 	// A hidden document gets no observer entries, as a background tab
 	// gets none; they are delivered with the first frame after it shows.
 	if (

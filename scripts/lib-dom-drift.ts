@@ -105,6 +105,23 @@ function statics(name: string): Set<string> {
 // Members a current standard defines that this TypeScript's lib.dom does
 // not have yet. Each names where it is defined.
 const AHEAD_OF_LIB_DOM: Record<string, Record<string, string>> = {
+	PerformanceResourceTiming: {
+		contentEncoding: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-contentencoding",
+		contentType: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-contenttype",
+		deliveryType: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-deliverytype",
+		finalResponseHeadersStart: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-finalresponseheadersstart",
+		firstInterimResponseStart: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-firstinterimresponsestart",
+		renderBlockingStatus: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-renderblockingstatus",
+		workerCacheLookupStart: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-workercachelookupstart",
+		workerFinalRouterSource: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-workerfinalroutersource",
+		workerMatchedRouterSource: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-workermatchedroutersource",
+		workerRouterEvaluationStart: "https://w3c.github.io/resource-timing/#dom-performanceresourcetiming-workerrouterevaluationstart",
+	},
+	PerformanceNavigationTiming: {
+		activationStart: "https://wicg.github.io/nav-speculation/prerendering.html#dom-performancenavigationtiming-activationstart",
+		criticalCHRestart: "https://w3c.github.io/navigation-timing/#dom-performancenavigationtiming-criticalchrestart",
+		notRestoredReasons: "https://w3c.github.io/navigation-timing/#dom-performancenavigationtiming-notrestoredreasons",
+	},
 	HTMLElement: {
 		headingOffset: "https://html.spec.whatwg.org/#dom-headingoffset",
 		headingReset: "https://html.spec.whatwg.org/#dom-headingreset",
