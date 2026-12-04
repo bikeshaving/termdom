@@ -86,12 +86,7 @@ import {
 import {loadMathML} from "./lazy.ts";
 import {forEachLineBreak} from "./linebreak.ts";
 import type {MathBox} from "./mathml.ts";
-import {
-	getNaturalRatio,
-	getReplacedSize,
-	isReplacedBox,
-	measureReplaced,
-} from "./replaced.ts";
+import {getReplacedSize, isReplacedBox, measureReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
 import {
 	getParagraphDirection,
@@ -1452,14 +1447,12 @@ function styleLayoutNode(
 	layoutNode.invalidate();
 }
 
-// A block-level image or canvas with an auto width is as wide as its
-// natural size, or as its height through its natural ratio, and does not
-// stretch to its container (CSS 2 §10.3.4). With an auto height too, a
-// min-height or max-height sets the width through the ratio, as it does
-// on a line: a tall picture under max-height is narrower, not squeezed.
-// Its height then follows from the used width in its measure, after
-// max-width has clamped it. In a grid, `normal` self-alignment is `start`
-// for a box with a ratio.
+// A block-level image or canvas with an auto width is as wide as it is
+// on a line, by its natural size, its height and its minimum and maximum
+// through its natural ratio, and does not stretch to its container (CSS 2
+// §10.3.4). Its height then follows from the used width in its measure,
+// after max-width has clamped it. In a grid, `normal` self-alignment is
+// `start` for a box with a ratio.
 function sizeReplacedBox(
 	element: Element,
 	style: Style,
@@ -1478,20 +1471,7 @@ function sizeReplacedBox(
 			box.paddingRight +
 			box.borderLeftWidth +
 			box.borderRightWidth;
-		const vertical =
-			box.paddingTop +
-			box.paddingBottom +
-			box.borderTopWidth +
-			box.borderBottomWidth;
-		const ratio = getNaturalRatio(element);
-		const height = getCellBlockSize(element, "height");
-		const contentWidth =
-			typeof height === "number" &&
-			Number.isFinite(ratio) &&
-				ratio > 0
-				? Math.max(0, height + getContentBoxEdges(element, true) - vertical) *
-				ratio
-				: getReplacedSize(element).width;
+		const contentWidth = getReplacedSize(element).width;
 		style.width = toValue(Math.round(contentWidth) + horizontal);
 	}
 	const parent = flatParentElement(element);
