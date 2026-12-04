@@ -10,6 +10,7 @@ import {encodePNG, toBase64} from "../src/internal/imagecodecs.ts";
 import {getPlaceholder} from "../src/internal/kitty.ts";
 import {
 	encodeKey,
+	findSpawner,
 	type PTYProcess,
 	type PTYSpawner,
 	type PTYSpawnOptions,
@@ -989,6 +990,60 @@ test("with ptyEmbeds: \"auto\", Bun runs the command in its own pseudo-terminal"
 	expect(rowText(terminal, 1)).toBe("done");
 	expect(heard).toEqual(["load", "close"]);
 	await dom.dispose();
+});
+
+// node-pty logs a failed write to the console, which is the screen an
+// attached page is drawn on, and a write fails in the moment between a
+// program's end and the word of it.
+test("writing to a program as it exits logs nothing and throws nothing", async () => {
+	replaceSpawner(null);
+	const spawn = findSpawner();
+	if (spawn === null) {
+		return;
+	}
+	const logged: unknown[][] = [];
+	const error = console.error;
+	console.error = (...args: unknown[]) => {
+		logged.push(args);
+	};
+	const thrown: unknown[] = [];
+	let exits = 0;
+	try {
+		for (let index = 0; index < 6; index++) {
+			let alive = true;
+			const child = spawn(index % 2 ? "exit 0" : "sleep 0.05", {
+				cols: 20,
+				rows: 5,
+				onData() {},
+				onExit() {
+					alive = false;
+					exits++;
+				},
+			});
+			const timer = setInterval(() => {
+				if (!alive) {
+					clearInterval(timer);
+					return;
+				}
+				try {
+					child.write("\x1b[I");
+				} catch (reason) {
+					thrown.push(reason);
+				}
+			}, 1);
+			if (index >= 4) {
+				child.write("x");
+				child.kill();
+				clearInterval(timer);
+			}
+		}
+		await until(() => exits >= 4);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	} finally {
+		console.error = error;
+	}
+	expect(thrown).toEqual([]);
+	expect(logged).toEqual([]);
 });
 
 function cursorAt(terminal: MockProcess): [number, number] {
