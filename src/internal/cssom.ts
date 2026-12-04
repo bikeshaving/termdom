@@ -7742,6 +7742,8 @@ export class Cascade {
 	>;
 
 	parsedRules: ParsedCSSRule[];
+	// The trees a rule in parsedRules is scoped to.
+	scopedTrees: WeakSet<Node>;
 	stylesheetsDirty: boolean;
 	parsing: boolean;
 	// Every element holding a pseudo-element node, so a sheet change
@@ -7874,6 +7876,7 @@ export class Cascade {
 			Map<string, PseudoStyleDeclaration>
 		>();
 		this.parsedRules = [];
+		this.scopedTrees = new WeakSet();
 		this.stylesheetsDirty = false;
 		this.parsing = false;
 		this.pseudoHosts = new Set();
@@ -9014,11 +9017,16 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 		cascade.stylesheetsDirty = true;
 		return;
 	}
-	dropScopedRules(cascade, root);
-	// The shared tables' keys hold the ids of the rules dropped above, and
-	// tables a token reaches outlive the elements that filled them.
+	// A root's first sheets, as a component adopts them, drop nothing, so
+	// what the other rules filled is kept.
+	const dropped = cascade.scopedTrees.delete(root);
+	if (dropped) {
+		dropScopedRules(cascade, root);
+		// The shared tables' keys hold the ids of the rules dropped above,
+		// and tables a token reaches outlive the elements that filled them.
+		cascade.passedTokens = new Map();
+	}
 	treeTables.delete(root);
-	cascade.passedTokens = new Map();
 	cascade.summary.siblingRuleIndexes.delete(root);
 	cascade.summary.scopeRules.delete(root);
 	cascade.hasAnswers = new WeakMap();
@@ -9026,15 +9034,17 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 	for (const sheet of getShadowStyleSheets(root)) {
 		parseStyleSheet(cascade, sheet, root);
 	}
-	const fresh = cascade.parsedRules.slice(before);
-	if (fresh.length === 0) {
-		return;
-	}
-	if (rankRules(cascade, before)) {
+	if (cascade.parsedRules.length === before) {
+		if (!dropped) {
+			return;
+		}
+	} else if (rankRules(cascade, before)) {
 		sortRulesForCascade(cascade);
 	} else {
 		fileFreshRules(cascade, before);
 	}
+	// The tree's rules reach its own elements, its host and what the host
+	// holds, and each is given its pseudo-elements as it is restyled.
 	const host = root.host as Element | null;
 	if (host) {
 		invalidateSubtree(cascade, host);
@@ -9042,11 +9052,6 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 		for (const child of root.children) {
 			invalidateSubtree(cascade, child);
 		}
-	}
-	// The UA shadow trees' sheets have no pseudo-generating rules, so the
-	// attach sweep runs only for an author shadow root that does.
-	if (fresh.some((rule) => generatesPseudoElement(getPseudoElement(rule)))) {
-		attachPseudoElements(cascade);
 	}
 }
 
@@ -11723,9 +11728,13 @@ function parseStylesheetsNow(cascade: Cascade): void {
 	}
 }
 
+const rankedLayers = new WeakMap<Cascade, string>();
+
 function parseAllStylesheets(cascade: Cascade): void {
 	const document = cascade.document;
 	cascade.parsedRules = [];
+	cascade.scopedTrees = new WeakSet();
+	rankedLayers.delete(cascade);
 	cascade.summary = createRuleSummary();
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
@@ -11809,28 +11818,86 @@ function fileFreshRules(
 ): void {
 	const rules = cascade.parsedRules;
 	const fresh = rules.slice(start).sort(compare);
+	// The old position each fresh rule goes in before: past every earlier
+	// rule it ties with.
+	const at = new Int32Array(fresh.length);
+	let from = 0;
+	for (let order = 0; order < fresh.length; order++) {
+		let low = from;
+		let high = start;
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (compare(rules[middle], fresh[order]) <= 0) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+		at[order] = from = low;
+	}
 	const merged: ParsedCSSRule[] = [];
-	let i = 0;
-	let j = 0;
-	while (i < start && j < fresh.length) {
-		merged.push(compare(rules[i], fresh[j]) <= 0 ? rules[i++] : fresh[j++]);
+	let taken = 0;
+	for (let order = 0; order < fresh.length; order++) {
+		while (taken < at[order]) {
+			merged.push(rules[taken++]);
+		}
+		merged.push(fresh[order]);
 	}
-	while (i < start) {
-		merged.push(rules[i++]);
+	while (taken < start) {
+		merged.push(rules[taken++]);
 	}
-	while (j < fresh.length) {
-		merged.push(fresh[j++]);
+	const index = ruleIndexes.get(cascade);
+	if (index !== undefined && index.rules === rules && index.length === start) {
+		shiftRuleIndex(index, merged, fresh, at);
 	}
 	cascade.parsedRules = merged;
-	fileRulesByPseudoElement(cascade);
+	if (compare !== compareRules) {
+		fileRulesByPseudoElement(cascade);
+		return;
+	}
+	// Only the lists the fresh rules join are merged again.
+	const freshByType = new Map<string, ParsedCSSRule[]>();
+	for (const rule of fresh) {
+		const pseudoElement = getPseudoElement(rule);
+		if (pseudoElement !== undefined) {
+			const byType = freshByType.get(pseudoElement);
+			if (byType) {
+				byType.push(rule);
+			} else {
+				freshByType.set(pseudoElement, [rule]);
+			}
+		}
+	}
+	for (const [type, added] of freshByType) {
+		const old = cascade.pseudoRulesByType.get(type) ?? [];
+		const filed: ParsedCSSRule[] = [];
+		let at = 0;
+		for (const rule of added) {
+			while (at < old.length && compare(old[at], rule) <= 0) {
+				filed.push(old[at++]);
+			}
+			filed.push(rule);
+		}
+		while (at < old.length) {
+			filed.push(old[at++]);
+		}
+		cascade.pseudoRulesByType.set(type, filed);
+	}
 }
 
 // Ranks every rule by its layer, and says whether a rule before `start`
 // moved, which a new layer ranked between the old ones does.
 function rankRules(cascade: Cascade, start: number): boolean {
 	const layerRanks = rankLayers(cascade);
+	// With the layers as they were ranked last, the earlier rules keep
+	// their ranks.
+	const layers = cascade.layerPaths.join("\0");
+	const from = rankedLayers.get(cascade) === layers ? start : 0;
+	rankedLayers.set(cascade, layers);
 	let moved = false;
-	for (const [index, rule] of cascade.parsedRules.entries()) {
+	const rules = cascade.parsedRules;
+	for (let index = from; index < rules.length; index++) {
+		const rule = rules[index];
 		const rank = rule.layer === null
 			? cascade.unlayeredRank
 			: (layerRanks.get(rule.layer) ?? cascade.unlayeredRank);
@@ -13329,6 +13396,9 @@ function parseSelector(
 	if (origin === "author" && mayPlaceMarkerInside(block)) {
 		cascade.summary.insideMarkerRulesExist = true;
 	}
+	if (scope != null) {
+		cascade.scopedTrees.add(scope);
+	}
 	cascade.parsedRules.push({
 		selector: compiled,
 		block,
@@ -13340,18 +13410,9 @@ function parseSelector(
 	});
 }
 
-// Farther from any element than any scoping root can be.
-const UNSCOPED = Number.MAX_SAFE_INTEGER;
-
-// The parsed rules filed by the id or class their rightmost compound
-// requires, as a browser's rule set files them, so an element tries only
-// the rules that could match it. Rebuilt when the rule list changes.
-interface RuleIndex {
-	rules: ParsedCSSRule[];
-	length: number;
-	// A quirks-mode document matches ids and classes without regard to
-	// case, so its rules are filed, and looked up, by the lowercase key.
-	quirks: boolean;
+// Positions in the rule list, filed by what a rule's subject requires.
+interface RuleBuckets {
+	id: number;
 	keyed: Map<string, number[]>;
 	// The rest by the element name their subject requires, so a span never
 	// tries the rules for inputs and table cells.
@@ -13363,6 +13424,36 @@ interface RuleIndex {
 	pseudoKeyed: Map<string, number[]>;
 	pseudoTagged: Map<string, number[]>;
 	pseudoUnkeyedPositions: number[];
+}
+
+function createRuleBuckets(id: number): RuleBuckets {
+	return {
+		id,
+		keyed: new Map(),
+		tagged: new Map(),
+		unkeyedPositions: [],
+		pseudoKeyed: new Map(),
+		pseudoTagged: new Map(),
+		pseudoUnkeyedPositions: [],
+	};
+}
+
+// Farther from any element than any scoping root can be.
+const UNSCOPED = Number.MAX_SAFE_INTEGER;
+
+// The parsed rules filed by the id or class their rightmost compound
+// requires, as a browser's rule set files them, so an element tries only
+// the rules that could match it. Rebuilt when the rule list changes.
+interface RuleIndex extends RuleBuckets {
+	rules: ParsedCSSRule[];
+	length: number;
+	// A shadow tree's rules apart, by the tree: they reach its elements,
+	// its host and what is slotted into it, and no other tree's elements
+	// try them.
+	scoped: Map<Node, RuleBuckets>;
+	// A quirks-mode document matches ids and classes without regard to
+	// case, so its rules are filed, and looked up, by the lowercase key.
+	quirks: boolean;
 	// By position, the bits, in an element's ancestor filter, of the names,
 	// ids and classes the rule's compounds left of a descendant or child
 	// combinator require, so an element whose ancestors have none of one is
@@ -13403,6 +13494,139 @@ function getSubjectKey(rule: ParsedCSSRule): string | undefined {
 
 const MAX_CANDIDATE_LISTS = 4096;
 
+// What a selector is filed under, which the index is built from each time
+// the rules change.
+const ruleFilings = new WeakMap<
+	CompiledComplex,
+	{
+		ancestorBits: Uint32Array | undefined;
+		subjectKey: string | undefined;
+		subjectTag: string | undefined;
+	}
+>();
+
+// Files the rule at a position, and returns its ancestor bits.
+function fileRule(
+	index: RuleIndex,
+	position: number,
+	rule: ParsedCSSRule,
+): Uint32Array | undefined {
+	const complex = getComplex(rule);
+	const pseudo = complex.pseudoElement !== null;
+	const host = reachesHost(rule);
+	let filing = ruleFilings.get(complex);
+	if (filing === undefined) {
+		filing = {
+			ancestorBits: getAncestorBits(complex),
+			subjectKey: getSubjectKey(rule),
+			subjectTag: getSubjectTag(rule),
+		};
+		ruleFilings.set(complex, filing);
+	}
+	const bits = pseudo || host || rule.scopes ? undefined : filing.ancestorBits;
+	let filed: RuleBuckets = index;
+	if (rule.scope !== undefined) {
+		let scoped = index.scoped.get(rule.scope);
+		if (scoped === undefined) {
+			scoped = createRuleBuckets(index.scoped.size + 1);
+			index.scoped.set(rule.scope, scoped);
+		}
+		filed = scoped;
+	}
+	// A ::slotted() rule styles the element it is tried on, and its
+	// names describe the slot, so it is filed under no name.
+	if (isOfSlotted(rule)) {
+		filed.unkeyedPositions.push(position);
+		return bits;
+	}
+	// A :host rule matches through the tree's host, so it is not filed
+	// under the element.
+	if (host || isOfPart(rule)) {
+		(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
+			.push(position);
+		return bits;
+	}
+	const subjectKey = filing.subjectKey;
+	const key = subjectKey === undefined
+		? filing.subjectTag
+		: index.quirks && subjectKey[0] !== "[" && subjectKey !== ":root"
+			? toASCIILowercase(subjectKey)
+			: subjectKey;
+	if (key === undefined) {
+		(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
+			.push(position);
+		return bits;
+	}
+	const buckets = subjectKey === undefined
+		? pseudo ? filed.pseudoTagged : filed.tagged
+		: pseudo ? filed.pseudoKeyed : filed.keyed;
+	const bucket = buckets.get(key);
+	if (bucket === undefined) {
+		buckets.set(key, [position]);
+	} else {
+		bucket.push(position);
+	}
+	return bits;
+}
+
+// The index after rules joined the list it was built from: every position
+// moved past the ones that went in before it, and the fresh rules filed.
+// `at` is the old position each fresh rule went in before.
+function shiftRuleIndex(
+	index: RuleIndex,
+	merged: ParsedCSSRule[],
+	fresh: ParsedCSSRule[],
+	at: Int32Array,
+): void {
+	const start = index.length;
+	const moved = new Int32Array(start);
+	for (let position = 0, before = 0; position < start; position++) {
+		while (before < at.length && at[before] <= position) {
+			before++;
+		}
+		moved[position] = position + before;
+	}
+	const move = (positions: number[]): void => {
+		for (let at = 0; at < positions.length; at++) {
+			positions[at] = moved[positions[at]];
+		}
+	};
+	for (const filed of [index, ...index.scoped.values()]) {
+		move(filed.unkeyedPositions);
+		move(filed.pseudoUnkeyedPositions);
+		for (
+			const buckets of [
+				filed.keyed,
+				filed.tagged,
+				filed.pseudoKeyed,
+				filed.pseudoTagged,
+			]
+		) {
+			for (const positions of buckets.values()) {
+				move(positions);
+			}
+		}
+	}
+	const bits: Array<Uint32Array | undefined> = new Array(merged.length);
+	for (let position = 0; position < start; position++) {
+		bits[moved[position]] = index.ancestorBits[position];
+	}
+	// A candidate list kept is one the fresh rules cannot join: theirs are
+	// under trees no list was made with.
+	if (fresh.some((rule) =>
+		rule.scope === undefined || index.scoped.has(rule.scope),
+	)) {
+		index.candidates = new Map();
+	}
+	index.rules = merged;
+	index.length = merged.length;
+	index.ancestorBits = bits;
+	for (let order = 0; order < fresh.length; order++) {
+		const position = at[order] + order;
+		bits[position] = fileRule(index, position, fresh[order]);
+	}
+}
+
 function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 	const rules = cascade.parsedRules;
 	let index = ruleIndexes.get(cascade);
@@ -13415,59 +13639,16 @@ function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 		return index;
 	}
 	index = {
+		...createRuleBuckets(0),
 		rules,
 		length: rules.length,
 		quirks,
-		keyed: new Map(),
-		tagged: new Map(),
-		unkeyedPositions: [],
-		pseudoKeyed: new Map(),
-		pseudoTagged: new Map(),
-		pseudoUnkeyedPositions: [],
+		scoped: new Map(),
 		ancestorBits: [],
 		candidates: new Map(),
 	};
-	for (const [position, rule] of rules.entries()) {
-		const pseudo = getComplex(rule).pseudoElement !== null;
-		const host = reachesHost(rule);
-		index.ancestorBits.push(
-			pseudo || host || rule.scopes
-				? undefined
-				: getAncestorBits(getComplex(rule)),
-		);
-		// A ::slotted() rule styles the element it is tried on, and its
-		// names describe the slot, so it is filed under no name.
-		if (isOfSlotted(rule)) {
-			index.unkeyedPositions.push(position);
-			continue;
-		}
-		// A :host rule matches through the tree's host, so it is not filed
-		// under the element.
-		if (host || isOfPart(rule)) {
-			(pseudo ? index.pseudoUnkeyedPositions : index.unkeyedPositions)
-				.push(position);
-			continue;
-		}
-		const subjectKey = getSubjectKey(rule);
-		const key = subjectKey === undefined
-			? getSubjectTag(rule)
-			: quirks && subjectKey[0] !== "[" && subjectKey !== ":root"
-				? toASCIILowercase(subjectKey)
-				: subjectKey;
-		if (key === undefined) {
-			(pseudo ? index.pseudoUnkeyedPositions : index.unkeyedPositions)
-				.push(position);
-			continue;
-		}
-		const buckets = subjectKey === undefined
-			? pseudo ? index.pseudoTagged : index.tagged
-			: pseudo ? index.pseudoKeyed : index.keyed;
-		const bucket = buckets.get(key);
-		if (bucket === undefined) {
-			buckets.set(key, [position]);
-		} else {
-			bucket.push(position);
-		}
+	for (let position = 0; position < rules.length; position++) {
+		index.ancestorBits.push(fileRule(index, position, rules[position]));
 	}
 	ruleIndexes.set(cascade, index);
 	return index;
@@ -13499,36 +13680,64 @@ function getCandidateRules(
 	const subject = (element ?? host)!;
 	const quirks = subject.ownerDocument?.compatMode === "BackCompat";
 	const index = getRuleIndex(cascade, quirks);
-	let key = element === null
-		? ""
-		: getCandidateKey(element, quirks, index.keyed);
-	if (host !== null) {
-		key += ` ::${getCandidateKey(host, quirks, index.pseudoKeyed)}`;
+	// The document's rules, and those of the trees that reach the element:
+	// its own, the one it hosts, and the one it is slotted into.
+	const filed: RuleBuckets[] = [index];
+	if (index.scoped.size > 0) {
+		for (
+			const tree of element === null
+				? [host!.getRootNode(), getShadowRoot(host!)]
+				: [
+					element.getRootNode(),
+					getShadowRoot(element),
+					element.parentElement && getShadowRoot(element.parentElement),
+					host && host.getRootNode(),
+				]
+		) {
+			const scoped = tree ? index.scoped.get(tree as Node) : undefined;
+			if (scoped !== undefined && !filed.includes(scoped)) {
+				filed.push(scoped);
+			}
+		}
+	}
+	let key = "";
+	for (const buckets of filed) {
+		if (buckets !== index) {
+			key += `@${buckets.id} `;
+		}
+		if (element !== null) {
+			key += getCandidateKey(element, quirks, buckets.keyed);
+		}
+		if (host !== null) {
+			key += ` ::${getCandidateKey(host, quirks, buckets.pseudoKeyed)} `;
+		}
 	}
 	let candidates = index.candidates.get(key);
 	if (candidates !== undefined) {
 		return candidates;
 	}
 	const positions = new Set<number>();
-	if (element !== null) {
-		addCandidatePositions(
-			positions,
-			element,
-			quirks,
-			index.unkeyedPositions,
-			index.tagged,
-			index.keyed,
-		);
-	}
-	if (host !== null) {
-		addCandidatePositions(
-			positions,
-			host,
-			quirks,
-			index.pseudoUnkeyedPositions,
-			index.pseudoTagged,
-			index.pseudoKeyed,
-		);
+	for (const buckets of filed) {
+		if (element !== null) {
+			addCandidatePositions(
+				positions,
+				element,
+				quirks,
+				buckets.unkeyedPositions,
+				buckets.tagged,
+				buckets.keyed,
+			);
+		}
+		if (host !== null) {
+			addCandidatePositions(
+				positions,
+				host,
+				quirks,
+				buckets.pseudoUnkeyedPositions,
+				buckets.pseudoTagged,
+				buckets.pseudoKeyed,
+			);
+		}
 	}
 	const sorted = Int32Array.from(positions).sort();
 	candidates = {
