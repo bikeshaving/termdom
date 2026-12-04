@@ -337,6 +337,84 @@ test("close() seals the document into scrollback; a later mutation starts a fres
 	dom.dispose();
 });
 
+test("blocks closed one after another all reach the scrollback", async () => {
+	const {terminal, dom} = await withPriorOutput();
+	dom.document.body.innerHTML = "<div>live</div>";
+	await nextFrame(dom);
+
+	for (const label of ["block A", "block B", "block C"]) {
+		dom.document.body.innerHTML = `<div>${label}</div>`;
+		dom.document.close();
+		dom.document.body.innerHTML = "<div>live</div>";
+	}
+	await nextFrame(dom);
+
+	const screen = read(terminal, 10);
+	const all = [...screen.scrollback, ...screen.viewport].filter(Boolean);
+	expect(all.slice(-4)).toEqual(["block A", "block B", "block C", "live"]);
+
+	dom.dispose();
+});
+
+test("a block closed while the frame after the last waits on its anchor lands below it", async () => {
+	const {terminal, dom} = await withPriorOutput();
+	dom.document.body.innerHTML = "<div>live</div>";
+	await nextFrame(dom);
+
+	dom.document.body.innerHTML = "<div>block A</div>";
+	dom.document.close();
+	dom.document.body.innerHTML = "<div>live</div>";
+	const frame = nextFrame(dom);
+	await Promise.resolve();
+	dom.document.body.innerHTML = "<div>block B</div>";
+	dom.document.close();
+	dom.document.body.innerHTML = "<div>live</div>";
+	await frame;
+	await nextFrame(dom);
+
+	const screen = read(terminal, 10);
+	const all = [...screen.scrollback, ...screen.viewport].filter(Boolean);
+	expect(all.slice(-3)).toEqual(["block A", "block B", "live"]);
+
+	dom.dispose();
+});
+
+test("close() twice with nothing changed writes the document once", async () => {
+	const {terminal, dom} = await withPriorOutput();
+	dom.document.body.innerHTML = "<div>only</div>";
+	await nextFrame(dom);
+	dom.document.close();
+	dom.document.close();
+	await dom.dispose();
+
+	const screen = read(terminal, 10);
+	const all = [...screen.scrollback, ...screen.viewport];
+	expect(all.filter((row) => row === "only")).toHaveLength(1);
+});
+
+test("print() while attached writes above the document, which stays below", async () => {
+	const {terminal, dom} = await withPriorOutput();
+	dom.document.body.innerHTML = "<div>live one</div><div>live two</div>";
+	await nextFrame(dom);
+
+	for (let i = 0; i < 3; i++) {
+		await dom.print(`<div>printed ${i}</div>`);
+	}
+	await nextFrame(dom);
+
+	const screen = read(terminal, 10);
+	const all = [...screen.scrollback, ...screen.viewport].filter(Boolean);
+	expect(all.slice(-5)).toEqual([
+		"printed 0",
+		"printed 1",
+		"printed 2",
+		"live one",
+		"live two",
+	]);
+
+	dom.dispose();
+});
+
 test("the seal pays out the rows the region painted, not body's own box", async () => {
 	// An inline body is a run member: its block children are hoisted out and
 	// laid out beside it, so its own box measures one line however many rows

@@ -277,6 +277,9 @@ It works attached or not, without disturbing a live session.
 
 Writes `renderANSI(html)` as ordinary output. Await it before exiting.
 
+While a document is attached and not fullscreen, the output goes above
+it, into the scrollback, and the document is drawn again below.
+
 ### `term.dispose()`
 
 Undoes `attach()`: leaves the document in the scrollback, restores the
