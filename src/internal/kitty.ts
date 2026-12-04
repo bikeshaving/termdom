@@ -390,22 +390,23 @@ export function takeKittyOutput(
 }
 
 /**
- * Whether a cell of `grid` names an image the terminal no longer has: a
- * frame's cells kept from before were freed while no cell showed them.
+ * Keeps the images the cells of `grid` name, as painting them again
+ * would: a frame's cells kept from before are drawn without it. False
+ * when one names an image the terminal no longer has, freed while no
+ * cell showed it.
  */
-export function namesForgottenImage(
-	images: KittyImages,
-	grid: CellGrid,
-): boolean {
+export function keepNamedImages(images: KittyImages, grid: CellGrid): boolean {
 	const {cluster, fg} = grid;
 	for (let index = 0; index < cluster.length; index++) {
-		if (
-			isPlaceholderChar(cluster[index]) && !images.byId.has(fg[index] & MAX_ID)
-		) {
-			return true;
+		if (isPlaceholderChar(cluster[index])) {
+			const image = images.byId.get(fg[index] & MAX_ID);
+			if (image === undefined) {
+				return false;
+			}
+			image.seen = images.frame;
 		}
 	}
-	return false;
+	return true;
 }
 
 /**

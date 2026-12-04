@@ -451,6 +451,22 @@ test("a box clipped by a scroller shows the placeholders of the rows it shows", 
 	},
 );
 
+// The last print draws a frame's cells from the grid it kept, and the
+// images a print does not paint are freed.
+(canCreateRealms() ? test : test.skip)(
+	"an iframe's image stays in pixels in the scrollback after dispose",
+	async () => {
+		const {dom, output} = await mount(
+			`<img src="${BANDS}" style="display: block"><iframe srcdoc='<body style="margin: 0"><img src="${BANDS}" style="width: 32px"></body>' style="display: block; border: 0; width: 10ch; height: 4px"></iframe>`,
+		);
+		await until(() => readUploads(output()).length > 1);
+		await nextFrame(dom);
+		const mark = output().length;
+		await dom.dispose();
+		expect(output().slice(mark)).not.toContain("a=d,d=I,");
+	},
+);
+
 test("in fewer than 24-bit colors an image draws in cells", async () => {
 	const {dom, terminal, output} =
 		await mount(`<img src="${BANDS}">`, {colorDepth: "256"});
