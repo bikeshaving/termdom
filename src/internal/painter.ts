@@ -148,6 +148,9 @@ interface PaintStyle {
 	whiteSpace: string;
 	tabSize: number;
 	cell: CellStyle;
+	// An atomic inline or a box out of flow, which an ancestor's text
+	// decoration does not reach.
+	undecorated: boolean;
 	shiftX: number;
 	shiftY: number;
 	contentInsetX: number;
@@ -364,6 +367,9 @@ function readPaintStyle(element: Element): PaintStyle {
 		contentInsetX: Math.round(model.paddingLeft + model.borderLeftWidth),
 		contentInsetY: Math.round(model.paddingTop + model.borderTopWidth),
 		display: getDeclaredDisplay(element),
+		undecorated:
+			isAtomicInline(getDeclaredDisplay(element) as Display) ||
+			/^(absolute|fixed)$/.test(getComputedValue(element, "position")),
 		visible: getComputedValue(element, "visibility") !== "hidden",
 		transparent: parseFloat(getComputedValue(element, "opacity")) === 0,
 		fg,
@@ -623,6 +629,7 @@ export class Painter {
 	// Whether each layer member looked up in this frame has an ancestor
 	// with opacity: 0.
 	inTransparent: Map<Element, boolean>;
+	decorated: Map<Element, CellStyle>;
 	// What the document's selection holds this frame, when it holds any.
 	selectedRange: Range | null;
 	// The rects and text fragments this frame's runs resolved to, kept for
@@ -652,6 +659,7 @@ export class Painter {
 		this.highlightStyles = new Map();
 		this.paintedText = new Map();
 		this.inTransparent = new Map();
+		this.decorated = new Map();
 		this.selectedRange = null;
 		this.rects = [];
 		this.rectsTaken = 0;
@@ -864,6 +872,7 @@ export function resolveDocumentScrollBand(
 export function paint(painter: Painter, ctx: CellContext): void {
 	clearMap(painter.paintedText);
 	clearMap(painter.inTransparent);
+	clearMap(painter.decorated);
 	clearMap(painter.highlightStyles);
 	// A frame with no rows to paint, one asked for in case input changed
 	// something, lets go of the last frame's and does no more.
@@ -1174,6 +1183,31 @@ function isInTransparent(painter: Painter, element: Element): boolean {
 		painter.inTransparent.set(element, known);
 	}
 	return known;
+}
+
+// The element's text cell under the lines its ancestors draw through it
+// (css-text-decor-3 §2.1). A descendant adds lines and removes none.
+function getDecoratedCell(painter: Painter, element: Element): CellStyle {
+	let cell = painter.decorated.get(element);
+	if (cell === undefined) {
+		const style = getPaintStyle(painter, element);
+		cell = style.cell;
+		const parent = style.undecorated ? null : flatParentElement(element);
+		if (parent !== null) {
+			const over = getDecoratedCell(painter, parent);
+			const underline = over.underline && !cell.underline;
+			if (underline || (over.strikethrough && !cell.strikethrough)) {
+				cell = {
+					...cell,
+					underline: cell.underline || over.underline,
+					underlineStyle: underline ? over.underlineStyle : cell.underlineStyle,
+					strikethrough: cell.strikethrough || over.strikethrough,
+				};
+			}
+		}
+		painter.decorated.set(element, cell);
+	}
+	return cell;
 }
 
 function paintEntry(
@@ -2277,6 +2311,7 @@ function paintText(
 	if (!style.visible) {
 		return;
 	}
+	const cell = getDecoratedCell(painter, parentElement);
 	let painted = false;
 	for (let index = 0; index < fragments.length; index++) {
 		const fragment = fragments[index];
@@ -2301,17 +2336,11 @@ function paintText(
 			applyTextTransform(text, style.textTransform),
 			Math.round(fragment.rect.left),
 			Math.round(fragment.rect.top),
-			style.cell,
+			cell,
 		);
 	}
 	if (painted) {
-		renderTextHighlights(
-			painter,
-			textNode,
-			style.cell,
-			style.textTransform,
-			ctx,
-		);
+		renderTextHighlights(painter, textNode, cell, style.textTransform, ctx);
 	}
 }
 
