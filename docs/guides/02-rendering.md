@@ -37,6 +37,16 @@ When the program ends, by `window.close()`, `dispose()`, or Ctrl-C,
 TermDOM erases the region and prints the document once more as plain
 output, which stays in the scrollback with the prompt below it.
 
+`document.close()` does the same without ending the program: what the
+document shows stays in the scrollback, and the next change starts a
+fresh document below it. A chat transcript can commit each finished
+message this way, or with `term.print(html)`, which writes above a
+document that stays live:
+
+```ts
+await term.print(`<p>${message}</p>`);
+```
+
 ### Resizing
 
 On a resize, TermDOM asks for the cursor position again, lays out at
