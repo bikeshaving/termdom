@@ -36,7 +36,7 @@ import {
 	resize,
 	settleBorders,
 } from "./framebuffer.ts";
-import {namesForgottenImage} from "./kitty.ts";
+import {keepNamedImages} from "./kitty.ts";
 import {framePainted, Layout} from "./layout.ts";
 import {paint, Painter} from "./painter.ts";
 import {getDocumentLoader} from "./resources.ts";
@@ -172,12 +172,13 @@ export function buildFrameRenderer(
 		runFrameCallbacks(document as unknown as globalThis.Document);
 		// The frame's images go out in pixels as the page's do, through the
 		// page's images: its cells are drawn on the page's screen. Cells
-		// kept from before that name an image since freed are painted again,
-		// into a new grid, which the page does not hold a copy of.
+		// kept from before keep the images they name, and ones that name an
+		// image since freed are painted again, into a new grid, which the
+		// page does not hold a copy of.
 		const graphics = parentSlots.framebuffer.colorDepth === "rgb"
 			? parentSlots.framebuffer.graphics
 			: null;
-		if (graphics !== null && !stale && namesForgottenImage(graphics, grid)) {
+		if (graphics !== null && !stale && !keepNamedImages(graphics, grid)) {
 			grid = new CellGrid(rows, cols);
 			stale = true;
 		}
