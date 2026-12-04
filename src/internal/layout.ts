@@ -5298,7 +5298,42 @@ function buildLines(
 		lineStart = bestBreak;
 	}
 
+	// A control of one line taller than the line holds it in the middle,
+	// as a browser's does.
+	if (lines.length === 1) {
+		const spare = getControlRows(block) - currentY;
+		if (spare > 0) {
+			lines[0].y += Math.floor(spare / 2);
+			currentY += spare;
+		}
+	}
+
 	return {lines: fitToLength(lines), wrapped, height: currentY};
+}
+
+const ONE_LINE_CONTROLS = new Set(["button", "input", "select"]);
+
+// The rows a one-line control's own height leaves its line, or 0.
+function getControlRows(element: Element): number {
+	// A flex or grid control places its items itself.
+	if (
+		!ONE_LINE_CONTROLS.has(getHTMLLocalName(element) as string) ||
+		hasItemChildren(getLayoutDisplay(element))
+	) {
+		return 0;
+	}
+	const height = getCellBlockSize(element, "height");
+	const minHeight = getCellBlockSize(element, "min-height");
+	const outer = Math.max(
+		typeof height === "number" ? height : 0,
+		typeof minHeight === "number" ? minHeight : 0,
+	);
+	const box = getBoxModel(element);
+	return outer -
+		box.paddingTop -
+		box.paddingBottom -
+		box.borderTopWidth -
+		box.borderBottomWidth;
 }
 
 // css2 §10.8: each box on a line is placed by its vertical-align, text on
