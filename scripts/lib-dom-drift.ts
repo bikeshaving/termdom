@@ -105,6 +105,9 @@ function statics(name: string): Set<string> {
 // Members a current standard defines that this TypeScript's lib.dom does
 // not have yet. Each names where it is defined.
 const AHEAD_OF_LIB_DOM: Record<string, Record<string, string>> = {
+	VisualViewport: {
+		onscrollend: "https://drafts.csswg.org/cssom-view/#dom-visualviewport-onscrollend",
+	},
 	HTMLElement: {
 		headingOffset: "https://html.spec.whatwg.org/#dom-headingoffset",
 		headingReset: "https://html.spec.whatwg.org/#dom-headingreset",
