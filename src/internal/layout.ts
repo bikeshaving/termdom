@@ -4150,6 +4150,13 @@ function measureAtomicInline(
 	}
 
 	const boxModel = {...getBoxModel(element)};
+	// A flex or grid item's margins are its layout node's, around the run.
+	if (getMaskedEdges(element).length > 0) {
+		boxModel.marginTop = 0;
+		boxModel.marginRight = 0;
+		boxModel.marginBottom = 0;
+		boxModel.marginLeft = 0;
+	}
 	const usedHeight = getUsedBlockSize(element, "height");
 	if (typeof usedHeight === "number") {
 		boxModel.height = usedHeight;

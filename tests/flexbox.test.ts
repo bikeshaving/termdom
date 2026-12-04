@@ -1136,3 +1136,24 @@ test("a column flex box centers within a minimum height", () => {
 	expect(top("item") - top("box")).toBe(2);
 	dom.dispose();
 });
+
+// Its margins are the item's, around the box, and were also counted into
+// the box: a button a cell over its neighbor lost a cell of padding.
+test("a flex item declared inline-block keeps its width whatever its margins", () => {
+	const terminal = new MockProcess({cols: 80, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	const rect = (margin: string) => {
+		document.body.innerHTML =
+			"<div style=\"display: flex\"><i>xx</i><span id=\"item\" " +
+			"style=\"display: inline-block; padding: 0 1px; border: 1px solid; " +
+			`margin: ${margin}">Go</span></div>`;
+		const {left, top, width} = document.getElementById("item")!
+			.getBoundingClientRect();
+		return [left, top, width];
+	};
+	expect(rect("0")).toEqual([2, 0, 6]);
+	expect(rect("0 0 0 -1px")).toEqual([1, 0, 6]);
+	expect(rect("1px 3px 0 2px")).toEqual([4, 1, 6]);
+	dom.dispose();
+});
