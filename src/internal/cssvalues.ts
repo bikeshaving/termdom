@@ -2374,16 +2374,26 @@ export function getInitialValue(property: string): string {
 }
 
 // The text decorations propagate to descendants rather than inherit
-// (css-text-decor-3 §2.1); this engine paints propagation as inheritance.
-// A custom property inherits too, and is in no list, because there is
-// no fixed set of names.
-const INHERITED_PROPERTIES = new Set([
-	...CSS_INHERITED_PROPERTIES,
+// (css-text-decor-3 §2.1). The painter draws a box's lines over its
+// descendants, whose own values stay their own, and a change to one
+// reaches them as an inherited property's does.
+const PROPAGATED_PROPERTIES = new Set([
 	"text-decoration-color",
 	"text-decoration-line",
 	"text-decoration-style",
 	"text-decoration-thickness",
 ]);
+
+// A custom property inherits too, and is in no list, because there is
+// no fixed set of names.
+const INHERITED_PROPERTIES = new Set([
+	...CSS_INHERITED_PROPERTIES,
+	...PROPAGATED_PROPERTIES,
+]);
+
+export function isPropagatedProperty(property: string): boolean {
+	return PROPAGATED_PROPERTIES.has(property);
+}
 
 // A shorthand counts as inherited when any longhand it sets is: a change
 // to `font` or `white-space` reaches the children through them.

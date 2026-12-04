@@ -6760,7 +6760,10 @@ function resolvePropertyValueRaw(
 	// property always inherits; there is no fixed list of names.
 	// Inheritance crosses the shadow boundary (host to shadow child) and
 	// reaches slotted content through its slot, exactly as in a browser.
-	if (CSSValues.isInheritedProperty(property)) {
+	if (
+		CSSValues.isInheritedProperty(property) &&
+		!CSSValues.isPropagatedProperty(property)
+	) {
 		const document = getOwnerDocument(declarationSlots.element);
 		const parent = document && getDefaultView(document)
 			? flatParentElement(declarationSlots.element)
