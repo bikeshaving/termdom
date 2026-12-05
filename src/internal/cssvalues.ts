@@ -12,6 +12,7 @@ import {
 } from "../generated/cssproperties.ts";
 import type {CompiledSelector} from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
+import {resolveLengthMath} from "./layoutsolver.ts";
 import {toASCIILowercase} from "./text.ts";
 
 // A regular expression literal is a new object each time it runs, so the
@@ -30,7 +31,19 @@ type Unit = "undefined" | "cell" | "percent" | "auto";
 export interface Value {
 	unit: Unit;
 	value: number;
+
+	/** On a percent: the expression that takes the basis instead. */
+	math?: LengthMath;
 }
+
+/**
+ * A calc(), min(), max() or clamp() that still holds a percentage, so
+ * it waits for a basis. Lengths are px until a caller scales them.
+ */
+export type LengthMath =
+	{type: "linear"; length: number; percent: number} |
+	{type: "sum" | "min" | "max"; terms: LengthMath[]} |
+	{type: "scale"; term: LengthMath; factor: number};
 
 const CSS_WIDE_KEYWORDS = new Set([
 	"inherit",
@@ -2405,7 +2418,198 @@ export function isInheritedProperty(property: string): boolean {
 		?.some((longhand) => INHERITED_PROPERTIES.has(longhand)) ?? false;
 }
 
-export type UnitValue = number | {percentage: number} | null;
+export {resolveLengthMath};
+
+export type UnitValue = number | {percentage: number; math?: LengthMath} | null;
+
+/** The same expression with its lengths in another unit. */
+export function scaleLengthMath(math: LengthMath, factor: number): LengthMath {
+	switch (math.type) {
+		case "linear":
+			return {...math, length: math.length * factor};
+		case "scale":
+			return {...math, term: scaleLengthMath(math.term, factor)};
+		default:
+			return {
+				type: math.type,
+				terms: math.terms.map((term) => scaleLengthMath(term, factor)),
+			};
+	}
+}
+
+export function resolvePercentage(
+	value: {percentage: number; math?: LengthMath},
+	basis: number,
+): number {
+	return value.math
+		? resolveLengthMath(value.math, basis)
+		: (value.percentage / 100) * basis;
+}
+
+function hasPercent(math: LengthMath): boolean {
+	switch (math.type) {
+		case "linear":
+			return math.percent !== 0;
+		case "scale":
+			return hasPercent(math.term);
+		default:
+			return math.terms.some(hasPercent);
+	}
+}
+
+const MATH_FUNCTIONS = new Set(["calc", "min", "max", "clamp"]);
+const MAX_MATH_DEPTH = 32;
+
+// A number is a factor, for the `*` and `/` that take one.
+type MathOperand = LengthMath | number;
+
+function readMathOperator(node: CSSTree.ValueNode | undefined): string | null {
+	return node?.type === "Operator" ? (node.value ?? "").trim() : null;
+}
+
+function parseMathSum(
+	nodes: CSSTree.ValueNode[],
+	depth: number,
+): MathOperand | null {
+	let position = 0;
+	const product = (): MathOperand | null => {
+		let left = parseMathOperand(nodes[position++], depth);
+		for (;;) {
+			const operator = readMathOperator(nodes[position]);
+			if (left === null || (operator !== "*" && operator !== "/")) {
+				return left;
+			}
+			position++;
+			const right = parseMathOperand(nodes[position++], depth);
+			if (right === null) {
+				return null;
+			}
+			if (operator === "/") {
+				if (typeof right !== "number" || right === 0) {
+					return null;
+				}
+				left = typeof left === "number"
+					? left / right
+					: {type: "scale", term: left, factor: 1 / right};
+			} else if (typeof left === "number") {
+				left = typeof right === "number"
+					? left * right
+					: {type: "scale", term: right, factor: left};
+			} else if (typeof right === "number") {
+				left = {type: "scale", term: left, factor: right};
+			} else {
+				return null;
+			}
+		}
+	};
+	let total = product();
+	while (total !== null && position < nodes.length) {
+		const operator = readMathOperator(nodes[position++]);
+		const right = product();
+		if (
+			(operator !== "+" && operator !== "-") ||
+			right === null ||
+			typeof total !== typeof right
+		) {
+			return null;
+		}
+		if (typeof total === "number") {
+			total += (operator === "-" ? -1 : 1) * (right as number);
+		} else {
+			const term = right as LengthMath;
+			total = {
+				type: "sum",
+				terms: [
+					total,
+					operator === "-" ? {type: "scale", term, factor: -1} : term,
+				],
+			};
+		}
+	}
+	return total;
+}
+
+function parseMathOperand(
+	node: CSSTree.ValueNode | undefined,
+	depth: number,
+): MathOperand | null {
+	if (!node || depth > MAX_MATH_DEPTH) {
+		return null;
+	}
+	const number = parseFloat(node.value ?? "");
+	switch (node.type) {
+		case "Number":
+			return Number.isFinite(number) ? number : null;
+		case "Percentage":
+			return Number.isFinite(number)
+				? {type: "linear", length: 0, percent: number}
+				: null;
+		case "Dimension":
+			return Number.isFinite(number) &&
+				toASCIILowercase(node.unit ?? "") === "px"
+				? {type: "linear", length: number, percent: 0}
+				: null;
+		case "Parentheses":
+			return parseMathSum(node.children?.toArray() ?? [], depth + 1);
+		case "Function":
+			return parseMathFunction(node, depth + 1);
+		default:
+			return null;
+	}
+}
+
+function parseMathFunction(
+	node: CSSTree.ValueNode,
+	depth: number,
+): LengthMath | null {
+	const name = toASCIILowercase(node.name ?? "");
+	if (!MATH_FUNCTIONS.has(name)) {
+		return null;
+	}
+	const terms: LengthMath[] = [];
+	let argument: CSSTree.ValueNode[] = [];
+	for (const child of [...(node.children?.toArray() ?? []), null]) {
+		if (child !== null && readMathOperator(child) !== ",") {
+			argument.push(child);
+			continue;
+		}
+		const term = parseMathSum(argument, depth);
+		if (term === null || typeof term === "number") {
+			return null;
+		}
+		terms.push(term);
+		argument = [];
+	}
+	switch (name) {
+		case "calc":
+			return terms.length === 1 ? terms[0] : null;
+		case "clamp":
+			// clamp(low, value, high) is max(low, min(value, high)).
+			return terms.length === 3
+				? {
+					type: "max",
+					terms: [terms[0], {type: "min", terms: [terms[1], terms[2]]}],
+				}
+				: null;
+		default:
+			return {type: name as "min" | "max", terms};
+	}
+}
+
+/**
+ * A math function as a length: px when nothing in it waits for a
+ * basis. Null when the node is not one this reads.
+ */
+function parseMathLength(node: CSSTree.ValueNode): UnitValue {
+	if (node.type !== "Function") {
+		return null;
+	}
+	const math = parseMathFunction(node, 0);
+	if (math === null) {
+		return null;
+	}
+	return hasPercent(math) ? {percentage: 0, math} : resolveLengthMath(math, 0);
+}
 
 // The legacy alignments `<center>` and `align` give, which every browser
 // keeps: they align lines as their plain names do, and also line up the
@@ -2432,6 +2636,9 @@ function getLeadingUnitValue(value: string): UnitValue {
 	if (!node) {
 		return null;
 	}
+	if (node.type === "Function") {
+		return parseMathLength(node);
+	}
 	const number = parseFloat(node.value ?? "");
 	if (!Number.isFinite(number)) {
 		return null;
@@ -2450,10 +2657,18 @@ function getLeadingUnitValue(value: string): UnitValue {
  * invalid CSS and must not reach layout. parseSignedUnitValue keeps the
  * sign.
  */
-export function parseUnitValue(
-	value: string,
-): number | {percentage: number} | null {
+export function parseUnitValue(value: string): UnitValue {
 	const parsed = getLeadingUnitValue(value);
+	if (parsed !== null && typeof parsed === "object" && parsed.math) {
+		// A math function out of range is clamped into it (css-values-4 §10.12).
+		return {
+			percentage: 0,
+			math: {
+				type: "max",
+				terms: [{type: "linear", length: 0, percent: 0}, parsed.math],
+			},
+		};
+	}
 	const number = typeof parsed === "number"
 		? parsed
 		: parsed !== null ? parsed.percentage : null;
@@ -4802,16 +5017,10 @@ export function getInsetLength(computed: string, basis: number): number | null {
 	if (!computed || computed === "auto") {
 		return null;
 	}
-	const calc = /^calc\(([+-]?[\d.]+)px ([+-]) ([\d.]+)%\)$/.exec(computed);
-	if (calc) {
-		const percentage = (parseFloat(calc[3]) / 100) * basis;
-		return parseFloat(calc[1]) + (calc[2] === "-" ? -percentage : percentage);
-	}
-	if (computed.endsWith("%")) {
-		return (parseFloat(computed) / 100) * basis;
-	}
-	const length = parseFloat(computed);
-	return Number.isFinite(length) ? length : null;
+	const parsed = parseSignedUnitValue(computed);
+	return parsed !== null && typeof parsed === "object"
+		? resolvePercentage(parsed, basis)
+		: parsed;
 }
 
 // The reader is the caller's. The computed and resolved paths ask their
@@ -5566,6 +5775,15 @@ function parseTrackBreadth(node: CSSTree.ValueNode): TrackBreadth | null {
 	if (node.type === "Number" && parseFloat(node.value ?? "") === 0) {
 		return getCellBreadth(0);
 	}
+	if (node.type === "Function") {
+		const length = parseMathLength(node);
+		if (typeof length === "number") {
+			return getCellBreadth(Math.max(0, length));
+		}
+		return length === null
+			? null
+			: {kind: "length", value: {unit: "percent", value: 0, math: length.math}};
+	}
 	if (node.type === "Identifier") {
 		switch (toASCIILowercase(node.name ?? "")) {
 			case "auto":
@@ -5611,7 +5829,6 @@ function parseTrackSize(node: CSSTree.ValueNode): TrackSize | null {
 				fitContent: clamp.value,
 			};
 		}
-		return null;
 	}
 	const breadth = parseTrackBreadth(node);
 	if (!breadth) {

@@ -161,7 +161,7 @@ function resolveLength(
 		"percentage" in parsed &&
 		Number.isFinite(base)
 	) {
-		return (parsed.percentage / 100) * base;
+		return CSSValues.resolvePercentage(parsed, base);
 	}
 	return undefined;
 }
@@ -350,7 +350,7 @@ function positionOffset(value: string, free: number, unit: number): number {
 	}
 	return typeof parsed === "number"
 		? parsed * unit
-		: (parsed.percentage / 100) * free;
+		: CSSValues.resolvePercentage(parsed, free);
 }
 
 // Where object-fit and object-position put an image of `natural` cells

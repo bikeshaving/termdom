@@ -274,6 +274,26 @@ test("an auto-fit track that took an item does not collapse", async () => {
 	expect(resolved("grid-template-columns")).toBe("7px 7px 7px 7px");
 });
 
+test("a math function holding a percentage is a track breadth", async () => {
+	// min(100%, 6px) is 6px in a 30-cell grid, so the tracks are the ones
+	// minmax(6px, 1fr) gives: five of 6.
+	const {resolved} = await render(
+		grid(
+			"grid-template-columns: repeat(auto-fit, minmax(min(100%, 6px), 1fr))",
+			letters(5),
+		),
+	);
+	expect(resolved("grid-template-columns")).toBe("6px 6px 6px 6px 6px");
+});
+
+test("a math function alone is a track", async () => {
+	// calc(50% - 5px) of 30 is 10, and the fr takes the other 20.
+	const {items} = await render(
+		grid("grid-template-columns: calc(50% - 5px) 1fr", letters(2)),
+	);
+	expect(items().map((box) => box.width)).toEqual([10, 20]);
+});
+
 test("a track list with no definite space repeats once", async () => {
 	// An auto-width container offers no space to fill, so auto-fill has
 	// nothing to count against and states one repetition.
