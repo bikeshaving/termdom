@@ -6524,8 +6524,15 @@ function resolvePendingValue(
 	) {
 		return "";
 	}
-	const value = CSSValues.expandShorthandValue(pending.shorthand, substituted)
-		?.[property];
+	const parts =
+		CSSValues.expandShorthandValue(pending.shorthand, substituted) ?? {};
+	// A flow-relative shorthand splits into flow-relative longhands, and
+	// the property asked for is the physical one each fills.
+	const name = property in parts
+		? property
+		: Object.keys(parts)
+			.find((part) => fillsSlot(_(declaration), property, part));
+	const value = name === undefined ? undefined : parts[name];
 	return value === undefined
 		? ""
 		: CSSValues.serializeCSSValue(value, property);
