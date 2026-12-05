@@ -376,6 +376,25 @@ test("clip cuts an absolutely positioned box to its rectangle, and an empty one 
 	dom.dispose();
 });
 
+test("clip-path: inset() cuts a box to its rectangle, and one that leaves nothing hides it", async () => {
+	const {terminal, dom} = await render(
+		`<a id="skip" style="position:absolute; top:0; left:0; clip-path:inset(50%)">Skip to content</a>` +
+			`<p style="margin:0">first</p>` +
+			`<div style="width:8ch; clip-path:inset(0 5ch 0 0)">ABCDEFG<b>H</b></div>` +
+			`<div style="clip-path:inset(50%)">STATIC<span style="position:relative">REL</span></div>`,
+	);
+	const text = terminal.getPlainText();
+	expect(text).not.toContain("Skip");
+	expect(text).toContain("first");
+	expect(text).toContain("ABC");
+	expect(text).not.toContain("ABCD");
+	expect(text).not.toContain("H");
+	expect(text).not.toContain("STATIC");
+	expect(text).not.toContain("REL");
+	expect(dom.document.elementFromPoint(0, 0)?.id).not.toBe("skip");
+	dom.dispose();
+});
+
 test("opacity: 0 draws nothing of a box or what it holds, and the box still takes clicks", async () => {
 	const {terminal, dom} = await render(
 		`<div style="position:relative"><input id="box" type="checkbox" style="position:absolute; top:0; left:0; opacity:0; width:100%; height:100%; margin:0"><label>Log in</label></div>` +
