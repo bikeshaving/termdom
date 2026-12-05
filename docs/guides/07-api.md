@@ -46,18 +46,8 @@ Options:
   At any cell size, box edges round to the nearest cell, borders are at
   least one cell, `1ch` and `1lh` are one cell, and `1ic` is two
   columns. Stylesheets written in `ch` and `lh` look the same at every
-  cell size.
-
-  A border under half a cell, as `1px` is where a cell is 16 pixels
-  tall, is a cell so that its line shows, and three things follow it:
-
-  - A transparent one takes no cells.
-  - A negative margin of 3px or less, which a page uses to lay one
-    border over the next, is a whole cell, so the two borders are drawn
-    as one line.
-  - A `border-box` with a `height` or `max-height` keeps a row between
-    its borders for the text or children it has, so a 32px button is
-    three rows. An image or an empty box stays the size it is given.
+  cell size. The styling guide says
+  [how thin borders are drawn](/guides/styling/#thin-borders-at-larger-cell-sizes).
 - `devicePixelRatio?: "auto" | number`: how many of the terminal's
   pixels make one CSS pixel, as `window.devicePixelRatio` and
   `@media (resolution)` report. An `"auto"` cell is the terminal's cell
