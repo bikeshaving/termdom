@@ -717,3 +717,59 @@ test("a color-mix() of variables and currentcolor paints", async () => {
 	expect(out).toContain("48;2;0;128;0m");
 	dom.dispose();
 });
+
+test("the color functions of css-color-4 paint as the sRGB color they name", async () => {
+	// The expectations are css-color-4's own examples and identities: its
+	// #7d2329 in lab, lch, oklab and oklch, a white in each space, and
+	// hwb()'s #00c3ff.
+	const colors: Array<[string, number]> = [
+		["lab(29.2345% 39.3825 20.0664)", 0x7d2329],
+		["lch(52.2345% 72.2 56.2)", 0xc65d06],
+		["oklab(40.101% 0.1147 0.0453)", 0x7d2329],
+		["oklch(40.101% 0.12332 21.555)", 0x7d2329],
+		["hwb(194 0% 0%)", 0x00c3ff],
+		["hwb(0 50% 50%)", 0x808080],
+		["color(srgb 1 0 0.5)", 0xff0080],
+		["color(srgb-linear 0.5 0.5 0.5)", 0xbcbcbc],
+		["color(display-p3 1 1 1)", 0xffffff],
+		["color(a98-rgb 1 1 1)", 0xffffff],
+		["color(prophoto-rgb 1 1 1)", 0xffffff],
+		["color(rec2020 1 1 1)", 0xffffff],
+		["color(xyz-d50 0.9642 1 0.8252)", 0xffffff],
+		["color(xyz 0.9505 1 1.089)", 0xffffff],
+		["rgb(from #7d2329 r g b)", 0x7d2329],
+		["rgb(from #336699 calc(255 - r) g b)", 0xcc6699],
+		["hsl(from red calc(h + 120) s l)", 0x00ff00],
+		["lab(from #7d2329 l a b)", 0x7d2329],
+		["color(from #7d2329 display-p3 r g b)", 0x7d2329],
+	];
+	const terminal = new MockProcess({cols: 20, rows: colors.length + 2});
+	const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
+	dom.document.body.innerHTML =
+		colors
+			.map(([color]) => `<div style="background: ${color}">a</div>`)
+			.join("") +
+		"<div style=\"background: linear-gradient(90deg, lab(100% 0 0), lab(100% 0 0))\">a</div>";
+	await dom.attach();
+	await nextFrame(dom);
+	colors.forEach(([color, expected], row) => {
+		expect([color, backgroundAt(terminal, row, 0)]).toEqual([color, expected]);
+	});
+	expect(backgroundAt(terminal, colors.length, 10)).toBe(0xffffff);
+	dom.dispose();
+});
+
+test("a relative color is declared as the color it comes to, or not at all", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 20, rows: 4}).transport,
+		colorDepth: "rgb",
+	});
+	const div = dom.document.createElement("div");
+	dom.document.body.appendChild(div);
+	div.style.color = "rgb(1, 2, 3)";
+	div.style.color = "rgb(from bogus r g b)";
+	expect(div.style.color).toBe("rgb(1, 2, 3)");
+	div.style.color = "rgb(from rgb(16, 24, 39) r g b / 92%)";
+	expect(div.style.color).toBe("rgba(16, 24, 39, 0.92)");
+	dom.dispose();
+});
