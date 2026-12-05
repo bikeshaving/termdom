@@ -1589,3 +1589,28 @@ test("a class selector matches the element's classes, ignoring case in quirks mo
 	expect(styles("i").paddingTop).toBe("3px");
 	standards.dispose();
 });
+
+test("a flow-relative shorthand holding a var() fills the physical properties", async () => {
+	const dom = domFor(
+		"<style>:root { --s: 1px } " +
+			"#a { margin-inline: calc(var(--s) * 3); padding-block: var(--s) 2px; border-inline: var(--s) solid red } " +
+			"#b { direction: rtl; margin-inline: var(--s) 5px; inset-inline: var(--s) 4px; position: absolute }</style>" +
+			"<div id=\"a\"></div><div id=\"b\"></div>",
+	);
+	await nextFrame(dom);
+	const read = (id: string, property: string): string => dom.window
+		.getComputedStyle(dom.document.getElementById(id)!)
+		.getPropertyValue(property);
+	expect(read("a", "margin-left")).toBe("3px");
+	expect(read("a", "margin-right")).toBe("3px");
+	expect(read("a", "margin-inline-start")).toBe("3px");
+	expect(read("a", "padding-top")).toBe("1px");
+	expect(read("a", "padding-bottom")).toBe("2px");
+	expect(read("a", "border-left-width")).toBe("1px");
+	expect(read("a", "border-right-style")).toBe("solid");
+	expect(read("b", "margin-right")).toBe("1px");
+	expect(read("b", "margin-left")).toBe("5px");
+	expect(read("b", "right")).toBe("1px");
+	expect(read("b", "left")).toBe("4px");
+	dom.dispose();
+});
