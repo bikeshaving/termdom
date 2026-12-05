@@ -8507,7 +8507,8 @@ export function isStackingContext(element: Element): boolean {
 // stacking context too (css-contain-2 §3.2, §3.3).
 function isIsolated(element: Element): boolean {
 	return getComputedValue(element, "isolation") === "isolate" ||
-		hasLayoutOrPaintContainment(element);
+		hasLayoutOrPaintContainment(element) ||
+		getComputedValue(element, "clip-path").startsWith("inset(");
 }
 
 // What paints in its stacking context's layers rather than in flow: a
@@ -9654,6 +9655,52 @@ function getClipPropertyRect(
 	layout: Layout,
 	element: Element,
 ): ClipRect | null {
+	return intersectClips(
+		getClipRect(layout, element),
+		getInsetClipRect(layout, element),
+	);
+}
+
+// clip-path's inset(): the border box cut in from each edge, the four
+// written as a margin's are (css-shapes-1 §3.1). Its corners are square
+// here, and the other shapes are not rectangles, so they clip nothing.
+function getInsetClipRect(layout: Layout, element: Element): ClipRect | null {
+	const value = getComputedValue(element, "clip-path");
+	const rect = value.startsWith("inset(") && value.endsWith(")")
+		? layout.getRect(element)
+		: null;
+	if (rect === null) {
+		return null;
+	}
+	const parts = value.slice(6, -1).split(/\bround\b/)[0].trim().split(/\s+/);
+	if (parts.length < 1 || parts.length > 4) {
+		return null;
+	}
+	const edge = (index: number, vertical: boolean): number => {
+		const parsed = toCellLength(
+			CSSValues.parseSignedUnitValue(parts[index]),
+			vertical,
+			element,
+		);
+		return typeof parsed === "number"
+			? parsed
+			: parsed === null
+				? 0
+				: CSSValues.resolvePercentage(
+					parsed,
+					vertical ? rect.height : rect.width,
+				);
+	};
+	const right = parts.length > 1 ? 1 : 0;
+	return {
+		top: rect.top + edge(0, true),
+		right: rect.left + rect.width - edge(right, false),
+		bottom: rect.top + rect.height - edge(parts.length > 2 ? 2 : 0, true),
+		left: rect.left + edge(parts.length > 3 ? 3 : right, false),
+	};
+}
+
+function getClipRect(layout: Layout, element: Element): ClipRect | null {
 	const value = getComputedValue(element, "clip");
 	if (!value.startsWith("rect(") || !value.endsWith(")")) {
 		return null;

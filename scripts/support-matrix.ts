@@ -256,6 +256,7 @@ const FEATURES: Record<string, Feature> = {
 		setup: NARROW,
 		text: "an-unbreakable-overflowing-word",
 	},
+	"clip-path": {value: "inset(50%)"},
 	"overflow-x": {
 		value: "hidden",
 		setup: NARROW,
@@ -691,7 +692,6 @@ const NOT_APPLICABLE: Array<[string, string[]]> = [
 			"border-image-slice",
 			"border-image-source",
 			"border-image-width",
-			"clip-path",
 			"dynamic-range-limit",
 			"image-orientation",
 			"mask",
@@ -1150,6 +1150,7 @@ const CATEGORIES: Array<[string, string[]]> = [
 			"translate",
 			"transform",
 			"isolation",
+			"clip-path",
 			"float",
 			"clear",
 			"overflow",
