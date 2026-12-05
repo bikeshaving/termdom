@@ -46,7 +46,8 @@ Options:
   At any cell size, box edges round to the nearest cell, borders are at
   least one cell, `1ch` and `1lh` are one cell, and `1ic` is two
   columns. Stylesheets written in `ch` and `lh` look the same at every
-  cell size.
+  cell size. The styling guide says
+  [how thin borders are drawn](/guides/styling/#thin-borders-at-larger-cell-sizes).
 - `devicePixelRatio?: "auto" | number`: how many of the terminal's
   pixels make one CSS pixel, as `window.devicePixelRatio` and
   `@media (resolution)` report. An `"auto"` cell is the terminal's cell

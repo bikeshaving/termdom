@@ -136,6 +136,25 @@ Borders that meet in a cell join:
 
 Table borders and a `fieldset`'s `legend` join this way by default.
 
+### Thin borders at larger cell sizes
+
+With the [`cellSize` option](/guides/api/) set so that a cell is larger
+than a pixel, a thin border such as `1px` is less than half a cell and
+would round away to nothing. TermDOM draws it as one whole cell so the
+line is visible. Three adjustments keep pages looking right once a thin
+border takes a whole cell:
+
+- A transparent thin border takes no space. Pages use them as
+  placeholders, and each would leave a blank cell.
+- A small negative margin, 3px or less, becomes a whole cell. Pages
+  write `margin: -1px` to lay one box's border over its neighbour's, so
+  the margin has to cover the cell the border now takes. The two
+  borders are then drawn as one line.
+- A box with `box-sizing: border-box` and a `height` or `max-height`
+  keeps at least one row for its content. A 32px button is two rows of
+  16px cells, and its borders alone would fill both, so it is three
+  rows. An image or an empty box keeps the size it is given.
+
 `outline` recolors a box's border. On a box with no border, it draws
 as an overline on the top row and an underline on the bottom row, and
 takes no space. `outline-offset` does nothing.

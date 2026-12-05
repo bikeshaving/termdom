@@ -1101,3 +1101,59 @@ for (const display of ["inline", "inline-block", "block"]) {
 		dom.dispose();
 	});
 }
+
+// An icon button: an inline-flex anchor that centers what it holds.
+test("a flex box sized to its content justifies within its own width", () => {
+	const terminal = new MockProcess({cols: 80, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<a id=\"fit\" style=\"display: inline-flex; justify-content: center\">" +
+		"<span id=\"icon\" style=\"display: block; width: 2px; height: 1px\">" +
+		"</span><span>Search</span></a>" +
+		"<div><a id=\"wide\" style=\"display: inline-flex; min-width: 12px; " +
+		"justify-content: flex-end\"><span id=\"end\">ab</span></a></div>";
+	const left = (id: string) =>
+		document.getElementById(id)!.getBoundingClientRect().left;
+	// Eight cells of content in eight cells: nothing to center in.
+	expect(document.getElementById("fit")!.getBoundingClientRect().width)
+		.toBe(8);
+	expect(left("icon")).toBe(left("fit"));
+	// Two cells of content in a minimum of twelve, at its end.
+	expect(left("end") - left("wide")).toBe(10);
+	dom.dispose();
+});
+
+test("a column flex box centers within a minimum height", () => {
+	const terminal = new MockProcess({cols: 80, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=\"box\" style=\"display: flex; flex-direction: column; " +
+		"justify-content: center; min-height: 5px\"><div id=\"item\">x</div></div>";
+	const top = (id: string) =>
+		document.getElementById(id)!.getBoundingClientRect().top;
+	expect(top("item") - top("box")).toBe(2);
+	dom.dispose();
+});
+
+// Its margins are the item's, around the box, and were also counted into
+// the box: a button a cell over its neighbor lost a cell of padding.
+test("a flex item declared inline-block keeps its width whatever its margins", () => {
+	const terminal = new MockProcess({cols: 80, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	const rect = (margin: string) => {
+		document.body.innerHTML =
+			"<div style=\"display: flex\"><i>xx</i><span id=\"item\" " +
+			"style=\"display: inline-block; padding: 0 1px; border: 1px solid; " +
+			`margin: ${margin}">Go</span></div>`;
+		const {left, top, width} = document.getElementById("item")!
+			.getBoundingClientRect();
+		return [left, top, width];
+	};
+	expect(rect("0")).toEqual([2, 0, 6]);
+	expect(rect("0 0 0 -1px")).toEqual([1, 0, 6]);
+	expect(rect("1px 3px 0 2px")).toEqual([4, 1, 6]);
+	dom.dispose();
+});
