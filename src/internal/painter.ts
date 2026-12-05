@@ -3,7 +3,7 @@ import {
 	declaredPseudoProperties,
 	getBoxModel,
 	getCellBorderWidths,
-	getCellMargin,
+	getCellMargins,
 	getCellPadding,
 	getComputedValue,
 	getDeclaredDisplay,
@@ -1617,14 +1617,14 @@ const OPPOSITE_EDGE: Record<Edge, Edge> = {
 function isLaidOver(element: Element, edge: Edge): boolean {
 	const before = edge === "top" || edge === "left";
 	for (let box: Element | null = element; box !== null;) {
-		const own = getCellMargin(box, edge);
+		const own = getCellMargins(box)[edge];
 		if (typeof own === "number" && own < 0) {
 			return true;
 		}
 		const beside = before ? box.previousElementSibling : box.nextElementSibling;
 		const toward = beside === null
 			? 0
-			: getCellMargin(beside, OPPOSITE_EDGE[edge]);
+			: getCellMargins(beside)[OPPOSITE_EDGE[edge]];
 		if (typeof toward === "number" && toward < 0) {
 			return true;
 		}

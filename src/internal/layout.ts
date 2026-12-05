@@ -6,7 +6,7 @@ import {
 	getBoxModel,
 	getCellBlockSize,
 	getCellBorderWidths,
-	getCellMargin,
+	getCellMargins,
 	getCellPadding,
 	getComputedValue,
 	getDeclaredDisplay,
@@ -1589,12 +1589,12 @@ function applyBoxEdges(style: Style, element: Element): void {
 	// padding, margin and border like any block (css-display-3 §2.7).
 	const padding = getCellPadding(element);
 	const borders = getCellBorderWidths(element);
+	const margins = getCellMargins(element);
 	for (let index = 0; index < EDGES.length; index++) {
 		const edge = EDGES[index];
 		const property = `margin-${edge}`;
-		const margin = getCellMargin(element, edge);
 		style.margin[edge] = toValue(
-			margin ??
+			margins[edge] ??
 			(getComputedValue(element, property) === "auto" ? "auto" : undefined),
 		);
 		style.padding[edge] = toValue(padding[edge]);

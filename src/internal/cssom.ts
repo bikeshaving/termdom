@@ -282,37 +282,35 @@ export function toWholeCells(cells: number): number {
 	return Math.sign(cells) * Math.ceil(Math.abs(cells) - 0.5);
 }
 
-/**
- * An element's vertical margin in whole rows, so the same margin draws the
- * same gap, or what toCellLength gives one it cannot resolve yet.
- */
-export function getCellBlockMargin(
-	element: Element,
-	edge: "top" | "bottom",
-): ReturnType<typeof toCellLength> {
-	const margin = toCellLength(
-		CSSValues.parseSignedUnitValue(getComputedValue(element, `margin-${edge}`)),
-		true,
-		element,
-	);
-	return typeof margin === "number" ? toWholeCells(margin) : margin;
-}
-
 // The `medium` border width, in CSS pixels. A wider negative margin moves
 // a box, where one this thin lays its border on the next.
 const MAX_OVERLAP_MARGIN = 3;
 
+type Edge = "top" | "right" | "bottom" | "left";
+
 /**
- * An element's margin in cells, or what toCellLength gives one it cannot
- * resolve yet. A page lays one border over another with a negative margin
- * the border's width, so where a thin border is a cell, such a margin is
- * one too.
+ * An element's margins in cells, or what toCellLength gives a side it
+ * cannot resolve yet. A vertical margin is whole rows, so the same margin
+ * draws the same gap. A page lays one border over another with a negative
+ * margin the border's width, so where a thin border is a cell, such a
+ * margin is one too.
  */
-export function getCellMargin(
+export function getCellMargins(
 	element: Element,
-	edge: "top" | "right" | "bottom" | "left",
+): Record<Edge, ReturnType<typeof toCellLength>> {
+	return {
+		top: readMargin(element, "top", true),
+		right: readMargin(element, "right", false),
+		bottom: readMargin(element, "bottom", true),
+		left: readMargin(element, "left", false),
+	};
+}
+
+function readMargin(
+	element: Element,
+	edge: Edge,
+	vertical: boolean,
 ): ReturnType<typeof toCellLength> {
-	const vertical = edge === "top" || edge === "bottom";
 	const px = CSSValues.parseSignedUnitValue(
 		getComputedValue(element, `margin-${edge}`),
 	);
@@ -324,9 +322,8 @@ export function getCellMargin(
 	) {
 		return -1;
 	}
-	return vertical
-		? getCellBlockMargin(element, edge as "top" | "bottom")
-		: toCellLength(px, false, element);
+	const margin = toCellLength(px, vertical, element);
+	return vertical && typeof margin === "number" ? toWholeCells(margin) : margin;
 }
 
 /** A vertical size in whole rows, as a vertical margin is. */
@@ -351,8 +348,8 @@ export function getThinBorderFloor(element: Element): number {
 	if (getCellSize(element).height === 1) {
 		return 0;
 	}
-	const top = readBorderEdge(element, "top");
-	const bottom = readBorderEdge(element, "bottom");
+	const top = readBorderEdge(element, "top", true);
+	const bottom = readBorderEdge(element, "bottom", true);
 	if (
 		!(top.thin || bottom.thin) ||
 		getComputedValue(element, "box-sizing") !== "border-box"
@@ -376,15 +373,12 @@ export function getThinBorderFloor(element: Element): number {
  */
 export function getCellPadding(
 	element: Element,
-): Record<
-	"top" | "right" | "bottom" | "left",
-	ReturnType<typeof toCellLength>
-> {
+): Record<Edge, ReturnType<typeof toCellLength>> {
 	const padding = {
-		top: cellPaddingSide(element, "padding-top", true),
-		right: cellPaddingSide(element, "padding-right", false),
-		bottom: cellPaddingSide(element, "padding-bottom", true),
-		left: cellPaddingSide(element, "padding-left", false),
+		top: readPadding(element, "top", true),
+		right: readPadding(element, "right", false),
+		bottom: readPadding(element, "bottom", true),
+		left: readPadding(element, "left", false),
 	};
 	if (typeof padding.top === "number" && padding.top === padding.bottom) {
 		padding.top = padding.bottom = toWholeCells(padding.top);
@@ -393,6 +387,18 @@ export function getCellPadding(
 		padding.left = padding.right = toWholeCells(padding.left);
 	}
 	return padding;
+}
+
+function readPadding(
+	element: Element,
+	edge: Edge,
+	vertical: boolean,
+): ReturnType<typeof toCellLength> {
+	return toCellLength(
+		CSSValues.parseUnitValue(getComputedValue(element, `padding-${edge}`)),
+		vertical,
+		element,
+	);
 }
 
 // Under half a cell, where a cell is measured in pixels: a cell only for
@@ -407,7 +413,8 @@ function isThinBorder(px: number, vertical: boolean, node: Node): boolean {
 
 function readBorderEdge(
 	element: Element,
-	edge: "top" | "right" | "bottom" | "left",
+	edge: Edge,
+	vertical: boolean,
 ): {cells: number; thin: boolean} {
 	// The used width is 0 when the side's style is none or hidden
 	// (css-backgrounds §3.3). `border-style: none` must release the space.
@@ -421,7 +428,6 @@ function readBorderEdge(
 	if (typeof px !== "number" || px <= 0) {
 		return {cells: 0, thin: false};
 	}
-	const vertical = edge === "top" || edge === "bottom";
 	const thin = isThinBorder(px, vertical, element);
 	// A thin border with no line to show takes no cells.
 	if (
@@ -436,27 +442,13 @@ function readBorderEdge(
 }
 
 /** An element's border widths in cells, 0 for a side that has none. */
-export function getCellBorderWidths(
-	element: Element,
-): Record<"top" | "right" | "bottom" | "left", number> {
+export function getCellBorderWidths(element: Element): Record<Edge, number> {
 	return {
-		top: readBorderEdge(element, "top").cells,
-		right: readBorderEdge(element, "right").cells,
-		bottom: readBorderEdge(element, "bottom").cells,
-		left: readBorderEdge(element, "left").cells,
+		top: readBorderEdge(element, "top", true).cells,
+		right: readBorderEdge(element, "right", false).cells,
+		bottom: readBorderEdge(element, "bottom", true).cells,
+		left: readBorderEdge(element, "left", false).cells,
 	};
-}
-
-function cellPaddingSide(
-	element: Element,
-	property: string,
-	vertical: boolean,
-): ReturnType<typeof toCellLength> {
-	return toCellLength(
-		CSSValues.parseUnitValue(getComputedValue(element, property)),
-		vertical,
-		element,
-	);
 }
 
 // The entry point for every read of the cascade from a node, including
@@ -805,10 +797,12 @@ function readBoxModel(element: Element): CSSValues.BoxModel {
 		left: paddingLeft,
 	} = getCellPadding(element);
 
-	const marginTop = getCellMargin(element, "top");
-	const marginRight = getCellMargin(element, "right");
-	const marginBottom = getCellMargin(element, "bottom");
-	const marginLeft = getCellMargin(element, "left");
+	const {
+		top: marginTop,
+		right: marginRight,
+		bottom: marginBottom,
+		left: marginLeft,
+	} = getCellMargins(element);
 
 	const {
 		top: borderTopWidth,
