@@ -42234,6 +42234,14 @@ export class Window extends EventTarget {
 		// document is the one bare node constructors use.
 		const documentSlots = _(document);
 		documentSlots.extra.defaultView = this;
+		// A document parsed before it had a window had nowhere to put its
+		// body's window handlers.
+		const body = document.body as unknown as Element | null;
+		for (const attribute of body === null ? [] : Array.from(body.attributes)) {
+			if (FORWARDED_HANDLER_ATTRIBUTES.has(attribute.name)) {
+				handlerAttributeChanged(body!, attribute.name, attribute.value);
+			}
+		}
 		// A frame's window is its realm's, and leaves the top window's be.
 		if (getActiveRealm() === null) {
 			ambientDocument = document;
