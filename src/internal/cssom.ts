@@ -11054,10 +11054,60 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	cascade.pseudoSubjectTags = undefined;
 	dropCache(cascade);
 	cascade.layout.invalidate();
-	if (fresh.some(mayChangePseudoElements)) {
-		attachPseudoElements(cascade);
-	}
+	attachFreshPseudoElements(cascade, fresh);
 	return true;
+}
+
+// The pseudo-elements rules that joined the others can give or take: of
+// the elements a fresh pseudo-element rule could match through, and of
+// those a fresh rule could give another display. A list-style-position
+// reaches the items under what it matches, so one of those sweeps the
+// document, as a sheet's first parse does.
+function attachFreshPseudoElements(
+	cascade: Cascade,
+	fresh: ParsedCSSRule[],
+): void {
+	const touching = new Set(fresh.filter(mayChangePseudoElements));
+	if (touching.size === 0) {
+		return;
+	}
+	for (const rule of touching) {
+		const declarations = rule.block.declarations;
+		if (
+			declarations["list-style-position"] !== undefined ||
+			declarations.all !== undefined
+		) {
+			attachPseudoElements(cascade);
+			return;
+		}
+	}
+	// Elements alike in name, id and classes share their candidate lists,
+	// so each list is read once.
+	const touched = new Map<object, boolean>();
+	const touches = (rules: readonly ParsedCSSRule[]): boolean => {
+		let known = touched.get(rules);
+		if (known === undefined) {
+			known = rules.some((rule) => touching.has(rule));
+			touched.set(rules, known);
+		}
+		return known;
+	};
+	const visit = (element: Element): void => {
+		if (
+			touches(getPseudoCandidates(cascade, element).get("")!) ||
+			touches(getCandidateRules(cascade, element).rules)
+		) {
+			attachPseudoElementsToElement(cascade, element);
+		}
+	};
+	for (const element of cascade.document.querySelectorAll("*")) {
+		visit(element);
+	}
+	for (const root of cascade.shadowRoots) {
+		for (const element of root.querySelectorAll("*")) {
+			visit(element);
+		}
+	}
 }
 
 // A rule can give an element a pseudo-element node or take one away by
