@@ -363,3 +363,41 @@ test("a style element whose media changes applies or lets go of its rules", asyn
 	expect(inner()).toBe("rgb(0, 0, 255)");
 	dom.dispose();
 });
+
+// A sheet that arrives gives and takes pseudo-elements only where its
+// rules reach, and the screen is what a fresh render of the page shows.
+test("sheets that arrive one by one give, change and take generated content", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML = "<style>.b::after { content: \"!\" }</style>";
+	document.body.innerHTML =
+		"<p class=\"a\">one</p><p class=\"b\">two</p><p class=\"a b\">three</p>" +
+		"<ul><li class=\"a\">item</li></ul><div class=\"c\"><i>in</i></div>";
+	await nextFrame(dom);
+	const lines = (): string[] =>
+		terminal.getPlainText().split("\n").map((line) => line.trimEnd())
+			.filter(Boolean);
+	const fresh = (): string[] =>
+		dom.renderANSI().replace(/\x1b\[[0-9;]*m/g, "").split("\n")
+			.map((line) => line.trimEnd()).filter(Boolean);
+	const add = async (css: string): Promise<void> => {
+		const style = document.createElement("style");
+		style.textContent = css;
+		// Before the sheets already there, as a late link's is.
+		document.head.insertBefore(style, document.head.firstChild);
+		await nextFrame(dom);
+		expect(lines()).toEqual(fresh());
+	};
+	await add(".a::before { content: \"> \" }");
+	expect(lines().slice(0, 3)).toEqual(["> one", "two!", "> three!"]);
+	await add("p.a.b::before { content: none } p.b::after { content: \"?\" }");
+	expect(lines().slice(0, 3)).toEqual(["> one", "two?", "three?"]);
+	await add(".c { display: list-item; list-style-position: inside }");
+	await add(
+		"ul { list-style-position: inside } .c i::before { content: \"[\" }",
+	);
+	await add("p.a { display: none }");
+	expect(lines()[0]).toBe("two?");
+	dom.dispose();
+});
