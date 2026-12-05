@@ -12,7 +12,8 @@ properties are supported.
 
 By default, `1px` and `1ch` are one cell: `width: 10px` is ten columns,
 `height: 10px` ten rows. `em`, `rem`, and `ex` scale from `font-size`,
-which defaults to `1`. Percentages, `vw`, `vh`, `calc()`, `min()`, `max()`, and `clamp()` work.
+which defaults to `1`. Percentages, `vw`, `vh`, `calc()`, `min()`, `max()`,
+and `clamp()` work.
 Lengths round to whole cells.
 
 A terminal has one font at one size, so `font-size` and `font-family`
@@ -22,7 +23,10 @@ how many rows a `line-height` takes.
 ## Colors
 
 `color` and `background-color` accept named colors, hex with 3, 4, 6,
-or 8 digits, and `rgb()` and `hsl()` in either syntax.
+or 8 digits, and `rgb()` and `hsl()` in either syntax. `hwb()`, `lab()`,
+`lch()`, `oklab()`, `oklch()`, `color()`, and `color-mix()` are converted
+to sRGB, and a color outside it is clipped. A relative color
+(`rgb(from ...)`) works when its origin is not `currentcolor`.
 
 A translucent `background-color` is blended with what the cell already
 shows, or with the terminal's background. Alpha `0` paints nothing.
