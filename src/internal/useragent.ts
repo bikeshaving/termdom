@@ -55,9 +55,11 @@ export const UA_ELEMENT_STYLES = `
 	br { display: inline; }
 	cite { display: inline; font-style: italic; }
 	code { display: inline; background-color: rgba(0, 0, 0, 0.1); }
+	del { display: inline; text-decoration: line-through; }
 	dfn { display: inline; font-style: italic; }
 	em { display: inline; font-style: italic; }
 	i { display: inline; font-style: italic; }
+	ins { display: inline; text-decoration: underline; }
 	kbd { display: inline; font-weight: bold; text-decoration: underline; }
 	label { display: inline; }
 	mark { display: inline; }
@@ -67,6 +69,7 @@ export const UA_ELEMENT_STYLES = `
 	slot { display: contents; }
 	small { display: inline; font-weight: lighter; }
 	span { display: inline; }
+	strike { display: inline; text-decoration: line-through; }
 	strong { display: inline; font-weight: bold; }
 	sub { display: inline; }
 	sup { display: inline; }

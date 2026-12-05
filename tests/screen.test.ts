@@ -72,3 +72,37 @@ test("turning the window from wide to tall fires change at the orientation", asy
 	expect(changes).toEqual(["portrait-primary", "landscape-primary"]);
 	dom.dispose();
 });
+
+// A page that finds visualViewport in window listens on it without
+// asking whether it is null, as it never is in a browser's window.
+test("visualViewport is the window's own viewport, at a scale of 1", async () => {
+	const {dom, terminal, window} = mount(40, 12);
+	const viewport = window.visualViewport;
+	expect(viewport).toBeInstanceOf(window.VisualViewport);
+	expect(viewport).toBeInstanceOf(window.EventTarget);
+	expect(String(viewport)).toBe("[object VisualViewport]");
+	expect(viewport).toBe(window.visualViewport);
+	expect([viewport.width, viewport.height, viewport.scale]).toEqual([
+		window.innerWidth,
+		window.innerHeight,
+		1,
+	]);
+	expect([
+		viewport.offsetLeft,
+		viewport.offsetTop,
+		viewport.pageLeft,
+		viewport.pageTop,
+	]).toEqual([0, 0, 0, 0]);
+	expect(() => new window.VisualViewport()).toThrow(TypeError);
+
+	const sizes: number[][] = [];
+	viewport.addEventListener("resize", () => {
+		sizes.push([viewport.width, viewport.height]);
+	});
+	await dom.attach();
+	terminal.resize(30, 20);
+	(terminal as any).emit("SIGWINCH");
+	await until(() => sizes.length === 1);
+	expect(sizes).toEqual([[window.innerWidth, window.innerHeight]]);
+	dom.dispose();
+});

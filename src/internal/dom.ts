@@ -38271,6 +38271,7 @@ export function syncMediaQueries(document: globalThis.Document): void {
 	const window = (document as Document).defaultView;
 	if (window !== null) {
 		syncScreenOrientation(window as unknown as Window);
+		syncVisualViewport(window as unknown as Window);
 	}
 	const lists = _(document as Document).extra.mediaQueryLists;
 	if (lists === undefined) {
@@ -41308,6 +41309,106 @@ function syncScreenOrientation(window: Window): void {
 	}
 }
 
+interface VisualViewportSlots extends EventTargetSlots {
+	viewportWindow: Window;
+	// The size the last resize event reported.
+	viewportWidth: number;
+	viewportHeight: number;
+}
+
+interface VisualViewport {
+	readonly [internals]: VisualViewportSlots;
+}
+
+// CSSOM View's VisualViewport. A terminal has no pinch zoom and no
+// on-screen keyboard, so the visual viewport is the layout viewport: the
+// window's size at a scale of 1, with no offset inside it.
+class VisualViewport extends EventTarget {
+	constructor(window?: Window) {
+		super();
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
+		const slots = _(this);
+		slots.viewportWindow = window as Window;
+		slots.viewportWidth = this.width;
+		slots.viewportHeight = this.height;
+	}
+
+	get offsetLeft(): number {
+		return 0;
+	}
+
+	get offsetTop(): number {
+		return 0;
+	}
+
+	get pageLeft(): number {
+		return _(this).viewportWindow.scrollX;
+	}
+
+	get pageTop(): number {
+		return _(this).viewportWindow.scrollY;
+	}
+
+	get width(): number {
+		return _(this).viewportWindow.innerWidth;
+	}
+
+	get height(): number {
+		return _(this).viewportWindow.innerHeight;
+	}
+
+	get scale(): number {
+		return 1;
+	}
+
+	get onresize(): EventHandlerValue | null {
+		return getEventHandlerValue(this, "resize");
+	}
+
+	set onresize(value: unknown) {
+		setEventHandler(this, "resize", value);
+	}
+
+	get onscroll(): EventHandlerValue | null {
+		return getEventHandlerValue(this, "scroll");
+	}
+
+	set onscroll(value: unknown) {
+		setEventHandler(this, "scroll", value);
+	}
+
+	get onscrollend(): EventHandlerValue | null {
+		return getEventHandlerValue(this, "scrollend");
+	}
+
+	set onscrollend(value: unknown) {
+		setEventHandler(this, "scrollend", value);
+	}
+}
+
+Object.defineProperty(VisualViewport.prototype, Symbol.toStringTag, {
+	value: "VisualViewport",
+	configurable: true,
+});
+
+// After a resize: the visual viewport is the window's, and fires resize
+// when it is.
+function syncVisualViewport(window: Window): void {
+	const viewport = _(window).visualViewport;
+	if (viewport === undefined) {
+		return;
+	}
+	const slots = _(viewport);
+	const {width, height} = viewport;
+	if (width !== slots.viewportWidth || height !== slots.viewportHeight) {
+		slots.viewportWidth = width;
+		slots.viewportHeight = height;
+		dispatchAsUserAgent(viewport, constructInternal(() => new Event("resize")));
+	}
+}
+
 /**
  * The Window's named properties (HTML's "named access on the Window
  * object"): an element's id, or the name of an embed, form, img or object,
@@ -41834,6 +41935,7 @@ export interface WindowSlots extends EventTargetSlots {
 	localStorage: Storage;
 	sessionStorage: Storage;
 	screenInfo: Screen | undefined;
+	visualViewport: VisualViewport | undefined;
 	windowName: string;
 	windowStatus: string;
 	idleTimers: Map<number, ReturnType<typeof setTimeout>>;
@@ -42132,6 +42234,14 @@ export class Window extends EventTarget {
 		// document is the one bare node constructors use.
 		const documentSlots = _(document);
 		documentSlots.extra.defaultView = this;
+		// A document parsed before it had a window had nowhere to put its
+		// body's window handlers.
+		const body = document.body as unknown as Element | null;
+		for (const attribute of body === null ? [] : Array.from(body.attributes)) {
+			if (FORWARDED_HANDLER_ATTRIBUTES.has(attribute.name)) {
+				handlerAttributeChanged(body!, attribute.name, attribute.value);
+			}
+		}
 		// A frame's window is its realm's, and leaves the top window's be.
 		if (getActiveRealm() === null) {
 			ambientDocument = document;
@@ -42429,7 +42539,10 @@ export class Window extends EventTarget {
 	}
 
 	get visualViewport(): globalThis.VisualViewport | null {
-		return null;
+		const slots = _(this);
+		return (slots.visualViewport ??= constructInternal(() =>
+			new VisualViewport(this),
+		)) as unknown as globalThis.VisualViewport;
 	}
 
 	get crossOriginIsolated(): boolean {
@@ -43014,6 +43127,7 @@ export const platform = {
 	TreeWalker,
 	UIEvent,
 	ValidityState,
+	VisualViewport,
 	WheelEvent,
 	Window,
 	XMLDocument,
@@ -43324,6 +43438,7 @@ export type {
 	Storage,
 	Screen,
 	ScreenOrientation,
+	VisualViewport,
 	NodeListOf,
 	HTMLCollectionOf,
 	HTMLAllCollection,

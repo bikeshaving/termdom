@@ -207,3 +207,197 @@ test("the screen after a sheet puts a list's markers inside is what a fresh rend
 	);
 	dom.dispose();
 });
+
+// Components that adopt one sheet each file its rules under their own
+// tree, after the document's are indexed.
+test("trees that adopt a sheet one after another each take its rules, and no other tree's", () => {
+	const dom = created(
+		"<style>.a { color: red } div.a.a { color: gray }</style>" +
+			"<p class=\"a\" id=\"out\">x</p><main></main>",
+	);
+	const {document, window} = dom;
+	expect(color(dom, "#out")).toBe("rgb(255, 0, 0)");
+	const sheet = new window.CSSStyleSheet();
+	sheet.replaceSync(
+		".a { color: blue } :host(.on) { color: green } " +
+			"::slotted(.lit) { color: orange } .mark::before { content: \"[\" }",
+	);
+	const style = (node: Element, pseudo?: string): CSSStyleDeclaration =>
+		window.getComputedStyle(node, pseudo);
+	const hosts: HTMLElement[] = [];
+	for (let index = 0; index < 4; index++) {
+		const host = document.createElement("section");
+		host.className = index % 2 ? "on" : "";
+		host.innerHTML = "<b class=\"lit\">s</b>";
+		document.querySelector("main")!.append(host);
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [sheet];
+		root.innerHTML =
+			"<i class=\"a\">i</i><div class=\"a\">d</div><u class=\"mark\">m</u><slot></slot>";
+		// Read as each joins, so each joins rules already indexed.
+		expect(style(root.querySelector("i")!).color).toBe("rgb(0, 0, 255)");
+		hosts.push(host);
+	}
+	for (const [index, host] of hosts.entries()) {
+		const root = host.shadowRoot!;
+		expect(style(root.querySelector("i")!).color).toBe("rgb(0, 0, 255)");
+		// The document's rules stay out of the tree, whatever they weigh.
+		expect(style(root.querySelector("div")!).color).toBe("rgb(0, 0, 255)");
+		expect(style(root.querySelector("u")!, "::before").content).toBe("\"[\"");
+		expect(style(host).color).toBe(
+			index % 2 ? "rgb(0, 128, 0)" : "rgb(0, 0, 0)",
+		);
+		expect(style(host.querySelector("b")!).color).toBe("rgb(255, 165, 0)");
+	}
+	// The tree's rules stay in it.
+	expect(color(dom, "#out")).toBe("rgb(255, 0, 0)");
+
+	// A tree that lets its sheet go, and one that takes another.
+	const other = new window.CSSStyleSheet();
+	other.replaceSync(".a { color: teal }");
+	hosts[0].shadowRoot!.adoptedStyleSheets = [];
+	hosts[1].shadowRoot!.adoptedStyleSheets = [other];
+	expect(style(hosts[0].shadowRoot!.querySelector("i")!).color)
+		.toBe("rgb(0, 0, 0)");
+	expect(style(hosts[1].shadowRoot!.querySelector("i")!).color)
+		.toBe("rgb(0, 128, 128)");
+	expect(style(hosts[2].shadowRoot!.querySelector("i")!).color)
+		.toBe("rgb(0, 0, 255)");
+	dom.dispose();
+});
+
+test("a document sheet added after trees adopted theirs ranks among their rules", () => {
+	const dom =
+		created("<style>p { color: red }</style><p class=\"a\">x</p><main></main>");
+	const {document, window} = dom;
+	const sheet = new window.CSSStyleSheet();
+	sheet.replaceSync("p { color: blue } p.a.a { color: green }");
+	const host = document.createElement("section");
+	document.querySelector("main")!.append(host);
+	const root = host.attachShadow({mode: "open"});
+	root.adoptedStyleSheets = [sheet];
+	root.innerHTML = "<p class=\"a\">in</p>";
+	expect(window.getComputedStyle(root.querySelector("p")!).color)
+		.toBe("rgb(0, 128, 0)");
+	const style = document.createElement("style");
+	style.textContent = "p.a { color: purple }";
+	document.head.append(style);
+	expect(color(dom, "p")).toBe("rgb(128, 0, 128)");
+	expect(window.getComputedStyle(root.querySelector("p")!).color)
+		.toBe("rgb(0, 128, 0)");
+	dom.dispose();
+});
+
+test("a :has() in a sheet trees share answers for each tree's own elements", async () => {
+	const dom = created(
+		"<style>main:has(.flag) { color: red }</style><main><p id=\"out\">x</p></main>",
+	);
+	const {document, window} = dom;
+	const sheet = new window.CSSStyleSheet();
+	sheet.replaceSync(
+		"div:has(.on) { color: blue } :host(:has(.lit)) { color: green }",
+	);
+	const hosts: HTMLElement[] = [];
+	for (let index = 0; index < 3; index++) {
+		const host = document.createElement("section");
+		document.querySelector("main")!.append(host);
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [sheet];
+		root.innerHTML = "<div><i>i</i></div>";
+		hosts.push(host);
+	}
+	await nextFrame(dom);
+	const inner = (host: HTMLElement): string =>
+		window.getComputedStyle(host.shadowRoot!.querySelector("i")!).color;
+	expect(hosts.map(inner)).toEqual(Array(3).fill("rgb(0, 0, 0)"));
+
+	hosts[1].shadowRoot!.querySelector("i")!.className = "on";
+	await nextFrame(dom);
+	expect(hosts.map(inner)).toEqual([
+		"rgb(0, 0, 0)",
+		"rgb(0, 0, 255)",
+		"rgb(0, 0, 0)",
+	]);
+
+	hosts[2].innerHTML = "<b class=\"lit\">b</b>";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(hosts[2]).color).toBe("rgb(0, 128, 0)");
+	expect(window.getComputedStyle(hosts[0]).color).toBe("rgb(0, 0, 0)");
+
+	// The document's own :has() still follows a change inside a tree's host.
+	document.getElementById("out")!.className = "flag";
+	await nextFrame(dom);
+	expect(color(dom, "#out")).toBe("rgb(255, 0, 0)");
+	expect(inner(hosts[1])).toBe("rgb(0, 0, 255)");
+	dom.dispose();
+});
+
+// How a page loads a sheet late: print, then all.
+test("a style element whose media changes applies or lets go of its rules", async () => {
+	const dom = created(
+		"<style id=\"late\" media=\"print\">p { color: red }</style><p>x</p><section></section>",
+	);
+	const {document, window} = dom;
+	await nextFrame(dom);
+	expect(color(dom, "p")).toBe("rgb(0, 0, 0)");
+	const style = document.getElementById("late") as HTMLStyleElement;
+	style.setAttribute("media", "all");
+	expect(color(dom, "p")).toBe("rgb(255, 0, 0)");
+	expect(style.sheet!.media.mediaText).toBe("all");
+	style.media = "print";
+	await nextFrame(dom);
+	expect(color(dom, "p")).toBe("rgb(0, 0, 0)");
+	style.removeAttribute("media");
+	await nextFrame(dom);
+	expect(color(dom, "p")).toBe("rgb(255, 0, 0)");
+
+	// In a shadow tree too.
+	const root = document.querySelector("section")!.attachShadow({mode: "open"});
+	root.innerHTML = "<style media=\"print\">i { color: blue }</style><i>y</i>";
+	await nextFrame(dom);
+	const inner =
+		(): string => window.getComputedStyle(root.querySelector("i")!).color;
+	expect(inner()).toBe("rgb(0, 0, 0)");
+	root.querySelector("style")!.setAttribute("media", "screen");
+	await nextFrame(dom);
+	expect(inner()).toBe("rgb(0, 0, 255)");
+	dom.dispose();
+});
+
+// A sheet that arrives gives and takes pseudo-elements only where its
+// rules reach, and the screen is what a fresh render of the page shows.
+test("sheets that arrive one by one give, change and take generated content", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML = "<style>.b::after { content: \"!\" }</style>";
+	document.body.innerHTML =
+		"<p class=\"a\">one</p><p class=\"b\">two</p><p class=\"a b\">three</p>" +
+		"<ul><li class=\"a\">item</li></ul><div class=\"c\"><i>in</i></div>";
+	await nextFrame(dom);
+	const lines = (): string[] =>
+		terminal.getPlainText().split("\n").map((line) => line.trimEnd())
+			.filter(Boolean);
+	const fresh = (): string[] =>
+		dom.renderANSI().replace(/\x1b\[[0-9;]*m/g, "").split("\n")
+			.map((line) => line.trimEnd()).filter(Boolean);
+	const add = async (css: string): Promise<void> => {
+		const style = document.createElement("style");
+		style.textContent = css;
+		// Before the sheets already there, as a late link's is.
+		document.head.insertBefore(style, document.head.firstChild);
+		await nextFrame(dom);
+		expect(lines()).toEqual(fresh());
+	};
+	await add(".a::before { content: \"> \" }");
+	expect(lines().slice(0, 3)).toEqual(["> one", "two!", "> three!"]);
+	await add("p.a.b::before { content: none } p.b::after { content: \"?\" }");
+	expect(lines().slice(0, 3)).toEqual(["> one", "two?", "three?"]);
+	await add(".c { display: list-item; list-style-position: inside }");
+	await add(
+		"ul { list-style-position: inside } .c i::before { content: \"[\" }",
+	);
+	await add("p.a { display: none }");
+	expect(lines()[0]).toBe("two?");
+	dom.dispose();
+});

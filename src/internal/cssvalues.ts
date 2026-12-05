@@ -12,6 +12,7 @@ import {
 } from "../generated/cssproperties.ts";
 import type {CompiledSelector} from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
+import {resolveLengthMath} from "./layoutsolver.ts";
 import {toASCIILowercase} from "./text.ts";
 
 // A regular expression literal is a new object each time it runs, so the
@@ -19,6 +20,9 @@ import {toASCIILowercase} from "./text.ts";
 export const WHITESPACE_RUN = /\s+/;
 const HEX_DIGITS = /^[0-9a-f]+$/;
 const COLOR_FUNCTION = /^(rgba?|hsla?)\(\s*(.*?)\s*\)$/;
+const MODEL_FUNCTION =
+	/^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*(.*?)\s*\)$/s;
+const RELATIVE_ARGUMENTS = /^from\s/;
 const SUBSTITUTION_FUNCTION = /\b(?:var|env|attr)\(/i;
 
 type Unit = "undefined" | "cell" | "percent" | "auto";
@@ -30,7 +34,19 @@ type Unit = "undefined" | "cell" | "percent" | "auto";
 export interface Value {
 	unit: Unit;
 	value: number;
+
+	/** On a percent: the expression that takes the basis instead. */
+	math?: LengthMath;
 }
+
+/**
+ * A calc(), min(), max() or clamp() that still holds a percentage, so
+ * it waits for a basis. Lengths are px until a caller scales them.
+ */
+export type LengthMath =
+	{type: "linear"; length: number; percent: number} |
+	{type: "sum" | "min" | "max"; terms: LengthMath[]} |
+	{type: "scale"; term: LengthMath; factor: number};
 
 const CSS_WIDE_KEYWORDS = new Set([
 	"inherit",
@@ -579,8 +595,13 @@ export function parseColor(
 	}
 
 	const functionMatch = color.match(COLOR_FUNCTION);
-	if (functionMatch) {
+	if (functionMatch && !RELATIVE_ARGUMENTS.test(functionMatch[2])) {
 		return parseColorFunction(functionMatch[1], functionMatch[2]);
+	}
+
+	const modelMatch = color.match(MODEL_FUNCTION);
+	if (modelMatch) {
+		return parseModelColor(modelMatch[1], modelMatch[2]);
 	}
 
 	if (color.startsWith("color-mix(") && color.endsWith(")")) {
@@ -723,6 +744,478 @@ function fixHues(
 }
 
 const HUE_METHODS = new Set(["shorter", "longer", "increasing", "decreasing"]);
+
+function invertMatrix(m: number[]): number[] {
+	const [a, b, c, d, e, f, g, h, i] = m;
+	const determinant =
+		a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+	return [
+		e * i - f * h,
+		c * h - b * i,
+		b * f - c * e,
+		f * g - d * i,
+		a * i - c * g,
+		c * d - a * f,
+		d * h - e * g,
+		b * g - a * h,
+		a * e - b * d,
+	].map((cofactor) => cofactor / determinant);
+}
+
+function getWhitePoint([x, y]: number[]): Triple {
+	return [x / y, 1, (1 - x - y) / y];
+}
+
+// The matrix from an RGB space's linear channels to XYZ, from the
+// chromaticities of its primaries and its white.
+function getRGBToXYZ(primaries: number[], white: number[]): number[] {
+	const [xr, yr, xg, yg, xb, yb] = primaries;
+	const columns = [
+		xr / yr,
+		xg / yg,
+		xb / yb,
+		1,
+		1,
+		1,
+		(1 - xr - yr) / yr,
+		(1 - xg - yg) / yg,
+		(1 - xb - yb) / yb,
+	];
+	const scale = multiplyMatrix(invertMatrix(columns), getWhitePoint(white));
+	return columns.map((entry, index) => entry * scale[index % 3]);
+}
+
+const D65 = [0.3127, 0.329];
+const D50 = [0.3457, 0.3585];
+const D50_WHITE = getWhitePoint(D50);
+
+// The Bradford adaptation css-color-4 gives.
+const D50_TO_D65 = [
+	0.9554734527042182,
+	-0.023098536874261423,
+	0.0632593086610217,
+	-0.028369706963208136,
+	1.0099954580058226,
+	0.021041398966943008,
+	0.012314001688319899,
+	-0.020507696433477912,
+	1.3303659366080753,
+];
+const D65_TO_D50 = invertMatrix(D50_TO_D65);
+
+const SRGB_TO_XYZ = getRGBToXYZ([0.64, 0.33, 0.3, 0.6, 0.15, 0.06], D65);
+const XYZ_TO_SRGB = invertMatrix(SRGB_TO_XYZ);
+
+function toXYZ(rgb: Triple): Triple {
+	return multiplyMatrix(SRGB_TO_XYZ, rgb.map(toLinearLight) as Triple);
+}
+
+function fromXYZ(xyz: Triple): Triple {
+	return multiplyMatrix(XYZ_TO_SRGB, xyz).map(fromLinearLight) as Triple;
+}
+
+type Transfer = (channel: number) => number;
+
+// A transfer function is odd: a negative channel is its positive's mirror.
+function mirror(transfer: Transfer): Transfer {
+	return (channel) => Math.sign(channel) * transfer(Math.abs(channel));
+}
+
+/**
+ * A way of writing a color as three channels: what each is called in a
+ * relative color, what 100% of it is (NaN for a hue), and the conversion
+ * from and to sRGB's 0..1 channels.
+ */
+interface ColorModel {
+	names: string[];
+	scales: number[];
+	to(rgb: Triple): Triple;
+	from(channels: Triple): Triple;
+}
+
+function getRGBModel(
+	primaries: number[],
+	white: number[],
+	decode: Transfer,
+	encode: Transfer,
+): ColorModel {
+	const matrix = getRGBToXYZ(primaries, white);
+	const inverse = invertMatrix(matrix);
+	const adapted = white === D50;
+	return {
+		names: ["r", "g", "b"],
+		scales: [1, 1, 1],
+		to: (rgb) => {
+			const xyz = toXYZ(rgb);
+			return multiplyMatrix(
+				inverse,
+				adapted ? multiplyMatrix(D65_TO_D50, xyz) : xyz,
+			).map(mirror(encode)) as Triple;
+		},
+		from: (channels) => {
+			const xyz = multiplyMatrix(
+				matrix,
+				channels.map(mirror(decode)) as Triple,
+			);
+			return fromXYZ(adapted ? multiplyMatrix(D50_TO_D65, xyz) : xyz);
+		},
+	};
+}
+
+const LAB_EPSILON = 216 / 24389;
+const LAB_KAPPA = 24389 / 27;
+
+function toLab(rgb: Triple): Triple {
+	const [x, y, z] = multiplyMatrix(D65_TO_D50, toXYZ(rgb)).map((c, i) => {
+		const scaled = c / D50_WHITE[i];
+		return scaled > LAB_EPSILON
+			? Math.cbrt(scaled)
+			: (LAB_KAPPA * scaled + 16) / 116;
+	});
+	return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+
+function fromLab([l, a, b]: Triple): Triple {
+	const fy = (l + 16) / 116;
+	const fx = a / 500 + fy;
+	const fz = fy - b / 200;
+	const cube = (f: number): number =>
+		f ** 3 > LAB_EPSILON ? f ** 3 : (116 * f - 16) / LAB_KAPPA;
+	const xyz = [
+		cube(fx),
+		l > LAB_KAPPA * LAB_EPSILON ? fy ** 3 : l / LAB_KAPPA,
+		cube(fz),
+	].map((c, i) => c * D50_WHITE[i]) as Triple;
+	return fromXYZ(multiplyMatrix(D50_TO_D65, xyz));
+}
+
+function toPolar([l, a, b]: Triple): Triple {
+	return [
+		l,
+		Math.hypot(a, b),
+		((Math.atan2(b, a) * 180) / Math.PI + 360) % 360,
+	];
+}
+
+function fromPolar([l, chroma, hue]: Triple): Triple {
+	const radians = (hue * Math.PI) / 180;
+	return [l, chroma * Math.cos(radians), chroma * Math.sin(radians)];
+}
+
+function toHSL([r, g, b]: Triple): Triple {
+	const max = Math.max(r, g, b);
+	const min = Math.min(r, g, b);
+	const l = (max + min) / 2;
+	const d = max - min;
+	if (d === 0) {
+		return [0, 0, l * 100];
+	}
+	const s = d / (1 - Math.abs(2 * l - 1));
+	const sector = max === r
+		? ((g - b) / d) % 6
+		: max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+	return [(sector * 60 + 360) % 360, s * 100, l * 100];
+}
+
+function fromHSL([h, s, l]: Triple): Triple {
+	const saturation = Math.max(0, s) / 100;
+	const lightness = l / 100;
+	const channel = (n: number): number => {
+		const k = (n + h / 30) % 12;
+		const a = saturation * Math.min(lightness, 1 - lightness);
+		return lightness - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+	};
+	return [channel(0), channel(8), channel(4)];
+}
+
+function toHWB(rgb: Triple): Triple {
+	return [toHSL(rgb)[0], Math.min(...rgb) * 100, (1 - Math.max(...rgb)) * 100];
+}
+
+function fromHWB([h, w, b]: Triple): Triple {
+	const white = w / 100;
+	const black = b / 100;
+	if (white + black >= 1) {
+		const gray = white / (white + black);
+		return [gray, gray, gray];
+	}
+	return fromHSL([h, 100, 50]).map((c) =>
+		c * (1 - white - black) + white,
+	) as Triple;
+}
+
+const identity = (channel: number): number => channel;
+const SRGB_PRIMARIES = [0.64, 0.33, 0.3, 0.6, 0.15, 0.06];
+
+// rec2020's transfer function, at the precision css-color-4 gives it.
+const REC2020_ALPHA = 1.09929682680944;
+const REC2020_BETA = 0.018053968510807;
+
+const COLOR_MODELS: Record<string, ColorModel> = {
+	rgb: {
+		names: ["r", "g", "b"],
+		scales: [255, 255, 255],
+		to: (rgb) => rgb.map((c) => c * 255) as Triple,
+		from: (channels) => channels.map((c) => c / 255) as Triple,
+	},
+	hsl: {
+		names: ["h", "s", "l"],
+		scales: [NaN, 100, 100],
+		to: toHSL,
+		from: fromHSL,
+	},
+	hwb: {
+		names: ["h", "w", "b"],
+		scales: [NaN, 100, 100],
+		to: toHWB,
+		from: fromHWB,
+	},
+	lab: {
+		names: ["l", "a", "b"],
+		scales: [100, 125, 125],
+		to: toLab,
+		from: fromLab,
+	},
+	lch: {
+		names: ["l", "c", "h"],
+		scales: [100, 150, NaN],
+		to: (rgb) => toPolar(toLab(rgb)),
+		from: (channels) => fromLab(fromPolar(channels)),
+	},
+	oklab: {
+		names: ["l", "a", "b"],
+		scales: [1, 0.4, 0.4],
+		to: toOKLab,
+		from: fromOKLab,
+	},
+	oklch: {
+		names: ["l", "c", "h"],
+		scales: [1, 0.4, NaN],
+		to: (rgb) => toPolar(toOKLab(rgb)),
+		from: fromOKLCh,
+	},
+};
+COLOR_MODELS.rgba = COLOR_MODELS.rgb;
+COLOR_MODELS.hsla = COLOR_MODELS.hsl;
+
+function getXYZModel(white: number[]): ColorModel {
+	return {
+		names: ["x", "y", "z"],
+		scales: [1, 1, 1],
+		to: (rgb) =>
+			white === D50 ? multiplyMatrix(D65_TO_D50, toXYZ(rgb)) : toXYZ(rgb),
+		from: (xyz) =>
+			fromXYZ(white === D50 ? multiplyMatrix(D50_TO_D65, xyz) : xyz),
+	};
+}
+
+// The predefined spaces color() names (css-color-4 §10).
+const COLOR_SPACES: Record<string, ColorModel> = {
+	srgb: {
+		names: ["r", "g", "b"],
+		scales: [1, 1, 1],
+		to: (rgb) => rgb,
+		from: (rgb) => rgb,
+	},
+	"srgb-linear": getRGBModel(SRGB_PRIMARIES, D65, identity, identity),
+	"display-p3": getRGBModel(
+		[0.68, 0.32, 0.265, 0.69, 0.15, 0.06],
+		D65,
+		toLinearLight,
+		(light) =>
+			light <= 0.0031308 ? light * 12.92 : 1.055 * light ** (1 / 2.4) - 0.055,
+	),
+	"a98-rgb": getRGBModel([
+		0.64,
+		0.33,
+		0.21,
+		0.71,
+		0.15,
+		0.06,
+	], D65, (channel) => channel **
+		(563 / 256), (light) => light ** (256 / 563)),
+	"prophoto-rgb": getRGBModel(
+		[0.734699, 0.265301, 0.159597, 0.840403, 0.036598, 0.000105],
+		D50,
+		(channel) => channel <= 16 / 512 ? channel / 16 : channel ** 1.8,
+		(light) => light >= 1 / 512 ? light ** (1 / 1.8) : light * 16,
+	),
+	rec2020: getRGBModel(
+		[0.708, 0.292, 0.17, 0.797, 0.131, 0.046],
+		D65,
+		(channel) =>
+			channel < REC2020_BETA * 4.5
+				? channel / 4.5
+				: ((channel + REC2020_ALPHA - 1) / REC2020_ALPHA) ** (1 / 0.45),
+		(light) =>
+			light > REC2020_BETA
+				? REC2020_ALPHA * light ** 0.45 - (REC2020_ALPHA - 1)
+				: light * 4.5,
+	),
+	xyz: getXYZModel(D65),
+	"xyz-d65": getXYZModel(D65),
+	"xyz-d50": getXYZModel(D50),
+};
+
+const CHANNEL_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/;
+const MAX_CHANNEL_DEPTH = 32;
+const CHANNEL_TOKEN = /[a-z]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?|[()*/+-]/g;
+
+// A channel's calc(): numbers, percentages of the channel's range, and
+// in a relative color the origin's channels by name.
+function evaluateChannelMath(
+	body: string,
+	scale: number,
+	origin: Record<string, number>,
+): number | null {
+	if (body.replace(CHANNEL_TOKEN, "").trim() !== "") {
+		return null;
+	}
+	const tokens = body.match(CHANNEL_TOKEN) ?? [];
+	let position = 0;
+	let depth = 0;
+	const primary = (): number => {
+		const token = tokens[position++];
+		if (token === undefined || ++depth > MAX_CHANNEL_DEPTH) {
+			return NaN;
+		}
+		let value: number;
+		if (token === "(" || token === "calc") {
+			if (token === "calc" && tokens[position++] !== "(") {
+				return NaN;
+			}
+			value = sum();
+			if (tokens[position++] !== ")") {
+				return NaN;
+			}
+		} else if (token === "-" || token === "+") {
+			value = (token === "-" ? -1 : 1) * primary();
+		} else if (token in origin) {
+			value = origin[token];
+		} else if (token.endsWith("%")) {
+			value = (Number(token.slice(0, -1)) / 100) * scale;
+		} else {
+			value = Number(token);
+		}
+		depth--;
+		return value;
+	};
+	const product = (): number => {
+		let value = primary();
+		while (tokens[position] === "*" || tokens[position] === "/") {
+			value = tokens[position++] === "*"
+				? value * primary()
+				: value / primary();
+		}
+		return value;
+	};
+
+	function sum(): number {
+		let value = product();
+		while (tokens[position] === "+" || tokens[position] === "-") {
+			value += tokens[position++] === "+" ? product() : -product();
+		}
+		return value;
+	}
+
+	const result = sum();
+	return position === tokens.length && Number.isFinite(result) ? result : null;
+}
+
+function parseChannel(
+	raw: string,
+	scale: number,
+	origin: Record<string, number>,
+): number | null {
+	if (raw === "none") {
+		return 0;
+	}
+	if (raw in origin) {
+		return origin[raw];
+	}
+	if (raw.startsWith("calc(") && raw.endsWith(")")) {
+		return evaluateChannelMath(raw.slice(5, -1), scale, origin);
+	}
+	if (Number.isNaN(scale)) {
+		return parseHue(raw);
+	}
+	const percent = raw.endsWith("%");
+	const text = percent ? raw.slice(0, -1) : raw;
+	if (!CHANNEL_NUMBER.test(text)) {
+		return null;
+	}
+	return percent ? (Number(text) / 100) * scale : Number(text);
+}
+
+// The functions of css-color-4 that are not legacy rgb() or hsl(), and
+// css-color-5's relative colors: `from` a color, whose channels the
+// rest may name.
+function parseModelColor(
+	name: string,
+	args: string,
+): {color: number; alpha: number} | null {
+	let depth = 0;
+	let slash = -1;
+	for (let index = 0; index < args.length; index++) {
+		if (args[index] === "(") {
+			depth++;
+		} else if (args[index] === ")") {
+			depth--;
+		} else if (args[index] === "/" && depth === 0) {
+			if (slash !== -1) {
+				return null;
+			}
+			slash = index;
+		}
+	}
+	const components = splitComponents(
+		slash === -1 ? args : args.slice(0, slash),
+	);
+	const alphaText = slash === -1 ? null : args.slice(slash + 1).trim();
+	const origin: Record<string, number> = {};
+	let from: {color: number; alpha: number} | null = null;
+	if (components[0] === "from") {
+		from = components[1] === "transparent"
+			? {color: 0, alpha: 0}
+			: parseColor(components[1] ?? "");
+		if (from === null) {
+			return null;
+		}
+		components.splice(0, 2);
+	}
+	const model = name === "color"
+		? COLOR_SPACES[components.shift() ?? ""]
+		: COLOR_MODELS[name];
+	if (!model || components.length !== 3 || alphaText === "") {
+		return null;
+	}
+	if (from !== null) {
+		const packed = from.color;
+		const channels = model.to(
+			[16, 8, 0].map((shift) => ((packed >> shift) & 0xff) / 255) as Triple,
+		);
+		model.names.forEach((channel, index) => {
+			origin[channel] = channels[index];
+		});
+		origin.alpha = from.alpha;
+	}
+	const channels = components.map((component, index) =>
+		parseChannel(component, model.scales[index], origin),
+	);
+	const alpha = alphaText === null
+		? from?.alpha ?? 1
+		: parseChannel(alphaText, 1, origin);
+	if (alpha === null || channels.some((channel) => channel === null)) {
+		return null;
+	}
+	const [r, g, b] = model
+		.from(channels as Triple)
+		.map((channel) => Math.round(Math.min(1, Math.max(0, channel)) * 255));
+	return {
+		color: (r << 16) | (g << 8) | b,
+		alpha: Math.min(1, Math.max(0, alpha)),
+	};
+}
 
 // css-color-5 §2: the percentages normalized to a sum of 100, a sum under
 // 100 scaling the result's alpha, and the colors interpolated with
@@ -2374,16 +2867,26 @@ export function getInitialValue(property: string): string {
 }
 
 // The text decorations propagate to descendants rather than inherit
-// (css-text-decor-3 §2.1); this engine paints propagation as inheritance.
-// A custom property inherits too, and is in no list, because there is
-// no fixed set of names.
-const INHERITED_PROPERTIES = new Set([
-	...CSS_INHERITED_PROPERTIES,
+// (css-text-decor-3 §2.1). The painter draws a box's lines over its
+// descendants, whose own values stay their own, and a change to one
+// reaches them as an inherited property's does.
+const PROPAGATED_PROPERTIES = new Set([
 	"text-decoration-color",
 	"text-decoration-line",
 	"text-decoration-style",
 	"text-decoration-thickness",
 ]);
+
+// A custom property inherits too, and is in no list, because there is
+// no fixed set of names.
+const INHERITED_PROPERTIES = new Set([
+	...CSS_INHERITED_PROPERTIES,
+	...PROPAGATED_PROPERTIES,
+]);
+
+export function isPropagatedProperty(property: string): boolean {
+	return PROPAGATED_PROPERTIES.has(property);
+}
 
 // A shorthand counts as inherited when any longhand it sets is: a change
 // to `font` or `white-space` reaches the children through them.
@@ -2395,7 +2898,198 @@ export function isInheritedProperty(property: string): boolean {
 		?.some((longhand) => INHERITED_PROPERTIES.has(longhand)) ?? false;
 }
 
-export type UnitValue = number | {percentage: number} | null;
+export {resolveLengthMath};
+
+export type UnitValue = number | {percentage: number; math?: LengthMath} | null;
+
+/** The same expression with its lengths in another unit. */
+export function scaleLengthMath(math: LengthMath, factor: number): LengthMath {
+	switch (math.type) {
+		case "linear":
+			return {...math, length: math.length * factor};
+		case "scale":
+			return {...math, term: scaleLengthMath(math.term, factor)};
+		default:
+			return {
+				type: math.type,
+				terms: math.terms.map((term) => scaleLengthMath(term, factor)),
+			};
+	}
+}
+
+export function resolvePercentage(
+	value: {percentage: number; math?: LengthMath},
+	basis: number,
+): number {
+	return value.math
+		? resolveLengthMath(value.math, basis)
+		: (value.percentage / 100) * basis;
+}
+
+function hasPercent(math: LengthMath): boolean {
+	switch (math.type) {
+		case "linear":
+			return math.percent !== 0;
+		case "scale":
+			return hasPercent(math.term);
+		default:
+			return math.terms.some(hasPercent);
+	}
+}
+
+const MATH_FUNCTIONS = new Set(["calc", "min", "max", "clamp"]);
+const MAX_MATH_DEPTH = 32;
+
+// A number is a factor, for the `*` and `/` that take one.
+type MathOperand = LengthMath | number;
+
+function readMathOperator(node: CSSTree.ValueNode | undefined): string | null {
+	return node?.type === "Operator" ? (node.value ?? "").trim() : null;
+}
+
+function parseMathSum(
+	nodes: CSSTree.ValueNode[],
+	depth: number,
+): MathOperand | null {
+	let position = 0;
+	const product = (): MathOperand | null => {
+		let left = parseMathOperand(nodes[position++], depth);
+		for (;;) {
+			const operator = readMathOperator(nodes[position]);
+			if (left === null || (operator !== "*" && operator !== "/")) {
+				return left;
+			}
+			position++;
+			const right = parseMathOperand(nodes[position++], depth);
+			if (right === null) {
+				return null;
+			}
+			if (operator === "/") {
+				if (typeof right !== "number" || right === 0) {
+					return null;
+				}
+				left = typeof left === "number"
+					? left / right
+					: {type: "scale", term: left, factor: 1 / right};
+			} else if (typeof left === "number") {
+				left = typeof right === "number"
+					? left * right
+					: {type: "scale", term: right, factor: left};
+			} else if (typeof right === "number") {
+				left = {type: "scale", term: left, factor: right};
+			} else {
+				return null;
+			}
+		}
+	};
+	let total = product();
+	while (total !== null && position < nodes.length) {
+		const operator = readMathOperator(nodes[position++]);
+		const right = product();
+		if (
+			(operator !== "+" && operator !== "-") ||
+			right === null ||
+			typeof total !== typeof right
+		) {
+			return null;
+		}
+		if (typeof total === "number") {
+			total += (operator === "-" ? -1 : 1) * (right as number);
+		} else {
+			const term = right as LengthMath;
+			total = {
+				type: "sum",
+				terms: [
+					total,
+					operator === "-" ? {type: "scale", term, factor: -1} : term,
+				],
+			};
+		}
+	}
+	return total;
+}
+
+function parseMathOperand(
+	node: CSSTree.ValueNode | undefined,
+	depth: number,
+): MathOperand | null {
+	if (!node || depth > MAX_MATH_DEPTH) {
+		return null;
+	}
+	const number = parseFloat(node.value ?? "");
+	switch (node.type) {
+		case "Number":
+			return Number.isFinite(number) ? number : null;
+		case "Percentage":
+			return Number.isFinite(number)
+				? {type: "linear", length: 0, percent: number}
+				: null;
+		case "Dimension":
+			return Number.isFinite(number) &&
+				toASCIILowercase(node.unit ?? "") === "px"
+				? {type: "linear", length: number, percent: 0}
+				: null;
+		case "Parentheses":
+			return parseMathSum(node.children?.toArray() ?? [], depth + 1);
+		case "Function":
+			return parseMathFunction(node, depth + 1);
+		default:
+			return null;
+	}
+}
+
+function parseMathFunction(
+	node: CSSTree.ValueNode,
+	depth: number,
+): LengthMath | null {
+	const name = toASCIILowercase(node.name ?? "");
+	if (!MATH_FUNCTIONS.has(name)) {
+		return null;
+	}
+	const terms: LengthMath[] = [];
+	let argument: CSSTree.ValueNode[] = [];
+	for (const child of [...(node.children?.toArray() ?? []), null]) {
+		if (child !== null && readMathOperator(child) !== ",") {
+			argument.push(child);
+			continue;
+		}
+		const term = parseMathSum(argument, depth);
+		if (term === null || typeof term === "number") {
+			return null;
+		}
+		terms.push(term);
+		argument = [];
+	}
+	switch (name) {
+		case "calc":
+			return terms.length === 1 ? terms[0] : null;
+		case "clamp":
+			// clamp(low, value, high) is max(low, min(value, high)).
+			return terms.length === 3
+				? {
+					type: "max",
+					terms: [terms[0], {type: "min", terms: [terms[1], terms[2]]}],
+				}
+				: null;
+		default:
+			return {type: name as "min" | "max", terms};
+	}
+}
+
+/**
+ * A math function as a length: px when nothing in it waits for a
+ * basis. Null when the node is not one this reads.
+ */
+function parseMathLength(node: CSSTree.ValueNode): UnitValue {
+	if (node.type !== "Function") {
+		return null;
+	}
+	const math = parseMathFunction(node, 0);
+	if (math === null) {
+		return null;
+	}
+	return hasPercent(math) ? {percentage: 0, math} : resolveLengthMath(math, 0);
+}
 
 // The legacy alignments `<center>` and `align` give, which every browser
 // keeps: they align lines as their plain names do, and also line up the
@@ -2422,6 +3116,9 @@ function getLeadingUnitValue(value: string): UnitValue {
 	if (!node) {
 		return null;
 	}
+	if (node.type === "Function") {
+		return parseMathLength(node);
+	}
 	const number = parseFloat(node.value ?? "");
 	if (!Number.isFinite(number)) {
 		return null;
@@ -2440,10 +3137,18 @@ function getLeadingUnitValue(value: string): UnitValue {
  * invalid CSS and must not reach layout. parseSignedUnitValue keeps the
  * sign.
  */
-export function parseUnitValue(
-	value: string,
-): number | {percentage: number} | null {
+export function parseUnitValue(value: string): UnitValue {
 	const parsed = getLeadingUnitValue(value);
+	if (parsed !== null && typeof parsed === "object" && parsed.math) {
+		// A math function out of range is clamped into it (css-values-4 §10.12).
+		return {
+			percentage: 0,
+			math: {
+				type: "max",
+				terms: [{type: "linear", length: 0, percent: 0}, parsed.math],
+			},
+		};
+	}
 	const number = typeof parsed === "number"
 		? parsed
 		: parsed !== null ? parsed.percentage : null;
@@ -2725,6 +3430,38 @@ const grammarMatches = new Map<string, boolean>();
 // A value that does not match its grammar is not a declaration at all.
 // `color: notacolor` is a no-op, not a value. A value with a
 // substitution is not checked.
+const RELATIVE_COLOR = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*from\s/gi;
+
+// The grammars predate relative colors, so one this engine reads stands
+// before them as a color they know.
+function replaceRelativeColors(value: string): string {
+	let out = "";
+	let index = 0;
+	RELATIVE_COLOR.lastIndex = 0;
+	for (
+		let match = RELATIVE_COLOR.exec(value);
+		match !== null;
+		match = RELATIVE_COLOR.exec(value)
+	) {
+		let depth = 0;
+		let end = match.index;
+		for (; end < value.length; end++) {
+			if (value[end] === "(") {
+				depth++;
+			} else if (value[end] === ")" && --depth === 0) {
+				break;
+			}
+		}
+		if (parseColor(value.slice(match.index, end + 1)) === null) {
+			continue;
+		}
+		out += value.slice(index, match.index) + "rgb(0 0 0)";
+		index = end + 1;
+		RELATIVE_COLOR.lastIndex = index;
+	}
+	return out + value.slice(index);
+}
+
 function isValidByGrammar(
 	property: string,
 	value: string,
@@ -2750,13 +3487,14 @@ function isValidByGrammar(
 	}
 	let valid: boolean;
 	try {
+		const known = replaceRelativeColors(text);
 		const match = atRule
 			? CSSTree.syntax.lexer.matchAtruleDescriptor(
 				atRule.slice(1),
 				property,
-				text,
+				known,
 			)
-			: CSSTree.syntax.lexer.matchProperty(property, text);
+			: CSSTree.syntax.lexer.matchProperty(property, known);
 		// A descriptor or property the grammars do not describe cannot be
 		// checked.
 		valid =
@@ -4792,16 +5530,10 @@ export function getInsetLength(computed: string, basis: number): number | null {
 	if (!computed || computed === "auto") {
 		return null;
 	}
-	const calc = /^calc\(([+-]?[\d.]+)px ([+-]) ([\d.]+)%\)$/.exec(computed);
-	if (calc) {
-		const percentage = (parseFloat(calc[3]) / 100) * basis;
-		return parseFloat(calc[1]) + (calc[2] === "-" ? -percentage : percentage);
-	}
-	if (computed.endsWith("%")) {
-		return (parseFloat(computed) / 100) * basis;
-	}
-	const length = parseFloat(computed);
-	return Number.isFinite(length) ? length : null;
+	const parsed = parseSignedUnitValue(computed);
+	return parsed !== null && typeof parsed === "object"
+		? resolvePercentage(parsed, basis)
+		: parsed;
 }
 
 // The reader is the caller's. The computed and resolved paths ask their
@@ -5556,6 +6288,15 @@ function parseTrackBreadth(node: CSSTree.ValueNode): TrackBreadth | null {
 	if (node.type === "Number" && parseFloat(node.value ?? "") === 0) {
 		return getCellBreadth(0);
 	}
+	if (node.type === "Function") {
+		const length = parseMathLength(node);
+		if (typeof length === "number") {
+			return getCellBreadth(Math.max(0, length));
+		}
+		return length === null
+			? null
+			: {kind: "length", value: {unit: "percent", value: 0, math: length.math}};
+	}
 	if (node.type === "Identifier") {
 		switch (toASCIILowercase(node.name ?? "")) {
 			case "auto":
@@ -5601,7 +6342,6 @@ function parseTrackSize(node: CSSTree.ValueNode): TrackSize | null {
 				fitContent: clamp.value,
 			};
 		}
-		return null;
 	}
 	const breadth = parseTrackBreadth(node);
 	if (!breadth) {

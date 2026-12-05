@@ -90,6 +90,8 @@ interface BunLike {
 }
 
 interface NodePTYChild {
+	// The pseudo-terminal's descriptor, where the platform has one.
+	fd?: number;
 	onData(listener: (data: string) => void): void;
 	onExit(listener: (event: {exitCode: number; signal?: number}) => void): void;
 	write(data: string): void;
@@ -222,8 +224,10 @@ function createNodePTYSpawner(nodePTY: NodePTY): PTYSpawner {
 				env: {...process.env, TERM: "xterm-256color"},
 			},
 		);
+		const writer = createWriter(child);
 		child.onData(onData);
 		child.onExit(({exitCode, signal}) => {
+			writer.close();
 			if (signal) {
 				onExit(128 + signal, getSignalName(signal));
 			} else {
@@ -231,10 +235,82 @@ function createNodePTYSpawner(nodePTY: NodePTY): PTYSpawner {
 			}
 		});
 		return {
-			write: (data) => child.write(data),
+			write: writer.write,
 			resize: (newCols, newRows) => child.resize(newCols, newRows),
-			kill: () => child.kill("SIGHUP"),
+			kill: () => {
+				writer.close();
+				child.kill("SIGHUP");
+			},
 		};
+	};
+}
+
+interface NodeFS {
+	write(
+		fd: number,
+		buffer: Uint8Array,
+		offset: number,
+		callback: (error: {code?: string} | null, written: number) => void,
+	): void;
+}
+
+// node-pty logs a write that fails to the console, which is the screen,
+// and one to a program that has gone fails so in the moment before its
+// exit is told. So the descriptor is written here, as node-pty writes it:
+// in order, and again when the kernel's buffer has room.
+function createWriter(child: NodePTYChild): {
+	write(data: string): void;
+	close(): void;
+} {
+	const fd = child.fd;
+	const {process} =
+		globalThis as {process: {getBuiltinModule(id: string): unknown}};
+	if (typeof fd !== "number" || fd < 0) {
+		return {write: (data) => child.write(data), close() {}};
+	}
+	const fs = process.getBuiltinModule("node:fs") as NodeFS;
+	const encoder = new TextEncoder();
+	const queue: Array<{buffer: Uint8Array; offset: number}> = [];
+	let closed = false;
+	const drain = (): void => {
+		if (closed || queue.length === 0) {
+			return;
+		}
+		const task = queue[0];
+		fs.write(fd, task.buffer, task.offset, (error, written) => {
+			if (closed) {
+				return;
+			}
+			if (error !== null) {
+				if (error.code === "EAGAIN") {
+					setImmediate(drain);
+				} else {
+					closed = true;
+					queue.length = 0;
+				}
+				return;
+			}
+			task.offset += written;
+			if (task.offset >= task.buffer.byteLength) {
+				queue.shift();
+			}
+			drain();
+		});
+	};
+	return {
+		write(data) {
+			if (closed || data === "") {
+				return;
+			}
+			queue.push({buffer: encoder.encode(data), offset: 0});
+			if (queue.length === 1) {
+				drain();
+			}
+		},
+		close() {
+			closed = true;
+			queue.length = 0;
+		},
 	};
 }
 

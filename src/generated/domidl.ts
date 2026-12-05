@@ -3317,6 +3317,21 @@ export const DOM_INTERFACES: Readonly<Record<string, IdlInterface>> = {
 			["valueMissing", "r"],
 		],
 	},
+	VisualViewport: {
+		parent: "EventTarget",
+		members: [
+			["height", "r"],
+			["offsetLeft", "r"],
+			["offsetTop", "r"],
+			["onresize", "a"],
+			["onscroll", "a"],
+			["onscrollend", "a"],
+			["pageLeft", "r"],
+			["pageTop", "r"],
+			["scale", "r"],
+			["width", "r"],
+		],
+	},
 	WheelEvent: {
 		parent: "MouseEvent",
 		constructible: 1,

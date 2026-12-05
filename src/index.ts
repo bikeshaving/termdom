@@ -38,6 +38,7 @@ import {
 	HistoryTraverseEvent,
 	hoverListenerCount,
 	relayoutReplacedElements,
+	requestRender,
 	revealPendingCaret,
 	revealPendingEditingCaret,
 	revealTextControlCaret,
@@ -590,6 +591,11 @@ interface TermDOMSlots extends EventTargetSlots {
 	// document.close() sealed the document into the scrollback. The next
 	// mutation starts a fresh one below it.
 	sealed: boolean;
+	// Counts the blocks written, so a frame waiting on the anchor sees one
+	// written in the wait.
+	seals: number;
+	// print() wrote over the document's rows, and no frame has since.
+	covered: boolean;
 	renderQueued: boolean;
 	// How many frames the loop has begun, and the render() calls waiting
 	// for the frame after the one under way when they were made. The calls
@@ -688,6 +694,8 @@ export class TermDOM extends EventTarget {
 		};
 		const url = toDocumentURL(options.url);
 		slots.sealed = false;
+		slots.seals = 0;
+		slots.covered = false;
 
 		slots.renderQueued = false;
 		slots.framesStarted = 0;
@@ -1010,8 +1018,9 @@ export class TermDOM extends EventTarget {
 
 	/**
 	 * Write renderANSI(html), or the document without an argument, through
-	 * the transport as ordinary output. Uses CRLF while a raw-mode session
-	 * holds the terminal. After dispose() it rejects with an
+	 * the transport as ordinary output. While a document is attached in
+	 * flow, the output goes above it and the document is drawn again
+	 * below. After dispose() it rejects with an
 	 * InvalidStateError.
 	 */
 	print(html?: string): Promise<void> {
@@ -1031,7 +1040,21 @@ export class TermDOM extends EventTarget {
 		if (!output) {
 			return Promise.resolve();
 		}
-		return slots.exchange.write(output);
+		if (lineEnding === "\n" || isFullscreen(this)) {
+			return slots.exchange.write(output);
+		}
+		// Over the region's rows, which the next frame paints again below.
+		if (slots.renderCount > 0 && !slots.sealed) {
+			void cursorToRow(slots.exchange, slots.framebuffer.documentTop + 1);
+		}
+		void writeLines(slots.exchange, output);
+		const written = eraseBelow(slots.exchange);
+		forgetGraphics(this);
+		slots.sealed = true;
+		slots.covered = true;
+		slots.seals++;
+		requestRender(this.document);
+		return written;
 	}
 
 	/**
@@ -1162,12 +1185,14 @@ function listenToExchange(term: TermDOM, exchange: Exchange): void {
 	// starts a fresh one below it.
 	exchange.addEventListener("seal", (event) => {
 		if (
-			event.target === exchange && isAttached(term) && slots.renderCount > 0
+			event.target !== exchange || !isAttached(term) || slots.renderCount === 0
 		) {
-			flushDocument(term);
-			forgetGraphics(term);
-			slots.sealed = true;
+			return;
 		}
+		flushDocument(term);
+		forgetGraphics(term);
+		slots.sealed = true;
+		slots.seals++;
 	});
 	exchange.addEventListener("terminalclose", (event) => {
 		if (event.target === exchange) {
@@ -1843,7 +1868,14 @@ function flushDocument(termDOM: TermDOM): void {
 		return;
 	}
 
-	const top = termDOMSlots.framebuffer.documentTop;
+	// A block written since the last frame left the cursor under it. The
+	// document sealed and not changed since is that block.
+	const top = termDOMSlots.sealed ? -1 : termDOMSlots.framebuffer.documentTop;
+	const changed = applyMutations(termDOM.document);
+	if (top < 0 && !termDOMSlots.covered && !changed) {
+		return;
+	}
+	termDOMSlots.covered = false;
 	// Images drawn in pixels stay in pixels in the scrollback.
 	const graphics = termDOMSlots.framebuffer.colorDepth === "rgb"
 		? termDOMSlots.framebuffer.graphics
@@ -1861,7 +1893,9 @@ function flushDocument(termDOM: TermDOM): void {
 	// old frame held below. Never a full ED from the top. tmux archives a
 	// fully erased screen into the scrollback, which put the document there
 	// twice.
-	void cursorToRow(termDOMSlots.exchange, top + 1);
+	if (top >= 0) {
+		void cursorToRow(termDOMSlots.exchange, top + 1);
+	}
 	if (graphics !== null) {
 		const uploads = takeKittyUploads(graphics);
 		if (uploads) {
@@ -1935,19 +1969,26 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	// close() sealed the previous document. Start a fresh one below it.
 	const termDOMSlots = _(termDOM);
 	if (termDOMSlots.sealed) {
-		termDOMSlots.sealed = false;
 		scrollTo(termDOMSlots.framebuffer, 0);
 		repaintAll(termDOMSlots.framebuffer);
 		// detectAnchor reads a reply, so the listener must be attached.
 		if (termDOMSlots.transport.interactive) {
 			termDOM.attach();
-			// A terminal that does not answer leaves the anchor where it was,
-			// as at attach, and dispose() gives the question up.
-			await detectAnchor(termDOMSlots.exchange, NaN);
-			if (termDOMSlots.lifecycle === "disposed") {
-				return;
-			}
+			// A block written in the wait moved the cursor past the row asked
+			// for.
+			let seals: number;
+			do {
+				seals = termDOMSlots.seals;
+				// A terminal that does not answer leaves the anchor where it
+				// was, as at attach, and dispose() gives the question up.
+				await detectAnchor(termDOMSlots.exchange, NaN);
+				if (termDOMSlots.lifecycle === "disposed") {
+					return;
+				}
+			} while (seals !== termDOMSlots.seals);
 		}
+		termDOMSlots.sealed = false;
+		termDOMSlots.covered = false;
 	}
 
 	// The region starts at the anchor row, found asynchronously. A

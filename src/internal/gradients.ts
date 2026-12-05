@@ -105,10 +105,20 @@ function readGradientDirection(nodes: CSSTree.ValueNode[]): number | null {
 	return DIRECTION_ANGLES[corner] ?? null;
 }
 
+// generate() closes up the spaces between a function's arguments, which
+// are what separates a negative number from the one before it.
+function spellColor(node: CSSTree.ValueNode): string {
+	if (node.type !== "Function" && node.type !== "Parentheses") {
+		return CSSTree.generate(node as never).trim();
+	}
+	const inner = (node.children?.toArray() ?? []).map(spellColor).join(" ");
+	return `${node.type === "Function" ? node.name : ""}(${inner})`;
+}
+
 function readGradientColor(
 	node: CSSTree.ValueNode,
 ): {color: number; alpha: number; canvas?: boolean} | null {
-	const text = CSSTree.generate(node as never).trim().toLowerCase();
+	const text = spellColor(node).toLowerCase();
 	// A transparent stop still names a place on the line; the painter
 	// borrows its neighbour's channels so the fade does not run to black.
 	if (text === "transparent") {

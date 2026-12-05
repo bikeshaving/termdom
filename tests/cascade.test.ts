@@ -395,6 +395,64 @@ test("the text-decoration longhand underlines, not just the shorthand", async ()
 	dom.dispose();
 });
 
+test("a box's text decoration is drawn through its descendants, which cannot remove it", () => {
+	const dom = new TermDOM({colorDepth: 24});
+	// css-text-decor-3 §2.1: propagated, not inherited.
+	expect(
+		dom.renderANSI(
+			"<div style=\"text-decoration: line-through\">A" +
+				"<span style=\"text-decoration: none\">B</span>C</div>",
+		),
+	).toBe("\x1b[9mABC\x1b[0m\n");
+	// A descendant's own line is added to it.
+	expect(
+		dom.renderANSI(
+			"<div style=\"text-decoration: underline\">A" +
+				"<span style=\"text-decoration: line-through\">B</span>C</div>",
+		),
+	).toBe("\x1b[4mA\x1b[39;9mB\x1b[39;29mC\x1b[0m\n");
+	// An atomic inline and a box out of flow take none of it.
+	expect(
+		dom.renderANSI(
+			"<div style=\"text-decoration: underline\">A" +
+				"<span style=\"display: inline-block\">B</span>" +
+				"<span style=\"position: absolute; left: 4ch\">C</span></div>",
+		),
+	).toBe("\x1b[4mA\x1b[0mB\x1b[0m  C\x1b[0m\n");
+
+	dom.document.body.innerHTML = "<u><span id=\"in\">x</span></u>";
+	const inner = dom.document.getElementById("in")!;
+	expect(dom.window.getComputedStyle(inner).textDecorationLine).toBe("none");
+	dom.dispose();
+});
+
+test("a descendant in a box of its own follows a change to an ancestor's text decoration", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 3});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div id=\"outer\"><div><span>abc</span></div></div>";
+	await nextFrame(dom);
+	expect(terminal.getStaticANSI()).not.toContain("\x1b[4m");
+
+	dom.document.getElementById("outer")!.style.textDecoration = "underline";
+	await nextFrame(dom);
+	expect(terminal.getStaticANSI()).toContain("\x1b[4mabc");
+
+	dom.document.getElementById("outer")!.style.textDecoration = "";
+	await nextFrame(dom);
+	expect(terminal.getStaticANSI()).not.toContain("\x1b[4m");
+
+	dom.dispose();
+});
+
+test("del, ins and strike are drawn with their lines", () => {
+	const dom = new TermDOM({colorDepth: 24});
+	expect(dom.renderANSI("<del>a</del>")).toBe("\x1b[9ma\x1b[0m\n");
+	expect(dom.renderANSI("<strike>a</strike>")).toBe("\x1b[9ma\x1b[0m\n");
+	expect(dom.renderANSI("<ins>a</ins>")).toBe("\x1b[4ma\x1b[0m\n");
+	dom.dispose();
+});
+
 // ---- Inline border:none ----
 //
 // `none` and `hidden` are declarations like any other: element.style stores
@@ -1530,4 +1588,29 @@ test("a class selector matches the element's classes, ignoring case in quirks mo
 	expect(styles("p").paddingLeft).toBe("0px");
 	expect(styles("i").paddingTop).toBe("3px");
 	standards.dispose();
+});
+
+test("a flow-relative shorthand holding a var() fills the physical properties", async () => {
+	const dom = domFor(
+		"<style>:root { --s: 1px } " +
+			"#a { margin-inline: calc(var(--s) * 3); padding-block: var(--s) 2px; border-inline: var(--s) solid red } " +
+			"#b { direction: rtl; margin-inline: var(--s) 5px; inset-inline: var(--s) 4px; position: absolute }</style>" +
+			"<div id=\"a\"></div><div id=\"b\"></div>",
+	);
+	await nextFrame(dom);
+	const read = (id: string, property: string): string => dom.window
+		.getComputedStyle(dom.document.getElementById(id)!)
+		.getPropertyValue(property);
+	expect(read("a", "margin-left")).toBe("3px");
+	expect(read("a", "margin-right")).toBe("3px");
+	expect(read("a", "margin-inline-start")).toBe("3px");
+	expect(read("a", "padding-top")).toBe("1px");
+	expect(read("a", "padding-bottom")).toBe("2px");
+	expect(read("a", "border-left-width")).toBe("1px");
+	expect(read("a", "border-right-style")).toBe("solid");
+	expect(read("b", "margin-right")).toBe("1px");
+	expect(read("b", "margin-left")).toBe("5px");
+	expect(read("b", "right")).toBe("1px");
+	expect(read("b", "left")).toBe("4px");
+	dom.dispose();
 });

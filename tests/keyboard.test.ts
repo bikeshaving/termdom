@@ -3200,3 +3200,31 @@ test("Tab stops on a link whose only content is a block image", async () => {
 	expect(seen).toEqual(["picture", "text", "card"]);
 	dom.dispose();
 });
+
+// A sign-in field 48px tall drew its text and caret on its first row,
+// under the ring laid over the box.
+test("a one-line control taller than its line holds the line, and the caret, in the middle", async () => {
+	const terminal = new MockProcess({rows: 24, cols: 40});
+	const dom = new TermDOM({transport: transportFromProcess(terminal as any)});
+	const {document} = dom;
+	const row = (id: string): number => terminal.getPlainText().split("\n")
+		.findIndex((line) => line.includes(id));
+	for (const place of ["display: block", "display: inline-block", ""]) {
+		document.body.innerHTML =
+			"<div style=\"display: flex; flex-direction: column; align-items: flex-start\">" +
+			`<input id="a" value="field" style="${place}; height: 3px; border: 0">` +
+			`<input placeholder="hint" style="${place}; min-height: 5px; border: 0">` +
+			`<select style="${place}; height: 3px"><option>pick</option></select>` +
+			`<button style="${place}; height: 3px">press</button>` +
+			`<button style="${place}; height: 3px; width: 6ch">two lines</button>` +
+			`<textarea style="${place}; height: 3px; border: 0">area</textarea></div>`;
+		(document.getElementById("a") as HTMLInputElement).focus();
+		await nextFrame(dom);
+		expect([row("field"), row("hint"), row("pick"), row("press")])
+			.toEqual([1, 5, 9, 12]);
+		// What wraps, and a textarea, start at the top.
+		expect([row("two"), row("area")]).toEqual([14, 17]);
+		expect((terminal as any).terminal.buffer.active.cursorY).toBe(1);
+	}
+	dom.dispose();
+});

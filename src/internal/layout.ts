@@ -977,6 +977,11 @@ function toCellValue(
 	vertical: boolean,
 	element: Element,
 ): CSSValues.Value {
+	if (value.math) {
+		return toValue(
+			toCellLength({percentage: 0, math: value.math}, vertical, element),
+		);
+	}
 	return value.unit === "cell"
 		? toValue(toCellLength(value.value, vertical, element) as number)
 		: value;
@@ -4133,7 +4138,10 @@ function measureAtomicInline(
 		) {
 			boxModel.width = Math.max(
 				0,
-				(widthValue.percentage / 100) * availableWidth,
+				CSSValues.resolvePercentage(
+					toCellLength(widthValue, false, element) as typeof widthValue,
+					availableWidth,
+				),
 			);
 		} else if (widthValue !== null && typeof widthValue === "object") {
 			const fallback = getElementDefaults(element)?.width;
@@ -4253,7 +4261,7 @@ function measureAtomicInline(
 		Number.isFinite(availableWidth) &&
 		availableWidth < Number.MAX_SAFE_INTEGER
 	) {
-		maxWidthCap = (maxWidthValue.percentage / 100) * availableWidth;
+		maxWidthCap = CSSValues.resolvePercentage(maxWidthValue, availableWidth);
 	}
 	if (maxWidthCap !== undefined) {
 		const cap = Math.max(0, maxWidthCap - horizontalBoxSpace);
@@ -5227,7 +5235,42 @@ function buildLines(
 		lineStart = bestBreak;
 	}
 
+	// A control of one line taller than the line holds it in the middle,
+	// as a browser's does.
+	if (lines.length === 1) {
+		const spare = getControlRows(block) - currentY;
+		if (spare > 0) {
+			lines[0].y += Math.floor(spare / 2);
+			currentY += spare;
+		}
+	}
+
 	return {lines: fitToLength(lines), wrapped, height: currentY};
+}
+
+const ONE_LINE_CONTROLS = new Set(["button", "input", "select"]);
+
+// The rows a one-line control's own height leaves its line, or 0.
+function getControlRows(element: Element): number {
+	// A flex or grid control places its items itself.
+	if (
+		!ONE_LINE_CONTROLS.has(getHTMLLocalName(element) as string) ||
+		hasItemChildren(getLayoutDisplay(element))
+	) {
+		return 0;
+	}
+	const height = getCellBlockSize(element, "height");
+	const minHeight = getCellBlockSize(element, "min-height");
+	const outer = Math.max(
+		typeof height === "number" ? height : 0,
+		typeof minHeight === "number" ? minHeight : 0,
+	);
+	const box = getBoxModel(element);
+	return outer -
+		box.paddingTop -
+		box.paddingBottom -
+		box.borderTopWidth -
+		box.borderBottomWidth;
 }
 
 // css2 §10.8: each box on a line is placed by its vertical-align, text on
@@ -5519,7 +5562,7 @@ export function getLineIndent(
 	}
 	return containerWidth === undefined
 		? 0
-		: (parsed.percentage / 100) * containerWidth;
+		: CSSValues.resolvePercentage(parsed, containerWidth);
 }
 
 function findInlineBlockSegment(
@@ -8393,7 +8436,8 @@ export function isStackingContext(element: Element): boolean {
 // stacking context too (css-contain-2 §3.2, §3.3).
 function isIsolated(element: Element): boolean {
 	return getComputedValue(element, "isolation") === "isolate" ||
-		hasLayoutOrPaintContainment(element);
+		hasLayoutOrPaintContainment(element) ||
+		getComputedValue(element, "clip-path").startsWith("inset(");
 }
 
 // What paints in its stacking context's layers rather than in flow: a
@@ -9540,6 +9584,52 @@ function getClipPropertyRect(
 	layout: Layout,
 	element: Element,
 ): ClipRect | null {
+	return intersectClips(
+		getClipRect(layout, element),
+		getInsetClipRect(layout, element),
+	);
+}
+
+// clip-path's inset(): the border box cut in from each edge, the four
+// written as a margin's are (css-shapes-1 §3.1). Its corners are square
+// here, and the other shapes are not rectangles, so they clip nothing.
+function getInsetClipRect(layout: Layout, element: Element): ClipRect | null {
+	const value = getComputedValue(element, "clip-path");
+	const rect = value.startsWith("inset(") && value.endsWith(")")
+		? layout.getRect(element)
+		: null;
+	if (rect === null) {
+		return null;
+	}
+	const parts = value.slice(6, -1).split(/\bround\b/)[0].trim().split(/\s+/);
+	if (parts.length < 1 || parts.length > 4) {
+		return null;
+	}
+	const edge = (index: number, vertical: boolean): number => {
+		const parsed = toCellLength(
+			CSSValues.parseSignedUnitValue(parts[index]),
+			vertical,
+			element,
+		);
+		return typeof parsed === "number"
+			? parsed
+			: parsed === null
+				? 0
+				: CSSValues.resolvePercentage(
+					parsed,
+					vertical ? rect.height : rect.width,
+				);
+	};
+	const right = parts.length > 1 ? 1 : 0;
+	return {
+		top: rect.top + edge(0, true),
+		right: rect.left + rect.width - edge(right, false),
+		bottom: rect.top + rect.height - edge(parts.length > 2 ? 2 : 0, true),
+		left: rect.left + edge(parts.length > 3 ? 3 : right, false),
+	};
+}
+
+function getClipRect(layout: Layout, element: Element): ClipRect | null {
 	const value = getComputedValue(element, "clip");
 	if (!value.startsWith("rect(") || !value.endsWith(")")) {
 		return null;
