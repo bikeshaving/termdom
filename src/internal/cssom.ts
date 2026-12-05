@@ -236,7 +236,13 @@ export function toCellLength(
 	vertical: boolean,
 	node: Node,
 ): CSSValues.UnitValue {
-	return typeof value === "number" ? cellsFromPx(value, vertical, node) : value;
+	if (typeof value === "number") {
+		return cellsFromPx(value, vertical, node);
+	}
+	const factor = value?.math ? cellsFromPx(1, vertical, node) : 1;
+	return value?.math && factor !== 1
+		? {percentage: 0, math: CSSValues.scaleLengthMath(value.math, factor)}
+		: value;
 }
 
 // A border a terminal draws is a line of glyphs, so a border that is

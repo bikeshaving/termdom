@@ -1022,6 +1022,11 @@ function toCellValue(
 	vertical: boolean,
 	element: Element,
 ): CSSValues.Value {
+	if (value.math) {
+		return toValue(
+			toCellLength({percentage: 0, math: value.math}, vertical, element),
+		);
+	}
 	return value.unit === "cell"
 		? toValue(toCellLength(value.value, vertical, element) as number)
 		: value;
@@ -4182,7 +4187,10 @@ function measureAtomicInline(
 		) {
 			boxModel.width = Math.max(
 				0,
-				(widthValue.percentage / 100) * availableWidth,
+				CSSValues.resolvePercentage(
+					toCellLength(widthValue, false, element) as typeof widthValue,
+					availableWidth,
+				),
 			);
 		} else if (widthValue !== null && typeof widthValue === "object") {
 			const fallback = getElementDefaults(element)?.width;
@@ -4302,7 +4310,7 @@ function measureAtomicInline(
 		Number.isFinite(availableWidth) &&
 		availableWidth < Number.MAX_SAFE_INTEGER
 	) {
-		maxWidthCap = (maxWidthValue.percentage / 100) * availableWidth;
+		maxWidthCap = CSSValues.resolvePercentage(maxWidthValue, availableWidth);
 	}
 	if (maxWidthCap !== undefined) {
 		const cap = Math.max(0, maxWidthCap - horizontalBoxSpace);
@@ -5625,7 +5633,7 @@ export function getLineIndent(
 	}
 	return containerWidth === undefined
 		? 0
-		: (parsed.percentage / 100) * containerWidth;
+		: CSSValues.resolvePercentage(parsed, containerWidth);
 }
 
 function findInlineBlockSegment(

@@ -25,3 +25,69 @@ test("a percentage resolves against the containing block, not the root", async (
 	expect(rect("absolute").left).toBe(5);
 	dom.dispose();
 });
+
+test("a math function holding a percentage resolves against the containing block", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 20}).transport,
+		html: `<!DOCTYPE html><html><body style="margin: 0">
+			<div style="width: 40ch">
+				<div id="calc" style="width: calc(50% - 4ch)">a</div>
+				<div id="min" style="width: min(100%, 16ch)">a</div>
+				<div id="max" style="width: max(50%, 16ch)">a</div>
+				<div id="clamp" style="width: clamp(8ch, 50%, 12ch)">a</div>
+				<div id="nested" style="width: calc(min(100%, 16ch) * 2 + 2ch)">a</div>
+				<div id="absolute" style="width: min(16ch, 32ch)">a</div>
+				<div id="cap" style="max-width: min(50%, 30ch)">a</div>
+				<div id="floor" style="width: 4ch; min-width: calc(25% + 2ch)">a</div>
+				<div id="padded" style="padding-left: calc(10% + 1ch)"><div id="inside">a</div></div>
+				<div id="negative" style="width: calc(10% - 20ch)">a</div>
+				<input id="input" style="width: calc(100% - 10ch)">
+			</div>
+			<div style="display: flex; width: 40ch">
+				<div id="item" style="width: calc(50% - 4ch)">a</div>
+				<div id="basis" style="flex: 0 0 min(100%, 10ch)">a</div>
+			</div>
+			<div style="position: relative; width: 40ch; height: 1px">
+				<div id="inset" style="position: absolute; left: calc(50% - 4ch); width: min(50%, 6ch)">a</div>
+			</div>
+		</body></html>`,
+	});
+	await nextFrame(dom);
+	const rect = (id: string): DOMRect =>
+		dom.document.getElementById(id)!.getBoundingClientRect();
+	expect(rect("calc").width).toBe(16);
+	expect(rect("min").width).toBe(16);
+	expect(rect("max").width).toBe(20);
+	expect(rect("clamp").width).toBe(12);
+	expect(rect("nested").width).toBe(34);
+	expect(rect("absolute").width).toBe(16);
+	expect(rect("cap").width).toBe(20);
+	expect(rect("floor").width).toBe(12);
+	expect(rect("inside").left).toBe(5);
+	expect(rect("negative").width).toBe(0);
+	expect(rect("input").width).toBe(30);
+	expect(rect("item").width).toBe(16);
+	expect(rect("basis").width).toBe(10);
+	expect(rect("inset").left).toBe(16);
+	expect(rect("inset").width).toBe(6);
+	dom.dispose();
+});
+
+test("a math function's lengths are px where a cell is more than one", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 20}).transport,
+		cellSize: {width: 8, height: 16},
+		html: `<!DOCTYPE html><html><body style="margin: 0">
+			<div id="min" style="width: min(100%, 160px)">a</div>
+			<div id="calc" style="width: calc(50% - 16px)">a</div>
+			<input id="input" style="width: calc(100% - 80px)">
+		</body></html>`,
+	});
+	await nextFrame(dom);
+	const rect = (id: string): DOMRect =>
+		dom.document.getElementById(id)!.getBoundingClientRect();
+	expect(rect("min").width).toBe(160);
+	expect(rect("calc").width).toBe(304);
+	expect(rect("input").width).toBe(560);
+	dom.dispose();
+});

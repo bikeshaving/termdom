@@ -130,7 +130,37 @@ export const NO_TRANSLATION: Translation = Object.freeze({
 	yPercent: 0,
 });
 
-type Length = number | "auto" | {percentage: number} | undefined | null;
+type Length =
+	number |
+	"auto" |
+	{percentage: number; math?: CSSValues.LengthMath} |
+	undefined |
+	null;
+
+export function resolveLengthMath(
+	math: CSSValues.LengthMath,
+	basis: number,
+): number {
+	switch (math.type) {
+		case "linear":
+			return math.length + (math.percent / 100) * basis;
+		case "scale":
+			return resolveLengthMath(math.term, basis) * math.factor;
+		case "sum":
+			return math.terms.reduce(
+				(total, term) => total + resolveLengthMath(term, basis),
+				0,
+			);
+		case "min":
+			return Math.min(
+				...math.terms.map((term) => resolveLengthMath(term, basis)),
+			);
+		case "max":
+			return Math.max(
+				...math.terms.map((term) => resolveLengthMath(term, basis)),
+			);
+	}
+}
 
 export function resolveValue(
 	value: CSSValues.Value,
@@ -140,7 +170,12 @@ export function resolveValue(
 		case "cell":
 			return value.value;
 		case "percent":
-			return Number.isNaN(ownerSize) ? NaN : (value.value * ownerSize) / 100;
+			if (Number.isNaN(ownerSize)) {
+				return NaN;
+			}
+			return value.math
+				? resolveLengthMath(value.math, ownerSize)
+				: (value.value * ownerSize) / 100;
 		default:
 			return NaN;
 	}
@@ -1230,7 +1265,9 @@ export function toValue(input: Length): CSSValues.Value {
 		return UNDEFINED_VALUE;
 	}
 	if (typeof input === "object") {
-		return internValue(internedPercents, "percent", input.percentage);
+		return input.math
+			? {unit: "percent", value: 0, math: input.math}
+			: internValue(internedPercents, "percent", input.percentage);
 	}
 	if (typeof input === "number") {
 		return Number.isNaN(input)
