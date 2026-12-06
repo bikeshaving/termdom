@@ -23,7 +23,8 @@ roughly browser size.</p><table><thead><tr><th>Value</th><th>One cell is</th></t
 to answer, and TermDOM asks again when the font is zoomed.</p><p>At any cell size, box edges round to the nearest cell, borders are at
 least one cell, <code>1ch</code> and <code>1lh</code> are one cell, and <code>1ic</code> is two
 columns. Stylesheets written in <code>ch</code> and <code>lh</code> look the same at every
-cell size.</p></li><li><p><code>devicePixelRatio?: &quot;auto&quot; | number</code>: how many of the terminal&#039;s
+cell size. The styling guide says
+<a href="/guides/styling/#thin-borders-at-larger-cell-sizes">how thin borders are drawn</a>.</p></li><li><p><code>devicePixelRatio?: &quot;auto&quot; | number</code>: how many of the terminal&#039;s
 pixels make one CSS pixel, as <code>window.devicePixelRatio</code> and
 <code>@media (resolution)</code> report. An <code>&quot;auto&quot;</code> cell is the terminal&#039;s cell
 divided by it, and images, whose pixels are CSS pixels, are sized by
