@@ -202,17 +202,17 @@ test("a translucent pixel blends over the image's own background", async () => {
 	dom.dispose();
 });
 
-test("the natural size in cells follows the cell size the terminal reports", async () => {
+test("the natural size in cells follows the shape of the cell the terminal reports", async () => {
 	// 40 by 40 pixels: 5 by 3 cells under the 8 by 16 guess (40 / 16 rounds
-	// to 3), 4 by 2 under 10 by 20 cells.
+	// to 3), 5 by 2 under 10 by 25 cells, which are 8 by 20 CSS pixels.
 	const square = png(40, 40, () => RED);
 	const {dom, document} = await mount(`<img src="${square}">`, {
-		cellPixels: [10, 20],
+		cellPixels: [10, 25],
 	});
 	const image = document.querySelector("img")!;
 	await loaded(image);
-	await until(() => image.getBoundingClientRect().width === 4);
-	expect(image.getBoundingClientRect().width).toBe(4);
+	await until(() => image.getBoundingClientRect().height === 2);
+	expect(image.getBoundingClientRect().width).toBe(5);
 	expect(image.getBoundingClientRect().height).toBe(2);
 	dom.dispose();
 
@@ -993,10 +993,9 @@ test("an image at 100% stops where its cell does, short of the border", async ()
 	}
 });
 
-// Under the unit cell the page's lengths do not follow the terminal's
-// cell, but an image's pixels still divide by it, so a font zoom resizes
-// the image.
-test("a font zoom resizes an image under the unit cell", async () => {
+// An image's pixels are CSS pixels, eight to a cell across in any font,
+// so a font zoom leaves the image the cells it had.
+test("a font zoom keeps an image's cells under the unit cell", async () => {
 	const square = png(40, 40, () => RED);
 	const terminal = new MockProcess({cols: 40, rows: 12});
 	const cell = {ask: "\x1b[16t", reply: "\x1b[6;20;10t"};
@@ -1011,20 +1010,23 @@ test("a font zoom resizes an image under the unit cell", async () => {
 	await loaded(image);
 	await nextFrame(dom);
 	const before = image.getBoundingClientRect();
-	expect([before.width, before.height]).toEqual([4, 2]);
+	expect([before.width, before.height]).toEqual([5, 3]);
 
 	// Zoomed in: each cell twice as many pixels.
 	cell.reply = "\x1b[6;40;20t";
 	terminal.resize(20, 6);
 	(terminal as any).emit("SIGWINCH");
-	for (let waited = 0; waited < 2000; waited += 25) {
+	for (
+		let waited = 0;
+		dom.window.devicePixelRatio !== 2.5 && waited < 2000;
+		waited += 25
+	) {
 		await new Promise((resolve) => setTimeout(resolve, 25));
-		if (image.getBoundingClientRect().width !== 4) {
-			break;
-		}
 	}
+	await nextFrame(dom);
+	expect(dom.window.devicePixelRatio).toBe(2.5);
 	const after = image.getBoundingClientRect();
-	expect([after.width, after.height]).toEqual([2, 1]);
+	expect([after.width, after.height]).toEqual([5, 3]);
 	dom.dispose();
 });
 

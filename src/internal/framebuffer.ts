@@ -2427,10 +2427,7 @@ export class Framebuffer {
 	scrollRow: number;
 	documentTopRow: number;
 	cellSize: {width: number; height: number};
-	// The grid the cell was last reported at.
-	cellGrid: {cols: number; rows: number};
-	// Device pixels a CSS pixel, guessed from the first cell the terminal
-	// reports and kept, so a font zoom is not taken for another screen.
+	// Device pixels a CSS pixel, from the width of the reported cell.
 	pixelRatio: number | null;
 	writer: FrameWriter;
 	frameScroll: number;
@@ -2468,7 +2465,6 @@ export class Framebuffer {
 		this.scrollRow = 0;
 		this.documentTopRow = 0;
 		this.cellSize = {...GUESSED_CELL_PIXELS};
-		this.cellGrid = {cols, rows};
 		this.pixelRatio = null;
 		this.frameScroll = 0;
 		this.dirty = true;
@@ -2581,57 +2577,15 @@ export function scrollTo(framebuffer: Framebuffer, row: number): void {
 	framebuffer.scrollRow = next;
 }
 
-// Terminals report no pixel ratio. Most report cells in device pixels,
-// and text at one device pixel a CSS pixel is rarely set in a cell
-// taller than this.
-const HIGH_DENSITY_CELL_HEIGHT = 24;
-
-function guessPixelRatio(height: number): number {
-	return height > HIGH_DENSITY_CELL_HEIGHT ? 2 : 1;
-}
-
-// How far a cell's size may be from twice or half the last one, on both
-// axes, and still be taken for a move between a 1x and a 2x screen. A move
-// between other densities, such as 1.5x or 3x, is not recognized, and the
-// guess stays.
-const SCREEN_CHANGE_MIN = 1.8;
-const SCREEN_CHANGE_MAX = 2.2;
-
-function isScreenChangeFactor(factor: number): boolean {
-	return (
-		(factor >= SCREEN_CHANGE_MIN && factor <= SCREEN_CHANGE_MAX) ||
-		(factor >= 1 / SCREEN_CHANGE_MAX && factor <= 1 / SCREEN_CHANGE_MIN)
-	);
-}
-
-// A window moved between a 1x and a 2x screen keeps its rows and columns
-// and reports a cell about twice or half as large on both axes. A font
-// zoom changes the rows and columns with the cell, and a terminal that
-// keeps them through a zoom, as iTerm2 does, changes the cell by less.
-function isScreenChange(
-	framebuffer: Framebuffer,
-	width: number,
-	height: number,
-): boolean {
-	const {cellSize, cellGrid} = framebuffer;
-	if (
-		cellGrid.cols !== framebuffer.colCount ||
-		cellGrid.rows !== framebuffer.rowCount
-	) {
-		return false;
-	}
-	const x = width / cellSize.width;
-	const y = height / cellSize.height;
-	return isScreenChangeFactor(x) &&
-		isScreenChangeFactor(y) &&
-		(x > 1) === (y > 1);
-}
+// Terminals report no pixel ratio, and a cell's pixels cannot tell a
+// small font on a dense screen from a large one on a plain screen. So a
+// cell is taken to be this many CSS pixels wide, as a character of 16px
+// text is, and the ratio is what that leaves.
+const CELL_CSS_WIDTH = 8;
 
 /**
  * XTWINOPS answered. Whatever was painted against the guess repaints.
  * Whether the size changed, which images sized from it need to know.
- * The ratio is guessed from the first cell and kept through a font zoom,
- * and guessed again when the window moves to another screen.
  */
 export function adoptCellPixels(
 	framebuffer: Framebuffer,
@@ -2639,16 +2593,7 @@ export function adoptCellPixels(
 	height: number,
 ): boolean {
 	const cell = framebuffer.cellSize;
-	if (
-		framebuffer.pixelRatio === null ||
-		isScreenChange(framebuffer, width, height)
-	) {
-		framebuffer.pixelRatio = guessPixelRatio(height);
-	}
-	framebuffer.cellGrid = {
-		cols: framebuffer.colCount,
-		rows: framebuffer.rowCount,
-	};
+	framebuffer.pixelRatio = width / CELL_CSS_WIDTH;
 	if (cell.width === width && cell.height === height) {
 		return false;
 	}

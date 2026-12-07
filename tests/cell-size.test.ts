@@ -480,18 +480,19 @@ test("a mouse event reports the cell's corner in CSS pixels", async () => {
 
 test("auto takes the size the terminal reports before the first frame", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 10});
-	scriptReplies(terminal, [{ask: "\x1b[16t", reply: "\x1b[6;20;10t"}]);
+	// 8 by 20 CSS pixels, where the cell assumed until then is 8 by 16.
+	scriptReplies(terminal, [{ask: "\x1b[16t", reply: "\x1b[6;25;10t"}]);
 	const dom = new TermDOM({
 		transport: terminal.transport,
 		colorDepth: "rgb",
 		cellSize: "auto",
 	});
-	const widths: number[] = [];
-	dom.window.requestAnimationFrame(() => widths.push(dom.window.innerWidth));
+	const heights: number[] = [];
+	dom.window.requestAnimationFrame(() => heights.push(dom.window.innerHeight));
 	await dom.attach();
 	await nextFrame(dom);
-	expect(widths).toEqual([400]);
-	expect(dom.window.innerHeight).toBe(200);
+	expect(heights).toEqual([200]);
+	expect(dom.window.innerWidth).toBe(320);
 	dom.dispose();
 });
 
@@ -534,7 +535,7 @@ test("a font zoom is one resize, at the new cell", async () => {
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
 	await new Promise((resolve) => setTimeout(resolve, 100));
-	expect(sizes).toEqual([[400, 200]]);
+	expect(sizes).toEqual([[640, 320]]);
 	dom.dispose();
 });
 
@@ -959,9 +960,9 @@ test("a font zoom under the unit cell is a cellchange", async () => {
 	dom.dispose();
 });
 
-test("auto halves a Retina terminal's 15 by 31 device-pixel cell, as a browser at devicePixelRatio 2 does", async () => {
+test("an auto cell is 8 CSS pixels wide, and the ratio is the rest of the terminal's cell", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 10});
-	scriptReplies(terminal, [{ask: "\x1b[16t", reply: "\x1b[6;31;15t"}]);
+	scriptReplies(terminal, [{ask: "\x1b[16t", reply: "\x1b[6;34;16t"}]);
 	const dom = new TermDOM({
 		transport: terminal.transport,
 		colorDepth: "rgb",
@@ -970,25 +971,33 @@ test("auto halves a Retina terminal's 15 by 31 device-pixel cell, as a browser a
 	await dom.attach();
 	await nextFrame(dom);
 	expect(dom.window.devicePixelRatio).toBe(2);
-	expect(dom.window.innerWidth).toBe(300);
-	expect(dom.window.innerHeight).toBe(155);
+	expect(dom.window.innerWidth).toBe(320);
+	expect(dom.window.innerHeight).toBe(170);
 	expect(dom.window.matchMedia("(resolution: 2dppx)").matches).toBe(true);
 	dom.dispose();
 });
 
-test("a 20-pixel cell is taken as one device pixel a CSS pixel", async () => {
-	const terminal = new MockProcess({cols: 40, rows: 10});
-	scriptReplies(terminal, [{ask: "\x1b[16t", reply: "\x1b[6;20;10t"}]);
-	const dom = new TermDOM({
-		transport: terminal.transport,
-		colorDepth: "rgb",
-		cellSize: "auto",
-	});
-	await dom.attach();
-	await nextFrame(dom);
-	expect(dom.window.devicePixelRatio).toBe(1);
-	expect(dom.window.innerWidth).toBe(400);
-	dom.dispose();
+test("a small font on a dense screen lays out as a large font on a plain one does", async () => {
+	const widths: number[] = [];
+	for (const reply of ["\x1b[6;23;11t", "\x1b[6;46;22t", "\x1b[6;17;8t"]) {
+		const terminal = new MockProcess({cols: 100, rows: 10});
+		scriptReplies(terminal, [{ask: "\x1b[16t", reply}]);
+		const dom = new TermDOM({
+			transport: terminal.transport,
+			colorDepth: "rgb",
+			cellSize: "auto",
+		});
+		dom.document.body.innerHTML =
+			'<div style="width: 550px; height: 16px"></div>';
+		await dom.attach();
+		await nextFrame(dom);
+		expect(dom.window.innerWidth).toBe(800);
+		widths.push(
+			dom.document.querySelector("div")!.getBoundingClientRect().width,
+		);
+		dom.dispose();
+	}
+	expect(widths).toEqual([552, 552, 552]);
 });
 
 test("a devicePixelRatio the program gives divides the auto cell", async () => {
@@ -1019,7 +1028,7 @@ test("a devicePixelRatio that is not one throws", () => {
 	}
 });
 
-test("the guessed ratio stays through a font zoom", async () => {
+test("a font zoom changes the ratio and the viewport, as a browser's zoom does", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 10});
 	const cell = {ask: "\x1b[16t", reply: "\x1b[6;32;16t"};
 	scriptReplies(terminal, [cell]);
@@ -1030,6 +1039,7 @@ test("the guessed ratio stays through a font zoom", async () => {
 	});
 	await dom.attach();
 	await nextFrame(dom);
+	expect(dom.window.devicePixelRatio).toBe(2);
 	expect(dom.window.innerWidth).toBe(320);
 	const sizes: Array<[number, number]> = [];
 	dom.window.addEventListener("resize", () => {
@@ -1041,12 +1051,12 @@ test("the guessed ratio stays through a font zoom", async () => {
 	for (let waited = 0; sizes.length === 0 && waited < 2000; waited += 25) {
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
-	expect(dom.window.devicePixelRatio).toBe(2);
-	expect(sizes).toEqual([[320, 160]]);
+	expect(dom.window.devicePixelRatio).toBe(1.25);
+	expect(sizes).toEqual([[512, 256]]);
 	dom.dispose();
 });
 
-test("the ratio is guessed again when the window moves to another screen", async () => {
+test("the ratio follows the window to another screen", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 10});
 	const cell = {ask: "\x1b[16t", reply: "\x1b[6;34;16t"};
 	scriptReplies(terminal, [cell]);
@@ -1104,32 +1114,5 @@ test("an iframe follows its page's ratio to another screen", async () => {
 	}
 	await nextFrame(dom);
 	expect(frame.contentWindow!.devicePixelRatio).toBe(1);
-	dom.dispose();
-});
-
-test("a font zoom that doubles the cell keeps the ratio", async () => {
-	const terminal = new MockProcess({cols: 40, rows: 10});
-	const cell = {ask: "\x1b[16t", reply: "\x1b[6;17;8t"};
-	scriptReplies(terminal, [cell]);
-	const dom = new TermDOM({
-		transport: terminal.transport,
-		colorDepth: "rgb",
-		cellSize: "auto",
-	});
-	await dom.attach();
-	await nextFrame(dom);
-	expect(dom.window.devicePixelRatio).toBe(1);
-	const sizes: Array<[number, number]> = [];
-	dom.window.addEventListener("resize", () => {
-		sizes.push([dom.window.innerWidth, dom.window.innerHeight]);
-	});
-	cell.reply = "\x1b[6;34;16t";
-	terminal.resize(20, 5);
-	(terminal as any).emit("SIGWINCH");
-	for (let waited = 0; sizes.length === 0 && waited < 2000; waited += 25) {
-		await new Promise((resolve) => setTimeout(resolve, 25));
-	}
-	expect(dom.window.devicePixelRatio).toBe(1);
-	expect(sizes).toEqual([[320, 170]]);
 	dom.dispose();
 });
