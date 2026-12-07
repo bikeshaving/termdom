@@ -41,7 +41,7 @@ Options:
   | `{width, height}` | The given size, 0.01 to 1000 px a side |
 
   With `"auto"`, the first frame waits up to a second for the terminal
-  to answer, and TermDOM asks again when the font is zoomed.
+  to answer, and TermDOM asks again when the terminal is resized.
 
   At any cell size, box edges round to the nearest cell, borders are at
   least one cell, `1ch` and `1lh` are one cell, and `1ic` is two
@@ -52,13 +52,11 @@ Options:
   pixels make one CSS pixel, as `window.devicePixelRatio` and
   `@media (resolution)` report. An `"auto"` cell is the terminal's cell
   divided by it, and images, whose pixels are CSS pixels, are sized by
-  it too. With `"auto"` (default) it's a guess, since terminals don't
-  report one: 2 when the first cell the terminal reports is taller than
-  24 pixels, as terminals on Retina and other high-density screens
-  report, and 1 otherwise. A font zoom keeps the guess. When the cell
-  doubles or halves on both axes, as when the window moves to a screen
-  of another density, it's guessed again. A number from 0.25 to 16
-  sets it.
+  it too. Terminals don't report one, so with `"auto"` (default) it's
+  the width of the terminal's cell over 8. An `"auto"` cell is then 8 px
+  wide in any font and as tall as the terminal's cell is in proportion,
+  and a font zoom changes the ratio, as a browser's zoom does. It's 1
+  when the terminal reports no cell. A number from 0.25 to 16 sets it.
 
 - `csp?: string`: a `Content-Security-Policy` that limits what markup
   may load. Without it, everything loads. Set one for untrusted markup;

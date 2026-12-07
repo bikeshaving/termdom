@@ -307,7 +307,7 @@ export function getPixelRatioSetting(
 }
 
 /**
- * The pixel ratio the framebuffer drawing the node's document guessed,
+ * The pixel ratio of the framebuffer drawing the node's document,
  * or null for a document no TermDOM draws.
  */
 export function getGuessedPixelRatio(node: globalThis.Node): number | null {

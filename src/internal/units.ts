@@ -24,7 +24,7 @@ export const UNIT_CELL: Readonly<CellSize> = {width: 1, height: 1};
 export type CellSizeSetting = "unit" | "auto" | Readonly<CellSize>;
 
 /**
- * How many of the terminal's pixels make a CSS pixel: guessed from the
+ * How many of the terminal's pixels make a CSS pixel: taken from the
  * cell the terminal reports, or a number the program gives.
  */
 export type PixelRatioSetting = "auto" | number;

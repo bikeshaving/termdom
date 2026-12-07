@@ -250,9 +250,9 @@ export interface TermDOMOptions {
 	 * and a border that is there at all is one cell wide.
 	 *
 	 * - `"unit"` (the default): a cell is one CSS pixel each way.
-	 * - `"auto"`: the size the terminal reports, asked for before the
-	 *   first frame, which waits a second at most. 8 by 16 when it cannot
-	 *   answer, as on a pipe.
+	 * - `"auto"`: the size the terminal reports over `devicePixelRatio`,
+	 *   asked for before the first frame, which waits a second at most.
+	 *   8 by 16 when it cannot answer, as on a pipe.
 	 * - `{width, height}`: that size, each from 0.01 to 1000.
 	 */
 	cellSize?: "unit" | "auto" | CellSize;
@@ -263,12 +263,11 @@ export interface TermDOMOptions {
 	 * `"auto"` cell is the terminal's reported cell divided by it, and an
 	 * image's pixels are CSS pixels, so it sets how large both are.
 	 *
-	 * - `"auto"` (the default): a guess, since terminals report no ratio.
-	 *   2 when the first cell the terminal reports is taller than 24
-	 *   pixels, as terminals on high-density screens report, and 1
-	 *   otherwise. A font zoom keeps it. A cell that doubles or halves
-	 *   on both axes, as when the window moves to a screen of another
-	 *   density, is guessed again.
+	 * - `"auto"` (the default): the width of the cell the terminal
+	 *   reports over 8, since terminals report no ratio. The `"auto"`
+	 *   cell is then 8 CSS pixels wide in any font, and as tall as the
+	 *   terminal's cell is in proportion. A font zoom changes the ratio,
+	 *   as a browser's zoom does. 1 when the terminal reports no cell.
 	 * - A number from 0.25 to 16.
 	 */
 	devicePixelRatio?: "auto" | number;
