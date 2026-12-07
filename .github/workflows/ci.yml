@@ -65,6 +65,36 @@ jobs:
       - name: Test on Node
         run: node node_modules/@b9g/libuild/cli.js test -p node --timeout ${{ runner.os == 'Windows' && 600000 || 180000 }}
 
+  # A program on a real Windows console: ConPTY, through node-pty. It is an
+  # optional peer, which the lockfile leaves out, so it is installed beside
+  # the checkout and the test is told where. Everywhere else the test skips
+  # for want of it.
+  console:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+
+      - run: bun install --frozen-lockfile
+
+      - name: Install node-pty
+        run: npm install --prefix "${{ runner.temp }}\pty" node-pty@1.1.0
+
+      - name: Test on the console
+        env:
+          TERMDOM_NODE_PTY: ${{ runner.temp }}\pty\node_modules\node-pty
+          TERMDOM_CONSOLE_REQUIRED: "1"
+        run: node node_modules/@b9g/libuild/cli.js test -p node --timeout 180000 tests/console.test.ts
+
   bun:
     runs-on: ${{ matrix.os }}
     strategy:
