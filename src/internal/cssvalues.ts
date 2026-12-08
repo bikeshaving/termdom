@@ -2789,6 +2789,18 @@ export function expandShorthands(
 						DECORATION_STYLE_KEYWORDS.has(toASCIILowercase(token)),
 					);
 				out["text-decoration-style"] = style ?? "solid";
+				// A color left out is reset to currentcolor.
+				out["text-decoration-color"] =
+					(
+						traced
+							? traced.find((component) =>
+								component.terms.includes("text-decoration-color"),
+							)?.text
+							: values.find((token) =>
+								parseColor(token) !== null ||
+							toASCIILowercase(token) === "currentcolor",
+							)
+					) ?? "currentcolor";
 				break;
 			}
 		}
