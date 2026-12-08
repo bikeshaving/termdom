@@ -473,3 +473,65 @@ test("an appended rule in a layer the page declared restyles only what it matche
 	expect(restyled.map((element) => element.localName)).toEqual(["p"]);
 	dom.dispose();
 });
+
+// Each rule's subject is held by elements the walk judges, and a subject
+// no name or key narrows is judged everywhere.
+for (
+	const [name, css, selector] of [
+		["an id", "#deep { padding-left: 1px }", "#deep"],
+		["a second class", ".x.s2 { padding-left: 1px }", ".s2"],
+		["an attribute", "[data-k] { padding-left: 1px }", "[data-k]"],
+		["a name", "li { padding-left: 1px }", "li"],
+		["one of names", ":is(h2, b) { padding-left: 1px }", "h2, b"],
+		["the root", ":root { padding-left: 1px }", ":root"],
+		["no key", ".s1 > * { padding-left: 1px }", ".s1 > *"],
+		["a name's ::after", "h2::after { content: \"!\" }", "h2"],
+		["a class's ::before", ".s2::before { content: \"!\" }", ".s2"],
+	] as const
+) {
+	test(`an appended rule whose subject is ${name} restyles what it matches`, async () => {
+		const {dom, terminal, document} = await mount(
+			BASE + article(4) + "<p id=deep data-k=1>d</p>",
+		);
+		document.querySelector(".s2")!.classList.add("x");
+		await nextFrame(dom);
+		const restyled = await restyledBy(dom, document, css);
+		for (const element of document.querySelectorAll(selector)) {
+			expect(restyled).toContain(element);
+		}
+		await expectAsFresh(dom, terminal);
+		dom.dispose();
+	});
+}
+
+test("an appended rule restyles an element whose name it spells in another case", async () => {
+	const {dom, document} = await mount("<p>x</p>");
+	const upper = document.createElementNS(
+		"http://www.w3.org/1999/xhtml",
+		"ASIDE",
+	);
+	upper.textContent = "a";
+	document.body.append(upper);
+	await nextFrame(dom);
+	addSheet(document, "aside { color: red }");
+	await nextFrame(dom);
+	expect(dom.window.getComputedStyle(upper).color).toBe(RED);
+	dom.dispose();
+});
+
+test("an appended rule in a quirks document matches classes in any case", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html: "<p class=note id=n>x</p>",
+	});
+	const document = dom.document as unknown as Document;
+	expect(document.compatMode).toBe("BackCompat");
+	dom.attach();
+	await nextFrame(dom);
+	addSheet(document, ".NOTE { color: red }");
+	await nextFrame(dom);
+	expect(dom.window.getComputedStyle(document.getElementById("n")!).color)
+		.toBe(RED);
+	dom.dispose();
+});

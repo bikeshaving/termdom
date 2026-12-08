@@ -2480,8 +2480,7 @@ function terminalResized(
 	applyMutations(window.document);
 	resize(framebuffer, height, width);
 	session.layout.resize(width, height);
-	// A size change can flip any @media result and every vw/vh value.
-	session.cascade.syncStylesheets();
+	session.cascade.viewportResized();
 	if (sizeChanged && !session.defersResize) {
 		dispatchAsUserAgent(
 			window,

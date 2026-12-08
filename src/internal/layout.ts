@@ -6989,6 +6989,12 @@ export class Layout {
 		return this.geometryMoved;
 	}
 
+	// Whether any box exists yet. Until one does, there is nothing to
+	// invalidate, and the first build reads everything as it is then.
+	get built(): boolean {
+		return this.nodeMap.size > 0;
+	}
+
 	// The engine keeps no copy of the size. The root it sizes here is the
 	// copy, and the document holds the one everything else reads.
 	resize(width: number, height: number): void {
@@ -6996,6 +7002,11 @@ export class Layout {
 		root.style.width = toValue(width);
 		root.style.height = toValue(height);
 		root.invalidate();
+		// The first pass lays out at whatever size is set by then.
+		if (!this.built) {
+			this.invalidateFrame();
+			return;
+		}
 
 		invalidateMeasuredNodes(this);
 		this.invalidateFrame();
@@ -7021,6 +7032,11 @@ export class Layout {
 		// Built on the first pass, not at construction. The engine is
 		// constructed before the cascade that provides display exists.
 		if (!this.nodeMap.has(this.rootElement)) {
+			// Box lists a rect read derived before now name what was there
+			// then.
+			if (!this.built) {
+				this.boxes = new WeakMap<Node, Box>();
+			}
 			addNode(this, this.rootElement, this.initialBlock);
 		}
 		// The cascade has finished for this frame, so the boxes it unsettled
@@ -7838,6 +7854,9 @@ export class Layout {
 	// many children of one container would otherwise derive it once for
 	// each of them.
 	handleMutations(mutations: MutationRecord[]): void {
+		if (!this.built) {
+			return;
+		}
 		const measured = new Set<Node>();
 		for (const record of mutations) {
 			invalidateForRecord(this, record, measured);
@@ -7852,6 +7871,9 @@ export class Layout {
 	// Deliberately over-approximate: a change that moves no geometry costs
 	// a re-measurement, and one that moves geometry is never missed.
 	styleInvalidated(element: Element): void {
+		if (!this.built) {
+			return;
+		}
 		this.restyled.add(element);
 	}
 

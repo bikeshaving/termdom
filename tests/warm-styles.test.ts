@@ -359,3 +359,37 @@ test("an element restyled behind the walk is built again without walking the res
 	expect(getWarmState(dom).warmWalked).toBe(true);
 	await expectAsFresh(dom, terminal);
 });
+
+const COUNTED_CSS = `${CSS}
+	.list { counter-reset: n; }
+	.list li { counter-increment: n; }
+	.list li::after { content: " #" counter(n); }
+	.list li.skip { counter-increment: none; }`;
+
+test("counts made from inputs read ahead follow changes made after the walk", async () => {
+	const {dom, terminal} = create(COUNTED_CSS);
+	walkAll(dom);
+	dom.document.getElementById("i2")!.className = "skip";
+	const style = dom.document.createElement("style");
+	style.textContent = "#i5 { counter-increment: n 10; }";
+	dom.document.head.append(style);
+	await Promise.resolve();
+	dom.attach();
+	await nextFrame(dom);
+	expect(
+		dom.window.getComputedStyle(
+			dom.document.getElementById("i6")!,
+			"::after",
+		).content,
+	)
+		.not.toBe("");
+	expect(terminal.getScreenContents()).toContain("item 6 #15");
+	const fresh = create(`${COUNTED_CSS} #i5 { counter-increment: n 10; }`);
+	fresh.dom.document.getElementById("i2")!.className = "skip";
+	fresh.dom.attach();
+	await nextFrame(fresh.dom);
+	expect(describe(dom)).toEqual(describe(fresh.dom));
+	expect(terminal.getScreenContents()).toBe(fresh.terminal.getScreenContents());
+	await fresh.dom.dispose();
+	await dom.dispose();
+});

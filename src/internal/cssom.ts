@@ -5742,6 +5742,7 @@ function getLengthContext(
 		line: cell.height,
 		viewportWidth: block ? block.width * cell.width : 0,
 		viewportHeight: block ? block.height * cell.height : 0,
+		readsViewport: cascade?.noteViewportRead,
 		// A percentage is font-relative on exactly two properties. On
 		// `font-size` it is a share of the parent's, on `line-height` of this
 		// element's own. Everywhere else it stays a percentage until used.
@@ -5784,6 +5785,7 @@ export function resolveLength(
 		line: cell.height,
 		viewportWidth: block ? block.width * cell.width : 0,
 		viewportHeight: block ? block.height * cell.height : 0,
+		readsViewport: cascade?.noteViewportRead,
 		percent: null,
 	});
 	const match = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px$/i.exec(text);
@@ -7873,6 +7875,8 @@ export class Cascade {
 	warmPseudo: WeakMap<Element, number>;
 	// Styles built ahead, which the first read takes as a first build.
 	warmDeclarations: WeakMap<Element, Slots<ComputedStyleDeclaration>>;
+	// What each built-ahead element's counters are counted from.
+	warmCounters: WeakMap<Element, CounterInputs>;
 	warmCursor: Element | null;
 	// The walk has reached the end once, and the elements restyled since,
 	// which it builds again before anything else.
@@ -7920,6 +7924,11 @@ export class Cascade {
 
 	// Set by the layout engine when geometry changed under the used values.
 	usedStale: boolean;
+	// What each media condition the rules were read under answered, and
+	// whether a style ever read the viewport's size.
+	mediaResults: Map<string, boolean>;
+	viewportRead: boolean;
+	noteViewportRead: () => void;
 
 	// Every cascade layer, in the order its name was first declared. A
 	// nested layer's path is dot-joined, the name `@layer a.b` writes for
@@ -7979,6 +7988,11 @@ export class Cascade {
 		this.siblingIndexesForMatching = null;
 		this.filteredSiblingsForMatching = null;
 		this.usedStale = true;
+		this.mediaResults = new Map();
+		this.viewportRead = false;
+		this.noteViewportRead = () => {
+			this.viewportRead = true;
+		};
 		this.layerPaths = [];
 		this.anonymousLayers = 0;
 		this.unlayeredRank = 0;
@@ -7991,6 +8005,7 @@ export class Cascade {
 		this.warmRules = new WeakMap();
 		this.warmPseudo = new WeakMap();
 		this.warmDeclarations = new WeakMap();
+		this.warmCounters = new WeakMap();
 		this.warmCursor = null;
 		this.warmWalked = false;
 		this.warmAgain = new Set();
@@ -8238,6 +8253,21 @@ export class Cascade {
 			declarationSlots._syncResolved();
 		}
 		return declarationSlots.own;
+	}
+
+	// A size change can flip a media condition the rules were read under,
+	// and a viewport unit a kept style resolved. Before the first layout
+	// nothing else has read the size.
+	viewportResized(): void {
+		if (
+			this.layout.built ||
+			this.viewportRead ||
+			getFullscreenElement(this.document as unknown as DOMDocument) !== null ||
+			[...this.mediaResults].some(([text, matched]) =>
+				this.mediaQueryMatches(text) !== matched)
+		) {
+			this.syncStylesheets();
+		}
 	}
 
 	syncStylesheets(): void {
@@ -8922,6 +8952,7 @@ export function dispose(cascade: Cascade): void {
 	cascade.warmRules = new WeakMap();
 	cascade.warmPseudo = new WeakMap();
 	cascade.warmDeclarations = new WeakMap();
+	cascade.warmCounters = new WeakMap();
 	cascade.warmCursor = null;
 	cascade.warmed = true;
 	cascade.droppedStyles = [];
@@ -9680,6 +9711,7 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		warmRules: cascade.warmRules,
 		warmPseudo: cascade.warmPseudo,
 		warmDeclarations: cascade.warmDeclarations,
+		warmCounters: cascade.warmCounters,
 		warmCursor: cascade.warmCursor,
 		warmWalked: cascade.warmWalked,
 		warmAgain: cascade.warmAgain,
@@ -9741,6 +9773,7 @@ function dropCache(cascade: Cascade): void {
 	cascade.warmRules = new WeakMap();
 	cascade.warmPseudo = new WeakMap();
 	cascade.warmDeclarations = new WeakMap();
+	cascade.warmCounters = new WeakMap();
 	cascade.warmCursor = null;
 	cascade.warmWalked = false;
 	cascade.warmAgain = new Set();
@@ -10710,7 +10743,12 @@ function countStart(
 			cascade.counterEnds.get(sibling)!.end,
 		)
 		: parentStart?.inner ?? NO_COUNTERS;
-	const inputs = readCounterInputs(cascade, element);
+	let inputs = cascade.warmCounters.get(element);
+	if (inputs === undefined) {
+		inputs = readCounterInputs(cascade, element);
+	} else {
+		cascade.warmCounters.delete(element);
+	}
 	const key = getCounterKey(inputs);
 	if (key !== null) {
 		cascade.counterKeys.set(element, key);
@@ -11647,6 +11685,9 @@ interface RuleChange {
 	): boolean;
 	// The element's candidates as they were, when its own keys changed.
 	earlier(element: Element, host: Element | null): CandidateLists | null;
+	// False when none of the change's rules is among the element's
+	// candidates, so an element no restyle reaches from above is not judged.
+	couldMatch?(element: Element, host: Element | null): boolean;
 }
 
 interface CandidateLists {
@@ -11674,6 +11715,10 @@ function restyleForFreshRules(
 	cascade: Cascade,
 	fresh: readonly ParsedCSSRule[],
 ): void {
+	// Whether any rule counts is read with the inputs.
+	if (fresh.some((rule) => usesCounters(rule.block))) {
+		cascade.warmCounters = new WeakMap();
+	}
 	const top = cascade.document.documentElement;
 	if (top === null) {
 		return;
@@ -11692,6 +11737,7 @@ function restyleForFreshRules(
 		return;
 	}
 	const joined = new Set(fresh);
+	const holds = getKeyHolderTest(cascade, fresh);
 	const restyled = restyleWhereRulesMatch(
 		cascade,
 		top,
@@ -11700,6 +11746,9 @@ function restyleForFreshRules(
 			among: (rules) => rules.filter((rule) => joined.has(rule)),
 			matches: (element, rule, select) => select(element, rule),
 			earlier: () => null,
+			couldMatch: holds === null
+				? undefined
+				: (element, host) => holds(element) || (host !== null && holds(host)),
 		},
 		true,
 	);
@@ -11709,6 +11758,79 @@ function restyleForFreshRules(
 	if (restyled) {
 		cascade.layout.invalidateFrame(false);
 	}
+}
+
+// Whether an element holds the name, id, class or attribute one of the
+// document's rules is filed under, as fileRule files them, which for a
+// pseudo-element's rule are its host's. Null when one is filed where every
+// element looks, or the index folds case.
+function getKeyHolderTest(
+	cascade: Cascade,
+	rules: readonly ParsedCSSRule[],
+): ((element: Element) => boolean) | null {
+	if (cascade.document.compatMode === "BackCompat") {
+		return null;
+	}
+	const ids = new Set<string>();
+	const classes = new Set<string>();
+	const attributes = new Set<string>();
+	const tags = new Set<string>();
+	let root = false;
+	for (const rule of rules) {
+		const key = getSubjectKey(rule);
+		if (key !== undefined) {
+			if (key === ":root") {
+				root = true;
+			} else if (key[0] === "#") {
+				ids.add(key.slice(1));
+			} else if (key[0] === ".") {
+				classes.add(key.slice(1));
+			} else {
+				attributes.add(key);
+			}
+			continue;
+		}
+		const tag = getSubjectTag(rule);
+		const alternatives = tag === undefined
+			? getSubjectTagAlternatives(getComplex(rule))
+			: [tag];
+		if (alternatives === null) {
+			return null;
+		}
+		for (const name of alternatives) {
+			tags.add(name);
+		}
+	}
+	return (element) => {
+		if (tags.size > 0) {
+			const tag = getLocalName(element);
+			if (tags.has(tag) || tags.has(toASCIILowercase(tag))) {
+				return true;
+			}
+		}
+		if (ids.size > 0) {
+			const id = getIdValue(element);
+			if (id !== null && ids.has(id)) {
+				return true;
+			}
+		}
+		if (classes.size > 0) {
+			for (const name of getClassTokens(element)) {
+				if (classes.has(name)) {
+					return true;
+				}
+			}
+		}
+		if (attributes.size > 0) {
+			const list = getAttributeList(element);
+			for (let index = 0; index < list.length; index++) {
+				if (attributes.has(getAttributeKey(list[index].extra.localName))) {
+					return true;
+				}
+			}
+		}
+		return root && isDocumentElement(element);
+	};
 }
 
 // Restyles what under `top` the change's rules match. Null when that was
@@ -11847,6 +11969,13 @@ function restyleWhereRulesMatch(
 		parentChanged: ReadonlySet<string> | null,
 		changed: Set<string>,
 	): number => {
+		if (
+			parentChanged === null &&
+			change.couldMatch !== undefined &&
+			!change.couldMatch(element, host)
+		) {
+			return UNTOUCHED;
+		}
 		const verdict = judgeLists(
 			element,
 			getCandidateLists(cascade, element, host),
@@ -12260,7 +12389,9 @@ function recordRestyle(
 	dropped: Slots<ComputedStyleDeclaration> | undefined,
 	hadPseudoStyles: boolean,
 ): void {
-	cascade.layout.restyledSinceLayout.add(element);
+	if (cascade.layout.built) {
+		cascade.layout.restyledSinceLayout.add(element);
+	}
 	// Past this many, the next frame repaints whole rather than compare
 	// them, and a document that never paints keeps no more.
 	if (cascade.layout.restyledForPaint.size >= 256) {
@@ -13100,6 +13231,12 @@ const UNCONDITIONAL: CSSValues.RuleContext = {layer: null, scopes: []};
 // grouping rule this walk has no branch for is walked THROUGH: a rule
 // that applies too widely is one an author can see, and one that
 // vanishes with the whole at-rule is not.
+function readMedia(cascade: Cascade, text: string): boolean {
+	const matches = cascade.mediaQueryMatches(text);
+	cascade.mediaResults.set(text, matches);
+	return matches;
+}
+
 function parseStyleSheet(
 	cascade: Cascade,
 	container: CSSStyleSheet | CSSGroupingRule,
@@ -13111,7 +13248,7 @@ function parseStyleSheet(
 		if (container.disabled) {
 			return;
 		}
-		if (!cascade.mediaQueryMatches(container.media.mediaText)) {
+		if (!readMedia(cascade, container.media.mediaText)) {
 			return;
 		}
 	}
@@ -13119,7 +13256,7 @@ function parseStyleSheet(
 		if (implementsInterface(rule, CSSStyleRule)) {
 			parseStyleRule(cascade, rule, scope, uaOrigin, context);
 		} else if (implementsInterface(rule, CSSMediaRule)) {
-			if (cascade.mediaQueryMatches(rule.conditionText)) {
+			if (readMedia(cascade, rule.conditionText)) {
 				parseStyleSheet(cascade, rule, scope, uaOrigin, context);
 			}
 		} else if (implementsInterface(rule, CSSSupportsRule)) {
@@ -13685,7 +13822,7 @@ function parseNestedRules(
 		} else if (implementsInterface(rule, CSSStyleRule)) {
 			parseStyleRule(cascade, rule, scope, uaOriginSheet, context, parent);
 		} else if (implementsInterface(rule, CSSMediaRule)) {
-			if (cascade.mediaQueryMatches(rule.conditionText)) {
+			if (readMedia(cascade, rule.conditionText)) {
 				parseNestedRules(cascade, rule, parent, scope, uaOriginSheet, context);
 			}
 		} else if (implementsInterface(rule, CSSSupportsRule)) {
@@ -15783,6 +15920,7 @@ export function settleBeforeLayout(document: Document): void {
 		cascade.warmRules = new WeakMap();
 		cascade.warmPseudo = new WeakMap();
 		cascade.warmDeclarations = new WeakMap();
+	cascade.warmCounters = new WeakMap();
 		cascade.warmCursor = null;
 		cascade.warmAgain = new Set();
 	}
@@ -15876,6 +16014,7 @@ function forgetWarm(cascade: Cascade, element: Element): void {
 	}
 	cascade.warmed = false;
 	cascade.warmRules.delete(element);
+	cascade.warmCounters.delete(element);
 	if (cascade.warmPseudo.delete(element)) {
 		cascade.warmAgain.add(element);
 	}
@@ -15998,6 +16137,13 @@ function warmElement(
 	}
 	cascade.warmPseudo.set(element, could);
 	warmValues(cascade, element, readGroups);
+	warming = true;
+	try {
+		cascade.warmCounters.set(element, readCounterInputs(cascade, element));
+	} finally {
+		warming = false;
+		clearLastRead();
+	}
 }
 
 function attachEveryPseudoElement(cascade: Cascade): void {

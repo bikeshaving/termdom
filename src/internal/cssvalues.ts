@@ -3817,6 +3817,8 @@ export interface LengthContext {
 	root: number;
 	viewportWidth: number;
 	viewportHeight: number;
+	// Told when a viewport unit is read.
+	readsViewport?: () => void;
 
 	// What a percentage is worth, or null where percentages are kept.
 	percent: number | null;
@@ -3853,12 +3855,16 @@ function getUnitFactor(unit: string, context: LengthContext): number | null {
 		case "rlh":
 			return context.line;
 		case "vw":
+			context.readsViewport?.();
 			return context.viewportWidth / 100;
 		case "vh":
+			context.readsViewport?.();
 			return context.viewportHeight / 100;
 		case "vmin":
+			context.readsViewport?.();
 			return Math.min(context.viewportWidth, context.viewportHeight) / 100;
 		case "vmax":
+			context.readsViewport?.();
 			return Math.max(context.viewportWidth, context.viewportHeight) / 100;
 		// The absolute units, fixed to the pixel as css-values-4 §6.2 fixes
 		// them: 96 to the inch.
