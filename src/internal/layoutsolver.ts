@@ -111,6 +111,13 @@ type StaticPosition = (containingBlock: LayoutNode) => {
 	top: number;
 } | null;
 
+// The padding box of a containing block that has no layout node of its
+// own to lay the box out from, an inline-level one, in the border-box
+// coordinates of the node that does. Null means that node is the block.
+type ContainingArea = (node: LayoutNode) => PaddingArea | null;
+
+type PaddingArea = {left: number; top: number; width: number; height: number};
+
 // NaN is the undefined length everywhere below. 0 is a length.
 const UNDEFINED_VALUE: CSSValues.Value = Object.freeze({
 	unit: "undefined",
@@ -812,6 +819,7 @@ export class LayoutNode {
 	// rather than one each. Null once the layout stops measuring the node.
 	measureSubject: object | null;
 	staticPositionFn: StaticPosition | null;
+	containingArea: ContainingArea | null;
 	currentStyle: Style;
 	// How many absolutely or fixed positioned boxes the subtree holds, this
 	// one included, kept as boxes join, leave and change position. A search
@@ -921,6 +929,7 @@ export class LayoutNode {
 		this.measureFn = null;
 		this.measureSubject = null;
 		this.staticPositionFn = null;
+		this.containingArea = null;
 		this.stale = true;
 		this.selfStale = true;
 		this.pool = pool;
@@ -3293,9 +3302,9 @@ function layoutAbsoluteChild(
 	child: LayoutNode,
 	ownerWidth: number,
 	ownerHeight: number,
-	area: {left: number; top: number; width: number; height: number} |
-		null = null,
+	gridArea: PaddingArea | null = null,
 ): void {
+	const area = gridArea ?? child.containingArea?.(node) ?? null;
 	const parentWidth = node.result.width;
 	const parentHeight = node.result.height;
 
@@ -3353,9 +3362,11 @@ function layoutAbsoluteChild(
 		childWidth.value = blockWidth;
 		// `stretch` fills the alignment container when size and both insets are
 		// auto (css-align-3 §5.2). Only a grid area has one.
-		childWidth.mode = area && getGridSelfAlign(node, child, true) === "stretch"
-			? "definite"
-			: "shrink-to-fit";
+		childWidth.mode =
+			gridArea &&
+			getGridSelfAlign(node, child, true) === "stretch"
+				? "definite"
+				: "shrink-to-fit";
 	}
 
 	if (isStyleDimensionDefined(child, "column", basisHeight)) {
@@ -3370,7 +3381,7 @@ function layoutAbsoluteChild(
 		childHeight.mode = "definite";
 	} else if (
 		!Number.isNaN(blockHeight) &&
-		area &&
+		gridArea &&
 		getGridSelfAlign(node, child, false) === "stretch"
 	) {
 		childHeight.value = blockHeight;

@@ -1988,8 +1988,11 @@ function styleNode(
 	if (isOutOfFlow(element)) {
 		layoutNode.staticPosition = (containingBlock) =>
 			getStaticPosition(layout, element, containingBlock);
+		layoutNode.containingArea = (node) =>
+			getInlineContainingArea(layout, element, node);
 	} else if (layoutNode.staticPosition) {
 		layoutNode.staticPosition = null;
+		layoutNode.containingArea = null;
 	}
 }
 
@@ -6530,19 +6533,7 @@ function getStaticPosition(
 
 	const box = getContainerBox(layout, container);
 	const children = box.children!;
-	let entry: Box | null = null;
-	for (let current: Node = element; current !== container;) {
-		const found = getHead(box.heads!, current);
-		if (found) {
-			entry = found;
-			break;
-		}
-		const parent = getBoxParentElement(current);
-		if (!parent) {
-			break;
-		}
-		current = parent;
-	}
+	const entry = getEntryIn(box, container, element);
 
 	// In an inline formatting context: the position the line had reached.
 	if (entry?.kind === "anonymous") {
@@ -6586,6 +6577,168 @@ function getStaticPosition(
 		};
 	}
 	return {left: offsetLeft + contentLeft, top: offsetTop + contentTop};
+}
+
+// The container's entry a node is in: its own box, or the run it flows in.
+function getEntryIn(box: Box, container: Element, node: Node): Box | null {
+	for (let current: Node = node; current !== container;) {
+		const found = getHead(box.heads!, current);
+		if (found) {
+			return found;
+		}
+		const parent = getBoxParentElement(current);
+		if (!parent) {
+			return null;
+		}
+		current = parent;
+	}
+	return null;
+}
+
+// CSS 2 §10.1: a positioned inline-level box contains the absolute boxes
+// in it. A run measures it with no node to lay them out from, so they
+// hang from an outer node and take its padding box from the lines that
+// placed it, during that node's solve: an atomic inline's own box, or the
+// bounding box of an inline's first and last boxes.
+function getInlineContainingArea(
+	layout: Layout,
+	element: Element,
+	node: LayoutNode,
+): {left: number; top: number; width: number; height: number} | null {
+	if (getPosition(element) === "fixed") {
+		return null;
+	}
+	let block: Element | null = flatParentElement(element);
+	while (
+		block &&
+		getPosition(block) === "static" &&
+		!establishesFixedContainingBlock(block)
+	) {
+		block = flatParentElement(block);
+	}
+	if (
+		block === null ||
+		layout.nodeMap.get(block) === node ||
+		!isInlineDisplay(getLayoutDisplay(block))
+	) {
+		return null;
+	}
+	const container = getRunContainer(layout, block);
+	if (!container) {
+		return null;
+	}
+	const run = getEntryIn(getContainerBox(layout, container), container, block);
+	const runNode = run?.kind === "anonymous" ? run.layoutNode : null;
+	const lines = run?.fragments;
+	if (!runNode || !lines || getLayoutRoot(runNode) !== getLayoutRoot(node)) {
+		return null;
+	}
+	const atomic = isAtomicInline(getLayoutDisplay(block));
+	let first = -1;
+	let last = -1;
+	for (let index = 0; index < lines.lines.length; index++) {
+		if (
+			lines.lines[index].segments.some((segment) =>
+				atomic
+					? segment.leaf.node === block
+					: block.contains(segment.leaf.node),
+			)
+		) {
+			if (first < 0) {
+				first = index;
+			}
+			last = index;
+		}
+	}
+	let left = Infinity;
+	let top = Infinity;
+	let right = -Infinity;
+	let bottom = -Infinity;
+	// An empty inline is a box of no width where the line had reached.
+	if (first < 0) {
+		if (atomic) {
+			return null;
+		}
+		const cursor = getInlineCursorBefore(run!, block);
+		left = right = cursor.x;
+		top = cursor.y;
+		bottom = cursor.y + 1;
+	}
+	for (const line of first < 0
+		? []
+		: new Set([lines.lines[first], lines.lines[last]])) {
+		const start = getLineStart(container, lines, line);
+		for (const segment of line.segments) {
+			if (
+				atomic
+					? segment.leaf.node !== block
+					: !block.contains(segment.leaf.node)
+			) {
+				continue;
+			}
+			// Only an atomic inline has a height of its own. Text takes a row.
+			const y = line.y + (segment.height > 0 ? segment.dy : line.textTop);
+			left = Math.min(left, start + segment.x);
+			right = Math.max(right, start + segment.x + segment.width);
+			top = Math.min(top, y);
+			bottom = Math.max(bottom, y + (segment.height > 0 ? segment.height : 1));
+		}
+	}
+	// The padding box: inside an atomic inline's border.
+	const border = atomic
+		? findInlineBlockSegment(lines, block)!.segment.leaf.boxModel
+		: null;
+	const origin = getAbsolutePosition(layout, runNode, true);
+	const nodeOrigin = getAbsolutePosition(layout, node, true);
+	left += origin.x - nodeOrigin.x + (border?.borderLeftWidth ?? 0);
+	top += origin.y - nodeOrigin.y + (border?.borderTopWidth ?? 0);
+	right += origin.x - nodeOrigin.x - (border?.borderRightWidth ?? 0);
+	bottom += origin.y - nodeOrigin.y - (border?.borderBottomWidth ?? 0);
+	return {
+		left,
+		top,
+		width: Math.max(0, right - left),
+		height: Math.max(0, bottom - top),
+	};
+}
+
+// An inline box with no text of its own still has a box on each line
+// its atomic inlines sit on, as wide as they are, on the line's text row.
+function getAtomicContentRects(layout: Layout, element: Element): DOMRect[] {
+	const run = getBox(layout, element);
+	const container = getRunContainer(layout, element);
+	const lines = run?.fragments;
+	if (!run?.layoutNode || !lines || !container) {
+		return [];
+	}
+	const origin = getAbsolutePosition(layout, run.layoutNode);
+	const rects: DOMRect[] = [];
+	for (const line of lines.lines) {
+		let left = Infinity;
+		let right = -Infinity;
+		for (const segment of line.segments) {
+			if (
+				segment.leaf.type === "inline-block" &&
+				segment.leaf.node !== element &&
+				element.contains(segment.leaf.node)
+			) {
+				left = Math.min(left, segment.x);
+				right = Math.max(right, segment.x + segment.width);
+			}
+		}
+		if (left <= right) {
+			const start = getLineStart(container, lines, line);
+			rects.push(
+				new layout.domRect(
+					origin.x + start + left,
+					origin.y + line.y + line.textTop,
+					right - left,
+					1,
+				),
+			);
+		}
+	}
+	return rects;
 }
 
 const ZERO_OFFSET = {x: 0, y: 0};
@@ -7466,6 +7619,12 @@ export class Layout {
 			if (rectTexts.length > 0) {
 				return unionRects(this, rectTexts.map((rectText) => rectText.rect));
 			}
+			if (display === "inline") {
+				const atomic = getAtomicContentRects(this, element);
+				if (atomic.length > 0) {
+					return unionRects(this, atomic);
+				}
+			}
 
 			// An empty inline gets a zero-width rect at its position, as in a
 			// browser. The block fallback below would give it the layout node's
@@ -7535,9 +7694,12 @@ export class Layout {
 			return getSplitInlineRects(this, node as Element);
 		}
 		// One rect per text run per line it spans.
-		return getRectTexts(this, node).map(({rect}) =>
+		const rects = getRectTexts(this, node).map(({rect}) =>
 			new this.domRect(rect.x, rect.y, rect.width, rect.height),
 		);
+		return rects.length === 0 && getNodeType(node) === node.ELEMENT_NODE
+			? getAtomicContentRects(this, node as Element)
+			: rects;
 	}
 
 	// What Range.getClientRects reports, and what the painter reads for the
