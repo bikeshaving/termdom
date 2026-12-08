@@ -372,7 +372,7 @@ function readPaintStyle(element: Element): PaintStyle {
 		undecorated:
 			isAtomicInline(getDeclaredDisplay(element) as Display) ||
 			/^(absolute|fixed)$/.test(getComputedValue(element, "position")),
-		visible: getComputedValue(element, "visibility") !== "hidden",
+		visible: getComputedValue(element, "visibility") === "visible",
 		transparent: parseFloat(getComputedValue(element, "opacity")) === 0,
 		fg,
 		bg,
