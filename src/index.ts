@@ -7,6 +7,8 @@ import {
 	dispose,
 	hoverRulesExist,
 	setReducedMotion,
+	setWarmSlice,
+	warmStyles,
 } from "./internal/cssom.ts";
 import {
 	applyMutations,
@@ -124,6 +126,7 @@ import {
 	framePainted,
 	invalidateTextMeasurement,
 	Layout,
+	readLayoutGroups,
 	takeDamageBands,
 } from "./internal/layout.ts";
 import {
@@ -879,6 +882,9 @@ export class TermDOM extends EventTarget {
 			begun = resolve;
 		});
 		let started = false;
+		if (slots.transport.interactive) {
+			warmBeforeFirstFrame(this);
+		}
 		const attaching = (async () => {
 			await slots.transport.ready;
 			// dispose() during the wait ends it. The session never starts.
@@ -1789,6 +1795,38 @@ async function render(termDOM: TermDOM): Promise<void> {
 	})();
 	termDOMSlots.renderInFlight = frames;
 	return painted;
+}
+
+// Matches the page's rules in short tasks while the first frame waits,
+// so the frame finds them matched. Stops at the first layout.
+const WARM_BUDGET_MS = 8;
+
+function warmBeforeFirstFrame(termDOM: TermDOM): void {
+	const {document} = termDOM;
+	const slice = (): ReturnType<typeof warmStyles> => {
+		const state = isAttached(termDOM)
+			? warmStyles(document, WARM_BUDGET_MS, readLayoutGroups)
+			: "over";
+		if (state === "over") {
+			setWarmSlice(document, null);
+		}
+		return state;
+	};
+	setWarmSlice(document, () => {
+		slice();
+	});
+	const step = (): void => {
+		const state = slice();
+		if (state !== "over") {
+			later(step, state === "more" ? 0 : 16);
+		}
+	};
+	later(step, 0);
+}
+
+function later(callback: () => void, delay: number): void {
+	const timer = setTimeout(callback, delay) as {unref?: () => void};
+	timer.unref?.();
 }
 
 /**
