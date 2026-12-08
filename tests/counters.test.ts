@@ -8,6 +8,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {getStyleKey} from "../src/internal/cssom.ts";
 import {MockProcess, nextFrame} from "./test-utils.ts";
 
 async function render(
@@ -203,5 +204,233 @@ test("a counter passes through a shadow tree and a slot", async () => {
 		.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd())
 		.filter((line) => line !== "");
 	expect(lines).toEqual(["1. a", "2. inner", "3. b", "4. c"]);
+	dom.dispose();
+});
+
+// The screen after each change in turn, each drawn after the counts the
+// one before it made.
+async function renderSteps(
+	css: string,
+	html: string,
+	changes: Array<(document: any) => void>,
+): Promise<string[]> {
+	const terminal = new MockProcess({cols: 30, rows: 48});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.head.innerHTML = `<style>${css}</style>`;
+	dom.document.body.innerHTML = html;
+	await nextFrame(dom);
+	for (const change of changes) {
+		change(dom.document);
+		await nextFrame(dom);
+	}
+	const lines = terminal.getScreenContents()
+		.split("\n")
+		.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd())
+		.filter((line) => line !== "");
+	dom.dispose();
+	return lines;
+}
+
+// A class rather than a style attribute, which would restyle what is
+// under the element too.
+const HIDES = " .hide { display: none }";
+const hide = (id: string) =>
+	(document: any) => document.getElementById(id).classList.add("hide");
+const show = (id: string) =>
+	(document: any) => document.getElementById(id).classList.remove("hide");
+
+test("a box with no counters in it hidden and shown again leaves the numbers after it", async () => {
+	const html =
+		"<div class=n>a</div><div id=x>x<span>y</span></div>" +
+		"<div class=n>c</div>";
+	expect(await renderSteps(NUMBERED + HIDES, html, [hide("x")]))
+		.toEqual(["1. a", "2. c"]);
+	expect(await renderSteps(NUMBERED + HIDES, html, [hide("x"), show("x")]))
+		.toEqual(["1. a", "xy", "2. c"]);
+});
+
+test("a ::after that reads a counter, restyled under a hidden parent, reads it again once the parent shows", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED + HIDES + " .r::after { content: \" (\" counter(n) \")\" }",
+			"<div class=n>a</div><div id=p><div class=r id=r>r</div></div>" +
+				"<div class=n>c</div>",
+			[
+				hide("p"),
+				(document) => document.getElementById("r").classList.add("x"),
+				show("p"),
+			],
+		),
+	).toEqual(["1. a", "r (1)", "2. c"]);
+});
+
+test("an element under a parent shown again that comes to read a counter reads it as shown", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED + HIDES + " .r::after { content: \" (\" counter(n) \")\" }",
+			"<div class=n>a</div><div id=p><div><div id=r>r</div></div></div>" +
+				"<div class=n>c</div>",
+			[
+				hide("p"),
+				show("p"),
+				(document) => document.getElementById("r").classList.add("r"),
+			],
+		),
+	).toEqual(["1. a", "r (1)", "2. c"]);
+});
+
+test("a parent hidden that holds a counted element renumbers what follows", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED + HIDES,
+			"<div class=n>a</div><div id=p><div class=n>b</div></div>" +
+				"<div class=n>c</div>",
+			[hide("p")],
+		),
+	).toEqual(["1. a", "2. c"]);
+});
+
+test("a counted element inserted in the middle renumbers what follows it", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED,
+			"<div class=n>a</div><div class=n id=b>b</div><div class=n>c</div>",
+			[
+				(document) => {
+					const added = document.createElement("div");
+					added.className = "n";
+					added.textContent = "new";
+					document.getElementById("b").before(added);
+				},
+			],
+		),
+	).toEqual(["1. a", "2. new", "3. b", "4. c"]);
+});
+
+test("a counted element removed from the middle renumbers what followed it", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED,
+			"<div class=n>a</div><div class=n id=b>b</div><div class=n>c</div>",
+			[(document) => document.getElementById("b").remove()],
+		),
+	).toEqual(["1. a", "2. c"]);
+});
+
+test("a counted element removed from the end of its parent renumbers the parent's ::after", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED + " .w::after { content: \"end \" counter(n) }",
+			"<div class=w><div class=n>a</div><div class=n id=b>b</div></div>" +
+				"<div class=n>c</div>",
+			[(document) => document.getElementById("b").remove()],
+		),
+	).toEqual(["1. a", "end 1", "2. c"]);
+});
+
+test("a counted element moved before the others renumbers both places", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED,
+			"<div class=n id=a>a</div><div class=n>b</div><div class=n>c</div>" +
+				"<div class=n id=d>d</div>",
+			[
+				(document) =>
+					document.getElementById("a").before(document.getElementById("d")),
+			],
+		),
+	).toEqual(["1. d", "2. a", "3. b", "4. c"]);
+});
+
+test("an item added to a reversed list renumbers the items before it", async () => {
+	expect(
+		await renderSteps(
+			"li::marker { content: counter(list-item) \") \" } " +
+				"ol { list-style-position: inside; padding: 0 }",
+			"<ol reversed id=l><li>a</li><li>b</li></ol>",
+			[
+				(document) => {
+					const item = document.createElement("li");
+					item.textContent = "c";
+					document.getElementById("l").append(item);
+				},
+			],
+		),
+	).toEqual(["3) a", "2) b", "1) c"]);
+});
+
+for (const count of [3, 20]) {
+	test(`${count} counted elements added in one task each renumber what follows them`, async () => {
+		const html = Array.from({length: 20}, (_, index) =>
+			`<div class=n id=e${index}>e${index}</div>`).join("");
+		const lines = await renderSteps(NUMBERED, html, [
+			(document) => {
+				for (let index = 0; index < count; index++) {
+					const added = document.createElement("div");
+					added.className = "n";
+					added.textContent = "new";
+					document.getElementById(`e${19 - index}`).before(added);
+				}
+			},
+		]);
+		expect(lines.map((line) => line.split(".")[0]))
+			.toEqual(Array.from({length: 20 + count}, (_, index) => `${index + 1}`));
+		expect(lines.at(-1)).toBe(`${20 + count}. e19`);
+	});
+}
+
+// The elements given whose computed style was made again across `change`.
+async function restyledAcross(
+	dom: TermDOM,
+	elements: Element[],
+	change: () => void,
+): Promise<Element[]> {
+	const keys = elements.map((element) => getStyleKey(element));
+	change();
+	await nextFrame(dom);
+	return elements.filter((element, index) =>
+		getStyleKey(element) !== keys[index],
+	);
+}
+
+test("a change no count can see restyles none of the elements that read counters", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 24});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML = `<style>${NUMBERED}</style>`;
+	document.body.innerHTML =
+		"<div class=n>a</div><div id=x>x</div>" +
+		"<ul id=l><li>i</li></ul><div class=n>b</div><div class=n>c</div>";
+	await nextFrame(dom);
+	const readers = [...document.querySelectorAll(".n")];
+	const changes = [
+		() => document.head.append(document.createElement("script")),
+		() => document.getElementById("x")!.style.display = "none",
+		() => document.getElementById("l")!.append(document.createElement("li")),
+	];
+	for (const change of changes) {
+		expect(await restyledAcross(dom, readers, change)).toEqual([]);
+	}
+	expect(terminal.getScreenContents().replace(/\x1b\[[0-9;]*m/g, "")).toContain(
+		"3. c",
+	);
+	dom.dispose();
+});
+
+test("a counted element added restyles only the readers whose numbers it changes", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 24});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML = `<style>${NUMBERED}</style>`;
+	document.body.innerHTML = Array.from({length: 50}, (_, index) =>
+		`<div class=n id=e${index}>e${index}</div>`).join("");
+	await nextFrame(dom);
+	const readers = [...document.querySelectorAll(".n")];
+	const restyled = await restyledAcross(dom, readers, () => {
+		const added = document.createElement("div");
+		added.className = "n";
+		document.getElementById("e47")!.before(added);
+	});
+	expect(restyled.map((element) => element.id)).toEqual(["e47", "e48", "e49"]);
 	dom.dispose();
 });
