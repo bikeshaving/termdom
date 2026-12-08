@@ -39,6 +39,7 @@ import {
 	runControlDefaultAction,
 	scrollDocumentTo,
 	type SelectionUnit,
+	selectsText,
 	selectUnits,
 	setActiveElement,
 	setDocumentFocusVisible,
@@ -1747,8 +1748,8 @@ function dispatchRelease(
 	input.selectionUnit = null;
 	if (input.selectionDragAnchor) {
 		input.selectionDragAnchor = null;
-		const text = input.window.getSelection()?.toString() ?? "";
-		if (text.length > 0 && unit === null) {
+		const selection = input.window.getSelection();
+		if (unit === null && selection !== null && selectsText(selection)) {
 			selectedByDrag = true;
 		}
 	}

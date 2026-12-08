@@ -34503,8 +34503,37 @@ function getSelectionTextNodes(
 	attached: AttachedDocument | undefined,
 	within?: globalThis.Range,
 ): Array<Text | Element> {
+	return [...selectionTextNodes(document, attached, within)];
+}
+
+function *selectionTextNodes(
+	document: Document,
+	attached: AttachedDocument | undefined,
+	within?: globalThis.Range,
+): Generator<Text | Element> {
+	for (const {node, kept} of selectionCandidates(document, attached, within)) {
+		if (kept()) {
+			yield node;
+		}
+	}
+}
+
+// The text and <br>s in rendered order, each with whether it is painted
+// and selectable, asked only when wanted.
+interface SelectionCandidate {
+	node: Text | Element;
+	kept: () => boolean;
+	// Whether it was reached in the range's own tree order, which is the
+	// rendered order there, and not through a shadow root or a slot.
+	ordered: boolean;
+}
+
+function *selectionCandidates(
+	document: Document,
+	attached: AttachedDocument | undefined,
+	within?: globalThis.Range,
+): Generator<SelectionCandidate> {
 	const layout = attached === undefined ? null : _(attached).extra.layout;
-	const nodes: Array<Text | Element> = [];
 	// What renders inside a node: an author shadow root's content in place
 	// of the host's children, and a slot's assigned nodes in place of its
 	// fallback. A UA shadow tree is a control's own, not document text.
@@ -34533,7 +34562,10 @@ function getSelectionTextNodes(
 	// `inTree` holds while the walk is in the range's own tree. Below a
 	// shadow root's or a slot's content it is not, and no point there
 	// compares with the range's.
-	const collect = (node: Node, inTree: boolean): void => {
+	const collect = function *(
+		node: Node,
+		inTree: boolean,
+	): Generator<SelectionCandidate> {
 		const children = renderedChildren(node);
 		const first = children.length === 0 ? null : children[0];
 		const own = first === null || getObject(_(first).parent) === node;
@@ -34562,34 +34594,139 @@ function getSelectionTextNodes(
 				}
 			}
 			if (getNodeType(child) === TEXT_NODE) {
-				if (
-					isPaintedText(child as Text, layout) &&
-					(attached === undefined ||
-						_(attached).extra.cascade.isSelectable(node))
-				) {
-					nodes.push(child as Text);
-				}
+				yield {
+					node: child as Text,
+					ordered,
+					kept: () =>
+						isPaintedText(child as Text, layout) &&
+						(attached === undefined ||
+							_(attached).extra.cascade.isSelectable(node)),
+				};
 			} else if (isLineBreakElement(child)) {
-				if (
-					(layout === null || layout.getRects(child).length > 0) &&
-					(attached === undefined ||
-						_(attached).extra.cascade.isSelectable(node))
-				) {
-					nodes.push(child);
-				}
+				yield {
+					node: child,
+					ordered,
+					kept: () =>
+						(layout === null || layout.getRects(child).length > 0) &&
+						(attached === undefined ||
+							_(attached).extra.cascade.isSelectable(node)),
+				};
 			} else if (getNodeType(child) === ELEMENT_NODE) {
 				const name = getLocalName((child as Element));
 				if (name !== "script" && name !== "style" && name !== "template") {
-					collect(child, ordered);
+					yield *collect(child, ordered);
 				}
 			}
 		}
 	};
 	const root = document.body ?? document.documentElement;
 	if (root !== null) {
-		collect(root as unknown as Node, true);
+		yield *collect(root as unknown as Node, true);
 	}
-	return nodes;
+}
+
+/**
+ * Whether toString() would give any text, as a drag's release asks. It
+ * stops at the first painted, selectable text the range holds whole, and
+ * otherwise answers as toString() does.
+ */
+export function selectsText(selection: globalThis.Selection): boolean {
+	const slots = _(selection as unknown as Selection);
+	const range = slots.range;
+	if (
+		range === null ||
+		(range.startContainer === range.endContainer &&
+			range.startOffset === range.endOffset)
+	) {
+		return false;
+	}
+	const document = slots.document;
+	const attached = getAttachedDocument(document);
+	if (
+		attached !== undefined &&
+		getRoot(range.startContainer as unknown as Node) === document &&
+		getRoot(range.endContainer as unknown as Node) === document
+	) {
+		_(attached).extra.layout.performLayout();
+		const start = range.startContainer as unknown as Node;
+		const end = range.endContainer as unknown as Node;
+		for (
+			const {node, kept, ordered} of selectionCandidates(
+				document,
+				attached,
+				range,
+			)
+		) {
+			if (
+				ordered &&
+				getNodeType(node) === TEXT_NODE &&
+				comparePoints(start, range.startOffset, node, 0) <= 0 &&
+				comparePoints(node, getNodeLength(node), end, range.endOffset) <= 0 &&
+				kept()
+			) {
+				return true;
+			}
+		}
+	} else if (attached !== undefined) {
+		const answer = selectsTextAcrossTrees(document, attached, range);
+		if (answer !== null) {
+			return answer;
+		}
+	}
+	return selection.toString() !== "";
+}
+
+// For a range in a shadow tree, whose ends toString() places in the
+// rendered order: when both are in painted, selectable text, whether any
+// character lies between them, read up to the later one. Null otherwise.
+function selectsTextAcrossTrees(
+	document: Document,
+	attached: AttachedDocument,
+	range: globalThis.Range,
+): boolean | null {
+	const start = range.startContainer as unknown as Node;
+	const end = range.endContainer as unknown as Node;
+	if (getNodeType(start) !== TEXT_NODE || getNodeType(end) !== TEXT_NODE) {
+		return null;
+	}
+	_(attached).extra.layout.performLayout();
+	let previous: Text | null = null;
+	let endFirst = false;
+	for (const {node, kept} of selectionCandidates(document, attached)) {
+		if (previous === null) {
+			if (node === end && node !== start) {
+				if (!kept()) {
+					return null;
+				}
+				endFirst = true;
+			} else if (node === start) {
+				if (!kept()) {
+					return null;
+				}
+				if (endFirst) {
+					return false;
+				}
+				// Not collapsed, so it holds some of the node's text.
+				if (node === end) {
+					return true;
+				}
+				previous = node as Text;
+			}
+			continue;
+		}
+		if (node === end) {
+			if (!kept()) {
+				return null;
+			}
+			return range.startOffset < getNodeLength(previous) ||
+				range.endOffset > 0 ||
+				getEnclosingBlock(previous) !== getEnclosingBlock(node);
+		}
+		if (kept()) {
+			return true;
+		}
+	}
+	return null;
 }
 
 function flattenSelectionText(nodes: Array<Text | Element>): SelectionText {
