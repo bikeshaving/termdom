@@ -3569,6 +3569,9 @@ export function unquoteContent(
 	return out;
 }
 
+/** An empty custom property's value, which an empty string cannot be. */
+export const EMPTY_CUSTOM_VALUE = " ";
+
 const COLOR_PROPERTIES = new Set(CSS_COLOR_PROPERTIES);
 
 export function isColorProperty(property: string): boolean {
@@ -3690,7 +3693,10 @@ function normalizeGridAreas(value: string): string {
 // The one place a declared value becomes its computed spelling.
 function normalizeValue(property: string, declared: string): string {
 	const value = declared.trim();
-	if (!value || property.startsWith("--")) {
+	if (property.startsWith("--")) {
+		return value || (declared ? EMPTY_CUSTOM_VALUE : "");
+	}
+	if (!value) {
 		return value;
 	}
 	if (property === "grid-template-areas") {
@@ -4818,7 +4824,12 @@ export function parseDeclarationText(text: string): CSSDeclaration[] {
 			value = value.slice(0, bang.index).trim();
 		}
 		if (!value) {
-			return;
+			// A custom property may be empty (css-variables-1 §2), which is
+			// not the guaranteed-invalid value, so it is held as a space.
+			if (!name.startsWith("--")) {
+				return;
+			}
+			value = EMPTY_CUSTOM_VALUE;
 		}
 		declarations.push({name, value, important});
 	};
@@ -5512,7 +5523,9 @@ export function getDeclarations(
 						child.value.loc.end.offset,
 					)
 					: CSSTree.generate(child.value as never);
-		const value = serializeCSSValue(raw, name);
+		const value =
+			serializeCSSValue(raw, name) ||
+			(name.startsWith("--") ? EMPTY_CUSTOM_VALUE : "");
 		if (!value) {
 			continue;
 		}
