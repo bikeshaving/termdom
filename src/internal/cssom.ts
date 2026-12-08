@@ -76,6 +76,7 @@ import {
 	pseudoElementCount,
 	releaseRemovedNodes,
 	reobserveShadowRoot,
+	requestRender,
 	setAttributeByName,
 	swapClassTokens,
 	takeStyleTrees,
@@ -4432,6 +4433,7 @@ function getSheet(element: Element): CSSStyleSheet {
 			} else {
 				cascade.stylesheetEdited();
 			}
+			requestSheetFrame(cascade);
 		});
 		elementSheets.set(element, sheet);
 	}
@@ -17478,6 +17480,7 @@ function syncAdoptedSheets(tree: Node, rulesChanged: boolean): void {
 	if (isShadowRoot(tree)) {
 		if (cascade.shadowRoots.has(tree) || tree.host.isConnected) {
 			cascade.syncShadowRoot(tree);
+			requestSheetFrame(cascade);
 		}
 		return;
 	}
@@ -17490,6 +17493,19 @@ function syncAdoptedSheets(tree: Node, rulesChanged: boolean): void {
 	) {
 		cascade.syncStylesheets();
 	}
+	requestSheetFrame(cascade);
+}
+
+// No record describes a sheet changed through the CSSOM, so the frame
+// that paints what it restyled is asked for here, from a microtask, as a
+// record's delivery asks for one.
+function requestSheetFrame(cascade: Cascade): void {
+	if (!cascade.layout.built) {
+		return;
+	}
+	cascade.layout.invalidateFrame(false);
+	const document = cascade.document;
+	queueMicrotask(() => requestRender(document));
 }
 
 /**

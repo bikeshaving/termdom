@@ -11,7 +11,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {MockProcess, nextFrame} from "./test-utils.js";
+import {MockProcess, nextFrame, until} from "./test-utils.js";
 
 function makeDOM(html = ""): {terminal: MockProcess; dom: TermDOM} {
 	const terminal = new MockProcess({cols: 40, rows: 8});
@@ -776,4 +776,29 @@ test("a media feature keeps a custom name's case, spaces a ratio, and sums a res
 		.toBe("(resolution: calc(1x + 1dpi))");
 	expect(media("\\{screen and (--\\(FOO: bar)"))
 		.toBe("\\{screen and (--\\(FOO: bar)");
+});
+
+test("a rule changed through the CSSOM alone is painted, in a document's sheet and a shadow tree's", async () => {
+	for (const shadow of [false, true]) {
+		const terminal = new MockProcess({cols: 20, rows: 3});
+		const dom = new TermDOM({transport: terminal.transport});
+		const {document} = dom;
+		document.body.innerHTML = "<div id=host></div>";
+		const host = document.getElementById("host")!;
+		const tree = shadow ? host.attachShadow({mode: "open"}) : host;
+		tree.innerHTML =
+			"<style>.up { text-transform: uppercase } .gone { display: none }" +
+			"</style><span class=up>one</span><span class=gone>two</span>";
+		await nextFrame(dom);
+		expect(terminal.getPlainText()).toContain("ONE");
+		const sheet = tree.querySelector("style")!.sheet!;
+		sheet.deleteRule(1);
+		// No frame is asked for here: the change has to ask for its own.
+		await until(() => terminal.getPlainText().includes("ONEtwo"));
+		expect(terminal.getPlainText()).toContain("ONEtwo");
+		sheet.disabled = true;
+		await until(() => terminal.getPlainText().includes("onetwo"));
+		expect(terminal.getPlainText()).toContain("onetwo");
+		dom.dispose();
+	}
 });
