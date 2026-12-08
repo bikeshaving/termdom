@@ -40,6 +40,7 @@ import {
 	getAddedNodes,
 	getDocumentRange,
 	getPseudoHost,
+	getRemovedNodes,
 	getScrollOffset,
 	getShadowRoot,
 	getUnlinkCount,
@@ -9762,6 +9763,14 @@ function invalidateForRecord(
 	// through the target rather than through them.
 	if (getNodeType(target) === target.ELEMENT_NODE) {
 		invalidateChildDerivation(layout, target as Element);
+		// A host's child was in the box of the slot it was assigned to, which
+		// is not reachable from the removed node.
+		if (
+			getRemovedNodes(record).length > 0 &&
+			getShadowRoot(target as Element) !== null
+		) {
+			invalidateSubtreeDerivation(layout, target);
+		}
 	}
 	// A member gaining or losing a descendant changes no box list (the
 	// member is still there, holding more or less), so the box measuring it

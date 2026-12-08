@@ -1306,3 +1306,26 @@ test("a summary and an inside list item in a shadow tree built before the first 
 	expect(screen).toContain("• item");
 	dom.dispose();
 });
+
+test("an inline child removed from a host leaves the box its slot is in", async () => {
+	for (const html of [
+		"<details open><summary>more</summary><span id=gone>gone</span>kept</details>",
+		"<x-card id=c><span id=gone>gone</span><span>kept</span></x-card>",
+	]) {
+		const terminal = new MockProcess({cols: 30, rows: 4});
+		const dom = new TermDOM({transport: terminal.transport});
+		const document = dom.document;
+		document.body.innerHTML = html;
+		document
+			.getElementById("c")
+			?.attachShadow({mode: "open"})
+			.setHTMLUnsafe("<div><slot></slot></div>");
+		dom.attach();
+		await nextFrame(dom);
+		expect(terminal.getScreenContents()).toContain("gonekept");
+		document.getElementById("gone")!.remove();
+		await nextFrame(dom);
+		expect(terminal.getScreenContents()).not.toContain("gone");
+		dom.dispose();
+	}
+});
