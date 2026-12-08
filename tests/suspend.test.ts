@@ -64,6 +64,33 @@ test("Ctrl+Z hands the terminal back, suspends, and takes it again", async () =>
 	await dom.dispose();
 });
 
+test("resuming reports pointer motion again for a page that styles :hover", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 8});
+	let resume: (() => void) | undefined;
+	const transport = {
+		...terminal.transport,
+		cols: terminal.transport.cols,
+		rows: terminal.transport.rows,
+		suspend: () => new Promise<void>((resolve) => (resume = resolve)),
+	};
+	const dom = new TermDOM({transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<style>button:hover { color: red }</style><button>hover me</button>";
+	await dom.attach();
+	await nextFrame(dom);
+	expect(terminal.terminal.modes.mouseTrackingMode).toBe("any");
+
+	terminal.stdin.simulateResponse(CTRL_Z);
+	await until(() => resume !== undefined);
+	expect(terminal.terminal.modes.mouseTrackingMode).toBe("none");
+	resume!();
+	await until(() => document.visibilityState === "visible");
+	await nextFrame(dom);
+	expect(terminal.terminal.modes.mouseTrackingMode).toBe("any");
+	await dom.dispose();
+});
+
 test("a keydown listener that cancels Ctrl+Z keeps the program running", async () => {
 	const terminal = new MockProcess({cols: 30, rows: 8});
 	let suspends = 0;

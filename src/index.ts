@@ -85,6 +85,7 @@ import {
 	scrubProbeEcho,
 	setCursorStyle,
 	setDisplayType,
+	setPageBelowCursor,
 	startExchange,
 	type TerminalCloseInfo,
 	type TerminalResizeEvent,
@@ -1047,6 +1048,7 @@ export class TermDOM extends EventTarget {
 			void cursorToRow(slots.exchange, slots.framebuffer.documentTop + 1);
 		}
 		void writeLines(slots.exchange, output);
+		setPageBelowCursor(slots.exchange, null);
 		const written = eraseBelow(slots.exchange);
 		forgetGraphics(this);
 		slots.sealed = true;
@@ -1895,6 +1897,9 @@ function flushDocument(termDOM: TermDOM): void {
 	if (top >= 0) {
 		void cursorToRow(termDOMSlots.exchange, top + 1);
 	}
+	if (!termDOMSlots.onAlternateScreen) {
+		setPageBelowCursor(termDOMSlots.exchange, null);
+	}
 	if (graphics !== null) {
 		const uploads = takeKittyUploads(graphics);
 		if (uploads) {
@@ -2175,6 +2180,12 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	if (ansi) {
 		if (!fullscreen) {
 			termDOMSlots.flowPainted = true;
+			setPageBelowCursor(
+				termDOMSlots.exchange,
+				regionHeight === 0
+					? null
+					: Math.max(0, regionHeight - 1 - termDOMSlots.framebuffer.park.row),
+			);
 		}
 		setDisplayType(termDOMSlots.exchange, "cursorHidden", true);
 		await termDOMSlots.exchange.write(ansi);

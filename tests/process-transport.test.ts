@@ -176,6 +176,51 @@ test("disposing in fullscreen never leaves the alternate screen without the curs
 	expect(written().slice(mark)).not.toContain("\x1b[?1049l");
 });
 
+test("a panic leaves the cursor on the line below the page, from a caret in it and from fullscreen", async () => {
+	const proc = new MockProcess({cols: 30, rows: 6});
+	const write = (data: string) =>
+		new Promise<void>((resolve) => proc.terminal.write(data, resolve));
+	const cursorRow = async (): Promise<number> => {
+		await write("");
+		return proc.terminal.buffer.active.cursorY;
+	};
+	const panic = (): void => {
+		const handlers = process.listeners("uncaughtException");
+		process.removeAllListeners("uncaughtException");
+		try {
+			process.emit(
+				"uncaughtExceptionMonitor",
+				new Error("unhandled"),
+				"uncaughtException",
+			);
+		} finally {
+			for (const handler of handlers) {
+				process.on("uncaughtException", handler);
+			}
+		}
+	};
+
+	for (const inFullscreen of [false, true]) {
+		proc.terminal.reset();
+		await write("$ app\r\n");
+		const dom = new TermDOM({
+			transport: transportFromProcess(proc, {sharesScreen: true}),
+		});
+		dom.document.body.innerHTML =
+			"<input value=typed><div>two</div><div>three</div>";
+		await dom.attach();
+		dom.document.querySelector("input")!.focus();
+		await nextFrame(dom);
+		if (inFullscreen) {
+			await dom.document.documentElement.requestFullscreen();
+			await nextFrame(dom);
+		}
+		panic();
+		expect(await cursorRow()).toBe(4);
+		await dom.dispose();
+	}
+});
+
 test("a panic in fullscreen leaves the alternate screen with the cursor the shell had", async () => {
 	const proc = new MockProcess({cols: 30, rows: 6});
 	const written = captureRawOutput(proc);
