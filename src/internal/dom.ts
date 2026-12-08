@@ -467,7 +467,10 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	if (attached === undefined) {
 		return;
 	}
-	const content = _(attached).extra.layout.contentRect(active);
+	// The value's own box, which the field's brackets leave narrower than
+	// the field.
+	const {layout} = _(attached).extra;
+	const content = layout.contentRect(valueSpan) ?? layout.contentRect(active);
 	if (!content) {
 		return;
 	}

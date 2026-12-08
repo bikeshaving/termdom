@@ -636,7 +636,8 @@ test("a focused empty input still shows its placeholder, caret at the field star
 	expect(dom.document.activeElement).toBe(input); // autofocus took
 	expect(terminal.getPlainText()).toContain("What needs doing?");
 	const buffer = (terminal as any).terminal.buffer.active;
-	expect(buffer.cursorX).toBe(0); // caret at the start, over the placeholder
+	// The caret at the start, over the placeholder, past the bracket.
+	expect(buffer.cursorX).toBe(1);
 
 	// Typing replaces the placeholder with the value.
 	(terminal.stdin as any).emit("data", Buffer.from("x"));
@@ -708,8 +709,9 @@ test("deleting at the end of an overflowed input scrolls earlier text back into 
 
 	await inputDispatched();
 	await nextFrame(dom);
-	// Window follows the caret: the last 9 chars + the caret cell.
-	expect(terminal.getPlainText()).toContain("ghijklmno");
+	// Window follows the caret: the last chars the brackets leave room
+	// for, the caret on the closing one.
+	expect(terminal.getPlainText()).toContain("[hijklmno]");
 
 	for (let i = 0; i < 4; i++) {
 		(terminal.stdin as any).emit("data", Buffer.from("\x7f"));
@@ -717,9 +719,9 @@ test("deleting at the end of an overflowed input scrolls earlier text back into 
 	}
 	await nextFrame(dom);
 	expect(input.value).toBe("abcdefghijk");
-	// The window scrolled back to stay full: c..k visible, not a shrunken
-	// "ghijk" tail with abcdef still hidden.
-	expect(terminal.getPlainText()).toContain("cdefghijk");
+	// The window scrolled back to stay full, the caret's cell at its end:
+	// e..k visible, not a shrunken "hijk" tail with abcdefg still hidden.
+	expect(terminal.getPlainText()).toContain("[efghijk ]");
 
 	dom.dispose();
 });
@@ -750,8 +752,9 @@ test("the input caret IS selectionStart/End -- visible to and drivable by the st
 	// the real terminal cursor parks there on the next frame.
 	input.setSelectionRange(1, 1);
 	await nextFrame(dom);
+	// One cell in from the field's opening bracket.
 	const buffer = (terminal as any).terminal.buffer.active;
-	expect(buffer.cursorX).toBe(1);
+	expect(buffer.cursorX).toBe(2);
 
 	// Typing lands at the API-set caret.
 	(terminal.stdin as any).emit("data", Buffer.from("X"));
@@ -1654,10 +1657,11 @@ test("wide characters in an input measure in cells, not characters", async () =>
 	}
 
 	expect(input.value).toBe("김남제");
-	// 3 glyphs = 6 cells, padded to the 20-cell field, marker at cell 20.
-	expect(line(0)).toBe("김남제              |");
+	// 3 glyphs = 6 cells, padded to the 20-cell field between its
+	// brackets, marker at cell 20.
+	expect(line(0)).toBe("[김남제            ]|");
 	// Caret sits AFTER six CELLS of glyphs, not three characters.
-	expect(buffer.cursorX).toBe(6);
+	expect(buffer.cursorX).toBe(7);
 
 	dom.dispose();
 });
@@ -1922,7 +1926,7 @@ test("an empty width:auto input keeps a single caret cell", async () => {
 	await nextFrame(dom);
 
 	const line = () => (terminal as any).terminal.buffer.active.getLine(0);
-	expect(line().translateToString(false).trimEnd()).toBe("a:   z");
+	expect(line().translateToString(false).trimEnd()).toBe("a: [ ] z");
 
 	const input = dom.document.querySelector("input") as HTMLInputElement;
 	input.focus();
@@ -1933,11 +1937,11 @@ test("an empty width:auto input keeps a single caret cell", async () => {
 	(terminal.stdin as any).emit("data", Buffer.from("hi"));
 	await inputDispatched();
 	await nextFrame(dom);
-	expect(line().translateToString(false).trimEnd()).toBe("a: hi z");
+	expect(line().translateToString(false).trimEnd()).toBe("a: [hi] z");
 	(terminal.stdin as any).emit("data", Buffer.from("\x7f\x7f"));
 	await inputDispatched();
 	await nextFrame(dom);
-	expect(line().translateToString(false).trimEnd()).toBe("a:   z");
+	expect(line().translateToString(false).trimEnd()).toBe("a: [ ] z");
 	dom.dispose();
 });
 
@@ -2105,8 +2109,9 @@ test("a click in a text input parks the caret at the pressed character", async (
 	await nextFrame(dom);
 	const input = dom.document.querySelector("input") as HTMLInputElement;
 
-	// Column 7 (1-based) is the second 'o' region: offset 6.
-	(terminal.stdin as any).emit("data", Buffer.from("\x1b[<0;7;1M\x1b[<0;7;1m"));
+	// Column 8 (1-based), past the bracket, is the second 'o' region:
+	// offset 6.
+	(terminal.stdin as any).emit("data", Buffer.from("\x1b[<0;8;1M\x1b[<0;8;1m"));
 	await inputDispatched();
 	await nextFrame(dom);
 	expect(dom.document.activeElement).toBe(input);
@@ -2124,12 +2129,12 @@ test("a drag inside an input selects within the field, bounded to its value", as
 	await nextFrame(dom);
 	const input = dom.document.querySelector("input") as HTMLInputElement;
 
-	// Press at col 2 (offset 1), drag far past the value's end, release:
+	// Press at col 3 (offset 1), drag far past the value's end, release:
 	// the selection clamps to the value -- the field's own world, not the
 	// document selection.
 	(terminal.stdin as any).emit(
 		"data",
-		Buffer.from("\x1b[<0;2;1M\x1b[<32;30;1M\x1b[<0;30;1m"),
+		Buffer.from("\x1b[<0;3;1M\x1b[<32;30;1M\x1b[<0;30;1m"),
 	);
 	await nextFrame(dom);
 	expect(input.selectionStart).toBe(1);
@@ -2140,7 +2145,7 @@ test("a drag inside an input selects within the field, bounded to its value", as
 	// A backward drag flips direction, per the anchor/focus model.
 	(terminal.stdin as any).emit(
 		"data",
-		Buffer.from("\x1b[<0;7;1M\x1b[<32;3;1M\x1b[<0;3;1m"),
+		Buffer.from("\x1b[<0;8;1M\x1b[<32;4;1M\x1b[<0;4;1m"),
 	);
 	await nextFrame(dom);
 	expect(input.selectionStart).toBe(2);
@@ -2194,8 +2199,8 @@ test("an input preceded by text in its run positions on its own row", async () =
 	await nextFrame(dom);
 
 	const lines = terminal.getPlainText().split("\n");
-	expect(lines[0]).toContain("Name: Ada");
-	expect(lines[1]).toContain("Email: you@example.com");
+	expect(lines[0]).toContain("Name: [Ada");
+	expect(lines[1]).toContain("Email: [you@example.com");
 	expect(lines[0]).not.toContain("you@example.com");
 
 	const inputs = dom.document.querySelectorAll("input");
@@ -2433,10 +2438,11 @@ test("a constrained input scrolls horizontally to follow the caret", async () =>
 		await nextFrame(dom);
 	}
 
-	// The field shows the last ten cells, caret at the trailing edge -- not the
-	// leading "abcdef", and never wider than the field.
+	// The field shows the last cells its brackets leave, caret at the
+	// trailing edge -- not the leading "abcdef", and never wider than the
+	// field.
 	const row = terminal.getPlainText().split("\n")[0];
-	expect(row.startsWith("ghijklmnop")).toBe(true);
+	expect(row.startsWith("[ijklmnop]")).toBe(true);
 	expect(row).not.toContain("abcdef");
 	dom.dispose();
 });

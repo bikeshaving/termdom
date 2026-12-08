@@ -174,7 +174,7 @@ test("a widget in an inline-block does not take a box of its own", async () => {
 	// The run measures the box and everything in it. Manufacturing a layout
 	// node for the UA shadow tree put it at the top of the document, one row above the
 	// text it belongs beside.
-	expect(lines()[0]).toBe("headingV");
+	expect(lines()[0]).toBe("heading[V                 ]");
 
 	dom.dispose();
 });

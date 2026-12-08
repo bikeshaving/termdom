@@ -624,12 +624,13 @@ test("a focused text field keeps its placeholder style and takes no outline", as
 	const cellAt = (row: number, col: number) =>
 		(terminal as any).terminal.buffer.active.getLine(row).getCell(col);
 
-	expect(cellAt(0, 0).getFgColor()).toBe(0x808080);
-	expect(cellAt(0, 0).isUnderline()).toBeFalsy();
+	// The placeholder starts past the field's bracket.
+	expect(cellAt(0, 1).getFgColor()).toBe(0x808080);
+	expect(cellAt(0, 1).isUnderline()).toBeFalsy();
 
 	input.focus();
 	await nextFrame(dom);
-	expect(cellAt(0, 0).getFgColor()).toBe(0x808080);
+	expect(cellAt(0, 1).getFgColor()).toBe(0x808080);
 	for (const col of [0, 5, 19]) {
 		expect(cellAt(0, col).isUnderline()).toBeFalsy();
 		expect(cellAt(0, col).isOverline()).toBeFalsy();
@@ -655,8 +656,8 @@ test("::placeholder is author-styleable and cascades over the UA gray", async ()
 	const cellAt = (row: number, col: number) =>
 		(terminal as any).terminal.buffer.active.getLine(row).getCell(col);
 	// The author color wins; a blurred field carries no chrome of its own.
-	expect(cellAt(0, 0).getFgColor()).toBe(0xff0000);
-	expect(cellAt(0, 0).isUnderline()).toBeFalsy();
+	expect(cellAt(0, 1).getFgColor()).toBe(0xff0000);
+	expect(cellAt(0, 1).isUnderline()).toBeFalsy();
 
 	dom.dispose();
 });
@@ -682,9 +683,10 @@ test("::selection colors replace the inverse-video default", async () => {
 
 	const cellAt = (row: number, col: number) =>
 		(terminal as any).terminal.buffer.active.getLine(row).getCell(col);
-	expect(cellAt(0, 2).isInverse()).toBeFalsy();
-	expect(cellAt(0, 2).getBgColor()).toBe(0x0000ff);
-	expect(cellAt(0, 2).getFgColor()).toBe(0xffffff);
+	// The third character, past the field's bracket.
+	expect(cellAt(0, 3).isInverse()).toBeFalsy();
+	expect(cellAt(0, 3).getBgColor()).toBe(0x0000ff);
+	expect(cellAt(0, 3).getFgColor()).toBe(0xffffff);
 
 	dom.dispose();
 });
@@ -735,7 +737,7 @@ test("selection still paints inverse via the UA rule's system colors", async () 
 
 	const cellAt = (row: number, col: number) =>
 		(terminal as any).terminal.buffer.active.getLine(row).getCell(col);
-	expect(cellAt(0, 2).isInverse()).toBeTruthy();
+	expect(cellAt(0, 3).isInverse()).toBeTruthy();
 
 	dom.dispose();
 });
@@ -783,10 +785,11 @@ test("an outline on a text field lines both edges in the outline color", async (
 		(terminal as any).terminal.buffer.active.getLine(row).getCell(col);
 	expect(cellAt(0, 19).isUnderline()).toBeTruthy();
 	expect(cellAt(0, 19).isOverline()).toBeTruthy();
-	expect(cellAt(0, 19).getFgColor()).toBe(0x5fafff);
+	// The last cell before the field's closing bracket.
+	expect(cellAt(0, 18).getFgColor()).toBe(0x5fafff);
 	// The placeholder's explicit gray wins over the outline's color.
-	expect(cellAt(0, 0).getFgColor()).toBe(0x808080);
-	expect(cellAt(0, 0).isOverline()).toBeTruthy();
+	expect(cellAt(0, 1).getFgColor()).toBe(0x808080);
+	expect(cellAt(0, 1).isOverline()).toBeTruthy();
 
 	dom.dispose();
 });

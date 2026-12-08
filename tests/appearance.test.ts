@@ -504,7 +504,7 @@ test("appearance: none takes each control's native appearance away", async () =>
 	const plain = await mount(html.replaceAll("$", ""), 50);
 	const area = ["┌─────┐", "│ t   │", "└─────┘"];
 	expect(plain.lines()).toEqual([
-		"[ b ]|[ Submit ]|[x]|(x)|━━●──|one ▾|v  |",
+		"[ b ]|[ Submit ]|[x]|(x)|━━●──|one ▾|[v]|",
 		...area,
 	]);
 	await plain.dom.dispose();
@@ -644,5 +644,73 @@ test("a state that restyles every element takes a control's brackets with its ba
 	(dom.document.getElementById("c") as HTMLInputElement).checked = false;
 	await nextFrame(dom);
 	expect(lines()).toEqual(["[ ] [ b ] [ Submit ]"]);
+	await dom.dispose();
+});
+
+// A text field's native appearance is a bracket at each end of it, so an
+// empty one no page has styled can be seen.
+
+test("a text field no page has styled shows its extent, and a search form its field", async () => {
+	const {dom, lines} = await mount(
+		"<form><input name=q><br>" +
+			"<input type=submit value=\"Google Search\"> " +
+			"<input type=submit value=\"I'm Feeling Lucky\"></form>",
+		50,
+	);
+	expect(lines()).toEqual([
+		"[                  ]",
+		"[ Google Search ] [ I'm Feeling Lucky ]",
+	]);
+	expect(dom.document.querySelector("input")!.getBoundingClientRect().width)
+		.toBe(20);
+	await dom.dispose();
+});
+
+test("each kind of text field has the brackets, within the width it had", async () => {
+	const {dom, lines} = await mount(
+		"<input size=6 value=text>|<input size=6 type=search value=find>|" +
+			"<input size=6 type=password value=abc>|<input size=5 type=number value=3>|" +
+			"<input size=7 placeholder=hint>|<input size=6 type=nonsense value=n>|<br>" +
+			"<input size=6 value=\"a long value\">|<input style=\"width: auto\" value=fit>|" +
+			"<input style=\"width: auto\">|<input size=8 style=\"text-align: right\" value=end>|",
+		60,
+	);
+	expect(lines()).toEqual([
+		"[text]|[find]|[••• ]|[3  ]|[hint ]|[n   ]|",
+		"[a lo]|[fit]|[ ]|[   end]|",
+	]);
+	await dom.dispose();
+});
+
+test("a text field the page styles, or sets appearance: none on, has no brackets", async () => {
+	const {dom, lines} = await mount(
+		"<style>.own { background-color: #333; } .line { border-bottom: 1px solid; }" +
+			" .bare { appearance: none; } .pad { padding: 0 1ch; color: red; }</style>" +
+			"<input size=5 class=own value=own>|<input size=5 class=bare value=bare>|" +
+			"<input size=7 class=pad value=pad>|<br><input size=5 class=line value=line>|",
+	);
+	expect(lines()).toEqual(["own  |bare | [pad] |", "line |", "─────"]);
+	await dom.dispose();
+});
+
+test("a field's caret stands inside its brackets, empty or not", async () => {
+	const {dom, terminal} = await mount("<input id=a size=8>|", 30, 3);
+	const input = dom.document.getElementById("a") as HTMLInputElement;
+	const column = (): number =>
+		(terminal as unknown as {terminal:
+		{buffer: {active: {cursorX: number}}};}).terminal.buffer.active.cursorX;
+	input.focus();
+	await nextFrame(dom);
+	expect(column()).toBe(1);
+	input.value = "abc";
+	input.setSelectionRange(3, 3);
+	await nextFrame(dom);
+	expect(column()).toBe(4);
+	// A value longer than the field scrolls inside the brackets.
+	input.value = "abcdefghijkl";
+	input.setSelectionRange(12, 12);
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("[ghijkl]|");
 	await dom.dispose();
 });

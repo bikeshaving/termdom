@@ -86,7 +86,7 @@ test("a control's part takes border-box from the * rule", () => {
 		`<style>input::placeholder { ${sized} }</style><input placeholder="ph">`,
 	);
 	const top = output.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").split("\n")[0];
-	expect(top.trimEnd()).toBe("┌──────┐");
+	expect(top.trimEnd()).toBe("[┌──────┐]");
 	term.dispose();
 });
 

@@ -178,8 +178,9 @@ withRealms(
 		) as HTMLInputElement).focus();
 		await settle(dom);
 		const buffer = (terminal as any).terminal.buffer.active;
-		// Inside the border, on the field's row: the frame's second row.
-		expect([buffer.cursorX, buffer.cursorY]).toEqual([1, 3]);
+		// Inside the border and the field's bracket, on the field's row:
+		// the frame's second row.
+		expect([buffer.cursorX, buffer.cursorY]).toEqual([2, 3]);
 		dom.dispose();
 	},
 );
@@ -317,7 +318,8 @@ withRealms(
 			"world",
 		);
 		expect(dom.window.getSelection()!.toString()).toBe("");
-		await send("\x1b[<0;4;3M\x1b[<0;4;3m");
+		// The field's bracket is the row's first cell.
+		await send("\x1b[<0;5;3M\x1b[<0;5;3m");
 		const field =
 			frame.contentDocument!.getElementById("field") as HTMLInputElement;
 		expect(frame.contentDocument!.activeElement).toBe(field);
