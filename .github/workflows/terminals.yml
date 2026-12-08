@@ -43,6 +43,7 @@ jobs:
 
   linux:
     needs: plan
+    if: ${{ needs.plan.outputs.linux != '[]' }}
     runs-on: ${{ matrix.runner }}
     container:
       image: ${{ matrix.image }}
@@ -86,6 +87,7 @@ jobs:
 
   macos:
     needs: plan
+    if: ${{ needs.plan.outputs.macos != '[]' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -115,6 +117,7 @@ jobs:
   # whether Bun reads a terminal's replies through ConPTY.
   windows:
     needs: plan
+    if: ${{ needs.plan.outputs.windows != '[]' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     continue-on-error: true
