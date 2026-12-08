@@ -619,9 +619,10 @@ test("white space between cells takes no column", () => {
 	dom.dispose();
 });
 
-// A percentage column takes its share of the table only from what the
-// other columns leave, so the row never runs past the table.
-test("a 100% cell beside others takes what they leave", () => {
+// css-tables-3 §3.9.3: short of room for every share, the percentage
+// column grows from its min-content and the others keep theirs. A width
+// on an empty cell is no minimum, so the 2px spacer gives way too.
+test("a 100% cell beside others leaves them their min-content and takes the rest", () => {
 	const terminal = new MockProcess({cols: 120, rows: 10});
 	const dom = new TermDOM({transport: terminal.transport});
 	const {document} = dom;
@@ -636,7 +637,7 @@ test("a 100% cell beside others takes what they leave", () => {
 		`<td id="last" style="padding: 0; border: 0; width: 100%; ` +
 		"text-align: right\">7d</td></tr></table></div>";
 	const last = document.getElementById("last")!.getBoundingClientRect();
-	expect([last.left, last.width]).toEqual([20, 40]);
+	expect([last.left, last.width]).toEqual([18, 42]);
 	dom.dispose();
 });
 
@@ -1079,5 +1080,268 @@ test("an inline-table sits on the line with the text around it", async () => {
 	expect(box("#t").top).toBe(box("p").top);
 	expect(box("#t").left).toBe("before ".length);
 	expect(box("#b").left).toBe(box("#a").left + box("#a").width);
+	dom.dispose();
+});
+
+const LOREM =
+	"Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod " +
+	"tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim " +
+	"veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea " +
+	"commodo consequat. Duis aute irure dolor in reprehenderit in voluptate " +
+	"velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaec";
+
+// Widths in CSS pixels at an 8x16 cell, from cells of 8px.
+function renderPixels(
+	html: string,
+	cols = 105,
+): {width: (id: string) => number; left: (id: string) => number; dom: TermDOM} {
+	const terminal = new MockProcess({cols, rows: 49});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+	});
+	dom.document.body.innerHTML = html;
+	const rect = (id: string) =>
+		dom.document.getElementById(id)!.getBoundingClientRect();
+	return {width: (id) => rect(id).width, left: (id) => rect(id).left, dom};
+}
+
+// The terminal lays out in whole cells, so each column lands within one
+// cell (8px) of Chromium's width for the same page with 8x16 characters.
+function expectNearChromium(
+	width: (id: string) => number,
+	chromium: Record<string, number>,
+): void {
+	const near = Object.fromEntries(
+		Object.entries(chromium).map(([id, expected]) => {
+			const got = width(id);
+			return [id, Math.abs(got - expected) <= 8 ? expected : got];
+		}),
+	);
+	expect(near).toEqual(chromium);
+}
+
+// The terminal's UA sheet borders every cell; Chromium's does not.
+const SPECIMEN_STYLE =
+	"<style>body{margin:0} table{border-collapse:collapse;width:100%} " +
+	"td{padding:0;vertical-align:top;border:0}</style>";
+
+test("a cell's percentage width takes that share of the table, and the auto cell the rest", () => {
+	const {width, dom} = renderPixels(
+		SPECIMEN_STYLE +
+			`<table><tr><td id=a style="width:auto">${LOREM}</td>` +
+			"<td id=b style=\"width:22.2%\">Short list<br>of items</td>" +
+			`<td id=c style="width:33.3%">${LOREM}</td></tr></table>` +
+			`<table><tr><td id=d>${LOREM}</td><td id=e width="25%">Short</td>` +
+			"</tr></table>",
+	);
+	expectNearChromium(width, {a: 374, b: 186, c: 280, d: 630, e: 210});
+	expect(width("a") + width("b") + width("c")).toBe(840);
+	expect(width("d") + width("e")).toBe(840);
+	dom.dispose();
+});
+
+const WORDS = "lorem ipsum dolor sit amet ".repeat(12);
+const BARE =
+	"<style>body{margin:0} table{border-collapse:collapse} " +
+	"td,th{padding:0;border:0}</style>";
+
+// The numbers in these come from headless Chromium, its characters set to
+// 8px apart and lines to 16px.
+test("a col's percentage width, as an attribute or a style, takes that share of the table", async () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:100%\">\n<col width=\"25%\">\n<col>\n" +
+			`<tr><td id=a>ab</td><td id=b>${WORDS}</td></tr></table>` +
+			"<table style=\"width:100%\"><colgroup>\n<col style=\"width:25%\">\n" +
+			`<col>\n</colgroup><tr><td id=c>ab</td><td id=d>${WORDS}</td></tr>` +
+			"</table><table style=\"width:100%\"><colgroup span=2 " +
+			"style=\"width:20%\"></colgroup><tr><td id=e>ab</td><td id=f>cd</td>" +
+			`<td id=g>${WORDS}</td></tr></table>`,
+	);
+	expectNearChromium(width, {
+		a: 210,
+		b: 630,
+		c: 210,
+		d: 630,
+		e: 168,
+		f: 168,
+		g: 504,
+	});
+	dom.document.querySelector("col")!.setAttribute("width", "50%");
+	await nextFrame(dom);
+	expectNearChromium(width, {a: 420, b: 420});
+	dom.dispose();
+});
+
+test("a th's width=\"N%\" attribute takes that share of the table", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			`<table style="width:100%"><tr><th id=a width="40%">ab</th>` +
+			`<td id=b>${WORDS}</td></tr></table>`,
+	);
+	expectNearChromium(width, {a: 336, b: 504});
+	dom.dispose();
+});
+
+test("a colspan cell's percentage goes to its columns in proportion to their max-content", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:100%\"><tr><td id=s colspan=2 style=\"width:50%\">" +
+			`ab</td><td id=c>${WORDS}</td></tr><tr><td id=a>aaaa</td><td id=b>bb` +
+			"</td><td>c</td></tr></table>",
+	);
+	expectNearChromium(width, {s: 420, a: 280, b: 140, c: 420});
+	dom.dispose();
+});
+
+test("percentages past 100% in all are cut back in column order", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:100%\"><tr><td id=a style=\"width:60%\">ab</td>" +
+			`<td id=b style="width:60%">cd</td><td id=c>${WORDS}</td></tr></table>`,
+	);
+	expectNearChromium(width, {a: 480, b: 320, c: 40});
+	expect(width("a") + width("b") + width("c")).toBe(840);
+	dom.dispose();
+});
+
+test("percentage columns that leave room and have no other column to give it to share it by their percentages", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:100%\"><tr><td id=a style=\"width:20%\">ab</td>" +
+			"<td id=b style=\"width:30%\">cd</td></tr></table>",
+	);
+	expectNearChromium(width, {a: 336, b: 504});
+	dom.dispose();
+});
+
+test("a percentage column whose content is wider than its share keeps its content's width", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:100%\"><tr><td id=a style=\"width:10%\">" +
+			`${"w".repeat(40)}</td><td id=b>${WORDS}</td></tr></table>`,
+	);
+	expectNearChromium(width, {a: 320, b: 520});
+	dom.dispose();
+});
+
+test("a table narrower than its content keeps each percentage column at its content's width", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:200px\"><tr><td id=a style=\"width:50%\">" +
+			`${"w".repeat(20)}</td><td id=b>${"v".repeat(15)}</td></tr></table>`,
+	);
+	expectNearChromium(width, {a: 160, b: 120});
+	dom.dispose();
+});
+
+test("a percentage cell in a nested table is a share of the nested table", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:100%\"><tr><td id=o style=\"width:50%\">" +
+			"<table style=\"width:100%\"><tr><td id=a style=\"width:30%\">x</td>" +
+			`<td id=b>${WORDS}</td></tr></table></td><td id=p>${WORDS}</td></tr>` +
+			"</table>",
+	);
+	expectNearChromium(width, {o: 420, a: 126, b: 294, p: 420});
+	dom.dispose();
+});
+
+test("a table of auto width widens until each percentage column's share holds its content", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table id=t><tr><td id=a width=\"50%\">ab</td><td id=b>cdefgh</td>" +
+			"</tr></table><div style=\"width:320px\"><table id=u><tr><td id=c>ab" +
+			"</td><td id=d width=\"100%\">cd</td></tr></table></div>",
+	);
+	expectNearChromium(width, {t: 96, a: 48, b: 48, u: 320, c: 16, d: 304});
+	dom.dispose();
+});
+
+test("fixed, percentage and auto columns together fill the table", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:100%\"><tr><td id=a style=\"width:80px\">ab</td>" +
+			`<td id=b style="width:25%">cd</td><td id=c>${WORDS}</td>` +
+			`<td id=d>${WORDS}</td></tr></table>`,
+	);
+	expectNearChromium(width, {b: 210});
+	expect(["a", "b", "c", "d"].reduce((sum, id) => sum + width(id), 0))
+		.toBe(840);
+	dom.dispose();
+});
+
+test("table-layout:fixed sizes columns by the percentages of its cols and first row", () => {
+	const {width, dom} = renderPixels(
+		BARE +
+			"<table style=\"width:100%;table-layout:fixed\"><col width=\"20%\">" +
+			`<tr><td id=x>${WORDS}</td><td id=a style="width:25%">${WORDS}</td>` +
+			"<td id=b>x</td><td id=c style=\"width:10%\">y</td></tr></table>",
+	);
+	expectNearChromium(width, {x: 168, a: 210, b: 378, c: 84});
+	dom.dispose();
+});
+
+test("percentages size the columns of a table with separate borders", () => {
+	const {width, dom} = renderPixels(
+		"<style>body{margin:0}</style><table style=\"width:100%;" +
+			"border-collapse:separate\"><tr><td id=a style=\"width:25%;" +
+			`padding:0;border:8px solid">ab</td><td id=b style="padding:0;` +
+			`border:8px solid">${WORDS}</td></tr></table>`,
+	);
+	expectNearChromium(width, {a: 210, b: 630});
+	dom.dispose();
+});
+
+// A max-content probe of an inline-block with a max-width wraps at the
+// max-width, or the cell keeps the height of lines the box never holds.
+test("a cell is as tall as an inline-block that wraps at its max-width", async () => {
+	const {rows, box, dom} = await render(
+		"<table style=\"width:30ch\"><tr><td id=c style=\"padding:0\">" +
+			"<div id=d style=\"display:inline-block;max-width:20ch\">" +
+			"<div>aaaa bbbb cccc dddd eeee ffff gggg</div><div>last</div></div>" +
+			"</td></tr></table>",
+	);
+	expect(rows).toEqual([
+		"┌────────────────────────────┐",
+		"│aaaa bbbb cccc dddd         │",
+		"│eeee ffff gggg              │",
+		"│last                        │",
+		"└────────────────────────────┘",
+	]);
+	expect([box("#c").height, box("#d").height]).toEqual([5, 3]);
+	dom.dispose();
+});
+
+// The card of relative-cards.html, whose last line drew over the rule
+// under it.
+test("a card's text in an inline-block with max-width and padding ends above the cell's bottom border", async () => {
+	const terminal = new MockProcess({cols: 100, rows: 20});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 7, height: 15},
+	});
+	const line = "font-size: 14px; line-height: 1.43em";
+	dom.document.body.innerHTML =
+		"<style>body{margin:0}</style><table style=\"border-collapse:collapse;" +
+		"width:432px;border:1px solid\"><tr><td id=c style=\"padding:0;" +
+		"border:0;border-bottom:1px solid\"><div id=d style=\"display:" +
+		"inline-block;max-width:418px;padding:13px 16px 15px 0\"><span " +
+		"style=\"display:block;font-size:16px;line-height:1.43em\">xxxxxxxxxxx " +
+		"xxxxxxxxx xxxxxxxxxx xxxxxxxx x xxx xxxx xxxxxxxx x xxxxxxxxxxx " +
+		"xxxxxx x xxxxxxxxxxx xxxxxxx x xxxxxxxxxxx xx xxxx x xxxxxx x " +
+		`xxxxxxx xxxxxxxx</span><div style="${line}">xxxxx xxxxx</div>` +
+		`<div style="${line}">xxx xxxxx xxx xxxxxx xxxxxx</div>` +
+		`<div style="${line}">xxx xxxxxxxx</div><div style="padding-top:` +
+		"12px;line-height:1.5em;max-height:1.5em\"><span>xxx xx</span> " +
+		"<span>xxxxxxxxx</span></div></div></td></tr></table>";
+	await nextFrame(dom);
+	const rect = (id: string) =>
+		dom.document.getElementById(id)!.getBoundingClientRect();
+	const rows = stripControlCodes(terminal.getStaticANSI()).split("\n");
+	const bottom = (rect("c").bottom / 15) - 1;
+	expect(rows[bottom].replace(/[─│┌┐└┘├┤]/g, "").trim()).toBe("");
+	expect(rect("d").bottom).toBeLessThanOrEqual(rect("c").bottom - 15);
 	dom.dispose();
 });
