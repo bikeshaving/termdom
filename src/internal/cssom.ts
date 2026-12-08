@@ -7985,18 +7985,21 @@ export class Cascade {
 	// declarations of the two moved elements hold rule sets matched BEFORE
 	// the move, so a :focus rule would never apply or stop applying.
 	handleFocusChange(...elements: Array<Element | null>): void {
-		if (FOCUS_STATES.some((state) => hasStateRules(this, state))) {
-			restyleAll(this);
-			return;
-		}
+		// The whole flat-tree chain can observe focus (:focus-within,
+		// :host(:focus)), so every element on it goes stale together.
+		const changed = new Set<Element>();
 		for (const element of elements) {
-			// The whole flat-tree chain can observe focus (:focus-within,
-			// :host(:focus)), so every element on it goes stale together.
 			for (
 				let node: Element | null = element; node; node = flatParentElement(node)
 			) {
-				invalidateForState(this, node, FOCUS_STATES);
+				changed.add(node);
 			}
+		}
+		for (const node of changed) {
+			invalidateForState(this, node, FOCUS_STATES);
+		}
+		if (FOCUS_STATES.some((state) => hasStateRules(this, state))) {
+			restyleHasStateAnchors(this, changed);
 		}
 	}
 
@@ -8052,16 +8055,7 @@ export class Cascade {
 			}
 		}
 		this.filteredSiblingsForMatching = null;
-		const batch: MutationBatch = {
-			rootsToSync: new Set(),
-			sheetTextChanged: false,
-			sheetsMoved: false,
-			removedElements: false,
-			changedParents: new Map(),
-			invalidated: new Map(),
-			reattached: new Map(),
-			classWalks: new Map(),
-		};
+		const batch = createMutationBatch();
 		invalidateHasAnchors(this, batch, mutations);
 		for (const mutation of mutations) {
 			if (mutation.type === "childList") {
@@ -8243,6 +8237,19 @@ interface MutationBatch {
 	classWalks: Map<Element, boolean>;
 }
 
+function createMutationBatch(): MutationBatch {
+	return {
+		rootsToSync: new Set(),
+		sheetTextChanged: false,
+		sheetsMoved: false,
+		removedElements: false,
+		changedParents: new Map(),
+		invalidated: new Map(),
+		reattached: new Map(),
+		classWalks: new Map(),
+	};
+}
+
 // With `reattach` false, the descendants' ::before and ::after are left
 // as they were, as invalidateSubtree leaves them.
 function invalidateOnce(
@@ -8343,8 +8350,58 @@ function invalidateHasAnchors(
 	batch: MutationBatch,
 	mutations: MutationRecord[],
 ): void {
-	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
+	const walk = createHasAnchorWalk(cascade, batch);
+	if (walk === null) {
 		return;
+	}
+	for (const mutation of mutations) {
+		const start = getNodeType(mutation.target) === ELEMENT_NODE
+			? (mutation.target as Element)
+			: mutation.target.parentElement;
+		// The anchors under the change are not checked one by one, so the
+		// answers they last gave are dropped with their styles.
+		if (walk.reachesAbove && mutation.type === "attributes" && start !== null) {
+			cascade.hasAnswers = new WeakMap();
+			invalidateOnce(cascade, batch, start);
+		}
+		if (start !== null) {
+			walk.from(start);
+		}
+		// A child that comes or goes changes what :has(+ x) and :has(~ x)
+		// answer on the children before it.
+		if (walk.siblings && mutation.type === "childList") {
+			let before = mutation.previousSibling;
+			while (before !== null && getNodeType(before) !== ELEMENT_NODE) {
+				before = before.previousSibling;
+			}
+			for (
+				let element = before as Element | null;
+				element !== null;
+				element = element.previousElementSibling
+			) {
+				walk.visit(element);
+			}
+		}
+	}
+}
+
+interface HasAnchorWalk {
+	reachesAbove: boolean;
+	siblings: boolean;
+	// Each element a :has() could be tested on is visited once, and
+	// restyled when it answers otherwise than before.
+	visit(element: Element): void;
+	// The anchors a change on `start` can reach: its ancestors, and the
+	// earlier siblings :has(+ x) and :has(~ x) are tested on.
+	from(start: Element): void;
+}
+
+function createHasAnchorWalk(
+	cascade: Cascade,
+	batch: MutationBatch,
+): HasAnchorWalk | null {
+	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
+		return null;
 	}
 	const siblings = someScopeRules(cascade, (rules) => rules.hasSiblings);
 	const siblingsDescend = someScopeRules(
@@ -8384,16 +8441,7 @@ function invalidateHasAnchors(
 			}
 		}
 	};
-	for (const mutation of mutations) {
-		const start = getNodeType(mutation.target) === ELEMENT_NODE
-			? (mutation.target as Element)
-			: mutation.target.parentElement;
-		// The anchors under the change are not checked one by one, so the
-		// answers they last gave are dropped with their styles.
-		if (reachesAbove && mutation.type === "attributes" && start !== null) {
-			cascade.hasAnswers = new WeakMap();
-			invalidateOnce(cascade, batch, start);
-		}
+	const from = (start: Element): void => {
 		for (
 			let ancestor: Element | null = start;
 			ancestor;
@@ -8408,22 +8456,8 @@ function invalidateHasAnchors(
 				visit(element);
 			}
 		}
-		// A child that comes or goes changes what :has(+ x) and :has(~ x)
-		// answer on the children before it.
-		if (siblings && mutation.type === "childList") {
-			let before = mutation.previousSibling;
-			while (before !== null && getNodeType(before) !== ELEMENT_NODE) {
-				before = before.previousSibling;
-			}
-			for (
-				let element = before as Element | null;
-				element !== null;
-				element = element.previousElementSibling
-			) {
-				visit(element);
-			}
-		}
-	}
+	};
+	return {reachesAbove, siblings, visit, from};
 }
 
 function handleChildListMutation(
@@ -9621,10 +9655,6 @@ function chainStateChange(
 	next: Element | null,
 	state: string,
 ): void {
-	if (hasStateRules(cascade, state)) {
-		restyleAll(cascade);
-		return;
-	}
 	const getChain = (element: Element | null): Set<Element> => {
 		const chain = new Set<Element>();
 		for (
@@ -9636,18 +9666,42 @@ function chainStateChange(
 	};
 	const previousChain = getChain(previous);
 	const nextChain = getChain(next);
-	const invalidate = (node: Element): void => {
-		invalidateForState(cascade, node, [state]);
-	};
+	const changed = new Set<Element>();
 	for (const node of previousChain) {
 		if (!nextChain.has(node)) {
-			invalidate(node);
+			changed.add(node);
 		}
 	}
 	for (const node of nextChain) {
 		if (!previousChain.has(node)) {
-			invalidate(node);
+			changed.add(node);
 		}
+	}
+	for (const node of changed) {
+		invalidateForState(cascade, node, [state]);
+	}
+	if (hasStateRules(cascade, state)) {
+		restyleHasStateAnchors(cascade, changed);
+	}
+}
+
+// A state a :has() argument tests changed on these elements. Its anchors
+// are found as a mutation's are. An argument reaching above its anchor
+// can answer otherwise anywhere.
+function restyleHasStateAnchors(
+	cascade: Cascade,
+	changed: Iterable<Element>,
+): void {
+	const walk = createHasAnchorWalk(cascade, createMutationBatch());
+	if (walk === null) {
+		return;
+	}
+	if (walk.reachesAbove) {
+		restyleAll(cascade);
+		return;
+	}
+	for (const element of changed) {
+		walk.from(element);
 	}
 }
 
@@ -13370,6 +13424,62 @@ function getStateAnchor(nested: CompiledCompound[]): StateAnchor {
 	};
 }
 
+const LOGICAL_PSEUDO_CLASSES = new Set([
+	"is",
+	"where",
+	"matches",
+	"not",
+	"-moz-any",
+	"-webkit-any",
+]);
+
+interface PseudoClassPlaces {
+	// Tested on an element other than the one the compound matches: in an
+	// argument's compounds before its last, or in an argument that is not a
+	// logical one, as `of S`. `.r:focus:not(.e .r:active)` tests both on the
+	// element itself.
+	elsewhere: Set<string>;
+	// Tested anywhere but inside :has(), whose anchors restyle for the
+	// states it tests.
+	outsideHas: Set<string>;
+}
+
+function getPseudoClassPlaces(roots: CompiledCompound[]): PseudoClassPlaces {
+	const places: PseudoClassPlaces = {
+		elsewhere: new Set(),
+		outsideHas: new Set(),
+	};
+	const visit = (
+		compound: CompiledCompound,
+		away: boolean,
+		inHas: boolean,
+	): void => {
+		for (const {name, args} of compound.pseudoClasses) {
+			if (!inHas) {
+				places.outsideHas.add(name);
+				if (away) {
+					places.elsewhere.add(name);
+				}
+			}
+			const logical = LOGICAL_PSEUDO_CLASSES.has(name);
+			for (const argument of args) {
+				const last = argument.compounds.length - 1;
+				for (let index = 0; index <= last; index++) {
+					visit(
+						argument.compounds[index],
+						away || !logical || index < last,
+						inHas || name === "has",
+					);
+				}
+			}
+		}
+	};
+	for (const root of roots) {
+		visit(root, false, false);
+	}
+	return places;
+}
+
 // A selector testing one of these on an ancestor affects the ancestor's
 // descendants when the attribute behind it changes, and no attribute
 // NAME in the selector reveals that.
@@ -13544,9 +13654,10 @@ interface RequiredKeys {
 }
 
 // The keys the element a compound matches must have, and whether it must
-// be the root: the compound's own, and those of a lone compound in :is()
-// or :where(). With alternatives, or a combinator, nothing one of them
-// names is required of the element.
+// be the root: the compound's own, and those of the last compound of a
+// lone argument of :is() or :where(), which tests the element itself, as
+// nesting writes `.nav a:hover` as `:is(.nav a):hover`. With alternatives,
+// nothing one of them names is required of the element.
 function getRequiredKeys(compound: CompiledCompound): RequiredKeys {
 	const required: RequiredKeys = {
 		tag: compound.tag,
@@ -13558,12 +13669,8 @@ function getRequiredKeys(compound: CompiledCompound): RequiredKeys {
 	for (const {name, args} of compound.pseudoClasses) {
 		if (name === "root") {
 			required.root = true;
-		} else if (
-			(name === "is" || name === "where") &&
-			args.length === 1 &&
-			args[0].compounds.length === 1
-		) {
-			const inner = getRequiredKeys(args[0].compounds[0]);
+		} else if ((name === "is" || name === "where") && args.length === 1) {
+			const inner = getRequiredKeys(args[0].compounds.at(-1)!);
 			required.tag ??= inner.tag;
 			required.classes.push(...inner.classes);
 			required.ids.push(...inner.ids);
@@ -13911,12 +14018,28 @@ function indexReachingKeys(
 		// elements too, so what it tests can reach anywhere, from anyone.
 		const inner = writesNestedCombinator(nested);
 		const anchor = getStateAnchor(nested);
+		const after = complex.pseudoElement?.after;
+		const places = getPseudoClassPlaces(
+			i === count - 1 && after
+				? [complex.compounds[i], after]
+				: [complex.compounds[i]],
+		);
+		const ownAnchor = inner
+			? {...anchor, anyElement: nestedNames.includes("host-context")}
+			: anchor;
 		for (const name of nestedNames) {
-			if (i < last || inner) {
-				addStateAnchor(cascade.summary.descendantPseudoClasses, name, anchor);
+			if (!places.outsideHas.has(name)) {
+				continue;
 			}
-			if (isSiblingCombinator(complex.combinators[i]) || inner) {
-				addStateAnchor(cascade.summary.siblingPseudoClasses, name, anchor);
+			// A state only ever tested on the matched element reaches no
+			// further than the compound's keys say.
+			const reachesAny = inner && places.elsewhere.has(name);
+			const named = reachesAny ? anchor : ownAnchor;
+			if (i < last || reachesAny) {
+				addStateAnchor(cascade.summary.descendantPseudoClasses, name, named);
+			}
+			if (isSiblingCombinator(complex.combinators[i]) || reachesAny) {
+				addStateAnchor(cascade.summary.siblingPseudoClasses, name, named);
 			}
 		}
 	}
