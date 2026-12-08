@@ -5692,10 +5692,19 @@ function getAbsolutizedValue(
 	declaration: ComputedStyleDeclaration,
 	property: string,
 ): string {
-	const entry = CSSValues.getComputedEntry(
+	let entry = CSSValues.getComputedEntry(
 		property,
 		resolvePropertyValue(declaration, property),
 	);
+	if (entry.schemed) {
+		entry = CSSValues.getComputedEntry(
+			property,
+			CSSValues.resolveLightDark(
+				entry.value,
+				getUsedColorScheme(_(declaration).element) === "dark",
+			),
+		);
+	}
 	if (!entry.contextual) {
 		return entry.value;
 	}
@@ -7326,10 +7335,30 @@ function resolvePseudoBaseValue(
 	return longhands && slots.pseudoDeclarations[property] === undefined
 		? CSSValues.serializeShorthandValue(property, longhands, (longhand) =>
 			slots._baseValue(longhand) || CSS_INITIAL_VALUES[longhand] || "")
-		: CSSValues.getComputedValueEntry(
-			property,
-			readPseudoDeclared(slots, property) ?? "",
-		);
+		: getPseudoComputedValue(slots, property);
+}
+
+function getPseudoComputedValue(
+	slots: Slots<PseudoStyleDeclaration>,
+	property: string,
+): string {
+	const entry = CSSValues.getComputedEntry(
+		property,
+		readPseudoDeclared(slots, property) ?? "",
+	);
+	if (!entry.schemed) {
+		return entry.value;
+	}
+	const element = slots.element;
+	const own = readPseudoDeclared(slots, "color-scheme");
+	const scheme = own
+		? toUsedColorScheme(own, element?.ownerDocument ?? null)
+		: element ? getUsedColorScheme(element) : "light";
+	const dark = scheme === "dark";
+	return CSSValues.getComputedValueEntry(
+		property,
+		CSSValues.resolveLightDark(entry.value, dark),
+	);
 }
 
 // A pseudo-element INHERITS from its originating element. Rule
@@ -13584,6 +13613,30 @@ export function setReducedMotion(
 	} else {
 		reducedMotionDocuments.delete(document);
 	}
+}
+
+/**
+ * The element's used color scheme (CSS Color Adjust 1 §2.2): the
+ * preferred one if its color-scheme supports it, else the one it does
+ * support, and light where it names neither, as `normal` does.
+ */
+export function getUsedColorScheme(element: Element): "light" | "dark" {
+	return toUsedColorScheme(
+		getComputedValue(element, "color-scheme"),
+		element.ownerDocument,
+	);
+}
+
+function toUsedColorScheme(
+	colorScheme: string,
+	document: globalThis.Document | null,
+): "light" | "dark" {
+	const light = /(?:^|\s)light(?:\s|$)/.test(colorScheme);
+	const dark = /(?:^|\s)dark(?:\s|$)/.test(colorScheme);
+	if (light && dark) {
+		return getColorScheme(document);
+	}
+	return dark ? "dark" : "light";
 }
 
 function getColorScheme(
