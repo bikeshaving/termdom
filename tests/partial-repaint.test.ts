@@ -421,3 +421,19 @@ test("a text that goes back to what a whole frame painted over repaints", async 
 	expect(terminal.getScreenContents()).not.toContain("shown");
 	dom.dispose();
 });
+
+test("a body whose pseudo-element styles were read fills the canvas with a background it is given", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 5});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>.on { background-color: rgb(0, 128, 0) }</style>";
+	document.body.innerHTML = "text";
+	await nextFrame(dom);
+	void dom.window.getComputedStyle(document.body, "::before").content;
+	document.body.className = "on";
+	await nextFrame(dom);
+	const filled = terminal.getStaticANSI().match(/48;2;0;128;0/g) ?? [];
+	expect(filled.length).toBe(5);
+	dom.dispose();
+});
