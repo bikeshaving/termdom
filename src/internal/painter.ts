@@ -68,7 +68,7 @@ import {
 	getExtentFrame,
 	getLayoutNode,
 	getLineAlignOffset,
-	getLineIndent,
+	getLineStart,
 	getMathBox,
 	getOverflowClipRect,
 	getPositionedClip,
@@ -647,6 +647,9 @@ export class Painter {
 	// when the page is drawn in the flow under what came before it, or
 	// null for every row the frame has.
 	canvasRows: number | null;
+	// The floats met in the block formatting context being painted, with
+	// where each paints, painted once its in-flow boxes have been.
+	floats: Array<{node: LayoutNode; element: Element; origin: Origin}> | null;
 
 	constructor(
 		document: Document,
@@ -669,6 +672,7 @@ export class Painter {
 		this.fragmentsTaken = 0;
 		this.canvasElement = null;
 		this.canvasRows = null;
+		this.floats = null;
 		this.window = document.defaultView as unknown as Window;
 		this.document = document;
 		this.layout = layout;
@@ -1559,6 +1563,13 @@ function paintNodes(
 ): void {
 	const layout = painter.layout;
 	const children = visibleChildren(painter, ctx, node);
+	// css2 Appendix E step 5: a formatting context's floats paint over the
+	// backgrounds of its blocks, wherever in it they came from.
+	const outerFloats = painter.floats;
+	const ownsFloats = outerFloats === null || node.style.blockFormattingContext;
+	if (ownsFloats) {
+		painter.floats = null;
+	}
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
 		const owner = child.owner as Node | null;
@@ -1588,7 +1599,24 @@ function paintNodes(
 			(implementsInterface(owner, HTMLElement) || isMathRoot(owner)) &&
 			!hoistedToLayer(layout, owner as Element)
 		) {
-			paintBlock(painter, owner as Element, child, childOrigin, ctx);
+			if (child.style.floatType !== 0) {
+				(painter.floats ??= []).push({
+					node: child,
+					element: owner as Element,
+					origin: childOrigin,
+				});
+			} else {
+				paintBlock(painter, owner as Element, child, childOrigin, ctx);
+			}
+		}
+	}
+	if (ownsFloats) {
+		const floats = painter.floats;
+		painter.floats = outerFloats;
+		if (floats !== null) {
+			for (const {node: float, element, origin: at} of floats) {
+				paintBlock(painter, element, float, at, ctx);
+			}
 		}
 	}
 }
@@ -2160,20 +2188,9 @@ function resolveRun(
 	alignContainer: Element,
 	origin: Origin,
 ): void {
-	const first = lines.lines[0];
 	for (let lineIndex = 0; lineIndex < lines.lines.length; lineIndex++) {
 		const line = lines.lines[lineIndex];
-		const alignOffset = getLineAlignOffset(
-			alignContainer,
-			lines.containerWidth,
-			line.width,
-		);
-		const indent = getLineIndent(
-			line === first,
-			alignContainer,
-			lines.containerWidth,
-		);
-		const lineX = origin.x + alignOffset + indent;
+		const lineX = origin.x + getLineStart(alignContainer, lines, line);
 		const lineY = origin.y + line.y;
 		let spanCount = 0;
 		for (let index = 0; index < line.segments.length; index++) {

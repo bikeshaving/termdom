@@ -58,24 +58,33 @@ import {
 	type Align,
 	type AvailableSpace,
 	CachePool,
+	CLEAR_LEFT,
+	CLEAR_RIGHT,
 	createStyle,
 	type Edge,
 	type FlexDirection,
+	FLOAT_LEFT,
+	FLOAT_RIGHT,
+	type FloatAnchor,
 	forgetLayout,
 	getChildIndex,
 	getComputedGridTracks,
 	getComputedHeight,
 	getComputedWidth,
 	getDrawnColumns,
+	getLineBands,
 	type Gutter,
 	insertChild,
 	isContainingBlock,
 	type Justify,
 	LayoutNode,
+	type LineBands,
+	MAX_FLOAT_MOVES,
 	NO_TRANSLATION,
 	type PositionType,
 	releaseCache,
 	resolveValue,
+	setFloatAnchorReader,
 	shareStyle,
 	type Size,
 	type Sizing,
@@ -290,9 +299,61 @@ export function hasItemParent(element: Element): boolean {
 	return parent !== null && hasItemChildren(getLayoutDisplay(parent));
 }
 
+// A box blockified where it stands, as a flex or grid item or a float is,
+// sized by its own width and laying its content out in its own box.
+export function isBlockifiedInPlace(element: Element): boolean {
+	return hasItemParent(element) || getFloatType(element) !== 0;
+}
+
 // css-display-3 §2.7.
 function isBlockified(element: Element): boolean {
-	return isOutOfFlow(element) || hasItemParent(element);
+	return isOutOfFlow(element) ||
+		hasItemParent(element) ||
+		getFloatType(element) !== 0;
+}
+
+// css2 §9.7: neither an absolutely positioned box nor a flex or grid item
+// floats (css-flexbox-1 §3), and the root and body hold the page. The
+// flow-relative sides follow the containing block's direction.
+export function getFloatType(element: Element): number {
+	const value = getComputedValue(element, "float");
+	if (value === "none" || value === "") {
+		return 0;
+	}
+	if (
+		isDocumentElement(element) ||
+		getHTMLLocalName(element) === "body" ||
+		isOutOfFlow(element) ||
+		hasItemParent(element)
+	) {
+		return 0;
+	}
+	const display = getLayoutDisplay(element);
+	if (display === "none" || display === "contents") {
+		return 0;
+	}
+	return toPhysicalSide(element, value) === "left" ? FLOAT_LEFT : FLOAT_RIGHT;
+}
+
+function toPhysicalSide(element: Element, value: string): string {
+	if (value !== "inline-start" && value !== "inline-end") {
+		return value;
+	}
+	const parent = boxParentElement(element);
+	const rtl = parent !== null && getTextStyle(parent).direction === "rtl";
+	return (value === "inline-start") !== rtl ? "left" : "right";
+}
+
+function getClearType(element: Element): number {
+	const value = getComputedValue(element, "clear");
+	if (value === "none" || value === "") {
+		return 0;
+	}
+	if (value === "both") {
+		return CLEAR_LEFT | CLEAR_RIGHT;
+	}
+	const side = toPhysicalSide(element, value);
+	return side === "left" ? CLEAR_LEFT : side === "right" ? CLEAR_RIGHT : 0;
 }
 
 // An inline box, whose content flows on the lines of the run it heads or
@@ -334,7 +395,7 @@ function establishesIndependentFormattingContext(element: Element): boolean {
 // block inside it. One holding only inline content still measures as a
 // run, which is what gives a flex item its intrinsic size.
 function isMeasuredAsRun(element: Element): boolean {
-	if (isOutOfFlow(element)) {
+	if (isOutOfFlow(element) || getFloatType(element) !== 0) {
 		return false;
 	}
 	const display = getLayoutDisplay(element);
@@ -352,7 +413,7 @@ function isMeasuredAsRun(element: Element): boolean {
 
 // An inline holding block-level content is broken apart (CSS2 §9.2.1.1).
 function isSplitAroundBlock(element: Element): boolean {
-	if (isOutOfFlow(element)) {
+	if (isOutOfFlow(element) || getFloatType(element) !== 0) {
 		return false;
 	}
 	if (getLayoutDisplay(element) !== "inline") {
@@ -364,10 +425,10 @@ function isSplitAroundBlock(element: Element): boolean {
 	if (parent && hasItemChildren(getLayoutDisplay(parent))) {
 		return false;
 	}
-	return hasBlockLevelBox(element);
+	return hasBlockLevelBox(element, false);
 }
 
-function hasBlockLevelBox(element: Element): boolean {
+function hasBlockLevelBox(element: Element, withFloats = true): boolean {
 	const content = flowContent(element);
 	for (let index = 0; index < content.length; index++) {
 		const child = content[index];
@@ -378,13 +439,20 @@ function hasBlockLevelBox(element: Element): boolean {
 		if (isOutOfFlow(childElement)) {
 			continue;
 		}
+		// A float is a block an inline box holds without breaking around it.
+		if (getFloatType(childElement) !== 0) {
+			if (withFloats) {
+				return true;
+			}
+			continue;
+		}
 		const display = getLayoutDisplay(childElement);
 		// An atomic inline contains its own blocks without splitting.
 		if (display === "none" || isAtomicInline(display)) {
 			continue;
 		}
 		if (display === "inline") {
-			if (hasBlockLevelBox(childElement)) {
+			if (hasBlockLevelBox(childElement, withFloats)) {
 				return true;
 			}
 			continue;
@@ -1510,7 +1578,7 @@ function sizeReplacedBox(
 ): void {
 	// On a line, an atomic inline sizes itself; a flex or grid item is
 	// blockified and sizes here.
-	if (isAtomicInline(display) && !hasItemParent(element)) {
+	if (isAtomicInline(display) && !isBlockifiedInPlace(element)) {
 		return;
 	}
 	const width = CSSValues.parseUnitValue(getComputedValue(element, "width"));
@@ -1616,9 +1684,10 @@ function applyDisplayType(
 	position: Position,
 ): void {
 	const outOfFlow = position === "absolute" || position === "fixed";
-	// An absolutely positioned part of a table is a block (css2 §9.7). It
-	// leaves the table, and lays out as any positioned box does.
-	if (outOfFlow && BLOCKIFIED_TABLE_PARTS.has(display)) {
+	const floated = getFloatType(element) !== 0;
+	// An absolutely positioned or floated part of a table is a block (css2
+	// §9.7). It leaves the table, and lays out as any such box does.
+	if ((outOfFlow || floated) && BLOCKIFIED_TABLE_PARTS.has(display)) {
 		style.displayType = "block";
 	} else if (
 		display === "none" ||
@@ -1637,7 +1706,7 @@ function applyDisplayType(
 		applyTableContainer(style, element);
 		// An inline-table's own node is its run's. The table is its context
 		// root.
-		if (display === "inline-table") {
+		if (display === "inline-table" && !floated) {
 			style.displayType = "block";
 		}
 	} else if (
@@ -1699,7 +1768,7 @@ function styleLayoutNodeProperties(
 			style.margin[edge] = toValue(0);
 			style.padding[edge] = toValue(0);
 		}
-	} else if (isAtomicInline(display) && !parentIsFlex) {
+	} else if (isAtomicInline(display) && !isBlockifiedInPlace(element)) {
 		applyMinMax(style, element);
 	} else {
 		const widthValue = getComputedValue(element, "width");
@@ -1836,7 +1905,12 @@ function styleLayoutNodeProperties(
 	// document by, so margins stop there rather than escaping into the
 	// viewport. Layout and paint containment give a box its own context
 	// (css-contain-2 §3.2).
+	style.floatType = getFloatType(element);
+	style.clearType = style.floatType !== 0 || !isInlineLevel(element)
+		? getClearType(element)
+		: 0;
 	style.blockFormattingContext =
+		style.floatType !== 0 ||
 		isDocumentElement(element) ||
 		getHTMLLocalName(element) === "body" ||
 		(display !== "block" && display !== "list-item") ||
@@ -2052,6 +2126,14 @@ function getContainerBox(layout: Layout, container: Element): Box {
 				// Neither joins the run around it.
 				const own = getPrincipalBox(layout, child, box);
 				heads.push(child, run ?? own);
+				children.push(own);
+				continue;
+			}
+			// A float is a box of its own that the run around it flows past,
+			// so the run goes on after it.
+			if (getFloatType(element) !== 0) {
+				const own = getPrincipalBox(layout, child, box);
+				heads.push(child, own);
 				children.push(own);
 				continue;
 			}
@@ -2493,6 +2575,20 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 			}
 			index++;
 			syncRunMembers(layout, entry);
+			// A float an inline box holds is the container's box, after the
+			// run it came from.
+			const floats = getNestedFloats(entry);
+			for (let at = 0; at < floats.length; at++) {
+				addNode(layout, floats[at], containerFlex, null);
+				const floatNode = layout.nodeMap.get(floats[at]);
+				if (floatNode && floatNode.parent === containerFlex) {
+					if (containerFlex.children[index] !== floatNode) {
+						containerFlex.removeChild(floatNode);
+						insertChild(containerFlex, floatNode, index);
+					}
+					index++;
+				}
+			}
 			continue;
 		}
 		// A box a fresh build would have made differently is remade, and one
@@ -2566,6 +2662,42 @@ function dropUnplacedParts(wrapper: LayoutNode, count: number): void {
 		}
 		wrapper.removeChild(child);
 	}
+}
+
+const NO_FLOATS: Element[] = Object.freeze([]) as unknown as Element[];
+
+// The floats inside a run's inline boxes, in order. One inside an atomic
+// inline belongs to that box's own formatting context.
+function getNestedFloats(run: Box): Element[] {
+	let found: Element[] | null = null;
+	const visit = (element: Element): void => {
+		for (const child of flowContent(element)) {
+			if (getNodeType(child) !== child.ELEMENT_NODE) {
+				continue;
+			}
+			const childElement = child as Element;
+			if (isOutOfFlow(childElement)) {
+				continue;
+			}
+			if (getFloatType(childElement) !== 0) {
+				(found ??= []).push(childElement);
+				continue;
+			}
+			if (getLayoutDisplay(childElement) === "inline") {
+				visit(childElement);
+			}
+		}
+	};
+	for (const member of run.members) {
+		if (
+			getNodeType(member) === member.ELEMENT_NODE &&
+			getLayoutDisplay(member as Element) === "inline" &&
+			!isOutOfFlow(member)
+		) {
+			visit(member as Element);
+		}
+	}
+	return found ?? NO_FLOATS;
 }
 
 // One run measures the members as a single unit, so no box under them
@@ -3148,6 +3280,11 @@ function dropRunContent(layout: Layout, element: Element): void {
 			const child = node as Element;
 			if (isOutOfFlow(child)) {
 				addNode(layout, child, null);
+				node = flowNext(node, element, true);
+				continue;
+			}
+			// The container that holds the run places it.
+			if (getFloatType(child) !== 0) {
 				node = flowNext(node, element, true);
 				continue;
 			}
@@ -3791,6 +3928,10 @@ interface LineResult {
 	// The row the line's text sits on, below the line's top: its baseline,
 	// which an atomic inline taller above it pushes down.
 	textTop: number;
+	// Where floats beside the line leave it room: its first column from the
+	// content box's left edge, and how many columns, NaN without floats.
+	left: number;
+	available: number;
 }
 
 export interface BreakResult {
@@ -3952,6 +4093,50 @@ function getPrefixWidths(
 	return widths;
 }
 
+// The lines a run that holds floats last broke into, placing or not.
+// Its floats are placed from them.
+const floatHolderLines = new WeakMap<Box, BreakResult>();
+let lastRunBreak: BreakResult | null = null;
+
+function readRunFloatAnchor(
+	run: LayoutNode,
+	float: LayoutNode,
+): FloatAnchor | null {
+	const subject = run.measureSubject as MeasureSubject | null;
+	const element = float.owner as Node | null;
+	if (subject === null || subject.kind !== "run" || element === null) {
+		return null;
+	}
+	const lines = floatHolderLines.get(subject.box) ?? subject.box.fragments;
+	if (lines === null) {
+		return null;
+	}
+	const all = lines.lines;
+	if (all.length === 0) {
+		return {top: 0, height: 0, used: 0};
+	}
+	for (let index = 0; index < all.length; index++) {
+		const line = all[index];
+		for (const segment of line.segments) {
+			if (followsFloat(element, segment.leaf)) {
+				return {top: line.y, height: line.height, used: segment.x};
+			}
+		}
+	}
+	const last = all[all.length - 1];
+	return {top: last.y, height: last.height, used: last.width};
+}
+
+function followsFloat(float: Node, leaf: Leaf): boolean {
+	const position = float.compareDocumentPosition(leaf.node);
+	if (position & float.DOCUMENT_POSITION_CONTAINS) {
+		return leaf.type === "edge" && leaf.side === "end";
+	}
+	return (position & float.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
+setFloatAnchorReader(readRunFloatAnchor);
+
 // Set while a run is measured when its content's size depends on the
 // width the run is given other than through where its lines break.
 let readsLineWidth = false;
@@ -3977,8 +4162,10 @@ function measureInlineRun(
 		: box.node === null ? null : flatParentElement(box.node);
 	readsLineWidth =
 		block !== null && getTextStyle(block).textIndent.includes("%");
-	const breakResult = breakNodes(layout, box, width, widthSpace, left);
+	const bands = getLineBands();
+	const breakResult = breakNodes(layout, box, width, widthSpace, left, bands);
 	const widthDependent = readsLineWidth;
+	lastRunBreak = breakResult;
 	readsLineWidth = outer || widthDependent;
 	if (Number.isFinite(width)) {
 		breakResult.containerWidth = width;
@@ -4561,7 +4748,11 @@ function collectLeaves(
 				readsLineWidth = true;
 			}
 
-			if (display === "none" || isOutOfFlow(element)) {
+			if (
+				display === "none" ||
+				isOutOfFlow(element) ||
+				getFloatType(element) !== 0
+			) {
 				// Neither occupies run space nor interrupts the run. Before the
 				// display branches, or an absolute inline span measures into
 				// the run it left.
@@ -4712,6 +4903,7 @@ function breakNodes(
 	width: number,
 	widthSpace: AvailableSpace,
 	left = NaN,
+	bands: LineBands | null = null,
 ): BreakResult {
 	const split = splitRun(layout, source, width, widthSpace);
 	if (split === null) {
@@ -4769,11 +4961,15 @@ function breakNodes(
 		breakAnywhere,
 		block,
 		base,
+		widthSpace === "indefinite" ? null : bands,
 	);
 
 	let maxLineWidth = 0;
 	for (let index = 0; index < lines.length; index++) {
-		maxLineWidth = Math.max(maxLineWidth, lines[index].width);
+		maxLineWidth = Math.max(
+			maxLineWidth,
+			lines[index].left + lines[index].width,
+		);
 	}
 	return {lines, totalHeight: height, maxLineWidth, wrapped};
 }
@@ -5161,10 +5357,11 @@ function buildLines(
 	layout: Layout,
 	content: ProcessedContent,
 	breaks: BreakPoint[],
-	maxWidth: number,
+	fullWidth: number,
 	breakAnywhere: boolean,
 	block: Element,
 	base: "ltr" | "rtl" = "ltr",
+	bands: LineBands | null = null,
 ): {lines: LineResult[]; wrapped: boolean; height: number} {
 	const lines: LineResult[] = [];
 	let wrapped = false;
@@ -5188,6 +5385,47 @@ function buildLines(
 
 		while (cursor < breaks.length && breaks[cursor].position <= lineStart) {
 			cursor++;
+		}
+
+		// css2 §9.5: floats beside the line shorten it, and a line too short
+		// for even its first unbreakable piece moves down until the piece
+		// fits or no float is beside it.
+		let maxWidth = fullWidth;
+		let lineLeft = 0;
+		let available = NaN;
+		if (bands !== null && fullWidth > 0) {
+			const columns = Math.floor(fullWidth);
+			const firstEnd = cursor < breaks.length
+				? breaks[cursor].position
+				: content.text.length;
+			const first = breakAnywhere
+				? Math.min(1, measureText(content, lineStart, firstEnd))
+				: measureText(
+					content,
+					lineStart,
+					firstEnd - getHangingSpaces(content, lineStart, firstEnd),
+				);
+			for (let moves = 0; ; moves++) {
+				if (!bands.band(currentY, blockRows, columns)) {
+					lineLeft = 0;
+					available = NaN;
+					maxWidth = fullWidth;
+					break;
+				}
+				lineLeft = bands.lineLeft;
+				available = bands.lineRight - bands.lineLeft;
+				maxWidth = available + 0.4999;
+				if (first <= maxWidth && available > 0) {
+					break;
+				}
+				const next = moves < MAX_FLOAT_MOVES
+					? bands.next(currentY, blockRows)
+					: bands.floats.lowest - bands.top;
+				if (!(next > currentY) || !Number.isFinite(next)) {
+					break;
+				}
+				currentY = Math.ceil(next - 0.0001);
+			}
 		}
 
 		// Widths rise with position. Bisect for the last fitting candidate.
@@ -5293,6 +5531,8 @@ function buildLines(
 				height: lineHeight,
 				width: bestBreakWidth,
 				textTop,
+				left: lineLeft,
+				available,
 			});
 
 			currentY += lineHeight + leading;
@@ -5659,15 +5899,21 @@ function findInlineBlockSegment(
 	return null;
 }
 
-// Where a line's boxes start across its container: text-align's offset
-// and the first line's indent, as the painter places them.
-function getLineStart(
+// Where a line's boxes start across its container: past the floats on
+// its left, text-align's offset within the room they leave, and the first
+// line's indent, as the painter places them.
+export function getLineStart(
 	container: Element | null,
 	lines: BreakResult,
-	line: LineResult,
+	line: BreakResult["lines"][number],
 ): number {
 	return (
-		getLineAlignOffset(container, lines.containerWidth, line.width) +
+		line.left +
+		getLineAlignOffset(
+			container,
+			Number.isNaN(line.available) ? lines.containerWidth : line.available,
+			line.width,
+		) +
 		getLineIndent(line === lines.lines[0], container, lines.containerWidth)
 	);
 }
@@ -6053,6 +6299,15 @@ function hitTestInFlow(
 			}
 		}
 	}
+	// Floats paint over the blocks of their formatting context, so they
+	// take the point first.
+	const context = boxless ? undefined : getContainerLayoutNode(layout, element);
+	if (context?.floats != null && context.floats.count > 0) {
+		const hit = hitTestFloats(layout, element, x, y);
+		if (hit) {
+			return hit;
+		}
+	}
 	// A plain vertical stack knows which children reach the row, so a
 	// long list is not walked whole for every pointer move. Paint extents
 	// are unscrolled document rows, so only an unscrolled element asks.
@@ -6082,6 +6337,51 @@ function hitTestInFlow(
 	return contained && getComputedValue(element, "pointer-events") !== "none"
 		? element
 		: null;
+}
+
+// The floats of a formatting context, last painted first, through the
+// blocks and inline boxes that join it.
+function hitTestFloats(
+	layout: Layout,
+	element: Element,
+	x: number,
+	y: number,
+): Element | null {
+	const content = flowContent(element);
+	for (let index = content.length - 1; index >= 0; index--) {
+		const child = content[index];
+		if (
+			getNodeType(child) !== child.ELEMENT_NODE ||
+			isPositioned(child as Element)
+		) {
+			continue;
+		}
+		const childElement = child as Element;
+		if (getFloatType(childElement) !== 0) {
+			const hit = hitTestInFlow(layout, childElement, x, y);
+			if (hit) {
+				return hit;
+			}
+			continue;
+		}
+		const node = layout.nodeMap.get(childElement);
+		if (node !== undefined) {
+			if (node.style.blockFormattingContext || node.measure !== null) {
+				continue;
+			}
+			const extent = paintExtent(node, layout.initialBlock);
+			if (extent !== undefined && (y < extent.top || y >= extent.bottom)) {
+				continue;
+			}
+		} else if (getLayoutDisplay(childElement) !== "inline") {
+			continue;
+		}
+		const hit = hitTestFloats(layout, childElement, x, y);
+		if (hit) {
+			return hit;
+		}
+	}
+	return null;
 }
 
 // CSS 2 §10.3.7, read from the flow the box left: after the previous
@@ -7703,6 +8003,8 @@ function isSameLines(
 		const y = b.lines[index];
 		if (
 			x.y !== y.y ||
+			x.left !== y.left ||
+			!Object.is(x.available, y.available) ||
 			x.width !== y.width ||
 			x.height !== y.height ||
 			x.segments.length !== y.segments.length
@@ -8662,11 +8964,20 @@ function measureRecordingReads(
 	const log = createStyleReadLog();
 	const outer = beginStyleReads(log);
 	let size: Size;
+	lastRunBreak = null;
 	try {
 		size = measureByKind(subject, width, widthSpace, placing, left);
 	} finally {
 		endStyleReads(outer);
 	}
+	if (subject.kind === "run" && lastRunBreak !== null) {
+		if (node.holdsFloats) {
+			floatHolderLines.set(subject.box, lastRunBreak);
+		} else {
+			floatHolderLines.delete(subject.box);
+		}
+	}
+	lastRunBreak = null;
 	const reads = log.reads!;
 	if (!placing && contextLayouts !== contextLayoutsBefore) {
 		node.hasCachedLayout = false;
@@ -10148,20 +10459,11 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		first ??= entries[start];
 		last ??= entries[end - 1];
 
-		const alignOffset = getLineAlignOffset(
-			alignContainer,
-			currentBreakResult.containerWidth,
-			line.width,
-		);
-		const indent = getLineIndent(
-			line === currentBreakResult.lines[0],
-			alignContainer,
-			currentBreakResult.containerWidth,
-		);
+		const lineStart = getLineStart(alignContainer, currentBreakResult, line);
 
 		rectTexts.push({
 			rect: createLineRect(
-				containerX + minX + alignOffset + indent,
+				containerX + minX + lineStart,
 				containerY + line.y + line.textTop,
 				maxX - minX,
 				line.height - line.textTop,

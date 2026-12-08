@@ -6425,6 +6425,13 @@ function resolvePropertyValue(
 	) {
 		return "start";
 	}
+	// css2 §9.7: an absolutely positioned box does not float.
+	if (property === "float" && value !== "" && value !== "none") {
+		const position = getComputedValue(declarationSlots.element!, "position");
+		if (position === "absolute" || position === "fixed") {
+			return "none";
+		}
+	}
 	return property === "display"
 		? blockifyDisplay(
 			declarationSlots.element,

@@ -59,6 +59,11 @@ export function isContainingBlock(style: Style): boolean {
 	return style.positionType !== "static" || style.containsPositioned;
 }
 
+export const FLOAT_LEFT = 1;
+export const FLOAT_RIGHT = 2;
+export const CLEAR_LEFT = 1;
+export const CLEAR_RIGHT = 2;
+
 export type AvailableSpace = "indefinite" | "definite" | "shrink-to-fit";
 
 type Edges<T> = {left: T; top: T; right: T; bottom: T};
@@ -284,6 +289,11 @@ export interface Style {
 	// Children's margins are contained. None collapses through this box's
 	// edges (css2 §8.3.1, §9.4.1).
 	blockFormattingContext: boolean;
+
+	// FLOAT_LEFT or FLOAT_RIGHT for a floated box, else 0. CLEAR_LEFT and
+	// CLEAR_RIGHT as bits for the sides it clears.
+	floatType: number;
+	clearType: number;
 
 	flexGrow: number;
 	order: number;
@@ -679,6 +689,21 @@ let widthOnly = false;
 // What a size laid out for its width alone has for a height.
 const NO_HEIGHT = -1;
 
+// Where FloatContext.place put the last float: its margin box's left and
+// top in the context.
+let placedLeft = 0;
+let placedTop = 0;
+
+// The floats beside the run being measured.
+let lineBands: LineBands | null = null;
+
+// The block formatting context the next layoutNode lays its box out in,
+// for a block or a run that joins its parent's, and where the box's
+// border box is in the context's coordinates. Taken by that call alone.
+let pendingFloatRoot: LayoutNode | null = null;
+let pendingFloatLeft = 0;
+let pendingFloatTop = 0;
+
 // Whether the layout in progress skipped a height somewhere below the
 // node it is laying out. A node with nothing skipped under it has a real
 // height, probe or not, and caches it.
@@ -857,6 +882,14 @@ export class LayoutNode {
 	// Called when the tree this node roots goes stale. The root of a box's
 	// own formatting context tells the box, whose measure lays it out.
 	onStale: (() => void) | null;
+	// The floats of the block formatting context this box roots, from the
+	// first one placed in it.
+	floats: FloatContext | null;
+	// Whether the last layout met floats of the context around the box, or
+	// placed floats in it. Neither is in what the cache is keyed by, so the
+	// box answers from no cache until a layout finds it clear of both.
+	declare floatShaped: boolean;
+	declare holdsFloats: boolean;
 
 	constructor(pool: CachePool = sharedPool) {
 		this.flags = 0;
@@ -886,6 +919,7 @@ export class LayoutNode {
 		this.measured = null;
 		this.extent = undefined;
 		this.onStale = null;
+		this.floats = null;
 		this.currentStyle = getDefaultStyle();
 		this.result = createResult();
 	}
@@ -985,6 +1019,8 @@ defineFlags(LayoutNode.prototype, [
 	"movedSinceExtents",
 	"keptChildren",
 	"lostChild",
+	"floatShaped",
+	"holdsFloats",
 ]);
 
 function layOutRoot(
@@ -1335,6 +1371,9 @@ class LayoutStyle {
 		this.colSpan = 1;
 		this.rowSpan = 1;
 
+		this.floatType = 0;
+		this.clearType = 0;
+
 		this.flexGrow = NaN;
 		this.order = 0;
 		this.flexShrink = NaN;
@@ -1428,6 +1467,8 @@ function isSameStyle(a: Style, b: Style): boolean {
 		a.gridColumnEnd === b.gridColumnEnd &&
 		a.colSpan === b.colSpan &&
 		a.rowSpan === b.rowSpan &&
+		a.floatType === b.floatType &&
+		a.clearType === b.clearType &&
 		a.order === b.order &&
 		a.flexBasis === b.flexBasis &&
 		a.widthSizing === b.widthSizing &&
@@ -1766,6 +1807,9 @@ function layoutMeasuredContent(
 	ownerWidth: number,
 	ownerHeight: number,
 	placing: boolean,
+	floatRoot: LayoutNode | null = null,
+	floatLeft = 0,
+	floatTop = 0,
 ): void {
 	const paddingBorderRow = getAxisPaddingAndBorder(node, "row", ownerWidth);
 	const paddingBorderColumn = getAxisPaddingAndBorder(
@@ -1816,12 +1860,26 @@ function layoutMeasuredContent(
 		}
 	}
 
-	const measured = node.measure!(
-		breakWidth,
-		breakSpace,
-		placing,
-		getContentLeft(node),
-	);
+	const floats = floatRoot === null ? null : floatRoot.floats;
+	const outerBands = lineBands;
+	lineBands = floats !== null && floats.count > 0 && floats.lowest > floatTop
+		? new LineBands(
+			floats,
+			floatLeft + node.style.border.left + node.result.paddingLeft,
+			floatTop + node.style.border.top + node.result.paddingTop,
+		)
+		: null;
+	let measured: Size;
+	try {
+		measured = node.measure!(
+			breakWidth,
+			breakSpace,
+			placing,
+			getContentLeft(node),
+		);
+	} finally {
+		lineBands = outerBands;
+	}
 	// What the placed lines were measured at, which a probe leaves while
 	// that layout stands.
 	if (placing || !node.hasCachedLayout) {
@@ -6536,6 +6594,291 @@ function getAbsoluteGridArea(
 	};
 }
 
+// The most floats one block formatting context places beside its content.
+// One past it is drawn where it would start, at its side's edge, and
+// takes no room from lines or later floats.
+const MAX_FLOATS = 1000;
+
+// The most steps a float, a line or a box takes down past floats before it
+// goes below them all.
+export const MAX_FLOAT_MOVES = 64;
+
+// A float that has no height still holds rule 5's top. A query for no
+// height asks about the row at its top.
+const NO_HEIGHT_QUERY = 1e-6;
+
+// The floats of one block formatting context, in its root's content-box
+// coordinates and whole cells (css2 §9.5). Each side lists its floats'
+// margin boxes as top, bottom and the edge facing the content, in the
+// order placed, which is also order of top (rule 5).
+export class FloatContext {
+	left: number[];
+	right: number[];
+	// Floats placed since the root's layout began, kept or rolled back.
+	placements: number;
+	lastTop: number;
+	lowestLeft: number;
+	lowestRight: number;
+	// The band the last query found.
+	bandLeft: number;
+	bandRight: number;
+
+	constructor() {
+		this.left = [];
+		this.right = [];
+		this.placements = 0;
+		this.lastTop = -Infinity;
+		this.lowestLeft = -Infinity;
+		this.lowestRight = -Infinity;
+		this.bandLeft = 0;
+		this.bandRight = 0;
+	}
+
+	get count(): number {
+		return (this.left.length + this.right.length) / 3;
+	}
+
+	get lowest(): number {
+		return Math.max(this.lowestLeft, this.lowestRight);
+	}
+
+	reset(): void {
+		this.left.length = 0;
+		this.right.length = 0;
+		this.placements = 0;
+		this.lastTop = -Infinity;
+		this.lowestLeft = -Infinity;
+		this.lowestRight = -Infinity;
+	}
+
+	mark(): FloatMark {
+		return {
+			left: this.left.length,
+			right: this.right.length,
+			lastTop: this.lastTop,
+			lowestLeft: this.lowestLeft,
+			lowestRight: this.lowestRight,
+		};
+	}
+
+	rollback(mark: FloatMark | null): void {
+		if (mark === null) {
+			const placements = this.placements;
+			this.reset();
+			this.placements = placements;
+			return;
+		}
+		this.left.length = mark.left;
+		this.right.length = mark.right;
+		this.lastTop = mark.lastTop;
+		this.lowestLeft = mark.lowestLeft;
+		this.lowestRight = mark.lowestRight;
+	}
+
+	// The room between the floats whose margin boxes reach rows
+	// [top, top + height), within [lo, hi]. Whether any float narrowed it.
+	band(top: number, height: number, lo: number, hi: number): boolean {
+		const bottom = top + (height > 0 ? height : NO_HEIGHT_QUERY);
+		let left = lo;
+		let right = hi;
+		let narrowed = false;
+		const lefts = this.left;
+		for (let i = 0; i < lefts.length; i += 3) {
+			if (lefts[i] >= bottom) {
+				break;
+			}
+			if (
+				lefts[i + 1] > top && lefts[i + 1] > lefts[i] && lefts[i + 2] > left
+			) {
+				left = lefts[i + 2];
+				narrowed = true;
+			}
+		}
+		const rights = this.right;
+		for (let i = 0; i < rights.length; i += 3) {
+			if (rights[i] >= bottom) {
+				break;
+			}
+			if (
+				rights[i + 1] > top &&
+				rights[i + 1] > rights[i] &&
+				rights[i + 2] < right
+			) {
+				right = rights[i + 2];
+				narrowed = true;
+			}
+		}
+		this.bandLeft = left;
+		this.bandRight = right;
+		return narrowed;
+	}
+
+	// The first row below top where a float that reaches rows
+	// [top, top + height) ends, or Infinity when none does.
+	nextBottom(top: number, height: number): number {
+		const bottom = top + (height > 0 ? height : NO_HEIGHT_QUERY);
+		let next = Infinity;
+		for (let side = 0; side < 2; side++) {
+			const list = side === 0 ? this.left : this.right;
+			for (let i = 0; i < list.length; i += 3) {
+				if (list[i] >= bottom) {
+					break;
+				}
+				if (list[i + 1] > top && list[i + 1] < next) {
+					next = list[i + 1];
+				}
+			}
+		}
+		return next;
+	}
+
+	clearBottom(clear: number): number {
+		let bottom = -Infinity;
+		if (clear & CLEAR_LEFT) {
+			bottom = this.lowestLeft;
+		}
+		if (clear & CLEAR_RIGHT) {
+			bottom = Math.max(bottom, this.lowestRight);
+		}
+		return bottom;
+	}
+
+	// Rules 1 to 9 of css2 §9.5.1 for a margin box of whole cells: as high
+	// as minTop, the earlier floats and the room beside them allow, then as
+	// far to its side as it goes. Writes placedLeft and placedTop.
+	place(
+		side: number,
+		width: number,
+		height: number,
+		minTop: number,
+		lo: number,
+		hi: number,
+	): void {
+		let top = Math.max(roundValue(minTop, false), this.lastTop);
+		lo = roundValue(lo, false);
+		hi = Math.max(lo, roundValue(hi, false));
+		if (this.count >= MAX_FLOATS) {
+			placedLeft = side === FLOAT_LEFT ? lo : hi - width;
+			placedTop = top;
+			if (side === FLOAT_LEFT) {
+				this.lowestLeft = Math.max(this.lowestLeft, top + height);
+			} else {
+				this.lowestRight = Math.max(this.lowestRight, top + height);
+			}
+			return;
+		}
+		for (let moves = 0; ; moves++) {
+			const narrowed = this.band(top, height, lo, hi);
+			if (!narrowed || this.bandRight - this.bandLeft >= width) {
+				break;
+			}
+			const next = moves < MAX_FLOAT_MOVES
+				? this.nextBottom(top, height)
+				: this.lowest;
+			if (!(next > top) || next === Infinity) {
+				break;
+			}
+			top = next;
+		}
+		placedLeft = side === FLOAT_LEFT ? this.bandLeft : this.bandRight - width;
+		placedTop = top;
+		const bottom = top + height;
+		if (side === FLOAT_LEFT) {
+			this.left.push(top, bottom, placedLeft + width);
+			this.lowestLeft = Math.max(this.lowestLeft, bottom);
+		} else {
+			this.right.push(top, bottom, placedLeft);
+			this.lowestRight = Math.max(this.lowestRight, bottom);
+		}
+		this.lastTop = top;
+		this.placements++;
+	}
+}
+
+interface FloatMark {
+	left: number;
+	right: number;
+	lastTop: number;
+	lowestLeft: number;
+	lowestRight: number;
+}
+
+// The room floats leave the lines of one run, from its content box's left
+// edge, in whole columns: a line starts at the first column clear of the
+// floats on its left and ends before the first one a float on its right
+// takes.
+export class LineBands {
+	floats: FloatContext;
+	left: number;
+	top: number;
+	lineLeft: number;
+	lineRight: number;
+
+	constructor(floats: FloatContext, left: number, top: number) {
+		this.floats = floats;
+		this.left = left;
+		this.top = top;
+		this.lineLeft = 0;
+		this.lineRight = 0;
+	}
+
+	// Whether floats narrow rows [top, top + height) of a run `width`
+	// columns wide. Writes lineLeft and lineRight.
+	band(top: number, height: number, width: number): boolean {
+		const narrowed = this.floats.band(
+			this.top + top,
+			height,
+			this.left,
+			this.left + width,
+		);
+		if (!narrowed) {
+			this.lineLeft = 0;
+			this.lineRight = width;
+			return false;
+		}
+		this.lineLeft = Math.max(
+			0,
+			Math.ceil(this.floats.bandLeft - this.left - 0.0001),
+		);
+		this.lineRight = Math.max(
+			this.lineLeft,
+			Math.min(width, Math.floor(this.floats.bandRight - this.left + 0.0001)),
+		);
+		return true;
+	}
+
+	// The first row below top where a float beside rows [top, top + height)
+	// ends.
+	next(top: number, height: number): number {
+		return this.floats.nextBottom(this.top + top, height) - this.top;
+	}
+}
+
+/** The floats beside the run being measured, or null. */
+export function getLineBands(): LineBands | null {
+	return lineBands;
+}
+
+/**
+ * Where a float that a run's content holds was met in the run's last
+ * measured lines: the top and height of that line and the columns of it
+ * before the float, from the run's content box.
+ */
+export interface FloatAnchor {
+	top: number;
+	height: number;
+	used: number;
+}
+
+let readFloatAnchor:
+	((run: LayoutNode, float: LayoutNode) => FloatAnchor | null) | null = null;
+
+export function setFloatAnchorReader(
+	reader: (run: LayoutNode, float: LayoutNode) => FloatAnchor | null,
+): void {
+	readFloatAnchor = reader;
+}
+
 // A set of adjoining margins, stored as its largest positive and most
 // negative member. That is enough to compute the used value and to
 // merge two sets, so a set crosses a box edge as two numbers rather
@@ -6673,6 +7016,136 @@ function hasNoLineBox(child: LayoutNode): boolean {
 	return child.measure !== null && child.result.height === 0;
 }
 
+// Where a block's border box starts in its container's content box, by
+// its margins, an auto one taking the room left.
+function getBlockLeft(child: LayoutNode, contentWidth: number): number {
+	const leading = child.result.marginLeft;
+	const free =
+		contentWidth - child.result.width - leading - child.result.marginRight;
+	const leadingAuto = child.style.margin.left.unit === "auto";
+	if (!leadingAuto || free <= 0) {
+		return leading;
+	}
+	return leading + (child.style.margin.right.unit === "auto" ? free / 2 : free);
+}
+
+function getMarginBoxWidth(child: LayoutNode): number {
+	return Math.max(
+		0,
+		roundValue(
+			child.result.width + child.result.marginLeft + child.result.marginRight,
+			false,
+		),
+	);
+}
+
+function getMarginBoxHeight(child: LayoutNode): number {
+	return Math.max(
+		0,
+		roundValue(
+			child.result.height + child.result.marginTop + child.result.marginBottom,
+			false,
+		),
+	);
+}
+
+// Where placeFloat and placeBesideFloats put a box: its border box's
+// left and top in the content box of the block that holds it.
+let floatLeftOut = NaN;
+let floatTopOut = 0;
+
+// A float's margin box, of whole cells, placed in its formatting
+// context's floats no higher than minTop, from the content box of the
+// block that holds it, at originLeft and originTop in the context.
+function placeFloat(
+	root: LayoutNode,
+	child: LayoutNode,
+	minTop: number,
+	originLeft: number,
+	originTop: number,
+	contentWidth: number,
+): void {
+	const floats = root.floats ??= new FloatContext();
+	floats.place(
+		child.style.floatType,
+		getMarginBoxWidth(child),
+		getMarginBoxHeight(child),
+		Math.max(originTop + minTop, floats.clearBottom(child.style.clearType)),
+		originLeft,
+		originLeft + contentWidth,
+	);
+	floatLeftOut = placedLeft - originLeft + child.result.marginLeft;
+	floatTopOut = placedTop - originTop + child.result.marginTop;
+}
+
+// css2 §9.4.1: a box that roots another formatting context, a table or a
+// replaced box goes where its border box meets no float: narrowed to the
+// room beside them, its margins counted from the container's edges, or
+// moved down past them while it does not fit. The top it lands at, and
+// floatLeftOut its left, or NaN where no float is beside it.
+function placeBesideFloats(
+	child: LayoutNode,
+	floats: FloatContext,
+	top: number,
+	originLeft: number,
+	originTop: number,
+	contentWidth: number,
+	innerHeight: number,
+	placing: boolean,
+): number {
+	const marginLeft = child.result.marginLeft;
+	const marginRight = child.result.marginRight;
+	const fill = !isShrinkToFitWidth(child);
+	let request = contentWidth;
+	for (let moves = 0; ; moves++) {
+		const narrowed = floats.band(
+			originTop + top,
+			child.result.height,
+			originLeft,
+			originLeft + contentWidth,
+		);
+		const left = narrowed
+			? Math.max(floats.bandLeft - originLeft, marginLeft)
+			: marginLeft;
+		const right = narrowed
+			? Math.min(floats.bandRight - originLeft, contentWidth - marginRight)
+			: contentWidth - marginRight;
+		const wanted = narrowed
+			? Math.max(0, right - left) + marginLeft + marginRight
+			: contentWidth;
+		if (wanted !== request) {
+			request = wanted;
+			layoutBlockChild(
+				child,
+				request,
+				fill,
+				contentWidth,
+				innerHeight,
+				placing,
+			);
+			if (moves < MAX_FLOAT_MOVES) {
+				continue;
+			}
+		}
+		if (!narrowed) {
+			floatLeftOut = NaN;
+			return top;
+		}
+		if (child.result.width <= right - left + 0.0001 && right > left) {
+			floatLeftOut = left;
+			return top;
+		}
+		const next = moves < MAX_FLOAT_MOVES
+			? floats.nextBottom(originTop + top, child.result.height)
+			: floats.lowest;
+		if (!(next - originTop > top) || next === Infinity) {
+			floatLeftOut = left;
+			return top;
+		}
+		top = next - originTop;
+	}
+}
+
 // One running set of adjoining margins. It starts open at the top edge
 // when nothing separates the container's margin from its first child's.
 // Those margins escape, and the container above applies them. A border,
@@ -6687,6 +7160,9 @@ function layoutBlock(
 	ownerWidth: number,
 	ownerHeight: number,
 	placing: boolean,
+	floatRoot: LayoutNode | null = null,
+	floatLeft = 0,
+	floatTop = 0,
 ): void {
 	const paddingBorderRow = getAxisPaddingAndBorder(node, "row", ownerWidth);
 	const paddingBorderColumn = getAxisPaddingAndBorder(
@@ -6733,14 +7209,31 @@ function layoutBlock(
 	if (widthSpace === "definite") {
 		borderBoxWidth = availableWidth - marginRow;
 	} else {
+		// Floats since the last clear share a line with what follows them,
+		// and those after a run with the run's own, so their widths add up
+		// toward the max-content width. Each stands alone in min-content.
+		const minContent = isMinContent(widthSpace, availableWidth);
 		let widest = 0;
+		let besideFloats = 0;
+		let lineContent = 0;
 		for (let childIndex = 0; childIndex < inFlow.length; childIndex++) {
 			const child = inFlow[childIndex];
 			measureBlockChildWidth(child, innerWidth, innerHeight);
-			widest = Math.max(
-				widest,
-				child.result.width + getAxisMargin(child, "row", NaN),
-			);
+			const width = child.result.width + getAxisMargin(child, "row", NaN);
+			if (minContent) {
+				widest = Math.max(widest, width);
+				continue;
+			}
+			if (child.style.clearType !== 0) {
+				besideFloats = 0;
+			}
+			if (child.style.floatType !== 0) {
+				besideFloats += width;
+				widest = Math.max(widest, besideFloats + lineContent);
+				continue;
+			}
+			lineContent = child.measure !== null && child.measuresText ? width : 0;
+			widest = Math.max(widest, besideFloats + width);
 		}
 		borderBoxWidth = widest + paddingBorderRow;
 	}
@@ -6778,9 +7271,95 @@ function layoutBlock(
 	let cursor = 0;
 	let placedContent = false;
 
+	// A block that joins the formatting context around it places its
+	// floats in that context's root, from its own content box's place
+	// there. Content-box lefts, NaN where the margins place the box.
+	const ownsFloats = floatRoot === null || node.style.blockFormattingContext;
+	const root = ownsFloats ? node : floatRoot!;
+	const originLeft = ownsFloats ? 0 : floatLeft + leftPaddingBorder;
+	const originTop = ownsFloats ? 0 : floatTop + topPaddingBorder;
+	if (ownsFloats && node.floats !== null) {
+		node.floats.reset();
+	}
+	const placementsBefore = root.floats === null ? 0 : root.floats.placements;
+	let lefts: number[] | null = null;
+	let anchoredUntil = 0;
+
 	for (let i = 0; i < inFlow.length; i++) {
 		const child = inFlow[i];
 		resolveNodeMargins(child, contentWidth);
+		if (child.style.floatType !== 0) {
+			if (i < anchoredUntil) {
+				continue;
+			}
+			layoutBlockChild(
+				child,
+				contentWidth,
+				false,
+				contentWidth,
+				innerHeight,
+				placing,
+			);
+			lefts ??= new Array<number>(inFlow.length).fill(NaN);
+			placeFloat(
+				root,
+				child,
+				collecting ? cursor : cursor + getCollapsedMargin(adjoining),
+				originLeft,
+				originTop,
+				contentWidth,
+			);
+			lefts[i] = floatLeftOut;
+			tops[i] = floatTopOut;
+			continue;
+		}
+
+		// A table, a replaced box or another formatting context's root keeps
+		// clear of the floats beside it (css2 §9.4.1). Anything else joins
+		// this context, and its lines and floats with it.
+		const beside =
+			child.style.blockFormattingContext ||
+			(child.measure !== null && !child.measuresText);
+		const leading = child.result.marginLeft;
+		let estimatedLeft = leading;
+		if (
+			child.style.margin.left.unit === "auto" &&
+			isStyleDimensionDefined(child, "row", contentWidth)
+		) {
+			const free =
+				contentWidth -
+				leading -
+				child.result.marginRight -
+				boundAxisWithinMinMax(
+					child,
+					"row",
+					resolveValue(child.style.width, contentWidth),
+					contentWidth,
+				);
+			estimatedLeft +=
+				Math.max(free, 0) / (child.style.margin.right.unit === "auto" ? 2 : 1);
+		}
+		const marginTop = child.result.marginTop;
+		const estimatedTop = collecting
+			? cursor
+			: cursor +
+				Math.max(adjoining.positive, marginTop, 0) +
+				Math.min(adjoining.negative, marginTop, 0);
+		const before = root.floats;
+		const mark = before !== null && !beside ? before.mark() : null;
+		const anchored =
+			child.measure !== null &&
+			child.measuresText &&
+			i + 1 < inFlow.length &&
+			inFlow[i + 1].style.floatType !== 0;
+		if (child.measure !== null && child.measuresText) {
+			child.holdsFloats = anchored;
+		}
+		if (!beside) {
+			pendingFloatRoot = root;
+			pendingFloatLeft = originLeft + estimatedLeft;
+			pendingFloatTop = originTop + estimatedTop;
+		}
 		layoutBlockChild(
 			child,
 			contentWidth,
@@ -6790,10 +7369,94 @@ function layoutBlock(
 			placing,
 		);
 
+		// css2 §9.5.1 rule 6: a float its run holds goes on the line it was
+		// met on when it fits beside what came before it there, and below
+		// that line when not. The run then breaks around it.
+		if (anchored) {
+			let end = i + 1;
+			while (end < inFlow.length && inFlow[end].style.floatType !== 0) {
+				end++;
+			}
+			anchoredUntil = end;
+			lefts ??= new Array<number>(inFlow.length).fill(NaN);
+			const contentLeft =
+				estimatedLeft + child.style.border.left + child.result.paddingLeft;
+			const contentTop =
+				estimatedTop + child.style.border.top + child.result.paddingTop;
+			for (let j = i + 1; j < end; j++) {
+				const float = inFlow[j];
+				resolveNodeMargins(float, contentWidth);
+				layoutBlockChild(
+					float,
+					contentWidth,
+					false,
+					contentWidth,
+					innerHeight,
+					placing,
+				);
+				const anchor = readFloatAnchor === null
+					? null
+					: readFloatAnchor(child, float);
+				let minTop = contentTop;
+				if (anchor !== null) {
+					minTop += anchor.top;
+					const floats = root.floats ??= new FloatContext();
+					floats.band(
+						originTop + minTop,
+						getMarginBoxHeight(float),
+						originLeft,
+						originLeft + contentWidth,
+					);
+					const room = floats.bandRight - floats.bandLeft - anchor.used;
+					if (anchor.used > 0 && room < getMarginBoxWidth(float)) {
+						minTop += anchor.height;
+					}
+				}
+				placeFloat(root, float, minTop, originLeft, originTop, contentWidth);
+				lefts[j] = floatLeftOut;
+				tops[j] = floatTopOut;
+			}
+			pendingFloatRoot = root;
+			pendingFloatLeft =
+				originLeft +
+				contentLeft -
+				child.style.border.left -
+				child.result.paddingLeft;
+			pendingFloatTop = originTop + estimatedTop;
+			layoutBlockChild(
+				child,
+				contentWidth,
+				!isShrinkToFitWidth(child),
+				contentWidth,
+				innerHeight,
+				placing,
+			);
+		}
+
+		const floats = root.floats;
 		readCollapseTop(child, childTop);
 		if (child.result.selfCollapsing || hasNoLineBox(child)) {
 			readCollapseBottom(child, childBottom);
 			mergeMarginSet(childTop, childBottom);
+			// An empty box that clears floats ends below them, and the
+			// margins above it no longer meet those below (css2 §9.5.2).
+			if (floats !== null && child.style.clearType !== 0) {
+				const clear = floats.clearBottom(child.style.clearType) - originTop;
+				const hypothetical = collecting
+					? cursor
+					: cursor +
+						Math.max(adjoining.positive, childTop.positive) +
+						Math.min(adjoining.negative, childTop.negative);
+				if (clear > hypothetical) {
+					collecting = false;
+					tops[i] = clear;
+					cursor = clear;
+					placedContent = true;
+					resetMarginSet(adjoining);
+					readCollapseBottom(child, adjoining);
+					continue;
+				}
+			}
 			if (collecting) {
 				mergeMarginSet(escapingTop, childTop);
 				tops[i] = cursor;
@@ -6804,18 +7467,82 @@ function layoutBlock(
 			continue;
 		}
 
-		if (collecting) {
-			mergeMarginSet(escapingTop, childTop);
-			collecting = false;
-			tops[i] = cursor;
-		} else {
-			mergeMarginSet(adjoining, childTop);
-			tops[i] = cursor + getCollapsedMargin(adjoining);
+		let top = collecting
+			? cursor
+			: cursor +
+				Math.max(adjoining.positive, childTop.positive) +
+				Math.min(adjoining.negative, childTop.negative);
+		// Clearance, or floats that leave no room, take the box past the
+		// margins above it, which then adjoin nothing below.
+		let separated = false;
+		if (floats !== null) {
+			if (child.style.clearType !== 0) {
+				const clear = floats.clearBottom(child.style.clearType) - originTop;
+				if (clear > top) {
+					top = clear;
+					separated = true;
+				}
+			}
+			if (beside && floats.count > 0) {
+				const placed = placeBesideFloats(
+					child,
+					floats,
+					top,
+					originLeft,
+					originTop,
+					contentWidth,
+					innerHeight,
+					placing,
+				);
+				if (placed > top) {
+					top = placed;
+					separated = true;
+				}
+				if (!Number.isNaN(floatLeftOut)) {
+					lefts ??= new Array<number>(inFlow.length).fill(NaN);
+					lefts[i] = floatLeftOut;
+				}
+			}
 		}
+		if (collecting && !separated) {
+			mergeMarginSet(escapingTop, childTop);
+		}
+		collecting = false;
+		tops[i] = top;
+
+		// The box was laid out from where its margins were thought to put
+		// it, and its floats and lines placed from there.
+		if (
+			!beside &&
+			floats !== null &&
+			(child.floatShaped || child.holdsFloats) &&
+			(top !== estimatedTop ||
+				getBlockLeft(child, contentWidth) !== estimatedLeft)
+		) {
+			floats.rollback(mark);
+			pendingFloatRoot = root;
+			pendingFloatLeft = originLeft + getBlockLeft(child, contentWidth);
+			pendingFloatTop = originTop + top;
+			layoutBlockChild(
+				child,
+				contentWidth,
+				!isShrinkToFitWidth(child),
+				contentWidth,
+				innerHeight,
+				placing,
+			);
+		}
+
 		resetMarginSet(adjoining);
 		cursor = tops[i] + child.result.height;
 		placedContent = true;
 		readCollapseBottom(child, adjoining);
+	}
+	if (!ownsFloats) {
+		node.holdsFloats =
+			root.floats !== null && root.floats.placements > placementsBefore;
+	} else {
+		node.holdsFloats = false;
 	}
 
 	let contentHeight: number;
@@ -6824,6 +7551,10 @@ function layoutBlock(
 		contentHeight = cursor;
 	} else {
 		contentHeight = cursor + getCollapsedMargin(adjoining);
+	}
+	// css2 §10.6.7: a formatting context's root holds its floats.
+	if (ownsFloats && node.floats !== null) {
+		contentHeight = Math.max(contentHeight, node.floats.lowest);
 	}
 
 	const height = heightSpace === "definite"
@@ -6865,20 +7596,12 @@ function layoutBlock(
 
 	for (let i = 0; i < inFlow.length; i++) {
 		const child = inFlow[i];
-		const leading = child.result.marginLeft;
-		const trailing = child.result.marginRight;
-		const leadingAuto = child.style.margin.left.unit === "auto";
-		const trailingAuto = child.style.margin.right.unit === "auto";
-		const free = contentWidth - child.result.width - leading - trailing;
-
-		let offset = 0;
-		if (leadingAuto && trailingAuto) {
-			offset = Math.max(free, 0) / 2;
-		} else if (leadingAuto) {
-			offset = Math.max(free, 0);
-		}
-
-		child.result.left = leftPaddingBorder + leading + offset;
+		child.result.left =
+			leftPaddingBorder + (
+				lefts !== null && !Number.isNaN(lefts[i])
+					? lefts[i]
+					: getBlockLeft(child, contentWidth)
+			);
 		child.result.top = topPaddingBorder + tops[i] + alignShift;
 	}
 
@@ -7031,6 +7754,14 @@ function layoutNode(
 	ownerHeight: number,
 	placing: boolean,
 ): void {
+	const floatRoot = pendingFloatRoot;
+	const floatLeft = pendingFloatLeft;
+	const floatTop = pendingFloatTop;
+	pendingFloatRoot = null;
+	const floats = floatRoot === null ? null : floatRoot.floats;
+	const reached =
+		floats !== null && floats.count > 0 && floats.lowest > floatTop;
+	const floatBound = reached || node.floatShaped || node.holdsFloats;
 	// A container may lay out a descendant without laying out the boxes
 	// between, as a table does its cells, so every box above it rounds again.
 	for (
@@ -7071,7 +7802,7 @@ function layoutNode(
 	// placed no children.
 	const widthCode = getSpaceCode(widthSpace);
 	const heightCode = getSpaceCode(heightSpace);
-	if (!node.stale) {
+	if (!node.stale && !floatBound) {
 		const cache = node.pool.data;
 		const base = node.cacheAt * ENTRY;
 		const count = hasCache(node) ? node.cachedSizeCount : 0;
@@ -7163,6 +7894,7 @@ function layoutNode(
 		placing &&
 		node.stale &&
 		!node.selfStale &&
+		!floatBound &&
 		relayOutStaleChildren(
 			node,
 			availableWidth,
@@ -7180,7 +7912,7 @@ function layoutNode(
 	node.keptChildren = false;
 
 	// Whatever dirtied the node invalidated every cached result.
-	if (node.stale) {
+	if (node.stale || floatBound) {
 		node.hasCachedLayout = false;
 		node.cachedSizeCount = 0;
 	}
@@ -7207,8 +7939,12 @@ function layoutNode(
 			ownerWidth,
 			ownerHeight,
 			placing,
+			floatRoot,
+			floatLeft,
+			floatTop,
 		);
 		skipped = heightSkipped;
+		node.floatShaped = reached;
 	} finally {
 		widthOnly = outer;
 		heightSkipped = skippedAbove || skipped;
@@ -7351,6 +8087,7 @@ function relayOutStaleChildren(
 		node.measure !== null ||
 		node.style.displayType !== "block" ||
 		node.outOfFlowCount !== 0 ||
+		(node.floats !== null && node.floats.count > 0) ||
 		!node.hasCachedLayout ||
 		!hasCache(node) ||
 		!isMatchingConstraints(
@@ -7425,6 +8162,9 @@ function layoutNodeImpl(
 	ownerWidth: number,
 	ownerHeight: number,
 	placing: boolean,
+	floatRoot: LayoutNode | null,
+	floatLeft: number,
+	floatTop: number,
 ): void {
 	node.snapOriginLeft = NaN;
 	node.result.paddingLeft = getPadding(node, "left", ownerWidth);
@@ -7462,6 +8202,9 @@ function layoutNodeImpl(
 			ownerWidth,
 			ownerHeight,
 			placing,
+			floatRoot,
+			floatLeft,
+			floatTop,
 		);
 		return;
 	}
@@ -7526,6 +8269,9 @@ function layoutNodeImpl(
 			ownerWidth,
 			ownerHeight,
 			placing,
+			floatRoot,
+			floatLeft,
+			floatTop,
 		);
 		return;
 	}
