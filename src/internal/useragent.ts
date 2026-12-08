@@ -87,8 +87,8 @@ export const UA_STYLES = `
 	/* Forms */
 	button, input, select, textarea, meter, progress { appearance: auto; }
 	input[type="hidden" i], input[type="file" i] { appearance: none; }
-	button::before { content: "[ "; }
-	button::after { content: " ]"; }
+	button:-termdom-native-appearance::before { content: "[ "; }
+	button:-termdom-native-appearance::after { content: " ]"; }
 	button { cursor: pointer; }
 	input, select, progress, meter { white-space: pre; }
 	input, select, textarea { text-align: initial; }
@@ -161,8 +161,9 @@ export const UA_CONTROL_STYLES = `
 	textarea:not(:focus)::placeholder { font-weight: lighter; }
 	input::part(value), input::placeholder { display: inline-block; white-space: pre; overflow: hidden; min-width: 1ch; max-width: 100%; vertical-align: top; }
 	input::part(label) { white-space: pre; }
-	input::part(label)::before { content: "[ "; }
-	input::part(label)::after { content: " ]"; }
+	input:-termdom-native-appearance::part(label)::before { content: "[ "; }
+	input:-termdom-native-appearance::part(label)::after { content: " ]"; }
+	input:-termdom-primitive-appearance::part(glyph) { display: none; }
 
 	details::details-content { display: block; }
 
@@ -175,8 +176,12 @@ export const UA_CONTROL_STYLES = `
 	meter::part(bar optimum) { background-color: #5faf5f; }
 	meter::part(bar suboptimum) { background-color: #d7af5f; }
 	meter::part(bar even-less-good) { background-color: #d75f5f; }
+	meter:-termdom-primitive-appearance::part(track), progress:-termdom-primitive-appearance::part(track) { display: none; }
+	input:-termdom-primitive-appearance::part(track) { visibility: hidden; }
+	input:-termdom-primitive-appearance::part(thumb) { visibility: visible; }
 
 	select::picker-icon { font-weight: lighter; }
+	select:-termdom-primitive-appearance::picker-icon { display: none; }
 	select::picker(select) {
 		display: none;
 		position: absolute;
