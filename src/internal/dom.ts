@@ -17707,10 +17707,14 @@ function startProgram(embed: HTMLEmbedElement): void {
 			bell: () => fire("bell"),
 			colors: () => getProgramColors(embed, attachedSlots.extra.exchange),
 			// A cell the terminal has not measured is a guess, which the
-			// program makes as well by itself.
+			// program makes as well by itself. While the terminal is being
+			// asked, the program waits for what it says.
 			cellPixels: () => {
 				const framebuffer = attachedSlots.extra.framebuffer;
-				return framebuffer.pixelRatio === null ? null : framebuffer.cellPixels;
+				if (framebuffer.pixelRatio !== null) {
+					return framebuffer.cellPixels;
+				}
+				return attachedSlots.extra.exchange?.cellQuery ?? null;
 			},
 			writeClipboard: (text) => {
 				const exchange = attachedSlots.extra.exchange;

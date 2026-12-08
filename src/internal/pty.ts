@@ -21,6 +21,7 @@ import {clearTimeout, setTimeout} from "./timers.ts";
 import {
 	BLINK,
 	BOLD,
+	type CellPixels,
 	decodeBase64,
 	DEFAULT_COLOR,
 	type DefaultColors,
@@ -622,8 +623,9 @@ export interface PTYSessionListeners {
 	bell(): void;
 	// The colors the embed draws a cell with no colors of its own in.
 	colors(): DefaultColors;
-	// One cell in the terminal's pixels, or null where none is known.
-	cellPixels(): {width: number; height: number} | null;
+	// One cell in the terminal's pixels, or null where none is known, or
+	// a promise of one while the terminal is being asked.
+	cellPixels(): CellPixels | null | Promise<CellPixels | null>;
 	// The program put text on the clipboard, or asked for what is on it,
 	// which resolves to null where the terminal does not say.
 	writeClipboard(text: string): void;

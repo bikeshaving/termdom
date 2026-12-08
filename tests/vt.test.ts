@@ -17,7 +17,7 @@ import {
 
 function create(cols = 10, rows = 4): {term: Terminal; replies: string[]} {
 	const replies: string[] = [];
-	const term = new Terminal(cols, rows, (data) => replies.push(data));
+	const term = new Terminal(cols, rows, (data) => replies.push(data as string));
 	return {term, replies};
 }
 
