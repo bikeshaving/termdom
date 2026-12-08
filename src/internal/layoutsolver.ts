@@ -6622,6 +6622,11 @@ export class FloatContext {
 	// The band the last query found.
 	bandLeft: number;
 	bandRight: number;
+	// Whether any float reached the rows of the last query, narrowing the
+	// band or not, and the edges of those floats, outside [lo, hi] or not.
+	bandMet: boolean;
+	floatsLeft: number;
+	floatsRight: number;
 
 	constructor() {
 		this.left = [];
@@ -6632,6 +6637,9 @@ export class FloatContext {
 		this.lowestRight = -Infinity;
 		this.bandLeft = 0;
 		this.bandRight = 0;
+		this.bandMet = false;
+		this.floatsLeft = -Infinity;
+		this.floatsRight = Infinity;
 	}
 
 	get count(): number {
@@ -6679,19 +6687,19 @@ export class FloatContext {
 	// [top, top + height), within [lo, hi]. Whether any float narrowed it.
 	band(top: number, height: number, lo: number, hi: number): boolean {
 		const bottom = top + (height > 0 ? height : NO_HEIGHT_QUERY);
-		let left = lo;
-		let right = hi;
-		let narrowed = false;
+		const left = lo;
+		const right = hi;
+		let floatsLeft = -Infinity;
+		let floatsRight = Infinity;
+		let met = false;
 		const lefts = this.left;
 		for (let i = 0; i < lefts.length; i += 3) {
 			if (lefts[i] >= bottom) {
 				break;
 			}
-			if (
-				lefts[i + 1] > top && lefts[i + 1] > lefts[i] && lefts[i + 2] > left
-			) {
-				left = lefts[i + 2];
-				narrowed = true;
+			if (lefts[i + 1] > top && lefts[i + 1] > lefts[i]) {
+				met = true;
+				floatsLeft = Math.max(floatsLeft, lefts[i + 2]);
 			}
 		}
 		const rights = this.right;
@@ -6699,18 +6707,17 @@ export class FloatContext {
 			if (rights[i] >= bottom) {
 				break;
 			}
-			if (
-				rights[i + 1] > top &&
-				rights[i + 1] > rights[i] &&
-				rights[i + 2] < right
-			) {
-				right = rights[i + 2];
-				narrowed = true;
+			if (rights[i + 1] > top && rights[i + 1] > rights[i]) {
+				met = true;
+				floatsRight = Math.min(floatsRight, rights[i + 2]);
 			}
 		}
-		this.bandLeft = left;
-		this.bandRight = right;
-		return narrowed;
+		this.bandLeft = Math.max(left, floatsLeft);
+		this.bandRight = Math.min(right, floatsRight);
+		this.bandMet = met;
+		this.floatsLeft = floatsLeft;
+		this.floatsRight = floatsRight;
+		return floatsLeft > left || floatsRight < right;
 	}
 
 	// The first row below top where a float that reaches rows
@@ -6767,10 +6774,30 @@ export class FloatContext {
 			}
 			return;
 		}
+		// Rule 3: no overlap with a float on the other side, wherever it is.
+		// Rule 7: past the containing block's far edge only with no float
+		// on its own side beside it.
 		for (let moves = 0; ; moves++) {
-			const narrowed = this.band(top, height, lo, hi);
-			if (!narrowed || this.bandRight - this.bandLeft >= width) {
+			this.band(top, height, lo, hi);
+			if (!this.bandMet) {
 				break;
+			}
+			if (side === FLOAT_LEFT) {
+				const right = this.bandLeft + width;
+				if (
+					right <= this.floatsRight &&
+					(this.floatsLeft === -Infinity || right <= hi)
+				) {
+					break;
+				}
+			} else {
+				const left = this.bandRight - width;
+				if (
+					left >= this.floatsLeft &&
+					(this.floatsRight === Infinity || left >= lo)
+				) {
+					break;
+				}
 			}
 			const next = moves < MAX_FLOAT_MOVES
 				? this.nextBottom(top, height)
@@ -7347,6 +7374,10 @@ function layoutBlock(
 				Math.min(adjoining.negative, marginTop, 0);
 		const before = root.floats;
 		const mark = before !== null && !beside ? before.mark() : null;
+		// Clearance is from the floats before the box, not those in it.
+		const clearTo = before === null || child.style.clearType === 0
+			? -Infinity
+			: before.clearBottom(child.style.clearType) - originTop;
 		const anchored =
 			child.measure !== null &&
 			child.measuresText &&
@@ -7440,8 +7471,8 @@ function layoutBlock(
 			mergeMarginSet(childTop, childBottom);
 			// An empty box that clears floats ends below them, and the
 			// margins above it no longer meet those below (css2 §9.5.2).
-			if (floats !== null && child.style.clearType !== 0) {
-				const clear = floats.clearBottom(child.style.clearType) - originTop;
+			if (clearTo > -Infinity) {
+				const clear = clearTo;
 				const hypothetical = collecting
 					? cursor
 					: cursor +
@@ -7452,6 +7483,25 @@ function layoutBlock(
 					tops[i] = clear;
 					cursor = clear;
 					placedContent = true;
+					if (
+						!beside &&
+						floats !== null &&
+						(child.floatShaped || child.holdsFloats) &&
+						clear !== estimatedTop
+					) {
+						floats.rollback(mark);
+						pendingFloatRoot = root;
+						pendingFloatLeft = originLeft + getBlockLeft(child, contentWidth);
+						pendingFloatTop = originTop + clear;
+						layoutBlockChild(
+							child,
+							contentWidth,
+							!isShrinkToFitWidth(child),
+							contentWidth,
+							innerHeight,
+							placing,
+						);
+					}
 					resetMarginSet(adjoining);
 					readCollapseBottom(child, adjoining);
 					continue;
@@ -7463,6 +7513,25 @@ function layoutBlock(
 			} else {
 				mergeMarginSet(adjoining, childTop);
 				tops[i] = cursor + getCollapsedMargin(adjoining);
+			}
+			if (
+				!beside &&
+				floats !== null &&
+				child.holdsFloats &&
+				tops[i] !== estimatedTop
+			) {
+				floats.rollback(mark);
+				pendingFloatRoot = root;
+				pendingFloatLeft = originLeft + getBlockLeft(child, contentWidth);
+				pendingFloatTop = originTop + tops[i];
+				layoutBlockChild(
+					child,
+					contentWidth,
+					!isShrinkToFitWidth(child),
+					contentWidth,
+					innerHeight,
+					placing,
+				);
 			}
 			continue;
 		}
@@ -7476,12 +7545,9 @@ function layoutBlock(
 		// margins above it, which then adjoin nothing below.
 		let separated = false;
 		if (floats !== null) {
-			if (child.style.clearType !== 0) {
-				const clear = floats.clearBottom(child.style.clearType) - originTop;
-				if (clear > top) {
-					top = clear;
-					separated = true;
-				}
+			if (clearTo > top) {
+				top = clearTo;
+				separated = true;
 			}
 			if (beside && floats.count > 0) {
 				const placed = placeBesideFloats(

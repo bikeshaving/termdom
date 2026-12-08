@@ -5381,146 +5381,174 @@ function buildLines(
 	}
 
 	while (lineStart < content.text.length) {
-		let bestBreak = lineStart;
-
 		while (cursor < breaks.length && breaks[cursor].position <= lineStart) {
 			cursor++;
 		}
 
-		// css2 §9.5: floats beside the line shorten it, and a line too short
-		// for even its first unbreakable piece moves down until the piece
-		// fits or no float is beside it.
-		let maxWidth = fullWidth;
-		let lineLeft = 0;
-		let available = NaN;
-		if (bands !== null && fullWidth > 0) {
-			const columns = Math.floor(fullWidth);
-			const firstEnd = cursor < breaks.length
-				? breaks[cursor].position
-				: content.text.length;
-			const first = breakAnywhere
-				? Math.min(1, measureText(content, lineStart, firstEnd))
-				: measureText(
-					content,
-					lineStart,
-					firstEnd - getHangingSpaces(content, lineStart, firstEnd),
-				);
-			for (let moves = 0; ; moves++) {
-				if (!bands.band(currentY, blockRows, columns)) {
-					lineLeft = 0;
-					available = NaN;
-					maxWidth = fullWidth;
-					break;
+		// A line taller than a row is broken again against the floats beside
+		// all of its rows, once.
+		let queryRows = blockRows;
+		let bestBreak: number;
+		let lineNodes: LineResult["segments"];
+		let lineHeight = 0;
+		let textTop = 0;
+		let leading = 0;
+		let maxWidth: number;
+		let lineLeft: number;
+		let available: number;
+		let bestBreakWidth: number;
+		for (let attempt = 0; ; attempt++) {
+			bestBreak = lineStart;
+
+			// css2 §9.5: floats beside the line shorten it, and a line too short
+			// for even its first unbreakable piece moves down until the piece
+			// fits or no float is beside it.
+			maxWidth = fullWidth;
+			lineLeft = 0;
+			available = NaN;
+			if (bands !== null && fullWidth > 0) {
+				const columns = Math.floor(fullWidth);
+				const firstEnd = cursor < breaks.length
+					? breaks[cursor].position
+					: content.text.length;
+				const first = breakAnywhere
+					? Math.min(1, measureText(content, lineStart, firstEnd))
+					: measureText(
+						content,
+						lineStart,
+						firstEnd - getHangingSpaces(content, lineStart, firstEnd),
+					);
+				for (let moves = 0; ; moves++) {
+					if (!bands.band(currentY, queryRows, columns)) {
+						lineLeft = 0;
+						available = NaN;
+						maxWidth = fullWidth;
+						break;
+					}
+					lineLeft = bands.lineLeft;
+					available = bands.lineRight - bands.lineLeft;
+					maxWidth = available + 0.4999;
+					if (first <= maxWidth && available > 0) {
+						break;
+					}
+					const next = moves < MAX_FLOAT_MOVES
+						? bands.next(currentY, queryRows)
+						: bands.floats.lowest - bands.top;
+					if (!(next > currentY) || !Number.isFinite(next)) {
+						break;
+					}
+					currentY = Math.ceil(next - 0.0001);
 				}
-				lineLeft = bands.lineLeft;
-				available = bands.lineRight - bands.lineLeft;
-				maxWidth = available + 0.4999;
-				if (first <= maxWidth && available > 0) {
-					break;
-				}
-				const next = moves < MAX_FLOAT_MOVES
-					? bands.next(currentY, blockRows)
-					: bands.floats.lowest - bands.top;
-				if (!(next > currentY) || !Number.isFinite(next)) {
-					break;
-				}
-				currentY = Math.ceil(next - 0.0001);
 			}
-		}
 
-		// Widths rise with position. Bisect for the last fitting candidate.
-		let low = cursor;
-		let high = breaks.length - 1;
-		let lastFitting = cursor - 1;
-		while (low <= high) {
-			const mid = (low + high) >> 1;
-			const end = breaks[mid].position;
-			const hang = getHangingSpaces(content, lineStart, end);
-			if (measureText(content, lineStart, end - hang) <= maxWidth) {
-				lastFitting = mid;
-				low = mid + 1;
-			} else {
-				high = mid - 1;
+			// Widths rise with position. Bisect for the last fitting candidate.
+			let low = cursor;
+			let high = breaks.length - 1;
+			let lastFitting = cursor - 1;
+			while (low <= high) {
+				const mid = (low + high) >> 1;
+				const end = breaks[mid].position;
+				const hang = getHangingSpaces(content, lineStart, end);
+				if (measureText(content, lineStart, end - hang) <= maxWidth) {
+					lastFitting = mid;
+					low = mid + 1;
+				} else {
+					high = mid - 1;
+				}
 			}
-		}
 
-		// A required break ends the line however much room is left.
-		const required = nextRequired[cursor];
-		const chosen = required <= lastFitting ? required : lastFitting;
-		if (chosen >= cursor) {
-			bestBreak = breaks[chosen].position;
-		}
+			// A required break ends the line however much room is left.
+			const required = nextRequired[cursor];
+			const chosen = required <= lastFitting ? required : lastFitting;
+			if (chosen >= cursor) {
+				bestBreak = breaks[chosen].position;
+			}
 
-		// No break opportunity fits. The line takes the whole unbreakable unit
-		// and overflows, as a browser lets a long word escape its box.
-		if (bestBreak === lineStart && !breakAnywhere) {
-			bestBreak = cursor < breaks.length
-				? breaks[cursor].position
-				: content.text.length;
-		}
+			// No break opportunity fits. The line takes the whole unbreakable unit
+			// and overflows, as a browser lets a long word escape its box.
+			if (bestBreak === lineStart && !breakAnywhere) {
+				bestBreak = cursor < breaks.length
+					? breaks[cursor].position
+					: content.text.length;
+			}
 
-		if (bestBreak === lineStart) {
-			let pos = lineStart + 1;
-			while (pos <= content.text.length) {
-				let crossesInlineBlock = false;
-				for (let slot = 0; slot < content.items.length; slot++) {
-					const item = content.items[slot];
-					if (item.leafNode.type === "inline-block") {
-						if (pos > item.start && pos < item.end) {
-							pos = item.end;
-							crossesInlineBlock = true;
-							break;
+			if (bestBreak === lineStart) {
+				let pos = lineStart + 1;
+				while (pos <= content.text.length) {
+					let crossesInlineBlock = false;
+					for (let slot = 0; slot < content.items.length; slot++) {
+						const item = content.items[slot];
+						if (item.leafNode.type === "inline-block") {
+							if (pos > item.start && pos < item.end) {
+								pos = item.end;
+								crossesInlineBlock = true;
+								break;
+							}
 						}
 					}
-				}
 
-				if (crossesInlineBlock) {
-					continue;
-				}
+					if (crossesInlineBlock) {
+						continue;
+					}
 
-				const width = measureText(content, lineStart, pos);
-				if (width > maxWidth && pos > lineStart + 1) {
-					pos--;
-					break;
+					const width = measureText(content, lineStart, pos);
+					if (width > maxWidth && pos > lineStart + 1) {
+						pos--;
+						break;
+					}
+					pos++;
 				}
-				pos++;
+				bestBreak = Math.min(pos, content.text.length);
 			}
-			bestBreak = Math.min(pos, content.text.length);
-		}
 
-		const hang = getHangingSpaces(content, lineStart, bestBreak);
-		const bestBreakWidth = measureText(content, lineStart, bestBreak - hang);
-		const lineNodes = getNodesInRange(content.items, lineStart, bestBreak);
-		const last = lineNodes[lineNodes.length - 1];
-		if (hang > 0 && last?.leaf.type === "text") {
-			last.width = Math.max(0, last.width - hang);
+			const hang = getHangingSpaces(content, lineStart, bestBreak);
+			bestBreakWidth = measureText(content, lineStart, bestBreak - hang);
+			lineNodes = getNodesInRange(content.items, lineStart, bestBreak);
+			const last = lineNodes[lineNodes.length - 1];
+			if (hang > 0 && last?.leaf.type === "text") {
+				last.width = Math.max(0, last.width - hang);
+			}
+
+			if (lineNodes.length > 0) {
+				({lineHeight, textTop} = placeOnLine(layout, lineNodes));
+
+				// css2 §10.8.1: a line is as tall as the line-height of its block
+				// and of the text on it, with the leading split above and below.
+				// The odd row goes below.
+				let rows = blockRows;
+				for (let slot = 0; slot < lineNodes.length; slot++) {
+					const node = lineNodes[slot];
+					if (node.leaf.type !== "text") {
+						continue;
+					}
+					const element = flatParentElement(node.leaf.node);
+					if (element === null) {
+						continue;
+					}
+					let own = rowsByElement.get(element);
+					if (own === undefined) {
+						own = getTextStyle(element).lineHeightRows;
+						rowsByElement.set(element, own);
+					}
+					rows = Math.max(rows, own);
+				}
+				leading = Math.max(0, rows - lineHeight);
+			}
+			if (
+				bands === null ||
+				attempt > 0 ||
+				lineNodes.length === 0 ||
+				lineHeight + leading <= queryRows ||
+				!bands.band(currentY, lineHeight + leading, Math.floor(fullWidth)) ||
+				(bands.lineLeft === lineLeft &&
+					bands.lineRight - bands.lineLeft === available)
+			) {
+				break;
+			}
+			queryRows = lineHeight + leading;
 		}
 
 		if (lineNodes.length > 0) {
-			const {lineHeight, textTop} = placeOnLine(layout, lineNodes);
-
-			// css2 §10.8.1: a line is as tall as the line-height of its block
-			// and of the text on it, with the leading split above and below.
-			// The odd row goes below.
-			let rows = blockRows;
-			for (let slot = 0; slot < lineNodes.length; slot++) {
-				const node = lineNodes[slot];
-				if (node.leaf.type !== "text") {
-					continue;
-				}
-				const element = flatParentElement(node.leaf.node);
-				if (element === null) {
-					continue;
-				}
-				let own = rowsByElement.get(element);
-				if (own === undefined) {
-					own = getTextStyle(element).lineHeightRows;
-					rowsByElement.set(element, own);
-				}
-				rows = Math.max(rows, own);
-			}
-			const leading = Math.max(0, rows - lineHeight);
-
 			// Visual order here rather than at paint time, so hit-testing and
 			// selection read the coordinates the user is looking at.
 			toVisualLine(layout, lineNodes, bestBreakWidth, base);
