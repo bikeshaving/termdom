@@ -7,7 +7,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {MockProcess, nextFrame} from "./test-utils.js";
+import {inputDispatched, MockProcess, nextFrame} from "./test-utils.js";
 
 test("a selection reads the rendered text between its ends, shadow content included", async () => {
 	const dom = new TermDOM({
@@ -172,5 +172,82 @@ test("selectsText reads a long shadow tree only between the selection's ends", a
 	);
 	expect(selectsText(selection)).toBe(true);
 	expect(reads).toBeLessThan(5);
+	dom.dispose();
+});
+
+// A range cannot span trees, so a drag whose pointer is over another tree
+// than the one the press was in keeps its anchor and ends at the nearest
+// point of the anchor's own tree.
+test("a drag into or out of a shadow tree keeps its anchor and stays in the anchor's tree", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document, window} = dom;
+	document.body.innerHTML =
+		"<p id=a style=\"margin:0\">above text</p>" +
+		"<div id=host></div>" +
+		"<p id=b style=\"margin:0\">below text</p>";
+	const shadow = document.getElementById("host")!.attachShadow({mode: "open"});
+	shadow.innerHTML =
+		"<p id=s style=\"margin:0\">shadow line</p>" +
+		"<p id=t style=\"margin:0\">second line</p>";
+	dom.attach();
+	await nextFrame(dom);
+	const send = async (data: string): Promise<void> => {
+		(terminal.stdin as unknown as {emit(e: string, d: Buffer): void}).emit(
+			"data",
+			Buffer.from(data),
+		);
+		await inputDispatched();
+		await nextFrame(dom);
+	};
+	const selection = window.getSelection()!;
+	const above = document.getElementById("a")!.firstChild!;
+	const below = document.getElementById("b")!.firstChild!;
+	const host = document.getElementById("host")!;
+	const drag = async (
+		from: [number, number],
+		to: [number, number],
+	): Promise<void> => {
+		await send(`\x1b[<0;${from[0]};${from[1]}M`);
+		await send(`\x1b[<32;${to[0]};${to[1]}M`);
+	};
+	const release = (at: [number, number]): Promise<void> =>
+		send(`\x1b[<0;${at[0]};${at[1]}m`);
+
+	// From the light text down into the shadow tree: up to the host.
+	await drag([3, 1], [5, 2]);
+	expect(selection.anchorNode).toBe(above);
+	expect(selection.anchorOffset).toBe(2);
+	expect(selection.focusNode).toBe(document.body);
+	expect(selection.focusOffset).toBe(1);
+	expect(selection.toString()).toBe("ove text");
+	await release([5, 2]);
+
+	// From the light text below up into the shadow tree: back to the host.
+	await drag([4, 4], [5, 3]);
+	expect(selection.anchorNode).toBe(below);
+	expect(selection.focusNode).toBe(document.body);
+	expect(selection.focusOffset).toBe(2);
+	expect(selection.toString()).toBe("bel");
+	await release([5, 3]);
+
+	// From the shadow tree out below it: to the end of the shadow tree.
+	await drag([3, 2], [4, 4]);
+	expect(selection.anchorNode).toBe(shadow.getElementById("s")!.firstChild);
+	expect(selection.anchorOffset).toBe(2);
+	expect(selection.focusNode).toBe(shadow);
+	expect(selection.focusOffset).toBe(2);
+	expect(selection.isCollapsed).toBe(false);
+	expect(selection.toString()).toBe("adow line\nsecond line");
+	await release([4, 4]);
+
+	// And out above it: to its start.
+	await drag([3, 3], [4, 1]);
+	expect(selection.anchorNode).toBe(shadow.getElementById("t")!.firstChild);
+	expect(selection.focusNode).toBe(shadow);
+	expect(selection.focusOffset).toBe(0);
+	expect(selection.toString()).toBe("shadow line\nse");
+	await release([4, 1]);
+	expect(host.isConnected).toBe(true);
 	dom.dispose();
 });
