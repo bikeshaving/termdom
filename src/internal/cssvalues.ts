@@ -3452,7 +3452,8 @@ function replaceRelativeColors(value: string): string {
 				break;
 			}
 		}
-		if (parseColor(value.slice(match.index, end + 1)) === null) {
+		const color = resolveLightDark(value.slice(match.index, end + 1), false);
+		if (parseColor(color) === null) {
 			continue;
 		}
 		out += value.slice(index, match.index) + "rgb(0 0 0)";
@@ -3748,12 +3749,84 @@ const RELATIVE_UNIT =
 // `contextual` means computing the value needs the element (a relative
 // length, a calc(), a font-relative percentage). Decided once per
 // declared text, so the common case is still just two map lookups.
+// `schemed` means it holds a light-dark(), which only the element's used
+// color scheme decides.
 interface ComputedEntry {
 	value: string;
 	contextual: boolean;
+	schemed: boolean;
 }
 
-const EMPTY_ENTRY: ComputedEntry = {value: "", contextual: false};
+const EMPTY_ENTRY: ComputedEntry = {
+	value: "",
+	contextual: false,
+	schemed: false,
+};
+
+const LIGHT_DARK = /(?<![\w-])light-dark\(/i;
+const LIGHT_DARK_ALL = /(?<![\w-])light-dark\(/gi;
+
+/**
+ * The value with each light-dark() replaced by its first argument in a
+ * light scheme and its second in a dark one (CSS Color 5 §4), innermost
+ * first, so either argument may hold another.
+ */
+export function resolveLightDark(value: string, dark: boolean): string {
+	let out = value;
+	for (let start = findLightDark(out, 0); start !== -1;) {
+		const open = start + "light-dark(".length;
+		let depth = 1;
+		let comma = -1;
+		let end = open;
+		for (; end < out.length && depth > 0; end++) {
+			const char = out[end];
+			if (char === "(") {
+				depth++;
+			} else if (char === ")") {
+				depth--;
+			} else if (char === "," && depth === 1 && comma === -1) {
+				comma = end;
+			}
+		}
+		// Two arguments or none: the grammar admits no other.
+		if (comma === -1) {
+			return out;
+		}
+		const chosen = (
+			dark ? out.slice(comma + 1, end - 1) : out.slice(open, comma)
+		).trim();
+		out = out.slice(0, start) + chosen + out.slice(end);
+		// The chosen argument may hold another, which the next scan finds.
+		start = findLightDark(out, start);
+	}
+	return out;
+}
+
+// The next light-dark( at or after `from` that is not in a string.
+function findLightDark(value: string, from: number): number {
+	LIGHT_DARK_ALL.lastIndex = from;
+	for (
+		let match = LIGHT_DARK_ALL.exec(value);
+		match !== null;
+		match = LIGHT_DARK_ALL.exec(value)
+	) {
+		let quote = "";
+		for (let index = 0; index < match.index; index++) {
+			const char = value[index];
+			if (char === "\\") {
+				index++;
+			} else if (quote === "" && (char === "\"" || char === "'")) {
+				quote = char;
+			} else if (char === quote) {
+				quote = "";
+			}
+		}
+		if (quote === "") {
+			return match.index;
+		}
+	}
+	return -1;
+}
 
 // A document uses a small vocabulary of declared values, so the same
 // property/text pair recurs across thousands of elements.
@@ -3781,6 +3854,8 @@ export function getComputedEntry(
 				(RELATIVE_UNIT.test(value) ||
 					value.includes("calc(") ||
 					(FONT_RELATIVE_PERCENTAGES.has(property) && value.includes("%"))),
+			// A custom property holds tokens, which resolve where they are used.
+			schemed: !property.startsWith("--") && LIGHT_DARK.test(value),
 		};
 		if (byValue.size >= 512) {
 			byValue.clear();
