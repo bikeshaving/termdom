@@ -102,4 +102,7 @@ export interface Report {
 	answers: Record<string, string>;
 	// What the person running it saw, by observation.
 	observed?: Record<string, boolean>;
+	// The lab's row that made it, and the questions it was asked.
+	row?: string;
+	asked?: string;
 }

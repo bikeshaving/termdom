@@ -1,0 +1,35 @@
+{
+	"terminal": "xterm",
+	"version": "332",
+	"how": "In xterm 332, built from source, under Xvfb, in a ubuntu:20.04 container (GitHub Actions)",
+	"date": "2026-12-08",
+	"answers": {
+		"da1": "\u001b[?64;1;2;6;9;15;18;21;22c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>41;332;0c",
+		"xtversion": "",
+		"kittyKeyboard": "",
+		"background": "\u001b]11;rgb:ffff/ffff/ffff\u001b\\",
+		"cellSize": "\u001b[6;13;6t",
+		"rgb": "\u001bP1$r0;38:2::111:122:133m\u001b\\",
+		"tcapRGB": "\u001bP0+r\u001b\\",
+		"kittyGraphics": "",
+		"overline": "\u001bP1$r0m\u001b\\",
+		"standardMode8": "\u001b[8;0$y",
+		"mode1002": "\u001b[?1002;2$y",
+		"mode1003": "\u001b[?1003;2$y",
+		"mode1004": "\u001b[?1004;2$y",
+		"mode1006": "\u001b[?1006;2$y",
+		"mode1049": "\u001b[?1049;1$y",
+		"mode2004": "\u001b[?2004;2$y",
+		"mode2026": "\u001b[?2026;0$y",
+		"mode2027": "\u001b[?2027;0$y"
+	},
+	"observed": {
+		"title": true,
+		"clipboard": false,
+		"modifyOtherKeys": true
+	},
+	"row": "xterm-332-ubuntu-20.04",
+	"asked": "1de661a52fa4"
+}
