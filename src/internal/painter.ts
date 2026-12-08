@@ -1901,7 +1901,16 @@ function paintCaret(
 	// field's sits in the middle, as its text will. The last column holds
 	// it at the end edge, since it can't stand past the box.
 	if (caret === null) {
-		const content = painter.layout.contentRect(element);
+		// The placeholder's box is where the value's will be, inside a text
+		// field's brackets.
+		const value = node ? node.parentElement : null;
+		const hint = value ? value.nextElementSibling : null;
+		const content =
+			(element.localName === "input" &&
+					hint !== null &&
+					hint.getAttribute("part") === "placeholder"
+				? painter.layout.contentRect(hint)
+				: null) ?? painter.layout.contentRect(element);
 		if (content) {
 			const width = Math.round(content.width);
 			const offset = Math.min(

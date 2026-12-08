@@ -161,6 +161,9 @@ export const UA_CONTROL_STYLES = `
 	textarea:not(:focus)::placeholder { font-weight: lighter; }
 	input::part(value), input::placeholder { display: inline-block; white-space: pre; overflow: hidden; min-width: 1ch; max-width: 100%; vertical-align: top; }
 	input::part(label) { white-space: pre; }
+	input:-termdom-native-appearance:not([type=button i], [type=checkbox i], [type=color i], [type=file i], [type=hidden i], [type=image i], [type=radio i], [type=range i], [type=reset i], [type=submit i])::before { content: "["; }
+	input:-termdom-native-appearance:not([type=button i], [type=checkbox i], [type=color i], [type=file i], [type=hidden i], [type=image i], [type=radio i], [type=range i], [type=reset i], [type=submit i])::after { content: "]"; }
+	input:-termdom-native-appearance::part(value), input:-termdom-native-appearance::placeholder { width: calc(100% - 2ch); }
 	input:-termdom-native-appearance::part(label)::before { content: "[ "; }
 	input:-termdom-native-appearance::part(label)::after { content: " ]"; }
 	input:-termdom-primitive-appearance::part(glyph) { display: none; }
