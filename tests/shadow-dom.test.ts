@@ -1329,3 +1329,22 @@ test("an inline child removed from a host leaves the box its slot is in", async 
 		dom.dispose();
 	}
 });
+
+test("a class above a slot in a shadow tree restyles what the slot was given", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 3});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document, window} = dom;
+	document.body.innerHTML = "<x-card id=c><span id=light>light</span></x-card>";
+	const root = document.getElementById("c")!.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<style>.on { color: rgb(255, 0, 0) }</style>" +
+		"<div id=wrap><section><slot></slot></section></div>";
+	await nextFrame(dom);
+	const light = document.getElementById("light")!;
+	expect(window.getComputedStyle(light).color).toBe("rgb(0, 0, 0)");
+	root.getElementById("wrap")!.className = "on";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(light).color).toBe("rgb(255, 0, 0)");
+	expect(terminal.getStaticANSI()).toContain("38;2;255;0;0mlight");
+	dom.dispose();
+});
