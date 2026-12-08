@@ -802,3 +802,26 @@ test("a rule changed through the CSSOM alone is painted, in a document's sheet a
 		dom.dispose();
 	}
 });
+
+test("a rule inserted after a style's text is set outlives the record of the text", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 3});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document, window} = dom;
+	document.body.innerHTML = "<p class=d>x</p>";
+	await nextFrame(dom);
+	const style = document.createElement("style");
+	document.head.append(style);
+	style.textContent = ".other {}";
+	style.sheet!.insertRule(".d { color: rgb(255, 0, 0) }", 0);
+	const p = document.querySelector("p")!;
+	expect(window.getComputedStyle(p).color).toBe("rgb(255, 0, 0)");
+	await nextFrame(dom);
+	expect(style.sheet!.cssRules.length).toBe(2);
+	expect(window.getComputedStyle(p).color).toBe("rgb(255, 0, 0)");
+	// The same text set again is a new sheet, without the inserted rule.
+	style.textContent = ".other {}";
+	await nextFrame(dom);
+	expect(style.sheet!.cssRules.length).toBe(1);
+	expect(window.getComputedStyle(p).color).toBe("rgb(0, 0, 0)");
+	dom.dispose();
+});

@@ -3597,8 +3597,13 @@ interface CSSStyleSheetSlots {
 	// Text whose rules this sheet takes on first being read, so a copy
 	// of a shared sheet costs a parse only once it is used.
 	pendingText: string | null;
+	// How many batches of records had been delivered when it was parsed.
+	textReadAfter: number;
 	_sync: Step<CSSStyleSheet["_sync"]>;
 }
+
+// The batches of mutation records delivered to any cascade.
+let deliveredBatches = 0;
 
 interface CSSStyleSheet {
 	readonly [internals]: CSSStyleSheetSlots;
@@ -3619,6 +3624,7 @@ class CSSStyleSheet {
 		slots.ownerRule = null;
 		slots.text = null;
 		slots.pendingText = null;
+		slots.textReadAfter = -1;
 		slots.ownerNode = ownerNode;
 		slots.constructed = ownerNode === null;
 		if (slots.constructed) {
@@ -3836,6 +3842,7 @@ class CSSStyleSheet {
 			return;
 		}
 		slots.text = text;
+		slots.textReadAfter = deliveredBatches;
 		slots.rules.length = 0;
 		slots.rules.push(...parseRules(text, getOwner(this), null));
 		syncIndexed(slots.ruleList);
@@ -8375,6 +8382,7 @@ export class Cascade {
 				this.layout.invalidate(body);
 			}
 		}
+		deliveredBatches++;
 	}
 
 	// Public because window.matchMedia uses the SAME evaluator @media
@@ -8616,7 +8624,15 @@ function reattachSubtree(cascade: Cascade, element: Element): void {
 
 // A shadow sheet's sync stays inside its root.
 function noteStyleText(batch: MutationBatch, style: Element): void {
-	reparseOwnerText(getSheet(style));
+	const sheet = getSheet(style);
+	// A sheet that read this text since the last batch read it after the
+	// change this record is of, and may hold rules inserted since.
+	if (
+		_(sheet).textReadAfter !== deliveredBatches ||
+		_(sheet).text !== (style.textContent ?? "")
+	) {
+		reparseOwnerText(sheet);
+	}
 	const root = style.getRootNode();
 	if (isShadowRoot(root)) {
 		batch.rootsToSync.add(root);
