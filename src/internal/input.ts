@@ -33,6 +33,7 @@ import {
 	lockDataTransfer,
 	MOUSE_POINTER_ID,
 	moveRangeThumb,
+	nestsPress,
 	placeTextControlCaret,
 	requestRender,
 	runControlDefaultAction,
@@ -1629,6 +1630,11 @@ function dispatchPress(
 		requestRender(input.document);
 	}
 	runControlDefaultAction(target, mousedown);
+	// The press is the nested program's or page's, and the document's
+	// selection stays as it was, as with an iframe in a browser.
+	if (nestsPress(target)) {
+		return true;
+	}
 
 	// Default action: a press on a slider moves its thumb to the press, and
 	// a drag carries it along.

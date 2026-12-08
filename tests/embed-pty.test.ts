@@ -1797,3 +1797,46 @@ test("keys go to the focused embed alone, a click moves them, and an ended progr
 	expect(document.activeElement).toBe(document.querySelector("button"));
 	await dom.dispose();
 });
+
+// A press on an embed is its program's, as one on an iframe is its page's:
+// the embedding document's selection neither starts, follows the drag nor
+// paints, even where the drag leaves the embed. One that started in the
+// document goes on over the embed.
+test("a drag from an embed starts no selection in the document", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<p>host text</p><embed type="application/x-pty" src="sh" width="10" height="3" style="display: block"><p>footer row</p>`,
+		spawn,
+	);
+	const top = Math.round(
+		document.querySelector("embed")!.getBoundingClientRect().top,
+	);
+	const footer = top + 4;
+	const painted = (): string => terminal.getScreenContents();
+	for (const mode of ["\x1b[?1002h\x1b[?1006h", "\x1b[?1002l"]) {
+		children[0].options.onData(mode);
+		await settle(dom);
+		const before = painted();
+		await send(terminal, `\x1b[<0;3;${top + 2}M`);
+		await send(terminal, `\x1b[<32;6;${top + 3}M`);
+		await send(terminal, `\x1b[<32;8;${footer}M`);
+		await settle(dom);
+		const selection = dom.window.getSelection()!;
+		expect(selection.toString()).toBe("");
+		expect(painted()).toBe(before);
+		await send(terminal, `\x1b[<0;8;${footer}m`);
+		await settle(dom);
+		expect(dom.window.getSelection()!.toString()).toBe("");
+		expect(painted()).toBe(before);
+	}
+	const hostRow =
+		Math.round(document.querySelector("p")!.getBoundingClientRect().top) + 1;
+	await send(terminal, `\x1b[<0;1;${hostRow}M`);
+	await send(terminal, `\x1b[<32;3;${top + 1}M`);
+	await send(terminal, `\x1b[<32;5;${footer}M`);
+	await send(terminal, `\x1b[<0;5;${footer}m`);
+	await settle(dom);
+	expect(dom.window.getSelection()!.toString()).toContain("host text");
+	expect(dom.window.getSelection()!.toString()).toContain("foot");
+	await dom.dispose();
+});

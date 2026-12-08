@@ -17460,6 +17460,15 @@ function isPTYEmbed(element: Element): boolean {
 }
 
 /**
+ * Whether a press on the element belongs to what it nests, a program or a
+ * page, and not to the document it is in: a pty embed or an iframe.
+ */
+export function nestsPress(element: globalThis.Element): boolean {
+	return isPTYEmbed(element as Element) ||
+		implementsInterface(element, HTMLIFrameElement);
+}
+
+/**
  * <embed>: nothing, except with type="application/x-pty", where src is
  * a command run in a pseudo-terminal and its screen is drawn in the
  * embed's box, as an iframe draws its document. A program allows that

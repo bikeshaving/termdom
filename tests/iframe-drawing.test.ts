@@ -520,3 +520,29 @@ withRealms(
 		dom.dispose();
 	},
 );
+
+withRealms(
+	"a drag from an iframe's border starts no selection in the document",
+	async () => {
+		const terminal = new MockProcess({cols: 40, rows: 8});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML =
+			"<p>top text</p><iframe srcdoc=\"<p>in</p>\" style=\"display: block; border: 1px solid; width: 20ch; height: 4px\"></iframe><p>footer row</p>";
+		await dom.attach();
+		await settle(dom);
+		const send = async (sequence: string) => {
+			terminal.stdin.simulateResponse(sequence);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			await settle(dom);
+		};
+		const before = terminal.getScreenContents();
+		// Row 2 is the frame's top border, and row 6 the footer.
+		await send("\x1b[<0;5;2M");
+		await send("\x1b[<32;6;6M");
+		expect(dom.window.getSelection()!.toString()).toBe("");
+		expect(terminal.getScreenContents()).toBe(before);
+		await send("\x1b[<0;6;6m");
+		expect(dom.window.getSelection()!.toString()).toBe("");
+		dom.dispose();
+	},
+);
