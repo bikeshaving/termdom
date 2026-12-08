@@ -22124,6 +22124,21 @@ class HTMLVideoElement extends HTMLMediaElement {
 	declare disablePictureInPicture: globalThis.HTMLVideoElement["disablePictureInPicture"];
 	declare onenterpictureinpicture: globalThis.HTMLVideoElement["onenterpictureinpicture"];
 	declare onleavepictureinpicture: globalThis.HTMLVideoElement["onleavepictureinpicture"];
+	constructor(...args: ConstructorParameters<typeof HTMLMediaElement>) {
+		super(...args);
+		// No media is decoded, so a video is a box with nothing drawn in it,
+		// of HTML's default object size, 300 by 150, measured as a frame's
+		// is. Its width and height attributes give its ratio, as HTML maps
+		// them to aspect-ratio.
+		registerReplacedContent(this, () => {
+			const width = this.width;
+			const height = this.height;
+			return width > 0 && height > 0
+				? {kind: "blank", width, height}
+				: {kind: "blank", width: 300, height: 150};
+		});
+	}
+
 	get videoWidth(): number {
 		return 0;
 	}
