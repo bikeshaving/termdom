@@ -1139,6 +1139,149 @@ test("the embed tells a program a cell's pixels once the terminal has said, and 
 	await measured.dom.dispose();
 });
 
+// The terminal takes CSI 16 t and holds every reply from then on until
+// `answer` lets them go, after the cell's when one is given.
+async function mountUnanswered(
+	html: string,
+): Promise<{
+	dom: TermDOM;
+	children: FakeChild[];
+	answer: (cell?: string) => void;
+}> {
+	const {spawn, children} = fakeSpawner();
+	replaceSpawner(spawn);
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const stdout =
+		terminal.stdout as unknown as {write(...args: unknown[]): boolean};
+	const stdin =
+		terminal.stdin as unknown as {simulateResponse(data: string): void};
+	const write = stdout.write.bind(stdout);
+	const respond = stdin.simulateResponse.bind(stdin);
+	let held: string[] | null = null;
+	stdout.write = (...args: unknown[]) => {
+		const data = String(args[0]);
+		if (data.includes("\x1b[16t")) {
+			held ??= [];
+			return write(data.replace("\x1b[16t", ""), ...args.slice(1));
+		}
+		return write(...args);
+	};
+	stdin.simulateResponse = (data) => {
+		if (held === null) {
+			respond(data);
+		} else {
+			held.push(data);
+		}
+	};
+	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "auto"});
+	dom.document.body.innerHTML = html;
+	dom.attach();
+	await until(() => children.length > 0 && held !== null);
+	return {
+		dom,
+		children,
+		answer: (cell) => {
+			const replies = [...(cell === undefined ? [] : [cell]), ...held!];
+			held = null;
+			for (const reply of replies) {
+				respond(reply);
+			}
+		},
+	};
+}
+
+test("a program that asks for the cell before the terminal has said hears the cell, then the answers behind it", async () => {
+	const {dom, children, answer} = await mountUnanswered(
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`,
+	);
+	children[0].options.onData("\x1b[16t\x1b[c");
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	expect(children[0].written).toEqual([]);
+	answer("\x1b[6;16;8t");
+	await until(() => children[0].written.length >= 2);
+	expect(children[0].written).toEqual(["\x1b[6;16;8t", "\x1b[?1;2c"]);
+	await dom.dispose();
+});
+
+test("a program that asks for the cell of a terminal that never says hears only the answers behind it", async () => {
+	const {dom, children, answer} = await mountUnanswered(
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`,
+	);
+	children[0].options.onData("\x1b[16t\x1b[c");
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	expect(children[0].written).toEqual([]);
+	answer();
+	await until(() => children[0].written.length >= 1);
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	expect(children[0].written).toEqual(["\x1b[?1;2c"]);
+	await dom.dispose();
+});
+
+test("answers held for the cell go out in the order they were asked, and what the user types goes at once", async () => {
+	const {dom, children, answer} = await mountUnanswered(
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`,
+	);
+	children[0].options.onData(
+		"\x1b[16t\x1b[5n\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\" +
+			"\x1b[14t\x1b[c",
+	);
+	dom.document.querySelector("embed")!.postMessage("typed");
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	expect(children[0].written).toEqual(["typed"]);
+	answer("\x1b[6;16;8t");
+	await until(() => children[0].written.length >= 6);
+	expect(children[0].written).toEqual([
+		"typed",
+		"\x1b[6;16;8t",
+		"\x1b[0n",
+		"\x1b_Gi=31;OK\x1b\\",
+		"\x1b[4;32;80t",
+		"\x1b[?1;2c",
+	]);
+	await dom.dispose();
+});
+
+test("a program that asks for a cell the terminal has already said hears it at once", async () => {
+	const {dom, children} = await mountImages("kitty");
+	await dom.measureCell();
+	children[0].options.onData("\x1b[16t\x1b[c");
+	expect(children[0].written).toEqual(["\x1b[6;16;8t", "\x1b[?1;2c"]);
+	await dom.dispose();
+});
+
+test("answers held for the cell go nowhere once the embed is removed or its program exits", async () => {
+	const {dom, children, answer} = await mountUnanswered(
+		`<embed type="application/x-pty" src="sh" width="10" height="2">` +
+			`<embed type="application/x-pty" src="sh" width="10" height="2">`,
+	);
+	await until(() => children.length === 2);
+	for (const child of children) {
+		child.options.onData("\x1b[16t\x1b[c");
+	}
+	dom.document.querySelector("embed")!.remove();
+	children[1].options.onExit(0, null);
+	answer("\x1b[6;16;8t");
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	expect(children[0].killed).toBe(true);
+	expect(children.map((child) => child.written)).toEqual([[], []]);
+	await dom.dispose();
+});
+
+test("a program that asks behind a held answer without end has what is past the limit dropped", async () => {
+	const {dom, children, answer} = await mountUnanswered(
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`,
+	);
+	children[0].options.onData("\x1b[16t" + "\x1b[c".repeat(5000));
+	answer("\x1b[6;16;8t");
+	await until(() => children[0].written.length >= 1024);
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	expect(children[0].written.length).toBe(1024);
+	expect(children[0].written[0]).toBe("\x1b[6;16;8t");
+	children[0].options.onData("\x1b[5n");
+	expect(children[0].written.at(-1)).toBe("\x1b[0n");
+	await dom.dispose();
+});
+
 // A keycap, a Devanagari conjunct with a vowel sign, and a letter.
 const CLUSTERS = "1\ufe0f\u20e3|\u0915\u094d\u0937\u093f|x";
 

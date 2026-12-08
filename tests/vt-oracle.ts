@@ -68,7 +68,9 @@ function snapshotOurs(
 	scrollback: number,
 ): Snapshot {
 	const replies: string[] = [];
-	const term = new Terminal(cols, rows, (reply) => replies.push(reply));
+	const term = new Terminal(cols, rows, (reply) =>
+		replies.push(reply as string),
+	);
 	term.setHistoryLimit(scrollback);
 	term.write(data);
 	const toCells = (line: Terminal["lines"][number]) =>

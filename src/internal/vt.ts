@@ -233,6 +233,12 @@ export interface DefaultColors {
 	background: number | null;
 }
 
+/** One cell in pixels. */
+export interface CellPixels {
+	width: number;
+	height: number;
+}
+
 // A color as XParseColor reads it and xterm reports it: four hex digits
 // for each channel.
 function formatColorReply(color: number): string {
@@ -739,8 +745,9 @@ export class Terminal {
 	// Without one, they are dropped.
 	graphics: ((command: string) => void) | null;
 	// One cell in pixels, which CSI 16 t reports and CSI 14 t reports the
-	// screen in. Without one, or with null, neither is answered.
-	cellPixels: (() => {width: number; height: number} | null) | null;
+	// screen in. Without one, or with null, neither is answered. A promise
+	// is a cell still being asked for, answered once it settles.
+	cellPixels: (() => CellPixels | null | Promise<CellPixels | null>) | null;
 	// Takes OSC 52's selection and what follows it: the clipboard's text
 	// in base64, or ? to ask for it. Without one, they are dropped.
 	clipboard: ((selection: string, data: string) => void) | null;
@@ -766,12 +773,17 @@ export class Terminal {
 	// 0 for the default encoding, or 1005, 1006 or 1015.
 	mouseEncoding: number;
 
-	reply: (data: string) => void;
+	// An answer, or a promise of one that holds every answer after it.
+	reply: (data: string | Promise<string | null>) => void;
 
 	parser: Parser;
 	decoder: TextDecoder;
 
-	constructor(cols: number, rows: number, reply: (data: string) => void) {
+	constructor(
+		cols: number,
+		rows: number,
+		reply: (data: string | Promise<string | null>) => void,
+	) {
 		this.cols = Math.max(1, cols);
 		this.rows = Math.max(1, rows);
 		this.reply = reply;
@@ -1641,13 +1653,15 @@ export class Terminal {
 		if (operation === 18) {
 			this.reply(`\x1b[8;${this.rows};${this.cols}t`);
 		} else if (operation === 14 || operation === 16) {
+			const report = (cell: CellPixels) =>
+				operation === 16
+					? `\x1b[6;${cell.height};${cell.width}t`
+					: `\x1b[4;${cell.height * this.rows};${cell.width * this.cols}t`;
 			const cell = this.cellPixels?.() ?? null;
-			if (cell !== null) {
-				this.reply(
-					operation === 16
-						? `\x1b[6;${cell.height};${cell.width}t`
-						: `\x1b[4;${cell.height * this.rows};${cell.width * this.cols}t`,
-				);
+			if (cell instanceof Promise) {
+				this.reply(cell.then((settled) => settled && report(settled)));
+			} else if (cell !== null) {
+				this.reply(report(cell));
 			}
 		} else if (operation === 22 && this.param(1, 0) !== 1) {
 			this.titles.push(this.title);

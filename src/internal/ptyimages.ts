@@ -28,6 +28,10 @@ export interface ProgramImage {
 const MAX_IMAGES = 64;
 const MAX_HELD_BYTES = 2 * MAX_KITTY_PIXELS * 4;
 
+// The commands and answers that wait before what the program sends next
+// is dropped.
+const MAX_WAITING = 1024;
+
 function getByteLength(bitmap: Bitmap): number {
 	return bitmap.data.length + (bitmap.full?.length ?? 0);
 }
@@ -198,6 +202,9 @@ export class ProgramImages {
 	}
 
 	queue(control: Map<string, string>, payload: string): void {
+		if (this.waiting >= MAX_WAITING) {
+			return;
+		}
 		this.waiting++;
 		this.work = this.work
 			.then(() => this.run(control, payload))
@@ -211,20 +218,28 @@ export class ProgramImages {
 	 * Sends the terminal's answer to another of the program's questions,
 	 * after the answers to the commands the program sent before it. A
 	 * program that asks for its device attributes behind a graphics
-	 * command reads their answer as the end of the command's.
+	 * command reads their answer as the end of the command's. An answer
+	 * still to come holds the ones after it, and one that comes to null is
+	 * never sent.
 	 */
-	answer(data: string): void {
-		if (this.waiting === 0) {
+	answer(data: string | Promise<string | null>): void {
+		if (this.waiting === 0 && typeof data === "string") {
 			this.reply(data);
 			return;
 		}
+		if (this.waiting >= MAX_WAITING) {
+			return;
+		}
 		this.waiting++;
-		this.work = this.work.then(() => {
-			this.waiting--;
-			if (!this.disposed) {
-				this.reply(data);
-			}
-		});
+		this.work = this.work
+			.then(() => data)
+			.catch(() => null)
+			.then((settled) => {
+				this.waiting--;
+				if (!this.disposed && settled !== null) {
+					this.reply(settled);
+				}
+			});
 	}
 
 	async run(control: Map<string, string>, payload: string): Promise<void> {
