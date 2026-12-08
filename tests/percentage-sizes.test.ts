@@ -91,3 +91,31 @@ test("a math function's lengths are px where a cell is more than one", async () 
 	expect(rect("input").width).toBe(560);
 	dom.dispose();
 });
+
+// Taken out of flow, an inline-block is a block, and its width and
+// height apply as a block's do: an inline-block element, and a form
+// control, which is one.
+test("an absolutely positioned inline-block or form control takes its width and height", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 20}).transport,
+		html: `<!DOCTYPE html><html><body style="margin: 0">
+			${
+				[["box", `<span id="box" style="display: inline-block; position: absolute; top: 0; left: 0; width: 100%; height: 100%">x</span>`], ["check", `<input type="checkbox" id="check" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; padding: 0">`], ["text", `<input id="text" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; padding: 0">`], ["button", `<button id="button" style="position: absolute; top: 0; left: 0; width: 50%; height: 1px">b</button>`], ["fixed", `<input type="checkbox" id="fixed" style="position: fixed; top: 0; right: 0; width: 6ch; height: 2px">`]].map(
+					([, html]) => `<div style="position: relative; width: 20ch; height: 2px">${html}</div>`,
+				).join("")
+			}
+		</body></html>`,
+	});
+	await nextFrame(dom);
+	const size = (id: string): string => {
+		const {width, height} = dom.document.getElementById(id)!
+			.getBoundingClientRect();
+		return `${width}x${height}`;
+	};
+	expect(size("box")).toBe("20x2");
+	expect(size("check")).toBe("20x2");
+	expect(size("text")).toBe("20x2");
+	expect(size("button")).toBe("10x1");
+	expect(size("fixed")).toBe("6x2");
+	dom.dispose();
+});
