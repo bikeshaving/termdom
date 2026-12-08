@@ -85,6 +85,8 @@ export const UA_STYLES = `
 	td, th { vertical-align: inherit; }
 
 	/* Forms */
+	button, input, select, textarea, meter, progress { appearance: auto; }
+	input[type="hidden" i], input[type="file" i] { appearance: none; }
 	button::before { content: "[ "; }
 	button::after { content: " ]"; }
 	button { cursor: pointer; }
