@@ -1271,7 +1271,7 @@ class CSSStyleDeclaration {
 		const declared = findDeclaration(this, name);
 		if (declared) {
 			return CSSValues.readPendingValue(declared.value) === null
-				? declared.value
+				? toAuthorValue(declared.value)
 				: "";
 		}
 		const longhands = CSSValues.getLonghands(name);
@@ -1478,6 +1478,11 @@ function startsTransitions(block: CSSValues.DeclarationBlock): boolean {
 }
 
 // Reconstructs shorthands and keeps priority.
+// An empty custom property, held as a space, reads as the empty string.
+function toAuthorValue(value: string): string {
+	return value === CSSValues.EMPTY_CUSTOM_VALUE ? "" : value;
+}
+
 function serializeDeclarations(block: CSSStyleDeclaration): string {
 	const parts: string[] = [];
 	const serialized = new Set<string>();
@@ -1555,7 +1560,7 @@ function serializeDeclarations(block: CSSStyleDeclaration): string {
 		if (!text) {
 			const priority = declaration.important ? " !important" : "";
 			text = `${CSSValues.serializePropertyName(declaration.name)}: ${
-				declaration.value
+				toAuthorValue(declaration.value)
 			}${priority};`;
 			serialized.add(declaration.name);
 		}
@@ -5537,7 +5542,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 				getTerminalBackground(slots.element.ownerDocument),
 			) ?? computed;
 		}
-		return computed;
+		return toAuthorValue(computed);
 	}
 
 	override setProperty(): void {
@@ -6312,7 +6317,10 @@ function substituteCustomProperty(
 	} finally {
 		substitutingProperties.pop();
 	}
-	return entry.cyclic ? "" : (substituted ?? "");
+	if (entry.cyclic || substituted === null) {
+		return "";
+	}
+	return substituted || CSSValues.EMPTY_CUSTOM_VALUE;
 }
 
 // Null where the value is invalid at computed-value time: a var() names
@@ -6360,7 +6368,8 @@ function substituteVar(
 			const at = substitutingProperties.findIndex((entry) =>
 				entry.declaration === declaration && entry.name === name);
 			if (at === -1) {
-				resolved = _(declaration)._baseValue(name) || null;
+				const base = _(declaration)._baseValue(name);
+				resolved = base === CSSValues.EMPTY_CUSTOM_VALUE ? "" : base || null;
 			} else {
 				for (let k = at; k < substitutingProperties.length; k++) {
 					substitutingProperties[k].cyclic = true;
@@ -6674,6 +6683,11 @@ function getDeclaredSlotName(
 	return winner;
 }
 
+// An empty custom property's space is its value, not white space.
+function trimDeclared(value: string): string {
+	return value === CSSValues.EMPTY_CUSTOM_VALUE ? value : value.trim();
+}
+
 function resolvePropertyValueRaw(
 	declaration: ComputedStyleDeclaration,
 	property: string,
@@ -6693,7 +6707,7 @@ function resolvePropertyValueRaw(
 		property,
 	);
 	const inlineValue = inlineName !== null
-		? inline.declarations[inlineName].trim()
+		? trimDeclared(inline.declarations[inlineName])
 		: "";
 	const inlineImportantName = getDeclaredSlotName(
 		inline,
@@ -6703,7 +6717,7 @@ function resolvePropertyValueRaw(
 		property,
 	);
 	const inlineImportantValue = inlineImportantName !== null
-		? inline.declarations[inlineImportantName].trim()
+		? trimDeclared(inline.declarations[inlineImportantName])
 		: "";
 
 	// 1 & 2. Inline style and stylesheet rules, with an !important tier above
