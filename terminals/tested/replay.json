@@ -1,0 +1,113 @@
+{
+	"date": "2026-12-07",
+	"emulators": [
+		{
+			"name": "xterm.js",
+			"version": "6.0.0"
+		},
+		{
+			"name": "libghostty",
+			"version": "ghostty-web 0.4.0"
+		},
+		{
+			"name": "kitty",
+			"version": "0.51.1"
+		},
+		{
+			"name": "tmux",
+			"version": "3.8"
+		}
+	],
+	"scenarios": [
+		{
+			"name": "attach and dispose in flow",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "fullscreen and dispose",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "fullscreen before the first frame and dispose",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "fullscreen with kitty keyboard flags and dispose",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "suspend and resume",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "a crash while attached in flow",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "a crash in fullscreen",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "a resize in flow",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "a resize in fullscreen",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		},
+		{
+			"name": "document.close() and print() above a live document",
+			"results": {
+				"xterm.js": "pass",
+				"libghostty": "pass",
+				"kitty": "pass",
+				"tmux": "pass"
+			}
+		}
+	]
+}
