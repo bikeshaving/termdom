@@ -6597,6 +6597,22 @@ function layoutGrid(
 		columnTracks = sizeColumns(innerWidth);
 		columnsTotal = getTrackTotal(columnTracks, columnGap);
 	}
+	// A minimum that makes the grid wider than its columns is the space
+	// they are sized in, as a width would be (css-grid-2 §12.1).
+	if (widthSpace !== "definite") {
+		const minimum =
+			boundAxis(
+				node,
+				"row",
+				columnsTotal + paddingBorderRow,
+				ownerWidth,
+				ownerWidth,
+			) - paddingBorderRow;
+		if (minimum > columnsTotal + EPSILON) {
+			columnTracks = sizeColumns(minimum);
+			columnsTotal = getTrackTotal(columnTracks, columnGap);
+		}
+	}
 
 	const columnSizes = columnTracks.map((track) => track.base);
 	const baselineShims = measureBaselineShims(

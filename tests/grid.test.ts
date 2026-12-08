@@ -1854,3 +1854,52 @@ test("a grid of bordered cells paints its whole frame", async () => {
 	);
 	expect(painted()).toMatchSnapshot();
 });
+
+// A min-height that makes the grid taller than its rows is the space the
+// rows are sized in (css-grid-2 §12.1): the auto row stretches to it, as
+// under a height, and the item aligns in the row.
+test("a grid's auto row fills its min-height, in flow and absolutely positioned", async () => {
+	for (const [position, box] of [
+		["", "0,0 12x3"],
+		["position:absolute;left:0;top:0;min-width:6px;", "0,0 6x3"],
+	]) {
+		const terminal = new MockProcess({cols: 20, rows: 8});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML =
+			"<div style=\"position:relative;width:12px;min-height:5px\">" +
+			`<div id="box" style="${position}display:grid;min-height:3px;` +
+			"align-items:center;justify-items:center\">" +
+			"<span id=\"kid\" style=\"display:block;width:2px;height:1px\">xx</span>" +
+			"</div></div>";
+		await nextFrame(dom);
+		const rect = (id: string) => {
+			const r = dom.document.getElementById(id)!.getBoundingClientRect();
+			return `${r.x},${r.y} ${r.width}x${r.height}`;
+		};
+		expect(rect("box")).toBe(box);
+		expect(rect("kid")).toBe(position === "" ? "5,1 2x1" : "2,1 2x1");
+		if (position === "") {
+			expect(
+				terminal.getPlainText().split("\n").slice(0, 2)
+					.map((row) => row.trimEnd()),
+			).toEqual(["", "     xx"]);
+		}
+		dom.dispose();
+	}
+});
+
+test("a grid with fixed rows keeps them under a larger min-height", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div id=\"box\" style=\"display:grid;grid-template-rows:1px 1px;" +
+		"align-content:start;min-height:6px;width:4px\">" +
+		"<span id=\"one\">a</span><span id=\"two\">b</span></div>";
+	await nextFrame(dom);
+	const top = (id: string) =>
+		dom.document.getElementById(id)!.getBoundingClientRect().y;
+	expect([top("one"), top("two")]).toEqual([0, 1]);
+	expect(dom.document.getElementById("box")!.getBoundingClientRect().height)
+		.toBe(6);
+	dom.dispose();
+});
