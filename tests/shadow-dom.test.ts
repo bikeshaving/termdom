@@ -10,7 +10,7 @@
  */
 import {expect, test} from "@b9g/libuild/test";
 
-import {TermDOM} from "../src/index.ts";
+import {installGlobals, TermDOM} from "../src/index.ts";
 import {createWindow} from "../src/internal/window.ts";
 import {
 	COLLECTED_MOUNTS,
@@ -1066,5 +1066,190 @@ test("declarative shadow trees do not start the parser's depth limit over", asyn
 		depth++;
 	}
 	expect(depth).toBeLessThan(600);
+	await dom.dispose();
+});
+
+// Tab panels as a tab widget slots them: the wrapper shows the one panel
+// whose slot attribute names its slot, and each panel shows its editor,
+// which lays its own content out in a shadow root of its own.
+async function tabPanels(): Promise<{
+	dom: TermDOM;
+	wrapper: Element;
+	panels: HTMLElement[];
+	editors: ShadowRoot[];
+}> {
+	const proc = new MockProcess({cols: 60, rows: 20});
+	const dom = new TermDOM({transport: proc.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<div id="wrapper"><div slot="active"></div><div></div></div>';
+	const wrapper = document.getElementById("wrapper")!;
+	wrapper.attachShadow({mode: "open"}).innerHTML =
+		'<slot name="active"></slot>';
+	const panels = [...wrapper.children] as HTMLElement[];
+	const editors: ShadowRoot[] = [];
+	for (const panel of panels) {
+		panel.attachShadow({mode: "open"}).innerHTML = "<slot></slot>";
+		const editor = document.createElement("div");
+		panel.append(editor);
+		const root = editor.attachShadow({mode: "open"});
+		root.innerHTML = `
+			<div class="scroller" style="display:flex; overflow:auto; height:5px">
+				<div style="display:flex; position:sticky; left:0">1</div>
+				<div class="content"><div>line</div></div>
+			</div>`;
+		editors.push(root);
+	}
+	await nextFrame(dom);
+	return {dom, wrapper, panels, editors};
+}
+
+// What an editor does on its own timer: lines added, and a scroller with
+// a sticky gutter built anew.
+async function rebuildEditor(dom: TermDOM, editor: ShadowRoot): Promise<void> {
+	const {document} = dom;
+	const content = editor.querySelector(".content")!;
+	const line = document.createElement("div");
+	line.textContent = "added";
+	content.append(line);
+	const scroller = document.createElement("div");
+	scroller.className = "rebuilt";
+	scroller.style.cssText = "display:flex; overflow:auto; height:3px";
+	scroller.innerHTML =
+		'<div style="display:flex; position:sticky; top:0; left:0">1</div>' +
+		"<div><div>a</div><div>b</div><div>c</div><div>d</div></div>";
+	content.append(scroller);
+	await nextFrame(dom);
+}
+
+function expectNoBoxes(panel: HTMLElement, editor: ShadowRoot): void {
+	expect(panel.getClientRects().length).toBe(0);
+	for (const element of editor.querySelectorAll("*")) {
+		expect(element.scrollHeight).toBe(0);
+		expect(element.scrollWidth).toBe(0);
+		expect(element.getClientRects().length).toBe(0);
+	}
+}
+
+test("a panel no slot takes any more holds no boxes, and its editor goes on changing without breaking a frame", async () => {
+	const {dom, panels, editors} = await tabPanels();
+	panels[0].removeAttribute("slot");
+	panels[1].setAttribute("slot", "active");
+	await nextFrame(dom);
+	await rebuildEditor(dom, editors[0]);
+	expectNoBoxes(panels[0], editors[0]);
+	dom.document.documentElement.scrollTop = 1;
+	await nextFrame(dom);
+	expect(dom.document.documentElement.scrollHeight).toBeGreaterThan(0);
+	expect(panels[1].getClientRects().length).toBe(1);
+	await dom.dispose();
+});
+
+test("a renamed slot lets go of the children it took", async () => {
+	const {dom, wrapper, panels, editors} = await tabPanels();
+	wrapper.shadowRoot!.querySelector("slot")!.name = "other";
+	await nextFrame(dom);
+	await rebuildEditor(dom, editors[0]);
+	expectNoBoxes(panels[0], editors[0]);
+	panels[1].slot = "other";
+	await nextFrame(dom);
+	expect(panels[1].getClientRects().length).toBe(1);
+	await dom.dispose();
+});
+
+test("a slot assigned by hand lets go of what it drops and lays out what it takes", async () => {
+	const proc = new MockProcess({cols: 60, rows: 20});
+	const dom = new TermDOM({transport: proc.transport});
+	const {document} = dom;
+	document.body.innerHTML = "<div><p>first</p><p>second</p></div>";
+	const host = document.querySelector("div")!;
+	host.attachShadow({mode: "open", slotAssignment: "manual"}).innerHTML =
+		"<slot></slot>";
+	const slot = host.shadowRoot!.querySelector("slot")!;
+	const [first, second] = document.querySelectorAll("p");
+	slot.assign(first);
+	await nextFrame(dom);
+	expect(first.getClientRects().length).toBe(1);
+	slot.assign(second);
+	await nextFrame(dom);
+	first.append(document.createElement("div"));
+	await nextFrame(dom);
+	expect(first.getClientRects().length).toBe(0);
+	expect(first.scrollHeight).toBe(0);
+	expect(second.getBoundingClientRect().height).toBe(1);
+	await dom.dispose();
+});
+
+test("an element that becomes a shadow host after layout lets go of its children's boxes", async () => {
+	const proc = new MockProcess({cols: 60, rows: 20});
+	const dom = new TermDOM({transport: proc.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<div id="host"><div style="overflow:auto; height:2px"><p>a</p></div></div>';
+	await nextFrame(dom);
+	const host = document.getElementById("host")!;
+	host.attachShadow({mode: "open"}).innerHTML = '<slot name="none"></slot>';
+	await nextFrame(dom);
+	const scroller = host.firstElementChild!;
+	scroller.append(document.createElement("p"));
+	await nextFrame(dom);
+	expect(scroller.getClientRects().length).toBe(0);
+	expect(scroller.scrollHeight).toBe(0);
+	await dom.dispose();
+});
+
+test("a CodeMirror editor in a tab panel no slot takes goes on editing without breaking measurement", async () => {
+	const proc = new MockProcess({cols: 105, rows: 49});
+	const dom = new TermDOM({
+		transport: proc.transport,
+		cellSize: {width: 8, height: 16},
+	});
+	const uninstall = installGlobals(dom);
+	try {
+		const {EditorView, lineNumbers} = await import("@codemirror/view");
+		const {EditorState} = await import("@codemirror/state");
+		const {document} = dom;
+		document.body.innerHTML =
+			'<div id="wrapper"><div slot="active"></div><div></div></div>';
+		const wrapper = document.getElementById("wrapper")!;
+		wrapper.attachShadow({mode: "open"}).innerHTML =
+			'<div style="overflow:auto; height:300px"><slot name="active"></slot></div>';
+		const panels = [...wrapper.children] as HTMLElement[];
+		const views = panels.map((panel) => {
+			panel.attachShadow({mode: "open"}).innerHTML = "<slot></slot>";
+			const host = document.createElement("div");
+			panel.append(host);
+			const root = host.attachShadow({mode: "open"});
+			const parent = document.createElement("div");
+			root.append(parent);
+			return new EditorView({
+				state: EditorState.create({
+					doc: Array.from({length: 30}, (_, i) => `line ${i}`).join("\n"),
+					extensions: [lineNumbers()],
+				}),
+				parent,
+				root,
+			});
+		});
+		await nextFrame(dom);
+		panels[0].removeAttribute("slot");
+		panels[1].slot = "active";
+		await nextFrame(dom);
+		views[0].dispatch({changes: {from: 0, insert: "x\n".repeat(40)}});
+		for (let frame = 0; frame < 4; frame++) {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			await nextFrame(dom);
+		}
+		for (const element of views[0].dom.querySelectorAll("*")) {
+			expect(element.scrollHeight).toBe(0);
+		}
+		expect(panels[0].getClientRects().length).toBe(0);
+		expect(views[1].scrollDOM.scrollHeight).toBeGreaterThan(0);
+		for (const view of views) {
+			view.destroy();
+		}
+	} finally {
+		uninstall();
+	}
 	await dom.dispose();
 });

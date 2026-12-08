@@ -42,6 +42,7 @@ import {
 	getScrollOffset,
 	getShadowRoot,
 	getUnlinkCount,
+	getUnslotCount,
 	isConnectedNode,
 	isDocumentElement,
 	isInFlatTree,
@@ -6856,6 +6857,7 @@ export class Layout {
 	anonymousBoxes: Map<LayoutNode, Box>;
 	// The unlink count when nodes that left the document were last swept.
 	prunedAtUnlinks: number;
+	prunedAtUnslots: number;
 
 	// Containers whose enumeration still describes their children. A
 	// mutation drops the ones it disturbs, so flipping a class on one row
@@ -6942,6 +6944,7 @@ export class Layout {
 		this.derivedContainers = new WeakSet<Element>();
 		this.anonymousBoxes = new Map<LayoutNode, Box>();
 		this.prunedAtUnlinks = -1;
+		this.prunedAtUnslots = -1;
 		this.dirtyRunContainers = new Set<Element>();
 		this.restyled = new Set<Element>();
 		this.renderedLeaves = new WeakMap<
@@ -7320,6 +7323,12 @@ export class Layout {
 	// programmatically, as in a browser. Null where the layout cannot
 	// determine the extent, which must not be clamped against.
 	scrollRange(element: Element, axis: "left" | "top"): number | null {
+		const overflow =
+			getComputedValue(element, `overflow-${axis === "top" ? "y" : "x"}`) ||
+			getComputedValue(element, "overflow");
+		if (!isScrollingOverflow(overflow)) {
+			return 0;
+		}
 		const extent = this.getScrollExtent(element);
 		const size = extent === null
 			? null
@@ -7329,17 +7338,13 @@ export class Layout {
 		if (size === null || !rect || node === undefined) {
 			return null;
 		}
-		const overflow =
-			getComputedValue(element, `overflow-${axis === "top" ? "y" : "x"}`) ||
-			getComputedValue(element, "overflow");
 		// The extent reaches the far padding edge, as scrollHeight does, so
 		// the port it scrolls in is the padding box, as clientHeight is.
 		const {border} = node.style;
 		const port = axis === "top"
 			? rect.height - border.top - border.bottom
 			: rect.width - border.left - border.right;
-		const room = size - Math.round(port);
-		return isScrollingOverflow(overflow) ? Math.max(0, room) : 0;
+		return Math.max(0, size - Math.round(port));
 	}
 
 	// Innermost first. Each scroll moves the element in every outer port's
@@ -8003,7 +8008,6 @@ function getStickyRows(
 			return null;
 		}
 	}
-	const shift = getStickyShift(layout, node).y;
 	if (root === layout.initialBlock) {
 		const extent = paintExtent(node, layout.initialBlock);
 		if (extent === undefined) {
@@ -8014,13 +8018,14 @@ function getStickyRows(
 			top: extent.top + moved,
 			bottom: extent.bottom + moved,
 			fixed: isInFixedSpace(node),
-			shift,
+			shift: getStickyShift(layout, node).y,
 		};
 	}
 	const host = contextHosts.get(root);
 	if (host === undefined || !host.isConnected) {
 		return null;
 	}
+	const shift = getStickyShift(layout, node).y;
 	const hostNode =
 		getLayoutNode(layout, host) ?? getBox(layout, host)?.layoutNode;
 	const extent = hostNode
@@ -8956,23 +8961,31 @@ function unionRects(layout: Layout, rects: readonly LineRect[]): DOMRect {
 }
 
 function pruneDisconnectedNodes(layout: Layout): void {
-	// Nothing can have left the document while no node left its parent.
+	// Nothing can have left the document while no node left its parent,
+	// and nothing left the flat tree while no slot let a node go.
 	const unlinks = getUnlinkCount();
-	if (unlinks === layout.prunedAtUnlinks) {
+	const unslots = getUnslotCount();
+	if (
+		unlinks === layout.prunedAtUnlinks && unslots === layout.prunedAtUnslots
+	) {
 		return;
 	}
+	const renders = unslots === layout.prunedAtUnslots
+		? flatIsConnected
+		: rendersInDocument;
 	layout.prunedAtUnlinks = unlinks;
+	layout.prunedAtUnslots = unslots;
 	// A box outlives the nodes that pass through it, but not its
 	// container.
 	// Map.forEach hands each entry over without an entry array, and
 	// visits none deleted before it is reached, as for...of does.
 	layout.anonymousBoxes.forEach((box) => {
-		if (!flatIsConnected(box.container)) {
+		if (!renders(box.container)) {
 			dropAnonymousBox(layout, box);
 		}
 	});
 	layout.nodeMap.forEach((layoutNode, node) => {
-		if (node === layout.rootElement || flatIsConnected(node)) {
+		if (node === layout.rootElement || renders(node)) {
 			return;
 		}
 
@@ -8986,6 +8999,18 @@ function pruneDisconnectedNodes(layout: Layout): void {
 		untrackNode(layout, node);
 		layout.invalidatedNodes.delete(node);
 	});
+}
+
+// A light child no slot takes is still connected, and the boxes built
+// for it while one did would hang from no root.
+function rendersInDocument(target: Node): boolean {
+	for (let node: Node | null = target; node !== null;) {
+		if (isConnectedNode(node)) {
+			return isInFlatTree(node);
+		}
+		node = flatParentElement(node) as Node | null;
+	}
+	return false;
 }
 
 // Nothing here builds a box. A restyle says only that the boxes around
@@ -9407,6 +9432,16 @@ function invalidateForRecord(
 			const host = (target as Element).parentElement;
 			if (host && getShadowRoot(host)) {
 				invalidateSubtreeDerivation(layout, host);
+			}
+		}
+		if (
+			record.attributeName === "name" &&
+			getLocalName(target as Element) === "slot"
+		) {
+			// A slot renamed takes other children of the host, and lets its own go.
+			const root = target.getRootNode();
+			if (getNodeType(root) === root.DOCUMENT_FRAGMENT_NODE) {
+				invalidateSubtreeDerivation(layout, (root as ShadowRoot).host);
 			}
 		}
 		return;
@@ -10654,7 +10689,11 @@ function measureScrollExtent(
 			if (child.style.displayType === "none") {
 				continue;
 			}
-			const reach = getStoredExtent(child)!;
+			// One the last solve never reached has nothing to report.
+			const reach = getStoredExtent(child);
+			if (reach === undefined) {
+				continue;
+			}
 			if (right !== null) {
 				right =
 					child.measure !== null &&

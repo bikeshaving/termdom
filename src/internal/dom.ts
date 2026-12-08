@@ -7952,6 +7952,15 @@ export function getUnlinkCount(): number {
 	return unlinks;
 }
 
+// How many times a connected node may have left the flat tree in place: a
+// light child no slot takes any more, or the children of an element that
+// became a shadow host. No unlink counts these.
+let unslots = 0;
+
+export function getUnslotCount(): number {
+	return unslots;
+}
+
 function unlinkChild(node: Node): void {
 	unlinks++;
 	const nodeSlots = getSlots(node);
@@ -13433,8 +13442,12 @@ Object.defineProperties(HTMLElement.prototype, {
 		configurable: true,
 		enumerable: true,
 	},
+});
+
+// Element's own, so an SVG or MathML element answers them too.
+Object.defineProperties(Element.prototype, {
 	clientWidth: {
-		get(this: HTMLElement): number {
+		get(this: Element): number {
 			return pxFromCells(
 				getSettledLayout(this)?.clientSize(this).width ?? 0,
 				false,
@@ -13445,7 +13458,7 @@ Object.defineProperties(HTMLElement.prototype, {
 		enumerable: true,
 	},
 	clientHeight: {
-		get(this: HTMLElement): number {
+		get(this: Element): number {
 			return pxFromCells(
 				getSettledLayout(this)?.clientSize(this).height ?? 0,
 				true,
@@ -13457,21 +13470,21 @@ Object.defineProperties(HTMLElement.prototype, {
 	},
 	// The border widths, which only the cascade decides.
 	clientLeft: {
-		get(this: HTMLElement): number {
+		get(this: Element): number {
 			return pxFromCells(getBoxModel(this)?.borderLeftWidth ?? 0, false, this);
 		},
 		configurable: true,
 		enumerable: true,
 	},
 	clientTop: {
-		get(this: HTMLElement): number {
+		get(this: Element): number {
 			return pxFromCells(getBoxModel(this)?.borderTopWidth ?? 0, true, this);
 		},
 		configurable: true,
 		enumerable: true,
 	},
 	scrollWidth: {
-		get(this: HTMLElement): number {
+		get(this: Element): number {
 			return pxFromCells(
 				getSettledLayout(this)?.scrollSize(this).width ?? 0,
 				false,
@@ -13482,7 +13495,7 @@ Object.defineProperties(HTMLElement.prototype, {
 		enumerable: true,
 	},
 	scrollHeight: {
-		get(this: HTMLElement): number {
+		get(this: Element): number {
 			return pxFromCells(
 				getSettledLayout(this)?.scrollSize(this).height ?? 0,
 				true,
@@ -13499,7 +13512,7 @@ Object.defineProperties(HTMLElement.prototype, {
 	// "start" and its inline to "nearest".
 	scrollIntoView: {
 		value(
-			this: HTMLElement,
+			this: Element,
 			arg?: boolean | globalThis.ScrollIntoViewOptions,
 		): void {
 			let block: ScrollLogicalPosition = "start";
@@ -13555,10 +13568,7 @@ Object.defineProperties(HTMLElement.prototype, {
 	// plus the visibility check the options ask for. Nothing in a headless
 	// document is rendered.
 	checkVisibility: {
-		value(
-			this: HTMLElement,
-			options?: globalThis.CheckVisibilityOptions,
-		): boolean {
+		value(this: Element, options?: globalThis.CheckVisibilityOptions): boolean {
 			const attached = getAttachedDocument(this);
 			if (attached === undefined || !this.isConnected) {
 				return false;
@@ -15346,6 +15356,9 @@ function attachShadowRoot(
 	shadowSlots.extra.serializable = serializable;
 	shadowSlots.registry = registry;
 	elementSlots.shadowRoot = shadow;
+	if (elementSlots.firstChild !== null) {
+		unslots++;
+	}
 	_maybe(getAttachedDocument(shadow))?.extra.cascade.registerShadowRoot(shadow);
 }
 
@@ -15506,6 +15519,7 @@ function assignSlottables(slot: HTMLSlotElement): void {
 	for (const previous of assigned) {
 		if (_(previous).assignedSlot === slot && !slottables.includes(previous)) {
 			_(previous).assignedSlot = null;
+			unslots++;
 		}
 	}
 	slotSlots.extra.assignedNodes = slottables;
@@ -15671,6 +15685,11 @@ class HTMLSlotElement extends HTMLElement {
 		slots.extra.manualAssignment = assigned;
 		for (const root of roots) {
 			assignSlottablesForTree(root);
+			// No record says the host's flat children changed.
+			if (isShadowRoot(root)) {
+				const host = _(root).extra.host as Element;
+				_maybe(getAttachedDocument(host))?.extra.layout.invalidate(host);
+			}
 		}
 	}
 }
@@ -31534,7 +31553,11 @@ function commitScrollRequests(attached: AttachedDocument): void {
 	const held = [...requests];
 	requests.clear();
 	for (const [element, request] of held) {
-		if (!element.isConnected || getAttachedDocument(element) !== attached) {
+		if (
+			!element.isConnected ||
+			getAttachedDocument(element) !== attached ||
+			layout.getRect(element) === null
+		) {
 			continue;
 		}
 		for (const axis of ["left", "top"] as const) {
