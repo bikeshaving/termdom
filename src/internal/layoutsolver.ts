@@ -2393,6 +2393,14 @@ function layoutFlexbox(
 	const containerInnerCross =
 		(crossIsRow ? node.result.width : node.result.height) - paddingBorderCross;
 
+	// A single line is as tall as the container came to, its minimum and
+	// maximum included, so its items align within that (css-flexbox-1
+	// §9.4 step 8).
+	if (!wrap && lines.length === 1) {
+		lines[0].crossDim = containerInnerCross;
+		totalCrossDim = containerInnerCross;
+	}
+
 	positionCrossAxis(
 		node,
 		lines,
@@ -6461,6 +6469,13 @@ function layoutGrid(
 
 	const usedInnerWidth = Math.max(0, node.result.width - paddingBorderRow);
 	const usedInnerHeight = Math.max(0, node.result.height - paddingBorderColumn);
+
+	// A minimum that made the grid taller than its rows is the space they
+	// are sized in, as a height would be (css-grid-2 §12.1).
+	if (heightSpace !== "definite" && usedInnerHeight > rowsTotal + EPSILON) {
+		rowTracks = sizeRows(usedInnerHeight);
+		rowsTotal = getTrackTotal(rowTracks, rowGap);
+	}
 
 	positionTracks(
 		columnTracks,
