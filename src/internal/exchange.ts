@@ -1255,12 +1255,14 @@ interface Mode {
 // (in this order) and the panic paths can reset the union. A mode
 // written anywhere else is a restore leak.
 const MODE_SPELLINGS = {
-	motionReporting: {set: "\x1b[?1003h", reset: "\x1b[?1003l", panic: true},
+	// Of the tracking modes, most terminals report in the last one set, so
+	// motion reporting is set after capture, as when it is first engaged.
 	mouseCapture: {
 		set: "\x1b[?1002h\x1b[?1006h",
 		reset: "\x1b[?1006l\x1b[?1002l",
 		panic: true,
 	},
+	motionReporting: {set: "\x1b[?1003h", reset: "\x1b[?1003l", panic: true},
 	cursorHidden: {set: "\x1b[?25l", reset: "\x1b[?25h", panic: true},
 	bracketedPaste: {set: "\x1b[?2004h", reset: "\x1b[?2004l", panic: true},
 	focusReporting: {set: "\x1b[?1004h", reset: "\x1b[?1004l", panic: true},
@@ -1320,6 +1322,10 @@ const MODE_RESTORE_ORDER = Object.keys(MODE_SPELLINGS) as ModeName[];
 // spelling.
 interface PanicState {
 	owed: Map<ModeName, {reset: string}>;
+	// The page's rows below the cursor the last frame in flow parked, which
+	// the restore steps past to a line of its own, or null when nothing of
+	// the page is left there. A step moves the cursor, so it is written once.
+	pageBelow: number | null;
 }
 
 const kPanicState = Symbol("panicState");
@@ -1329,6 +1335,20 @@ type ProcessTransport =
 
 function getPanicState(exchange: Exchange): PanicState | undefined {
 	return (exchange.transport as Partial<ProcessTransport>)[kPanicState];
+}
+
+/**
+ * The page's rows below where a frame in flow left the cursor, or null once
+ * the cursor is below the page, for a restore that ends the process there.
+ */
+export function setPageBelowCursor(
+	exchange: Exchange,
+	rows: number | null,
+): void {
+	const state = getPanicState(exchange);
+	if (state !== undefined) {
+		state.pageBelow = rows;
+	}
 }
 
 /** Whether the display type is engaged, including while suspended. */
@@ -1457,6 +1477,7 @@ function writeStyle(
  * the shell's while the program is suspended.
  */
 export function releaseModes(exchange: Exchange): void {
+	setPageBelowCursor(exchange, null);
 	for (const name of MODE_RESTORE_ORDER) {
 		if (exchange.engagedModes.has(name)) {
 			writeMode(exchange, name, false);
@@ -1480,6 +1501,7 @@ export function reclaimModes(exchange: Exchange): void {
 }
 
 export function restoreEngagedModes(exchange: Exchange): void {
+	setPageBelowCursor(exchange, null);
 	for (const name of MODE_RESTORE_ORDER) {
 		if (exchange.engagedModes.delete(name)) {
 			writeMode(exchange, name, false);
@@ -2731,14 +2753,17 @@ export interface ProcessLike {
 // last to let go hands its terminal back.
 const engagedProcesses = new Map<ProcessLike, Set<PanicState>>();
 
-function getPanicRestore(states: Iterable<PanicState>): string {
+function takePanicRestore(states: Iterable<PanicState>): string {
 	const owed = new Map<ModeName, string>();
+	let pageBelow: number | null = null;
 	for (const state of states) {
 		for (const [name, {reset}] of state.owed) {
 			if (!owed.has(name)) {
 				owed.set(name, reset);
 			}
 		}
+		pageBelow ??= state.pageBelow;
+		state.pageBelow = null;
 	}
 	let restore = "";
 	for (const name of MODE_RESTORE_ORDER) {
@@ -2754,6 +2779,9 @@ function getPanicRestore(states: Iterable<PanicState>): string {
 			restore += owed.get("kittyKeys") ?? "";
 		}
 	}
+	if (pageBelow !== null) {
+		restore += (pageBelow > 0 ? `\x1b[${pageBelow}B` : "") + "\r\n";
+	}
 	return restore;
 }
 
@@ -2766,7 +2794,7 @@ function restoreEngagedProcesses(): void {
 			continue;
 		}
 		try {
-			proc.stdout.write(getPanicRestore(styles));
+			proc.stdout.write(takePanicRestore(styles));
 		} catch (_err) {
 			// The stream may already be gone.
 		}
@@ -2957,7 +2985,7 @@ export function transportFromProcess(
 		}));
 	};
 
-	const panicState: PanicState = {owed: new Map()};
+	const panicState: PanicState = {owed: new Map(), pageBelow: null};
 	let engaged = false;
 	let stopWatching: (() => void) | undefined;
 	let dataListener:
@@ -2988,7 +3016,7 @@ export function transportFromProcess(
 		// terminal had modes to restore.
 		if (proc.stdout.isTTY === true) {
 			try {
-				proc.stdout.write(getPanicRestore([panicState]));
+				proc.stdout.write(takePanicRestore([panicState]));
 			} catch (_err) {
 				// The terminal is gone, and its modes with it.
 			}
