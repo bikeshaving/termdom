@@ -245,3 +245,21 @@ test("::marker inherits color from its list item", async () => {
 	expect(bullet).toBeGreaterThan(-1);
 	expect(output.slice(0, bullet)).toContain("38;2;0;128;0");
 });
+
+test("a class that gives an item a wider marker widens the list's gutter", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML = "<style>.wide::marker { content: 'chapter 1: ' }</style>";
+	document.body.innerHTML = "<ul><li id=item>A</li></ul>";
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("  • A");
+	const item = document.getElementById("item")!;
+	item.className = "wide";
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("chapter 1: A");
+	item.className = "";
+	await nextFrame(dom);
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("  • A");
+	dom.dispose();
+});

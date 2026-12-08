@@ -7843,6 +7843,9 @@ interface RuleSummary {
 	// Whether an author rule may set list-style-position to anything but
 	// outside, the one position whose marker has no node of its own.
 	insideMarkerRulesExist: boolean;
+	// Whether an author rule styles a ::marker, whose content can widen
+	// the gutter of the list its item is in.
+	markerRulesExist: boolean;
 
 	// Whether any rule is scoped, which is what adds proximity to the sort.
 	scopedRulesExist: boolean;
@@ -7885,6 +7888,7 @@ function createRuleSummary(): RuleSummary {
 		counterRulesExist: false,
 		listItemRulesExist: false,
 		insideMarkerRulesExist: false,
+		markerRulesExist: false,
 		scopedRulesExist: false,
 		pseudoContentKeys: new Set(),
 		pseudoContentInputs: new Set(),
@@ -13606,8 +13610,19 @@ function invalidateElementCaches(
 	cascade.counterSets.delete(element);
 	cascade.counterEnds.delete(element);
 	cascade.listNumberings.delete(element);
-	if (element.parentElement) {
-		cascade.listNumberings.delete(element.parentElement);
+	const parent = element.parentElement;
+	if (parent) {
+		cascade.listNumberings.delete(parent);
+		// A list's gutter is as wide as its items' markers, which a restyle
+		// of an item can change where a rule styles them.
+		if (
+			notifyLayout &&
+			cascade.summary.markerRulesExist &&
+			isListElement(parent) &&
+			cascade.computedStyleCache.has(parent)
+		) {
+			invalidateElementCaches(cascade, parent);
+		}
 	}
 	noteRestyledCounters(cascade, element);
 }
@@ -15898,6 +15913,9 @@ function parseSelector(
 	}
 	if (gated && mayPlaceMarkerInside(block)) {
 		cascade.summary.insideMarkerRulesExist = true;
+	}
+	if (origin === "author" && complex.pseudoElement?.name === "marker") {
+		cascade.summary.markerRulesExist = true;
 	}
 	if (scope != null) {
 		cascade.scopedTrees.add(scope);
