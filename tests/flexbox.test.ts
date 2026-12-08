@@ -1157,3 +1157,81 @@ test("a flex item declared inline-block keeps its width whatever its margins", (
 	expect(rect("1px 3px 0 2px")).toEqual([4, 1, 6]);
 	dom.dispose();
 });
+
+// A single line is as tall as its container came to, minimum included
+// (css-flexbox-1 §9.4 step 8), so the items align within that.
+async function minimumBox(
+	style: string,
+): Promise<{box: string; kid: string; rows: string[]; dispose(): void}> {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div style=\"position:relative;width:12px;min-height:5px\">" +
+		`<div id="box" style="${style}">` +
+		"<span id=\"kid\" style=\"display:block;width:2px;height:1px\">xx</span>" +
+		"</div></div>";
+	await nextFrame(dom);
+	const rect = (id: string) => {
+		const box = dom.document.getElementById(id)!.getBoundingClientRect();
+		return `${box.x},${box.y} ${box.width}x${box.height}`;
+	};
+	return {
+		box: rect("box"),
+		kid: rect("kid"),
+		rows: terminal.getPlainText().split("\n").slice(0, 2)
+			.map((row) => row.trimEnd()),
+		dispose: () => dom.dispose(),
+	};
+}
+
+test("a flex box in flow centers its item within its min-height", async () => {
+	const page = await minimumBox(
+		"display:flex;min-height:3px;align-items:center;justify-content:center",
+	);
+	expect(page.box).toBe("0,0 12x3");
+	expect(page.kid).toBe("5,1 2x1");
+	expect(page.rows).toEqual(["", "     xx"]);
+	page.dispose();
+});
+
+test("an absolutely positioned flex box centers its item within its minimums", async () => {
+	const page = await minimumBox(
+		"position:absolute;left:0;top:0;display:flex;min-height:3px;min-width:6px;" +
+		"align-items:center;justify-content:center",
+	);
+	expect(page.box).toBe("0,0 6x3");
+	expect(page.kid).toBe("2,1 2x1");
+	page.dispose();
+});
+
+test("a column flex box sized to its content centers its item within its min-width", async () => {
+	const page = await minimumBox(
+		"position:absolute;left:0;top:0;display:flex;flex-direction:column;" +
+		"min-width:6px;align-items:center",
+	);
+	expect(page.box).toBe("0,0 6x1");
+	expect(page.kid).toBe("2,0 2x1");
+	page.dispose();
+});
+
+test("an item pinned to the end of a flex box sits at the end of its min-height", async () => {
+	const page =
+		await minimumBox("display:flex;min-height:3px;align-items:flex-end");
+	expect(page.kid).toBe("0,2 2x1");
+	page.dispose();
+});
+
+test("a wrapping flex box with a min-height keeps its lines as tall as their items", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div style=\"display:flex;flex-wrap:wrap;align-content:flex-start;" +
+		"align-items:center;width:2px;min-height:6px\">" +
+		"<span id=\"one\" style=\"width:2px;height:1px\">a</span>" +
+		"<span id=\"two\" style=\"width:2px;height:1px\">b</span></div>";
+	await nextFrame(dom);
+	const top = (id: string) =>
+		dom.document.getElementById(id)!.getBoundingClientRect().y;
+	expect([top("one"), top("two")]).toEqual([0, 1]);
+	dom.dispose();
+});
