@@ -6521,7 +6521,9 @@ export function setSystemFocus(
 		const active = getInnermostActive(level);
 		const levelAttached = getAttachedDocument(level as unknown as Node);
 		if (levelAttached !== undefined) {
-			_(levelAttached).extra.cascade.handleFocusChange(active);
+			_(levelAttached).extra.cascade.handleFocusChange(
+				_(level).extra.activeElement != null ? active : null,
+			);
 			invalidate(_(levelAttached).extra.framebuffer);
 			void _(levelAttached).extra.render();
 		}
@@ -13204,6 +13206,8 @@ function runFocusingSteps(element: HTMLElement): void {
 	const elementSlots = _(element);
 	const document = elementSlots.document;
 	const previous = getInnermostActive(document);
+	// The body stands in for no focus, and matched no :focus as it did.
+	const held = _(document).extra.activeElement != null;
 	// A host whose shadow root delegates focus hands the call to its
 	// focus delegate (HTML's focusing steps, step 3), keeps the focus
 	// where it is when its own tree already holds it, and does nothing
@@ -13253,7 +13257,7 @@ function runFocusingSteps(element: HTMLElement): void {
 	// :focus rules match live and a focus move is not a mutation, so both
 	// elements' resolved styles are stale whether or not a listener changes
 	// anything.
-	_(attached).extra.cascade.handleFocusChange(previous, element);
+	_(attached).extra.cascade.handleFocusChange(held ? previous : null, element);
 	invalidate(_(attached).extra.framebuffer);
 	void _(attached).extra.render();
 	// An edit the user made in the control focus is leaving is committed
@@ -38517,6 +38521,16 @@ export function runControlDefaultAction(
 }
 
 /** The focused element, through shadow roots. */
+// The focused element, or null when the body only stands in for none,
+// which matches no :focus.
+export function getFocusHolder(
+	document: globalThis.Document,
+): globalThis.Element | null {
+	return _(document as unknown as Document).extra.activeElement != null
+		? getFocusedElement(document)
+		: null;
+}
+
 export function getFocusedElement(
 	document: globalThis.Document,
 ): globalThis.Element | null {
