@@ -1,0 +1,386 @@
+/**
+ * A sheet that joins the document restyles the elements its rules could
+ * match, and what is under one where a value it sets reaches there, not
+ * the whole document. Every style and every screen after one must be what
+ * a document built fresh from the same markup gives.
+ */
+import {expect, test} from "@b9g/libuild/test";
+
+import {TermDOM} from "../src/index.ts";
+import {getStyleKey} from "../src/internal/cssom.ts";
+import {MockProcess, nextFrame} from "./test-utils.ts";
+
+const PROPERTIES = [
+	"color",
+	"display",
+	"margin-left",
+	"padding-left",
+	"font-weight",
+	"list-style-position",
+];
+
+// Each element's values and its pseudo-elements' content, in tree order.
+function describe(dom: TermDOM): string[] {
+	const {document, window} = dom;
+	return [...document.body.querySelectorAll("*")].map((element, index) => {
+		const style = window.getComputedStyle(element);
+		const own = PROPERTIES.map((name) => style.getPropertyValue(name));
+		const pseudo = ["::before", "::after", "::marker"].map((type) =>
+			window.getComputedStyle(element, type).content);
+		return `${index} ${element.localName} ${own.join(" ")} ${pseudo.join(" ")}`;
+	});
+}
+
+function plain(terminal: MockProcess): string[] {
+	return terminal.getPlainText().split("\n").map((line) => line.trimEnd())
+		.filter(Boolean);
+}
+
+async function mount(
+	html: string,
+): Promise<{dom: TermDOM; terminal: MockProcess; document: Document}> {
+	const terminal = new MockProcess({cols: 40, rows: 30});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = html;
+	dom.document.head.append(...dom.document.body.querySelectorAll("style"));
+	dom.attach();
+	await nextFrame(dom);
+	return {dom, terminal, document: dom.document as unknown as Document};
+}
+
+// The live document against one built from its markup as it now stands.
+async function expectAsFresh(
+	dom: TermDOM,
+	terminal: MockProcess,
+): Promise<void> {
+	await nextFrame(dom);
+	const fresh = await mount("");
+	fresh.document.head.innerHTML = dom.document.head.innerHTML;
+	fresh.document.body.innerHTML = dom.document.body.innerHTML;
+	await nextFrame(fresh.dom);
+	expect(describe(dom)).toEqual(describe(fresh.dom));
+	expect(plain(terminal)).toEqual(plain(fresh.terminal));
+	fresh.dom.dispose();
+}
+
+function addSheet(document: Document, css: string, before = false): Element {
+	const style = document.createElement("style");
+	style.textContent = css;
+	if (before) {
+		document.head.prepend(style);
+	} else {
+		document.head.append(style);
+	}
+	return style;
+}
+
+const RED = "rgb(255, 0, 0)";
+const BLUE = "rgb(0, 0, 255)";
+const GREEN = "rgb(0, 128, 0)";
+
+test("an appended sheet's rule wins a tie with an earlier sheet's, and loses to a weightier one", async () => {
+	const {dom, terminal, document} = await mount(
+		"<style>.a { color: red } p.b { color: green }</style>" +
+			"<p class=a id=one>one</p><p class=\"a b\" id=two>two</p>",
+	);
+	addSheet(document, ".a { color: blue } .b { color: blue }");
+	const color = (id: string) =>
+		dom.window.getComputedStyle(document.getElementById(id)!).color;
+	expect(color("one")).toBe(BLUE);
+	expect(color("two")).toBe(GREEN);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("a sheet put before the others loses the ties it would win after them", async () => {
+	const {dom, terminal, document} =
+		await mount("<style>.a { color: red }</style><p class=a id=one>one</p>");
+	addSheet(document, ".a { color: blue; margin-left: 2px }", true);
+	const one = document.getElementById("one")!;
+	expect(dom.window.getComputedStyle(one).color).toBe(RED);
+	expect(dom.window.getComputedStyle(one).marginLeft).toBe("2px");
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an appended rule in a layer the page declared loses to unlayered rules, and one in a new layer ranks by its order", async () => {
+	const {dom, terminal, document} = await mount(
+		"<style>@layer base, theme; @layer theme { .a { color: green } }" +
+			" .b { color: red }</style>" +
+			"<p class=\"a b\" id=one>one</p><p class=a id=two>two</p>",
+	);
+	const color = (id: string) =>
+		dom.window.getComputedStyle(document.getElementById(id)!).color;
+	addSheet(document, "@layer theme { .b { color: blue } .a { color: blue } }");
+	expect(color("one")).toBe(RED);
+	expect(color("two")).toBe(BLUE);
+	addSheet(document, "@layer base { .a { color: red } }");
+	expect(color("two")).toBe(BLUE);
+	addSheet(document, "@layer late { .a { color: green } }");
+	expect(color("two")).toBe(GREEN);
+	expect(color("one")).toBe(RED);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an appended sheet gives, replaces and takes generated content where its rules match", async () => {
+	const {dom, terminal, document} = await mount(
+		"<style>.b::after { content: \"!\" }</style>" +
+			"<p class=a>one</p><p class=b>two</p><p class=\"a b\">three</p>",
+	);
+	addSheet(document, ".a::before { content: \"> \" }");
+	await nextFrame(dom);
+	expect(plain(terminal).slice(0, 3)).toEqual(["> one", "two!", "> three!"]);
+	addSheet(
+		document,
+		"p.a.b::before { content: none } .b::after { content: \"?\" }",
+	);
+	await nextFrame(dom);
+	expect(plain(terminal).slice(0, 3)).toEqual(["> one", "two?", "three?"]);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an appended sheet that puts one list's markers inside gives that list's items markers", async () => {
+	const {dom, terminal, document} =
+		await mount("<ul class=l><li>one</li></ul><ul><li>two</li></ul>");
+	addSheet(document, ".l { list-style-position: inside }");
+	await nextFrame(dom);
+	expect(plain(terminal)).toEqual(["    • one", "  • two"]);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an appended sheet that makes an element a list item gives it a marker", async () => {
+	const {dom, terminal, document} = await mount(
+		"<div class=c style=\"list-style-position: inside\">c</div><p>p</p>",
+	);
+	addSheet(document, ".c { display: list-item }");
+	await nextFrame(dom);
+	expect(plain(terminal)[0]).toBe("• c");
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an inherited value an appended sheet sets reaches everything under the element it matches", async () => {
+	const {dom, terminal, document} =
+		await mount("<div class=w><p>a <b id=deep>b</b></p></div><p id=out>c</p>");
+	addSheet(document, ".w { color: red; font-weight: bold }");
+	const style = (id: string) =>
+		dom.window.getComputedStyle(document.getElementById(id)!);
+	expect(style("deep").color).toBe(RED);
+	expect(style("out").color).not.toBe(RED);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("a value inherited where it would not be follows the parent an appended sheet restyles", async () => {
+	const {dom, terminal, document} = await mount(
+		"<style>.c { margin-left: inherit }</style>" +
+			"<div id=p><div id=c class=c>x</div><div id=i style=\"padding-left: inherit\">y</div></div>",
+	);
+	addSheet(document, "#p { margin-left: 3px; padding-left: 2px }");
+	const style = (id: string) =>
+		dom.window.getComputedStyle(document.getElementById(id)!);
+	expect(style("c").marginLeft).toBe("3px");
+	expect(style("i").paddingLeft).toBe("2px");
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("a value only a style attribute inherits follows the parent an appended sheet restyles", async () => {
+	const {dom, terminal, document} = await mount(
+		"<div id=p><div id=i style=\"padding-left: inherit\">y</div></div>",
+	);
+	addSheet(document, "#p { padding-left: 2px }");
+	expect(
+		dom.window.getComputedStyle(document.getElementById("i")!).paddingLeft,
+	).toBe("2px");
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an appended display reaches the children it blockifies", async () => {
+	const {dom, terminal, document} =
+		await mount("<div id=f><span id=s>a</span><span>b</span></div>");
+	addSheet(document, "#f { display: flex }");
+	expect(dom.window.getComputedStyle(document.getElementById("s")!).display)
+		.toBe("block");
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("a counter an appended sheet steps renumbers what reads it", async () => {
+	const {dom, terminal, document} = await mount(
+		"<style>body { counter-reset: n } .r::before { content: counter(n) \". \" }</style>" +
+			"<p class=r>a</p><p class=\"r s\">b</p><p class=r>c</p>",
+	);
+	addSheet(document, ".s { counter-increment: n }");
+	await nextFrame(dom);
+	expect(plain(terminal)).toEqual(["0. a", "1. b", "1. c"]);
+	addSheet(document, ".r { counter-increment: n }");
+	await nextFrame(dom);
+	expect(plain(terminal)).toEqual(["1. a", "2. b", "3. c"]);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("a sheet removed after others were appended leaves the styles a fresh parse gives", async () => {
+	const {dom, terminal, document} = await mount(
+		"<style>.a { color: red } .a::before { content: \"* \" }</style>" +
+			"<ul class=a><li>a</li></ul><p class=b>b</p>",
+	);
+	const first = addSheet(document, ".a { list-style-position: inside }");
+	await nextFrame(dom);
+	addSheet(document, ".b { color: blue } .b::after { content: \"!\" }");
+	await nextFrame(dom);
+	first.remove();
+	await nextFrame(dom);
+	await expectAsFresh(dom, terminal);
+	document.head.querySelector("style")!.remove();
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an element out of the document while a sheet is appended takes the sheet's rules when put back", async () => {
+	const {dom, terminal, document} =
+		await mount("<div id=home><p class=a id=a>a</p></div>");
+	const a = document.getElementById("a")!;
+	expect(dom.window.getComputedStyle(a).color).not.toBe(RED);
+	a.remove();
+	await nextFrame(dom);
+	addSheet(document, ".a { color: red }");
+	await nextFrame(dom);
+	document.getElementById("home")!.append(a);
+	expect(dom.window.getComputedStyle(a).color).toBe(RED);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("a computed style a script holds follows the sheet appended after it was read", async () => {
+	const {dom, document} = await mount("<p class=a id=a>a</p><p id=b>b</p>");
+	const held = dom.window.getComputedStyle(document.getElementById("a")!);
+	expect(held.color).not.toBe(RED);
+	addSheet(document, ".a { color: red }");
+	expect(held.color).toBe(RED);
+	dom.dispose();
+});
+
+test("an appended sheet styles a placeholder and a shadow tree's part", async () => {
+	const {dom, terminal, document} =
+		await mount("<input placeholder=hint><div id=host></div>");
+	const shadow = document.getElementById("host")!.attachShadow({mode: "open"});
+	shadow.innerHTML = "<span part=label id=label>label</span>";
+	await nextFrame(dom);
+	addSheet(
+		document,
+		"input::placeholder { color: red } #host::part(label) { color: blue }",
+	);
+	await nextFrame(dom);
+	expect(dom.window.getComputedStyle(shadow.getElementById("label")!).color)
+		.toBe(BLUE);
+	expect(
+		dom.window.getComputedStyle(
+			document.querySelector("input")!,
+			"::placeholder",
+		)
+			.color,
+	).toBe(RED);
+	await nextFrame(dom);
+	const fresh = await mount("");
+	fresh.document.head.innerHTML = document.head.innerHTML;
+	fresh.document.body.innerHTML = "<input placeholder=hint>";
+	await nextFrame(fresh.dom);
+	const firstLine = (screen: MockProcess) =>
+		screen.getScreenContents().split("\n")[0];
+	expect(firstLine(terminal)).toBe(firstLine(fresh.terminal));
+	fresh.dom.dispose();
+	dom.dispose();
+});
+
+// What a page builds before its scripts add their sheets.
+function article(sections: number): string {
+	return Array.from({length: sections}, (_, index) =>
+		`<section class=s${index}><h2>t</h2><p>text <b>b</b></p>` +
+		"<ul><li>a</li><li>b</li></ul></section>").join("");
+}
+
+async function restyledBy(
+	dom: TermDOM,
+	document: Document,
+	css: string,
+): Promise<Element[]> {
+	const elements = [...document.querySelectorAll("*")];
+	const keys = elements.map((element) => getStyleKey(element));
+	addSheet(document, css);
+	// Read before the observer delivers, which catches the sheet up first.
+	expect(dom.window.getComputedStyle(document.body).display).toBe("block");
+	await nextFrame(dom);
+	return elements.filter((element, index) =>
+		getStyleKey(element) !== keys[index]);
+}
+
+const BASE =
+	"<style>h2::before { content: \"# \" } p::after { content: \".\" }" +
+	" li::marker { color: blue } section > p { margin-left: 1px }</style>";
+
+test("an appended sheet whose rules match nothing restyles nothing", async () => {
+	const {dom, document} = await mount(BASE + article(30));
+	expect(await restyledBy(dom, document, ".absent { color: red }")).toEqual([]);
+	dom.dispose();
+});
+
+test("an appended sheet that styles one element restyles that element alone", async () => {
+	const {dom, document} = await mount(BASE + article(30));
+	const restyled = await restyledBy(
+		dom,
+		document,
+		".s7 > p { margin-left: 2px; padding-left: 1px }",
+	);
+	expect(restyled.map((element) => element.localName)).toEqual(["p"]);
+	dom.dispose();
+});
+
+test("an appended sheet that sets an inherited value restyles the element it matches and what is under it", async () => {
+	const {dom, document} = await mount(BASE + article(30));
+	const restyled = await restyledBy(dom, document, ".s3 { color: red }");
+	expect(restyled).toEqual([...document.querySelectorAll(".s3, .s3 *")]);
+	dom.dispose();
+});
+
+test("an appended ::before rule restyles only the element it gives one", async () => {
+	const {dom, terminal, document} = await mount(BASE + article(30));
+	const restyled = await restyledBy(
+		dom,
+		document,
+		".s4 b::before { content: \"[\" }",
+	);
+	expect(restyled).toEqual([document.querySelector(".s4 b")]);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an appended sheet that puts one list's markers inside restyles that list and its items", async () => {
+	const {dom, terminal, document} = await mount(BASE + article(30));
+	const restyled = await restyledBy(
+		dom,
+		document,
+		".s5 ul { list-style-position: inside }",
+	);
+	expect(restyled).toEqual([...document.querySelectorAll(".s5 ul, .s5 li")]);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("an appended rule in a layer the page declared restyles only what it matches", async () => {
+	const {dom, document} = await mount(
+		"<style>@layer a, b; @layer a { p { color: green } }</style>" + article(30),
+	);
+	const restyled = await restyledBy(
+		dom,
+		document,
+		"@layer b { .s9 > p { margin-left: 2px } }",
+	);
+	expect(restyled.map((element) => element.localName)).toEqual(["p"]);
+	dom.dispose();
+});

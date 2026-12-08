@@ -8107,12 +8107,6 @@ export class Cascade {
 			this.syncStylesheets();
 		} else if (batch.sheetsMoved) {
 			parseStylesheetsIfStale(this);
-			// As syncStylesheets() does, for the boxes built under the styles
-			// before, even when a read in the same tick caught the sheets up.
-			const body = this.document.body;
-			if (body) {
-				this.layout.invalidate(body);
-			}
 		}
 	}
 
@@ -11242,73 +11236,157 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
 	cascade.pseudoSubjectTags = undefined;
-	dropCache(cascade);
-	cascade.layout.invalidate();
-	attachFreshPseudoElements(cascade, fresh);
+	restyleForFreshRules(cascade, fresh);
 	return true;
 }
 
-// The pseudo-elements rules that joined the others can give or take: of
-// the elements a fresh pseudo-element rule could match through, and of
-// those a fresh rule could give another display. A list-style-position
-// reaches the items under what it matches, so one of those sweeps the
-// document, as a sheet's first parse does.
-function attachFreshPseudoElements(
+const UNTOUCHED = 0;
+const RESTYLED = 1;
+const RESTYLED_UNDER = 2;
+const RESTYLED_PSEUDO = 3;
+
+// Rules that joined the others restyle the elements they match, as
+// themselves or through a pseudo-element, and everything under one where
+// a value they set can reach: an inherited one, or a display that
+// blockifies the children. Under an element restyled alone, a child that
+// may inherit a property no element inherits by itself restyles too.
+function restyleForFreshRules(
 	cascade: Cascade,
-	fresh: ParsedCSSRule[],
+	fresh: readonly ParsedCSSRule[],
 ): void {
-	const touching = new Set(fresh.filter(mayChangePseudoElements));
-	if (touching.size === 0) {
+	const joined = new Set(fresh);
+	const freshByList = new Map<
+		readonly ParsedCSSRule[],
+		readonly ParsedCSSRule[]
+	>();
+	const freshAmong = (
+		rules: readonly ParsedCSSRule[],
+	): readonly ParsedCSSRule[] => {
+		let among = freshByList.get(rules);
+		if (among === undefined) {
+			among = rules.filter((rule) => joined.has(rule));
+			freshByList.set(rules, among);
+		}
+		return among;
+	};
+	const resetInheritors = new Map<readonly ParsedCSSRule[], boolean>();
+	const mayInheritReset = (rules: readonly ParsedCSSRule[]): boolean => {
+		let inherits = resetInheritors.get(rules);
+		if (inherits === undefined) {
+			inherits = rules.some((rule) => blockInheritsReset(rule.block));
+			resetInheritors.set(rules, inherits);
+		}
+		return inherits;
+	};
+	const reach = (rule: ParsedCSSRule): number => {
+		for (const property in rule.block.declarations) {
+			if (
+				property === "all" ||
+				property === "display" ||
+				CSSValues.isInheritedProperty(property)
+			) {
+				return RESTYLED_UNDER;
+			}
+		}
+		return RESTYLED;
+	};
+	// A rule through a shadow host's part, or the host itself, is taken as
+	// matching, as the cascade decides those past the selector.
+	const judge = (
+		element: Element,
+		host: Element | null,
+		parentRestyled: boolean,
+	): number => {
+		let verdict = UNTOUCHED;
+		const own = getCandidateRules(cascade, element, host).rules;
+		if (
+			parentRestyled &&
+			(mayInheritReset(own) || blockInheritsReset(readInlineBlock(element)))
+		) {
+			return RESTYLED_UNDER;
+		}
+		for (const rule of freshAmong(own)) {
+			if (
+				getComplex(rule).pseudoElement !== null || isRuleMatch(element, rule)
+			) {
+				verdict = Math.max(verdict, reach(rule));
+				if (verdict === RESTYLED_UNDER) {
+					return verdict;
+				}
+			}
+		}
+		if (verdict !== UNTOUCHED) {
+			return verdict;
+		}
+		const pseudo = getPseudoCandidates(cascade, element).get("")!;
+		for (const rule of freshAmong(pseudo)) {
+			if (
+				isOfPart(rule) ||
+				reachesHost(rule) ||
+				ruleSelectorMatches(element, rule)
+			) {
+				return RESTYLED_PSEUDO;
+			}
+		}
+		return UNTOUCHED;
+	};
+	const top = cascade.document.documentElement;
+	if (top === null) {
 		return;
 	}
-	for (const rule of touching) {
-		const declarations = rule.block.declarations;
-		if (
-			declarations["list-style-position"] !== undefined ||
-			declarations.all !== undefined
+	// Each with its shadow host, and whether its parent was restyled alone.
+	const stack: Array<[Element, Element | null, boolean]> = [[top, null, false]];
+	let restyled = false;
+	const pushChildren = (
+		parent: ParentNode,
+		host: Element | null,
+		alone: boolean,
+	): void => {
+		for (
+			let child = parent.lastElementChild;
+			child !== null;
+			child = child.previousElementSibling
 		) {
-			attachPseudoElements(cascade);
-			return;
+			stack.push([child as Element, host, alone]);
 		}
-	}
-	// Elements alike in name, id and classes share their candidate lists,
-	// so each list is read once.
-	const touched = new Map<object, boolean>();
-	const touches = (rules: readonly ParsedCSSRule[]): boolean => {
-		let known = touched.get(rules);
-		if (known === undefined) {
-			known = rules.some((rule) => touching.has(rule));
-			touched.set(rules, known);
-		}
-		return known;
 	};
-	const visit = (element: Element): void => {
-		if (
-			touches(getPseudoCandidates(cascade, element).get("")!) ||
-			touches(getCandidateRules(cascade, element).rules)
-		) {
+	while (stack.length > 0) {
+		const [element, host, parentRestyled] = stack.pop()!;
+		const verdict = judge(element, host, parentRestyled);
+		restyled ||= verdict !== UNTOUCHED;
+		if (verdict === RESTYLED_UNDER) {
+			invalidateSubtree(cascade, element);
+			if (getHTMLLocalName(element) === "slot") {
+				for (const child of flatChildren(element)) {
+					if (getNodeType(child as unknown as Node) === ELEMENT_NODE) {
+						invalidateSubtree(cascade, child as unknown as Element);
+					}
+				}
+			}
+			continue;
+		}
+		if (verdict !== UNTOUCHED) {
+			invalidateElementCaches(cascade, element);
 			attachPseudoElementsToElement(cascade, element);
 		}
-	};
-	for (const element of cascade.document.querySelectorAll("*")) {
-		visit(element);
-	}
-	for (const root of cascade.shadowRoots) {
-		for (const element of root.querySelectorAll("*")) {
-			visit(element);
+		// What a pseudo-element without a node of its own paints, such as an
+		// outside marker, is compared with nothing the element held.
+		if (
+			verdict === RESTYLED_PSEUDO &&
+			cascade.layout.restyledForPaint.has(element)
+		) {
+			cascade.layout.restyledForPaint.set(element, null);
+		}
+		pushChildren(element, host, verdict !== UNTOUCHED);
+		const shadow = getShadowRoot(element);
+		if (shadow !== null) {
+			pushChildren(shadow, element, verdict !== UNTOUCHED);
 		}
 	}
-}
-
-// A rule can give an element a pseudo-element node or take one away by
-// matching it as the pseudo-element, or by changing whether the element
-// is a list item with its marker inside.
-function mayChangePseudoElements(rule: ParsedCSSRule): boolean {
-	const declarations = rule.block.declarations;
-	return generatesPseudoElement(getPseudoElement(rule)) ||
-		declarations.display !== undefined ||
-		declarations["list-style-position"] !== undefined ||
-		declarations.all !== undefined;
+	if (restyled) {
+		cascade.layout.invalidateFrame(false);
+	}
+	refreshCounters(cascade);
 }
 
 // Whether a batch already invalidated the element's subtree, as itself
