@@ -7777,11 +7777,16 @@ export class Cascade {
 	// with the summary's gates, lets the hot paths decide "could any rule
 	// apply" with a few matches() calls.
 	pseudoRulesByType: Map<string, ParsedCSSRule[]>;
-	// The elements whose generated content reads a counter, and the
-	// counters each element declared when its scope was built. A counter
-	// one element changes renumbers the content of others, which nothing
-	// restyles, so a change sets countersStale and those elements restyle.
-	counterUsers: Set<Element>;
+	// The elements whose generated content reads a counter, with the
+	// content of each such pseudo-element and the text it came to. A
+	// counter one element changes renumbers the content of others, which
+	// nothing restyles. A change forgets the counts after it in tree order
+	// and notes the elements among them in staleCounterUsers, or, past a
+	// few such changes, sets countersStale to count everything again. Of
+	// those, the ones whose text then differs restyle.
+	counterUsers: Map<Element, Map<string, {content: string; text: string}>>;
+	staleCounterUsers: Set<Element>;
+	countsForgotten: number;
 	countersStale: boolean;
 	// Each element's counters where its subtree starts and where it ends,
 	// the inputs they were counted from, and whether any were counted.
@@ -7902,7 +7907,9 @@ export class Cascade {
 		this.pseudoHosts = new Set();
 		this.summary = createRuleSummary();
 		this.pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
-		this.counterUsers = new Set();
+		this.counterUsers = new Map();
+		this.staleCounterUsers = new Set();
+		this.countsForgotten = 0;
 		this.countersStale = false;
 		this.counterSets = new WeakMap();
 		this.counterEnds = new WeakMap();
@@ -8080,6 +8087,11 @@ export class Cascade {
 			for (const host of this.pseudoHosts) {
 				if (!host.isConnected) {
 					this.pseudoHosts.delete(host);
+				}
+			}
+			for (const user of this.counterUsers.keys()) {
+				if (!user.isConnected) {
+					this.counterUsers.delete(user);
 				}
 			}
 			for (const root of this.shadowRoots) {
@@ -8429,6 +8441,15 @@ function handleChildListMutation(
 				// for the record that brings it into the document. Its
 				// styles still answer getComputedStyle.
 				const connected = isConnectedNode(element);
+				// Moved, its counters change what follows where it is now.
+				if (
+					connected &&
+					cascade.countersCounted &&
+					!cascade.countersStale &&
+					declaresCounters(cascade, element)
+				) {
+					forgetCountsFrom(cascade, flatParentElement(element), element);
+				}
 				const elements: Element[] = [];
 				for (
 					let next: DOMNode | null = element as unknown as DOMNode;
@@ -8462,8 +8483,12 @@ function handleChildListMutation(
 				batch.sheetsMoved = true;
 			}
 			batch.removedElements = true;
-			if (cascade.countersCounted && !cascade.countersStale) {
-				cascade.countersStale = declaresCounters(cascade, element);
+			if (
+				cascade.countersCounted &&
+				!cascade.countersStale &&
+				declaresCounters(cascade, element)
+			) {
+				forgetCountsWhereRemoved(cascade, mutation);
 			}
 		}
 	}
@@ -9151,11 +9176,12 @@ function evaluateContent(
 	pseudoType: string,
 	content: string,
 ): string {
-	return CSSValues.unquoteContent(content, (name, args) => {
+	let readsCounters = false;
+	const text = CSSValues.unquoteContent(content, (name, args) => {
 		if (name !== "counter" && name !== "counters") {
 			return null;
 		}
-		cascade.counterUsers.add(element);
+		readsCounters = true;
 		const [counterName, ...rest] = splitArguments(args);
 		const counters = getCounters(cascade, element, pseudoType);
 		const values = counters
@@ -9172,6 +9198,14 @@ function evaluateContent(
 			.map((value) => CSSValues.formatCounterValue(value, rest[1] || "decimal"))
 			.join(separator);
 	});
+	if (readsCounters) {
+		let read = cascade.counterUsers.get(element);
+		if (read === undefined) {
+			cascade.counterUsers.set(element, (read = new Map()));
+		}
+		read.set(pseudoType, {content, text});
+	}
+	return text;
 }
 
 // Commas outside a string part a function's arguments.
@@ -9926,29 +9960,146 @@ function getCounterKey(inputs: CounterInputs): string | null {
 }
 
 // Whether an element restyled now computes its counters from other
-// inputs than they were counted with.
+// inputs than they were counted with. One that only shows or hides,
+// with nothing under it that changes a counter or reads one, leaves
+// every count as it was, except that what is under it was counted as
+// hidden or shown.
 function noteCounterChange(cascade: Cascade, element: Element): void {
 	if (!cascade.countersCounted || cascade.countersStale) {
 		return;
 	}
 	const before = cascade.counterKeys.get(element) ?? null;
-	if (before !== getCounterKey(readCounterInputs(cascade, element))) {
-		cascade.countersStale = true;
+	const after = getCounterKey(readCounterInputs(cascade, element));
+	if (before === after) {
+		return;
 	}
+	const under = changesCounters(before) || changesCounters(after)
+		? null
+		: flatDescendants(element);
+	if (
+		under === null || [element, ...under].some((each) =>
+			cascade.counterUsers.has(each) ||
+			changesCounters(cascade.counterKeys.get(each) ?? null),
+		)
+	) {
+		forgetCountsFrom(cascade, flatParentElement(element), element);
+		return;
+	}
+	for (const each of under) {
+		cascade.counterSets.delete(each);
+		cascade.counterEnds.delete(each);
+	}
+	if (after === null) {
+		cascade.counterKeys.delete(element);
+	} else {
+		cascade.counterKeys.set(element, after);
+	}
+}
+
+function changesCounters(key: string | null): boolean {
+	return key !== null && key !== "hidden";
 }
 
 // Whether a removed subtree held an element that changed a counter,
 // which renumbers what came after it.
 function declaresCounters(cascade: Cascade, root: Element): boolean {
-	if (cascade.counterKeys.has(root)) {
-		return true;
+	return [root, ...flatDescendants(root)].some((element) =>
+		changesCounters(cascade.counterKeys.get(element) ?? null),
+	);
+}
+
+function forgetCountsWhereRemoved(
+	cascade: Cascade,
+	mutation: MutationRecord,
+): void {
+	const parent = mutation.target as Element;
+	if (
+		getNodeType(parent) !== ELEMENT_NODE ||
+		getShadowRoot(parent) !== null ||
+		getHTMLLocalName(parent) === "slot"
+	) {
+		cascade.countersStale = true;
+		return;
 	}
-	for (const element of flatDescendants(root)) {
-		if (cascade.counterKeys.has(element)) {
-			return true;
+	let next =
+		mutation.nextSibling === null ||
+			mutation.nextSibling.parentNode === parent
+			? mutation.nextSibling
+			: parent.firstChild;
+	while (next !== null && getNodeType(next) !== ELEMENT_NODE) {
+		next = next.nextSibling;
+	}
+	forgetCountsFrom(cascade, parent, next as Element | null);
+}
+
+// A change this many times in a batch counts everything again, rather
+// than forget what follows each.
+const FORGOTTEN_TAILS = 8;
+
+/**
+ * Forgets the counts a change at `child` among the flat children of
+ * `parent`, or after the last of them when null, can reach: from there
+ * on in tree order, and where each ancestor ends. Those before it are
+ * made from what came before. A reversed list numbers from its count of
+ * items, so a change among them starts at the list.
+ */
+function forgetCountsFrom(
+	cascade: Cascade,
+	parent: Element | null,
+	child: Element | null,
+): void {
+	if (
+		parent !== null &&
+		getHTMLLocalName(parent) === "ol" &&
+		hasAttributeByName(parent, "reversed") &&
+		!hasAttributeByName(parent, "start")
+	) {
+		child = parent;
+		parent = flatParentElement(parent);
+	}
+	if (
+		parent === null ||
+		!parent.isConnected || ++cascade.countsForgotten > FORGOTTEN_TAILS
+	) {
+		cascade.countersStale = true;
+		return;
+	}
+	const forget = (element: Element, start: boolean): void => {
+		if (start) {
+			cascade.counterSets.delete(element);
 		}
+		cascade.counterEnds.delete(element);
+		if (cascade.counterUsers.has(element)) {
+			cascade.staleCounterUsers.add(element);
+		}
+	};
+	let siblings = flatElementChildren(parent);
+	let index = child === null ? siblings.length : siblings.indexOf(child);
+	if (index === -1) {
+		cascade.countersStale = true;
+		return;
 	}
-	return false;
+	for (let at: Element | null = parent; at !== null;) {
+		for (const sibling of siblings.slice(index)) {
+			forget(sibling, true);
+			for (const each of flatDescendants(sibling)) {
+				forget(each, true);
+			}
+		}
+		forget(at, false);
+		const up = flatParentElement(at) as Element | null;
+		if (up !== null) {
+			siblings = flatElementChildren(up);
+			index = siblings.indexOf(at) + 1;
+		}
+		at = up;
+	}
+}
+
+function flatElementChildren(parent: Element): Element[] {
+	return flatChildren(parent).filter((child) =>
+		getNodeType(child) === ELEMENT_NODE,
+	) as Element[];
 }
 
 /**
@@ -9963,17 +10114,34 @@ function noteFlatTreeChange(cascade: Cascade): void {
 	}
 }
 
-// Every counter is counted again, and the content that reads one is made
-// again from the new counts.
+// The content that read a forgotten count is made again from the new
+// counts, and restyles where its text changed.
 function refreshCounters(cascade: Cascade): void {
-	if (!cascade.countersStale) {
+	let users: Element[];
+	if (cascade.countersStale) {
+		forgetCounters(cascade);
+		users = [...cascade.counterUsers.keys()];
+	} else if (cascade.staleCounterUsers.size > 0) {
+		users = [...cascade.staleCounterUsers];
+	} else {
+		cascade.countsForgotten = 0;
 		return;
 	}
-	forgetCounters(cascade);
-	const users = [...cascade.counterUsers];
-	cascade.counterUsers.clear();
+	cascade.staleCounterUsers.clear();
+	cascade.countsForgotten = 0;
 	for (const element of users) {
-		if (element.isConnected) {
+		const read = cascade.counterUsers.get(element);
+		cascade.counterUsers.delete(element);
+		if (read === undefined || !element.isConnected) {
+			continue;
+		}
+		let changed = false;
+		for (const [pseudoType, {content, text}] of read) {
+			if (evaluateContent(cascade, element, pseudoType, content) !== text) {
+				changed = true;
+			}
+		}
+		if (changed) {
 			invalidateElementCaches(cascade, element);
 			attachPseudoElementsToElement(cascade, element);
 		}
@@ -10187,6 +10355,8 @@ function countStart(
 	const key = getCounterKey(inputs);
 	if (key !== null) {
 		cascade.counterKeys.set(element, key);
+	} else {
+		cascade.counterKeys.delete(element);
 	}
 	const hidden = parentStart?.hidden === true || inputs.hidden;
 	if (key === null || hidden) {
