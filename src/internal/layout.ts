@@ -1785,7 +1785,7 @@ function styleLayoutNodeProperties(
 			style.margin[edge] = toValue(0);
 			style.padding[edge] = toValue(0);
 		}
-	} else if (isAtomicInline(display) && !isBlockifiedInPlace(element)) {
+	} else if (isAtomicInline(display) && !isBlockified(element)) {
 		applyMinMax(style, element);
 	} else {
 		const widthValue = getComputedValue(element, "width");
