@@ -647,9 +647,10 @@ export class Painter {
 	// when the page is drawn in the flow under what came before it, or
 	// null for every row the frame has.
 	canvasRows: number | null;
-	// The floats met in the block formatting context being painted, with
-	// where each paints, painted once its in-flow boxes have been.
-	floats: Array<{node: LayoutNode; element: Element; origin: Origin}> | null;
+	// The floats met in the block formatting contexts being painted, each
+	// with where it paints, painted once its context's boxes have been.
+	floats: Array<LayoutNode | Origin>;
+	floatsOpen: boolean;
 
 	constructor(
 		document: Document,
@@ -672,7 +673,8 @@ export class Painter {
 		this.fragmentsTaken = 0;
 		this.canvasElement = null;
 		this.canvasRows = null;
-		this.floats = null;
+		this.floats = [];
+		this.floatsOpen = false;
 		this.window = document.defaultView as unknown as Window;
 		this.document = document;
 		this.layout = layout;
@@ -1565,11 +1567,10 @@ function paintNodes(
 	const children = visibleChildren(painter, ctx, node);
 	// css2 Appendix E step 5: a formatting context's floats paint over the
 	// backgrounds of its blocks, wherever in it they came from.
-	const outerFloats = painter.floats;
-	const ownsFloats = outerFloats === null || node.style.blockFormattingContext;
-	if (ownsFloats) {
-		painter.floats = null;
-	}
+	const outerOpen = painter.floatsOpen;
+	const ownsFloats = !outerOpen || node.style.blockFormattingContext;
+	const floatsFrom = painter.floats.length;
+	painter.floatsOpen = true;
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
 		const owner = child.owner as Node | null;
@@ -1600,11 +1601,7 @@ function paintNodes(
 			!hoistedToLayer(layout, owner as Element)
 		) {
 			if (child.style.floatType !== 0) {
-				(painter.floats ??= []).push({
-					node: child,
-					element: owner as Element,
-					origin: childOrigin,
-				});
+				painter.floats.push(child, childOrigin);
 			} else {
 				paintBlock(painter, owner as Element, child, childOrigin, ctx);
 			}
@@ -1612,13 +1609,20 @@ function paintNodes(
 	}
 	if (ownsFloats) {
 		const floats = painter.floats;
-		painter.floats = outerFloats;
-		if (floats !== null) {
-			for (const {node: float, element, origin: at} of floats) {
-				paintBlock(painter, element, float, at, ctx);
-			}
+		const end = floats.length;
+		for (let at = floatsFrom; at < end; at += 2) {
+			const float = floats[at] as LayoutNode;
+			paintBlock(
+				painter,
+				float.owner as Element,
+				float,
+				floats[at + 1] as Origin,
+				ctx,
+			);
 		}
+		floats.length = floatsFrom;
 	}
+	painter.floatsOpen = outerOpen;
 }
 
 function visibleChildren(
