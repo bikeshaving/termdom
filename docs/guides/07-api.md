@@ -95,12 +95,26 @@ Options:
   With `false` (default), it's reported and the program continues. With
   `true`, the first one restores the terminal, prints the error, and
   closes the transport with status 1. See "Errors" in the events guide.
+- `userAgentStyles?: string`: the user-agent stylesheet, as CSS text,
+  in place of TermDOM's own. Its rules sit beneath every rule of the
+  page, and its frames use it too. The built-in controls keep the rules they
+  need. Read once, when the TermDOM is made. See "Changing the defaults"
+  in the styling guide.
 
-Invalid values for `colorDepth`, `colorScheme`, and `failFast` throw a
-`TypeError`.
+Invalid values for `colorDepth`, `colorScheme`, `failFast`, and
+`userAgentStyles` throw a `TypeError`.
 
 TermDOM reads no environment variables. It asks the terminal what it
 can, and everything else is an option.
+
+### `term.userAgentStyleSheet`
+
+The user-agent stylesheet of the document and its frames, as a
+`CSSStyleSheet`. `insertRule()`, `deleteRule()`, and `replaceSync()`
+change it for this TermDOM alone, and its rules stay beneath every rule
+of the page. No document lists it and no tree can adopt it, and like
+any constructed sheet it takes no `@import`. An instance that never
+reads it shares one parsed copy of the default sheet with every other.
 
 ### `term.document`, `term.window`
 

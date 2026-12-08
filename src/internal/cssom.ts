@@ -120,11 +120,7 @@ import {
 	nodeContains,
 } from "./tree.ts";
 import {cellsFromPx, getCellSize, pxFromCells, UNIT_CELL} from "./units.ts";
-import {
-	UA_CONTROL_STYLES,
-	UA_DOCUMENT_STYLES,
-	UA_ELEMENT_STYLES,
-} from "./useragent.ts";
+import {UA_CONTROL_STYLES, UA_STYLES} from "./useragent.ts";
 import {
 	getActiveRealm,
 	isInRealm,
@@ -136,7 +132,7 @@ import {
 // Per-element defaults that are STATE, not stylesheet: the fullscreen
 // element's viewport block, a select sized to its widest option label so
 // the text control never jumps, the size attribute driving an input's width.
-// Everything expressible as CSS lives in UA_ELEMENT_STYLES.
+// Everything expressible as CSS lives in UA_STYLES.
 export function getElementDefaults(
 	element: Element,
 ): Record<string, string> | undefined {
@@ -3590,6 +3586,9 @@ interface CSSStyleSheetSlots {
 	title: string | null;
 	// The owner node's text CSSStyleSheet sheet last parsed.
 	text: string | null;
+	// Text whose rules this sheet takes on first being read, so a copy
+	// of a shared sheet costs a parse only once it is used.
+	pendingText: string | null;
 	_sync: Step<CSSStyleSheet["_sync"]>;
 }
 
@@ -3611,6 +3610,7 @@ class CSSStyleSheet {
 		slots.rules = [];
 		slots.ownerRule = null;
 		slots.text = null;
+		slots.pendingText = null;
 		slots.ownerNode = ownerNode;
 		slots.constructed = ownerNode === null;
 		if (slots.constructed) {
@@ -3786,6 +3786,7 @@ class CSSStyleSheet {
 			detachRule(rule);
 		}
 		slots.rules.length = 0;
+		slots.pendingText = null;
 		slots.rules.push(
 			...parseRules(String(text ?? ""), this, null).filter(
 				(rule) => !(implementsInterface(rule, CSSImportRule)),
@@ -3807,6 +3808,17 @@ class CSSStyleSheet {
 	// Reparse the owner element's text if it changed.
 	_sync?(this: Slots<CSSStyleSheet>): void {
 		const slots = this;
+		if (slots.pendingText !== null) {
+			const text = slots.pendingText;
+			slots.pendingText = null;
+			slots.rules.push(
+				...parseRules(text, getOwner(this), null).filter(
+					(rule) => !(implementsInterface(rule, CSSImportRule)),
+				),
+			);
+			syncIndexed(slots.ruleList);
+			return;
+		}
 		const node = slots.ownerNode;
 		if (!node || getHTMLLocalName(node as Element) !== "style") {
 			return;
@@ -4581,18 +4593,74 @@ for (const [name, type] of Object.entries({
 	);
 }
 
-// Parsed once. Its rules never change.
-let uaDocumentSheet: CSSStyleSheet | null = null;
+// Each text parsed once, into a sheet no page or embedder can reach, so
+// its rules never change and every TermDOM given that text reads them.
+const sharedUASheets = new Map<string, CSSStyleSheet>();
 
-function getUAStyleSheet(): CSSStyleSheet {
-	if (!uaDocumentSheet) {
-		uaDocumentSheet = new CSSStyleSheet();
-		uaDocumentSheet.replaceSync(
-			UA_ELEMENT_STYLES + UA_DOCUMENT_STYLES + UA_CONTROL_STYLES,
-		);
+function getSharedUASheet(text: string): CSSStyleSheet {
+	let sheet = sharedUASheets.get(text);
+	if (sheet === undefined) {
+		sheet = new CSSStyleSheet();
+		sheet.replaceSync(text);
+		sharedUASheets.set(text, sheet);
 	}
-	return uaDocumentSheet;
+	return sheet;
 }
+
+/**
+ * A TermDOM's user-agent sheet, which its documents and frames share.
+ * They read the shared parse of its text until the sheet an embedder
+ * holds is changed, and that sheet from then on.
+ */
+export interface UserAgentStyles {
+	text: string;
+	shared: CSSStyleSheet;
+	exposed: CSSStyleSheet | null;
+	changed: boolean;
+	cascades: Set<Cascade>;
+}
+
+export function createUserAgentStyles(text = UA_STYLES): UserAgentStyles {
+	return {
+		text,
+		shared: getSharedUASheet(text),
+		exposed: null,
+		changed: false,
+		cascades: new Set(),
+	};
+}
+
+/**
+ * The sheet an embedder holds. It is constructed, so it takes no
+ * @import, and has no constructor document, so no tree can adopt it.
+ */
+export function getUserAgentStyleSheet(styles: UserAgentStyles): CSSStyleSheet {
+	if (styles.exposed === null) {
+		const sheet = styles.exposed = new CSSStyleSheet();
+		constructedSheets.delete(sheet);
+		_(sheet).pendingText = styles.text;
+		sheetNotifiers.set(sheet, () => {
+			styles.changed = true;
+			for (const cascade of styles.cascades) {
+				cascade.syncStylesheets();
+			}
+		});
+	}
+	return styles.exposed;
+}
+
+function getUserAgentSheet(styles: UserAgentStyles): CSSStyleSheet {
+	return styles.changed ? styles.exposed! : styles.shared;
+}
+
+// TermDOM's own sheet makes list items only of the elements the marker
+// gates test by tag. Any other sheet's rules are gated as a page's are.
+function hasOwnUASheet(cascade: Cascade): boolean {
+	return getUserAgentSheet(cascade.userAgentStyles) ===
+		getSharedUASheet(UA_STYLES);
+}
+
+let readingOtherUASheet = false;
 
 // A pseudo-element's declaration resolves through a view whose element
 // is the pseudo-element's own node, so there is one copy of the
@@ -7994,7 +8062,13 @@ export class Cascade {
 	// chain.
 	pseudoSubjectTags: Set<string> | null | undefined;
 
-	constructor(window: Window, layout: Layout) {
+	userAgentStyles: UserAgentStyles;
+
+	constructor(
+		window: Window,
+		layout: Layout,
+		userAgentStyles: UserAgentStyles,
+	) {
 		this.computedStyleCache = new WeakMap<
 			Element,
 			Slots<ComputedStyleDeclaration>
@@ -8061,6 +8135,8 @@ export class Cascade {
 		this.window = window;
 		this.layout = layout;
 		this.document = window.document;
+		this.userAgentStyles = userAgentStyles;
+		userAgentStyles.cascades.add(this);
 
 		documentCascades.set(this.document, this);
 		installWindowMembers(this);
@@ -9063,6 +9139,7 @@ export function getMarkerContent(
 
 // The document is being torn down.
 export function dispose(cascade: Cascade): void {
+	cascade.userAgentStyles.cascades.delete(cascade);
 	// The last read holds its element, and through the declaration the
 	// cascade and its document, past the document's end.
 	if (lastRead.slots?.cascade === cascade) {
@@ -10406,9 +10483,11 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 	const listItems = new Set<Element>(
 		cascade.document.querySelectorAll('[style*="list-item"], li, summary'),
 	);
+	const ownUASheet = hasOwnUASheet(cascade);
 	for (const rule of cascade.parsedRules) {
 		if (
-			rule.block.declarations["display"] === "list-item" && rule.origin !== "ua"
+			rule.block.declarations["display"] === "list-item" &&
+			(rule.origin !== "ua" || !ownUASheet)
 		) {
 			const scope = (rule.scope ?? cascade.document) as Node;
 			for (const element of selectForRule(scope, rule)) {
@@ -13303,7 +13382,23 @@ function parseAllStylesheets(cascade: Cascade): void {
 
 	// Origin ordering, not source order, keeps the UA sheet beneath every
 	// author rule.
-	parseStyleSheet(cascade, getUAStyleSheet(), undefined, true);
+	readingOtherUASheet = !hasOwnUASheet(cascade);
+	try {
+		parseStyleSheet(
+			cascade,
+			getUserAgentSheet(cascade.userAgentStyles),
+			undefined,
+			true,
+		);
+	} finally {
+		readingOtherUASheet = false;
+	}
+	parseStyleSheet(
+		cascade,
+		getSharedUASheet(UA_CONTROL_STYLES),
+		undefined,
+		true,
+	);
 	const uaIndex = cascade.summary.siblingRuleIndexes.get(document);
 	if (uaIndex !== undefined) {
 		cascade.summary.uaSiblingRuleIndex = copySiblingRuleIndex(uaIndex);
@@ -15292,10 +15387,11 @@ function parseSelector(
 	// The UA sheet's own `li { display: list-item }` is covered by the tag
 	// tests that read this flag. Set by the UA sheet too, the flag was
 	// always on, and every element paid for a ::marker it could not have.
-	if (origin === "author" && isListItemBlock(block)) {
+	const gated = origin === "author" || readingOtherUASheet;
+	if (gated && isListItemBlock(block)) {
 		cascade.summary.listItemRulesExist = true;
 	}
-	if (origin === "author" && mayPlaceMarkerInside(block)) {
+	if (gated && mayPlaceMarkerInside(block)) {
 		cascade.summary.insideMarkerRulesExist = true;
 	}
 	if (scope != null) {

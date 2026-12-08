@@ -129,7 +129,7 @@ changed.
 | `border-top-right-radius` | yes |
 | `border-bottom-right-radius` | yes |
 | `border-bottom-left-radius` | yes |
-| `box-sizing` | no (no effect) |
+| `box-sizing` | yes |
 | `aspect-ratio` | yes |
 | `outline` | yes |
 | `outline-style` | yes |

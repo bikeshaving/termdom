@@ -54,7 +54,11 @@ export function buildFrameRenderer(
 ): BoxRenderer {
 	const parentSlots = _(parent).extra;
 	const layout = new Layout(window, 0, 0);
-	const cascade = new Cascade(window, layout);
+	const cascade = new Cascade(
+		window,
+		layout,
+		parentSlots.cascade.userAgentStyles,
+	);
 	const framebuffer = new Framebuffer(
 		0,
 		0,

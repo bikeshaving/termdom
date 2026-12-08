@@ -1276,6 +1276,26 @@ test("a content-box image's width and height are its content box's", async () =>
 	]);
 });
 
+// What an embedder adds to its user-agent sheet to size replaced
+// elements as a browser does.
+test("an image is content-box, as a browser's is, by a rule an embedder adds", async () => {
+	const {dom, document} = await mountSized("");
+	dom.userAgentStyleSheet.insertRule(
+		"img, video, canvas, iframe, embed, object, input[type=\"image\" i] " +
+			"{ box-sizing: content-box; }",
+	);
+	document.body.innerHTML =
+		`<img id=i src="${LOGO}" width=272 height=92 style="padding: 28px 0 14px">`;
+	await loaded(document.getElementById("i") as HTMLImageElement);
+	await nextFrame(dom);
+	expect(
+		document.defaultView!.getComputedStyle(document.getElementById("i")!)
+			.boxSizing,
+	).toBe("content-box");
+	expect(box(document)).toBe("272x144 272px 96px");
+	dom.dispose();
+});
+
 test("a border-box image's width and height are its border box's", async () => {
 	const boxes: string[] = [];
 	for (const [attributes, style] of LOGO_ROWS) {
