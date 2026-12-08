@@ -3,7 +3,7 @@
  * keeps the report it writes.
  *
  *   bun terminals/lab/run.ts <row or terminal> --out <dir> [--install] [--observe] [--timeout <seconds>]
- *   bun terminals/lab/run.ts plan [newest|all|<terminal>]   # rows, as GitHub Actions matrices
+ *   bun terminals/lab/run.ts plan [moving|due|all|<terminal>]   # rows, as GitHub Actions matrices
  *
  * A row is one of ROWS in versions.ts, by its id; a terminal is one of
  * TERMINALS in terminals.ts, run as it is already installed here.
@@ -27,6 +27,7 @@ import {release, tmpdir} from "node:os";
 import {join} from "node:path";
 
 import type {Report} from "../queries.ts";
+import {ASKED} from "./asked.ts";
 import {findTerminal, type OS, type Terminal} from "./terminals.ts";
 import {type Row, rowId, ROWS, runnerOf} from "./versions.ts";
 
@@ -73,25 +74,68 @@ function sh(
 
 // "newest" is the last row of each terminal on each system, "all" every
 // row, and anything else the rows of the terminal with that name.
-function scoped(scope: string): typeof ROWS {
+const REPORTS = join(import.meta.dirname, "..", "reports");
+const UNAVAILABLE = join(import.meta.dirname, "unavailable.json");
+
+// A row whose version is whatever its source has today, not a pinned one.
+function moving(row: Row): boolean {
+	return (
+		row.install === "local" ||
+		row.install === "brew" ||
+		(row.image ?? "").startsWith("archlinux")
+	);
+}
+
+function measuredRows(): Set<string> {
+	const rows = new Set<string>();
+	for (const name of readdirSync(REPORTS)) {
+		if (!name.endsWith(".json")) {
+			continue;
+		}
+		const report =
+			JSON.parse(readFileSync(join(REPORTS, name), "utf8")) as Report;
+		if (report.row !== undefined && report.asked === ASKED) {
+			rows.add(report.row);
+		}
+	}
+	return rows;
+}
+
+function unavailableRows(): Set<string> {
+	const entries =
+		JSON.parse(readFileSync(UNAVAILABLE, "utf8")) as Array<{row: string}>;
+	return new Set(entries.map((entry) => entry.row));
+}
+
+// "moving" is the rows without a pinned version. "due" adds the pinned
+// rows with no report for the questions asked today, leaving out those
+// known not to run. A terminal's name is its due rows, and "all" is every
+// row again.
+function scoped(scope: string): Row[] {
 	if (scope === "all") {
 		return ROWS;
 	}
-	if (scope !== "newest") {
-		return ROWS.filter((row) => row.terminal === scope);
+	if (scope === "moving") {
+		return ROWS.filter(moving);
 	}
-	const newest = new Map<string, (typeof ROWS)[number]>();
-	for (const row of ROWS) {
-		newest.set(`${row.terminal} ${row.os}`, row);
-	}
-	return [...newest.values()];
+	const measured = measuredRows();
+	const unavailable = unavailableRows();
+	const due = ROWS.filter(
+		(row) =>
+			!unavailable.has(rowId(row)) &&
+			(moving(row) || !measured.has(rowId(row))),
+	);
+	return scope === "due" ? due : due.filter((row) => row.terminal === scope);
 }
+
+const SOURCES: Record<string, string | undefined> = {
+	distro: "from the distribution's package",
+	build: "built from source",
+	release: "from its release binary",
+};
 
 function plan(scope: string): void {
 	const chosen = scoped(scope);
-	if (chosen.length === 0) {
-		fail(`No rows for "${scope}"`);
-	}
 	for (const os of ["linux", "macos", "windows"] as const) {
 		const rows = chosen.filter((row) => row.os === os)
 			.map((row) => ({
@@ -279,7 +323,7 @@ function stage(dir: string): string {
 
 async function main(args: string[]): Promise<void> {
 	if (args[0] === "plan") {
-		plan(args[1] ?? "newest");
+		plan(args[1] ?? "moving");
 		return;
 	}
 	const target = args[0];
@@ -287,7 +331,7 @@ async function main(args: string[]): Promise<void> {
 	if (target === undefined || target.startsWith("-") || out === undefined) {
 		fail(
 			"Usage: bun terminals/lab/run.ts <row or terminal> --out <dir> [--install] [--observe] [--timeout <seconds>]\n" +
-				"       bun terminals/lab/run.ts plan [newest|all|<terminal>]",
+				"       bun terminals/lab/run.ts plan [moving|due|all|<terminal>]",
 		);
 	}
 	const row: Row | undefined = ROWS.find((row) => rowId(row) === target);
@@ -441,8 +485,13 @@ async function main(args: string[]): Promise<void> {
 	if (observed !== "") {
 		say(`observed:\n${observed}`);
 	}
+	if (row !== undefined) {
+		data.row = rowId(row);
+	}
+	data.asked = ASKED;
 	data.how = [
 		`In ${frontend ?? `${terminal.name} ${version}`}`,
+		row === undefined ? undefined : SOURCES[row.install],
 		terminal.setting,
 		display.name,
 		place(),

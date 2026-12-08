@@ -37,11 +37,22 @@ For tmux it only talks to the lab's own tmux server, so it is safe.
 
 ## The workflow
 
-`.github/workflows/terminals.yml` runs on the first of each month and
-measures the newest version of each terminal, about 15 jobs. Old versions
-don't change, so the full matrix runs only by hand, after `versions.ts` or
-the queries change: `gh workflow run terminals.yml -f scope=all`. A
-terminal's name as the scope runs that terminal's rows alone.
+A pinned version of a terminal answers the same way every time, so the
+lab measures each row once and keeps the report. A report records the row
+that made it and a name for the questions it was asked; when the questions
+in `../queries.ts` change, every row is due again.
+
+`.github/workflows/terminals.yml` takes a scope:
+
+- `moving`, the default and what runs on the first of each month: the rows
+  whose version is whatever Arch, Homebrew or the runner has that day.
+- `due`: those, and every pinned row with no report for today's questions.
+- a terminal's name: that terminal's due rows.
+- `all`: every row again. There is rarely a reason to.
+
+`gh workflow run terminals.yml -f scope=kitty`. Four jobs run at a time.
+A row that cannot be made to run goes in `unavailable.json` with the
+reason, and is left out until someone fixes it and removes the entry.
 Each row is a job: Linux rows run in the container they name, macOS rows on
 a macOS runner, Windows rows on a Windows runner. The last job merges the
 reports into `terminals/reports/`, compares them with `terminals/history/`,

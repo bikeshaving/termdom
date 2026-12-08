@@ -65,5 +65,19 @@
 		"measured": "no",
 		"needs": "right-to-left support on",
 		"reason": "Takes effect only with the experimental right-to-left support turned on."
+	},
+	{
+		"terminal": "xterm",
+		"feature": "xtwinops-16",
+		"how": "from the distribution's package",
+		"measured": "no",
+		"reason": "Ubuntu's packaged xterm did not answer in 353 or 407, while xterm built from source answered in 332 and 414. The package's defaults are the likely cause; which setting is not established."
+	},
+	{
+		"terminal": "xterm",
+		"feature": "xtgettcap",
+		"how": "from the distribution's package",
+		"measured": "no",
+		"reason": "Ubuntu's packaged xterm did not answer in 353 or 407, while xterm built from source answered in 332 and 414. The package's defaults are the likely cause; which setting is not established."
 	}
 ]

@@ -1,0 +1,14 @@
+[
+	{
+		"row": "xterm-261-ubuntu-20.04",
+		"reason": "Does not compile with Ubuntu 20.04's gcc 9: button.c includes xutf8.h before X11/Xlib.h."
+	},
+	{
+		"row": "xterm-262-ubuntu-20.04",
+		"reason": "Does not compile with Ubuntu 20.04's gcc 9: button.c includes xutf8.h before X11/Xlib.h."
+	},
+	{
+		"row": "xterm-366-debian-11",
+		"reason": "Debian 11 is past support and its security archive answers 404, so the container cannot install packages."
+	}
+]

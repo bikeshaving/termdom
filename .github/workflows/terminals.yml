@@ -3,16 +3,16 @@ name: Terminals
 # Runs scripts/terminal-report.ts inside real terminals, several versions
 # of each (terminals/lab/versions.ts), and proposes the reports as one pull
 # request on the terminal-lab/reports branch for a person to merge. It
-# never runs on a push or a pull request. The monthly run measures only the
-# newest version of each terminal; old versions don't change, so every
-# version runs only when someone asks, after the versions or the queries
-# change.
+# never runs on a push or a pull request. A pinned version answers the same
+# way every time, so a row with a committed report is not run again until
+# the questions change. The monthly run measures only the rows without a
+# pinned version; the rest run when someone asks for what is due.
 on:
   workflow_dispatch:
     inputs:
       scope:
-        description: newest, all, or one terminal's name
-        default: newest
+        description: moving, due, all, or one terminal's name
+        default: moving
   schedule:
     - cron: "17 4 1 * *"
 
@@ -38,7 +38,7 @@ jobs:
 
       - id: plan
         env:
-          SCOPE: ${{ inputs.scope || 'newest' }}
+          SCOPE: ${{ inputs.scope || 'moving' }}
         run: bun terminals/lab/run.ts plan "$SCOPE" >> "$GITHUB_OUTPUT"
 
   linux:
@@ -50,6 +50,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.linux) }}
     name: ${{ matrix.id }}
@@ -92,6 +93,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.macos) }}
     name: ${{ matrix.id }}
@@ -123,6 +125,7 @@ jobs:
     continue-on-error: true
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.windows) }}
     name: ${{ matrix.id }}
