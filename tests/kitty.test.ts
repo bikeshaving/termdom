@@ -642,6 +642,206 @@ test("\"auto\" draws in cells where the terminal does not answer", async () => {
 	dom.dispose();
 });
 
+// Every answer the terminal gives comes `ms` late, in the order asked, as
+// through a loaded machine. `split` cuts an answer in two reads.
+function delayAnswers(
+	terminal: MockProcess,
+	ms: number,
+	split: (data: string) => string[] = (data) => [data],
+): void {
+	const stdin =
+		terminal.stdin as unknown as {simulateResponse(data: string): void};
+	const respond = stdin.simulateResponse.bind(stdin);
+	let last = 0;
+	stdin.simulateResponse = (data) => {
+		let at = Math.max(Date.now() + ms, last);
+		for (const part of split(data)) {
+			setTimeout(() => respond(part), at - Date.now());
+			last = at + 1;
+			at += 20;
+		}
+	};
+}
+
+async function mountLate(
+	html: string,
+	ms: number,
+	options: TermDOMOptions & {split?: (data: string) => string[]} = {},
+): Promise<{
+	dom: TermDOM;
+	terminal: MockProcess;
+	output: () => string;
+	keys: string[];
+}> {
+	const {split, ...rest} = options;
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [
+		{ask: "\x1b[16t", reply: "\x1b[6;16;8t"},
+		{ask: KITTY_QUERY, reply: KITTY_OK},
+		{ask: VERSION_QUERY, reply: "\x1bP>|kitty(0.35.2)\x1b\\"},
+	]);
+	delayAnswers(terminal, ms, split);
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		csp: "img-src data:",
+		colorDepth: "rgb",
+		images: "auto",
+		...rest,
+	});
+	const keys: string[] = [];
+	dom.document.addEventListener("keydown", (event) => {
+		keys.push((event as KeyboardEvent).key);
+	});
+	dom.document.body.innerHTML = html;
+	await nextFrame(dom);
+	return {dom, terminal, output, keys};
+}
+
+for (const ms of [900, 1100, 1500]) {
+	test(`an image is drawn in kitty graphics when every answer comes ${ms} ms late`, async () => {
+		const {dom, terminal, output} = await mountLate(`<img src="${BANDS}">`, ms);
+		await loaded(dom);
+		await until(() => cell(terminal, 0, 0).char === getPlaceholder(0, 0));
+		const [upload] = readUploads(output());
+		expect(upload.control).toMatchObject({c: "2", r: "2"});
+		expect(cell(terminal, 0, 0).fg).toBe(Number(upload.control.i));
+		dom.dispose();
+	});
+}
+
+test("an image sent at the guessed cell is sent again at the cell a late answer reports", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [{ask: "\x1b[16t", reply: "\x1b[6;32;16t"}]);
+	// Every answer from the cell's on waits until the wait for it is over.
+	const stdin =
+		terminal.stdin as unknown as {simulateResponse(data: string): void};
+	const stdout =
+		terminal.stdout as unknown as {write(...args: unknown[]): boolean};
+	const respond = stdin.simulateResponse.bind(stdin);
+	const write = stdout.write.bind(stdout);
+	let held: string[] | null = null;
+	stdout.write = (...args: unknown[]) => {
+		if (String(args[0]).includes("\x1b[16t")) {
+			held ??= [];
+		}
+		return write(...args);
+	};
+	stdin.simulateResponse = (data) => {
+		if (held === null) {
+			respond(data);
+		} else {
+			held.push(data);
+		}
+	};
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		csp: "img-src data:",
+		colorDepth: "rgb",
+		images: "kitty",
+	});
+	const cells: Array<{width: number; height: number}> = [];
+	dom.addEventListener("cellchange", (event) => {
+		const {width, height} = event as unknown as {width: number; height: number};
+		cells.push({width, height});
+	});
+	dom.document.body.innerHTML = `<img src="${BANDS}">`;
+	await nextFrame(dom);
+	await loaded(dom);
+	await until(() => readUploads(output()).length > 0);
+	const exchange = _(dom).exchange;
+	await until(() =>
+		exchange.lateReplies.some((entry) => entry.kind === "cell-size"),
+	);
+	expect(readUploads(output()).map(({control}) => [control.s, control.v]))
+		.toEqual([["16", "32"]]);
+	for (const reply of held!.splice(0)) {
+		respond(reply);
+	}
+	await until(() => readUploads(output()).length > 1);
+	expect(cells).toEqual([{width: 16, height: 32}]);
+	const [, upload] = readUploads(output());
+	expect(upload.control).toMatchObject({s: "32", v: "64", c: "2", r: "2"});
+	await until(() => cell(terminal, 0, 0).fg === Number(upload.control.i));
+	expect(cell(terminal, 0, 0)).toEqual({
+		char: getPlaceholder(0, 0),
+		fg: Number(upload.control.i),
+	});
+	dom.dispose();
+});
+
+test("answers that come late, whole or cut across reads, are neither keys nor text", async () => {
+	for (const cut of [
+		(data: string) => [data],
+		(data: string) => [data.slice(0, 1), data.slice(1)],
+		(data: string) => [data.slice(0, 5), data.slice(5)],
+		(data: string) => [data.slice(0, -1), data.slice(-1)],
+	]) {
+		const {dom, output, keys} = await mountLate("<input autofocus>", 1500, {
+			split: cut,
+		});
+		const input = dom.document.querySelector("input")!;
+		await until(() => output().includes(KITTY_QUERY));
+		await settle(2000);
+		expect(keys).toEqual([]);
+		expect(input.value).toBe("");
+		dom.dispose();
+	}
+});
+
+test("a late answer that an answer in time already settled changes nothing", async () => {
+	const {dom, terminal, output} = await mount(`<img src="${BANDS}">`, {
+		images: "auto",
+		replies: [
+			{ask: KITTY_QUERY, reply: KITTY_OK},
+			{ask: VERSION_QUERY, reply: "\x1bP>|kitty(0.35.2)\x1b\\"},
+		],
+	});
+	await loaded(dom);
+	const stdin =
+		terminal.stdin as unknown as {simulateResponse(data: string): void};
+	stdin.simulateResponse(
+		"\x1bP>|WezTerm 20240203\x1b\\\x1b_Gi=31;ENOTSUPPORTED\x1b\\" +
+			"\x1b[6;32;16t\x1b[?62;22c",
+	);
+	await settle(100);
+	dom.document.body.append("x");
+	await nextFrame(dom);
+	expect(dom.document.body.textContent).toBe("x");
+	const [upload] = readUploads(output());
+	expect(upload.control).toMatchObject({c: "2", r: "2"});
+	expect(cell(terminal, 0, 0).char).toBe(getPlaceholder(0, 0));
+	dom.dispose();
+});
+
+test("a terminal that says it has no graphics after the wait leaves the images in cells", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [
+		{ask: "\x1b[16t", reply: "\x1b[6;16;8t"},
+		{ask: KITTY_QUERY, reply: "\x1b_Gi=31;ENOTSUPPORTED\x1b\\"},
+		{ask: VERSION_QUERY, reply: "\x1bP>|kitty(0.35.2)\x1b\\"},
+	]);
+	delayAnswers(terminal, 1500);
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		csp: "img-src data:",
+		colorDepth: "rgb",
+		images: "auto",
+	});
+	dom.document.body.innerHTML = `<img src="${BANDS}">`;
+	await nextFrame(dom);
+	await loaded(dom);
+	await until(() => output().includes(KITTY_QUERY));
+	await settle(2000);
+	dom.document.body.append("x");
+	await nextFrame(dom);
+	expect(readUploads(output())).toEqual([]);
+	expect(cell(terminal, 0, 0).char).toBe("▄");
+	dom.dispose();
+});
+
 test("\"cells\" asks the terminal nothing", async () => {
 	const {dom, output} = await mount(`<img src="${BANDS}">`, {
 		images: "cells",
@@ -668,6 +868,46 @@ test("\"auto\" in a tmux that drops passthrough does not hold the first frame", 
 	expect(output()).toContain(wrapForTmux(VERSION_QUERY));
 	await loaded(dom);
 	expect(cell(terminal, 0, 0).char).toBe("▄");
+	dom.dispose();
+});
+
+test("\"auto\" in tmux draws in kitty graphics when the terminal it runs in answers 1.5 s late", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [
+		{ask: "\x1b[16t", reply: "\x1b[6;16;8t"},
+		{ask: wrapForTmux(KITTY_QUERY), reply: KITTY_OK},
+		{ask: wrapForTmux(VERSION_QUERY), reply: "\x1bP>|ghostty 1.4.0\x1b\\"},
+		{ask: wrapForTmux("\x1b[>c"), reply: "\x1b[>1;10;0c"},
+		{ask: VERSION_QUERY, reply: TMUX_VERSION},
+	]);
+	const stdin =
+		terminal.stdin as unknown as {simulateResponse(data: string): void};
+	const respond = stdin.simulateResponse.bind(stdin);
+	stdin.simulateResponse = (data) => {
+		if (["\x1bP>|ghostty", KITTY_OK, "\x1b[>1;"].some((late) =>
+			data.startsWith(late))) {
+			setTimeout(() => respond(data), 1500);
+		} else {
+			respond(data);
+		}
+	};
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		csp: "img-src data:",
+		colorDepth: "rgb",
+		images: "auto",
+	});
+	dom.document.body.innerHTML = `<img src="${BANDS}">`;
+	await nextFrame(dom);
+	await loaded(dom);
+	await until(() => readUploads(unwrapTmux(output())).length > 0);
+	const [upload] = readUploads(unwrapTmux(output()));
+	await until(() => cell(terminal, 0, 0).char === getPlaceholder(0, 0));
+	expect(cell(terminal, 0, 0)).toEqual({
+		char: getPlaceholder(0, 0),
+		fg: Number(upload.control.i),
+	});
 	dom.dispose();
 });
 

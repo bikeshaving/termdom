@@ -7,7 +7,14 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM, type TermDOMOptions} from "../src/index.ts";
-import {MockProcess, nextFrame, scriptReplies} from "./test-utils.js";
+import {queryCellPixels} from "../src/internal/exchange.ts";
+import {_} from "../src/internal/slots.ts";
+import {
+	inputDispatched,
+	MockProcess,
+	nextFrame,
+	scriptReplies,
+} from "./test-utils.js";
 
 const EIGHT_BY_SIXTEEN = {width: 8, height: 16};
 
@@ -1114,5 +1121,95 @@ test("an iframe follows its page's ratio to another screen", async () => {
 	}
 	await nextFrame(dom);
 	expect(frame.contentWindow!.devicePixelRatio).toBe(1);
+	dom.dispose();
+});
+
+// ConPTY answers DA1 itself, at once, and passes CSI 16 t on to the
+// terminal behind it, whose answer comes when it comes.
+async function behindConsole(): Promise<{
+	dom: TermDOM;
+	respond: (data: string) => void;
+	cells: Array<[number, number]>;
+	keys: string[];
+}> {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	scriptReplies(terminal, [{ask: "\x1b[c", reply: "\x1b[?62c"}]);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		colorDepth: "rgb",
+		cellSize: "auto",
+	});
+	const cells: Array<[number, number]> = [];
+	const keys: string[] = [];
+	dom.addEventListener("cellchange", (event) => {
+		const {width, height} = event as Event & {width: number; height: number};
+		cells.push([width, height]);
+	});
+	dom.document.addEventListener("keydown", (event) => keys.push(event.key));
+	await dom.attach();
+	await nextFrame(dom);
+	const stdin =
+		terminal.stdin as unknown as {simulateResponse(data: string): void};
+	return {dom, respond: (data) => stdin.simulateResponse(data), cells, keys};
+}
+
+const settle = (ms: number): Promise<void> =>
+	new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a cell size that comes after DA1 was answered is taken, whole or cut inside its body", async () => {
+	for (const parts of [
+		["\x1b[6;20;10t"],
+		["\x1b[", "6;20;10t"],
+		["\x1b[6;2", "0;10t"],
+	]) {
+		const {dom, respond, cells, keys} = await behindConsole();
+		expect(dom.window.innerWidth).toBe(320);
+		await settle(50);
+		for (const part of parts) {
+			respond(part);
+			await settle(5);
+		}
+		await settle(100);
+		expect(cells).toEqual([[10, 20]]);
+		expect(keys).toEqual([]);
+		expect(dom.window.innerWidth).toBe(320);
+		expect(dom.window.devicePixelRatio).toBe(1.25);
+		// One answer, one question: a second is nobody's.
+		respond("\x1b[6;40;20t");
+		await settle(50);
+		expect(cells).toEqual([[10, 20]]);
+		expect(keys).toEqual([]);
+		dom.dispose();
+	}
+});
+
+test("a cell size goes to the question still waiting before one DA1 passed", async () => {
+	const {dom, respond, cells} = await behindConsole();
+	const exchange = _(dom).exchange;
+	// Asked again: the console answers DA1 at once here too, so the wait is
+	// read before it ends.
+	const asked = queryCellPixels(exchange);
+	const waiting = exchange.pendingReplies.some((entry) =>
+		entry.kind === "cell-size",
+	);
+	if (waiting) {
+		respond("\x1b[6;20;10t");
+		expect(await asked).toEqual({width: 10, height: 20});
+		expect(cells).toEqual([]);
+	}
+	expect(waiting).toBe(true);
+	dom.dispose();
+});
+
+// The question DA1 passed may still be answered, but a lone ESC is not
+// held for it: an answer cut right after its ESC is the one case given up.
+test("Escape is a key at once while a question DA1 passed may still be answered", async () => {
+	const {dom, respond, keys} = await behindConsole();
+	expect(
+		_(dom).exchange.lateReplies.some((entry) => entry.kind === "cell-size"),
+	).toBe(true);
+	respond("\x1b");
+	await inputDispatched();
+	expect(keys).toEqual(["Escape"]);
 	dom.dispose();
 });

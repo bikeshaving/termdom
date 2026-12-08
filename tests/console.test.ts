@@ -101,7 +101,9 @@ interface Session {
 	end(): void;
 }
 
-function start(file: string, args: string[]): Session {
+// With `late`, the console answers every question that many milliseconds
+// late, in the order asked, and answers the cell's size as 10 by 20.
+function start(file: string, args: string[], late = 0): Session {
 	const directory = mkdtempSync(join(tmpdir(), "termdom-console-"));
 	const log = join(directory, "log");
 	const terminal = new Terminal({
@@ -123,18 +125,49 @@ function start(file: string, args: string[]): Session {
 		},
 	});
 	let received = "";
+	const answered: string[] = [];
 	let exitCode: number | null = null;
 	const exitListeners: Array<(code: number) => void> = [];
-	child.onData((data) => {
-		received += data;
-		terminal.write(data);
-	});
 	// The terminal's answers to the program's queries.
-	terminal.onData((data) => {
+	const answer = (data: string) => {
 		if (exitCode === null) {
+			answered.push(data);
 			child.write(data);
 		}
+	};
+	const reply = (data: string) => {
+		if (late > 0) {
+			setTimeout(() => answer(data), late);
+		} else {
+			answer(data);
+		}
+	};
+	// The question may come split across two reads, so it is looked for
+	// in what has not been shown yet.
+	let held = "";
+	child.onData((data) => {
+		received += data;
+		if (late === 0) {
+			terminal.write(data);
+			return;
+		}
+		held += data;
+		const cell = held.indexOf("\x1b[16t");
+		if (cell !== -1) {
+			terminal.write(held.slice(0, cell), () => reply("\x1b[6;20;10t"));
+			terminal.write(held.slice(cell + 5));
+			held = "";
+			return;
+		}
+		// Keep a tail that could be the start of the question.
+		const keep = Math.max(
+			...[4, 3, 2, 1].map((size) =>
+				"\x1b[16t".startsWith(held.slice(-size)) ? size : 0),
+		);
+		terminal.write(held.slice(0, held.length - keep));
+		held = held.slice(held.length - keep);
 	});
+	terminal.onData(reply);
 	child.onExit((event) => {
 		exitCode = event.exitCode;
 		for (const listener of exitListeners) {
@@ -181,7 +214,8 @@ function start(file: string, args: string[]): Session {
 						`${what}: ${
 							exitCode === null ? "timed out" : `exited ${exitCode}`
 						}\nlog: ${JSON.stringify(entries())}\nscreen:\n${screen()}\n` +
-							`received: ${JSON.stringify(received.slice(-2000))}`,
+							`received: ${JSON.stringify(received.slice(-2000))}\n` +
+							`answered: ${JSON.stringify(answered)}`,
 					);
 				}
 				await new Promise((resolve) => setTimeout(resolve, 20));
@@ -251,6 +285,23 @@ for (const runtime of RUNTIMES) {
 			await ready(session);
 			expect(Date.now() - started).toBeLessThan(5000);
 			expect(session.screen()).toContain("heard nothing");
+		} finally {
+			session.end();
+		}
+	});
+
+	test(`${name}: a cell size the console answers after the wait is taken, and no late answer is a key`, async () => {
+		const session = start(file, args, 1500);
+		try {
+			await ready(session);
+			await session.until("the cell", () =>
+				has(session, "cell", {width: 10, height: 20}),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+			session.write("a");
+			await session.until("a", () => has(session, "key", {key: "a"}));
+			expect(session.entries().filter((entry) => entry.type === "key"))
+				.toEqual([{type: "key", key: "a", ctrlKey: false}]);
 		} finally {
 			session.end();
 		}
