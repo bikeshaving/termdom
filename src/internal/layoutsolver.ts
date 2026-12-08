@@ -3800,6 +3800,34 @@ function distributeAcross(
 	}
 }
 
+// To the rows of auto height, or to all when every one has a height, in
+// proportion to their heights, or evenly when they have none.
+function distributeRowHeight(
+	heights: number[],
+	fixed: boolean[],
+	extra: number,
+): void {
+	const autoRows: number[] = [];
+	for (let i = 0; i < heights.length; i++) {
+		if (!fixed[i]) {
+			autoRows.push(i);
+		}
+	}
+	const receivers = autoRows.length > 0
+		? autoRows
+		: Array.from({length: heights.length}, (_, i) => i);
+
+	let weight = 0;
+	for (const i of receivers) {
+		weight += heights[i];
+	}
+	for (const i of receivers) {
+		heights[i] += weight > 0
+			? (extra * heights[i]) / weight
+			: extra / receivers.length;
+	}
+}
+
 interface TrackLines {
 	// Whether any cell ends (or starts) at line i, and whether every one
 	// that does has a border there.
@@ -4222,6 +4250,7 @@ function layoutTable(
 	}
 
 	const rowHeights = new Array<number>(rows.length).fill(0);
+	const fixedRows = new Array<boolean>(rows.length).fill(false);
 
 	// A cell's percentage height is of the table's, and is auto while the
 	// table's height is its content's (css2 §10.5), whatever the table
@@ -4256,6 +4285,9 @@ function layoutTable(
 					cell.node.result.height,
 					resolveValue(cell.node.style.height, tableHeight),
 				);
+				if (cell.rowSpan === 1) {
+					fixedRows[cell.row] = true;
+				}
 			}
 			cell.height = cell.node.result.height;
 		}
@@ -4311,20 +4343,33 @@ function layoutTable(
 	// A zero-height row (an empty <tr>) shares no border, so it must not
 	// consume an overlap, or every later row would move up one.
 	const rowTops = new Array<number>(rows.length).fill(0);
-	let cursor = 0;
-	let previousVisible = -1;
-
-	for (let i = 0; i < rows.length; i++) {
-		if (rowHeights[i] <= 0) {
+	const stackRows = (): number => {
+		let cursor = 0;
+		let previousVisible = -1;
+		for (let i = 0; i < rows.length; i++) {
+			if (rowHeights[i] <= 0) {
+				rowTops[i] = cursor;
+				continue;
+			}
+			if (previousVisible >= 0) {
+				cursor -= rowOverlap(previousVisible, i);
+			}
 			rowTops[i] = cursor;
-			continue;
+			cursor += rowHeights[i];
+			previousVisible = i;
 		}
-		if (previousVisible >= 0) {
-			cursor -= rowOverlap(previousVisible, i);
+		return Math.max(0, cursor);
+	};
+
+	let gridHeight = stackRows();
+	// css2 §17.5.3: a table taller than its rows gives them the rest.
+	if (heightSpace === "definite" && rows.length > 0) {
+		const innerHeight = availableHeight - marginColumn - paddingBorderColumn;
+		const extra = innerHeight - captionHeight - gridHeight;
+		if (extra > 0) {
+			distributeRowHeight(rowHeights, fixedRows, extra);
+			gridHeight = stackRows();
 		}
-		rowTops[i] = cursor;
-		cursor += rowHeights[i];
-		previousVisible = i;
 	}
 
 	const rowStart = (index: number) => rowTops[index];
@@ -4332,8 +4377,6 @@ function layoutTable(
 		const last = Math.min(index + span, rows.length) - 1;
 		return rowTops[last] + rowHeights[last] - rowTops[index];
 	};
-
-	const gridHeight = Math.max(0, cursor);
 	const contentHeight = captionHeight + gridHeight;
 
 	// CSS 2.1 §17.5.2 and §17.5.3: a table's width and height are the least

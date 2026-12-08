@@ -912,6 +912,151 @@ test("a cell's percentage height is of its table's, and auto when the table's is
 	dom.dispose();
 });
 
+// CSS 2.1 §17.5.3: rows the table's content leaves short of its height
+// take the rest. MediaViewer sized its image from an empty cell of a 100%
+// table, read 0, and fetched a 20px thumbnail.
+test("an empty cell of a 100% height table is as tall as the table", async () => {
+	const terminal = new MockProcess({cols: 105, rows: 49});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+	});
+	const {document} = dom;
+	document.body.innerHTML = `<style>
+		.wrap { position: fixed; top: 32px; bottom: 48px; left: 0; right: 0; }
+		.inner { display: table; table-layout: fixed; width: 100%; height: 100%; }
+		.cell { display: table-cell; vertical-align: middle; text-align: center; }
+		</style>
+		<div class="wrap"><div class="inner"><div class="cell" id="c"></div></div></div>`;
+	const cell = document.getElementById("c")!;
+	const sizes = () => {
+		const rect = cell.getBoundingClientRect();
+		return {
+			offset: [cell.offsetWidth, cell.offsetHeight],
+			client: [cell.clientWidth, cell.clientHeight],
+			rect: [rect.left, rect.top, rect.width, rect.height],
+			computed: (document.defaultView as Window).getComputedStyle(cell).height,
+		};
+	};
+	const filled = {
+		offset: [840, 704],
+		client: [840, 704],
+		rect: [0, 32, 840, 704],
+		computed: "704px",
+	};
+	expect(sizes()).toEqual(filled);
+	cell.append("x");
+	expect(sizes()).toEqual(filled);
+	const range = document.createRange();
+	range.selectNodeContents(cell);
+	// Half of the 43 cells the line leaves is above it, whole cells only.
+	expect(range.getBoundingClientRect().top).toBe(32 + 21 * 16);
+	dom.dispose();
+});
+
+test("a row and its cells take a table's height, and place their content by vertical-align", async () => {
+	const {box, dom, document} = await render(
+		`<style>td { border: none; padding: 0 }</style>
+		<table height="10"><tr>
+			<td id=top style="vertical-align: top">a</td>
+			<td id=middle>b</td>
+			<td id=bottom style="vertical-align: bottom">c</td>
+		</tr></table>`,
+	);
+	const row = document.querySelector("tr")!;
+	expect(box("tr").height).toBe(10);
+	expect(row.offsetHeight).toBe(10);
+	expect((document.defaultView as Window).getComputedStyle(row).height)
+		.toBe("10px");
+	const textTop = (id: string) => {
+		const range = document.createRange();
+		range.selectNodeContents(document.getElementById(id)!);
+		return range.getBoundingClientRect().top;
+	};
+	for (const id of ["top", "middle", "bottom"]) {
+		expect(box(`#${id}`)).toEqual({...box(`#${id}`), top: 0, height: 10});
+		expect(document.getElementById(id)!.clientHeight).toBe(10);
+	}
+	expect(textTop("top")).toBe(0);
+	expect(textTop("middle")).toBe(4);
+	expect(textTop("bottom")).toBe(9);
+	dom.dispose();
+});
+
+test("rows share a table's extra height in proportion to their own", async () => {
+	const {box, dom} = await render(
+		`<style>td { border: none; padding: 0 }</style>
+		<table height="10">
+			<tr><td id=a>a</td></tr>
+			<tr><td id=b>b<br>b<br>b</td></tr>
+		</table>`,
+	);
+	expect(box("#a")).toEqual({...box("#a"), top: 0, height: 3});
+	expect(box("#b")).toEqual({...box("#b"), top: 3, height: 7});
+	dom.dispose();
+});
+
+test("a row whose cell has a height keeps it, and rows without take the extra", async () => {
+	const {box, dom} = await render(
+		`<style>td { border: none; padding: 0 }</style>
+		<table height="10">
+			<tr><td id=a style="height: 3px">a</td></tr>
+			<tr><td id=b>b</td></tr>
+		</table>`,
+	);
+	expect(box("#a")).toEqual({...box("#a"), top: 0, height: 3});
+	expect(box("#b")).toEqual({...box("#b"), top: 3, height: 7});
+	dom.dispose();
+});
+
+test("rows of a display:table with a percentage height fill it", async () => {
+	const {box, dom} = await render(
+		`<div style="height: 12px">
+			<div id=table style="display: table; width: 100%; height: 50%">
+				<div id=group style="display: table-row-group">
+					<div id=one style="display: table-row">
+						<div id=a style="display: table-cell">a</div>
+					</div>
+					<div id=two style="display: table-row">
+						<div id=b style="display: table-cell">b</div>
+					</div>
+				</div>
+			</div>
+		</div>`,
+	);
+	expect(box("#table").height).toBe(6);
+	expect(box("#group").height).toBe(6);
+	expect(box("#one")).toEqual({...box("#one"), top: 0, height: 3});
+	expect(box("#two")).toEqual({...box("#two"), top: 3, height: 3});
+	expect(box("#a").height).toBe(3);
+	expect(box("#b").height).toBe(3);
+	dom.dispose();
+});
+
+test("a table whose content is taller than its height keeps its rows' heights", async () => {
+	const {box, dom} = await render(
+		`<style>td { border: none; padding: 0 }</style>
+		<table height="2">
+			<tr><td id=a>a<br>b<br>c</td></tr>
+			<tr><td id=b>d</td></tr>
+		</table>`,
+	);
+	expect(box("table").height).toBe(4);
+	expect(box("#a")).toEqual({...box("#a"), top: 0, height: 3});
+	expect(box("#b")).toEqual({...box("#b"), top: 3, height: 1});
+	dom.dispose();
+});
+
+test("the cell of an inline-table with a height is as tall as the table", async () => {
+	const {box, dom} = await render(
+		`<div id=table style="display: inline-table; height: 6px">` +
+			`<div id=cell style="display: table-cell">a</div></div>`,
+	);
+	expect(box("#table").height).toBe(6);
+	expect(box("#cell").height).toBe(6);
+	dom.dispose();
+});
+
 test("an absolute box after an anonymous table starts below it", async () => {
 	const {box, dom} = await render(
 		"<div style=\"position: relative\">" +
