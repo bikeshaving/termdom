@@ -12877,15 +12877,22 @@ function recordRestyle(
 		cascade.layout.invalidateFrame();
 		return;
 	}
-	if (!cascade.layout.restyledForPaint.has(element)) {
-		cascade.layout.restyledForPaint.set(
-			element,
-			dropped && !hadPseudoStyles ? dropped.own : null,
-		);
-	}
-	// The body's used overflow follows the root's, whatever its own style.
 	const document = getOwnerDocument(element);
 	const body = document?.body as Element | null | undefined;
+	if (!cascade.layout.restyledForPaint.has(element)) {
+		const key = dropped && !hadPseudoStyles ? dropped.own : null;
+		cascade.layout.restyledForPaint.set(element, key);
+		// The root's or the body's background is the canvas's, past the rows
+		// of its box, and with no style to compare it may have changed.
+		if (
+			key === null &&
+			dropped &&
+			(element === body || element === document!.documentElement)
+		) {
+			cascade.layout.invalidateFrame();
+		}
+	}
+	// The body's used overflow follows the root's, whatever its own style.
 	if (
 		body &&
 		element === document!.documentElement &&
