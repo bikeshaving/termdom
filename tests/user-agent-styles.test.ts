@@ -157,9 +157,10 @@ test("a sheet without the button rules draws a button without brackets", async (
 		await draw(
 			defaultSheetText(
 				(rule) =>
-					!["button::before", "button::after"].includes(
-						(rule as CSSStyleRule).selectorText,
-					),
+					![
+						"button:-termdom-native-appearance::before",
+						"button:-termdom-native-appearance::after",
+					].includes((rule as CSSStyleRule).selectorText),
 			),
 		),
 	).toBe("Go");
@@ -171,7 +172,10 @@ test("deleting the button rules by selectorText takes the brackets away", async 
 	const sheet = term.userAgentStyleSheet;
 	for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
 		const selector = (sheet.cssRules[i] as CSSStyleRule).selectorText;
-		if (selector === "button::before" || selector === "button::after") {
+		if (
+			selector === "button:-termdom-native-appearance::before" ||
+			selector === "button:-termdom-native-appearance::after"
+		) {
 			sheet.deleteRule(i);
 		}
 	}

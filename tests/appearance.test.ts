@@ -274,12 +274,13 @@ test("a revert goes back to the default sheet, and a revert-layer to the layer b
 			#f { border-color: red; } #f { border-color: revert-layer; }
 			#g { border: revert; border-top-width: 0 !important; }
 			#h { border-top-width: 0 !important; border-top-width: revert !important; }
+			#i { border-top-width: revert !important; } #i { border-top-width: 0; }
 		</style>${
 			"abcdefghi".split("").map((id) => `<button id=${id}>b</button>`).join("")
 		}<button id=k style="background: revert">b</button>` +
 			"<button id=l style=\"background: revert; border-radius: 0\">b</button>",
 	);
-	expect("abcdefghkl".split("").map((id) => `${id} ${used(dom, id)}`))
+	expect("abcdefghikl".split("").map((id) => `${id} ${used(dom, id)}`))
 		.toEqual([
 			"a native",
 			"b native",
@@ -289,6 +290,7 @@ test("a revert goes back to the default sheet, and a revert-layer to the layer b
 			"f native",
 			"g devolved",
 			"h native",
+			"i native",
 			"k native",
 			"l devolved",
 		]);
@@ -365,6 +367,13 @@ test("an element that is no control has no used appearance", async () => {
 	expect(used(dom, "a")).toBe(null);
 	expect(used(dom, "b")).toBe(null);
 	expect(used(dom, "c")).toBe(null);
+	// A name alone makes no control of an element in another namespace.
+	const foreign = dom.document.createElementNS(
+		"http://www.w3.org/2000/svg",
+		"button",
+	);
+	dom.document.body.append(foreign);
+	expect(getUsedAppearance(foreign)).toBe(null);
 	await dom.dispose();
 });
 
@@ -410,14 +419,18 @@ test("a control's used appearance follows its class, its style attribute and an 
 });
 
 test("a page cannot name the pseudo-classes the default sheet tests", async () => {
-	const {dom} = await mount(
+	const {dom, lines} = await mount(
 		"<style>button:-termdom-native-appearance { color: rgb(255, 0, 0); }" +
+			// The default sheet's own selector, letter for letter.
+			" button:-termdom-native-appearance::before { content: \"<\"; }" +
+			" button:-termdom-native-appearance { &::after { content: \">\"; } }" +
 			" button:-termdom-primitive-appearance, #a { margin-left: 3px; }</style>" +
 			"<button id=a>b</button>",
 	);
 	const style = dom.window.getComputedStyle(dom.document.getElementById("a")!);
 	expect(style.color).not.toBe("rgb(255, 0, 0)");
 	expect(style.marginLeft).toBe("0px");
+	expect(lines()).toEqual(["[ b ]"]);
 	for (
 		const name of [
 			":-termdom-native-appearance",
@@ -428,5 +441,208 @@ test("a page cannot name the pseudo-classes the default sheet tests", async () =
 		expect(() => dom.document.body.matches(`button${name}`)).toThrow();
 		expect(dom.window.CSS.supports(`selector(${name})`)).toBe(false);
 	}
+	await dom.dispose();
+});
+
+// What follows is drawn. A button's native appearance is its brackets,
+// and a toggle's, a gauge's and a select's are their marks.
+
+test("a button the page gives a border or a background draws without brackets", async () => {
+	const {dom, lines} = await mount(
+		"<style>.own { background: #246; } .edge { border-bottom: 1px solid; }" +
+			" .pad { padding: 0 1ch; color: red; }</style>" +
+			"<button>plain</button> <button class=own>own</button> " +
+			"<button class=pad>pad</button><br>" +
+			"<input type=submit> <input type=submit class=own> " +
+			"<input type=reset class=own> <input type=button value=go class=own> " +
+			"<input type=button value=pad class=pad><br>" +
+			"<button class=edge>edge</button>",
+	);
+	expect(lines()).toEqual([
+		"[ plain ] own  [ pad ]",
+		"[ Submit ] Submit Reset go  [ pad ]",
+		"edge",
+		"────",
+	]);
+	await dom.dispose();
+});
+
+// A textarea's border is a rule like any other, as a browser's is: a
+// declaration of the page's replaces the side it names and no more, and
+// the border stays under appearance: none.
+test("a textarea keeps the default border on the sides the page does not set", async () => {
+	const {dom, lines} = await mount(
+		"<style>#b { background: #333; } #c { border-top: none; }" +
+			" #d { appearance: none; }</style>" +
+			"<textarea id=b rows=1 cols=3>b</textarea><br>-<br>" +
+			"<textarea id=c rows=1 cols=3>c</textarea><br>-<br>" +
+			"<textarea id=d rows=1 cols=3>d</textarea>",
+		30,
+		12,
+	);
+	expect(lines()).toEqual([
+		"┌─────┐",
+		"│ b   │",
+		"└─────┘",
+		"-",
+		"│ c   │",
+		"└─────┘",
+		"-",
+		"┌─────┐",
+		"│ d   │",
+		"└─────┘",
+	]);
+	await dom.dispose();
+});
+
+test("appearance: none takes each control's native appearance away", async () => {
+	const html =
+		"<button$>b</button>|<input type=submit$>|<input type=checkbox checked$>|" +
+		"<input type=radio checked$>|<input type=range value=50 style=\"width: 5ch\"$>|" +
+		"<select$><option>one</select>|<input value=v size=3$>|<br>" +
+		"<textarea rows=1 cols=3$>t</textarea>";
+	const plain = await mount(html.replaceAll("$", ""), 50);
+	const area = ["┌─────┐", "│ t   │", "└─────┘"];
+	expect(plain.lines()).toEqual([
+		"[ b ]|[ Submit ]|[x]|(x)|━━●──|one ▾|v  |",
+		...area,
+	]);
+	await plain.dom.dispose();
+	const none = await mount(
+		"<style>button, input, select, textarea { appearance: none; }</style>" +
+			html.replaceAll("$", ""),
+		50,
+	);
+	// A select keeps the width of its widest option and its icon's cells.
+	expect(none.lines()).toEqual(["b|Submit|   |   |  ●  |one  |v  |", ...area]);
+	await none.dom.dispose();
+	const webkit = await mount(
+		"<style>button, input, select, textarea { -webkit-appearance: none; }</style>" +
+			html.replaceAll("$", ""),
+		50,
+	);
+	expect(webkit.lines()).toEqual(none.lines());
+	await webkit.dom.dispose();
+});
+
+test("a toggle, a range and a gauge keep their marks under a border or background of the page's", async () => {
+	const {dom, lines} = await mount(
+		"<style>input, meter, progress { background-color: #222; border-color: red; }</style>" +
+			"<input type=checkbox checked>|<input type=radio>|" +
+			"<input type=range value=50 style=\"width: 5ch\">|",
+	);
+	expect(lines()).toEqual(["[x]|( )|━━●──|"]);
+	await dom.dispose();
+});
+
+test("a gauge draws nothing of its own under appearance: none", async () => {
+	// A gauge's track and bar are backgrounds, which the screen's
+	// attributes show.
+	const paints = async (html: string): Promise<boolean> => {
+		const {dom, terminal} = await mount(html);
+		const painted = terminal.getScreenContents().includes("[48;");
+		await dom.dispose();
+		return painted;
+	};
+	expect(await paints("<meter value=0.5></meter>")).toBe(true);
+	expect(await paints("<progress value=0.5></progress>")).toBe(true);
+	expect(await paints("<meter value=0.5 style=\"appearance: none\"></meter>"))
+		.toBe(false);
+	expect(
+		await paints("<progress value=0.5 style=\"appearance: none\"></progress>"),
+	).toBe(false);
+	expect(
+		await paints(
+			"<meter value=0.5 style=\"border: 0; background: none\"></meter>",
+		),
+	).toBe(true);
+});
+
+test("a control's look follows a change of class, of style and of sheet from one frame to the next", async () => {
+	const {dom, lines} = await mount(
+		"<style>.own { background-color: #246; } .bare { appearance: none; }" +
+			" .dark button, .dark input, .dark textarea { border-color: gray; }</style>" +
+			"<div id=wrap><button id=b>b</button> <input id=s type=submit> after<br>" +
+			"<textarea id=t rows=1 cols=3>t</textarea></div>",
+	);
+	const {document} = dom;
+	const native = ["[ b ] [ Submit ] after", "┌─────┐", "│ t   │", "└─────┘"];
+	const frame = async (): Promise<string[]> => {
+		await nextFrame(dom);
+		return lines();
+	};
+	expect(lines()).toEqual(native);
+	// A background alone is a change of paint anywhere else.
+	document.getElementById("b")!.className = "own";
+	expect(await frame()).toEqual(["b [ Submit ] after", ...native.slice(1)]);
+	document.getElementById("s")!.className = "own";
+	expect(await frame()).toEqual(["b Submit after", ...native.slice(1)]);
+	document.getElementById("b")!.className = "";
+	document.getElementById("s")!.className = "bare";
+	expect(await frame()).toEqual(["[ b ] Submit after", ...native.slice(1)]);
+	document.getElementById("s")!.className = "";
+	expect(await frame()).toEqual(native);
+	document.getElementById("wrap")!.className = "dark";
+	expect(await frame()).toEqual(["b Submit after", ...native.slice(1)]);
+	document.getElementById("wrap")!.className = "";
+	expect(await frame()).toEqual(native);
+	document.getElementById("b")!.style.borderRadius = "1ch";
+	expect(await frame()).toEqual(["b [ Submit ] after", ...native.slice(1)]);
+	document.getElementById("b")!.removeAttribute("style");
+	expect(await frame()).toEqual(native);
+	const sheet = document.createElement("style");
+	sheet.textContent = "input, textarea { background: none; }";
+	document.head.append(sheet);
+	expect(await frame()).toEqual(["[ b ] Submit after", ...native.slice(1)]);
+	sheet.textContent = "button { border: 0; }";
+	expect(await frame()).toEqual(["b [ Submit ] after", ...native.slice(1)]);
+	sheet.remove();
+	expect(await frame()).toEqual(native);
+	await dom.dispose();
+});
+
+test("a control in a shadow tree devolves by that tree's rules, and a slotted one by the page's", async () => {
+	const {dom, lines} = await mount(
+		"<style>.own { background: #246; }</style>" +
+			"<div id=host><button class=own>slotted</button></div>",
+	);
+	const shadow = dom.document.getElementById("host")!
+		.attachShadow({mode: "open"});
+	shadow.innerHTML =
+		"<style>.inner { border: 0; } ::slotted(.x) { background: red; }</style>" +
+		"<button class=inner>inner</button> <button class=own>kept</button> <slot></slot>";
+	await nextFrame(dom);
+	expect(lines()).toEqual(["inner [ kept ] slotted"]);
+	await dom.dispose();
+});
+
+test("a control in a frame's document devolves by that document's rules", async () => {
+	const {dom, lines} = await mount(
+		"<style>button { background: #246; }</style>" +
+			"<iframe srcdoc=\"<style>.own { border: 0 }</style><button>in</button> <button class=own>own</button>\"" +
+			" style=\"display: block; border: 0; width: 20ch; height: 1px\"></iframe>" +
+			"<button>out</button>",
+	);
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(lines()).toEqual(["[ in ] own", "out"]);
+	await dom.dispose();
+});
+
+test("a state that restyles every element takes a control's brackets with its background", async () => {
+	const {dom, lines} = await mount(
+		// The argument reaches above its anchor, so the answer can change
+		// anywhere and every style is dropped.
+		"<style>#anchor:has(:is(.outer #c:checked)) ~ button { background-color: #246; }</style>" +
+			"<div class=outer><span id=anchor><input type=checkbox id=c></span> " +
+			"<button>b</button> <input type=submit></div>",
+	);
+	expect(lines()).toEqual(["[ ] [ b ] [ Submit ]"]);
+	(dom.document.getElementById("c") as HTMLInputElement).checked = true;
+	await nextFrame(dom);
+	expect(lines()).toEqual(["[x] b [ Submit ]"]);
+	(dom.document.getElementById("c") as HTMLInputElement).checked = false;
+	await nextFrame(dom);
+	expect(lines()).toEqual(["[ ] [ b ] [ Submit ]"]);
 	await dom.dispose();
 });
