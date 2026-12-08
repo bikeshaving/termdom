@@ -8355,6 +8355,14 @@ function invalidateHasAnchors(
 		anchors.add(element);
 		if (hasAnswersChanged(cascade, element)) {
 			invalidateOnce(cascade, batch, element);
+			// What a slot's ::slotted() styles is what it was given.
+			if (getHTMLLocalName(element) === "slot") {
+				for (const child of flatChildren(element)) {
+					if (getNodeType(child as unknown as Node) === ELEMENT_NODE) {
+						invalidateOnce(cascade, batch, child as unknown as Element);
+					}
+				}
+			}
 			for (
 				let later = stylesSiblings ? element.nextElementSibling : null;
 				later !== null;
@@ -8911,11 +8919,15 @@ function hasPseudoClassNamed(
 
 // What the :has()es in a selector ask of the cascade, at any depth. A
 // compound holding a pseudo-element or :host, or a second :has(), only
-// means something in its tree, and is not tested on its own.
+// means something in its tree, and is not tested on its own. A trailing
+// pseudo-element is restyled with the subject it belongs to. A selector
+// argument's subject is the element the compound around it tests, so a
+// :has() there with no name of its own is anchored by that compound's.
 function noteHasRules(
 	cascade: Cascade,
 	rules: ScopeRules,
 	complex: CompiledComplex,
+	subjectKey = "*",
 ): void {
 	const after = complex.pseudoElement?.after ?? null;
 	const compounds = after === null
@@ -8923,6 +8935,10 @@ function noteHasRules(
 		: [...complex.compounds, after];
 	for (let index = 0; index < compounds.length; index++) {
 		const compound = compounds[index];
+		const key = getAnchorKey(compound);
+		const anchorKey = key === "*" && index === complex.compounds.length - 1
+			? subjectKey
+			: key;
 		if (hasPseudoClassNamed(compound, "has")) {
 			const names = getPseudoClassNames(getNestedCompounds(compound));
 			const next = complex.combinators[
@@ -8933,18 +8949,10 @@ function noteHasRules(
 			if (isSiblingCombinator(next)) {
 				rules.hasStylesSiblings = true;
 			}
-			const required = getRequiredKeys(compound);
-			rules.hasAnchors.add(
-				required.ids.length > 0
-					? `#${required.ids[0]}`
-					: required.classes.length > 0
-					? `.${required.classes[0]}`
-					: (required.tag ?? "*"),
-			);
+			rules.hasAnchors.add(anchorKey);
 			if (
 				compound.pseudoElement !== null ||
-				(complex.pseudoElement !== null &&
-					index >= complex.compounds.length - 1) ||
+				index >= complex.compounds.length ||
 				names.filter((name) => name === "has").length > 1 ||
 				names.some((name) => name.startsWith("host"))
 			) {
@@ -8971,10 +8979,24 @@ function noteHasRules(
 						}
 					}
 				}
-				noteHasRules(cascade, rules, argument);
+				noteHasRules(
+					cascade,
+					rules,
+					argument,
+					name === "has" || name.startsWith("host") ? "*" : anchorKey,
+				);
 			}
 		}
 	}
+}
+
+function getAnchorKey(compound: CompiledCompound): string {
+	const required = getRequiredKeys(compound);
+	return required.ids.length > 0
+		? `#${required.ids[0]}`
+		: required.classes.length > 0
+		? `.${required.classes[0]}`
+		: (required.tag ?? "*");
 }
 
 function holdsSiblingArgument(compound: CompiledCompound): boolean {
@@ -11354,6 +11376,13 @@ function restyleForFreshRules(
 		const [element, host, parentRestyled] = stack.pop()!;
 		const verdict = judge(element, host, parentRestyled);
 		restyled ||= verdict !== UNTOUCHED;
+		// Everything restyles, as cheaply as a full parse leaves it.
+		if (element === top && verdict === RESTYLED_UNDER) {
+			dropCache(cascade);
+			cascade.layout.invalidate(top);
+			attachPseudoElements(cascade);
+			return;
+		}
 		if (verdict === RESTYLED_UNDER) {
 			invalidateSubtree(cascade, element);
 			if (getHTMLLocalName(element) === "slot") {

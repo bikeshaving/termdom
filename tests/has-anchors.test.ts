@@ -1,0 +1,166 @@
+/**
+ * A change restyles the elements a :has() could be tested on only where
+ * one answers otherwise than before: a rule that styles the subject's
+ * ::after through :has() is tested like any other, and a :has() inside
+ * :not() or :is() is tested only on what the compound around it names.
+ * Each screen must be what a document built fresh from the markup gives.
+ */
+import {expect, test} from "@b9g/libuild/test";
+
+import {TermDOM} from "../src/index.ts";
+import {getStyleKey} from "../src/internal/cssom.ts";
+import {MockProcess, nextFrame} from "./test-utils.ts";
+
+const RED = "rgb(255, 0, 0)";
+
+async function mount(
+	css: string,
+	html: string,
+): Promise<{dom: TermDOM; terminal: MockProcess; document: Document}> {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const document = dom.document as unknown as Document;
+	document.head.innerHTML = `<style>${css}</style>`;
+	document.body.innerHTML = html;
+	dom.attach();
+	await nextFrame(dom);
+	return {dom, terminal, document};
+}
+
+async function expectAsFresh(
+	terminal: MockProcess,
+	document: Document,
+): Promise<void> {
+	const fresh = await mount("", "");
+	fresh.document.head.innerHTML = document.head.innerHTML;
+	fresh.document.body.innerHTML = document.body.innerHTML;
+	await nextFrame(fresh.dom);
+	expect(terminal.getScreenContents()).toBe(fresh.terminal.getScreenContents());
+	fresh.dom.dispose();
+}
+
+// The elements whose style key changed across `change`.
+async function restyled(
+	dom: TermDOM,
+	document: Document,
+	change: () => void,
+): Promise<string[]> {
+	const elements = [...document.querySelectorAll("*")];
+	const keys = elements.map((element) => getStyleKey(element));
+	change();
+	await nextFrame(dom);
+	return elements
+		.filter((element, index) => getStyleKey(element) !== keys[index])
+		.map((element) => element.id || element.localName);
+}
+
+const LINKS = Array.from({length: 20}, (_, i) => `<a>${i}</a> `).join("");
+
+test("a :has() rule that gives its subject an ::after follows the answer", async () => {
+	const {dom, terminal, document} = await mount(
+		"a:has(+ .d)::after { content: \"!\" }",
+		"<p><a id=a>x</a><span id=s>y</span></p>",
+	);
+	const s = document.getElementById("s")!;
+	s.className = "d";
+	await nextFrame(dom);
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("x!y");
+	await expectAsFresh(terminal, document);
+	s.className = "";
+	await nextFrame(dom);
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("xy");
+	await expectAsFresh(terminal, document);
+	dom.dispose();
+});
+
+test("a change no :has() answers differently restyles only itself, though a :has() rule gives an ::after", async () => {
+	const {dom, document} = await mount(
+		"a:has(+ .d)::after { content: \"!\" } .x { color: red }",
+		`<main><section>${LINKS}<p>${LINKS}<b id=t>t</b></p></section></main>`,
+	);
+	const t = document.getElementById("t")!;
+	// The first change asks each anchor for the first time.
+	t.setAttribute("title", "t");
+	await nextFrame(dom);
+	expect(await restyled(dom, document, () => t.classList.add("x"))).toEqual([
+		"t",
+	]);
+	expect(dom.window.getComputedStyle(t).color).toBe(RED);
+	expect(await restyled(dom, document, () => t.classList.remove("x")))
+		.toEqual(["t"]);
+	dom.dispose();
+});
+
+test("a :has() inside :not() follows the answer on the element the compound names", async () => {
+	const {dom, terminal, document} = await mount(
+		".k:not(:has(+ .x)) { color: red }",
+		"<div class=k id=k>k</div><div id=n>n</div>",
+	);
+	const {window} = dom;
+	const k = document.getElementById("k")!;
+	const n = document.getElementById("n")!;
+	expect(window.getComputedStyle(k).color).toBe(RED);
+	n.className = "x";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(k).color).not.toBe(RED);
+	await expectAsFresh(terminal, document);
+	n.className = "";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(k).color).toBe(RED);
+	await expectAsFresh(terminal, document);
+	dom.dispose();
+});
+
+test("a :has() inside :is() follows the answer on the element the compound names", async () => {
+	const {dom, document} = await mount(
+		".k:is(:has(> .x)) { color: red }",
+		"<div class=k id=k><span id=n>n</span></div>",
+	);
+	const {window} = dom;
+	const k = document.getElementById("k")!;
+	document.getElementById("n")!.className = "x";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(k).color).toBe(RED);
+	document.getElementById("n")!.className = "";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(k).color).not.toBe(RED);
+	dom.dispose();
+});
+
+test("a change under no element a :has() inside :not() could be tested on restyles only itself", async () => {
+	const {dom, document} = await mount(
+		".k:not(:has(+ .x)) { color: red } .y { color: red }",
+		`<main><section><p>${LINKS}<b id=t>t</b></p></section></main>`,
+	);
+	expect(
+		await restyled(dom, document, () =>
+			document.getElementById("t")!.classList.add("y")),
+	).toEqual(["t"]);
+	dom.dispose();
+});
+
+test("a slot's :has() follows the answer on what the slot takes", async () => {
+	const {dom, document} = await mount(
+		"",
+		"<div id=host><span id=s>s</span></div>",
+	);
+	const {window} = dom;
+	const host = document.getElementById("host")!;
+	const shadow = host.attachShadow({mode: "open"});
+	shadow.innerHTML =
+		"<style>slot:has(+ .on)::slotted(span) { color: red }</style>" +
+		"<slot></slot><b id=flag>f</b>";
+	await nextFrame(dom);
+	const s = document.getElementById("s")!;
+	const flag = shadow.getElementById("flag")!;
+	flag.setAttribute("title", "f");
+	await nextFrame(dom);
+	expect(window.getComputedStyle(s).color).not.toBe(RED);
+	flag.className = "on";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(s).color).toBe(RED);
+	flag.className = "";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(s).color).not.toBe(RED);
+	dom.dispose();
+});
