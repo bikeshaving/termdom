@@ -262,3 +262,20 @@ test("a ::before lays out and paints its text under the styles a class change gi
 	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
 	termdom.dispose();
 });
+
+test("an element that stops being a list item loses its inside marker", async () => {
+	const {termdom, terminal, document} = await mount(
+		".plain { display: block }",
+		"<div id=out></div><details><summary id=sum>more</summary></details>" +
+			"<ul><li id=item style='list-style-position: inside'>item</li></ul>",
+	);
+	expect(terminal.getScreenContents()).toContain("▸ more");
+	expect(terminal.getScreenContents()).toContain("• item");
+	document.getElementById("out")!.append(document.getElementById("sum")!);
+	document.getElementById("item")!.className = "plain";
+	await nextFrame(termdom);
+	expect(terminal.getScreenContents()).not.toContain("▸");
+	expect(terminal.getScreenContents()).not.toContain("•");
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	termdom.dispose();
+});

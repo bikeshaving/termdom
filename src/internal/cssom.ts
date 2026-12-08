@@ -17283,11 +17283,7 @@ function attachPseudoElementToElementForType(
 		const listStylePosition =
 			_(computedStyle)._computedValue("list-style-position") || "outside";
 
-		if (display !== "list-item") {
-			return;
-		}
-
-		if (listStylePosition === "outside") {
+		if (display !== "list-item" || listStylePosition === "outside") {
 			removePseudoElement(cascade, element, "::marker");
 			return;
 		}
