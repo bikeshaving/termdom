@@ -8223,6 +8223,13 @@ export class Cascade {
 		});
 	}
 
+	// A length in CSS pixels, its relative units as a media query's, as
+	// an image's sizes attribute holds them. Null for what is not one.
+	mediaLength(value: string): number | null {
+		const text = value.trim();
+		return text === "0" ? 0 : resolveMediaLength(this, text, false);
+	}
+
 	getWhiteSpace(element: Element): string {
 		return getWhiteSpace(element);
 	}
@@ -13723,22 +13730,31 @@ function getMediaLength(
 	if (node.type !== "Dimension" && node.type !== "Function") {
 		return null;
 	}
+	return resolveMediaLength(
+		cascade,
+		CSSTree.generate(node as unknown as CSSTree.CSSTreeNode),
+		vertical,
+	);
+}
+
+function resolveMediaLength(
+	cascade: Cascade,
+	value: string,
+	vertical: boolean,
+): number | null {
 	const window = cascade.window;
 	const cell = getCellSize(cascade.document);
-	const text = CSSValues.absolutizeLengths(
-		CSSTree.generate(node as unknown as CSSTree.CSSTreeNode),
-		{
-			font: cell.height,
-			root: cell.height,
-			cellWidth: cell.width,
-			cellAlong: vertical ? cell.height : cell.width,
-			vertical,
-			line: cell.height,
-			viewportWidth: window.innerWidth,
-			viewportHeight: window.innerHeight,
-			percent: null,
-		},
-	);
+	const text = CSSValues.absolutizeLengths(value, {
+		font: cell.height,
+		root: cell.height,
+		cellWidth: cell.width,
+		cellAlong: vertical ? cell.height : cell.width,
+		vertical,
+		line: cell.height,
+		viewportWidth: window.innerWidth,
+		viewportHeight: window.innerHeight,
+		percent: null,
+	});
 	const match = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px$/i.exec(text);
 	return match ? parseFloat(match[1]) : null;
 }

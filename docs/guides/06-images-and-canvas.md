@@ -164,8 +164,11 @@ WebP, AVIF, SVG, and arithmetic-coded or lossless JPEG are not
 supported.
 
 `load`, `error`, `decode()`, `complete`, `naturalWidth`,
-`naturalHeight`, `currentSrc`, and `new Image()` work. Only the `1x`
-`srcset` candidate is used.
+`naturalHeight`, `currentSrc`, and `new Image()` work. `srcset`,
+`sizes`, and `<picture>` with `<source media type>` choose as a browser
+does: the least dense candidate at least `window.devicePixelRatio`, or
+the densest when none is. The choice is made when the image loads, and
+a later change of `devicePixelRatio` or viewport doesn't choose again.
 
 An image that isn't showing:
 
@@ -189,7 +192,9 @@ same measurement.
 
 `naturalWidth` and `naturalHeight` are in CSS pixels. Under the unit
 cell that's cells, so a 400 by 200 image with 8 by 16 cells reports 50
-by 13. With `cellSize` set, they're the file's pixel size.
+by 13. With `cellSize` set, they're the file's pixel size. An image
+chosen from a `srcset` divides by its density, as in a browser: a 2x
+candidate 400 pixels wide is 200 CSS pixels.
 
 `width` and `height`, as attributes or CSS, are CSS pixels. If only one
 is set, the other keeps the aspect ratio. `max-width: 100%` keeps an

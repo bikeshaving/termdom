@@ -378,6 +378,8 @@ export type ReplacedContent =
 		// Whether the pixels a cell covers are averaged. Off, each cell
 		// takes the nearest pixel.
 		smooth: boolean;
+		// Pixels per CSS pixel, for an image chosen from a srcset.
+		density?: number;
 	} |
 	// A canvas not drawn on yet: its size, and nothing to paint.
 	{kind: "blank"; width: number; height: number} |
