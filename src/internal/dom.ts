@@ -9746,6 +9746,17 @@ export function getClassTokens(
 	return tokens;
 }
 
+// Matching reads `tokens` as the element's classes until they are swapped
+// back. The ones it read before are returned.
+export function swapClassTokens(
+	target: globalThis.Element,
+	tokens: ReadonlySet<string>,
+): ReadonlySet<string> {
+	const previous = getClassTokens(target);
+	_(target as Element).classTokens = tokens;
+	return previous;
+}
+
 export function getValueTokens(value: string): ReadonlySet<string> {
 	let tokens = classTokenSets.get(value);
 	if (tokens === undefined) {
