@@ -1,0 +1,28 @@
+{
+	"terminal": "Terminal.app",
+	"version": "2.15",
+	"how": "In the terminal, on darwin",
+	"date": "2026-12-07",
+	"answers": {
+		"da1": "\u001b[?1;2c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>1;95;0c",
+		"xtversion": "",
+		"kittyKeyboard": "",
+		"background": "\u001b]11;rgb:213d/2743/33e7\u0007",
+		"cellSize": "",
+		"rgb": "",
+		"tcapRGB": "",
+		"kittyGraphics": "",
+		"overline": "",
+		"standardMode8": "",
+		"mode1002": "",
+		"mode1003": "",
+		"mode1004": "",
+		"mode1006": "",
+		"mode1049": "",
+		"mode2004": "",
+		"mode2026": "",
+		"mode2027": ""
+	}
+}

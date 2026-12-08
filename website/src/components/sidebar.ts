@@ -15,8 +15,18 @@ export function Sidebar({
 	title: string;
 }) {
 	const links: Element[] = [];
+	let section: string | undefined;
 	for (const doc of docs) {
 		if (doc.attributes.publish) {
+			if (doc.attributes.section !== section) {
+				section = doc.attributes.section;
+				links.push(jsx`
+					<div class=${css`
+						margin-top: 1lh;
+						color: var(--muted-color);
+					`}>${section}</div>
+				`);
+			}
 			links.push(jsx`
 				<div>
 					<a

@@ -1,0 +1,129 @@
+{
+	"terminal": "xterm.js",
+	"checked": "2026-12-07",
+	"latest": "6.0.0",
+	"features": {
+		"decset-2004": {
+			"since": "3.0.0",
+			"source": "https://github.com/xtermjs/xterm.js/releases/tag/3.0.0"
+		},
+		"decset-1002": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L3485",
+			"note": "0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"decset-1003": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L3486",
+			"note": "0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"decset-1006": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L3506",
+			"note": "0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"decset-1004": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L3496",
+			"note": "0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"decset-1049": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L3523",
+			"note": "0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"decset-2026": {
+			"since": "6.0.0",
+			"source": "https://github.com/xtermjs/xterm.js/releases/tag/6.0.0",
+			"note": "VS Code 1.108."
+		},
+		"decset-2027": {
+			"since": false,
+			"source": "https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/InputHandler.ts#L1844",
+			"note": "The DECSET table at the 6.0.0 tag does not list 2027."
+		},
+		"kitty-keyboard": {
+			"since": false,
+			"source": "https://github.com/xtermjs/xterm.js/pull/5600",
+			"note": "Merged after 6.0.0 and so far only in 6.1.0 betas; VS Code 1.109 ships it behind terminal.integrated.enableKittyKeyboardProtocol."
+		},
+		"xtmodkeys": {
+			"since": false,
+			"source": "https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/InputHandler.ts#L255",
+			"note": "At the 6.0.0 tag only CSI m with no prefix is registered, so CSI > 4 ; n m is ignored."
+		},
+		"osc-11": {
+			"since": "4.16.0",
+			"source": "https://github.com/xtermjs/xterm.js/releases/tag/4.16.0"
+		},
+		"osc-52": {
+			"since": "5.4.0",
+			"source": "https://www.npmjs.com/package/@xterm/addon-clipboard/v/0.1.0",
+			"note": "Only through @xterm/addon-clipboard (0.1.0, April 2024, needs xterm.js 5.4.0+); the core ignores OSC 52. The addon also answers reads. VS Code 1.91."
+		},
+		"osc-2": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L1525",
+			"note": "0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"osc-12": {
+			"since": "4.16.0",
+			"source": "https://github.com/xtermjs/xterm.js/pull/3524"
+		},
+		"sgr-38-2": {
+			"since": "3.13.0",
+			"source": "https://github.com/xtermjs/xterm.js/releases/tag/3.13.0",
+			"note": "0.3 to 3.12 matched 38;2 to the nearest 256-color entry. VS Code 1.35."
+		},
+		"sgr-53": {
+			"since": "5.2.0",
+			"source": "https://github.com/xtermjs/xterm.js/releases/tag/5.2.0",
+			"note": "VS Code 1.79."
+		},
+		"xtwinops-16": {
+			"since": "4.4.0",
+			"source": "https://github.com/xtermjs/xterm.js/releases/tag/4.4.0",
+			"note": "Off unless the embedder enables it in windowOptions; VS Code enables it from 1.89."
+		},
+		"kitty-graphics": {
+			"since": false,
+			"source": "https://github.com/xtermjs/xterm.js/pull/5619",
+			"note": "Added to addon-image after 6.0.0 and so far only in betas; VS Code 1.110 ships it."
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/InputHandler.ts#L1739",
+			"note": "The 6.0.0 source documents SM as supporting only IRM."
+		},
+		"da1": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L3277",
+			"note": "0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"cpr": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L3035",
+			"note": "0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"decrqm": {
+			"since": "5.0.0",
+			"source": "https://github.com/xtermjs/xterm.js/releases/tag/5.0.0",
+			"note": "VS Code 1.72."
+		},
+		"decrqss": {
+			"since": "0.3",
+			"source": "https://github.com/xtermjs/xterm.js/blob/0.3/src/xterm.js#L2058",
+			"note": "At 0.3 the replies were fixed strings, not the real settings. 0.3 is a 2014 tag of the term.js-derived code; the first npm release is 0.31.0."
+		},
+		"xtgettcap": {
+			"since": false,
+			"source": "https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/InputHandler.ts#L54",
+			"note": "The 6.0.0 source marks XTGETTCAP unsupported; issue #4107 is open."
+		},
+		"xtversion": {
+			"since": false,
+			"source": "https://github.com/xtermjs/xterm.js/pull/5502",
+			"note": "Merged after 6.0.0 and so far only in betas; VS Code 1.108 answers it."
+		}
+	}
+}

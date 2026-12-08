@@ -22,7 +22,7 @@ export default function NotFound({url}: {url?: string}) {
 				<p>
 					Try the <a href="/guides/getting-started/">guides</a>, the
 					<a href="/examples/">examples</a>, the <a href="/blog/">blog</a>,
-					the <a href="/compatibility/">compatibility matrix</a>, or
+					the <a href="/reference/">reference</a>, or
 					<a href="/">the home page</a>.
 				</p>
 			</main>

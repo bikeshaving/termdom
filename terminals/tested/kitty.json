@@ -1,0 +1,426 @@
+{
+	"emulator": "kitty",
+	"version": "0.51.1",
+	"how": "kitty's screen model run by `kitty +launch` with no window, its window's own reply methods and key encoder, and the default options",
+	"date": "2026-12-07",
+	"features": {
+		"decset-2004": [
+			{
+				"check": "decset-2004/paste",
+				"says": "With the mode on a paste arrives between `CSI 200 ~` and `CSI 201 ~`, and with it off it arrives bare.",
+				"result": "pass"
+			},
+			{
+				"check": "decset-2004/state",
+				"says": "`CSI ? 2004 h` and `l` turn the emulator's own bracketed paste state on and off. This is weaker: it does not show that a paste is wrapped.",
+				"result": "pass"
+			}
+		],
+		"decset-1002": [
+			{
+				"check": "decset-1002/reports",
+				"says": "With modes 1002 and 1006 on, a press, a drag, a release, the right button, the wheel, Shift and Ctrl each send the report documented, with 1-based cells, motion with no button sends nothing, and with 1002 off a press sends nothing.",
+				"result": "pass"
+			},
+			{
+				"check": "decset-1002/state",
+				"says": "`CSI ? 1002 h` and `l` turn the emulator's own button-event tracking on and off. This is weaker: it reads no report.",
+				"result": "pass"
+			}
+		],
+		"decset-1003": [
+			{
+				"check": "decset-1003/reports",
+				"says": "With modes 1003 and 1006 on, motion with no button sends `CSI < 35 ; x ; y M`, a drag sends 32 plus the button, and with 1003 off motion sends nothing.",
+				"result": "pass"
+			},
+			{
+				"check": "decset-1003/state",
+				"says": "`CSI ? 1003 h` and `l` turn the emulator's own any-event tracking on and off. This is weaker: it reads no report.",
+				"result": "pass"
+			}
+		],
+		"decset-1006": [
+			{
+				"check": "decset-1006/wide",
+				"says": "With mode 1006 on, a press and release at column 300 are reported as `CSI < 0 ; 300 ; 1 M` and `m`, past the 223 columns the old form can carry.",
+				"result": "pass"
+			},
+			{
+				"check": "decset-1006/legacy",
+				"says": "With mode 1006 off, a left press at column 5, row 3 is sent as three bytes after `CSI M`, each the value plus 32.",
+				"result": "pass"
+			}
+		],
+		"decset-1004": [
+			{
+				"check": "decset-1004/reports",
+				"says": "With the mode on, losing focus sends `CSI O` and gaining it sends `CSI I`, and with it off neither sends anything.",
+				"result": "pass"
+			},
+			{
+				"check": "decset-1004/state",
+				"says": "`CSI ? 1004 h` and `l` turn the emulator's own focus reporting on and off. This is weaker: it reads no report.",
+				"result": "pass"
+			}
+		],
+		"decset-1049": [
+			{
+				"check": "decset-1049/restore",
+				"says": "`CSI ? 1049 h` shows a clear alternate screen, and `l` brings back the main screen's text and the cursor where it was.",
+				"result": "pass"
+			}
+		],
+		"decset-2026": [
+			{
+				"check": "decset-2026/decrqm",
+				"says": "Asked with DECRQM, the mode reports 1 between `CSI ? 2026 h` and `l`, and 2 after.",
+				"result": "pass"
+			},
+			{
+				"check": "decset-2026/state",
+				"says": "`CSI ? 2026 h` and `l` turn the emulator's own synchronized output state on and off. Neither this nor DECRQM shows that drawing is held, which needs a renderer.",
+				"result": "untestable",
+				"detail": "kitty's screen does not expose mode 2026."
+			}
+		],
+		"decset-2027": [
+			{
+				"check": "decset-2027/decrqm",
+				"says": "Asked with DECRQM after `CSI ? 2027 h`, the mode reports that it is on.",
+				"result": "fail",
+				"detail": "Asked after h: expected the form `CSI ? 2027 ; 1 $ y, or 3`, got `CSI ?2027;0$y`."
+			},
+			{
+				"check": "decset-2027/width",
+				"says": "After `CSI ? 2027 h`, a family emoji joined by ZWJ takes two columns, as one grapheme cluster.",
+				"result": "pass"
+			}
+		],
+		"kitty-keyboard": [
+			{
+				"check": "kitty-keyboard/query",
+				"says": "`CSI ? u` answers `CSI ? 0 u`, then `CSI ? 1 u` after `CSI > 1 u` pushes flag 1, then `CSI ? 0 u` after `CSI < u` pops it.",
+				"result": "pass"
+			},
+			{
+				"check": "kitty-keyboard/set",
+				"says": "`CSI = 5 ; 1 u` sets the flags to 5 in place, which `CSI ? u` then answers.",
+				"result": "pass"
+			},
+			{
+				"check": "kitty-keyboard/shift-enter",
+				"says": "Shift+Enter sends a carriage return, then `CSI 13 ; 2 u` once `CSI > 1 u` is pushed, then a carriage return again once it is popped.",
+				"result": "pass"
+			}
+		],
+		"xtmodkeys": [
+			{
+				"check": "xtmodkeys/shift-enter",
+				"says": "After `CSI > 4 ; 1 m` Shift+Enter sends `CSI 27 ; 2 ; 13 ~`, and after `CSI > 4 m` a carriage return.",
+				"result": "fail",
+				"detail": "Shift+Enter with the mode on: expected `CSI 27;2;13~`, got `CR`."
+			}
+		],
+		"osc-11": [
+			{
+				"check": "osc-11/query",
+				"says": "`OSC 11 ; ? ST` answers `OSC 11 ; rgb:rrrr/gggg/bbbb ST`.",
+				"result": "pass"
+			},
+			{
+				"check": "osc-11/set",
+				"says": "After `OSC 11 ; #102030 ST` the question answers `rgb:1010/2020/3030`, and after `OSC 111 ST` it answers what it did before.",
+				"result": "pass"
+			}
+		],
+		"osc-52": [
+			{
+				"check": "osc-52/set",
+				"says": "`OSC 52 ; c ; aGVsbG8= BEL` hands the emulator's clipboard the text `hello`.",
+				"result": "pass"
+			}
+		],
+		"osc-2": [
+			{
+				"check": "osc-2/title",
+				"says": "`OSC 2 ; one ST` sets the title to `one`, and `OSC 0 ; zero ST` sets it to `zero`.",
+				"result": "pass"
+			},
+			{
+				"check": "osc-2/stack",
+				"says": "`CSI 22 ; 0 t` saves the title `one`, a new title replaces it, and `CSI 23 ; 0 t` brings `one` back.",
+				"result": "pass"
+			}
+		],
+		"osc-12": [
+			{
+				"check": "osc-12/set",
+				"says": "`OSC 12 ; #ff00ff ST` gives the emulator's cursor the color `#ff00ff`, and `OSC 112 ST` puts back the color from before.",
+				"result": "pass"
+			},
+			{
+				"check": "osc-12/query",
+				"says": "After `OSC 12 ; #ff00ff ST`, `OSC 12 ; ? ST` answers `OSC 12 ; rgb:ffff/0000/ffff ST`.",
+				"result": "pass"
+			}
+		],
+		"sgr-38-2": [
+			{
+				"check": "sgr-38-2/foreground",
+				"says": "Text after `CSI 38 ; 2 ; 10 ; 20 ; 30 m` has exactly that foreground, and text after `CSI 39 m` does not.",
+				"result": "pass"
+			},
+			{
+				"check": "sgr-38-2/colon",
+				"says": "Text after `CSI 38 : 2 : : 10 : 20 : 30 m`, as ITU T.416 writes it, has exactly that foreground.",
+				"result": "pass"
+			},
+			{
+				"check": "sgr-38-2/background",
+				"says": "Text after `CSI 48 ; 2 ; 1 ; 2 ; 3 m` has exactly that background.",
+				"result": "pass"
+			}
+		],
+		"sgr-53": [
+			{
+				"check": "sgr-53/cell",
+				"says": "Text after `CSI 53 m` is overlined, and text after `CSI 55 m` is not.",
+				"result": "untestable",
+				"detail": "kitty's cells have no overline attribute."
+			},
+			{
+				"check": "sgr-53/decrqss",
+				"says": "After `CSI 53 m`, DECRQSS for `m` answers with 53 among the settings, as TermDOM asks.",
+				"result": "fail",
+				"detail": "The question: expected the form `DCS 1 $ r … 53 … m ST`, got `DCS 1$rm ST`. kitty has no overline: its SGR handler has no case for 53."
+			}
+		],
+		"xtwinops-16": [
+			{
+				"check": "xtwinops-16/reply",
+				"says": "`CSI 16 t` answers `CSI 6 ; height ; width t`, both whole numbers above 0.",
+				"result": "pass"
+			}
+		],
+		"kitty-graphics": [
+			{
+				"check": "kitty-graphics/query",
+				"says": "The query `APC G i=31, s=1, v=1, a=q, t=d, f=24 ; AAAA ST` answers `APC G i=31 ; OK ST`.",
+				"result": "pass"
+			},
+			{
+				"check": "kitty-graphics/transmit",
+				"says": "Sending a one-pixel image with `a=t, i=32` answers `APC G i=32 ; OK ST`.",
+				"result": "pass"
+			},
+			{
+				"check": "kitty-graphics/error",
+				"says": "An image that claims 2 by 2 pixels and carries one answers `APC G i=33 ; error ST`, with an error code, not OK.",
+				"result": "pass"
+			}
+		],
+		"sm-8": [
+			{
+				"check": "sm-8/form",
+				"says": "`CSI 8 $ p` answers in the standard-mode form `CSI 8 ; Ps $ y`, without the `?`.",
+				"result": "pass"
+			},
+			{
+				"check": "sm-8/set",
+				"says": "After `CSI 8 l` the mode reports off (2 or 4), and after `CSI 8 h` on (1 or 3).",
+				"result": "fail",
+				"detail": "Asked after l: expected the form `CSI 8 ; 2 $ y, or 4`, got `CSI 8;0$y`. Asked after h: expected the form `CSI 8 ; 1 $ y, or 3`, got `CSI 8;0$y`."
+			}
+		],
+		"da1": [
+			{
+				"check": "da1/reply",
+				"says": "`CSI c` answers `CSI ? Ps ; … c`, a list of numbers, and `CSI 0 c` answers the same.",
+				"result": "pass",
+				"detail": "The list has an empty parameter, which ECMA-48 reads as a default value."
+			}
+		],
+		"cpr": [
+			{
+				"check": "cpr/reply",
+				"says": "With the cursor moved to row 5, column 7, `CSI 6 n` answers `CSI 5 ; 7 R`, and at the top left `CSI 1 ; 1 R`.",
+				"result": "pass"
+			}
+		],
+		"decrqm": [
+			{
+				"check": "decrqm/private",
+				"says": "`CSI ? 2004 $ p` answers 1 after `CSI ? 2004 h` and 2 after `l`, and a mode no terminal has, 9999, answers 0.",
+				"result": "pass"
+			},
+			{
+				"check": "decrqm/standard",
+				"says": "`CSI 4 $ p`, about the standard insert mode, answers `CSI 4 ; 1 $ y` after `CSI 4 h` and `CSI 4 ; 2 $ y` after `l`.",
+				"result": "pass"
+			}
+		],
+		"decrqss": [
+			{
+				"check": "decrqss/sgr",
+				"says": "After `CSI 0 ; 1 m`, `DCS $ q m ST` answers `DCS 1 $ r … m ST` with 1, bold, among the settings.",
+				"result": "pass"
+			},
+			{
+				"check": "decrqss/rgb",
+				"says": "After `CSI 38 ; 2 ; 111 ; 122 ; 133 m`, `DCS $ q m ST` answers with that color, as TermDOM asks.",
+				"result": "pass"
+			},
+			{
+				"check": "decrqss/unknown",
+				"says": "`DCS $ q z ST`, a setting there is none of, answers `DCS 0 $ r ST`.",
+				"result": "pass"
+			}
+		],
+		"xtgettcap": [
+			{
+				"check": "xtgettcap/known",
+				"says": "`DCS + q 436f ST`, which asks for `Co`, answers `DCS 1 + r 436f = value ST` with the number of colors in hexadecimal.",
+				"result": "pass"
+			},
+			{
+				"check": "xtgettcap/unknown",
+				"says": "`DCS + q 7a7a7a ST`, a name no terminal has, answers `DCS 0 + r ST`.",
+				"result": "pass",
+				"detail": "The answer repeats the name asked for, as `DCS 0 + r 7a7a7a ST`, which XTerm Control Sequences does not show."
+			}
+		],
+		"xtversion": [
+			{
+				"check": "xtversion/reply",
+				"says": "`CSI > 0 q` answers `DCS > | text ST` with a name, and `CSI > q` answers the same.",
+				"result": "pass"
+			}
+		],
+		"esc": [
+			{
+				"check": "esc/decsc",
+				"says": "`ESC 7` saves the cursor at row 3, column 4, and `ESC 8` brings it back there after a move.",
+				"result": "pass"
+			},
+			{
+				"check": "esc/nel",
+				"says": "`ESC E`, the C1 control NEL in 7-bit form, moves the cursor to the start of the next line.",
+				"result": "pass"
+			},
+			{
+				"check": "esc/ris",
+				"says": "`ESC c` clears the screen and puts the cursor at the top left.",
+				"result": "pass"
+			},
+			{
+				"check": "esc/decaln",
+				"says": "`ESC # 8`, an escape sequence with an intermediate byte, fills the screen with `E`.",
+				"result": "pass"
+			},
+			{
+				"check": "esc/again",
+				"says": "What a second ESC in the middle of an escape sequence does: `a`, `ESC`, `ESC [ 4 G`, `b`. In DEC's terminals it starts a new sequence, which moves `b` to column 4.",
+				"result": "observed",
+				"detail": "The first row: `a[4Gb`."
+			}
+		],
+		"csi": [
+			{
+				"check": "csi/default",
+				"says": "An empty parameter means the default: `CSI ; 5 H` moves to row 1, column 5, and `CSI 3 ; H` to row 3, column 1.",
+				"result": "pass"
+			},
+			{
+				"check": "csi/unknown",
+				"says": "`CSI 5 _`, whose final byte no function has, prints nothing, answers nothing, and leaves `CSI 5 G` after it working.",
+				"result": "pass"
+			},
+			{
+				"check": "csi/colon",
+				"says": "`CSI 38 : 2 : : 10 : 20 : 30 m`, with `:` between the parts of one parameter, gives text the same color as `CSI 38 ; 2 ; 10 ; 20 ; 30 m`.",
+				"result": "pass"
+			},
+			{
+				"check": "csi/can",
+				"says": "CAN in the middle of a control sequence abandons it, so `CSI 5`, CAN, `G` prints `G`.",
+				"result": "pass"
+			},
+			{
+				"check": "csi/c1",
+				"says": "What 8-bit CSI does in a UTF-8 stream: `a`, then the byte 0x9B alone and `5G`, then `b`; and the same with U+009B in UTF-8, the bytes C2 9B. As CSI, it would move `b` to column 5.",
+				"result": "observed",
+				"detail": "With 0x9B: `a�5Gb`. With C2 9B: `a5Gb`."
+			}
+		],
+		"osc": [
+			{
+				"check": "osc/ends",
+				"says": "Text after `OSC 2 ; x BEL` and after `OSC 2 ; y ST` prints, so each ending ends the string.",
+				"result": "pass"
+			},
+			{
+				"check": "osc/title",
+				"says": "`OSC 2 ; bel BEL` sets the title to `bel`, and `OSC 2 ; st ST` sets it to `st`.",
+				"result": "pass"
+			},
+			{
+				"check": "osc/utf8",
+				"says": "`OSC 2 ; héllo 日本 ST` sets the title to `héllo 日本`, as UTF-8.",
+				"result": "pass"
+			},
+			{
+				"check": "osc/answer",
+				"says": "After `OSC 12 ; #ff00ff ST`, `OSC 12 ; ? BEL` is answered with an answer that ends with BEL, and `OSC 12 ; ? ST` with one that ends with ST, as xterm answers.",
+				"result": "pass",
+				"detail": "The answer ends with ST whichever way the question ended. ST is ECMA-48's ending, so a program that reads both is not affected."
+			}
+		],
+		"dcs": [
+			{
+				"check": "dcs/unknown",
+				"says": "`DCS 5 % w hello ST`, a string no function has, prints nothing, answers nothing, and leaves the cursor where it was.",
+				"result": "pass"
+			}
+		],
+		"apc": [
+			{
+				"check": "apc/unknown",
+				"says": "`APC hello ST`, which is not a kitty graphics command, prints nothing, answers nothing, and leaves the cursor where it was.",
+				"result": "pass"
+			}
+		],
+		"st": [
+			{
+				"check": "st/ends",
+				"says": "`ESC \\` ends an OSC, a DCS and an APC: the text after each prints.",
+				"result": "pass"
+			},
+			{
+				"check": "st/c1",
+				"says": "What 8-bit ST does in a UTF-8 stream: `a`, an OSC ended by the byte 0x9C alone, then `b`; and the same with U+009C in UTF-8, the bytes C2 9C. An ST follows each, in case the string is still open. As ST, it would leave `ab`.",
+				"result": "observed",
+				"detail": "With 0x9C: `a`. With C2 9C: `a`."
+			},
+			{
+				"check": "st/esc",
+				"says": "What ESC does to a string that has no ST: `a`, then an OSC, a DCS or an APC, then `ESC [ 4 G`, `b`, and an ST. Where ESC ends the string, `b` lands in column 4, and where it does not, `b` goes into the string.",
+				"result": "observed",
+				"detail": "After the OSC: `a`. After the DCS: `a`. After the APC: `a`."
+			},
+			{
+				"check": "st/can",
+				"says": "What CAN does to a string that has no ST: `a`, then an OSC, a DCS or an APC, then CAN, `b`, and an ST. Where CAN ends the string, `b` prints.",
+				"result": "observed",
+				"detail": "After the OSC: `a`. After the DCS: `a`. After the APC: `a`."
+			}
+		],
+		"bel": [
+			{
+				"check": "bel/alone",
+				"says": "BEL between `a` and `b` prints nothing, answers nothing, and leaves the cursor after `b`.",
+				"result": "pass"
+			}
+		]
+	}
+}

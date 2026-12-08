@@ -5,7 +5,7 @@ description: How each CSS property maps to what a terminal can draw.
 
 A terminal cell holds a character, a foreground color, a background
 color, and a few attributes. Every CSS property maps to one of those or
-does nothing. The [compatibility matrix](/compatibility/) lists which
+does nothing. The [compatibility matrix](/reference/web/) lists which
 properties are supported.
 
 ## Units

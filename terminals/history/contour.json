@@ -1,0 +1,113 @@
+{
+	"terminal": "Contour",
+	"checked": "2026-12-07",
+	"latest": "0.8.0",
+	"features": {
+		"decset-2004": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"decset-1002": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"decset-1003": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp",
+			"note": "Motion reports were fixed in 0.4.0."
+		},
+		"decset-1006": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"decset-1004": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"decset-1049": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"decset-2026": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"decset-2027": {
+			"since": "0.3.4",
+			"source": "https://github.com/contour-terminal/contour/releases/tag/v0.3.4.223",
+			"note": "0.2.0 to 0.3.3 used mode 2027 for text reflow."
+		},
+		"kitty-keyboard": {
+			"since": "0.4.0",
+			"source": "https://github.com/contour-terminal/contour/releases/tag/v0.4.0.6245"
+		},
+		"xtmodkeys": {
+			"since": "0.7.0",
+			"source": "https://github.com/contour-terminal/contour/releases/tag/v0.7.0.8982",
+			"note": "Added in 0.6.3, where CSI > 4 ; Pv m read the resource number as the value and had no effect."
+		},
+		"osc-11": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"osc-52": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp",
+			"note": "Reading added in 0.7.0, off by default."
+		},
+		"osc-2": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Functions.h"
+		},
+		"osc-12": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"sgr-38-2": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/releases/tag/v0.1.0"
+		},
+		"sgr-53": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"xtwinops-16": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"kitty-graphics": {
+			"since": "0.7.0",
+			"source": "https://github.com/contour-terminal/contour/releases/tag/v0.7.0.8982"
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://github.com/contour-terminal/contour/blob/v0.8.0.9335/src/vtbackend/core/Primitives.hpp",
+			"note": "The ANSI mode list at 0.8.0 has no mode 8."
+		},
+		"da1": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"cpr": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"decrqm": {
+			"since": "0.2.0",
+			"source": "https://github.com/contour-terminal/contour/releases/tag/v0.2.0.173"
+		},
+		"decrqss": {
+			"since": "0.1.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.1.0/src/terminal/Sequencer.cpp"
+		},
+		"xtgettcap": {
+			"since": "0.2.0",
+			"source": "https://github.com/contour-terminal/contour/blob/v0.2.0.173/src/terminal/Sequencer.cpp",
+			"note": "Behind the experimental tcap flag until 0.2.1."
+		},
+		"xtversion": {
+			"since": "0.2.0",
+			"source": "https://github.com/contour-terminal/contour/releases/tag/v0.2.0.173"
+		}
+	}
+}

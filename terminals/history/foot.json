@@ -1,0 +1,114 @@
+{
+	"terminal": "foot",
+	"checked": "2026-12-07",
+	"latest": "1.28.0",
+	"features": {
+		"decset-2004": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"decset-1002": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"decset-1003": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"decset-1006": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"decset-1004": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"decset-1049": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"decset-2026": {
+			"since": "1.8.0",
+			"source": "https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-8-0"
+		},
+		"decset-2027": {
+			"since": "1.16.0",
+			"source": "https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-16-0"
+		},
+		"kitty-keyboard": {
+			"since": "1.10.2",
+			"source": "https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-10-2",
+			"note": "Only the disambiguate flag until 1.10.3."
+		},
+		"xtmodkeys": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/input.c",
+			"note": "Always on: CSI > 4 ; 1 m is accepted and ignored. Shift/Ctrl+Enter encoded from 1.5.0; level 2 from 1.10.0."
+		},
+		"osc-11": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/osc.c"
+		},
+		"osc-52": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/osc.c",
+			"note": "Reads the clipboard too."
+		},
+		"osc-2": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/osc.c"
+		},
+		"osc-12": {
+			"since": "1.2.0",
+			"source": "https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-2-0"
+		},
+		"sgr-38-2": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"sgr-53": {
+			"since": false,
+			"source": "https://codeberg.org/dnkl/foot/src/tag/1.28.0/csi.c",
+			"note": "The SGR handler at 1.28.0 has no case for 53."
+		},
+		"xtwinops-16": {
+			"since": "1.2.0",
+			"source": "https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-2-0"
+		},
+		"kitty-graphics": {
+			"since": false,
+			"source": "https://codeberg.org/dnkl/foot/src/tag/1.28.0/vt.c",
+			"note": "APC strings are parsed and ignored at 1.28.0."
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://codeberg.org/dnkl/foot/src/tag/1.28.0/csi.c",
+			"note": "SM handles only IRM (mode 4) at 1.28.0."
+		},
+		"da1": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"cpr": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c"
+		},
+		"decrqm": {
+			"since": "0.9.0",
+			"source": "https://codeberg.org/dnkl/foot/src/tag/0.9.0/csi.c",
+			"note": "Answered every mode as reset until 1.6.0 (https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-6-0)."
+		},
+		"decrqss": {
+			"since": "1.11.0",
+			"source": "https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-11-0"
+		},
+		"xtgettcap": {
+			"since": "1.11.0",
+			"source": "https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-11-0"
+		},
+		"xtversion": {
+			"since": "1.7.0",
+			"source": "https://codeberg.org/dnkl/foot/src/branch/master/CHANGELOG.md#1-7-0"
+		}
+	}
+}

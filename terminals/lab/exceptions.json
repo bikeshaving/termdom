@@ -1,0 +1,69 @@
+[
+	{
+		"terminal": "tmux",
+		"feature": "osc-11",
+		"how": "detached",
+		"reason": "Run detached there is no outer terminal for tmux to ask, so it has no background colour to answer with."
+	},
+	{
+		"terminal": "tmux",
+		"feature": "xtmodkeys",
+		"how": "detached",
+		"needs": "extended-keys",
+		"reason": "The lab runs tmux with no config, and modifyOtherKeys needs the extended-keys option."
+	},
+	{
+		"terminal": "tmux",
+		"feature": "osc-52",
+		"how": "detached",
+		"reason": "set-clipboard defaults to external, which passes OSC 52 to the outer terminal without keeping a buffer, and run detached there is no outer terminal."
+	},
+	{
+		"terminal": "xterm.js",
+		"feature": "osc-11",
+		"how": "Headless",
+		"reason": "Headless xterm.js has no theme to answer from; the browser terminal answers."
+	},
+	{
+		"terminal": "xterm.js",
+		"feature": "xtwinops-16",
+		"how": "Headless",
+		"reason": "Off unless the embedder enables it in windowOptions, and a headless terminal has no pixels."
+	},
+	{
+		"terminal": "xterm",
+		"feature": "osc-52",
+		"measured": "no",
+		"needs": "allowWindowOps",
+		"reason": "Off by default: the selection operations are in disallowedWindowOps."
+	},
+	{
+		"terminal": "WezTerm",
+		"feature": "kitty-keyboard",
+		"measured": "no",
+		"needs": "enable_kitty_keyboard",
+		"reason": "Off by default; the lab runs WezTerm with no config."
+	},
+	{
+		"terminal": "WezTerm",
+		"feature": "kitty-graphics",
+		"measured": "no",
+		"before": "20220101-133340-7edc5b5a",
+		"needs": "enable_kitty_graphics",
+		"reason": "Off by default until 20220101-133340-7edc5b5a."
+	},
+	{
+		"terminal": "WezTerm",
+		"feature": "sm-8",
+		"measured": "no",
+		"needs": "bidi_enabled",
+		"reason": "Bidi is experimental and off unless the config turns it on."
+	},
+	{
+		"terminal": "iTerm2",
+		"feature": "sm-8",
+		"measured": "no",
+		"needs": "right-to-left support on",
+		"reason": "Takes effect only with the experimental right-to-left support turned on."
+	}
+]

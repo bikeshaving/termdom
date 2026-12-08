@@ -1,0 +1,207 @@
+name: Terminals
+
+# Runs scripts/terminal-report.ts inside real terminals, several versions
+# of each (terminals/lab/versions.ts), and proposes the reports as one pull
+# request on the terminal-lab/reports branch for a person to merge. It
+# never runs on a push or a pull request. The monthly run measures only the
+# newest version of each terminal; old versions don't change, so every
+# version runs only when someone asks, after the versions or the queries
+# change.
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: newest, all, or one terminal's name
+        default: newest
+  schedule:
+    - cron: "17 4 1 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terminals
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      linux: ${{ steps.plan.outputs.linux }}
+      macos: ${{ steps.plan.outputs.macos }}
+      windows: ${{ steps.plan.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - id: plan
+        env:
+          SCOPE: ${{ inputs.scope || 'newest' }}
+        run: bun terminals/lab/run.ts plan "$SCOPE" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.linux) }}
+    name: ${{ matrix.id }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      LAB_IMAGE: ${{ matrix.image }}
+    steps:
+      # What checkout, setup-bun and the lab need, which a bare image lacks.
+      - name: Prepare the container
+        shell: sh
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates curl git unzip xz-utils procps
+          else
+            pacman -Syu --noconfirm --needed ca-certificates curl git unzip xz procps-ng
+          fi
+
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Report
+        run: bun terminals/lab/run.ts ${{ matrix.id }} --out lab-reports --install --observe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.id }}
+          path: lab-reports/
+          if-no-files-found: error
+
+  macos:
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.macos) }}
+    name: ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Report
+        run: bun terminals/lab/run.ts ${{ matrix.id }} --out lab-reports --install --observe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.id }}
+          path: lab-reports/
+          if-no-files-found: error
+
+  # Untried: whether a Windows runner's session can show a window, and
+  # whether Bun reads a terminal's replies through ConPTY.
+  windows:
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.windows) }}
+    name: ${{ matrix.id }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Report
+        run: bun terminals/lab/run.ts ${{ matrix.id }} --out lab-reports --install
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.id }}
+          path: lab-reports/
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, linux, macos, windows]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: terminal-lab/reports
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: report-*
+          merge-multiple: true
+          path: lab-reports
+
+      - name: Compare
+        run: |
+          bun scripts/terminal-compare.ts --merge lab-reports --summary summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Propose
+        if: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          if [ -z "$(git status --porcelain -- terminals/reports)" ]; then
+            echo "No report changed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add terminals/reports
+          git commit -q -m "Update the terminal reports from the lab" \
+            -m "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # The branch is made again from main each run.
+          if old=$(git ls-remote --exit-code --heads origin "$BRANCH" | cut -f1); then
+            git push --force-with-lease="$BRANCH:$old" origin "$BRANCH"
+          else
+            git push origin "$BRANCH"
+          fi
+          {
+            echo "From [run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). Check the contradictions against terminals/history/ before merging."
+            echo
+            head -c 60000 summary.md
+          } > body.md
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --body-file body.md
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "Terminal reports from the lab" --body-file body.md
+          fi

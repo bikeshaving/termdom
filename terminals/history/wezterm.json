@@ -1,0 +1,114 @@
+{
+	"terminal": "WezTerm",
+	"checked": "2026-12-07",
+	"latest": "20240203-110809-5046fc22",
+	"features": {
+		"decset-2004": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs"
+		},
+		"decset-1002": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs"
+		},
+		"decset-1003": {
+			"since": "20200620-160318-e00b076c",
+			"source": "https://github.com/wezterm/wezterm/commit/afe0475ced9123ad430cbfdf966014dac9c15623",
+			"note": "Earlier releases parsed the mode and ignored it."
+		},
+		"decset-1006": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs"
+		},
+		"decset-1004": {
+			"since": "20200718-095447-d2315640",
+			"source": "https://wezterm.org/changelog.html#20200718-095447-d2315640",
+			"note": "Local sessions only at first, not multiplexer ones."
+		},
+		"decset-1049": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs"
+		},
+		"decset-2026": {
+			"since": "20210814-124438-54e29167",
+			"source": "https://wezterm.org/changelog.html#20210814-124438-54e29167"
+		},
+		"decset-2027": {
+			"since": "20240127-113634-bbcac864",
+			"source": "https://github.com/wezterm/wezterm/commit/33e727b0741c7027c2e799d3e0b089481e9e32fd",
+			"note": "Reported as permanently set; clustering is always on."
+		},
+		"kitty-keyboard": {
+			"since": "20220624-141144-bd1b7c5d",
+			"source": "https://wezterm.org/changelog.html#20220624-141144-bd1b7c5d",
+			"note": "Off by default; set enable_kitty_keyboard."
+		},
+		"xtmodkeys": {
+			"since": "20221119-145034-49b9839f",
+			"source": "https://wezterm.org/changelog.html#20221119-145034-49b9839f"
+		},
+		"osc-11": {
+			"since": "20190602-182820-c0e3bdf",
+			"source": "https://github.com/wezterm/wezterm/commit/99919dc807aa459ca5c7d87e0dc4dacbe548a796"
+		},
+		"osc-52": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs",
+			"note": "Write only; queries are ignored as of the latest release."
+		},
+		"osc-2": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs"
+		},
+		"osc-12": {
+			"since": "20190602-182820-c0e3bdf",
+			"source": "https://github.com/wezterm/wezterm/commit/8f8d03fc053f6967f3eee860125a0924421e88f0"
+		},
+		"sgr-38-2": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs"
+		},
+		"sgr-53": {
+			"since": "20200718-095447-d2315640",
+			"source": "https://wezterm.org/changelog.html#20200718-095447-d2315640"
+		},
+		"xtwinops-16": {
+			"since": "20200620-160318-e00b076c",
+			"source": "https://github.com/wezterm/wezterm/commit/ff9151bb9b648c11d120023a73e42837490fad0b"
+		},
+		"kitty-graphics": {
+			"since": "20210814-124438-54e29167",
+			"source": "https://github.com/wezterm/wezterm/blob/20210814-124438-54e29167/term/src/terminalstate/kitty.rs",
+			"note": "Off by default until 20220101-133340-7edc5b5a."
+		},
+		"sm-8": {
+			"since": "20220319-142410-0fcdea07",
+			"source": "https://github.com/wezterm/wezterm/blob/20220319-142410-0fcdea07/term/src/terminalstate/mod.rs#L1483",
+			"note": "Bidi support is experimental and has to be enabled in the config."
+		},
+		"da1": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs"
+		},
+		"cpr": {
+			"since": "20190324-160658-560087c",
+			"source": "https://github.com/wezterm/wezterm/blob/20190324-160658-560087c/term/src/terminalstate.rs"
+		},
+		"decrqm": {
+			"since": "20210814-124438-54e29167",
+			"source": "https://github.com/wezterm/wezterm/commit/365a68dfb83c827d0154abc1f05b4a52697cf1a2"
+		},
+		"decrqss": {
+			"since": "20200620-160318-e00b076c",
+			"source": "https://github.com/wezterm/wezterm/commit/b69c9b1c70070f358afaadc6db4a52107abfae99"
+		},
+		"xtgettcap": {
+			"since": "20210814-124438-54e29167",
+			"source": "https://github.com/wezterm/wezterm/commit/6ddc8afc6456f535a7b717a784fdac21e1a4a61e"
+		},
+		"xtversion": {
+			"since": "20200505-083000-e6d9183e",
+			"source": "https://github.com/wezterm/wezterm/commit/132529cfd586ce5b5b3a491cebd12e10aa926ba2"
+		}
+	}
+}

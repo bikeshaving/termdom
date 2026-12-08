@@ -1,0 +1,122 @@
+{
+	"terminal": "tmux",
+	"checked": "2026-12-07",
+	"latest": "3.8",
+	"features": {
+		"decset-2004": {
+			"since": "1.7",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L2734"
+		},
+		"decset-1002": {
+			"since": "1.5",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L2824"
+		},
+		"decset-1003": {
+			"since": "2.4",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L2391",
+			"note": "First added in 1.5, removed in 2.0 (commit 1ac96200), and added back in 2.4."
+		},
+		"decset-1006": {
+			"since": "1.8",
+			"source": "https://github.com/tmux/tmux/commit/67b4d5b6094c8845af344d1386bb3fed86f54b5a"
+		},
+		"decset-1004": {
+			"since": "1.8",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L2700"
+		},
+		"decset-1049": {
+			"since": "1.0",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L3131"
+		},
+		"decset-2026": {
+			"since": "3.7",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L549",
+			"note": "3.2 began using synchronized updates on the outer terminal for its own redraws; programs inside could not set the mode until 3.7."
+		},
+		"decset-2027": {
+			"since": false,
+			"source": "https://github.com/tmux/tmux/blob/3.8/input.c#L2022",
+			"note": "The private-mode handler at the 3.8 tag has no case for 2027."
+		},
+		"kitty-keyboard": {
+			"since": false,
+			"source": "https://github.com/tmux/tmux/blob/3.8/input.c#L305",
+			"note": "The CSI dispatch table at the 3.8 tag has no CSI > u, CSI < u, CSI = u or CSI ? u entry."
+		},
+		"xtmodkeys": {
+			"since": "3.2",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L1371",
+			"note": "Needs the extended-keys option; 3.5 reworked it to match xterm and accept mode 2."
+		},
+		"osc-11": {
+			"since": "3.2",
+			"source": "https://github.com/tmux/tmux/commit/f08bfa7cd13f605396ac7e2810b8fa516f8e11bd",
+			"note": "Answered only when tmux knows a colour until 3.4, which asks the outer terminal."
+		},
+		"osc-52": {
+			"since": "2.4",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L2390",
+			"note": "Programs' OSC 52 is ignored unless set-clipboard is on; it has defaulted to external since 2.6. Sets a tmux buffer and, if on, the outer clipboard. Reads are answered from the newest buffer since 3.3; get-clipboard (3.7, default buffer) can ask the outer terminal."
+		},
+		"osc-2": {
+			"since": "0.1",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L4378",
+			"note": "Sets the pane title, which reaches the outer terminal only with set-titles."
+		},
+		"osc-12": {
+			"since": "1.5",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L2884"
+		},
+		"sgr-38-2": {
+			"since": "2.2",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L2482",
+			"note": "Drawn in 24-bit only when the outer terminal is marked with Tc or RGB."
+		},
+		"sgr-53": {
+			"since": "3.0",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L1855",
+			"note": "The outer terminal needs the Smol capability."
+		},
+		"xtwinops-16": {
+			"since": "3.4",
+			"source": "https://github.com/tmux/tmux/commit/d394293ba59fc932085eb8c01592822a9b1ec1f7"
+		},
+		"kitty-graphics": {
+			"since": false,
+			"source": "https://github.com/tmux/tmux/blob/3.8/input.c#L2794",
+			"note": "At the 3.8 tag an APC string sets the pane title."
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://github.com/tmux/tmux/blob/3.8/input.c#L1998",
+			"note": "The ANSI-mode handler at the 3.8 tag handles only modes 4 and 34."
+		},
+		"da1": {
+			"since": "1.0",
+			"source": "https://github.com/tmux/tmux/blob/1.0/input.c#L957"
+		},
+		"cpr": {
+			"since": "0.1",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L4304"
+		},
+		"decrqm": {
+			"since": "3.6",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L680",
+			"note": "3.6 answers only a few modes; 3.7 adds 2026 and others."
+		},
+		"decrqss": {
+			"since": "3.6",
+			"source": "https://github.com/tmux/tmux/blob/3.8/CHANGES#L680",
+			"note": "Only the cursor style (SP q) is answered."
+		},
+		"xtgettcap": {
+			"since": false,
+			"source": "https://github.com/tmux/tmux/blob/3.8/input.c#L2620",
+			"note": "The DCS handler at the 3.8 tag answers only DECRQSS and passthrough."
+		},
+		"xtversion": {
+			"since": "3.2",
+			"source": "https://github.com/tmux/tmux/commit/9dd58470e41bfb5b9d74028eed73f502e71152f0"
+		}
+	}
+}

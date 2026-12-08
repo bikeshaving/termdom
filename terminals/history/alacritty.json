@@ -1,0 +1,119 @@
+{
+	"terminal": "Alacritty",
+	"checked": "2026-12-07",
+	"latest": "0.17.0",
+	"features": {
+		"decset-2004": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/term/mod.rs"
+		},
+		"decset-1002": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/term/mod.rs"
+		},
+		"decset-1003": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/term/mod.rs"
+		},
+		"decset-1006": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/term/mod.rs"
+		},
+		"decset-1004": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/term/mod.rs"
+		},
+		"decset-1049": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/term/mod.rs"
+		},
+		"decset-2026": {
+			"since": "0.13.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/CHANGELOG.md?plain=1#L261",
+			"note": "0.8.0 to 0.12 used the DCS = 1 s form instead."
+		},
+		"decset-2027": {
+			"since": false,
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/extra/man/alacritty-escapes.7.scd",
+			"note": "Not in the documented list of private modes."
+		},
+		"kitty-keyboard": {
+			"since": "0.13.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/CHANGELOG.md?plain=1#L243"
+		},
+		"xtmodkeys": {
+			"since": false,
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/extra/man/alacritty-escapes.7.scd",
+			"note": "Not in the documented list; vte parses it but Alacritty does not act on it."
+		},
+		"osc-11": {
+			"since": "0.3.3",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/CHANGELOG.md?plain=1#L1073"
+		},
+		"osc-52": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/ansi.rs",
+			"note": "Reading added in 0.4.0 and off by default since 0.13.0."
+		},
+		"osc-2": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/ansi.rs"
+		},
+		"osc-12": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/ansi.rs",
+			"note": "Took effect only when the config set cursor colors; broken in some 0.3.x releases and fixed in 0.4.0."
+		},
+		"sgr-38-2": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/ansi.rs"
+		},
+		"sgr-53": {
+			"since": false,
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/extra/man/alacritty-escapes.7.scd",
+			"note": "Listed as rejected."
+		},
+		"xtwinops-16": {
+			"since": false,
+			"source": "https://github.com/alacritty/vte/blob/v0.15.0/src/ansi.rs#L1739",
+			"note": "CSI t handles only 14, 18, 22 and 23."
+		},
+		"kitty-graphics": {
+			"since": false,
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/extra/man/alacritty-escapes.7.scd",
+			"note": "No APC sequences are listed."
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/extra/man/alacritty-escapes.7.scd",
+			"note": "CSI h supports only modes 4 and 20."
+		},
+		"da1": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/term/mod.rs"
+		},
+		"cpr": {
+			"since": "0.2.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.2.0/src/term/mod.rs"
+		},
+		"decrqm": {
+			"since": "0.13.0",
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/CHANGELOG.md?plain=1#L242"
+		},
+		"decrqss": {
+			"since": false,
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/extra/man/alacritty-escapes.7.scd",
+			"note": "The only DCS listed is DCS = s, rejected."
+		},
+		"xtgettcap": {
+			"since": false,
+			"source": "https://github.com/alacritty/alacritty/blob/v0.17.0/extra/man/alacritty-escapes.7.scd",
+			"note": "The only DCS listed is DCS = s, rejected."
+		},
+		"xtversion": {
+			"since": false,
+			"source": "https://github.com/alacritty/vte/blob/v0.15.0/src/ansi.rs#L1711",
+			"note": "The CSI q handler accepts only the space intermediate (DECSCUSR)."
+		}
+	}
+}
