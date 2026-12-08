@@ -7587,6 +7587,7 @@ function attachMarkerToElement(cascade: Cascade, element: Element): void {
 }
 
 const FOCUS_STATES = ["focus", "focus-within", "focus-visible"];
+const FOCUS_WITHIN = ["focus-within"];
 
 function isListElement(element: Element): boolean {
 	const name = getHTMLLocalName(element);
@@ -8072,8 +8073,16 @@ export class Cascade {
 				changed.add(node);
 			}
 		}
+		// Above the elements, only :focus-within changes, but for a shadow
+		// host, which matches :focus while its tree holds the focus.
 		for (const node of changed) {
-			invalidateForState(this, node, FOCUS_STATES);
+			invalidateForState(
+				this,
+				node,
+				elements.includes(node) || getShadowRoot(node) !== null
+					? FOCUS_STATES
+					: FOCUS_WITHIN,
+			);
 		}
 		if (FOCUS_STATES.some((state) => hasStateRules(this, state))) {
 			restyleHasStateAnchors(this, changed);
@@ -9563,6 +9572,74 @@ function addFlatDescendants(element: Element, found: Element[]): Element[] {
 	return found;
 }
 
+// The descendants a change to these states on the element can restyle:
+// none, as an empty list, those the subjects name, or any, as null.
+function getStateSubjects(
+	cascade: Cascade,
+	element: Element,
+	states: readonly string[],
+): StateAnchor[] | null {
+	parseStylesheetsIfStale(cascade);
+	const subjects: StateAnchor[] = [];
+	for (const state of states) {
+		for (const anchor of cascade.summary.descendantPseudoClasses.get(state) ??
+			[]) {
+			if (couldAnchor(element, anchor)) {
+				if (anchor.reach == null) {
+					return null;
+				}
+				subjects.push(anchor.reach);
+			}
+		}
+	}
+	return subjects;
+}
+
+// Each element under `root`, its shadow trees' included, that a subject
+// names, or that is a child of one whose display blockifies it.
+function restyleSubjectsUnder(
+	cascade: Cascade,
+	root: Element,
+	subjects: readonly StateAnchor[],
+): void {
+	const visit = (top: Element, self: boolean): void => {
+		for (
+			let node: Element | null = top;
+			node !== null;
+			node = nextElementUnder(node, top)
+		) {
+			if (node !== root || !self) {
+				const parent = flatParentElement(node);
+				const named = subjects.filter(
+					(subject) =>
+						couldAnchor(node!, subject) ||
+					(subject.children === true &&
+						parent !== null &&
+						(parent === root || couldAnchor(parent, subject))),
+				);
+				if (named.some((subject) => subject.subtree === true)) {
+					invalidateSubtree(cascade, node);
+					node = lastElementUnder(node);
+					continue;
+				}
+				if (named.length > 0) {
+					invalidateElementCaches(cascade, node);
+					attachPseudoElementsToElement(cascade, node);
+				}
+			}
+			const shadow = getShadowRoot(node);
+			for (
+				let child = shadow?.firstElementChild ?? null;
+				child !== null;
+				child = child.nextElementSibling
+			) {
+				visit(child as Element, false);
+			}
+		}
+	};
+	visit(root, true);
+}
+
 function reachesSiblings(
 	cascade: Cascade,
 	element: Element,
@@ -9571,20 +9648,6 @@ function reachesSiblings(
 	parseStylesheetsIfStale(cascade);
 	return states.some((state) =>
 		cascade.summary.siblingPseudoClasses
-			.get(state)?.some((anchor) => couldAnchor(element, anchor)),
-	);
-}
-
-// Whether a change to any of these states on the element can restyle
-// its descendants, or its later siblings, under the rules as parsed.
-function reachesDescendants(
-	cascade: Cascade,
-	element: Element,
-	states: readonly string[],
-): boolean {
-	parseStylesheetsIfStale(cascade);
-	return states.some((state) =>
-		cascade.summary.descendantPseudoClasses
 			.get(state)?.some((anchor) => couldAnchor(element, anchor)),
 	);
 }
@@ -9689,7 +9752,12 @@ function invalidateForState(
 	element: Element,
 	states: readonly string[],
 ): void {
-	if (reachesDescendants(cascade, element, states)) {
+	const subjects = getStateSubjects(cascade, element, states);
+	if (subjects !== null && subjects.length > 0) {
+		invalidateElementCaches(cascade, element);
+		attachPseudoElementsToElement(cascade, element);
+		restyleSubjectsUnder(cascade, element, subjects);
+	} else if (subjects === null) {
 		invalidateSubtree(cascade, element);
 		const shadowRoot = getShadowRoot(element);
 		if (shadowRoot) {
@@ -12385,6 +12453,15 @@ function invalidateSubtree(
 	}
 }
 
+// The last element in tree order under `node`, or `node` itself.
+function lastElementUnder(node: Element): Element {
+	let last = node;
+	while (last.lastElementChild !== null) {
+		last = last.lastElementChild as Element;
+	}
+	return last;
+}
+
 // The element after `node` in tree order, never leaving `root`. A walk
 // rather than a query, which would build a list of the whole subtree.
 function nextElementUnder(node: Element, root: Element): Element | null {
@@ -13929,6 +14006,12 @@ interface StateAnchor {
 	// Whether the element's children restyle with it, as a display change
 	// blockifies them.
 	children?: boolean;
+	// For a state tested above a rule's subject, the descendants it can
+	// restyle, or null for any.
+	reach?: StateAnchor | null;
+	// Whether the element's descendants restyle with it, as what it
+	// inherits.
+	subtree?: boolean;
 	tag: string | null;
 	classes: string[];
 	ids: string[];
@@ -14547,6 +14630,15 @@ function indexReachingKeys(
 	}
 	const last = inherits ? count : count - 1;
 	const compoundNames: string[][] = [];
+	// The descendants a state above the subject can restyle: those the
+	// subject's keys name, or any when they cannot tell.
+	const subject = getStateAnchor(compounds[count - 1]);
+	const subjectCompound = complex.compounds[count - 1];
+	const stateReach: StateAnchor | null =
+		subject.anyElement ||
+		getSiblingRequiredKeys(subjectCompound).length === 0
+			? null
+			: {...subject, children: blockifies, subtree: subjectInherits};
 	for (let i = 0; i < count; i++) {
 		const nested = compounds[i];
 		const nestedNames = names.length === 0
@@ -14578,7 +14670,10 @@ function indexReachingKeys(
 			const reachesAny = inner && places.elsewhere.has(name);
 			const named = reachesAny ? anchor : ownAnchor;
 			if (i < last || reachesAny) {
-				addStateAnchor(cascade.summary.descendantPseudoClasses, name, named);
+				addStateAnchor(cascade.summary.descendantPseudoClasses, name, {
+					...named,
+					reach: i < count - 1 && !reachesAny ? stateReach : null,
+				});
 			}
 			if (isSiblingCombinator(complex.combinators[i]) || reachesAny) {
 				addStateAnchor(cascade.summary.siblingPseudoClasses, name, named);

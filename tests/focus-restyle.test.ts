@@ -344,7 +344,7 @@ test("a focus move restyles the two chains, not the document", async () => {
 		html(
 			".r:focus:not(.e .r:active) + .icon { color: rgb(255, 0, 0) }" +
 				".r:active:not(.e .r:focus) + .icon { font-weight: bold }" +
-				".item:has(.r:focus-visible + .icon) .icon { padding-left: 1px }",
+				".item:has(.r:focus-within + .icon) .icon { padding-left: 1px }",
 			`<main id=main>${items}</main>`,
 		),
 	);
@@ -577,4 +577,69 @@ test("state and attribute changes restyle what they reach", async () => {
 	expect(await restyled(() => document.getElementById("m3")!.dataset.y = "1"))
 		.toEqual([]);
 	dom.dispose();
+});
+
+// A :focus rule naming no keys that sets an inherited property, as
+// CodeMirror's `.cm-content :focus { caret-color }`, reaches the focused
+// element's subtree. The ancestors change only :focus-within, and the body
+// standing in for no focus matches no :focus to lose.
+const KEYLESS_CSS =
+	":focus { caret-color: rgb(255, 0, 0) }" +
+	":focus-within > .lab { font-weight: bold }" +
+	"x-card:focus .lab { color: rgb(0, 0, 255) }";
+
+function buildKeyless(document: Document): void {
+	document.head.innerHTML = `<style>${KEYLESS_CSS}</style>`;
+	document.body.innerHTML =
+		"<main id=main><div id=row><a href=#x id=a>a<i>i</i></a>" +
+		"<span class=lab id=lab>l</span></div><a href=#y id=b>b</a>" +
+		"<x-card id=c><span class=lab id=lc>l</span></x-card></main>";
+	const shadow = document.getElementById("c")!.attachShadow({mode: "open"});
+	shadow.innerHTML =
+		"<style>:host(:focus) .in { color: rgb(255, 0, 0) }</style>" +
+		"<span tabindex=0 id=s class=in>s</span><slot></slot>";
+}
+
+test("a keyless :focus rule follows the focus without the document", async () => {
+	await walkFocus(buildKeyless, [["a"], ["c", "s"], ["b"], null, ["c", "s"]]);
+});
+
+test("a keyless :focus rule restyles the focused subtree, not each ancestor's", async () => {
+	const {dom, document, terminal} = await mount(buildKeyless);
+	const restyled = restyleRecorder(dom);
+	const chain = ["html", "body", "main"];
+	expect(await restyled(() => document.getElementById("a")!.focus()))
+		.toEqual([...chain, "row", "a", "i", "lab", "lc"]);
+	expect(await restyled(() => document.getElementById("b")!.focus()))
+		.toEqual([...chain, "row", "a", "i", "lab", "b", "lc"]);
+	expect(await restyled(() => document.getElementById("b")!.blur()))
+		.toEqual([...chain, "lab", "b", "lc"]);
+	// A press and the terminal's focus report, with nothing focused.
+	expect(
+		await restyled(() => {
+			void send(terminal, "\x1b[<0;30;8M\x1b[<0;30;8m");
+		}),
+	).toEqual(["html", "body"]);
+	expect(
+		await restyled(() => {
+			(terminal.stdin as unknown as {simulateResponse(data: string): void})
+				.simulateResponse("\x1b[O");
+		}),
+	).toEqual([]);
+	dom.dispose();
+});
+
+test(":focus-within above a subject restyles what the subject passes on", async () => {
+	const row = (n: number): string =>
+		`<div class=row id=row${n}><button id=r${n}>x</button>` +
+		`<span class=lab id=lab${n}><i id=li${n}>i</i></span>` +
+		`<div class=box id=box${n}><span id=bs${n}>s</span></div></div>`;
+	await walkFocus(
+		html(
+			".row:focus-within > .lab { color: rgb(255, 0, 0) }" +
+				".row:focus-within > .box { display: flex }",
+			row(1) + row(2),
+		),
+		[["r1"], ["r2"], null],
+	);
 });

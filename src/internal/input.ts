@@ -13,6 +13,7 @@ import {
 	getDrawnFrameDocument,
 	getEditingHost,
 	getFocusedElement,
+	getFocusHolder,
 	getFrameOwner,
 	getKeyboardActivation,
 	getKeyTarget,
@@ -1592,7 +1593,7 @@ function dispatchPress(
 	input.popoverPressTarget = lightDismissPress(target);
 	input.textControlDragAnchor = null;
 	if (setDocumentFocusVisible(input.document, false)) {
-		input.cascade.handleFocusChange(getFocusedElement(input.document));
+		input.cascade.handleFocusChange(getFocusHolder(input.document));
 		requestRender(input.document);
 	}
 	const mousedown = constructInternal(() =>
@@ -1796,7 +1797,7 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 	const keyCode = getLegacyKeyCode(keyName);
 
 	if (setDocumentFocusVisible(input.document, true)) {
-		input.cascade.handleFocusChange(getFocusedElement(input.document));
+		input.cascade.handleFocusChange(getFocusHolder(input.document));
 		requestRender(input.document);
 	}
 
