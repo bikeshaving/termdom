@@ -40,3 +40,137 @@ test("a selection reads the rendered text between its ends, shadow content inclu
 		.toBe("one two\nmid bold\nthree four\nlight ylight x\ntail end");
 	dom.dispose();
 });
+
+// A drag's release asks only whether the selection holds any text, and
+// gives the answer toString() would.
+test("selectsText answers as toString() does, whatever the selection holds", async () => {
+	const {selectsText} = await import("../src/internal/dom.ts");
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 20}).transport,
+	});
+	const {document, window} = dom;
+	document.body.innerHTML =
+		"<p id=a>one two</p>   \n  <p id=b>three</p>" +
+		"<p id=n style=\"user-select: none\">locked</p>" +
+		"<p id=h style=\"display: none\">hidden</p>" +
+		"<p id=v style=\"visibility: hidden\">unseen</p>" +
+		"<p id=w>x<br id=br>y</p>" +
+		"<details id=d><summary>sum</summary><p id=dp>closed</p></details>" +
+		"<div id=host></div>" +
+		"<div id=slots><span id=x slot=x>light x</span><span id=y slot=y>light y</span></div>" +
+		"<p id=after>after</p>";
+	document.getElementById("host")!.attachShadow({mode: "open"}).innerHTML =
+		"<p id=s>shadow text</p><p id=s2>more</p><p id=s3>last</p>" +
+		"<div id=inner><span id=sa slot=a>aa</span><span id=sb slot=b>bb</span></div>";
+	document.getElementById("host")!.shadowRoot!.getElementById("inner")!
+		.attachShadow({mode: "open"}).innerHTML =
+		"<slot name=b></slot><slot name=a></slot>";
+	document.getElementById("slots")!.attachShadow({mode: "open"}).innerHTML =
+		"<p><slot name=y></slot></p><p><slot name=x></slot></p>";
+	dom.attach();
+	await nextFrame(dom);
+	const selection = window.getSelection()!;
+	const byId = (id: string): Element =>
+		document.getElementById(id) ??
+			document.getElementById("host")!.shadowRoot!.getElementById(id)!;
+	const text = (id: string): Node => byId(id).firstChild!;
+	const gap = byId("a").nextSibling!;
+	const cases: Array<[string, Node, number, Node, number]> = [
+		["collapsed", text("a"), 2, text("a"), 2],
+		["in one node", text("a"), 1, text("a"), 3],
+		["one whole node", text("a"), 0, text("a"), 7],
+		["collapsed white space alone", gap, 0, gap, 5],
+		["a block's end to the white space after it", text("a"), 7, gap, 0],
+		["white space to the start of the next block", gap, 0, text("b"), 0],
+		["end of one block to the start of the next", text("a"), 7, text("b"), 0],
+		["across blocks", text("a"), 4, text("b"), 2],
+		["user-select: none", text("n"), 0, text("n"), 6],
+		["display: none", text("h"), 0, text("h"), 6],
+		["visibility: hidden", text("v"), 0, text("v"), 6],
+		["around a <br>", byId("w"), 1, byId("w"), 2],
+		["a closed details' content", text("dp"), 0, text("dp"), 6],
+		["text in a shadow tree", text("s"), 2, text("s"), 8],
+		["collapsed in a shadow tree", text("s"), 2, text("s"), 2],
+		["across shadow blocks", text("s"), 3, text("s2"), 2],
+		["a shadow block's end to the next's start", text("s"), 11, text("s2"), 0],
+		["over a whole shadow block", text("s"), 11, text("s3"), 0],
+		["the first slotted, shown second", byId("slots"), 0, byId("slots"), 1],
+		["the second slotted, shown first", byId("slots"), 1, byId("slots"), 2],
+		["slotted text to the text after", text("x"), 2, text("after"), 2],
+		["shadow ends shown in the other order", text("sa"), 1, text("sb"), 1],
+		["an element's whole content", byId("w"), 0, byId("w"), 3],
+		["hidden and locked together", text("n"), 0, text("h"), 6],
+	];
+	const answers: string[] = [];
+	for (const [name, start, startOffset, end, endOffset] of cases) {
+		selection.setBaseAndExtent(start, startOffset, end, endOffset);
+		answers.push(`${name}: ${selectsText(selection)}`);
+		expect(answers.at(-1)).toBe(`${name}: ${selection.toString() !== ""}`);
+	}
+	dom.dispose();
+});
+
+test("selectsText stops at the first text a long selection holds", async () => {
+	const {selectsText} = await import("../src/internal/dom.ts");
+	const {_} = await import("../src/internal/slots.ts");
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 20}).transport,
+	});
+	const {document, window} = dom;
+	document.body.innerHTML = Array.from(
+		{length: 400},
+		(_, i) => `<p>line ${i}</p>`,
+	).join("");
+	dom.attach();
+	await nextFrame(dom);
+	const layout = (_(document as never) as {
+		extra: {layout: {lineFragments: (node: Node) => unknown[]}};
+	}).extra.layout;
+	const read = layout.lineFragments.bind(layout);
+	let reads = 0;
+	layout.lineFragments = (node) => {
+		reads++;
+		return read(node);
+	};
+	const paragraphs = document.querySelectorAll("p");
+	const selection = window.getSelection()!;
+	selection.setBaseAndExtent(paragraphs[0].firstChild!, 2, paragraphs[399], 1);
+	expect(selectsText(selection)).toBe(true);
+	expect(reads).toBeLessThan(5);
+	dom.dispose();
+});
+
+test("selectsText reads a long shadow tree only between the selection's ends", async () => {
+	const {selectsText} = await import("../src/internal/dom.ts");
+	const {_} = await import("../src/internal/slots.ts");
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 20}).transport,
+	});
+	const {document, window} = dom;
+	document.body.innerHTML = "<div id=host></div>";
+	const shadow = document.getElementById("host")!.attachShadow({mode: "open"});
+	shadow.innerHTML = Array.from({length: 400}, (_, i) => `<p>line ${i}</p>`)
+		.join("");
+	dom.attach();
+	await nextFrame(dom);
+	const layout = (_(document as never) as {
+		extra: {layout: {lineFragments: (node: Node) => unknown[]}};
+	}).extra.layout;
+	const read = layout.lineFragments.bind(layout);
+	let reads = 0;
+	layout.lineFragments = (node) => {
+		reads++;
+		return read(node);
+	};
+	const paragraphs = shadow.querySelectorAll("p");
+	const selection = window.getSelection()!;
+	selection.setBaseAndExtent(
+		paragraphs[390].firstChild!,
+		2,
+		paragraphs[392].firstChild!,
+		1,
+	);
+	expect(selectsText(selection)).toBe(true);
+	expect(reads).toBeLessThan(5);
+	dom.dispose();
+});
