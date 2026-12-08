@@ -211,3 +211,22 @@ test("History and PopStateEvent are the window's interfaces", () => {
 	expect(window.history.scrollRestoration).toBe("manual");
 	dom.dispose();
 });
+
+test("a fragment restyles every element :target matches where an id repeats", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 3});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {window, document} = dom;
+	document.head.innerHTML = "<style>:target { color: rgb(255, 0, 0) }</style>";
+	document.body.innerHTML = "<span id=z>one</span><span id=z>two</span>";
+	dom.attach();
+	const spans = [...document.querySelectorAll("span")];
+	const colors = (): string[] =>
+		spans.map((span) => window.getComputedStyle(span).color);
+	expect(colors()).toEqual(["rgb(0, 0, 0)", "rgb(0, 0, 0)"]);
+	window.location.hash = "z";
+	expect(spans.map((span) => span.matches(":target"))).toEqual([true, true]);
+	expect(colors()).toEqual(["rgb(255, 0, 0)", "rgb(255, 0, 0)"]);
+	window.location.hash = "";
+	expect(colors()).toEqual(["rgb(0, 0, 0)", "rgb(0, 0, 0)"]);
+	dom.dispose();
+});

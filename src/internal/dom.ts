@@ -36990,18 +36990,6 @@ export function isTargetElement(element: Element): boolean {
 	);
 }
 
-// The element the URL's fragment names, or null (HTML's indicated part).
-function getTargetElement(document: Document): Element | null {
-	for (const node of descendants(document)) {
-		if (
-			getNodeType(node) === ELEMENT_NODE && isTargetElement(node as Element)
-		) {
-			return node as Element;
-		}
-	}
-	return null;
-}
-
 // The part of a URL before its fragment, which is what a same-document
 // navigation keeps.
 function withoutFragment(url: string): string {
@@ -37033,18 +37021,33 @@ export function setDocumentURL(document: Document, url: string): void {
 	extra.targetFragment = {raw, decoded};
 }
 
-// Gives the document its new URL and makes the element the fragment names
-// the target, restyling the one :target matched and the one it matches.
-function moveToURL(document: Document, url: string): Element | null {
-	const previous = getTargetElement(document);
-	setDocumentURL(document, url);
-	const next = getTargetElement(document);
-	for (const element of [previous, next]) {
-		if (element !== null) {
-			stateChanged(element, ["target", "target-within"]);
+// Every element :target matches, which is each one the fragment names
+// where a document repeats an id. The first is the element the URL
+// indicates (HTML's indicated part).
+function getTargetElements(document: Document): Element[] {
+	const targets: Element[] = [];
+	if (_(document).extra.targetFragment != null) {
+		for (const node of descendants(document)) {
+			if (
+				getNodeType(node) === ELEMENT_NODE && isTargetElement(node as Element)
+			) {
+				targets.push(node as Element);
+			}
 		}
 	}
-	return next;
+	return targets;
+}
+
+// Gives the document its new URL and makes the element the fragment names
+// the target, restyling what :target matched and what it matches.
+function moveToURL(document: Document, url: string): Element | null {
+	const previous = getTargetElements(document);
+	setDocumentURL(document, url);
+	const next = getTargetElements(document);
+	for (const element of new Set([...previous, ...next])) {
+		stateChanged(element, ["target", "target-within"]);
+	}
+	return next[0] ?? null;
 }
 
 function queueHashChange(
