@@ -279,3 +279,15 @@ test("an element that stops being a list item loses its inside marker", async ()
 	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
 	termdom.dispose();
 });
+
+test("a removed sheet takes the ::after its :has() rule gave, though the content counts", async () => {
+	const {termdom, terminal, document} = await mount(
+		":first-child + :has(.a)::after { content: counter(c) '.' }",
+		"<span class=a></span>",
+	);
+	expect(terminal.getScreenContents()).toContain("0.");
+	document.querySelector("style")!.remove();
+	await nextFrame(termdom);
+	expect(terminal.getScreenContents()).not.toContain("0.");
+	termdom.dispose();
+});

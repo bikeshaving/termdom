@@ -24360,6 +24360,11 @@ export class HTMLStyleElement extends HTMLElement {
 	}
 }
 
+/** Whether a style element joined or left a tree since the last take. */
+export function hasStyleTrees(document: Document): boolean {
+	return _(document).extra.styleTrees.size > 0;
+}
+
 /**
  * The trees, the document or its shadow roots, that a style element has
  * joined or left since the last call. The cascade polls this to notice a

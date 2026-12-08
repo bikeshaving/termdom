@@ -66,6 +66,7 @@ import {
 	getSlotOf,
 	getTopLayer,
 	getValueTokens,
+	hasStyleTrees,
 	isButtonInput,
 	isConnectedNode,
 	isDocumentElement,
@@ -8294,6 +8295,17 @@ export class Cascade {
 			}
 		}
 		this.filteredSiblingsForMatching = null;
+		// Attaching pseudo-elements below takes candidate rules and then reads
+		// styles, which would parse a sheet that left out from under them. A
+		// sheet only added is left to restyle what its rules match.
+		const sheets = this.documentSheets;
+		if (
+			sheets !== null &&
+			hasStyleTrees(this.document as unknown as DOMDocument) &&
+			findAddedSheets(sheets, getDocumentStyleSheets(this.document)) === null
+		) {
+			parseStylesheetsIfStale(this);
+		}
 		const batch = createMutationBatch();
 		invalidateHasAnchors(this, batch, mutations);
 		for (const mutation of mutations) {
