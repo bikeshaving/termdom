@@ -1,0 +1,28 @@
+{
+	"terminal": "tmux in kitty",
+	"version": "3.8",
+	"how": "In tmux 3.8, in kitty 0.51.1, on darwin",
+	"date": "2026-12-07",
+	"answers": {
+		"da1": "\u001b[?1;2;4c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>84;0;0c",
+		"xtversion": "\u001bP>|tmux 3.8\u001b\\",
+		"kittyKeyboard": "",
+		"background": "",
+		"cellSize": "\u001b[6;25;14t",
+		"rgb": "\u001bP0$r\u001b\\",
+		"tcapRGB": "",
+		"kittyGraphics": "",
+		"overline": "\u001bP0$r\u001b\\",
+		"standardMode8": "\u001b[8;0$y",
+		"mode1002": "\u001b[?1002;2$y",
+		"mode1003": "\u001b[?1003;2$y",
+		"mode1004": "\u001b[?1004;2$y",
+		"mode1006": "\u001b[?1006;2$y",
+		"mode1049": "\u001b[?1049;1$y",
+		"mode2004": "\u001b[?2004;2$y",
+		"mode2026": "\u001b[?2026;2$y",
+		"mode2027": "\u001b[?2027;0$y"
+	}
+}

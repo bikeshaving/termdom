@@ -216,6 +216,14 @@ th {
 	font-weight: bold;
 }
 
+/* A table wider than the page scrolls under its first column. */
+th:first-child,
+td:first-child {
+	position: sticky;
+	left: 0;
+	background-color: var(--bg-color);
+}
+
 hr {
 	border: none;
 	height: 1lh;

@@ -31,6 +31,8 @@ export interface DocInfo {
 		description?: string;
 		/** A post's date, as front matter parses it: a Date, or the string as written. */
 		date?: string | Date;
+		/** A heading the sidebar puts over a run of entries. */
+		section?: string;
 	};
 	url: string;
 	filename: string;

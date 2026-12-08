@@ -1,0 +1,119 @@
+{
+	"terminal": "Windows Terminal",
+	"checked": "2026-12-07",
+	"latest": "1.25.3131.0",
+	"features": {
+		"decset-2004": {
+			"since": "1.7",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.7.572.0"
+		},
+		"decset-1002": {
+			"since": "0.10",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v0.10.761.0"
+		},
+		"decset-1003": {
+			"since": "0.10",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v0.10.761.0"
+		},
+		"decset-1006": {
+			"since": "0.10",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v0.10.761.0"
+		},
+		"decset-1004": {
+			"since": "1.14",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.14.1432.0"
+		},
+		"decset-1049": {
+			"since": "0.2",
+			"source": "https://github.com/microsoft/terminal/blob/v0.2.1715.0/src/terminal/adapter/adaptDispatch.cpp#L1141",
+			"note": "Handled by ConPTY at first; 1.14 reworked it (#12561)."
+		},
+		"decset-2026": {
+			"since": "1.23.20211.0",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.23.20211.0",
+			"note": "First in Preview 1.24.2372.0; backported to stable 1.23.20211.0. Earlier 1.23 builds lack it."
+		},
+		"decset-2027": {
+			"since": "1.22",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.22.2362.0"
+		},
+		"kitty-keyboard": {
+			"since": "1.25",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.25.622.0"
+		},
+		"xtmodkeys": {
+			"since": false,
+			"source": "https://github.com/microsoft/terminal/issues/13792",
+			"note": "Open feature request; the 1.25 CSI dispatch has no CSI > m."
+		},
+		"osc-11": {
+			"since": "1.22",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.22.2362.0"
+		},
+		"osc-52": {
+			"since": "1.2",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.2.2022.0",
+			"note": "Write only: at the 1.25 tag a read (?) is parsed and ignored."
+		},
+		"osc-2": {
+			"since": "0.2",
+			"source": "https://github.com/microsoft/terminal/blob/v0.2.1715.0/src/cascadia/TerminalCore/TerminalDispatch.cpp#L55"
+		},
+		"osc-12": {
+			"since": null,
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.2.2234.0",
+			"note": "1.2.2234.0 says OSC 12 'once again works' (#7123), so it worked before, but no source says from which release."
+		},
+		"sgr-38-2": {
+			"since": "0.2",
+			"source": "https://github.com/microsoft/terminal/blob/v0.2.1715.0/src/cascadia/TerminalCore/TerminalDispatchGraphics.cpp#L82"
+		},
+		"sgr-53": {
+			"since": "1.2",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.2.2022.0"
+		},
+		"xtwinops-16": {
+			"since": "1.22",
+			"source": "https://github.com/microsoft/terminal/pull/17504"
+		},
+		"kitty-graphics": {
+			"since": false,
+			"source": "https://github.com/microsoft/terminal/issues/8389",
+			"note": "Open feature request; PR #20872 is open."
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://github.com/microsoft/terminal/blob/v1.25.3131.0/src/terminal/adapter/DispatchTypes.hpp#L520",
+			"note": "At the 1.25 tag the only ANSI modes are IRM and LNM."
+		},
+		"da1": {
+			"since": "0.2",
+			"source": "https://github.com/microsoft/terminal/blob/v0.2.1715.0/src/terminal/adapter/adaptDispatch.cpp#L895",
+			"note": "Answered by ConPTY."
+		},
+		"cpr": {
+			"since": "0.2",
+			"source": "https://github.com/microsoft/terminal/blob/v0.2.1715.0/src/terminal/adapter/adaptDispatch.cpp#L909",
+			"note": "Answered by ConPTY."
+		},
+		"decrqm": {
+			"since": "1.17",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.17.1023"
+		},
+		"decrqss": {
+			"since": "1.12",
+			"source": "https://github.com/microsoft/terminal/releases/tag/v1.12.2922.0",
+			"note": "Basic support at first; later releases add more settings."
+		},
+		"xtgettcap": {
+			"since": false,
+			"source": "https://github.com/microsoft/terminal/issues/17735",
+			"note": "Open feature request."
+		},
+		"xtversion": {
+			"since": false,
+			"source": "https://github.com/microsoft/terminal/issues/18382",
+			"note": "Closed as not planned in July 2026."
+		}
+	}
+}

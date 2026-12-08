@@ -1,0 +1,120 @@
+{
+	"terminal": "xterm",
+	"checked": "2026-12-07",
+	"latest": "414",
+	"features": {
+		"decset-2004": {
+			"since": "167",
+			"source": "https://invisible-island.net/xterm/xterm-paste64.html#adoption",
+			"note": "Built only with the non-default OPT_READLINE option until patch 238, whose default paste64 option brought it in; documented in patch 203."
+		},
+		"decset-1002": {
+			"since": "83",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_83"
+		},
+		"decset-1003": {
+			"since": "83",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_83"
+		},
+		"decset-1006": {
+			"since": "277",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_277"
+		},
+		"decset-1004": {
+			"since": "224",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_224"
+		},
+		"decset-1049": {
+			"since": "90",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_90"
+		},
+		"decset-2026": {
+			"since": false,
+			"source": "https://invisible-island.net/xterm/ctlseqs/ctlseqs.html",
+			"note": "Not in xterm's list of private modes."
+		},
+		"decset-2027": {
+			"since": false,
+			"source": "https://invisible-island.net/xterm/ctlseqs/ctlseqs.html",
+			"note": "Not in xterm's list of private modes."
+		},
+		"kitty-keyboard": {
+			"since": false,
+			"source": "https://invisible-island.net/xterm/ctlseqs/ctlseqs.html",
+			"note": "Not in xterm's control sequence list."
+		},
+		"xtmodkeys": {
+			"since": "216",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_216"
+		},
+		"osc-11": {
+			"since": "94",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_94"
+		},
+		"osc-52": {
+			"since": "203",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_203",
+			"note": "Built only with --enable-paste64 until patch 238 made it the default. Off at run time by default (allowWindowOps false); reads and writes when enabled."
+		},
+		"osc-2": {
+			"since": "1",
+			"source": "https://github.com/ThomasDickey/xterm-snapshots/blob/X11R5/misc.c",
+			"note": "Predates the patch series; present in the X11R5 xterm source."
+		},
+		"osc-12": {
+			"since": null,
+			"note": "First seen in the XFree86 3.1.2E snapshot (May 1996); no changelog entry names the patch."
+		},
+		"sgr-38-2": {
+			"since": "282",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_282",
+			"note": "Matched to the nearest palette color unless built with direct color, added in patch 331."
+		},
+		"sgr-53": {
+			"since": false,
+			"source": "https://invisible-island.net/xterm/ctlseqs/ctlseqs.html",
+			"note": "Not in xterm's SGR list."
+		},
+		"xtwinops-16": {
+			"since": "332",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_332"
+		},
+		"kitty-graphics": {
+			"since": false,
+			"source": "https://invisible-island.net/xterm/ctlseqs/ctlseqs.html",
+			"note": "xterm implements no APC functions."
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://github.com/ThomasDickey/xterm-snapshots/blob/xterm-414/charproc.c",
+			"note": "ansi_modes handles only modes 2, 4, 12 and 20."
+		},
+		"da1": {
+			"since": "1",
+			"source": "https://github.com/ThomasDickey/xterm-snapshots/blob/X11R5/charproc.c",
+			"note": "Predates the patch series; present in the X11R5 xterm source."
+		},
+		"cpr": {
+			"since": "1",
+			"source": "https://github.com/ThomasDickey/xterm-snapshots/blob/X11R5/charproc.c",
+			"note": "Predates the patch series; present in the X11R5 xterm source."
+		},
+		"decrqm": {
+			"since": "262",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_262"
+		},
+		"decrqss": {
+			"since": null,
+			"note": "First seen in the XFree86 3.1.2F snapshot (Aug 1996) and fixed in patch 25; no changelog entry names the patch that added it."
+		},
+		"xtgettcap": {
+			"since": "140",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_140",
+			"note": "Built only with the OPT_TCAP_QUERY option until patch 238 made it the default."
+		},
+		"xtversion": {
+			"since": "354",
+			"source": "https://invisible-island.net/xterm/xterm.log.html#xterm_354"
+		}
+	}
+}

@@ -1,0 +1,117 @@
+{
+	"terminal": "VTE",
+	"checked": "2026-12-07",
+	"latest": "0.84.3",
+	"features": {
+		"decset-2004": {
+			"since": "0.24.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.60.3/NEWS",
+			"note": "First in the 0.23.3 development release."
+		},
+		"decset-1002": {
+			"since": "0.3.11",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/fce004c8c6ed9b6e6dd6f2803bf4d86edb397562"
+		},
+		"decset-1003": {
+			"since": "0.3.11",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/fce004c8c6ed9b6e6dd6f2803bf4d86edb397562"
+		},
+		"decset-1006": {
+			"since": "0.34.1",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.60.3/NEWS"
+		},
+		"decset-1004": {
+			"since": "0.42.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/89541b675021b74a8668462fd930ebce2cda3afc"
+		},
+		"decset-1049": {
+			"since": "0.4.4",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/2e30f1a92aa303cb744452a3d75ca43b30722215"
+		},
+		"decset-2026": {
+			"since": false,
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.84.3/src/modes.py",
+			"note": "Listed at 0.84.3 but not writable, so it cannot be set."
+		},
+		"decset-2027": {
+			"since": false,
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.84.3/src/modes.py",
+			"note": "Listed at 0.84.3 but not writable, so it cannot be set."
+		},
+		"kitty-keyboard": {
+			"since": false,
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.84.3/src/parser-seq.py",
+			"note": "The sequence table at 0.84.3 has no CSI > u, CSI < u, CSI = u or CSI ? u."
+		},
+		"xtmodkeys": {
+			"since": false,
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.84.3/src/vteseq.cc",
+			"note": "XTERM_MODKEYS is an empty stub at 0.84.3."
+		},
+		"osc-11": {
+			"since": "0.36.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.60.3/NEWS",
+			"note": "First in the 0.35.2 development release."
+		},
+		"osc-52": {
+			"since": false,
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.84.3/src/vteseq.cc",
+			"note": "OSC 52 falls in the ignored cases of the OSC dispatch at 0.84.3."
+		},
+		"osc-2": {
+			"since": "0.1",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/vte_0_1/src/caps.c"
+		},
+		"osc-12": {
+			"since": "0.20.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.60.3/NEWS"
+		},
+		"sgr-38-2": {
+			"since": "0.36.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.60.3/NEWS",
+			"note": "First in the 0.35.1 development release."
+		},
+		"sgr-53": {
+			"since": "0.52.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/87f72720512ea37e76beff9f69890ab0a04f1f74"
+		},
+		"xtwinops-16": {
+			"since": false,
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.84.3/src/vteseq.cc",
+			"note": "XTERM_WM has no case for 16 at 0.84.3."
+		},
+		"kitty-graphics": {
+			"since": false,
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/0.84.3/src/parser-seq.py",
+			"note": "The sequence table at 0.84.3 defines no APC sequences."
+		},
+		"sm-8": {
+			"since": "0.58.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/f48b297427bd2adf02e12b44b7b528ebe15e409a"
+		},
+		"da1": {
+			"since": "0.8.4",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/3c6d81bf06becda3f9ab005c7310b2343588115e"
+		},
+		"cpr": {
+			"since": "0.3.8",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/blob/vte_0_3_8/src/vte.c"
+		},
+		"decrqm": {
+			"since": "0.54.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/20eb6baeb78652a585154150a27dd3ec8e58ca2d"
+		},
+		"decrqss": {
+			"since": "0.54.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/c38cfbf5b7dedfe8eeaa2c6abefd13ca840a636e"
+		},
+		"xtgettcap": {
+			"since": "0.82.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/2632de6d3532b8d725510009819a59df58efc99b"
+		},
+		"xtversion": {
+			"since": "0.76.0",
+			"source": "https://gitlab.gnome.org/GNOME/vte/-/commit/33e8896684e43f49b05899641d9607ff30ffe71f"
+		}
+	}
+}

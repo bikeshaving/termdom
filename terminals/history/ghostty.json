@@ -1,0 +1,109 @@
+{
+	"terminal": "Ghostty",
+	"checked": "2026-12-07",
+	"latest": "1.4.0",
+	"features": {
+		"decset-2004": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/modes.zig"
+		},
+		"decset-1002": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/modes.zig"
+		},
+		"decset-1003": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/modes.zig"
+		},
+		"decset-1006": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/modes.zig"
+		},
+		"decset-1004": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/modes.zig"
+		},
+		"decset-1049": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/modes.zig"
+		},
+		"decset-2026": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/modes.zig"
+		},
+		"decset-2027": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/modes.zig"
+		},
+		"kitty-keyboard": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/stream.zig"
+		},
+		"xtmodkeys": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/termio/stream_handler.zig"
+		},
+		"osc-11": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/osc.zig"
+		},
+		"osc-52": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/osc.zig",
+			"note": "Reading asks for permission by default."
+		},
+		"osc-2": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/osc.zig"
+		},
+		"osc-12": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/osc.zig"
+		},
+		"sgr-38-2": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/sgr.zig"
+		},
+		"sgr-53": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/sgr.zig"
+		},
+		"xtwinops-16": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/csi.zig"
+		},
+		"kitty-graphics": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/kitty/graphics.zig"
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.4.0/src/terminal/modes.zig",
+			"note": "The only ANSI modes are 2, 4, 12 and 20."
+		},
+		"da1": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/termio/stream_handler.zig"
+		},
+		"cpr": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/device_status.zig"
+		},
+		"decrqm": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/stream.zig"
+		},
+		"decrqss": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/dcs.zig"
+		},
+		"xtgettcap": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/dcs.zig"
+		},
+		"xtversion": {
+			"since": "1.0.0",
+			"source": "https://github.com/ghostty-org/ghostty/blob/v1.0.0/src/terminal/stream.zig"
+		}
+	}
+}

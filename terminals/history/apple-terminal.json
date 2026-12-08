@@ -1,0 +1,111 @@
+{
+	"terminal": "Terminal.app",
+	"checked": "2026-12-07",
+	"latest": "macOS 27.2.1",
+	"features": {
+		"decset-2004": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"decset-1002": {
+			"since": null,
+			"source": "https://support.apple.com/guide/terminal/trmlc69728a5/mac",
+			"note": "Apple's Terminal User Guide documents mouse reporting (from its macOS 10.13 edition on) but not which modes or since when."
+		},
+		"decset-1003": {
+			"since": null,
+			"source": "https://support.apple.com/guide/terminal/trmlc69728a5/mac",
+			"note": "Apple's Terminal User Guide documents mouse reporting (from its macOS 10.13 edition on) but not which modes or since when."
+		},
+		"decset-1006": {
+			"since": null,
+			"source": "https://support.apple.com/guide/terminal/trmlc69728a5/mac",
+			"note": "Apple's Terminal User Guide documents mouse reporting (from its macOS 10.13 edition on) but not which modes or since when."
+		},
+		"decset-1004": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"decset-1049": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"decset-2026": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"decset-2027": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"kitty-keyboard": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"xtmodkeys": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"osc-11": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"osc-52": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"osc-2": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"osc-12": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"sgr-38-2": {
+			"since": "macOS 26",
+			"source": "https://developer.apple.com/videos/play/wwdc2025/102/",
+			"note": "Apple's WWDC25 Platforms State of the Union announced 24-bit color for Terminal in macOS 26."
+		},
+		"sgr-53": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"xtwinops-16": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"kitty-graphics": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"sm-8": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"da1": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"cpr": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"decrqm": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"decrqss": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"xtgettcap": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		},
+		"xtversion": {
+			"since": null,
+			"note": "Apple publishes no changelog for Terminal and its user guide does not cover this sequence."
+		}
+	}
+}

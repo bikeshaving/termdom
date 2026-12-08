@@ -100,9 +100,9 @@ export function Navbar({url}: {url: string}) {
 					aria-current=${url.startsWith("/blog") && "page"}
 				>Blog</a>
 				<a
-					href="/compatibility/"
-					aria-current=${url.startsWith("/compatibility") && "page"}
-				>Compatibility</a>
+					href="/reference/"
+					aria-current=${url.startsWith("/reference") && "page"}
+				>Reference</a>
 			</div>
 			<div class=${navbarGroupLayout}>
 				<a href="https://github.com/bikeshaving/termdom">GitHub</a>

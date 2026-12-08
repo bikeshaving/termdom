@@ -1,0 +1,122 @@
+{
+	"terminal": "iTerm2",
+	"checked": "2026-12-07",
+	"latest": "3.7.9",
+	"features": {
+		"decset-2004": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html"
+		},
+		"decset-1002": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html",
+			"note": "In every 1.0.0.YYYYMMDD test build; 2.0 is the first stable release."
+		},
+		"decset-1003": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html",
+			"note": "In every 1.0.0.YYYYMMDD test build; 2.0 is the first stable release."
+		},
+		"decset-1006": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html"
+		},
+		"decset-1004": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html"
+		},
+		"decset-1049": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html",
+			"note": "In every 1.0.0.YYYYMMDD test build; 2.0 is the first stable release."
+		},
+		"decset-2026": {
+			"since": "3.5.0",
+			"source": "https://iterm2.com/downloads/stable/iTerm2-3_5_0.changelog"
+		},
+		"decset-2027": {
+			"since": false,
+			"source": "https://gitlab.com/gnachman/iterm2/-/blob/v3.7.9/sources/VT100/VT100Terminal.m#L1101",
+			"note": "The DECSET handler at the v3.7.9 tag has no case for 2027."
+		},
+		"kitty-keyboard": {
+			"since": "3.4.9",
+			"source": "https://gitlab.com/gnachman/iterm2/-/commit/bd3865bd",
+			"note": "Only the disambiguate flag until 3.5.6 (commit 9cd0241a)."
+		},
+		"xtmodkeys": {
+			"since": "3.4.0",
+			"source": "https://gitlab.com/gnachman/iterm2/-/commit/ac1aa575011028ed86851c15b177b0e9c78082e0"
+		},
+		"osc-11": {
+			"since": "3.1.6",
+			"source": "https://iterm2.com/downloads/stable/iTerm2-3_1_6.changelog"
+		},
+		"osc-52": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html",
+			"note": "Off by default: writes are dropped, with a prompt, until \"Applications in terminal may access clipboard\" is turned on. Reading arrived in 3.5.0 and needs the user's consent."
+		},
+		"osc-2": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html",
+			"note": "In every 1.0.0.YYYYMMDD test build; 2.0 is the first stable release."
+		},
+		"osc-12": {
+			"since": "3.5.0",
+			"source": "https://iterm2.com/downloads/stable/iTerm2-3_5_0.changelog"
+		},
+		"sgr-38-2": {
+			"since": "3.0.0",
+			"source": "https://gitlab.com/gnachman/iterm2/-/commit/4bfd456b17c6a46176b5534c1f30d897045d35c7",
+			"note": "First in the 2.9 test builds; 3.0.0 is the first stable release with it."
+		},
+		"sgr-53": {
+			"since": false,
+			"source": "https://iterm2.com/downloads.html",
+			"note": "Added in 3.7.10beta3; no stable release has it yet."
+		},
+		"xtwinops-16": {
+			"since": "3.7.5",
+			"source": "https://iterm2.com/downloads/stable/iTerm2-3_7_5.changelog"
+		},
+		"kitty-graphics": {
+			"since": "3.5.6",
+			"source": "https://gitlab.com/gnachman/iterm2/-/commit/4fe5b2173193b6c3e45234b6b2ab7a144a5cfa01",
+			"note": "Without animation."
+		},
+		"sm-8": {
+			"since": "3.7.5",
+			"source": "https://iterm2.com/downloads/stable/iTerm2-3_7_5.changelog",
+			"note": "Takes effect only with the experimental right-to-left text support turned on."
+		},
+		"da1": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html",
+			"note": "In every 1.0.0.YYYYMMDD test build; 2.0 is the first stable release."
+		},
+		"cpr": {
+			"since": "2.0",
+			"source": "https://iterm2.com/downloads.html",
+			"note": "In every 1.0.0.YYYYMMDD test build; 2.0 is the first stable release."
+		},
+		"decrqm": {
+			"since": "3.3.0",
+			"source": "https://iterm2.com/downloads/stable/iTerm2-3_3_0.changelog"
+		},
+		"decrqss": {
+			"since": "3.4.0",
+			"source": "https://iterm2.com/downloads/stable/iTerm2-3_4_0.changelog"
+		},
+		"xtgettcap": {
+			"since": "3.0.0",
+			"source": "https://gitlab.com/gnachman/iterm2/-/commit/56ec19f212bf968ea6c4e92deff0138aba6b4a15",
+			"note": "Very limited at first; the 3.5.5 betas extended it to all terminfo keys."
+		},
+		"xtversion": {
+			"since": "3.4.0",
+			"source": "https://gitlab.com/gnachman/iterm2/-/commit/fa094c19209d2ecef2390fdd116ac131c60081e1",
+			"note": "Earlier versions sent the same reply to CSI > 1 c instead."
+		}
+	}
+}

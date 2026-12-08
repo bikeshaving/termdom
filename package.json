@@ -41,6 +41,8 @@
     "smoke": "node scripts/smoke.js",
     "smoke:deno": "deno run -A --node-modules-dir=manual scripts/smoke.js",
     "support": "bun scripts/support-matrix.ts",
+    "terminals:compare": "bun scripts/terminal-compare.ts",
+    "terminals:lab": "bun terminals/lab/run.ts",
     "test": "libuild test -p node -p bun -p deno --timeout 180000 --concurrency 2",
     "typecheck": "tsc --noEmit",
     "drift": "bun scripts/lib-dom-drift.ts",

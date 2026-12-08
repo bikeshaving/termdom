@@ -1,0 +1,113 @@
+{
+	"terminal": "mintty",
+	"checked": "2026-12-07",
+	"latest": "3.8.3",
+	"features": {
+		"decset-2004": {
+			"since": "0.7.1",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#071-18-jun-2010"
+		},
+		"decset-1002": {
+			"since": "0.3.0",
+			"source": "https://github.com/mintty/mintty/blob/0.3.0/termout.c"
+		},
+		"decset-1003": {
+			"since": "0.3.0",
+			"source": "https://github.com/mintty/mintty/blob/0.3.0/termout.c"
+		},
+		"decset-1006": {
+			"since": "1.1.1",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#111-16-june-2012"
+		},
+		"decset-1004": {
+			"since": "0.4.1",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#041-26-jun-2009"
+		},
+		"decset-1049": {
+			"since": "0.3.0",
+			"source": "https://github.com/mintty/mintty/blob/0.3.0/termout.c"
+		},
+		"decset-2026": {
+			"since": "3.5.1",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#351-4-september-2021"
+		},
+		"decset-2027": {
+			"since": "3.7.5",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#375-17-september-2024",
+			"note": "Turns on 2-cell emoji width rather than full grapheme clustering. 3.6.0 to 3.7.4 used mode 2027 for reflow."
+		},
+		"kitty-keyboard": {
+			"since": false,
+			"source": "https://github.com/mintty/mintty/blob/3.8.3/src/termout.c",
+			"note": "The CSI dispatch at 3.8.3 has no CSI > u, CSI < u, CSI = u or CSI ? u."
+		},
+		"xtmodkeys": {
+			"since": "0.4.0",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#040-7-jun-2009",
+			"note": "Sends CSI code ; mod u (xterm formatOtherKeys=1) by default; CSI 27 ; … ~ only with FormatOtherKeys=0, an option since 3.4.5."
+		},
+		"osc-11": {
+			"since": "0.4.3",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#043-12-jul-2009"
+		},
+		"osc-52": {
+			"since": "2.6.1",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#261-18-sep-2016",
+			"note": "Off by default (AllowSetSelection); reading since 3.7.2, also off by default."
+		},
+		"osc-2": {
+			"since": "0.3.0",
+			"source": "https://github.com/mintty/mintty/blob/0.3.0/termout.c"
+		},
+		"osc-12": {
+			"since": "0.4.0",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#040-7-jun-2009"
+		},
+		"sgr-38-2": {
+			"since": "2.0.1",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#201-1-july-2015"
+		},
+		"sgr-53": {
+			"since": "2.1.3",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#213-30-july-2015"
+		},
+		"xtwinops-16": {
+			"since": "2.9.1",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#291-20-september-2018"
+		},
+		"kitty-graphics": {
+			"since": false,
+			"source": "https://github.com/mintty/mintty/blob/3.8.3/src/termout.c",
+			"note": "APC strings are ignored at 3.8.3."
+		},
+		"sm-8": {
+			"since": "2.9.7",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#297-15-march-2019"
+		},
+		"da1": {
+			"since": "0.3.0",
+			"source": "https://github.com/mintty/mintty/blob/0.3.0/termout.c"
+		},
+		"cpr": {
+			"since": "0.3.0",
+			"source": "https://github.com/mintty/mintty/blob/0.3.0/termout.c"
+		},
+		"decrqm": {
+			"since": "2.8.0",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#280-22-oct-2017"
+		},
+		"decrqss": {
+			"since": "0.9.8",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#098-21-may-2011"
+		},
+		"xtgettcap": {
+			"since": false,
+			"source": "https://github.com/mintty/mintty/blob/3.8.3/src/termout.c",
+			"note": "The DCS dispatch at 3.8.3 has no + q."
+		},
+		"xtversion": {
+			"since": "3.1.5",
+			"source": "https://github.com/mintty/mintty/wiki/Changelog#315-21-may-2020"
+		}
+	}
+}

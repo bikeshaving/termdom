@@ -9,7 +9,13 @@ import {collectDocuments} from "./models/document.js";
 import HomeView from "./views/home.js";
 import GuideView from "./views/guide.js";
 import {BlogIndexView, BlogPostView, collectPosts} from "./views/blog.js";
-import SupportView from "./views/support.js";
+import {
+	ReferenceView,
+	referenceURLs,
+	TerminalsView,
+	TerminalView,
+	WebView,
+} from "./views/reference.js";
 import ExamplesView from "./views/examples.js";
 import NotFoundView from "./views/not-found.js";
 
@@ -112,9 +118,33 @@ router
 	);
 
 router
-	.route("/compatibility/")
+	.route("/reference/")
 	.get(async (request) =>
-		renderView(SupportView, new URL(request.url).pathname),
+		renderView(ReferenceView, new URL(request.url).pathname),
+	);
+
+router
+	.route("/reference/web/")
+	.get(async (request) => renderView(WebView, new URL(request.url).pathname));
+
+router
+	.route("/reference/terminals/")
+	.get(async (request) =>
+		renderView(TerminalsView, new URL(request.url).pathname),
+	);
+
+// The web half of the reference was a page of its own, and links to it
+// are out there.
+router.route("/compatibility/").get(async () =>
+	new Response(movedPage("/reference/web/", "Web platform support"), {
+		headers: {"Content-Type": "text/html"},
+	}),
+);
+
+router
+	.route("/reference/terminals/:slug/")
+	.get(async (request, context) =>
+		renderView(TerminalView, new URL(request.url).pathname, context.params),
 	);
 
 router.route("/pagefind/:path*").get(async (request) => {
@@ -173,6 +203,11 @@ self.addEventListener("install", (event: any) => {
 	event.waitUntil(generateStaticSite());
 });
 
+/** A page that sends its reader on to where it moved. */
+function movedPage(to: string, title: string): string {
+	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="0; url=${to}"><link rel="canonical" href="${SITE}${to}"><title>${title}</title></head><body data-pagefind-ignore><a href="${to}">Moved to ${to}</a></body></html>`;
+}
+
 function contentTypeFor(path: string): string {
 	if (path.endsWith(".js")) return "text/javascript";
 	if (path.endsWith(".json")) return "application/json";
@@ -197,7 +232,7 @@ async function allRoutes(): Promise<string[]> {
 		"/",
 		"/examples/",
 		"/blog/",
-		"/compatibility/",
+		...referenceURLs(),
 		...(await guideURLs()),
 		...(await blogURLs()),
 	];
@@ -254,9 +289,10 @@ async function generateStaticSite(): Promise<void> {
 	}
 
 	// The examples page was the playground once, and links to it are out there.
+	await write("playground/index.html", movedPage("/examples/", "Examples"));
 	await write(
-		"playground/index.html",
-		`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="0; url=/examples/"><link rel="canonical" href="${SITE}/examples/"><title>Examples</title></head><body data-pagefind-ignore><a href="/examples/">Moved to /examples/</a></body></html>`,
+		"compatibility/index.html",
+		movedPage("/reference/web/", "Web platform support"),
 	);
 
 	// GitHub Pages serves 404.html for anything it cannot find.

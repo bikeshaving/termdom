@@ -142,4 +142,4 @@ renders TeX through KaTeX's MathML output.
 ## Not implemented
 
 `subgrid`, masonry, and `shape-outside`. The
-[compatibility matrix](/compatibility/) has the full list.
+[compatibility matrix](/reference/web/) has the full list.

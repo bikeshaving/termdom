@@ -1,0 +1,124 @@
+{
+	"terminal": "Konsole",
+	"checked": "2026-12-07",
+	"latest": "26.08.3",
+	"features": {
+		"decset-2004": {
+			"since": "4.13.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/8082bcd2ef822fbbe06ca8716633f44fd20c0cb4",
+			"note": "KDE SC 4.13.0 (Konsole 2.13)."
+		},
+		"decset-1002": {
+			"since": "4.0.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/b52c194271293686aea155217cacf64d1bb39713",
+			"note": "KDE SC 4.0.0 (Konsole 2.0)."
+		},
+		"decset-1003": {
+			"since": "21.08.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/b5d174385529e5ba3551406bb8d90fa317b5bf00",
+			"note": "Earlier versions took the mode but reported motion only with a button down."
+		},
+		"decset-1006": {
+			"since": "4.10.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/c83e7b638dcc42b617a067e6dc23686eccf23b00",
+			"note": "KDE SC 4.10.0 (Konsole 2.10)."
+		},
+		"decset-1004": {
+			"since": "15.12.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/0bca1e15b5c5db70a1bee0c93054ef541a2d6966"
+		},
+		"decset-1049": {
+			"since": "2.0.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/ec4314a82cea1396f763da459caa5016cf4ca5e6",
+			"note": "KDE 2.0.0 (Konsole 1.0.1)."
+		},
+		"decset-2026": {
+			"since": "26.04.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/fae264b561c1c51460b03d1b5e8062fec0eb0cea"
+		},
+		"decset-2027": {
+			"since": false,
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v26.08.3/src/Vt102Emulation.cpp",
+			"note": "The private mode dispatch at 26.08.3 has no case for 2027."
+		},
+		"kitty-keyboard": {
+			"since": "26.08.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/1983d2b4735d6b61b74cf85854acc1cb4d2445d5"
+		},
+		"xtmodkeys": {
+			"since": false,
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v26.08.3/src/Vt102Emulation.cpp",
+			"note": "The dispatch at 26.08.3 has no case for CSI > Ps m."
+		},
+		"osc-11": {
+			"since": "15.12.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/9076c3af475e3b0d8cc3158e60c41ac64725b9ee"
+		},
+		"osc-52": {
+			"since": "24.12.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/9f7a2b846afbf3d34d10c224a9f3b32ce7aa1379",
+			"note": "Write only."
+		},
+		"osc-2": {
+			"since": "1.1.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v1.1.0/src/TEmuVt102.C",
+			"note": "KDE 1.1.0 (Konsole 0.9.8)."
+		},
+		"osc-12": {
+			"since": "24.12.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/a213c3df04cd608f6db7e2ae6d407f4c420cc431"
+		},
+		"sgr-38-2": {
+			"since": "3.5.4",
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v3.5.4/konsole/TEmuVt102.cpp",
+			"note": "KDE 3.5.4 (Konsole 1.6.4)."
+		},
+		"sgr-53": {
+			"since": "16.08.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/c8da8f3b4745c9bd7ef24890a15457342d2ed860"
+		},
+		"xtwinops-16": {
+			"since": "22.08.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/3a6a62ed58b903e45e8d444b70252fbdf7410983"
+		},
+		"kitty-graphics": {
+			"since": "22.04.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/89101dc5b9c44c9f6f5f603f3b48db2aac6289cf",
+			"note": "Partial support, per the commit."
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v26.08.3/src/Vt102Emulation.cpp",
+			"note": "The ANSI mode dispatch at 26.08.3 handles only modes 4 and 20."
+		},
+		"da1": {
+			"since": "1.1.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v1.1.0/src/TEmuVt102.C",
+			"note": "KDE 1.1.0 (Konsole 0.9.8)."
+		},
+		"cpr": {
+			"since": "1.1.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v1.1.0/src/TEmuVt102.C",
+			"note": "KDE 1.1.0 (Konsole 0.9.8)."
+		},
+		"decrqm": {
+			"since": false,
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v26.08.3/src/Vt102Emulation.cpp",
+			"note": "The CSI dispatch at 26.08.3 has no case for $ p."
+		},
+		"decrqss": {
+			"since": false,
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v26.08.3/src/Vt102Emulation.cpp",
+			"note": "The DCS hook at 26.08.3 takes only sixel."
+		},
+		"xtgettcap": {
+			"since": false,
+			"source": "https://invent.kde.org/utilities/konsole/-/blob/v26.08.3/src/Vt102Emulation.cpp",
+			"note": "The DCS hook at 26.08.3 takes only sixel."
+		},
+		"xtversion": {
+			"since": "22.04.0",
+			"source": "https://invent.kde.org/utilities/konsole/-/commit/60b48fdc8409d484abb4bf62007330346fd1f608"
+		}
+	}
+}

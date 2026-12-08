@@ -1,0 +1,111 @@
+{
+	"terminal": "kitty",
+	"checked": "2026-12-07",
+	"latest": "0.51.1",
+	"features": {
+		"decset-2004": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/modes.h"
+		},
+		"decset-1002": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/modes.h"
+		},
+		"decset-1003": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/modes.h"
+		},
+		"decset-1006": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/modes.h"
+		},
+		"decset-1004": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/modes.h"
+		},
+		"decset-1049": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/modes.h"
+		},
+		"decset-2026": {
+			"since": "0.22.0",
+			"source": "https://github.com/kovidgoyal/kitty/commit/5768c54c5b5763e4bbb300726b8ff71b40c128f8"
+		},
+		"decset-2027": {
+			"since": false,
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/kitty/modes.h"
+		},
+		"kitty-keyboard": {
+			"since": "0.20.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/docs/changelog.rst?plain=1#L3753"
+		},
+		"xtmodkeys": {
+			"since": false,
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/kitty/screen.c#L2308",
+			"note": "Accepted and ignored; kitty logs a pointer to its own keyboard protocol."
+		},
+		"osc-11": {
+			"since": "0.6.0",
+			"source": "https://github.com/kovidgoyal/kitty/commit/c12bce3d2f1159969f489b5d3b405c3ac5035e94"
+		},
+		"osc-52": {
+			"since": "0.10.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/docs/changelog.rst?plain=1#L5512",
+			"note": "Reading asks for permission by default."
+		},
+		"osc-2": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/parser.c"
+		},
+		"osc-12": {
+			"since": "0.2.4",
+			"source": "https://github.com/kovidgoyal/kitty/commit/0c8231d3561d9d49bb442d7909b70f6edf88299f"
+		},
+		"sgr-38-2": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/screen.c"
+		},
+		"sgr-53": {
+			"since": false,
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/kitty/cursor.c#L89",
+			"note": "The SGR handler has no case for 53."
+		},
+		"xtwinops-16": {
+			"since": "0.11.0",
+			"source": "https://github.com/kovidgoyal/kitty/commit/dd20789249721ff953d75334f9af90a38c7ff854"
+		},
+		"kitty-graphics": {
+			"since": "0.4.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/docs/changelog.rst?plain=1#L5988"
+		},
+		"sm-8": {
+			"since": false,
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/kitty/modes.h",
+			"note": "BDSM is on the master branch after 0.51.1 but not in a release."
+		},
+		"da1": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/screen.c"
+		},
+		"cpr": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/screen.c"
+		},
+		"decrqm": {
+			"since": "0.2.0",
+			"source": "https://github.com/kovidgoyal/kitty/commit/bb7edb5f8fbdeb32f3cd6f1ba82f93a18de68636"
+		},
+		"decrqss": {
+			"since": "0.6.0",
+			"source": "https://github.com/kovidgoyal/kitty/commit/b9798c74d463acf525dc8a39efb8852079645e43"
+		},
+		"xtgettcap": {
+			"since": "0.1.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.1.0/kitty/parser.c"
+		},
+		"xtversion": {
+			"since": "0.21.2",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/docs/changelog.rst?plain=1#L3543"
+		}
+	}
+}
