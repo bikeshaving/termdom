@@ -1698,6 +1698,11 @@ function applyDisplayType(
 	) {
 		// Columns carry style, not a box of their own.
 		style.displayType = "none";
+		if (display !== "none") {
+			style.tableColumn = true;
+			const span = (element as {span?: number}).span ?? 1;
+			style.colSpan = Math.max(1, Math.floor(span) || 1);
+		}
 	} else if (display === "grid" || display === "inline-grid") {
 		style.displayType = "grid";
 		applyGridContainer(style, element);
@@ -2260,7 +2265,11 @@ function wrapStrayTableParts(
 	const display = getLayoutDisplay(container);
 	let tables: Map<Box, Box> | null = null;
 	let count = 0;
-	if (!hasItemChildren(display) && !isTableInternal(display)) {
+	if (
+		!hasItemChildren(display) &&
+		!isTableInternal(display) &&
+		display !== "table-column-group"
+	) {
 		let table: Box | null = null;
 		let between: Box[] = [];
 		for (let childIndex = 0; childIndex < children.length; childIndex++) {
@@ -4449,7 +4458,7 @@ function measureAtomicInline(
 	const declaredSizing = boxModel.width === undefined
 		? getWidthSizingConstant(getComputedValue(element, "width"))
 		: "none";
-	const widthSizing =
+	let widthSizing =
 		declaredSizing === "none" &&
 			boxModel.width === undefined &&
 			getHTMLLocalName(element) !== "textarea" &&
@@ -4542,6 +4551,11 @@ function measureAtomicInline(
 			contentWidth = cap;
 			if (contentWidthMode === "indefinite") {
 				contentWidthMode = "shrink-to-fit";
+			}
+			// A max-content probe fits under the cap too, or its height is
+			// that of lines the capped box never holds.
+			if (widthSizing === "none" && boxModel.width === undefined) {
+				widthSizing = "fit-content";
 			}
 		}
 	}

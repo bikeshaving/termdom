@@ -284,6 +284,8 @@ export interface Style {
 	rowSpan: number;
 	borderCollapse: boolean;
 	tableLayoutFixed: boolean;
+	// A <col> or <colgroup>, which gives its columns a width and has no box.
+	tableColumn: boolean;
 
 	// Children's margins are contained. None collapses through this box's
 	// edges (css2 §8.3.1, §9.4.1).
@@ -1454,6 +1456,7 @@ defineFlags(LayoutStyle.prototype, [
 	"gridAutoFlowDense",
 	"borderCollapse",
 	"tableLayoutFixed",
+	"tableColumn",
 	"blockFormattingContext",
 ]);
 
@@ -3873,12 +3876,13 @@ function sharesTrackLine(lines: TrackLines, line: number): number {
 		: 0;
 }
 
-// CSS 2.1 §17.5.2.1: the cells of the first row size the columns, and
-// what any cell holds does not. A column no first-row cell sizes gets an
-// equal share of what the sized ones leave, and a table wider than its
-// columns spreads the rest over all of them.
+// CSS 2.1 §17.5.2.1: the cols and then the cells of the first row size
+// the columns, and what any cell holds does not. A column neither sizes
+// gets an equal share of what the sized ones leave, and a table wider
+// than its columns spreads the rest over all of them.
 function resolveFixedColumnWidths(
 	cells: TableCell[],
+	columns: CSSValues.Value[],
 	columnCount: number,
 	available: number,
 ): number[] {
@@ -3892,6 +3896,12 @@ function resolveFixedColumnWidths(
 			for (let i = 0; i < cell.colSpan; i++) {
 				widths[cell.column + i] = Math.max(0, width) / cell.colSpan;
 			}
+		}
+	}
+	for (let i = 0; i < Math.min(columns.length, columnCount); i++) {
+		const width = resolveValue(columns[i], available);
+		if (!Number.isNaN(width)) {
+			widths[i] = Math.max(0, width);
 		}
 	}
 
@@ -3918,10 +3928,46 @@ function resolveFixedColumnWidths(
 	return widths;
 }
 
-// CSS 2.1 §17.5.2.2. `available` already includes the cells collapsed
-// borders overlap away.
+// A plain percentage, which a column takes as a share of the table. One
+// mixed with a length in calc() resolves as a length does.
+function getColumnPercent(value: CSSValues.Value): number {
+	return value.unit === "percent" && !value.math
+		? Math.max(0, value.value)
+		: NaN;
+}
+
+// The width each <col> gives its columns. A <colgroup>'s goes to those of
+// its <col>s that set none, or to its own span when it holds none.
+function collectColumnWidths(table: LayoutNode): CSSValues.Value[] {
+	const widths: CSSValues.Value[] = [];
+	const add = (width: CSSValues.Value, span: number) => {
+		for (let i = 0; i < span; i++) {
+			widths.push(width);
+		}
+	};
+	for (const child of table.children) {
+		if (!child.style.tableColumn) {
+			continue;
+		}
+		const cols = child.children.filter((col) => col.style.tableColumn);
+		if (cols.length === 0) {
+			add(child.style.width, child.style.colSpan);
+		}
+		for (const col of cols) {
+			add(
+				col.style.width.unit === "auto" ? child.style.width : col.style.width,
+				col.style.colSpan,
+			);
+		}
+	}
+	return widths;
+}
+
+// CSS 2.1 §17.5.2.2 and css-tables-3 §3.9.3. `available` already includes
+// the cells collapsed borders overlap away.
 function resolveColumnWidths(
 	cells: TableCell[],
+	columns: CSSValues.Value[],
 	columnCount: number,
 	available: number,
 	widthIsDefinite: boolean,
@@ -3933,41 +3979,40 @@ function resolveColumnWidths(
 	// Surplus goes to the auto columns. Otherwise `<td style="width:8ch">`
 	// is inflated by the slack it was meant to give away.
 	const fixed = new Array<boolean>(columnCount).fill(false);
-	// A percentage column asks for its share of the table, but takes only
-	// what the other columns leave: it can't push the table past its width
-	// (css-tables-3 §3.9.3).
-	const percent = new Array<boolean>(columnCount).fill(false);
+	// The largest percentage of a cell or col in each column.
+	const percents = new Array<number>(columnCount).fill(0);
+	const cellPercents = new Array<number>(cells.length).fill(0);
 
-	// A cell's percentage is of the table (css2 §17.5.2.2), and resolves
-	// only once the table's width is known.
-	const percentBasis = widthIsDefinite ? available : NaN;
-	for (const cell of cells) {
+	const lengthBasis = widthIsDefinite ? available : NaN;
+	cells.forEach((cell, index) => {
 		// An anonymous cell is as wide as the widest block it wraps.
 		cell.minWidth = 0;
 		cell.maxWidth = 0;
 		for (const node of cell.run) {
-			const styleWidth = resolveValue(node.style.width, percentBasis);
-			let minWidth: number;
+			const percent = getColumnPercent(node.style.width);
+			const styleWidth = Number.isNaN(percent)
+				? resolveValue(node.style.width, lengthBasis)
+				: NaN;
+			const minWidth = getIntrinsicCellWidth(
+				node,
+				true,
+				ownerWidth,
+				ownerHeight,
+			);
 			let maxWidth: number;
-			if (!Number.isNaN(styleWidth) && node.style.width.unit === "percent") {
-				minWidth = getIntrinsicCellWidth(node, true, ownerWidth, ownerHeight);
-				maxWidth = Math.max(styleWidth, minWidth);
-				if (cell.colSpan === 1) {
-					fixed[cell.column] = true;
-					percent[cell.column] = true;
-				}
-			} else if (!Number.isNaN(styleWidth)) {
+			if (!Number.isNaN(styleWidth)) {
 				// css-tables-3 §3.9.2: a cell's width is the width it would
 				// like. The column still shrinks to its content's minimum when
 				// the table has less room.
-				minWidth = getIntrinsicCellWidth(node, true, ownerWidth, ownerHeight);
 				maxWidth = Math.max(styleWidth, minWidth);
 				if (cell.colSpan === 1) {
 					fixed[cell.column] = true;
 				}
 			} else {
-				minWidth = getIntrinsicCellWidth(node, true, ownerWidth, ownerHeight);
 				maxWidth = getIntrinsicCellWidth(node, false, ownerWidth, ownerHeight);
+				if (!Number.isNaN(percent)) {
+					cellPercents[index] = Math.max(cellPercents[index], percent);
+				}
 			}
 			cell.minWidth = Math.max(cell.minWidth, minWidth);
 			cell.maxWidth = Math.max(cell.maxWidth, maxWidth);
@@ -3976,6 +4021,21 @@ function resolveColumnWidths(
 		if (cell.colSpan === 1) {
 			mins[cell.column] = Math.max(mins[cell.column], cell.minWidth);
 			maxs[cell.column] = Math.max(maxs[cell.column], cell.maxWidth);
+			percents[cell.column] = Math.max(
+				percents[cell.column],
+				cellPercents[index],
+			);
+		}
+	});
+
+	for (let i = 0; i < Math.min(columns.length, columnCount); i++) {
+		const percent = getColumnPercent(columns[i]);
+		const width = resolveValue(columns[i], lengthBasis);
+		if (!Number.isNaN(percent)) {
+			percents[i] = Math.max(percents[i], percent);
+		} else if (!Number.isNaN(width)) {
+			maxs[i] = Math.max(width, mins[i]);
+			fixed[i] = true;
 		}
 	}
 
@@ -4000,65 +4060,65 @@ function resolveColumnWidths(
 		maxs[i] = Math.max(maxs[i], mins[i]);
 	}
 
+	// A spanning cell's percentage, less what its columns already have,
+	// goes to those that have none in proportion to their max-content.
+	cells.forEach((cell, index) => {
+		if (cell.colSpan === 1 || cellPercents[index] === 0) {
+			return;
+		}
+		let left = cellPercents[index];
+		let weight = 0;
+		const open: number[] = [];
+		for (let i = cell.column; i < cell.column + cell.colSpan; i++) {
+			if (percents[i] > 0) {
+				left -= percents[i];
+			} else {
+				open.push(i);
+				weight += maxs[i];
+			}
+		}
+		if (left <= 0) {
+			return;
+		}
+		for (const i of open) {
+			percents[i] = weight > 0 ? (left * maxs[i]) / weight : left / open.length;
+		}
+	});
+
+	// Past 100% in all, the later columns lose theirs.
+	let percentLeft = 100;
+	for (let i = 0; i < columnCount; i++) {
+		percents[i] = Math.min(percents[i], percentLeft);
+		percentLeft -= percents[i];
+	}
+
 	const totalMin = mins.reduce((sum, w) => sum + w, 0);
-	const totalMax = maxs.reduce((sum, w) => sum + w, 0);
+	const preferred = getPreferredTableWidth(maxs, percents, available);
 
 	// An indefinite width shrink-wraps, as `<table>` does in a browser.
 	const target = widthIsDefinite
 		? available
 		: Math.min(
-			Math.max(totalMin, !Number.isNaN(available) ? available : totalMax),
-			totalMax,
+			Math.max(totalMin, !Number.isNaN(available) ? available : preferred),
+			preferred,
 		);
 
 	const widths = new Array<number>(columnCount).fill(0);
-
-	if (columnCount === 0) {
-		return widths;
+	const others: number[] = [];
+	for (let i = 0; i < columnCount; i++) {
+		if (percents[i] === 0) {
+			others.push(i);
+		}
 	}
 
-	if (widthIsDefinite && percent.some(Boolean)) {
-		fitPercentColumns(widths, mins, maxs, fixed, percent, target);
-	} else if (target >= totalMax) {
-		// Before the cannot-fit case. With totalMin === totalMax that case
-		// would give the surplus to the fixed columns too.
-		for (let i = 0; i < columnCount; i++) {
-			widths[i] = maxs[i];
-		}
-
-		const extra = target - totalMax;
-		const autoColumns: number[] = [];
-		for (let i = 0; i < columnCount; i++) {
-			if (!fixed[i]) {
-				autoColumns.push(i);
-			}
-		}
-
-		// Every column is fixed. Spread it anyway rather than come up short.
-		const receivers = autoColumns.length > 0
-			? autoColumns
-			: Array.from({length: columnCount}, (_, i) => i);
-
-		let weight = 0;
-		for (const i of receivers) {
-			weight += maxs[i];
-		}
-
-		for (const i of receivers) {
-			widths[i] += weight > 0
-				? (extra * maxs[i]) / weight
-				: extra / receivers.length;
-		}
+	if (others.length === columnCount) {
+		fitColumns(widths, others, mins, maxs, fixed, target);
 	} else if (target <= totalMin) {
-		// The table overflows rather than let a word paint over the next cell.
 		for (let i = 0; i < columnCount; i++) {
 			widths[i] = mins[i];
 		}
 	} else {
-		const ratio = (target - totalMin) / (totalMax - totalMin);
-		for (let i = 0; i < columnCount; i++) {
-			widths[i] = mins[i] + (maxs[i] - mins[i]) * ratio;
-		}
+		fitPercentColumns(widths, others, mins, maxs, fixed, percents, target);
 	}
 
 	// Left as fractions. Every box's edges round where they land on the
@@ -4066,60 +4126,129 @@ function resolveColumnWidths(
 	return widths;
 }
 
-// The other columns first, up to their max-content, then the percentage
-// columns, each up to its percentage, from what is left. Space still left
-// goes to the auto columns, or to all of them when every one is fixed.
-function fitPercentColumns(
-	widths: number[],
-	mins: number[],
+// The width that gives every percentage column its max-content as its
+// share, and the other columns theirs in what the percentages leave. With
+// 100% taken and other content beside it, no width does, and the table
+// takes all it is given, as in browsers.
+function getPreferredTableWidth(
 	maxs: number[],
-	fixed: boolean[],
-	percent: boolean[],
-	target: number,
-): void {
-	const count = widths.length;
-	let percentMin = 0;
-	let otherMin = 0;
+	percents: number[],
+	available: number,
+): number {
+	let preferred = 0;
+	let percentSum = 0;
 	let otherMax = 0;
-	for (let i = 0; i < count; i++) {
-		if (percent[i]) {
-			percentMin += mins[i];
+	for (let i = 0; i < maxs.length; i++) {
+		preferred += maxs[i];
+		if (percents[i] > 0) {
+			preferred = Math.max(preferred, (maxs[i] * 100) / percents[i]);
+			percentSum += percents[i];
 		} else {
-			otherMin += mins[i];
 			otherMax += maxs[i];
 		}
 	}
-	const forOthers = Math.max(0, target - percentMin);
-	const ratio = otherMax > otherMin
-		? Math.min(1, Math.max(0, (forOthers - otherMin) / (otherMax - otherMin)))
-		: 1;
-	let used = 0;
-	for (let i = 0; i < count; i++) {
-		if (!percent[i]) {
-			widths[i] = mins[i] + (maxs[i] - mins[i]) * ratio;
-			used += widths[i];
-		}
+	if (percentSum > 0 && percentSum < 100) {
+		preferred = Math.max(preferred, (otherMax * 100) / (100 - percentSum));
+	} else if (percentSum >= 100 && otherMax > 0 && !Number.isNaN(available)) {
+		preferred = Math.max(preferred, available);
 	}
-	let left = Math.max(0, target - used - percentMin);
+	return preferred;
+}
+
+// css-tables-3 §3.9.3: each percentage column takes its share of the
+// table, but not less than its min-content, and the others share what is
+// left. With too little for every share, the percentage columns grow from
+// their min-content together while the others keep theirs.
+function fitPercentColumns(
+	widths: number[],
+	others: number[],
+	mins: number[],
+	maxs: number[],
+	fixed: boolean[],
+	percents: number[],
+	target: number,
+): void {
+	const count = widths.length;
+	let minTotal = 0;
+	let shareTotal = 0;
 	for (let i = 0; i < count; i++) {
-		if (percent[i]) {
-			const grow = Math.min(maxs[i] - mins[i], left);
-			widths[i] = mins[i] + grow;
-			left -= grow;
-		}
+		minTotal += mins[i];
+		widths[i] = percents[i] > 0
+			? Math.max(mins[i], (percents[i] * target) / 100)
+			: mins[i];
+		shareTotal += widths[i];
 	}
-	if (left > 0) {
-		const receivers = [];
+	if (target < shareTotal) {
+		const ratio = (target - minTotal) / (shareTotal - minTotal);
 		for (let i = 0; i < count; i++) {
-			if (!fixed[i]) {
-				receivers.push(i);
-			}
+			widths[i] = mins[i] + (widths[i] - mins[i]) * ratio;
 		}
-		const to = receivers.length > 0
-			? receivers
-			: Array.from({length: count}, (_, i) => i);
-		for (const i of to) {
-			widths[i] += left / to.length;
+		return;
+	}
+	let left = target;
+	let percentSum = 0;
+	for (let i = 0; i < count; i++) {
+		if (percents[i] > 0) {
+			left -= widths[i];
+			percentSum += percents[i];
+		}
+	}
+	if (others.length > 0) {
+		fitColumns(widths, others, mins, maxs, fixed, left);
+		return;
+	}
+	for (let i = 0; i < count; i++) {
+		widths[i] += (left * percents[i]) / percentSum;
+	}
+}
+
+// From min-content toward max-content together, and past it on the auto
+// columns.
+function fitColumns(
+	widths: number[],
+	columns: number[],
+	mins: number[],
+	maxs: number[],
+	fixed: boolean[],
+	target: number,
+): void {
+	let totalMin = 0;
+	let totalMax = 0;
+	for (const i of columns) {
+		totalMin += mins[i];
+		totalMax += maxs[i];
+	}
+
+	if (target >= totalMax) {
+		// Before the cannot-fit case. With totalMin === totalMax that case
+		// would give the surplus to the fixed columns too.
+		const extra = target - totalMax;
+		const autoColumns = columns.filter((i) => !fixed[i]);
+		// Every column is fixed. Spread it anyway rather than come up short.
+		const receivers = autoColumns.length > 0 ? autoColumns : columns;
+
+		let weight = 0;
+		for (const i of receivers) {
+			weight += maxs[i];
+		}
+
+		for (const i of columns) {
+			widths[i] = maxs[i];
+		}
+		for (const i of receivers) {
+			widths[i] += weight > 0
+				? (extra * maxs[i]) / weight
+				: extra / receivers.length;
+		}
+	} else if (target <= totalMin) {
+		// The table overflows rather than let a word paint over the next cell.
+		for (const i of columns) {
+			widths[i] = mins[i];
+		}
+	} else {
+		const ratio = (target - totalMin) / (totalMax - totalMin);
+		for (const i of columns) {
+			widths[i] = mins[i] + (maxs[i] - mins[i]) * ratio;
 		}
 	}
 }
@@ -4199,13 +4328,20 @@ function layoutTable(
 
 	// Fixed layout needs the table's own width, so a table whose width is
 	// auto is laid out automatically whatever it asks for.
+	const columns = collectColumnWidths(node);
 	const columnWidths =
 		node.style.tableLayoutFixed &&
 			widthIsDefinite &&
 			isStyleDimensionDefined(node, "row", ownerWidth)
-			? resolveFixedColumnWidths(cells, columnCount, innerWidth + columnOverlap)
+			? resolveFixedColumnWidths(
+				cells,
+				columns,
+				columnCount,
+				innerWidth + columnOverlap,
+			)
 			: resolveColumnWidths(
 				cells,
+				columns,
 				columnCount,
 				!Number.isNaN(innerWidth) ? innerWidth + columnOverlap : NaN,
 				widthIsDefinite,
