@@ -225,6 +225,39 @@ test("a counter an appended sheet steps renumbers what reads it", async () => {
 	dom.dispose();
 });
 
+test("an appended sheet that sets an inherited value on the root restyles everything as a fresh parse does", async () => {
+	const {dom, terminal, document} = await mount(
+		"<style>body { counter-reset: n } .r { counter-increment: n }" +
+			" .r::before { content: counter(n) \". \" }</style>" +
+			"<p id=gone>gone</p>" +
+			"<p class=r id=a>a</p><ol><li>one</li><li class=r>two</li></ol>" +
+			"<div id=host></div>",
+	);
+	const shadow = document.getElementById("host")!.attachShadow({mode: "open"});
+	shadow.innerHTML = "<b id=inner>inner</b>";
+	const held = dom.window.getComputedStyle(document.getElementById("a")!);
+	await nextFrame(dom);
+	addSheet(
+		document,
+		"html { color: red } .r ~ ol { list-style-position: inside }" +
+			" li::after { content: \"!\" } li.r { counter-increment: n 5 }" +
+			" #gone { display: none }",
+	);
+	expect(held.color).toBe(RED);
+	expect(dom.window.getComputedStyle(shadow.getElementById("inner")!).color)
+		.toBe(RED);
+	await nextFrame(dom);
+	expect(plain(terminal).slice(0, 3)).toEqual([
+		"1. a",
+		"    1. one!",
+		"    2. 6. two!",
+	]);
+	// A copy of the markup holds no shadow tree.
+	document.getElementById("host")!.remove();
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
 test("a sheet removed after others were appended leaves the styles a fresh parse gives", async () => {
 	const {dom, terminal, document} = await mount(
 		"<style>.a { color: red } .a::before { content: \"* \" }</style>" +
