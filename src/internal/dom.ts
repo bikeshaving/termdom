@@ -3110,11 +3110,21 @@ function getInitModifiers(init: EventModifierInit): ReadonlySet<string> {
 	return modifiers;
 }
 
-// `view` is always null here because a window is not the global object.
-// An init that passes one is a type error, not a value silently dropped.
 interface UIEventSlots extends EventSlots {
+	view: globalThis.Window | null;
 	detail: number;
 	which: number;
+}
+
+// The WebIDL conversion to `Window?`: null, or a Window.
+function toWindowOrNull(value: unknown): globalThis.Window | null {
+	if (value == null) {
+		return null;
+	}
+	if (!implementsInterface(value, Window)) {
+		throw new TypeError("That is not a window");
+	}
+	return value as unknown as globalThis.Window;
 }
 
 interface UIEvent {
@@ -3125,16 +3135,14 @@ class UIEvent extends Event {
 	constructor(type: string, eventInitDict: UIEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<UIEventInit>(eventInitDict, "An event init");
-		if (init.view != null) {
-			throw new TypeError("There is no window for an event to come through");
-		}
 		const slots = _(this);
+		slots.view = toWindowOrNull(init.view);
 		slots.detail = toLong(init.detail ?? 0);
 		slots.which = toUnsignedLong(init.which ?? 0);
 	}
 
 	get view(): globalThis.Window | null {
-		return null;
+		return _(this).view ?? null;
 	}
 
 	get detail(): number {
@@ -3155,14 +3163,13 @@ class UIEvent extends Event {
 		if (arguments.length < 1) {
 			throw new TypeError("initUIEvent needs a type");
 		}
+		const window = toWindowOrNull(view);
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
 		}
 		this.initEvent(type, bubbles, cancelable);
-		if (view != null) {
-			throw new TypeError("There is no window for an event to come through");
-		}
+		slots.view = window;
 		slots.detail = toLong(detail);
 	}
 }
