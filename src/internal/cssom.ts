@@ -8085,14 +8085,12 @@ export class Cascade {
 	// pseudo-classes that read it. A rule can test the state on the element
 	// itself, on an ancestor of what it styles, or before a sibling
 	// combinator, so the element's subtree and its later siblings restyle.
-	// One that tests it inside :has() can style anything, so everything
-	// restyles.
+	// One that tests it inside :has() restyles the anchors it reaches.
 	handleStateChange(element: Element, states: readonly string[]): void {
-		if (states.some((state) => hasStateRules(this, state))) {
-			restyleAll(this);
-			return;
-		}
 		invalidateForState(this, element, states);
+		if (states.some((state) => hasStateRules(this, state))) {
+			restyleHasStateAnchors(this, [element]);
+		}
 		// No mutation record describes the change, so the frame that decides
 		// whether anything needs painting is notified here. The elements
 		// restyled name their rows.
@@ -8451,7 +8449,12 @@ function invalidateHasAnchors(
 			: mutation.target.parentElement;
 		// The anchors under the change are not checked one by one, so the
 		// answers they last gave are dropped with their styles.
-		if (walk.reachesAbove && mutation.type === "attributes" && start !== null) {
+		if (
+			walk.reachesAbove &&
+			mutation.type === "attributes" &&
+			start !== null &&
+			!walk.under(start)
+		) {
 			cascade.hasAnswers = new WeakMap();
 			invalidateOnce(cascade, batch, start);
 		}
@@ -8485,6 +8488,10 @@ interface HasAnchorWalk {
 	// The anchors a change on `start` can reach: its ancestors, and the
 	// earlier siblings :has(+ x) and :has(~ x) are tested on.
 	from(start: Element): void;
+	// Each anchor under `root`, which an argument reaching above its anchor
+	// can answer otherwise for. False, visiting none, when any element can
+	// be an anchor, as asking each would match its whole subtree.
+	under(root: Element): boolean;
 }
 
 function createHasAnchorWalk(
@@ -8508,8 +8515,8 @@ function createHasAnchorWalk(
 		(rules) => rules.hasReachesAbove,
 	);
 	const anchors = new Set<Element>();
-	const visit = (element: Element): void => {
-		if (anchors.has(element) || !couldAnchorHas(cascade, element)) {
+	const visit = (element: Element, above = false): void => {
+		if (anchors.has(element) || !couldAnchorHas(cascade, element, above)) {
 			return;
 		}
 		anchors.add(element);
@@ -8548,7 +8555,39 @@ function createHasAnchorWalk(
 			}
 		}
 	};
-	return {reachesAbove, siblings, visit, from};
+	const under = (root: Element): boolean => {
+		const keys = new Set<string>();
+		for (const rules of cascade.summary.scopeRules.values()) {
+			for (const key of rules.hasAnchorsAbove) {
+				keys.add(key);
+			}
+		}
+		if (keys.has("*")) {
+			return false;
+		}
+		const walkTree = (top: Element): void => {
+			for (
+				let node: Element | null = top;
+				node !== null;
+				node = nextElementUnder(node, top)
+			) {
+				if (hasAnchorKey(node, keys)) {
+					visit(node, true);
+				}
+				const shadow = getShadowRoot(node);
+				for (
+					let child = shadow?.firstElementChild ?? null;
+					child !== null;
+					child = child.nextElementSibling
+				) {
+					walkTree(child as Element);
+				}
+			}
+		};
+		walkTree(root);
+		return true;
+	};
+	return {reachesAbove, siblings, visit, from, under};
 }
 
 function handleChildListMutation(
@@ -9031,6 +9070,8 @@ interface ScopeRules {
 	// pseudo-class, as :has(:is(.a .b)) does, which can test elements
 	// above the anchor. A change to one of those restyles its subtree.
 	hasReachesAbove: boolean;
+	// The anchors of those.
+	hasAnchorsAbove: Set<string>;
 
 	// The pseudo-classes named anywhere inside a :has() argument. A change
 	// to one of those states can restyle an anchor's whole subtree, far
@@ -9057,6 +9098,7 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			hasSiblingsDescend: false,
 			hasStylesSiblings: false,
 			hasReachesAbove: false,
+			hasAnchorsAbove: new Set(),
 			hasStates: new Set(),
 			hasCompounds: new Set(),
 			hasUntestable: false,
@@ -9155,6 +9197,7 @@ function noteHasRules(
 					for (const inner of argument.compounds) {
 						if (holdsComplexArgument(inner)) {
 							rules.hasReachesAbove = true;
+							rules.hasAnchorsAbove.add(anchorKey);
 						}
 						for (const state of getPseudoClassNames(
 							getNestedCompounds(inner),
@@ -9217,29 +9260,49 @@ function getReachingScopeRules(
 	return reaching;
 }
 
-function couldAnchorHas(cascade: Cascade, element: Element): boolean {
+// Whether the element has a tag, id or class among the keys.
+function hasAnchorKey(element: Element, keys: ReadonlySet<string>): boolean {
+	if (keys.has(toASCIILowercase(getLocalName(element)))) {
+		return true;
+	}
+	const id = getAttributeValue(element, "id");
+	if (id !== null && keys.has(`#${id}`)) {
+		return true;
+	}
+	for (const name of getClassTokens(element)) {
+		if (keys.has(`.${name}`)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function couldAnchorHas(
+	cascade: Cascade,
+	element: Element,
+	above = false,
+): boolean {
 	const tag = toASCIILowercase(getLocalName(element));
 	const id = getAttributeValue(element, "id");
-	return getReachingScopeRules(cascade, element).some(
-		({hasAnchors: anchors}) => {
-			if (anchors.size === 0) {
-				return false;
-			}
-			if (
-				anchors.has("*") ||
-				anchors.has(tag) ||
-				(id !== null && anchors.has(`#${id}`))
-			) {
+	return getReachingScopeRules(cascade, element).some((rules) => {
+		const anchors = above ? rules.hasAnchorsAbove : rules.hasAnchors;
+		if (anchors.size === 0) {
+			return false;
+		}
+		if (
+			anchors.has("*") ||
+			anchors.has(tag) ||
+			(id !== null && anchors.has(`#${id}`))
+		) {
+			return true;
+		}
+		for (const className of element.classList) {
+			if (anchors.has(`.${className}`)) {
 				return true;
 			}
-			for (const className of element.classList) {
-				if (anchors.has(`.${className}`)) {
-					return true;
-				}
-			}
-			return false;
-		},
-	);
+		}
+		return false;
+	});
 }
 
 // Whether the element answers any :has() compound otherwise than it did
@@ -9896,12 +9959,18 @@ function restyleHasStateAnchors(
 	if (walk === null) {
 		return;
 	}
-	if (walk.reachesAbove) {
-		restyleAll(cascade);
-		return;
-	}
-	for (const element of changed) {
+	const set = new Set(changed);
+	for (const element of set) {
 		walk.from(element);
+		// Each subtree once: the anchors under the topmost changed element
+		// cover those under the rest.
+		if (walk.reachesAbove) {
+			const parent = flatParentElement(element);
+			if ((parent === null || !set.has(parent)) && !walk.under(element)) {
+				restyleAll(cascade);
+				return;
+			}
+		}
 	}
 }
 
@@ -12535,10 +12604,12 @@ interface SiblingRuleIndex {
 	// The class, id and attribute keys of every compound before a sibling
 	// combinator, the `.on` of `.on ~ .light`, whose change on one element
 	// changes what its later siblings match. Universal when that can't be
-	// told from keys: an anchor under :not(), one with a pseudo-class an
-	// attribute can flip, or an `of S` that counts siblings.
+	// told from keys: one with a pseudo-class the keys do not decide, or an
+	// `of S` that counts siblings. With a pseudo-class a state attribute
+	// flips, as :checked, any such attribute is a key.
 	anchorKeys: Set<string>;
 	anchorsUniversal: boolean;
+	anchorStates: boolean;
 	// What a compound testing :empty could name, the one test of an
 	// element its children coming or going can change.
 	empty: SiblingKeys;
@@ -12581,6 +12652,7 @@ function copySiblingRuleIndex(
 		fromEnd: copySiblingKeys(index?.fromEnd),
 		anchorKeys: new Set(index?.anchorKeys),
 		anchorsUniversal: index?.anchorsUniversal ?? false,
+		anchorStates: index?.anchorStates ?? false,
 		empty: copySiblingKeys(index?.empty),
 	};
 }
@@ -12650,7 +12722,10 @@ function changeReachesLaterSiblings(
 	if (index === undefined || !index.reachesSiblings) {
 		return false;
 	}
-	if (index.anchorsUniversal) {
+	if (
+		index.anchorsUniversal ||
+		(index.anchorStates && CSSValues.isStateAttribute(attributeName))
+	) {
 		return true;
 	}
 	const keys = index.anchorKeys;
@@ -13963,6 +14038,26 @@ const STATE_PSEUDO_CLASSES = new Set([
 
 const STRUCTURAL_PSEUDO_CLASS = /^(?:nth-|first-|last-|only-|empty)/;
 
+// What these test of an element its keys, its place among its siblings or
+// a state no attribute holds decide, so a change to an attribute the
+// selector does not name leaves it as it was. :is() and :not() name their
+// arguments' keys with their own.
+const KEYED_PSEUDO_CLASSES = new Set([
+	"is",
+	"where",
+	"matches",
+	"not",
+	"-moz-any",
+	"-webkit-any",
+	"hover",
+	"active",
+	"focus",
+	"focus-within",
+	"focus-visible",
+	"root",
+	"scope",
+]);
+
 function isSiblingCombinator(combinator: Combinator | undefined): boolean {
 	return combinator === "+" || combinator === "~";
 }
@@ -14281,20 +14376,29 @@ function collectSiblingKeys(
 	return true;
 }
 
-// Whether a pseudo-class other than a tree-structural one, which no
-// attribute changes, is tested.
-function namesStatePseudoClass(nested: CompiledCompound[]): boolean {
-	return getPseudoClassNames(nested).some((name) =>
-		!STRUCTURAL_PSEUDO_CLASS.test(name));
+// What the pseudo-classes of a compound before a sibling combinator ask of
+// an attribute change on it.
+function fileAnchorPseudoClasses(
+	index: SiblingRuleIndex,
+	nested: CompiledCompound[],
+): void {
+	for (const name of getPseudoClassNames(nested)) {
+		if (STATE_PSEUDO_CLASSES.has(name)) {
+			index.anchorStates = true;
+		} else if (
+			!KEYED_PSEUDO_CLASSES.has(name) && !STRUCTURAL_PSEUDO_CLASS.test(name)
+		) {
+			index.anchorsUniversal = true;
+		}
+	}
 }
 
 // The anchors of the sibling combinators inside a compound's arguments,
-// the `.b` of `:not(.b ~ *)`, as a rule's own anchors are filed. False
-// when one could be any element.
+// the `.b` of `:not(.b ~ *)`, as a rule's own anchors are filed.
 function addArgumentAnchors(
 	index: SiblingRuleIndex,
 	compound: CompiledCompound,
-): boolean {
+): void {
 	for (const {name, args} of compound.pseudoClasses) {
 		if (name === "has") {
 			continue;
@@ -14304,20 +14408,15 @@ function addArgumentAnchors(
 				const inner = argument.compounds[i];
 				if (isSiblingCombinator(argument.combinators[i])) {
 					const nested = getNestedCompounds(inner);
-					if (describesAnyElement(nested) || namesStatePseudoClass(nested)) {
-						return false;
-					}
+					fileAnchorPseudoClasses(index, nested);
 					for (const key of getNamedKeys(nested)) {
 						index.anchorKeys.add(key);
 					}
 				}
-				if (!addArgumentAnchors(index, inner)) {
-					return false;
-				}
+				addArgumentAnchors(index, inner);
 			}
 		}
 	}
-	return true;
 }
 
 // The keys getRequiredKeys finds, in the form namesSibling reads, for a
@@ -14391,18 +14490,15 @@ function indexReachingKeys(
 		}
 		// The anchor of a sibling combinator inside :not() or :is(), the
 		// `.b` of `:not(.b ~ *)`, sits before no combinator of the rule's own.
-		if (!complex.compounds.every((compound) =>
-			addArgumentAnchors(index, compound))) {
-			index.anchorsUniversal = true;
+		for (const compound of complex.compounds) {
+			addArgumentAnchors(index, compound);
 		}
 		for (let i = 0; i < count; i++) {
 			if (!isSiblingCombinator(complex.combinators[i])) {
 				continue;
 			}
 			const nested = compounds[i];
-			if (describesAnyElement(nested) || namesStatePseudoClass(nested)) {
-				index.anchorsUniversal = true;
-			}
+			fileAnchorPseudoClasses(index, nested);
 			for (const key of getNamedKeys(nested)) {
 				index.anchorKeys.add(key);
 			}
