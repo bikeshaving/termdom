@@ -438,3 +438,17 @@ test("opacity: 0 draws nothing of a box or what it holds, and the box still take
 	expect(dom.document.elementFromPoint(0, 0)?.id).toBe("box");
 	dom.dispose();
 });
+
+// The second box finds the context through the parent the first climbed.
+test("positioned boxes sharing a parent both paint in their negative context, under the flow", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div style=\"position:relative;z-index:-1\"><div>" +
+		"<span style=\"position:absolute;top:5px;left:0\">A</span>" +
+		"<span id=\"b\" style=\"position:absolute;top:0;left:0\">BBBB</span>" +
+		"</div></div><p id=\"flow\" style=\"margin:0\">flow text</p>";
+	await nextFrame(dom);
+	expect(dom.document.elementFromPoint(1, 0)?.id).toBe("flow");
+	dom.dispose();
+});
