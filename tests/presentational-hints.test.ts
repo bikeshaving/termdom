@@ -16,7 +16,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {UA_DOCUMENT_STYLES} from "../src/internal/useragent.ts";
+import {UA_STYLES} from "../src/internal/useragent.ts";
 import {MockProcess, nextFrame, stripControlCodes} from "./test-utils.js";
 
 /** The computed value of a property on the element an id names. */
@@ -257,10 +257,10 @@ test("an author's direction outranks the attribute", () => {
 test("the UA sheet carries the dir rules and no unicode-bidi", () => {
 	// The exclusion list above is the record of what is missing; this pins the
 	// sheet to it, so implementing unicode-bidi has to move an entry.
-	expect(UA_DOCUMENT_STYLES).toContain("[dir=ltr i] { direction: ltr; }");
-	expect(UA_DOCUMENT_STYLES).toContain("[dir=rtl i] { direction: rtl; }");
-	expect(UA_DOCUMENT_STYLES).toContain("[dir=auto i]:dir(rtl)");
-	expect(UA_DOCUMENT_STYLES.includes("unicode-bidi:")).toBe(false);
+	expect(UA_STYLES).toContain("[dir=ltr i] { direction: ltr; }");
+	expect(UA_STYLES).toContain("[dir=rtl i] { direction: rtl; }");
+	expect(UA_STYLES).toContain("[dir=auto i]:dir(rtl)");
+	expect(UA_STYLES.includes("unicode-bidi:")).toBe(false);
 });
 
 test("a legacy color attribute reads as HTML's legacy color parser reads it", () => {

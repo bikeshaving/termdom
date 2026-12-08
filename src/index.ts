@@ -4,9 +4,12 @@ import type {CanvasCellGridContext} from "./internal/canvas.ts";
 import {
 	Cascade,
 	checkStylesFromScratch,
+	createUserAgentStyles,
 	dispose,
+	getUserAgentStyleSheet,
 	hoverRulesExist,
 	setReducedMotion,
+	type UserAgentStyles,
 } from "./internal/cssom.ts";
 import {
 	applyMutations,
@@ -163,6 +166,7 @@ import {
 	type PixelRatioSetting,
 	UNIT_CELL,
 } from "./internal/units.ts";
+import {UA_STYLES} from "./internal/useragent.ts";
 import {createWindow} from "./internal/window.ts";
 
 export type {CanvasCellGridContext} from "./internal/canvas.ts";
@@ -385,6 +389,16 @@ export interface TermDOMOptions {
 	 * happened. Any value but a boolean throws a TypeError.
 	 */
 	failFast?: boolean;
+
+	/**
+	 * The user-agent stylesheet, as CSS text, in place of TermDOM's own.
+	 * Its rules sit beneath every rule of the page and apply in its frames
+	 * too. The built-in controls keep their own rules whatever it says. To
+	 * add, change or delete some of the default's rules, edit
+	 * `userAgentStyleSheet` instead. Read once, when the TermDOM is made.
+	 * Anything but a string throws a TypeError.
+	 */
+	userAgentStyles?: string;
 }
 
 /**
@@ -487,6 +501,25 @@ function toPTYSpawner(
 		return findSpawner() ?? "unavailable";
 	}
 	throw new TypeError('ptyEmbeds must be "none" or "auto"');
+}
+
+function toUserAgentStyles(option: unknown): string {
+	if (option === undefined) {
+		return UA_STYLES;
+	}
+	if (typeof option === "string") {
+		return option;
+	}
+	throw new TypeError("userAgentStyles must be a string");
+}
+
+// The engine behind renderANSI and print styles markup with the
+// user-agent sheet of the TermDOM it renders for, which its options
+// carry under this key.
+const inheritedUserAgentStyles = Symbol("userAgentStyles");
+
+interface StaticOptions extends Pick<TermDOMOptions, "csp" | "url"> {
+	[inheritedUserAgentStyles]?: UserAgentStyles;
 }
 
 function toFailFast(option: unknown): boolean {
@@ -653,7 +686,7 @@ interface TermDOMSlots extends EventTargetSlots {
 	staticSibling: TermDOM | null;
 	// What the engine behind renderANSI and print is built with, so markup
 	// rendered through it is held to the same policy and base URL.
-	staticOptions: Pick<TermDOMOptions, "csp" | "url">;
+	staticOptions: StaticOptions;
 	// Where the document's loads dispatch "fetch", and whose dispose()
 	// waits for what its listeners passed to waitUntil(). The engine behind
 	// renderANSI and print hands its loads to the TermDOM it renders for.
@@ -666,6 +699,7 @@ interface TermDOMSlots extends EventTargetSlots {
 	disposal: Promise<void>;
 	// The window as the engine knows it, which term.window is.
 	window: Window;
+	userAgentStyles: UserAgentStyles;
 }
 
 export interface TermDOM {
@@ -688,7 +722,11 @@ export class TermDOM extends EventTarget {
 		const images = toGraphicsOption("images", options.images);
 		const canvas = toGraphicsOption("canvas", options.canvas);
 		const pty = toPTYSpawner(options.ptyEmbeds);
+		const userAgentStyles =
+			(options as StaticOptions)[inheritedUserAgentStyles] ??
+			createUserAgentStyles(toUserAgentStyles(options.userAgentStyles));
 		const slots = _(this);
+		slots.userAgentStyles = userAgentStyles;
 		slots.colorDepth = toColorDepth(options.colorDepth);
 		slots.graphicsProtocols = {
 			images: images.protocol,
@@ -718,7 +756,11 @@ export class TermDOM extends EventTarget {
 		slots.attachReady = Promise.resolve();
 		slots.attachBegun = Promise.resolve();
 		slots.staticSibling = null;
-		slots.staticOptions = {csp: options.csp, url: options.url};
+		slots.staticOptions = {
+			csp: options.csp,
+			url: options.url,
+			[inheritedUserAgentStyles]: userAgentStyles,
+		};
 		slots.fetchTarget = this;
 		slots.lifetimes = new Set();
 		slots.disposal = Promise.resolve();
@@ -753,7 +795,7 @@ export class TermDOM extends EventTarget {
 			slots.transport.cols,
 			slots.transport.rows,
 		);
-		slots.cascade = new Cascade(window, slots.layout);
+		slots.cascade = new Cascade(window, slots.layout, userAgentStyles);
 
 		slots.framebuffer = new Framebuffer(
 			slots.transport.rows,
@@ -845,6 +887,18 @@ export class TermDOM extends EventTarget {
 		);
 
 		listenToExchange(this, exchange);
+	}
+
+	/**
+	 * The user-agent stylesheet of this TermDOM's document and frames:
+	 * TermDOM's own, or the `userAgentStyles` option's. Its rules sit
+	 * beneath every rule of the page. insertRule, deleteRule and
+	 * replaceSync change it as they change any constructed sheet, for
+	 * this TermDOM alone. No document lists it, and no tree can adopt it.
+	 */
+	get userAgentStyleSheet(): CSSStyleSheet {
+		return getUserAgentStyleSheet(_(this).userAgentStyles) as unknown as
+			CSSStyleSheet;
 	}
 
 	/**

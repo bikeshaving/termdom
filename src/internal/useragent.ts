@@ -1,168 +1,127 @@
-// No painter emits an attribute that did not come from a computed
-// style. A selection is inverse because a rule here says
-// Highlight/HighlightText.
+// The sheet the userAgentStyles option replaces, and the sheet
+// TermDOM.userAgentStyleSheet holds. One behaviour to a rule, in groups,
+// and no rule wins over another by order alone, so a rule can be taken
+// out or added without changing what the others do. Selectors are
+// written as selectorText serializes them. What cannot be CSS (a select
+// sized to its widest option, the size attribute) is handled by the
+// cascade's getElementDefaults.
+//
+// The selection is inverse because a rule here says Highlight and
+// HighlightText: no painter emits an attribute that did not come from a
+// computed style.
+//
+// The dir values are attribute selectors, so an unrecognized value
+// matches nothing and inherits; :dir() carries the cases that read the
+// content. Their unicode-bidi halves are not here: nothing reads the
+// property, since reordering runs per line over the paragraph
+// direction.
+//
+// A modal dialog centers by inset: 0 and auto margins, as a browser's
+// sheet does. Its ::backdrop is Canvas because a cell cannot blend a
+// scrim. A popover's ::backdrop is transparent, which keeps a dialog
+// shown as a popover from clearing the viewport.
+//
+// Focus on an element that edits text shows as the terminal cursor, and
+// on a program's embed as that program's cursor. Every other focused
+// element takes an outline instead. The input types listed match
+// takesTextCursor in dom.ts.
+export const UA_STYLES = `
+	/* Sizing */
+	*, ::before, ::after { box-sizing: border-box; }
+	::marker, ::backdrop, ::placeholder, ::selection, ::first-line, ::first-letter, ::file-selector-button, ::details-content, ::picker(select), ::picker-icon, ::checkmark, ::slider-track, ::slider-fill, ::slider-thumb, ::-webkit-progress-bar, ::-webkit-progress-value, ::-moz-progress-bar, ::-webkit-meter-bar, ::-moz-meter-bar, ::-webkit-meter-optimum-value, ::-webkit-meter-suboptimum-value, ::-webkit-meter-even-less-good-value, ::grammar-error, ::spelling-error, ::target-text, ::cue, ::cue-region, ::column, ::scroll-marker, ::scroll-marker-group, ::view-transition { box-sizing: border-box; }
 
-// Parsed before UA_DOCUMENT_STYLES, so that sheet wins ties. What
-// cannot be CSS (a select sized to its widest option, the size
-// attribute) is handled by the cascade's getElementDefaults.
-export const UA_ELEMENT_STYLES = `
-	head { display: none; }
-	link { display: none; }
-	meta { display: none; }
-	script { display: none; }
-	style { display: none; }
-	title { display: none; }
+	/* Not rendered */
+	head, link, meta, script, style, title, datalist { display: none; }
 	@media (scripting: enabled) { noscript { display: none !important; } }
-	article { display: block; }
-	aside { display: block; }
-	blockquote { display: block; border-left: 1px solid; padding-left: 1ch; }
-	center { display: block; text-align: -webkit-center; }
-	body { display: block; }
-	dd { display: block; }
-	details { display: block; }
-	summary { display: block; cursor: pointer; }
-	div { display: block; }
-	dl { display: block; }
-	dt { display: block; }
-	fieldset { display: block; border: 1px solid; padding: 0 1ch; }
-	legend { display: block; margin-top: -1lh; font-weight: bold; }
-	figcaption { display: block; }
-	figure { display: block; }
-	footer { display: block; }
-	form { display: block; }
-	h1 { display: block; }
-	h2 { display: block; }
-	h3 { display: block; }
-	h4 { display: block; }
-	h5 { display: block; }
-	h6 { display: block; }
-	header { display: block; }
-	hr { display: block; border-top: 1px solid; }
-	html { display: block; }
-	li { display: list-item; }
-	main { display: block; }
-	nav { display: block; }
-	ol { display: block; }
-	p { display: block; }
-	pre { display: block; white-space: pre; }
-	progress { display: inline-block; width: 10ch; white-space: pre; }
-	meter { display: inline-block; width: 10ch; white-space: pre; }
-	section { display: block; }
-	ul { display: block; }
-	a { display: inline; }
-	abbr { display: inline; }
-	b { display: inline; font-weight: bold; }
-	br { display: inline; }
-	cite { display: inline; font-style: italic; }
-	code { display: inline; background-color: rgba(0, 0, 0, 0.1); }
-	del { display: inline; text-decoration: line-through; }
-	dfn { display: inline; font-style: italic; }
-	em { display: inline; font-style: italic; }
-	i { display: inline; font-style: italic; }
-	ins { display: inline; text-decoration: underline; }
-	kbd { display: inline; font-weight: bold; text-decoration: underline; }
-	label { display: inline; }
-	mark { display: inline; }
-	q { display: inline; }
-	s { display: inline; text-decoration: line-through; }
-	samp { display: inline; }
-	slot { display: contents; }
-	small { display: inline; font-weight: lighter; }
-	span { display: inline; }
-	strike { display: inline; text-decoration: line-through; }
-	strong { display: inline; font-weight: bold; }
-	sub { display: inline; }
-	sup { display: inline; }
-	time { display: inline; }
-	u { display: inline; text-decoration: underline; }
-	var { display: inline; font-style: italic; }
-	button { display: inline-block; cursor: pointer; }
-	dialog { display: block; border: 1px solid; padding: 0 1ch; background-color: Canvas; }
-	input { display: inline-block; white-space: pre; }
-	select { display: inline-block; white-space: pre; }
-	textarea { display: inline-block; border: 1px solid; padding: 0 1ch; white-space: pre-wrap; overflow-wrap: break-word; overflow: auto; }
-	input, select, textarea { text-align: initial; }
+	[hidden]:not([hidden="until-found" i]) { display: none; }
+	input[type="hidden" i] { display: none !important; }
 	audio:not([controls]) { display: none !important; }
+
+	/* Display types */
+	html, body, article, aside, blockquote, center, details, summary, div, dl, dd, dt, fieldset, legend, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hr, main, nav, ol, p, pre, section, ul { display: block; }
+	a, abbr, b, br, cite, code, del, dfn, em, i, ins, kbd, label, mark, q, s, samp, small, span, strike, strong, sub, sup, time, u, var { display: inline; }
+	button, input, select, textarea, progress, meter { display: inline-block; }
+	li { display: list-item; }
+
+	/* Text */
+	b, strong { font-weight: bold; }
+	small { font-weight: lighter; }
+	cite, dfn, em, i, var { font-style: italic; }
+	del, s, strike { text-decoration: line-through; }
+	ins, u { text-decoration: underline; }
+	kbd { font-weight: bold; text-decoration: underline; }
+	code { background-color: rgba(0, 0, 0, 0.1); }
+	pre { white-space: pre; }
+	center { text-align: -webkit-center; }
+
+	/* Links */
+	a[href] { color: LinkText; text-decoration: underline; }
+
+	/* Grouping */
+	blockquote { border-left: 1px solid; padding-left: 1ch; }
+	hr { border-top: 1px solid; }
+	fieldset { border: 1px solid; padding: 0 1ch; }
+	legend { margin-top: -1lh; font-weight: bold; }
+	legend::before, legend::after { content: " "; white-space: pre; }
+
+	/* Disclosure */
+	summary { cursor: pointer; }
+	details > summary:first-of-type { display: list-item; counter-increment: list-item 0; list-style: disclosure-closed inside; }
+	details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+
+	/* Tables */
+	table { display: table; }
 	caption { display: table-caption; }
 	col { display: table-column; }
 	colgroup { display: table-column-group; }
-	table { display: table; border-collapse: collapse; }
-	tbody { display: table-row-group; }
-	td { display: table-cell; border-top-width: 1px; border-right-width: 1px; border-bottom-width: 1px; border-left-width: 1px; border-top-style: solid; border-right-style: solid; border-bottom-style: solid; border-left-style: solid; padding-left: 1ch; padding-right: 1ch; }
-	tfoot { display: table-footer-group; }
-	th { display: table-cell; border-top-width: 1px; border-right-width: 1px; border-bottom-width: 1px; border-left-width: 1px; border-top-style: solid; border-right-style: solid; border-bottom-style: solid; border-left-style: solid; padding-left: 1ch; padding-right: 1ch; font-weight: bold; }
 	thead { display: table-header-group; }
+	tbody { display: table-row-group; }
+	tfoot { display: table-footer-group; }
 	tr { display: table-row; }
+	td, th { display: table-cell; }
+	table { border-collapse: collapse; }
+	td, th { border-top-width: 1px; border-right-width: 1px; border-bottom-width: 1px; border-left-width: 1px; border-top-style: solid; border-right-style: solid; border-bottom-style: solid; border-left-style: solid; padding-left: 1ch; padding-right: 1ch; }
+	th { font-weight: bold; }
 	thead, tbody, tfoot, tr { vertical-align: middle; }
 	td, th { vertical-align: inherit; }
-	input[type=checkbox i], input[type=radio i] { width: 3ch; }
-	input[type=range i] { width: 20ch; }
-	math { display: inline math; }
-	math[display=block i] { display: block math; text-align: center; }
-	mi { text-transform: math-auto; }
-	annotation, annotation-xml { display: none; }
-`;
 
-// Applies in every tree scope, as a browser's UA sheet styles shadow
-// trees. A modal dialog centers by inset: 0 and auto margins, as a
-// browser's sheet does. Its ::backdrop is Canvas because a cell cannot
-// blend a scrim. A popover's ::backdrop is transparent, which keeps a
-// dialog shown as a popover from clearing the viewport.
-export const UA_DOCUMENT_STYLES = `
-	*::selection { background-color: Highlight; color: HighlightText; }
+	/* Forms */
 	button::before { content: "[ "; }
 	button::after { content: " ]"; }
-	input[type=hidden i] { display: none !important; }
-	[hidden]:not([hidden=until-found i]) { display: none; }
-	a[href] { color: LinkText; text-decoration: underline; }
-	/*
-	 * Explicit dir values as attribute selectors, so an unrecognized value
-	 * matches nothing and inherits; :dir() carries the cases that read the
-	 * content. The unicode-bidi halves are not here: nothing reads the
-	 * property, since reordering runs per line over the paragraph direction.
-	 */
+	button { cursor: pointer; }
+	input, select, progress, meter { white-space: pre; }
+	input, select, textarea { text-align: initial; }
+	input[type="checkbox" i], input[type="radio" i] { width: 3ch; }
+	input[type="range" i] { width: 20ch; }
+	textarea { border: 1px solid; padding: 0 1ch; white-space: pre-wrap; overflow-wrap: break-word; overflow: auto; }
+	progress, meter { width: 10ch; }
+
+	/* Dialogs and popovers */
+	dialog { display: block; border: 1px solid; padding: 0 1ch; background-color: Canvas; }
+	dialog:not([open]):not(:popover-open) { display: none; }
+	dialog:modal { position: fixed; top: 0; right: 0; bottom: 0; left: 0; margin: auto; }
+	dialog::backdrop { background-color: Canvas; }
+	[popover] { position: fixed; top: 0; right: 0; bottom: 0; left: 0; margin: auto; border: 1px solid; padding: 0 1ch; background-color: Canvas; }
+	[popover]:not(:popover-open):not(dialog[open]) { display: none; }
+	:popover-open::backdrop { background-color: transparent; }
+
+	/* Focus and selection */
+	:focus-visible { outline-width: 1px; outline-style: solid; }
+	textarea:focus-visible, input:not([type="button" i], [type="checkbox" i], [type="color" i], [type="file" i], [type="image" i], [type="radio" i], [type="range" i], [type="reset" i], [type="submit" i]):focus-visible, [contenteditable]:not([contenteditable="false" i]):focus-visible, embed[type="application/x-pty" i]:focus-visible { outline-style: none; }
+	a[href]:focus-visible { background-color: Highlight; color: HighlightText; }
+	::selection { background-color: Highlight; color: HighlightText; }
+
+	/* Direction */
 	[dir=ltr i] { direction: ltr; }
 	[dir=rtl i] { direction: rtl; }
 	[dir=auto i]:dir(ltr), bdi:dir(ltr), input[type=tel i]:dir(ltr) { direction: ltr; }
 	[dir=auto i]:dir(rtl), bdi:dir(rtl) { direction: rtl; }
-	datalist { display: none; }
-	dialog:not([open]) { display: none; }
-	dialog:modal {
-		position: fixed;
-		top: 0; right: 0; bottom: 0; left: 0;
-		margin: auto;
-	}
-	dialog::backdrop { background-color: Canvas; }
-	[popover]:not(:popover-open):not(dialog[open]) { display: none; }
-	dialog:popover-open { display: block; }
-	[popover] {
-		position: fixed;
-		top: 0; right: 0; bottom: 0; left: 0;
-		margin: auto;
-		border: 1px solid;
-		padding: 0 1ch;
-		background-color: Canvas;
-	}
-	:popover-open::backdrop { background-color: transparent; }
-	details > summary:first-of-type {
-		display: list-item;
-		counter-increment: list-item 0;
-		list-style: disclosure-closed inside;
-	}
-	details[open] > summary:first-of-type { list-style-type: disclosure-open; }
-	legend::before, legend::after { content: " "; white-space: pre; }
-	/*
-	 * Focus on an element that edits text shows as the terminal cursor,
-	 * and on a program's embed as that program's cursor. Every other
-	 * focused element takes an outline instead. The type list matches
-	 * takesTextCursor in dom.ts.
-	 */
-	:focus-visible { outline-width: 1px; outline-style: solid; }
-	textarea:focus-visible,
-	input:not([type=button i], [type=checkbox i], [type=color i], [type=file i], [type=image i], [type=radio i], [type=range i], [type=reset i], [type=submit i]):focus-visible,
-	[contenteditable]:not([contenteditable=false i]):focus-visible,
-	embed[type="application/x-pty" i]:focus-visible { outline-style: none; }
-	a[href]:focus-visible { background-color: Highlight; color: HighlightText; }
+
+	/* MathML */
+	math { display: inline math; }
+	math[display="block" i] { display: block math; text-align: center; }
+	mi { text-transform: math-auto; }
+	annotation, annotation-xml { display: none; }
 `;
 
 // The insides of the built-in controls. A page reaches the ones a browser
@@ -191,7 +150,12 @@ export const UA_DOCUMENT_STYLES = `
 //
 // A select's picker rows also have the part names highlighted, disabled
 // and grouped while those apply.
+//
+// A details' shadow tree places its children through slots, which take
+// no box, and a picker keeps its border inside the width it is given.
+// Both hold whatever sheet an embedder gives.
 export const UA_CONTROL_STYLES = `
+	slot { display: contents; }
 	input::placeholder, textarea::placeholder { color: #808080; }
 	textarea:not(:focus)::placeholder { font-weight: lighter; }
 	input::part(value), input::placeholder { display: inline-block; white-space: pre; overflow: hidden; min-width: 1ch; max-width: 100%; vertical-align: top; }
@@ -215,6 +179,7 @@ export const UA_CONTROL_STYLES = `
 	select::picker(select) {
 		display: none;
 		position: absolute;
+		box-sizing: border-box;
 		width: max-content;
 		background-color: Canvas;
 		text-decoration: none;

@@ -225,6 +225,7 @@ The user-agent stylesheet sets these, and any rule can override them:
 
 | Element | Default |
 | --- | --- |
+| `*` and its pseudo-elements | `box-sizing: border-box` |
 | `b`, `strong`, `th`, `legend` | Bold |
 | `i`, `em`, `cite`, `dfn`, `var` | Italic |
 | `u`, `ins` | Underline |
@@ -257,6 +258,43 @@ h2 { font-weight: bold; }
 
 A focused element shows a solid outline, except a text field or
 editing host, which shows the cursor at its caret.
+
+### Changing the defaults
+
+`term.userAgentStyleSheet` holds these rules. Changing it changes the
+defaults for every page the TermDOM shows, beneath the page's own rules.
+A rule is found by its `selectorText`. Attribute values in a selector
+are quoted, as `input[type="range" i]`.
+
+A page made for a browser draws buttons without brackets:
+
+```ts
+const sheet = term.userAgentStyleSheet;
+for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+  const selector = (sheet.cssRules[i] as CSSStyleRule).selectorText;
+  if (selector === "button::before" || selector === "button::after") {
+    sheet.deleteRule(i);
+  }
+}
+```
+
+and sizes boxes by their content, as a browser does, by deleting the
+rules that make boxes and their pseudo-elements `border-box`:
+
+```ts
+const sheet = term.userAgentStyleSheet;
+for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+  if ((sheet.cssRules[i] as CSSStyleRule).style?.boxSizing) {
+    sheet.deleteRule(i);
+  }
+}
+```
+
+The selectors in the table above are stable. The order of the rules,
+and so their indexes, may change in any release.
+
+The `userAgentStyles` option replaces the whole sheet with CSS text.
+The built-in controls keep the rules they need either way.
 
 ## Where terminals differ
 

@@ -2812,8 +2812,7 @@ export function expandShorthands(
 }
 
 // Overrides the property index's initial values. A cell grid uses one
-// cell for `font-size` where the index says medium, and border-box for
-// `box-sizing`.
+// cell for `font-size` where the index says medium.
 const CSS_SPEC_DEFAULTS: Record<string, string> = {
 	display: "inline",
 	"margin-top": "0",
@@ -2852,7 +2851,6 @@ const CSS_SPEC_DEFAULTS: Record<string, string> = {
 	position: "static",
 	width: "auto",
 	height: "auto",
-	"box-sizing": "border-box",
 	"flex-direction": "row",
 	"flex-wrap": "nowrap",
 	// `normal` is CSS's initial value for both, and the one a grid needs:
