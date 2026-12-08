@@ -71,6 +71,7 @@ import {
 	releaseRemovedNodes,
 	reobserveShadowRoot,
 	setAttributeByName,
+	swapClassTokens,
 	takeStyleTrees,
 	TransitionEvent,
 	type Window,
@@ -8059,6 +8060,7 @@ export class Cascade {
 			changedParents: new Map(),
 			invalidated: new Map(),
 			reattached: new Map(),
+			classWalks: new Map(),
 		};
 		invalidateHasAnchors(this, batch, mutations);
 		for (const mutation of mutations) {
@@ -8072,6 +8074,9 @@ export class Cascade {
 					noteStyleText(batch, owner);
 				}
 			}
+		}
+		if (batch.classWalks.size > 0) {
+			restyleForClassChanges(this, batch, mutations);
 		}
 		for (const root of batch.rootsToSync) {
 			syncShadowRoot(this, root);
@@ -8233,6 +8238,9 @@ interface MutationBatch {
 	// The subtrees whose walk reconsidered each element's ::before and
 	// ::after too, as invalidated keeps them.
 	reattached: Map<Element, boolean>;
+	// Elements whose class change can restyle what is under them, with
+	// whether layout is told, walked once the batch's records are read.
+	classWalks: Map<Element, boolean>;
 }
 
 // With `reattach` false, the descendants' ::before and ::after are left
@@ -8339,6 +8347,10 @@ function invalidateHasAnchors(
 		return;
 	}
 	const siblings = someScopeRules(cascade, (rules) => rules.hasSiblings);
+	const siblingsDescend = someScopeRules(
+		cascade,
+		(rules) => rules.hasSiblingsDescend,
+	);
 	const stylesSiblings = someScopeRules(
 		cascade,
 		(rules) => rules.hasStylesSiblings,
@@ -8387,10 +8399,11 @@ function invalidateHasAnchors(
 			ancestor;
 			ancestor = flatParentElement(ancestor)
 		) {
+			const earlier = siblings && (siblingsDescend || ancestor === start);
 			for (
 				let element: Element | null = ancestor;
 				element !== null;
-				element = siblings ? element.previousElementSibling : null
+				element = earlier ? element.previousElementSibling : null
 			) {
 				visit(element);
 			}
@@ -8616,18 +8629,30 @@ function handleAttributeMutation(
 			mutation.oldValue,
 		)
 	) {
-		invalidateOnce(
-			cascade,
-			batch,
-			element,
-			notifyLayout,
-			attributeReachesPseudoContent(
-				cascade,
+		if (
+			mutation.attributeName === "class" &&
+			getOwnerDocument(element)?.compatMode !== "BackCompat"
+		) {
+			invalidateElementCaches(cascade, element, notifyLayout);
+			attachPseudoElementsToElement(cascade, element);
+			batch.classWalks.set(
 				element,
-				mutation.attributeName!,
-				mutation.oldValue,
-			),
-		);
+				(batch.classWalks.get(element) ?? false) || notifyLayout,
+			);
+		} else {
+			invalidateOnce(
+				cascade,
+				batch,
+				element,
+				notifyLayout,
+				attributeReachesPseudoContent(
+					cascade,
+					element,
+					mutation.attributeName!,
+					mutation.oldValue,
+				),
+			);
+		}
 	} else {
 		invalidateElementCaches(cascade, element, notifyLayout);
 		attachPseudoElementsToElement(cascade, element);
@@ -8843,8 +8868,11 @@ interface ScopeRules {
 	hasAnchors: Set<string>;
 
 	// Whether a :has() argument starts with + or ~, which an element's
-	// earlier siblings can match from, and not only its ancestors.
+	// earlier siblings can match from, and not only its ancestors. And
+	// whether one then steps down, as :has(+ .a .b) does, so the earlier
+	// siblings of an ancestor of a change can answer otherwise too.
 	hasSiblings: boolean;
+	hasSiblingsDescend: boolean;
 
 	// Whether a compound with a :has() is followed by + or ~, so the rule
 	// styles the anchor's later siblings and what they hold.
@@ -8877,6 +8905,7 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			hover: false,
 			hasAnchors: new Set(),
 			hasSiblings: false,
+			hasSiblingsDescend: false,
 			hasStylesSiblings: false,
 			hasReachesAbove: false,
 			hasStates: new Set(),
@@ -8967,6 +8996,12 @@ function noteHasRules(
 				if (name === "has") {
 					if (isSiblingCombinator(argument.combinators[0])) {
 						rules.hasSiblings = true;
+						if (
+							!argument.combinators.every(isSiblingCombinator) ||
+							argument.compounds.some(holdsComplexArgument)
+						) {
+							rules.hasSiblingsDescend = true;
+						}
 					}
 					for (const inner of argument.compounds) {
 						if (holdsComplexArgument(inner)) {
@@ -8997,17 +9032,6 @@ function getAnchorKey(compound: CompiledCompound): string {
 		: required.classes.length > 0
 		? `.${required.classes[0]}`
 		: (required.tag ?? "*");
-}
-
-function holdsSiblingArgument(compound: CompiledCompound): boolean {
-	return compound.pseudoClasses.some(
-		({name, args}) =>
-			name !== "has" && args.some(
-				(argument) =>
-					argument.combinators.some(isSiblingCombinator) ||
-			argument.compounds.some(holdsSiblingArgument),
-			),
-	);
 }
 
 function holdsComplexArgument(compound: CompiledCompound): boolean {
@@ -11262,10 +11286,39 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	return true;
 }
 
+// In order, so that the greater of two verdicts covers both.
 const UNTOUCHED = 0;
-const RESTYLED = 1;
-const RESTYLED_UNDER = 2;
-const RESTYLED_PSEUDO = 3;
+const RESTYLED_PSEUDO = 1;
+const RESTYLED = 2;
+const RESTYLED_UNDER = 3;
+
+// Which rules a walk asks about, and how it learns whether one matches.
+interface RuleChange {
+	among(rules: readonly ParsedCSSRule[]): readonly ParsedCSSRule[];
+	matches(
+		element: Element,
+		rule: ParsedCSSRule,
+		select: (element: Element, rule: ParsedCSSRule) => boolean,
+	): boolean;
+	// The element's candidates as they were, when its own keys changed.
+	earlier(element: Element, host: Element | null): CandidateLists | null;
+}
+
+interface CandidateLists {
+	own: readonly ParsedCSSRule[];
+	pseudo: readonly ParsedCSSRule[];
+}
+
+function getCandidateLists(
+	cascade: Cascade,
+	element: Element,
+	host: Element | null,
+): CandidateLists {
+	return {
+		own: getCandidateRules(cascade, element, host).rules,
+		pseudo: getPseudoCandidates(cascade, element).get("")!,
+	};
+}
 
 // Rules that joined the others restyle the elements they match, as
 // themselves or through a pseudo-element, and everything under one where
@@ -11277,19 +11330,50 @@ function restyleForFreshRules(
 	fresh: readonly ParsedCSSRule[],
 ): void {
 	const joined = new Set(fresh);
-	const freshByList = new Map<
+	const top = cascade.document.documentElement;
+	if (top === null) {
+		return;
+	}
+	const restyled = restyleWhereRulesMatch(
+		cascade,
+		top,
+		null,
+		{
+			among: (rules) => rules.filter((rule) => joined.has(rule)),
+			matches: (element, rule, select) => select(element, rule),
+			earlier: () => null,
+		},
+		true,
+	);
+	if (restyled === null) {
+		return;
+	}
+	if (restyled) {
+		cascade.layout.invalidateFrame(false);
+	}
+	refreshCounters(cascade);
+}
+
+// Restyles what under `top` the change's rules match. Null when that was
+// everything.
+function restyleWhereRulesMatch(
+	cascade: Cascade,
+	top: Element,
+	topHost: Element | null,
+	change: RuleChange,
+	notifyLayout: boolean,
+): boolean | null {
+	const amongByList = new Map<
 		readonly ParsedCSSRule[],
 		readonly ParsedCSSRule[]
 	>();
-	const freshAmong = (
-		rules: readonly ParsedCSSRule[],
-	): readonly ParsedCSSRule[] => {
-		let among = freshByList.get(rules);
-		if (among === undefined) {
-			among = rules.filter((rule) => joined.has(rule));
-			freshByList.set(rules, among);
+	const among = (rules: readonly ParsedCSSRule[]): readonly ParsedCSSRule[] => {
+		let kept = amongByList.get(rules);
+		if (kept === undefined) {
+			kept = change.among(rules);
+			amongByList.set(rules, kept);
 		}
-		return among;
+		return kept;
 	};
 	const resetInheritors = new Map<readonly ParsedCSSRule[], boolean>();
 	const mayInheritReset = (rules: readonly ParsedCSSRule[]): boolean => {
@@ -11300,103 +11384,179 @@ function restyleForFreshRules(
 		}
 		return inherits;
 	};
+	// Whether a child takes, by `inherit`, one of the values its parent's
+	// restyle could have changed.
+	const inheritsChanged = (
+		element: Element,
+		rules: readonly ParsedCSSRule[],
+		changed: ReadonlySet<string>,
+	): boolean => {
+		const inline = readInlineBlock(element);
+		if (!mayInheritReset(rules) && !blockInheritsReset(inline)) {
+			return false;
+		}
+		const takes = (block: CSSValues.DeclarationBlock): boolean => {
+			if (!blockInheritsReset(block)) {
+				return false;
+			}
+			for (const [property, value] of Object.entries(block.declarations)) {
+				if (
+					value.trim() === "inherit" &&
+					(changed.has("all") ||
+						getLonghandNames(property).some((name) => changed.has(name)))
+				) {
+					return true;
+				}
+			}
+			return false;
+		};
+		return takes(inline) || rules.some((rule) => takes(rule.block));
+	};
 	const reach = (rule: ParsedCSSRule): number => {
 		for (const property in rule.block.declarations) {
-			if (
-				property === "all" ||
-				property === "display" ||
-				CSSValues.isInheritedProperty(property)
-			) {
+			if (property === "all" || CSSValues.isInheritedProperty(property)) {
 				return RESTYLED_UNDER;
 			}
 		}
 		return RESTYLED;
 	};
+	// A display blockifies the children, and through one whose display is
+	// contents, theirs. A slot's children are the nodes it was given.
+	const isSlot = (element: Element): boolean =>
+		getHTMLLocalName(element) === "slot";
 	// A rule through a shadow host's part, or the host itself, is taken as
-	// matching, as the cascade decides those past the selector.
-	const judge = (
+	// matching, as the cascade decides those past the selector. What the
+	// rules that matched declare is added to `changed`.
+	const judgeLists = (
 		element: Element,
-		host: Element | null,
-		parentRestyled: boolean,
+		lists: CandidateLists,
+		parentChanged: ReadonlySet<string> | null,
+		changed: Set<string>,
 	): number => {
 		let verdict = UNTOUCHED;
-		const own = getCandidateRules(cascade, element, host).rules;
 		if (
-			parentRestyled &&
-			(mayInheritReset(own) || blockInheritsReset(readInlineBlock(element)))
+			parentChanged !== null &&
+			inheritsChanged(element, lists.own, parentChanged)
 		) {
 			return RESTYLED_UNDER;
 		}
-		for (const rule of freshAmong(own)) {
+		if (parentChanged?.has("display")) {
+			verdict = RESTYLED;
+			if (getDeclaredDisplay(element) === "contents") {
+				if (isSlot(element)) {
+					return RESTYLED_UNDER;
+				}
+				changed.add("display");
+			}
+		}
+		for (const rule of among(lists.own)) {
 			if (
-				getComplex(rule).pseudoElement !== null || isRuleMatch(element, rule)
+				getComplex(rule).pseudoElement !== null ||
+				change.matches(element, rule, isRuleMatch)
 			) {
 				verdict = Math.max(verdict, reach(rule));
 				if (verdict === RESTYLED_UNDER) {
 					return verdict;
+				}
+				if (getComplex(rule).pseudoElement === null) {
+					for (const property in rule.block.declarations) {
+						for (const name of getLonghandNames(property)) {
+							changed.add(name);
+						}
+					}
+					if ("display" in rule.block.declarations && isSlot(element)) {
+						return RESTYLED_UNDER;
+					}
 				}
 			}
 		}
 		if (verdict !== UNTOUCHED) {
 			return verdict;
 		}
-		const pseudo = getPseudoCandidates(cascade, element).get("")!;
-		for (const rule of freshAmong(pseudo)) {
+		for (const rule of among(lists.pseudo)) {
 			if (
 				isOfPart(rule) ||
 				reachesHost(rule) ||
-				ruleSelectorMatches(element, rule)
+				change.matches(element, rule, ruleSelectorMatches)
 			) {
 				return RESTYLED_PSEUDO;
 			}
 		}
 		return UNTOUCHED;
 	};
-	const top = cascade.document.documentElement;
-	if (top === null) {
-		return;
-	}
-	// Each with its shadow host, and whether its parent was restyled alone.
-	const stack: Array<[Element, Element | null, boolean]> = [[top, null, false]];
+	const judge = (
+		element: Element,
+		host: Element | null,
+		parentChanged: ReadonlySet<string> | null,
+		changed: Set<string>,
+	): number => {
+		const verdict = judgeLists(
+			element,
+			getCandidateLists(cascade, element, host),
+			parentChanged,
+			changed,
+		);
+		const earlier = verdict === RESTYLED_UNDER
+			? null
+			: change.earlier(element, host);
+		const before = earlier === null
+			? UNTOUCHED
+			: judgeLists(element, earlier, parentChanged, changed);
+		return Math.max(verdict, before);
+	};
+	// Each with its shadow host, and what its parent's restyle could have
+	// changed, null when it was not restyled.
+	const stack: Array<[Element, Element | null, ReadonlySet<string> | null]> = [
+		[top, topHost, null],
+	];
 	let restyled = false;
 	const pushChildren = (
 		parent: ParentNode,
 		host: Element | null,
-		alone: boolean,
+		changed: ReadonlySet<string> | null,
 	): void => {
 		for (
 			let child = parent.lastElementChild;
 			child !== null;
 			child = child.previousElementSibling
 		) {
-			stack.push([child as Element, host, alone]);
+			stack.push([child as Element, host, changed]);
 		}
 	};
 	while (stack.length > 0) {
-		const [element, host, parentRestyled] = stack.pop()!;
-		const verdict = judge(element, host, parentRestyled);
+		const [element, host, parentChanged] = stack.pop()!;
+		const changed = new Set<string>();
+		const verdict = judge(element, host, parentChanged, changed);
 		restyled ||= verdict !== UNTOUCHED;
 		// Everything restyles, as cheaply as a full parse leaves it.
-		if (element === top && verdict === RESTYLED_UNDER) {
+		if (
+			element === cascade.document.documentElement && verdict === RESTYLED_UNDER
+		) {
 			dropCache(cascade);
-			cascade.layout.invalidate(top);
+			cascade.layout.invalidate(element);
 			attachPseudoElements(cascade);
-			return;
+			return null;
 		}
 		if (verdict === RESTYLED_UNDER) {
-			invalidateSubtree(cascade, element);
+			invalidateSubtree(cascade, element, notifyLayout);
 			if (getHTMLLocalName(element) === "slot") {
 				for (const child of flatChildren(element)) {
 					if (getNodeType(child as unknown as Node) === ELEMENT_NODE) {
-						invalidateSubtree(cascade, child as unknown as Element);
+						invalidateSubtree(
+							cascade,
+							child as unknown as Element,
+							notifyLayout,
+						);
 					}
 				}
 			}
 			continue;
 		}
 		if (verdict !== UNTOUCHED) {
-			invalidateElementCaches(cascade, element);
-			attachPseudoElementsToElement(cascade, element);
+			invalidateElementCaches(cascade, element, notifyLayout);
+			if (notifyLayout) {
+				attachPseudoElementsToElement(cascade, element);
+			}
 		}
 		// What a pseudo-element without a node of its own paints, such as an
 		// outside marker, is compared with nothing the element held.
@@ -11406,16 +11566,204 @@ function restyleForFreshRules(
 		) {
 			cascade.layout.restyledForPaint.set(element, null);
 		}
-		pushChildren(element, host, verdict !== UNTOUCHED);
+		const passed = verdict === RESTYLED ? changed : null;
+		pushChildren(element, host, passed);
 		const shadow = getShadowRoot(element);
 		if (shadow !== null) {
-			pushChildren(shadow, element, verdict !== UNTOUCHED);
+			pushChildren(shadow, element, passed);
 		}
 	}
-	if (restyled) {
-		cascade.layout.invalidateFrame(false);
+	return restyled;
+}
+
+// The longhands a declared property sets, itself when it is one.
+function getLonghandNames(property: string): readonly string[] {
+	const longhands = CSSValues.getLonghands(property);
+	if (longhands === undefined) {
+		return [property];
 	}
-	refreshCounters(cascade);
+	return longhands.flatMap((longhand) =>
+		longhand === property ? [longhand] : getLonghandNames(longhand));
+}
+
+// What a rule's selector, and the roots of its scopes, test of classes.
+interface ClassTests {
+	// The classes it names, in arguments too.
+	classes: ReadonlySet<string>;
+	// Whether it reads the class attribute some other way, as `[class]`
+	// in an argument does, or through something not listed here, as a scope
+	// root may.
+	opaque: boolean;
+	// The compounds of its own that test `[class]`, by what else each
+	// requires of its element, and whether it is the subject's: a class
+	// change on an element none could be changes nothing it matches.
+	byAttribute: ReadonlyArray<{required: RequiredKeys; subject: boolean}>;
+	// The classes named in a :has() or `of S` argument, whose answers are
+	// kept from the classes elements have now.
+	kept: ReadonlySet<string>;
+}
+
+const ruleClassTests = new WeakMap<ParsedCSSRule, ClassTests>();
+
+function getClassTests(rule: ParsedCSSRule): ClassTests {
+	let tests = ruleClassTests.get(rule);
+	if (tests !== undefined) {
+		return tests;
+	}
+	const complex = getComplex(rule);
+	const classes = new Set<string>();
+	const kept = new Set<string>();
+	const byAttribute: Array<{required: RequiredKeys; subject: boolean}> = [];
+	// A :has() argument's own compounds test what is under or beside the
+	// anchor, whose class changes its anchors answer for.
+	const ofHas = new Set<CompiledCompound>();
+	let opaque = rule.scopes !== undefined;
+	for (let index = 0; index < complex.compounds.length; index++) {
+		for (const compound of getWrittenCompounds(complex, index)) {
+			for (const name of compound.classes) {
+				classes.add(name);
+			}
+			if (compound.attributes.includes("class")) {
+				if (compound === complex.compounds[index]) {
+					byAttribute.push({
+						required: getRequiredKeys(compound),
+						subject: index === complex.compounds.length - 1,
+					});
+				} else if (!ofHas.has(compound)) {
+					opaque = true;
+				}
+			}
+			opaque ||= compound.pseudoElement?.name === "slotted";
+			for (const {name, args} of compound.pseudoClasses) {
+				if (name === "has" || (name.startsWith("nth-") && args.length > 0)) {
+					for (const argument of args) {
+						for (const inner of argument.compounds) {
+							if (name === "has") {
+								ofHas.add(inner);
+							}
+							for (const nested of getNestedCompounds(inner)) {
+								for (const className of nested.classes) {
+									kept.add(className);
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	tests = {classes, opaque, kept, byAttribute};
+	ruleClassTests.set(rule, tests);
+	return tests;
+}
+
+// Whether the element could be the one a compound requires, by what no
+// batch of changes gives or takes: its name, and being the root.
+function couldRequire(element: Element, required: RequiredKeys): boolean {
+	return (required.tag === null || required.tag === getLocalName(element)) &&
+		(!required.root || element === element.ownerDocument.documentElement);
+}
+
+// Restyles what under each element whose classes the batch changed a rule
+// testing those classes matches now or matched before. Before is every
+// such element's first class list in the batch, together, since one
+// rule can test two of them.
+function restyleForClassChanges(
+	cascade: Cascade,
+	batch: MutationBatch,
+	mutations: readonly MutationRecord[],
+): void {
+	const earlier = new Map<Element, ReadonlySet<string>>();
+	for (const mutation of mutations) {
+		const target = mutation.target as Element;
+		if (
+			mutation.type === "attributes" &&
+			mutation.attributeName === "class" &&
+			mutation.attributeNamespace === null &&
+			!earlier.has(target)
+		) {
+			earlier.set(target, getValueTokens(mutation.oldValue ?? ""));
+		}
+	}
+	const current = new Map<Element, ReadonlySet<string>>();
+	const batchChanged = new Set<string>();
+	for (const [element, before] of earlier) {
+		const after = getClassTokens(element);
+		current.set(element, after);
+		for (const token of before) {
+			if (!after.has(token)) {
+				batchChanged.add(token);
+			}
+		}
+		for (const token of after) {
+			if (!before.has(token)) {
+				batchChanged.add(token);
+			}
+		}
+	}
+	const asBefore = <T>(read: () => T): T => {
+		for (const [element, tokens] of earlier) {
+			swapClassTokens(element, tokens);
+		}
+		try {
+			return read();
+		} finally {
+			for (const [element, tokens] of current) {
+				swapClassTokens(element, tokens);
+			}
+		}
+	};
+	for (const [element, notifyLayout] of batch.classWalks) {
+		if (
+			!element.isConnected ||
+			isInvalidatedUnder(batch.invalidated, element, notifyLayout)
+		) {
+			continue;
+		}
+		const before = earlier.get(element)!;
+		const after = current.get(element)!;
+		const changed = [...before, ...after].filter((token) =>
+			before.has(token) !== after.has(token));
+		if (changed.length === 0) {
+			continue;
+		}
+		const root = element.getRootNode();
+		restyleWhereRulesMatch(
+			cascade,
+			element,
+			isShadowRoot(root) ? root.host : null,
+			{
+				among: (rules) => rules.filter((rule) => {
+					const tests = getClassTests(rule);
+					return tests.opaque ||
+						tests.byAttribute.some(({required}) =>
+							couldRequire(element, required)) ||
+						changed.some((token) => tests.classes.has(token));
+				}),
+				matches: (candidate, rule, select) => {
+					const tests = getClassTests(rule);
+					return tests.opaque ||
+						// What `[class]` matched before cannot be asked, so it is
+						// taken as matching where the changed element could be the
+						// one it tests: any candidate under one above the subject,
+						// and the element itself for the subject's own.
+						tests.byAttribute.some(
+							({required, subject}) =>
+								(!subject || candidate === element) &&
+							couldRequire(element, required),
+						) ||
+						[...tests.kept].some((token) => batchChanged.has(token)) ||
+						select(candidate, rule) ||
+						asBefore(() => select(candidate, rule));
+				},
+				earlier: (candidate, host) =>
+					earlier.has(candidate)
+						? asBefore(() => getCandidateLists(cascade, candidate, host))
+						: null,
+			},
+			notifyLayout,
+		);
+	}
 }
 
 // Whether a batch already invalidated the element's subtree, as itself
@@ -11592,10 +11940,12 @@ function recordRestyle(
 function invalidateChildren(
 	cascade: Cascade,
 	element: Element,
-	from: Element | null | undefined = null,
+	from: Element | null | undefined,
 ): void {
-	invalidateSibling(cascade, element);
 	const index = getSiblingRuleIndex(cascade, element);
+	if (index !== undefined && namesSibling(index.empty, element)) {
+		invalidateSibling(cascade, element);
+	}
 	let child = from === null || index !== undefined
 		? element.firstElementChild
 		: from ?? null;
@@ -11700,6 +12050,9 @@ interface SiblingRuleIndex {
 	// attribute can flip, or an `of S` that counts siblings.
 	anchorKeys: Set<string>;
 	anchorsUniversal: boolean;
+	// What a compound testing :empty could name, the one test of an
+	// element its children coming or going can change.
+	empty: SiblingKeys;
 }
 
 // The index of the tree whose rules could match the element: its shadow
@@ -11739,6 +12092,7 @@ function copySiblingRuleIndex(
 		fromEnd: copySiblingKeys(index?.fromEnd),
 		anchorKeys: new Set(index?.anchorKeys),
 		anchorsUniversal: index?.anchorsUniversal ?? false,
+		empty: copySiblingKeys(index?.empty),
 	};
 }
 
@@ -13254,10 +13608,10 @@ function couldAnchor(element: Element, anchor: StateAnchor): boolean {
 // keys it names anywhere, which describe it unless :not() can turn them
 // on another element. A combinator inside an argument other than :has()'s
 // tests the siblings of other elements, as `:is(.p + .c .e)` tests those
-// of `.c`, so such a compound could name any element. A :has() argument's
-// combinators start from the element itself: the siblings `.a:has(+ .b)`
-// reads are those of an `.a`, and what lies under or above it is the
-// :has() anchors' to restyle.
+// of `.c`, which are named by what the argument requires of them. A
+// :has() argument's combinators start from the element itself: the
+// siblings `.a:has(+ .b)` reads are those of an `.a`, and what lies under
+// or above it is the :has() anchors' to restyle.
 function addSiblingKeys(
 	target: SiblingKeys,
 	complex: CompiledComplex,
@@ -13265,7 +13619,9 @@ function addSiblingKeys(
 	index: number,
 ): void {
 	if (writesCombinatorOutsideHas(nested)) {
-		target.universal = true;
+		if (!addArgumentSiblingKeys(target, complex, index)) {
+			target.universal = true;
+		}
 		return;
 	}
 	const own = getSiblingRequiredKeys(complex.compounds[index]);
@@ -13292,7 +13648,123 @@ function addSiblingKeys(
 		}
 		return;
 	}
-	target.universal = true;
+	if (!addArgumentSiblingKeys(target, complex, index)) {
+		target.universal = true;
+	}
+}
+
+// The keys of each element whose siblings compound `index` reads through
+// its arguments, as `:is(td:first-child, .x)` reads only a td's. False
+// when one of them has none, or the compound itself follows a sibling
+// combinator or may match through a host or a pseudo-element.
+function addArgumentSiblingKeys(
+	target: SiblingKeys,
+	complex: CompiledComplex,
+	index: number,
+): boolean {
+	const compound = complex.compounds[index];
+	if (
+		isSiblingCombinator(complex.combinators[index - 1]) ||
+		compound.origin !== null ||
+		compound.pseudoElement !== null ||
+		compound.host ||
+		getPseudoClassNames([compound]).some((name) => name.startsWith("host"))
+	) {
+		return false;
+	}
+	const keys: string[] = [];
+	if (!collectSiblingKeys(keys, compound, [])) {
+		return false;
+	}
+	for (const key of keys) {
+		addKey(target.keys, key);
+	}
+	return keys.length > 0;
+}
+
+// `named` is what the element the compound matches is known to have when
+// the compound requires nothing itself: the keys of the compound whose
+// argument it ends.
+function collectSiblingKeys(
+	keys: string[],
+	compound: CompiledCompound,
+	named: string[],
+): boolean {
+	const own = getSiblingRequiredKeys(compound);
+	const self = own.length > 0 ? own : named;
+	for (const {name, args} of compound.pseudoClasses) {
+		const reads =
+			STRUCTURAL_PSEUDO_CLASS.test(name) ||
+			(name === "has" && args.some((argument) =>
+				argument.combinators.some(isSiblingCombinator)));
+		if (reads) {
+			if (self.length === 0) {
+				return false;
+			}
+			keys.push(...self);
+		}
+		if (name === "has") {
+			continue;
+		}
+		for (const argument of args) {
+			const last = argument.compounds.length - 1;
+			for (let i = 0; i <= last; i++) {
+				const inner = argument.compounds[i];
+				const known = i === last ? self : [];
+				if (isSiblingCombinator(argument.combinators[i - 1])) {
+					const required = getSiblingRequiredKeys(inner);
+					const names = required.length > 0 ? required : known;
+					if (names.length === 0) {
+						return false;
+					}
+					keys.push(...names);
+				}
+				if (!collectSiblingKeys(keys, inner, known)) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
+// Whether a pseudo-class other than a tree-structural one, which no
+// attribute changes, is tested.
+function namesStatePseudoClass(nested: CompiledCompound[]): boolean {
+	return getPseudoClassNames(nested).some((name) =>
+		!STRUCTURAL_PSEUDO_CLASS.test(name));
+}
+
+// The anchors of the sibling combinators inside a compound's arguments,
+// the `.b` of `:not(.b ~ *)`, as a rule's own anchors are filed. False
+// when one could be any element.
+function addArgumentAnchors(
+	index: SiblingRuleIndex,
+	compound: CompiledCompound,
+): boolean {
+	for (const {name, args} of compound.pseudoClasses) {
+		if (name === "has") {
+			continue;
+		}
+		for (const argument of args) {
+			for (let i = 0; i < argument.compounds.length; i++) {
+				const inner = argument.compounds[i];
+				if (isSiblingCombinator(argument.combinators[i])) {
+					const nested = getNestedCompounds(inner);
+					if (describesAnyElement(nested) || namesStatePseudoClass(nested)) {
+						return false;
+					}
+					for (const key of getNamedKeys(nested)) {
+						index.anchorKeys.add(key);
+					}
+				}
+				if (!addArgumentAnchors(index, inner)) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
 }
 
 // The keys getRequiredKeys finds, in the form namesSibling reads, for a
@@ -13366,7 +13838,8 @@ function indexReachingKeys(
 		}
 		// The anchor of a sibling combinator inside :not() or :is(), the
 		// `.b` of `:not(.b ~ *)`, sits before no combinator of the rule's own.
-		if (complex.compounds.some(holdsSiblingArgument)) {
+		if (!complex.compounds.every((compound) =>
+			addArgumentAnchors(index, compound))) {
 			index.anchorsUniversal = true;
 		}
 		for (let i = 0; i < count; i++) {
@@ -13374,28 +13847,34 @@ function indexReachingKeys(
 				continue;
 			}
 			const nested = compounds[i];
-			if (
-				describesAnyElement(nested) || getPseudoClassNames(nested).length > 0
-			) {
+			if (describesAnyElement(nested) || namesStatePseudoClass(nested)) {
 				index.anchorsUniversal = true;
 			}
 			for (const key of getNamedKeys(nested)) {
 				index.anchorKeys.add(key);
 			}
 		}
-		const countsFromEnd =
-			names.some((name) =>
-				/^(?:last-|only-|nth-last-)/.test(name)) || written.some((compound) =>
-				compound.pseudoClasses.some((pseudoClass) =>
-					pseudoClass.name === "has" && pseudoClass.args.some((argument) =>
-						argument.combinators.some(isSiblingCombinator))));
+		// A compound counting from the end, and those after it across
+		// sibling combinators, change with a child added after them.
+		let countsFromEnd = false;
 		for (let i = 0; i < count; i++) {
+			const nested = compounds[i];
+			countsFromEnd =
+				(countsFromEnd && isSiblingCombinator(complex.combinators[i - 1])) ||
+				getPseudoClassNames(nested).some((name) =>
+					/^(?:last-|only-|nth-last-)/.test(name)) ||
+				nested.some((compound) =>
+					compound.pseudoClasses.some((pseudoClass) =>
+						pseudoClass.name === "has" && pseudoClass.args.some((argument) =>
+							argument.combinators.some(isSiblingCombinator))));
 			if (!siblingTested[i]) {
 				continue;
 			}
-			const nested = compounds[i];
 			addSiblingKeys(index.tested, complex, nested, i);
-			if (i < count - 1 || inherits) {
+			if (getPseudoClassNames(nested).includes("empty")) {
+				addSiblingKeys(index.empty, complex, nested, i);
+			}
+			if (i < count - 1 || inherits || writesCombinatorOutsideHas(nested)) {
 				addSiblingKeys(index.descendants, complex, nested, i);
 			}
 			if (countsFromEnd) {
