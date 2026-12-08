@@ -94,8 +94,8 @@ text inside, cut off with an ellipsis.</li><li>If <code>alt</code> is empty, or 
 size. With <code>cellSize</code> set, that&#039;s the cell size used. With the default
 unit cell, TermDOM uses the terminal&#039;s real cell size (XTWINOPS 16)
 divided by <code>devicePixelRatio</code>, assuming 8 by 16 until it answers, so a
-400 by 400 image is 50 columns by 25 rows. It asks again on resize, so zooming the font resizes
-images. <code>term.measureCell()</code> and the <code>&quot;cellchange&quot;</code> event expose the
+400 by 400 image is 50 columns by 25 rows in any font. It asks again
+on resize. <code>term.measureCell()</code> and the <code>&quot;cellchange&quot;</code> event expose the
 same measurement.</p><p><code>naturalWidth</code> and <code>naturalHeight</code> are in CSS pixels. Under the unit
 cell that&#039;s cells, so a 400 by 200 image with 8 by 16 cells reports 50
 by 13. With <code>cellSize</code> set, they&#039;re the file&#039;s pixel size.</p><p><code>width</code> and <code>height</code>, as attributes or CSS, are CSS pixels. If only one
