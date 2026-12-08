@@ -19693,47 +19693,256 @@ interface ImageState {
 	// A source set while the document had no window, loaded on insertion
 	// into one that has.
 	pending: boolean;
+	// The chosen candidate's pixels per CSS pixel.
+	density: number;
 }
 
-// The URL a srcset names for one pixel per pixel: a 1x candidate, the
-// candidate with no descriptor, or else the first. A terminal's cells
-// are coarse enough that a denser candidate shows nothing more. The
-// candidates split as HTML's srcset parser splits them: a URL is a run
-// without whitespace, so a data: URL's commas stay in it, and a comma
-// ends the descriptors after it.
-function pickSourceSet(srcset: string): string | null {
-	const candidates: Array<{url: string; descriptor: string}> = [];
+interface ImageSource {
+	url: string;
+	density: number;
+}
+
+interface SourceCandidate {
+	url: string;
+	width?: number;
+	density?: number;
+}
+
+// A srcset, a sizes or a <picture>'s children are read only this far.
+const MAX_SOURCE_CANDIDATES = 1024;
+const MAX_SOURCE_SIZES = 64;
+const MAX_PICTURE_CHILDREN = 256;
+
+const SOURCE_SET_SPACE = /[\t\n\f\r ]/;
+
+// HTML's "parse a srcset attribute". A URL is a run without whitespace,
+// so a data: URL's commas stay in it.
+function parseSourceSet(srcset: string): SourceCandidate[] {
+	const candidates: SourceCandidate[] = [];
 	let at = 0;
-	while (at < srcset.length) {
-		while (at < srcset.length && /[\s,]/.test(srcset[at])) {
+	while (at < srcset.length && candidates.length < MAX_SOURCE_CANDIDATES) {
+		while (at < srcset.length && /[\t\n\f\r ,]/.test(srcset[at])) {
 			at++;
 		}
 		let end = at;
-		while (end < srcset.length && !/\s/.test(srcset[end])) {
+		while (end < srcset.length && !SOURCE_SET_SPACE.test(srcset[end])) {
 			end++;
 		}
 		let url = srcset.slice(at, end);
 		at = end;
-		let descriptor = "";
+		const descriptors: string[] = [];
 		if (url.endsWith(",")) {
 			url = url.replace(/,+$/, "");
 		} else {
-			const comma = srcset.indexOf(",", at);
-			const stop = comma === -1 ? srcset.length : comma;
-			descriptor = srcset.slice(at, stop).trim();
-			at = stop + 1;
+			let token = "";
+			let parens = false;
+			for (; at < srcset.length; at++) {
+				const char = srcset[at];
+				if (parens) {
+					token += char;
+					parens = char !== ")";
+				} else if (char === ",") {
+					at++;
+					break;
+				} else if (SOURCE_SET_SPACE.test(char)) {
+					if (token !== "") {
+						descriptors.push(token);
+					}
+					token = "";
+				} else {
+					parens = char === "(";
+					token += char;
+				}
+			}
+			if (token !== "") {
+				descriptors.push(token);
+			}
 		}
-		if (url !== "") {
-			candidates.push({url, descriptor});
+		if (url === "") {
+			continue;
+		}
+		const candidate = parseSourceDescriptors(url, descriptors);
+		if (candidate !== null) {
+			candidates.push(candidate);
 		}
 	}
-	if (candidates.length === 0) {
-		return null;
+	return candidates;
+}
+
+function parseSourceDescriptors(
+	url: string,
+	descriptors: string[],
+): SourceCandidate | null {
+	const candidate: SourceCandidate = {url};
+	let height = false;
+	for (const descriptor of descriptors) {
+		const value = descriptor.slice(0, -1);
+		switch (descriptor[descriptor.length - 1]) {
+			case "w":
+				if (
+					candidate.width !== undefined ||
+					candidate.density !== undefined ||
+					!/^\d+$/.test(value) ||
+					Number(value) === 0
+				) {
+					return null;
+				}
+				candidate.width = Number(value);
+				break;
+			case "x":
+				if (
+					candidate.width !== undefined ||
+					candidate.density !== undefined ||
+					height ||
+					!/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) ||
+					Number(value) < 0
+				) {
+					return null;
+				}
+				candidate.density = Number(value);
+				break;
+			case "h":
+				if (
+					height ||
+					candidate.density !== undefined ||
+					!/^\d+$/.test(value) ||
+					Number(value) === 0
+				) {
+					return null;
+				}
+				height = true;
+				break;
+			default:
+				return null;
+		}
 	}
-	const plain = candidates.find(({descriptor}) =>
-		descriptor === "" || descriptor === "1x",
-	);
-	return (plain ?? candidates[0]).url;
+	return height && candidate.width === undefined ? null : candidate;
+}
+
+// HTML's "parse a sizes attribute", in CSS pixels: the length of the
+// first entry whose media condition matches, 100vw when none does.
+function parseSourceSize(sizes: string | null, cascade: Cascade): number {
+	const entries = sizes === null ? [] : CSSValues.splitMediaQueryList(sizes);
+	for (const entry of entries.slice(0, MAX_SOURCE_SIZES)) {
+		const text = entry.trim();
+		let start = text.length;
+		if (text.endsWith(")")) {
+			for (let depth = 0; start > 0;) {
+				const char = text[--start];
+				depth += char === ")" ? 1 : char === "(" ? -1 : 0;
+				if (depth === 0) {
+					break;
+				}
+			}
+			while (start > 0 && /[\w-]/.test(text[start - 1])) {
+				start--;
+			}
+		} else {
+			while (start > 0 && !/\s/.test(text[start - 1])) {
+				start--;
+			}
+		}
+		const value = text.slice(start);
+		const condition = text.slice(0, start).trim();
+		const length = value.toLowerCase() === "auto"
+			? cascade.mediaLength("100vw")
+			: cascade.mediaLength(value);
+		if (length === null || length < 0) {
+			continue;
+		}
+		if (condition === "") {
+			return length;
+		}
+		if (
+			/^(?:\(|not[\s(])/i.test(condition) &&
+			cascade.mediaQueryMatches(condition)
+		) {
+			return length;
+		}
+	}
+	return cascade.mediaLength("100vw") ?? 0;
+}
+
+const SOURCE_TYPES = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/gif",
+	"image/bmp",
+]);
+
+// HTML's "select an image source": the <source> in a <picture> that
+// applies, else the image's own srcset and src. Of its candidates, the
+// least dense that is at least the window's devicePixelRatio, or the
+// densest when none is. A candidate with the density of one before it is
+// dropped.
+function selectImageSource(
+	image: HTMLImageElement,
+	cascade: Cascade | undefined,
+): ImageSource | null {
+	let candidates: SourceCandidate[] | null = null;
+	let sizes: string | null = null;
+	const parent = image.parentNode as Node | null;
+	if (parent !== null && isHTMLElementNamed(parent, "picture")) {
+		for (
+			let child = parent.firstChild as Node | null, index = 0;
+			child !== null && child !== image && index < MAX_PICTURE_CHILDREN;
+			child = child.nextSibling as Node | null, index++
+		) {
+			if (!isHTMLElementNamed(child, "source")) {
+				continue;
+			}
+			const srcset = getAttributeValue(child as Element, "srcset");
+			const media = getAttributeValue(child as Element, "media");
+			const type = getAttributeValue(child as Element, "type");
+			if (
+				srcset === null ||
+				(media !== null && !cascade?.mediaQueryMatches(media)) ||
+				(type !== null &&
+					!SOURCE_TYPES.has(type.split(";")[0].trim().toLowerCase()))
+			) {
+				continue;
+			}
+			const parsed = parseSourceSet(srcset);
+			if (parsed.length > 0) {
+				candidates = parsed;
+				sizes = getAttributeValue(child as Element, "sizes");
+				break;
+			}
+		}
+	}
+	if (candidates === null) {
+		const srcset = getAttributeValue(image, "srcset");
+		const src = getAttributeValue(image, "src");
+		candidates = srcset === null ? [] : parseSourceSet(srcset);
+		sizes = getAttributeValue(image, "sizes");
+		if (
+			src !== null &&
+			(src !== "" || candidates.length === 0) &&
+			!candidates.some(({width, density}) =>
+				width !== undefined || (density ?? 1) === 1,
+			)
+		) {
+			candidates.push({url: src});
+		}
+	}
+	const ratio = getDevicePixelRatio(image as unknown as Node);
+	let size: number | undefined;
+	let fit: ImageSource | null = null;
+	let densest: ImageSource | null = null;
+	for (const candidate of candidates) {
+		let density = candidate.density ?? 1;
+		if (candidate.width !== undefined) {
+			size ??= cascade === undefined ? 0 : parseSourceSize(sizes, cascade);
+			density = candidate.width / size;
+		}
+		if (density >= ratio && (fit === null || density < fit.density)) {
+			fit = {url: candidate.url, density};
+		}
+		if (densest === null || density > densest.density) {
+			densest = {url: candidate.url, density};
+		}
+	}
+	return fit ?? densest;
 }
 
 /**
@@ -19789,6 +19998,7 @@ export class HTMLImageElement extends HTMLElement {
 			version: 0,
 			waiters: [],
 			pending: false,
+			density: 1,
 		};
 		registerReplacedContent(this, () => {
 			const state = slots.extra.imageState;
@@ -19798,6 +20008,7 @@ export class HTMLImageElement extends HTMLElement {
 					bitmap: state.bitmap,
 					version: state.version,
 					smooth: true,
+					density: state.density,
 				};
 			}
 			// An empty alt marks an image that is only decoration, and with
@@ -19918,8 +20129,24 @@ export class HTMLImageElement extends HTMLElement {
 
 	override _insertionSteps(this: Slots<HTMLImageElement>): void {
 		superStep(HTMLImageElement, "_insertionSteps").call(this);
+		const parent = getOwner(this).parentNode as Node | null;
 		if (this.extra.imageState.pending) {
 			updateImageData(getOwner(this));
+		} else if (parent !== null && isHTMLElementNamed(parent, "picture")) {
+			reselectImage(getOwner(this));
+		}
+	}
+
+	override _removingSteps(
+		this: Slots<HTMLImageElement>,
+		oldParent: Node,
+	): void {
+		superStep(HTMLImageElement, "_removingSteps").call(this, oldParent);
+		if (
+			getOwner(this).parentNode === null &&
+			isHTMLElementNamed(oldParent, "picture")
+		) {
+			reselectImage(getOwner(this));
 		}
 	}
 
@@ -19956,7 +20183,9 @@ export class HTMLImageElement extends HTMLElement {
 		if (namespace !== null) {
 			return;
 		}
-		if (localName === "src" || localName === "srcset") {
+		if (
+			localName === "src" || localName === "srcset" || localName === "sizes"
+		) {
 			updateImageData(getOwner(this));
 		} else if (localName === "alt") {
 			invalidateReplaced(
@@ -20005,7 +20234,7 @@ function getDensityCorrectedSize(image: HTMLImageElement): {
 	width: number;
 	height: number;
 } {
-	const bitmap = _(image).extra.imageState.bitmap;
+	const {bitmap, density} = _(image).extra.imageState;
 	if (bitmap === null) {
 		return {width: 0, height: 0};
 	}
@@ -20013,11 +20242,47 @@ function getDensityCorrectedSize(image: HTMLImageElement): {
 	const page = getCellSize(node);
 	const screen = getImageCellSize(node);
 	const correct = (pixels: number, ratio: number) =>
-		pixels === 0 ? 0 : Math.max(1, Math.round(pixels * ratio));
+		pixels === 0 ? 0 : Math.max(1, Math.round((pixels * ratio) / density));
 	return {
 		width: correct(getNaturalWidth(bitmap), page.width / screen.width),
 		height: correct(getNaturalHeight(bitmap), page.height / screen.height),
 	};
+}
+
+// HTML's relevant mutations of an image in a <picture>. A load starts
+// again only when they change the choice, so moving a picture does not
+// fetch its image again.
+function reselectImage(image: HTMLImageElement): void {
+	const state = _(image).extra.imageState;
+	if (state.status === "loading" || state.status === "complete") {
+		const chosen = selectImageSource(
+			image,
+			_maybe(getAttachedDocument(image))?.extra.cascade,
+		);
+		const url = chosen === null
+			? null
+			: resolveImageURL(chosen.url.trim(), image.ownerDocument.baseURI);
+		if (url === state.url) {
+			return;
+		}
+	}
+	updateImageData(image);
+}
+
+// The images a change to a <picture>'s sources can choose for.
+function reselectPictureImages(picture: Node): void {
+	if (!isHTMLElementNamed(picture, "picture")) {
+		return;
+	}
+	for (
+		let child = picture.firstChild as Node | null, index = 0;
+		child !== null && index < MAX_PICTURE_CHILDREN;
+		child = child.nextSibling as Node | null, index++
+	) {
+		if (isHTMLElementNamed(child, "img")) {
+			reselectImage(child as unknown as HTMLImageElement);
+		}
+	}
 }
 
 // HTML's "update the image data": the request starts again from the
@@ -20034,11 +20299,8 @@ function updateImageData(image: HTMLImageElement): void {
 			domError("EncodingError", "The image's source changed before it decoded"),
 		);
 	}
-	const srcset = getAttributeValue(image, "srcset");
-	const src = getAttributeValue(image, "src");
-	const chosen =
-		(srcset !== null && srcset.trim() !== "" ? pickSourceSet(srcset) : null) ??
-		src;
+	const cascade = _maybe(getAttachedDocument(image))?.extra.cascade;
+	const selected = selectImageSource(image, cascade);
 	state.pending = false;
 	// No source, or images disabled, as HTML's "update the image data"
 	// puts it: the request ends unavailable with nothing to report, and the
@@ -20051,12 +20313,13 @@ function updateImageData(image: HTMLImageElement): void {
 		invalidateReplaced(image, true);
 	};
 	if (
-		chosen === null ||
+		selected === null ||
 		_maybe(getAttachedDocument(image))?.extra.images === "none"
 	) {
 		endUnavailable();
 		return;
 	}
+	let chosen = selected;
 	// A document with no window, such as a <template>'s contents or what
 	// DOMParser returns, loads no images and runs no handlers, as in a
 	// browser. Inserting the image into a document with one starts it.
@@ -20074,6 +20337,9 @@ function updateImageData(image: HTMLImageElement): void {
 		}
 		state.status = status;
 		state.bitmap = bitmap;
+		state.density = chosen.density > 0 && Number.isFinite(chosen.density)
+			? chosen.density
+			: 1;
 		state.version++;
 		const waiters = state.waiters.splice(0);
 		invalidateReplaced(image, true);
@@ -20105,9 +20371,11 @@ function updateImageData(image: HTMLImageElement): void {
 			}
 		});
 	};
-	const url = chosen.trim() === ""
-		? null
-		: resolveImageURL(chosen.trim(), image.ownerDocument.baseURI);
+	const resolve = ({url}: ImageSource): string | null =>
+		url.trim() === ""
+			? null
+			: resolveImageURL(url.trim(), image.ownerDocument.baseURI);
+	const url = resolve(chosen);
 	state.url = url ?? "";
 	if (url === null) {
 		settle("broken", null, new Error("The image source is empty or not a URL"));
@@ -20126,9 +20394,27 @@ function updateImageData(image: HTMLImageElement): void {
 		if (state.generation !== generation) {
 			return;
 		}
+		// A frame's document is parsed before it has its engine, which
+		// knows the viewport and the pixel ratio the choice depends on.
+		let target = url;
+		const later = _maybe(getAttachedDocument(image))?.extra.cascade;
+		if (cascade === undefined && later !== undefined) {
+			chosen = selectImageSource(image, later) ?? chosen;
+			const again = resolve(chosen);
+			state.url = again ?? "";
+			if (again === null) {
+				settle(
+					"broken",
+					null,
+					new Error("The image source is empty or not a URL"),
+				);
+				return;
+			}
+			target = again;
+		}
 		let request: Request;
 		try {
-			request = new Request(url, {
+			request = new Request(target, {
 				headers: {accept: IMAGE_ACCEPT},
 				signal: abort.signal,
 			});
@@ -23830,6 +24116,10 @@ function askForAReset(select: HTMLSelectElement): void {
 	}
 }
 
+interface HTMLSourceElement {
+	readonly [internals]: HTMLElementSlots;
+}
+
 class HTMLSourceElement extends HTMLElement {
 	declare src: globalThis.HTMLSourceElement["src"];
 	declare type: globalThis.HTMLSourceElement["type"];
@@ -23838,6 +24128,48 @@ class HTMLSourceElement extends HTMLElement {
 	declare media: globalThis.HTMLSourceElement["media"];
 	declare height: globalThis.HTMLSourceElement["height"];
 	declare width: globalThis.HTMLSourceElement["width"];
+
+	override _insertionSteps(this: Slots<HTMLSourceElement>): void {
+		superStep(HTMLSourceElement, "_insertionSteps").call(this);
+		const parent = getOwner(this).parentNode as Node | null;
+		if (parent !== null) {
+			reselectPictureImages(parent);
+		}
+	}
+
+	override _removingSteps(
+		this: Slots<HTMLSourceElement>,
+		oldParent: Node,
+	): void {
+		superStep(HTMLSourceElement, "_removingSteps").call(this, oldParent);
+		if (getOwner(this).parentNode === null) {
+			reselectPictureImages(oldParent);
+		}
+	}
+
+	override _attributeChangeSteps(
+		this: Slots<HTMLSourceElement>,
+		localName: string,
+		oldValue: string | null,
+		value: string | null,
+		namespace: string | null,
+	): void {
+		superStep(HTMLSourceElement, "_attributeChangeSteps").call(
+			this,
+			localName,
+			oldValue,
+			value,
+			namespace,
+		);
+		const parent = getOwner(this).parentNode as Node | null;
+		if (
+			namespace === null &&
+			parent !== null &&
+			["srcset", "sizes", "media", "type"].includes(localName)
+		) {
+			reselectPictureImages(parent);
+		}
+	}
 }
 
 class HTMLSpanElement extends HTMLElement {}

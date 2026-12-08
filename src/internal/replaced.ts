@@ -93,9 +93,10 @@ export function getNaturalSize(
 		return {width: 0, height: 0};
 	}
 	const cell = getPixelCellSize(element);
+	const density = content.kind === "bitmap" ? content.density ?? 1 : 1;
 	return {
-		width: Math.max(1, Math.round(width / cell.width)),
-		height: Math.max(1, Math.round(height / cell.height)),
+		width: Math.max(1, Math.round(width / density / cell.width)),
+		height: Math.max(1, Math.round(height / density / cell.height)),
 	};
 }
 
@@ -403,14 +404,14 @@ function getPlacement(
 	cols: number,
 	rows: number,
 ): {place: Placement; smooth: boolean} {
-	const {bitmap} = content;
+	const {bitmap, density = 1} = content;
 	const cell = getImageCellSize(element as unknown as Node);
 	const place = placeImage(
 		element,
 		cols,
 		rows,
-		getNaturalWidth(bitmap) / cell.width,
-		getNaturalHeight(bitmap) / cell.height,
+		getNaturalWidth(bitmap) / density / cell.width,
+		getNaturalHeight(bitmap) / density / cell.height,
 	);
 	const rendering = getComputedValue(element, "image-rendering")
 		.trim()

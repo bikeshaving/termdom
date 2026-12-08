@@ -1059,3 +1059,163 @@ for (const place of ["block", "flex"] as const) {
 		dom.dispose();
 	});
 }
+
+// srcset and <picture>. The viewport is 840 CSS pixels wide, 105 cells of
+// 8. The URLs are blocked, so nothing is fetched: the choice is
+// currentSrc, set as the request starts.
+async function chooseAt(
+	ratio: number,
+	html: string,
+): Promise<{dom: TermDOM; chosen: (id: string) => string}> {
+	const terminal = new MockProcess({cols: 105, rows: 12});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+		devicePixelRatio: ratio,
+		csp: "img-src data:",
+	});
+	dom.document.body.innerHTML = html;
+	expect(dom.window.innerWidth).toBe(840);
+	const chosen = (id: string) =>
+		(dom.document.getElementById(id) as HTMLImageElement).currentSrc
+			.replace("https://example.com/", "");
+	return {dom, chosen};
+}
+
+const set = (...candidates: string[]): string =>
+	candidates.map((candidate) => `https://example.com/${candidate}`).join(", ");
+
+test("a srcset with width descriptors takes the smallest candidate at least as dense as the screen", async () => {
+	const {dom, chosen} = await chooseAt(
+		1,
+		`<img id=a srcset="${set("20 20w", "500 500w", "1920 1920w", "2622 2622w")}" sizes="840px" src="https://example.com/250">` +
+		`<img id=b srcset="${set("2622 2622w", "1920 1920w", "20 20w")}" sizes="840px">` +
+		`<img id=c srcset="${set("20 20w", "1920 1920w")}">` +
+		`<img id=d srcset="${set("1x 1x", "2x 2x")}">` +
+		`<img id=e srcset="${set("20 20w", "500 500w", "1920 1920w")}" sizes="(max-width: 600px) 100vw, 50vw">`,
+	);
+	expect(["a", "b", "c", "d", "e"].map(chosen))
+		.toEqual(["1920", "1920", "1920", "1x", "500"]);
+	dom.dispose();
+});
+
+test("density descriptors pick the candidate for the screen's pixel ratio", async () => {
+	const html =
+		`<img id=d srcset="${set("1x 1x", "2x 2x")}">` +
+		`<img id=three srcset="${set("1x 1x", "3x 3x")}">` +
+		`<img id=half srcset="${set("half 0.5x", "1.5x 1.5x")}">`;
+	const one = await chooseAt(1, html);
+	expect(["d", "three", "half"].map(one.chosen)).toEqual(["1x", "1x", "1.5x"]);
+	one.dom.dispose();
+	const two = await chooseAt(2, html);
+	expect(["d", "three", "half"].map(two.chosen)).toEqual(["2x", "3x", "1.5x"]);
+	two.dom.dispose();
+});
+
+test("width descriptors count against the screen's pixel ratio", async () => {
+	const {dom, chosen} = await chooseAt(
+		2,
+		`<img id=a srcset="${set("500 500w", "1920 1920w", "2622 2622w")}" sizes="840px">`,
+	);
+	expect(chosen("a")).toBe("1920");
+	dom.dispose();
+});
+
+test("with no candidate dense enough, the densest wins", async () => {
+	const {dom, chosen} = await chooseAt(
+		2,
+		`<img id=w srcset="${set("500 500w", "20 20w")}" sizes="840px">` +
+		`<img id=x srcset="${set("1x 1x", "1.5x 1.5x")}">`,
+	);
+	expect([chosen("w"), chosen("x")]).toEqual(["500", "1.5x"]);
+	dom.dispose();
+});
+
+test("sizes takes the first entry whose media condition matches", async () => {
+	const {dom, chosen} = await chooseAt(
+		1,
+		`<img id=match srcset="${set("20 20w", "500 500w", "1920 1920w")}" sizes="(max-width: 600px) 840px, (min-width: 700px) 300px, 840px">` +
+		`<img id=calc srcset="${set("20 20w", "500 500w", "1920 1920w")}" sizes="calc(50vw - 20px)">` +
+		`<img id=invalid srcset="${set("20 20w", "500 500w", "1920 1920w")}" sizes="(min-width: 700px) 50%, 300px">`,
+	);
+	expect(["match", "calc", "invalid"].map(chosen)).toEqual([
+		"500",
+		"500",
+		"500",
+	]);
+	dom.dispose();
+});
+
+test("changing sizes chooses again", async () => {
+	const {dom, chosen} = await chooseAt(
+		1,
+		`<img id=a srcset="${set("20 20w", "500 500w", "1920 1920w")}" sizes="840px">`,
+	);
+	expect(chosen("a")).toBe("1920");
+	dom.document.getElementById("a")!.setAttribute("sizes", "300px");
+	expect(chosen("a")).toBe("500");
+	dom.dispose();
+});
+
+test("a candidate with an invalid descriptor is dropped", async () => {
+	const {dom, chosen} = await chooseAt(
+		2,
+		`<img id=a srcset="${set("one 1x", "q 2q", "zero 0w", "both 100w 2x", "twice 2x 3x", "h 2x 10h", "fine 1.5x")}">`,
+	);
+	expect(chosen("a")).toBe("fine");
+	dom.dispose();
+});
+
+test("src joins a srcset as its 1x candidate unless one has 1x or a width", async () => {
+	const {dom, chosen} = await chooseAt(
+		1,
+		`<img id=joins srcset="${set("2x 2x")}" src="https://example.com/src">` +
+		`<img id=plain srcset="${set("1x 1x", "2x 2x")}" src="https://example.com/src">` +
+		`<img id=widths srcset="${set("2000 2000w")}" src="https://example.com/src">` +
+		`<img id=invalid srcset="${set("bad 2q")}" src="https://example.com/src">`,
+	);
+	expect(["joins", "plain", "widths", "invalid"].map(chosen))
+		.toEqual(["src", "1x", "2000", "src"]);
+	dom.dispose();
+});
+
+test("a <picture> takes the first <source> whose media and type apply, through the same choice", async () => {
+	const {dom, chosen} = await chooseAt(
+		1,
+		"<picture>" +
+		`<source media="(max-width: 600px)" srcset="${set("narrow 1x")}">` +
+		`<source type="image/webp" srcset="${set("webp 1x")}">` +
+		`<source type="image/png" srcset="${set("20 20w", "1920 1920w", "2622 2622w")}" sizes="840px">` +
+		`<img id=a src="https://example.com/fallback" srcset="${set("own 1x")}">` +
+		"</picture>",
+	);
+	expect(chosen("a")).toBe("1920");
+	const source = dom.document.querySelector("source[type='image/png']")!;
+	source.setAttribute("media", "(max-width: 600px)");
+	expect(chosen("a")).toBe("own");
+	source.removeAttribute("media");
+	expect(chosen("a")).toBe("1920");
+	source.remove();
+	expect(chosen("a")).toBe("own");
+	dom.dispose();
+});
+
+test("an image from a dense candidate lays out at its size in CSS pixels", async () => {
+	// 16 by 32 pixels at 2x is 8 by 16 CSS pixels: one cell of 8 by 16.
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+		devicePixelRatio: 2,
+		csp: "img-src data:",
+	});
+	dom.document.body.innerHTML = `<img srcset="${BANDS} 2x">`;
+	const image = dom.document.querySelector("img")!;
+	await loaded(image);
+	await nextFrame(dom);
+	expect(image.currentSrc).toBe(BANDS);
+	expect([image.naturalWidth, image.naturalHeight]).toEqual([8, 16]);
+	const rect = image.getBoundingClientRect();
+	expect([rect.width, rect.height]).toEqual([8, 16]);
+	dom.dispose();
+});
