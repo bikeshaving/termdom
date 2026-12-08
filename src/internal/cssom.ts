@@ -12460,17 +12460,6 @@ function restyleWhereRulesMatch(
 		}
 		if (verdict === RESTYLED_UNDER) {
 			invalidateSubtree(cascade, element, notifyLayout);
-			if (getHTMLLocalName(element) === "slot") {
-				for (const child of flatChildren(element)) {
-					if (getNodeType(child as unknown as Node) === ELEMENT_NODE) {
-						invalidateSubtree(
-							cascade,
-							child as unknown as Element,
-							notifyLayout,
-						);
-					}
-				}
-			}
 			continue;
 		}
 		if (verdict !== UNTOUCHED) {
@@ -12800,6 +12789,22 @@ function invalidateSubtree(
 			child = child.nextElementSibling
 		) {
 			invalidateSubtree(cascade, child as Element, notifyLayout, reattach);
+		}
+		// And what a slot was given inherits through the slot.
+		if (getHTMLLocalName(node) === "slot") {
+			for (const child of flatChildren(node)) {
+				if (
+					getNodeType(child as unknown as Node) === ELEMENT_NODE &&
+					child.parentNode !== (node as unknown as typeof child.parentNode)
+				) {
+					invalidateSubtree(
+						cascade,
+						child as unknown as Element,
+						notifyLayout,
+						reattach,
+					);
+				}
+			}
 		}
 	}
 }
