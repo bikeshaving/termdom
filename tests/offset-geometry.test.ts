@@ -249,3 +249,74 @@ test("an image's x and y are its box's edges from the document's origin", async 
 	expect(new dom.window.Image().x).toBe(0);
 	dom.dispose();
 });
+
+test("SVG elements answer Element's geometry: <svg> from its box, and a shape, which has none, with zeros", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		'<svg width="83" height="24"><path d="M0 0h10v10z"/></svg>';
+	await nextFrame(dom);
+	const svg = dom.document.querySelector("svg")!;
+	const path = dom.document.querySelector("path")!;
+	const rect = svg.getBoundingClientRect();
+	expect(svg.clientWidth).toBe(rect.width);
+	expect(svg.clientHeight).toBe(rect.height);
+	expect(svg.scrollWidth).toBe(rect.width);
+	expect(svg.scrollHeight).toBe(rect.height);
+	expect(svg.checkVisibility()).toBe(rect.width > 0);
+	for (const name of [
+		"scrollWidth",
+		"scrollHeight",
+		"clientWidth",
+		"clientHeight",
+	] as const) {
+		expect(path[name]).toBe(0);
+	}
+	expect(path.checkVisibility()).toBe(false);
+	for (const element of [svg, path]) {
+		expect(element.clientTop).toBe(0);
+		expect(element.clientLeft).toBe(0);
+		expect("offsetWidth" in element).toBe(false);
+		element.scrollIntoView();
+		element.scrollTo(0, 5);
+		element.scrollTop = 5;
+		await nextFrame(dom);
+		expect(element.scrollTop).toBe(0);
+		expect(element.scrollLeft).toBe(0);
+	}
+	dom.dispose();
+});
+
+test("MathML elements answer Element's geometry from their boxes", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = "<math><mi>x</mi><mo>+</mo></math>";
+	await nextFrame(dom);
+	const math = dom.document.querySelector("math")!;
+	const rect = math.getBoundingClientRect();
+	expect(rect.width).toBeGreaterThan(0);
+	expect(math.clientWidth).toBe(rect.width);
+	expect(math.scrollHeight).toBe(rect.height);
+	expect(math.clientTop).toBe(0);
+	expect(math.checkVisibility()).toBe(true);
+	math.scrollIntoView();
+	dom.dispose();
+});
+
+test("an element in a display:none subtree keeps no scroll offset it is given", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		'<div style="display:none"><div style="overflow:auto; height:2px"><p>a</p><p>b</p><p>c</p></div></div>';
+	await nextFrame(dom);
+	const scroller = dom.document.querySelector("div > div")!;
+	scroller.scrollTop = 1;
+	scroller.scrollBy(0, 1);
+	await nextFrame(dom);
+	expect(scroller.scrollTop).toBe(0);
+	expect(scroller.scrollHeight).toBe(0);
+	expect(scroller.clientHeight).toBe(0);
+	expect(scroller.getClientRects().length).toBe(0);
+	expect(scroller.checkVisibility()).toBe(false);
+	dom.dispose();
+});
