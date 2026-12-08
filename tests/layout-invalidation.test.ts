@@ -914,3 +914,21 @@ test("pseudo-elements built while a tree is detached show once it is inserted", 
 	expect(text).toContain("moved");
 	dom.dispose();
 });
+
+test("a root element hidden at the first frame lays the page out when it is shown", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML = "<style>.wait { display: none }</style>";
+	document.documentElement.className = "wait";
+	document.body.innerHTML = "<p>shown</p>";
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).not.toContain("shown");
+	document.documentElement.className = "";
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("shown");
+	document.documentElement.className = "wait";
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).not.toContain("shown");
+	dom.dispose();
+});
