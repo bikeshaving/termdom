@@ -124,7 +124,7 @@ test("a drag far down a long page reads the lines near the pointer, not all of t
 	dom.dispose();
 });
 
-test("text an absolute box holds is found at its row wherever the box sits in the tree", async () => {
+test("text an absolute box holds is found under the pointer, and passed by where the box is not", async () => {
 	const filler = Array.from(
 		{length: 20},
 		(_, index) => `<p style="margin:0">f${index}</p>`,
@@ -134,19 +134,23 @@ test("text an absolute box holds is found at its row wherever the box sits in th
 		"<div><span style=\"position:absolute;top:2px;left:10px\">far</span></div></div>",
 		30,
 	);
+	// The box is painted over the point, so the press is in it.
+	const over = dom.document.caretPositionFromPoint(11, 2)!;
+	expect(over.offsetNode.textContent).toBe("far");
+	expect(over.offset).toBe(1);
+	// From the page down, the box sits with its parent, twenty rows away.
 	const position = _(dom).layout.caretPositionFromPoint(
 		11,
 		2,
 		dom.document.body,
 	);
-	expect(position?.node.data).toBe("far");
-	expect(position?.offset).toBe(1);
+	expect(position?.node.data).toBe("f2");
 	dom.dispose();
 });
 
-// Pruning a box by the rows it paints leaves the answer as it was, even
-// for lines a scroller has moved out of its box.
-test("text a box scrolls out of view is found at its row as before", async () => {
+// A line a scroller has moved out of its box is not painted, and is not
+// taken over text that is.
+test("text a box scrolls out of view is passed over for the text shown at its row", async () => {
 	const {dom} = await open(
 		"<p style=\"margin:0\">x0</p><p style=\"margin:0\">x1</p>" +
 		"<p style=\"margin:0;padding-left:2px\">zz</p>" +
@@ -157,12 +161,35 @@ test("text a box scrolls out of view is found at its row as before", async () =>
 	);
 	dom.document.getElementById("box")!.scrollTop = 3;
 	await nextFrame(dom);
-	const position = _(dom).layout.caretPositionFromPoint(
-		0,
-		2,
-		dom.document.body,
+	const layout = _(dom).layout;
+	expect(layout.caretPositionFromPoint(0, 2, dom.document.body)?.node.data)
+		.toBe("zz");
+	// In the box, the line it shows.
+	expect(
+		layout.caretPositionFromPoint(0, 9, dom.document.body, true)?.node.data,
+	).toBe("d");
+	dom.dispose();
+});
+
+test("what a box clips below it is not taken through the box", async () => {
+	const {dom} = await open(
+		"<p style=\"margin:0\">top</p>" +
+		"<div id=\"lines\" style=\"overflow:hidden;height:1px\">l0<br>l1<br>l2</div>" +
+		"<div style=\"height:3px\"></div>" +
+		"<div id=\"gap\" style=\"overflow:hidden;height:3px\">" +
+		"<p style=\"margin:0 0 2px\">g0</p><p style=\"margin:0\">g1</p></div>",
 	);
-	expect(position?.node.data).toBe("a");
+	const layout = _(dom).layout;
+	const body = dom.document.body;
+	// Under the first box, nearer its clipped last line than the one shown.
+	expect(layout.caretPositionFromPoint(0, 3, body, true)?.node.data).toBe("l0");
+	// On the blank last row of the second, a row above its clipped line.
+	const gap = dom.document.getElementById("gap")!;
+	expect(layout.caretPositionFromPoint(0, 7, gap, true)?.node.data).toBe("g0");
+	// A point outside a box asks it for a line by row, clipped or not.
+	const lines = dom.document.getElementById("lines")!;
+	expect(layout.caretPositionFromPoint(0, 3, lines, true)?.node.data)
+		.toBe("l2");
 	dom.dispose();
 });
 

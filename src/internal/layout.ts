@@ -6420,9 +6420,9 @@ function hitTestInFlow(
 	}
 	// A plain vertical stack knows which children reach the row, so a
 	// long list is not walked whole for every pointer move.
-	const candidates = unscrolled
-		? getVisibleChildren(layout, element, y, y + 1)
-		: null;
+	const candidates = contained && isOnClippingEdge(layout, element, x, y)
+		? []
+		: unscrolled ? getVisibleChildren(layout, element, y, y + 1) : null;
 	const children: Element[] = [];
 	for (const child of candidates ?? flowContent(element)) {
 		if (getNodeType(child) !== 1) {
@@ -6442,8 +6442,11 @@ function hitTestInFlow(
 		}
 	}
 	// pointer-events: none lets the point through to what is behind, while
-	// a descendant that sets it back to auto still takes it.
-	return contained && getComputedValue(element, "pointer-events") !== "none"
+	// a descendant that sets it back to auto still takes it. So does a box
+	// that is not visible, and a visible descendant of it.
+	return contained &&
+		getComputedValue(element, "pointer-events") !== "none" &&
+		getComputedValue(element, "visibility") === "visible"
 		? element
 		: null;
 }
@@ -6495,6 +6498,30 @@ function hitTestFloats(
 		}
 	}
 	return null;
+}
+
+// Whether a point in a box that clips is outside what it shows: on its
+// border, where what it holds is cut away and the box itself is hit.
+function isOnClippingEdge(
+	layout: Layout,
+	element: Element,
+	x: number,
+	y: number,
+): boolean {
+	const overflowX = getUsedOverflow(element, "x");
+	const overflowY = getUsedOverflow(element, "y");
+	if (!isClippingOverflow(overflowX) && !isClippingOverflow(overflowY)) {
+		return false;
+	}
+	const clip = getOverflowClipRect(
+		element,
+		layout.getRect(element),
+		overflowX,
+		overflowY,
+		null,
+	);
+	return clip !== null &&
+		!(x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom);
 }
 
 // CSS 2 §10.3.7, read from the flow the box left: after the previous
@@ -7857,12 +7884,13 @@ export class Layout {
 		return lines;
 	}
 
-	// The inversion of painting. A line's data range renders back to the
-	// characters it painted, so walking that rendering by cell width turns
-	// a column into an offset, correct over collapsing white space. Landing
-	// past the last character means "after it", so a drag selects through
-	// end-of-line. With clampToNearestLine a point on no line resolves to
-	// the nearest, so a drag that leaves a text control still tracks it.
+	// Where a point lands in text: in the painted line under root that is
+	// nearest by row, of the lines that near the one nearest by column to
+	// its own cells, and of those the first in the tree, then at the offset
+	// in it by column, where landing past the last character means after
+	// it. Painted leaves out text that is not visible, and what a box clips
+	// away. Without clampToNearestLine only a line on the point's row is
+	// taken.
 	caretPositionFromPoint(
 		x: number,
 		y: number,
@@ -7881,94 +7909,16 @@ export class Layout {
 					y - origin.y,
 				);
 		}
-		let best: {node: Text; offset: number; distance: number} | null = null;
-		let nearest: {node: Text; fragment: LineFragment; rows: number} | null =
-			null;
-
-		// A box whose rows hold no line that could win is passed over, so a
-		// point in a large box costs the boxes near it, not all its text.
-		// What a box's rows leave out: absolute and fixed boxes in it, which
-		// hang from elsewhere, and sticky ones, which move at paint, so their
-		// ancestors are never passed over.
-		let holdsPositioned: Set<Element> | null = null;
-		const skip = (element: Element): boolean => {
-			const rows = getSubtreeRows(this, element);
-			if (rows === null || (y >= rows.top && y < rows.bottom)) {
-				return false;
-			}
-			if (best === null && clampToNearestLine) {
-				const distance = y < rows.top ? rows.top - y : y - rows.bottom + 1;
-				if (nearest === null || distance < nearest.rows) {
-					return false;
-				}
-			}
-			if (holdsPositioned === null) {
-				holdsPositioned = new Set();
-				for (const positioned of this.positionedElements) {
-					const position = getPosition(positioned);
-					if (position === "static" || position === "relative") {
-						continue;
-					}
-					for (
-						let node: Element | null = positioned;
-						node !== null && !holdsPositioned.has(node);
-						node = flatParentElement(node)
-					) {
-						holdsPositioned.add(node);
-					}
-				}
-			}
-			return !holdsPositioned.has(element) && rowsBoundText(this, element);
-		};
-
-		for (const textNode of textNodesIn(root, skip)) {
-			const whiteSpace = getWhiteSpace(textNode);
-			for (const fragment of this.lineFragments(textNode)) {
-				// White space that collapsed away is given its block's empty
-				// line, which is no line of text to land on.
-				if (fragment.endOffset === 0 && textNode.data !== "") {
-					continue;
-				}
-				const rect = fragment.rect;
-				const height = Math.max(1, rect.height);
-				if (y < rect.y || y >= rect.y + height) {
-					if (clampToNearestLine) {
-						const rows = y < rect.y ? rect.y - y : y - (rect.y + height) + 1;
-						if (!nearest || rows < nearest.rows) {
-							nearest = {node: textNode, fragment, rows};
-						}
-					}
-					continue;
-				}
-				// An empty line is a caret slot in a control's value. In
-				// document text it renders nothing and owns no position.
-				if (!clampToNearestLine && fragment.endOffset <= fragment.startOffset) {
-					continue;
-				}
-				const found = getOffsetInFragment(textNode, whiteSpace, fragment, x);
-				if (!best || found.distance < best.distance) {
-					best = {
-						node: textNode,
-						offset: found.offset,
-						distance: found.distance,
-					};
-				}
-			}
-		}
-
-		if (best) {
-			return {node: best.node, offset: best.offset};
-		}
-		if (!nearest) {
-			return null;
-		}
-		const found = getOffsetInFragment(
-			nearest.node,
-			getWhiteSpace(nearest.node),
-			nearest.fragment,
+		return findCaret(
+			this,
+			root,
 			x,
+			y,
+			clampToNearestLine,
+			getNodeType(root) === root.ELEMENT_NODE
+				? getRootClip(this, root as Element, x, y)
+				: null,
 		);
-		return {node: nearest.node, offset: found.offset};
 	}
 
 	// The inverse of the paint order collectStackingLayers produces. A
@@ -8648,8 +8598,10 @@ function isInFixedBox(node: LayoutNode): boolean {
 	return false;
 }
 
-// The rows from the first end of the selection to the last, or null
-// when an end has no caret position to measure.
+// The rows the selection paints on, or null when an end has no caret
+// position to measure: those of its two ends, and of what lies between
+// them in the tree, which beside another column is not all between them
+// on the page.
 function getSelectionRows(layout: Layout): [number, number] | null {
 	const selection = layout.window.document.getSelection();
 	const range = selection === null ? null : getDocumentRange(selection);
@@ -8661,15 +8613,72 @@ function getSelectionRows(layout: Layout): [number, number] | null {
 	if (start === null || end === null) {
 		return null;
 	}
-	return [
-		Math.floor(Math.min(start.y, end.y)),
-		Math.ceil(
-			Math.max(
-				start.y + Math.max(start.height, 1),
-				end.y + Math.max(end.height, 1),
-			),
-		),
-	];
+	let top = Math.min(start.y, end.y);
+	let bottom = Math.max(
+		start.y + Math.max(start.height, 1),
+		end.y + Math.max(end.height, 1),
+	);
+	const add = (node: Node): void => {
+		if (getNodeType(node) === node.ELEMENT_NODE) {
+			const rows = getBoxRows(layout, node as Element);
+			if (rows !== null) {
+				top = Math.min(top, rows.top);
+				bottom = Math.max(bottom, rows.bottom);
+			}
+		} else if (getNodeType(node) === node.TEXT_NODE) {
+			for (const {rect} of layout.lineFragments(node as Text)) {
+				top = Math.min(top, rect.y);
+				bottom = Math.max(bottom, rect.y + Math.max(rect.height, 1));
+			}
+		}
+	};
+	// The first node wholly after the start, and the last wholly before
+	// the end, then every sibling on from each up to where the two meet.
+	const common = range.commonAncestorContainer;
+	const boundary = (container: Node, offset: number): Node | null =>
+		getNodeType(container) === container.TEXT_NODE
+			? container
+			: container.childNodes[offset] ?? null;
+	let from: Node | null = range.startContainer;
+	if (getNodeType(from) !== from.TEXT_NODE) {
+		const child = boundary(from, range.startOffset);
+		if (child !== null) {
+			add(child);
+		}
+		from = child ?? from;
+	}
+	let to: Node | null = range.endContainer;
+	if (getNodeType(to) !== to.TEXT_NODE) {
+		const child = range.endOffset > 0
+			? to.childNodes[range.endOffset - 1] ?? null
+			: null;
+		if (child !== null) {
+			add(child);
+		}
+		to = child ?? to;
+	}
+	for (; from !== null && from !== common && from.parentNode !== common;
+		from = from.parentNode) {
+		for (let node = from.nextSibling; node !== null; node = node.nextSibling) {
+			add(node);
+		}
+	}
+	for (; to !== null && to !== common && to.parentNode !== common;
+		to = to.parentNode) {
+		for (let node = to.previousSibling;
+			node !== null;
+			node = node.previousSibling) {
+			add(node);
+		}
+	}
+	if (from !== null && to !== null && from !== common && to !== common) {
+		for (let node = from.nextSibling;
+			node !== null && node !== to;
+			node = node.nextSibling) {
+			add(node);
+		}
+	}
+	return [Math.floor(top), Math.ceil(bottom)];
 }
 
 /**
@@ -9726,18 +9735,10 @@ function invalidateForRecord(
 	}
 }
 
-// The text under root in the flat tree, where a point can place the
+// The nodes under root in the flat tree where a point can place the
 // caret. A form control's UA shadow tree holds the control's value, and
 // pseudo-elements hold generated text, so neither is walked.
-// In tree order, past the elements below the root that skip passes over.
-function *textNodesIn(
-	root: Node,
-	skip: (element: Element) => boolean,
-): Generator<Text> {
-	if (getNodeType(root) === root.TEXT_NODE) {
-		yield root as Text;
-		return;
-	}
+function *caretChildren(root: Node): Generator<Node> {
 	const shadow = getNodeType(root) === root.ELEMENT_NODE
 		? getShadowRoot(root as Element)
 		: null;
@@ -9751,14 +9752,449 @@ function *textNodesIn(
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
 		if (
-			getPseudoHost(child) !== null ||
-			(getNodeType(child) === child.ELEMENT_NODE && skip(child as Element)) ||
-			(block && collapsesAway(children, index))
+			getPseudoHost(child) === null &&
+			!(block && collapsesAway(children, index))
+		) {
+			yield child;
+		}
+	}
+}
+
+// What a box offers a point: its own lines' text, through the inline boxes
+// and the boxless elements that hold it, and the boxes among them.
+function addCaretItems(root: Node, items: Array<Text | Element>): void {
+	if (getNodeType(root) === root.TEXT_NODE) {
+		items.push(root as Text);
+		return;
+	}
+	for (const child of caretChildren(root)) {
+		if (getNodeType(child) === child.TEXT_NODE) {
+			items.push(child as Text);
+		} else if (getNodeType(child) === child.ELEMENT_NODE) {
+			const element = child as Element;
+			if (getLayoutDisplay(element) === "none") {
+				continue;
+			}
+			if (isDisplayContents(element) || isInlineBox(element)) {
+				addCaretItems(element, items);
+			} else {
+				items.push(element);
+			}
+		}
+	}
+}
+
+// A line of text, or a box that may hold some, by how far from the point:
+// exactly for a line once its columns are measured, and for a box no
+// farther than its nearest line can be.
+interface CaretCandidate {
+	rows: number;
+	columns: number;
+	// Where it comes in tree order: under which box, and where among what
+	// that box offers.
+	parent: CaretCandidate | null;
+	depth: number;
+	order: number;
+	box: Element | null;
+	text: Text | null;
+	fragment: LineFragment | null;
+	measured: boolean;
+	offset: number;
+	clip: ClipRect | null;
+}
+
+function distanceFrom(at: number, start: number, size: number): number {
+	return at < start
+		? start - at
+		: at >= start + size ? at - (start + size) + 1 : 0;
+}
+
+function compareCaretCandidates(a: CaretCandidate, b: CaretCandidate): number {
+	if (a.rows !== b.rows) {
+		return a.rows - b.rows;
+	}
+	if (a.columns !== b.columns) {
+		return a.columns - b.columns;
+	}
+	let first = a;
+	let second = b;
+	while (first.depth > second.depth) {
+		first = first.parent!;
+	}
+	while (second.depth > first.depth) {
+		second = second.parent!;
+	}
+	if (first === second) {
+		return a.depth - b.depth;
+	}
+	while (first.parent !== second.parent) {
+		first = first.parent!;
+		second = second.parent!;
+	}
+	return first.order - second.order;
+}
+
+function pushCaretCandidate(
+	heap: CaretCandidate[],
+	candidate: CaretCandidate,
+): void {
+	let index = heap.length;
+	heap.push(candidate);
+	while (index > 0) {
+		const above = (index - 1) >> 1;
+		if (compareCaretCandidates(heap[above], candidate) <= 0) {
+			break;
+		}
+		heap[index] = heap[above];
+		index = above;
+	}
+	heap[index] = candidate;
+}
+
+function popCaretCandidate(heap: CaretCandidate[]): CaretCandidate {
+	const least = heap[0];
+	const last = heap.pop()!;
+	const length = heap.length;
+	if (length > 0) {
+		let index = 0;
+		for (;;) {
+			let below = 2 * index + 1;
+			if (below >= length) {
+				break;
+			}
+			if (
+				below + 1 < length &&
+				compareCaretCandidates(heap[below + 1], heap[below]) < 0
+			) {
+				below++;
+			}
+			if (compareCaretCandidates(last, heap[below]) <= 0) {
+				break;
+			}
+			heap[index] = heap[below];
+			index = below;
+		}
+		heap[index] = last;
+	}
+	return least;
+}
+
+// Text that is not painted is nowhere a point can land. Visibility
+// inherits, so the element a text is in tells for it.
+function isVisibleText(text: Text): boolean {
+	const parent = flatParentElement(text);
+	return parent === null ||
+		getComputedValue(parent, "visibility") === "visible";
+}
+
+// What a box offers, each with its distance from the point, where a line
+// off the point's row or a box whose rows do not hold it is offered only
+// to a search that clamps.
+function addCaretCandidates(
+	layout: Layout,
+	heap: CaretCandidate[],
+	root: Node,
+	parent: CaretCandidate | null,
+	x: number,
+	y: number,
+	clamp: boolean,
+	clip: ClipRect | null,
+): void {
+	const items: Array<Text | Element> = [];
+	addCaretItems(root, items);
+	const depth = parent === null ? 0 : parent.depth + 1;
+	let order = 0;
+	for (const item of items) {
+		if (getNodeType(item) === item.TEXT_NODE) {
+			const text = item as Text;
+			if (!isVisibleText(text)) {
+				continue;
+			}
+			for (const fragment of layout.lineFragments(text)) {
+				// White space that collapsed away is given its block's empty
+				// line, which is no line of text to land on.
+				if (fragment.endOffset === 0 && text.data !== "") {
+					continue;
+				}
+				const rect = fragment.rect;
+				// A line with no text on it is one only where the caret has a
+				// place of its own there: in a control's value, which is asked
+				// for itself, and on the empty line a kept line break leaves.
+				if (
+					fragment.endOffset === fragment.startOffset &&
+					text !== root &&
+					!isBlankLine(text, fragment)
+				) {
+					continue;
+				}
+				const height = Math.max(1, rect.height);
+				const rows = distanceFrom(y, rect.y, height);
+				// An empty line is a caret slot in a control's value. In
+				// document text it renders nothing and owns no position.
+				if (
+					!clamp && (rows > 0 || fragment.endOffset <= fragment.startOffset)
+				) {
+					continue;
+				}
+				if (
+					clip !== null && !isInClip(clip, rect.x, rect.y, rect.width, height)
+				) {
+					continue;
+				}
+				pushCaretCandidate(heap, {
+					rows,
+					// Left of the line it is this far. Right of it is measured
+					// if the line comes up.
+					columns: Math.max(0, rect.x - x),
+					parent,
+					depth,
+					order: order++,
+					box: null,
+					text,
+					fragment,
+					measured: false,
+					offset: 0,
+					clip,
+				});
+			}
+			continue;
+		}
+		const box = item as Element;
+		const extent = getBoxRows(layout, box);
+		if (extent === null) {
+			continue;
+		}
+		const rows = distanceFrom(y, extent.top, extent.bottom - extent.top);
+		// An absolute or fixed box is clipped by the boxes that contain it,
+		// which the box it is found in may not be.
+		if (
+			(!clamp && rows > 0) ||
+			(clip !== null &&
+				!isOutOfFlow(box) &&
+				(extent.bottom <= clip.top || extent.top >= clip.bottom))
 		) {
 			continue;
 		}
-		yield *textNodesIn(child, skip);
+		pushCaretCandidate(heap, {
+			rows,
+			columns: 0,
+			parent,
+			depth,
+			order: order++,
+			box,
+			text: null,
+			fragment: null,
+			measured: false,
+			offset: 0,
+			clip,
+		});
 	}
+}
+
+function isBlankLine(text: Text, fragment: LineFragment): boolean {
+	const whiteSpace = getWhiteSpace(text);
+	return text.data[fragment.startOffset - 1] === "\n" &&
+		(isSpacePreserving(whiteSpace) || whiteSpace === "pre-line");
+}
+
+// Boxes keep the search from reading every line: a box is no nearer than
+// its rows, so the nearest is taken first, a box for what it offers, until
+// a line comes up measured, which no line not yet reached is nearer than.
+function findCaret(
+	layout: Layout,
+	root: Node,
+	x: number,
+	y: number,
+	clamp: boolean,
+	clip: ClipRect | null,
+): {node: Text; offset: number} | null {
+	const heap: CaretCandidate[] = [];
+	addCaretCandidates(layout, heap, root, null, x, y, clamp, clip);
+	while (heap.length > 0) {
+		const candidate = popCaretCandidate(heap);
+		const box = candidate.box;
+		if (box !== null) {
+			// Nothing a box clips away is taken through it.
+			addCaretCandidates(
+				layout,
+				heap,
+				box,
+				candidate,
+				x,
+				y,
+				clamp,
+				getContentClip(
+					layout,
+					box,
+					isOutOfFlow(box)
+						? getPositionedClip(layout, box, root as Element, clip)
+						: intersectClips(candidate.clip, getClipPropertyRect(layout, box)),
+				),
+			);
+			continue;
+		}
+		const text = candidate.text!;
+		if (candidate.measured) {
+			return {node: text, offset: candidate.offset};
+		}
+		const found = getOffsetInFragment(
+			text,
+			getWhiteSpace(text),
+			candidate.fragment!,
+			x,
+		);
+		candidate.columns = found.distance;
+		candidate.offset = found.offset;
+		candidate.measured = true;
+		pushCaretCandidate(heap, candidate);
+	}
+	return null;
+}
+
+function isInClip(
+	clip: ClipRect,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+): boolean {
+	return y + height > clip.top &&
+		y < clip.bottom &&
+		x + Math.max(1, width) > clip.left &&
+		x < clip.right;
+}
+
+// What a search under root is kept to. A point in what the boxes around
+// root show is not given what they clip away, and a point in root's own
+// box, its border too, is not given what root clips. A point outside asks
+// for a line by its row, as a caret moving to a line scrolled out of view
+// does.
+function getRootClip(
+	layout: Layout,
+	root: Element,
+	x: number,
+	y: number,
+): ClipRect | null {
+	const around = getPositionedClip(
+		layout,
+		root,
+		root.ownerDocument!.documentElement,
+		null,
+	);
+	if (
+		around !== null &&
+		!(x >= around.left &&
+			x < around.right &&
+			y >= around.top &&
+			y < around.bottom)
+	) {
+		return null;
+	}
+	const rect = layout.getRect(root);
+	return rect !== null &&
+		x >= rect.x &&
+		x < rect.x + rect.width &&
+		y >= rect.y &&
+		y < rect.y + rect.height
+		? getContentClip(layout, root, around)
+		: around;
+}
+
+// What a box's content is painted within: the clip the box is under, and
+// its own padding box on each axis it clips.
+function getContentClip(
+	layout: Layout,
+	box: Element,
+	clip: ClipRect | null,
+): ClipRect | null {
+	const overflowX = getUsedOverflow(box, "x");
+	const overflowY = getUsedOverflow(box, "y");
+	return isClippingOverflow(overflowX) || isClippingOverflow(overflowY)
+		? getOverflowClipRect(box, layout.getRect(box), overflowX, overflowY, clip)
+		: clip;
+}
+
+// The rows a box's subtree paints, or its own where its layout node
+// counts none in the document's frame.
+function getBoxRows(
+	layout: Layout,
+	box: Element,
+): {top: number; bottom: number} | null {
+	const rows = layout.isInFixedSpace(box) ? null : getSubtreeRows(layout, box);
+	if (rows !== null) {
+		return rows;
+	}
+	const rect = layout.getRect(box);
+	return rect === null
+		? null
+		: {top: rect.y, bottom: rect.y + Math.max(1, rect.height)};
+}
+
+/**
+ * The search this one replaced, kept for tests to compare with: of every
+ * line of text under root on the point's row the nearest by column, and
+ * with clampToNearestLine, failing those, the nearest line by row.
+ */
+export function caretPositionByWalk(
+	layout: Layout,
+	x: number,
+	y: number,
+	root: Node,
+	clampToNearestLine = false,
+): {node: Text; offset: number} | null {
+	let best: {node: Text; offset: number; distance: number} | null = null;
+	let nearest: {node: Text; fragment: LineFragment; rows: number} | null = null;
+	const visit = (node: Node): void => {
+		if (getNodeType(node) !== node.TEXT_NODE) {
+			for (const child of caretChildren(node)) {
+				visit(child);
+			}
+			return;
+		}
+		const textNode = node as Text;
+		const whiteSpace = getWhiteSpace(textNode);
+		for (const fragment of layout.lineFragments(textNode)) {
+			if (fragment.endOffset === 0 && textNode.data !== "") {
+				continue;
+			}
+			const rect = fragment.rect;
+			const height = Math.max(1, rect.height);
+			if (y < rect.y || y >= rect.y + height) {
+				if (clampToNearestLine) {
+					const rows = y < rect.y ? rect.y - y : y - (rect.y + height) + 1;
+					if (!nearest || rows < nearest.rows) {
+						nearest = {node: textNode, fragment, rows};
+					}
+				}
+				continue;
+			}
+			if (!clampToNearestLine && fragment.endOffset <= fragment.startOffset) {
+				continue;
+			}
+			const found = getOffsetInFragment(textNode, whiteSpace, fragment, x);
+			if (!best || found.distance < best.distance) {
+				best = {node: textNode, offset: found.offset, distance: found.distance};
+			}
+		}
+	};
+	visit(root);
+	const chosen = best as {node: Text; offset: number} | null;
+	if (chosen !== null) {
+		return {node: chosen.node, offset: chosen.offset};
+	}
+	const near = nearest as {node: Text; fragment: LineFragment} | null;
+	if (near === null) {
+		return null;
+	}
+	return {
+		node: near.node,
+		offset: getOffsetInFragment(
+			near.node,
+			getWhiteSpace(near.node),
+			near.fragment,
+			x,
+		).offset,
+	};
 }
 
 // White space alone between the block boxes of a block container, which
@@ -9797,14 +10233,6 @@ function getSubtreeRows(
 	}
 	const shift = getScrollShift(layout, node!, false);
 	return {top: extent.top + shift.y, bottom: extent.bottom + shift.y};
-}
-
-// Whether the text in an element lies in the rows it paints: not when
-// they are in fixed space, or the box clips what can lie past them.
-function rowsBoundText(layout: Layout, element: Element): boolean {
-	return !layout.isInFixedSpace(element) &&
-		!isClippingOverflow(getUsedOverflow(element, "x")) &&
-		!isClippingOverflow(getUsedOverflow(element, "y"));
 }
 
 // Where a run head's lines count from. An atomic inline heading a run
