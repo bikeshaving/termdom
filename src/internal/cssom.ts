@@ -7788,6 +7788,9 @@ export class Cascade {
 	scopedTrees: WeakSet<Node>;
 	stylesheetsDirty: boolean;
 	parsing: boolean;
+	// Every rule was read again since the boxes were last built from the
+	// root.
+	boxesPredateParse: boolean;
 	// Every element holding a pseudo-element node, so a sheet change
 	// reconsiders them without walking the document.
 	pseudoHosts: Set<Element>;
@@ -7964,6 +7967,7 @@ export class Cascade {
 		this.parsedRules = [];
 		this.scopedTrees = new WeakSet();
 		this.stylesheetsDirty = false;
+		this.boxesPredateParse = false;
 		this.parsing = false;
 		this.pseudoHosts = new Set();
 		this.pseudoElementsPending = false;
@@ -8189,6 +8193,15 @@ export class Cascade {
 			this.syncStylesheets();
 		} else if (batch.sheetsMoved) {
 			parseStylesheetsIfStale(this);
+			// A sheet that left or moved was parsed with all the others, here
+			// or by a read before the batch, and the boxes are built again as
+			// syncStylesheets() builds them. Appended sheets restyle what
+			// their rules match.
+			const body = this.document.body;
+			if (this.boxesPredateParse && body) {
+				this.boxesPredateParse = false;
+				this.layout.invalidate(body);
+			}
 		}
 	}
 
@@ -8289,6 +8302,7 @@ export class Cascade {
 		// subtree a .view{display:none} in the same batch hides. Rebuild from
 		// the root. Stylesheet changes are rare.
 		const body = this.document.body;
+		this.boxesPredateParse = false;
 		if (body) {
 			this.layout.invalidate(body);
 		}
@@ -13179,6 +13193,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 
 	sortRulesForCascade(cascade);
 	dropCache(cascade);
+	cascade.boxesPredateParse = cascade.layout.built;
 	// Only now, because invalidated layout re-derives boxes by asking the
 	// cascade for display, and the result must come from the rules just
 	// parsed.

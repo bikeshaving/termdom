@@ -401,3 +401,21 @@ test("sheets that arrive one by one give, change and take generated content", as
 	expect(lines()[0]).toBe("two?");
 	dom.dispose();
 });
+
+test("a sheet removed lays out again what its rules gave a display", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const document = dom.document;
+	document.head.innerHTML =
+		"<style>b { display: block } i { display: none }</style>";
+	document.body.innerHTML = "<div>one<b>two</b><i>three</i></div>";
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).not.toContain("three");
+	document.querySelector("style")!.remove();
+	// Read before the observer delivers, which parses the sheets.
+	expect(dom.window.getComputedStyle(document.querySelector("i")!).display)
+		.toBe("inline");
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("onetwothree");
+	dom.dispose();
+});
