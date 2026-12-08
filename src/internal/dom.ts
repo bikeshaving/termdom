@@ -33838,6 +33838,48 @@ function compareComposedPoints(
 		: AFTER;
 }
 
+/**
+ * Where a drag's focus lands when the point under the pointer is in another
+ * tree than the anchor: a range cannot span trees, so the focus is the
+ * nearest point in the anchor's tree. That is beside the host of the tree
+ * the point is in, on the anchor's side of it, or for an anchor in a
+ * shadow tree the point is outside of, the end of that tree it lies
+ * toward.
+ */
+export function getFocusInTreeOf(
+	anchor: globalThis.Node,
+	anchorOffset: number,
+	focus: globalThis.Node,
+	focusOffset: number,
+): [globalThis.Node, number] {
+	const root = getRoot(anchor as Node);
+	if (getRoot(focus as Node) === root) {
+		return [focus, focusOffset];
+	}
+	for (
+		let node: Node | null = focus as Node;
+		node !== null;
+		node = getComposedParent(node)
+	) {
+		const parent = getObject(_(node).parent);
+		if (parent !== null && getRoot(node) === root) {
+			const index = getNodeIndex(node);
+			const before =
+				compareComposedPoints(anchor as Node, anchorOffset, parent, index) !==
+					AFTER;
+			return [parent, before ? index : index + 1];
+		}
+	}
+	const before =
+		compareComposedPoints(
+			focus as Node,
+			focusOffset,
+			anchor as Node,
+			anchorOffset,
+		) === BEFORE;
+	return [root, before ? 0 : getNodeLength(root)];
+}
+
 // A selection stores each boundary point as a collapsed live range.
 function createLivePoint(node: Node, offset: number): Range {
 	const point = new Range();

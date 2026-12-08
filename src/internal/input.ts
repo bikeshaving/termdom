@@ -14,6 +14,7 @@ import {
 	getEditingHost,
 	getFocusedElement,
 	getFocusHolder,
+	getFocusInTreeOf,
 	getFrameOwner,
 	getKeyboardActivation,
 	getKeyTarget,
@@ -1550,14 +1551,15 @@ function dragTo(
 			if (unit !== null) {
 				selectUnits(input.document, anchor, focus, unit);
 			} else {
+				const [node, offset] = getFocusInTreeOf(
+					anchor.node,
+					anchor.offset,
+					focus.node,
+					focus.offset,
+				);
 				input.window
 					.getSelection()
-					?.setBaseAndExtent(
-						anchor.node,
-						anchor.offset,
-						focus.node,
-						focus.offset,
-					);
+					?.setBaseAndExtent(anchor.node, anchor.offset, node, offset);
 			}
 			requestRender(input.document);
 		}
