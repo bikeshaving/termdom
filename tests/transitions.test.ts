@@ -420,3 +420,25 @@ test("a pseudo-element's first transition transitions from the style before it",
 	);
 	await dom.dispose();
 });
+
+test("an element under one whose inherited color is transitioning reads and paints each frame's color", async () => {
+	const {dom, document, window} = attached(
+		"<style>#parent { color: rgb(0, 0, 0); transition: color 0.4s linear; }" +
+		"#parent i::before { content: \"b\"; }</style>" +
+		"<div id='parent'><span id='child'>x</span><i>i</i></div>",
+	);
+	await nextFrame(dom);
+	const parent = document.getElementById("parent")!;
+	const child = document.getElementById("child")!;
+	parent.style.color = "rgb(255, 255, 255)";
+	const seen = new Set<string>();
+	for (let frame = 0; frame < 4; frame++) {
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		await nextFrame(dom);
+		const color = window.getComputedStyle(parent).color;
+		seen.add(color);
+		expect(window.getComputedStyle(child).color).toBe(color);
+	}
+	expect(seen.size).toBeGreaterThan(1);
+	await dom.dispose();
+});

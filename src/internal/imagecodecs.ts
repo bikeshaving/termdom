@@ -379,6 +379,15 @@ function crc32(bytes: Uint8Array, start: number, end: number): number {
 
 /** `bytes` in base64. */
 export function toBase64(bytes: Uint8Array | Uint8ClampedArray): string {
+	const view = new Uint8Array(
+		bytes.buffer,
+		bytes.byteOffset,
+		bytes.byteLength,
+	) as Uint8Array &
+		{toBase64?: () => string};
+	if (typeof view.toBase64 === "function") {
+		return view.toBase64();
+	}
 	let out = "";
 	// btoa takes a binary string, built a slice at a time so no call
 	// spreads more arguments than a stack holds. A slice a multiple of

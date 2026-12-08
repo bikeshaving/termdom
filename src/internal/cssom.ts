@@ -61,6 +61,7 @@ import {
 	getSlotOf,
 	getTopLayer,
 	getValueTokens,
+	hasStyleTrees,
 	isButtonInput,
 	isConnectedNode,
 	isDocumentElement,
@@ -622,7 +623,7 @@ function readPseudoGroup<T extends object>(
 ): T {
 	const document = getOwnerDocument(host);
 	const cascade = document ? documentCascades.get(document) : undefined;
-	if (cascade === undefined || cascade.activeTransitions.size > 0) {
+	if (cascade === undefined || isTransitioning(cascade, host)) {
 		return readUnsharedGroup(element, group);
 	}
 	const slots = _(
@@ -5075,6 +5076,13 @@ for (const property of OWN_PROPERTIES) {
 	getPropertyPlace(property);
 }
 
+// The places below this hold an element's own properties.
+const OWN_PLACES =
+	placedProperties.length === OWN_PROPERTIES.size &&
+		placedProperties.every((property) => OWN_PROPERTIES.has(property))
+		? OWN_PROPERTIES.size
+		: -1;
+
 /**
  * Resolved values by property: a supported property's value at its
  * place, and a custom property's by its name. The style groups read from
@@ -5563,8 +5571,15 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 	// the after-change style. An interpolated value moves every frame and
 	// must never enter the memo.
 	_baseValue(this: Slots<ComputedStyleDeclaration>, property: string): string {
-		const values = isOwnProperty(property) ? this.own : this.resolved;
-		let value = values.get(property);
+		const place = propertyPlaces.get(property);
+		const values = (place === undefined || OWN_PLACES === -1
+			? isOwnProperty(property)
+			: place < OWN_PLACES)
+			? this.own
+			: this.resolved;
+		let value = place === undefined
+			? values.custom?.get(property)
+			: values.values[place];
 		if (value === undefined) {
 			const cuts = substitutionCuts;
 			value = resolveBaseValue(this, property);
@@ -7846,6 +7861,28 @@ export class Cascade {
 		Map<string, Map<string, CSSValues.RunningTransition>>
 	>;
 
+	// Elements with no running transition on them or above them, until a
+	// transition starts or a node moves.
+	steadyElements: WeakMap<Element, true>;
+
+	// Rules matched ahead of the first frame, while it waits, for the
+	// style it builds. Dropped where a computed style would be, and after
+	// the first layout pass.
+	warmRules: WeakMap<Element, CascadedRule[]>;
+	// Whether a rule could give each its ::before and its ::after.
+	warmPseudo: WeakMap<Element, number>;
+	// Styles built ahead, which the first read takes as a first build.
+	warmDeclarations: WeakMap<Element, Slots<ComputedStyleDeclaration>>;
+	warmCursor: Element | null;
+	// The walk has reached the end once, and the elements restyled since,
+	// which it builds again before anything else.
+	warmWalked: boolean;
+	warmAgain: Set<Element>;
+	warmed: boolean;
+	// Runs a step of the walk, from engine tasks that come while the
+	// first frame waits, so the walk does not wait its turn behind them.
+	warmSlice: (() => void) | null;
+
 	// The timeline instant a frame's reads interpolate against.
 	transitionClock: number;
 	transitionTimer: ReturnType<typeof setTimeout> | null;
@@ -7950,6 +7987,15 @@ export class Cascade {
 		this.transitionFallback = new WeakMap();
 		this.droppedStyles = [];
 		this.activeTransitions = new Map();
+		this.steadyElements = new WeakMap();
+		this.warmRules = new WeakMap();
+		this.warmPseudo = new WeakMap();
+		this.warmDeclarations = new WeakMap();
+		this.warmCursor = null;
+		this.warmWalked = false;
+		this.warmAgain = new Set();
+		this.warmed = false;
+		this.warmSlice = null;
 		this.transitionClock = 0;
 		this.transitionTimer = null;
 		this.transitionEvents = [];
@@ -8054,6 +8100,7 @@ export class Cascade {
 	handleMutations(mutations: MutationRecord[]): void {
 		this.listNumberings = new WeakMap();
 		this.flatTree = null;
+		this.steadyElements = new WeakMap();
 		// Siblings keep their order through an attribute change, which can
 		// change only which of them an `of S` list keeps. Nor does one move an
 		// element under other ancestors, so only a class or id changes the
@@ -8755,6 +8802,10 @@ export function hoverRulesExist(cascade: Cascade): boolean {
 	return someScopeRules(cascade, (rules) => rules.hover);
 }
 
+// While true, a style built is held apart, and the element's first read
+// takes it as the style it builds then.
+let warming = false;
+
 // The slots of the declaration, which the cache holds, so a read of a
 // computed value looks nothing up.
 function computedSlotsFor(
@@ -8762,6 +8813,7 @@ function computedSlotsFor(
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
 	return cascade.computedStyleCache.get(element) ??
+		(warming ? cascade.warmDeclarations.get(element) : undefined) ??
 		buildComputedSlots(cascade, element);
 }
 
@@ -8772,13 +8824,24 @@ function buildComputedSlots(
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
 	parseStylesheetsIfStale(cascade);
-	const rules = getCascadeRules(cascade, element);
-	const fresh = _(
-		isInRealm(null)
-			? new ComputedStyleDeclaration(element, rules, cascade)
-			: runInRealm(null, () =>
-				new ComputedStyleDeclaration(element, rules, cascade)),
-	);
+	let fresh = cascade.warmDeclarations.get(element);
+	if (fresh === undefined) {
+		const rules = getCascadeRules(cascade, element);
+		fresh = _(
+			isInRealm(null)
+				? new ComputedStyleDeclaration(element, rules, cascade)
+				: runInRealm(null, () =>
+					new ComputedStyleDeclaration(element, rules, cascade)),
+		);
+		if (warming) {
+			cascade.warmDeclarations.set(element, fresh);
+			return fresh;
+		}
+	} else if (warming) {
+		return fresh;
+	} else {
+		cascade.warmDeclarations.delete(element);
+	}
 	cascade.computedStyleCache.set(element, fresh);
 	for (let index = 0; index < cascade.droppedStyles.length; index++) {
 		const {styles} = cascade.droppedStyles[index];
@@ -8856,6 +8919,11 @@ export function dispose(cascade: Cascade): void {
 		clearLastRead();
 	}
 	cascade.computedStyleCache = new WeakMap();
+	cascade.warmRules = new WeakMap();
+	cascade.warmPseudo = new WeakMap();
+	cascade.warmDeclarations = new WeakMap();
+	cascade.warmCursor = null;
+	cascade.warmed = true;
 	cascade.droppedStyles = [];
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
@@ -9491,6 +9559,11 @@ function shareRuleList(
 
 function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 	parseStylesheetsIfStale(cascade);
+	const warm = cascade.warmRules.get(element);
+	if (warm !== undefined) {
+		cascade.warmRules.delete(element);
+		return warm;
+	}
 	const rules = getMatchingRules(cascade, element);
 	const hints = getHintRule(element);
 	if (hints === null) {
@@ -9604,6 +9677,13 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		uncheckedCounters: cascade.uncheckedCounters,
 		sharedRoot: cascade.sharedRoot,
 		passedTokens: cascade.passedTokens,
+		warmRules: cascade.warmRules,
+		warmPseudo: cascade.warmPseudo,
+		warmDeclarations: cascade.warmDeclarations,
+		warmCursor: cascade.warmCursor,
+		warmWalked: cascade.warmWalked,
+		warmAgain: cascade.warmAgain,
+		warmed: cascade.warmed,
 	};
 	dropCache(cascade);
 	cascade.droppedStyles = [];
@@ -9658,6 +9738,13 @@ function dropCache(cascade: Cascade): void {
 		),
 	];
 	cascade.computedStyleCache = new WeakMap();
+	cascade.warmRules = new WeakMap();
+	cascade.warmPseudo = new WeakMap();
+	cascade.warmDeclarations = new WeakMap();
+	cascade.warmCursor = null;
+	cascade.warmWalked = false;
+	cascade.warmAgain = new Set();
+	cascade.warmed = false;
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
 	cascade.listNumberings = new WeakMap();
@@ -9988,6 +10075,9 @@ function generatesPseudoElement(
 // once against the rules its host could match.
 const RULE_DRIVEN_PSEUDO_RULES = 16;
 
+// The pseudo-elements matched ahead of the first frame.
+const WARM_PSEUDO_TYPES = ["::before", "::after"];
+
 function attachPseudoElementsToDocument(cascade: Cascade): void {
 	const pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
 	let count = 0;
@@ -10008,8 +10098,20 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 			elements.push(...root.querySelectorAll("*"));
 		}
 		for (const element of elements) {
-			const candidates = getPseudoCandidates(cascade, element);
+			const could = cascade.warmPseudo.get(element);
+			let candidates: ReadonlyMap<string, readonly ParsedCSSRule[]> | null =
+				null;
 			for (const pseudoType of pseudoRulesByType.keys()) {
+				const index = WARM_PSEUDO_TYPES.indexOf(pseudoType);
+				if (
+					could !== undefined &&
+					index !== -1 &&
+					(could & (1 << index)) === 0 &&
+					!pseudoElement(element, pseudoType)
+				) {
+					continue;
+				}
+				candidates ??= getPseudoCandidates(cascade, element);
 				attachPseudoElementToElementForType(
 					cascade,
 					element,
@@ -10149,6 +10251,7 @@ function noteRestyledCounters(cascade: Cascade, element: Element): void {
 // as they are restyled.
 function noteShadowHost(cascade: Cascade, host: Element): void {
 	cascade.flatTree = null;
+	cascade.steadyElements = new WeakMap();
 	if (!cascade.countersCounted || cascade.countersStale) {
 		return;
 	}
@@ -10348,6 +10451,7 @@ function flatElementChildren(parent: Element): Element[] {
  */
 function noteFlatTreeChange(cascade: Cascade): void {
 	cascade.flatTree = null;
+	cascade.steadyElements = new WeakMap();
 	if (cascade.countersCounted) {
 		noteStaleCounterNames(cascade, null);
 	}
@@ -10759,7 +10863,13 @@ function getPseudoCounterEffects(
 		declaresCounterProperties,
 	);
 	const root = element.getRootNode() as unknown as Node;
-	if (!counting.some((rule) => isRuleMatch(element, rule, root))) {
+	if (
+		!counting.some(
+			(rule) =>
+				hostAncestorsCouldMatch(cascade, element, rule) &&
+				isRuleMatch(element, rule, root),
+		)
+	) {
 		return null;
 	}
 	const style = computePseudoElementStyle(cascade, element, type, rules);
@@ -11001,12 +11111,16 @@ function isTransitioning(cascade: Cascade, element: Element): boolean {
 	if (active.size === 0) {
 		return false;
 	}
-	for (let node: Element | null = element;
-		node;
-		node = flatParentElement(node)) {
+	const steady = cascade.steadyElements;
+	let node: Element | null = element;
+	while (node !== null && !steady.has(node)) {
 		if (active.has(node)) {
 			return true;
 		}
+		node = flatParentElement(node);
+	}
+	for (let each = element; each !== node; each = flatParentElement(each)!) {
+		steady.set(each, true);
 	}
 	return false;
 }
@@ -11181,6 +11295,7 @@ function startTransition(
 	if (!byPseudo) {
 		byPseudo = new Map();
 		cascade.activeTransitions.set(element, byPseudo);
+		cascade.steadyElements = new WeakMap();
 	}
 	let transitions = byPseudo.get(pseudo);
 	if (!transitions) {
@@ -11345,8 +11460,15 @@ function tickTransitions(cascade: Cascade): void {
 	cascade.transitionClock = now;
 	for (const [element, byPseudo] of [...cascade.activeTransitions]) {
 		const disconnected = !element.isConnected;
+		// What inherits a moving value moves with it.
+		let inherited = false;
+		let paintOnly = true;
 		for (const [pseudo, transitions] of [...byPseudo]) {
 			for (const [property, transition] of [...transitions]) {
+				if (pseudo === "" && CSSValues.isInheritedProperty(property)) {
+					inherited = true;
+					paintOnly &&= isPaintOnlyProperty(property);
+				}
 				if (disconnected) {
 					cancelTransition(cascade, element, pseudo, property, now);
 					continue;
@@ -11383,6 +11505,11 @@ function tickTransitions(cascade: Cascade): void {
 			cascade.activeTransitions.delete(element);
 		}
 		invalidateElementCaches(cascade, element);
+		if (inherited && !disconnected) {
+			for (const descendant of flatDescendants(element)) {
+				invalidateElementCaches(cascade, descendant, !paintOnly);
+			}
+		}
 	}
 	cascade.layout.invalidateFrame(false);
 	flushTransitionEvents(cascade);
@@ -11551,8 +11678,14 @@ function restyleForFreshRules(
 	if (top === null) {
 		return;
 	}
-	// Every element waits to be restyled and given its pseudo-elements.
-	if (cascade.pseudoElementsPending) {
+	// Every element waits to be restyled and given its pseudo-elements,
+	// unless the styles built ahead are worth keeping where the rules
+	// cannot reach.
+	if (
+		cascade.pseudoElementsPending &&
+		cascade.warmCursor === null &&
+		!cascade.warmWalked
+	) {
 		dropCache(cascade);
 		cascade.hasAnswers = new WeakMap();
 		cascade.layout.invalidate();
@@ -12086,6 +12219,7 @@ function invalidateElement(cascade: Cascade, element: Element): void {
 		);
 	}
 	cascade.computedStyleCache.delete(element);
+	forgetWarm(cascade, element);
 	forgetLastRead(element);
 	cascade.hasResults = null;
 	const hadPseudoStyles = dropPseudoStyles(cascade, element);
@@ -12485,6 +12619,7 @@ function invalidateElementCaches(
 		);
 	}
 	cascade.computedStyleCache.delete(element);
+	forgetWarm(cascade, element);
 	forgetLastRead(element);
 	cascade.hasResults = null;
 	dropPseudoStyles(cascade, element);
@@ -12539,6 +12674,10 @@ const PAINT_ONLY_PROPERTIES = new Set([
 	"user-select",
 	"pointer-events",
 ]);
+
+function isPaintOnlyProperty(property: string): boolean {
+	return PAINT_ONLY_PROPERTIES.has(property);
+}
 
 // Whether every rule an attribute change can turn on or off declares
 // paint properties only. The style attribute can declare anything; a
@@ -14669,6 +14808,34 @@ function getSubjectKey(rule: ParsedCSSRule): string | undefined {
 
 const MAX_CANDIDATE_LISTS = 4096;
 
+// The names one of which a subject like `:where(td, th)` requires, or
+// null when it requires none of a list.
+function getSubjectTagAlternatives(complex: CompiledComplex): string[] | null {
+	const subject = complex.compounds[complex.compounds.length - 1];
+	if (subject.pseudoElement !== null) {
+		return null;
+	}
+	for (const {name, args} of subject.pseudoClasses) {
+		if ((name !== "is" && name !== "where") || args.length < 2) {
+			continue;
+		}
+		const tags: string[] = [];
+		for (const argument of args) {
+			const tag = argument.compounds.length === 1
+				? getRequiredTag(argument.compounds[0])
+				: null;
+			if (tag === null) {
+				break;
+			}
+			tags.push(tag);
+		}
+		if (tags.length === args.length) {
+			return tags;
+		}
+	}
+	return null;
+}
+
 // What a selector is filed under, which the index is built from each time
 // the rules change.
 const ruleFilings = new WeakMap<
@@ -14728,8 +14895,21 @@ function fileRule(
 			? toASCIILowercase(subjectKey)
 			: subjectKey;
 	if (key === undefined) {
-		(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
-			.push(position);
+		const tags = getSubjectTagAlternatives(complex);
+		if (tags === null) {
+			(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
+				.push(position);
+			return bits;
+		}
+		const tagged = pseudo ? filed.pseudoTagged : filed.tagged;
+		for (const tag of tags) {
+			const bucket = tagged.get(tag);
+			if (bucket === undefined) {
+				tagged.set(tag, [position]);
+			} else if (bucket.at(-1) !== position) {
+				bucket.push(position);
+			}
+		}
 		return bits;
 	}
 	const buckets = subjectKey === undefined
@@ -14961,8 +15141,19 @@ function getCandidateKey(
 	return key;
 }
 
+// By name, as a page writes a few names many times. A name the map
+// cannot hold is spelled each time.
+const attributeKeys = new Map<string, string>();
+
 function getAttributeKey(localName: string): string {
-	return `[${toASCIILowercase(localName)}]`;
+	let key = attributeKeys.get(localName);
+	if (key === undefined) {
+		key = `[${toASCIILowercase(localName)}]`;
+		if (attributeKeys.size < 1024) {
+			attributeKeys.set(localName, key);
+		}
+	}
+	return key;
 }
 
 function addCandidatePositions(
@@ -15482,7 +15673,10 @@ function computePseudoElementStyle(
 	const matchingRules: ParsedCSSRule[] = [];
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
-		if (isRuleMatch(element, rule, pseudoRoot)) {
+		if (
+			hostAncestorsCouldMatch(cascade, element, rule) &&
+			isRuleMatch(element, rule, pseudoRoot)
+		) {
 			matchingRules.push(rule);
 		}
 	}
@@ -15585,10 +15779,225 @@ export function settleBeforeLayout(document: Document): void {
 	if (cascade === undefined) {
 		return;
 	}
+	if (cascade.layout.pass > 0) {
+		cascade.warmRules = new WeakMap();
+		cascade.warmPseudo = new WeakMap();
+		cascade.warmDeclarations = new WeakMap();
+		cascade.warmCursor = null;
+		cascade.warmAgain = new Set();
+	}
 	if (cascade.pseudoElementsPending) {
 		attachEveryPseudoElement(cascade);
 	}
 	refreshCounters(cascade);
+}
+
+// What box-tree construction, counting and layout read of most elements,
+// resolved ahead.
+const WARM_PROPERTIES = [
+	"display",
+	"position",
+	"float",
+	"font-size",
+	"direction",
+	"text-wrap-mode",
+	"white-space-collapse",
+	"text-transform",
+	"line-height",
+	"text-align",
+	"list-style-type",
+	"word-break",
+	"letter-spacing",
+	"text-indent",
+	"overflow-wrap",
+	"tab-size",
+	"list-style-position",
+	"vertical-align",
+	"margin-top",
+	"margin-right",
+	"margin-bottom",
+	"margin-left",
+	"padding-top",
+	"padding-right",
+	"padding-bottom",
+	"padding-left",
+	"width",
+	"height",
+	"min-width",
+	"min-height",
+	"max-width",
+	"max-height",
+	"border-top-style",
+	"border-right-style",
+	"border-bottom-style",
+	"border-left-style",
+	"border-top-width",
+	"border-right-width",
+	"border-bottom-width",
+	"border-left-width",
+	"transition-duration",
+	"transition-delay",
+	"counter-reset",
+	"counter-increment",
+	"counter-set",
+	"overflow-x",
+	"overflow-y",
+	"overflow",
+	"isolation",
+	"clip-path",
+	"transform",
+	"translate",
+	"rotate",
+	"scale",
+	"perspective",
+	"filter",
+	"backdrop-filter",
+	"will-change",
+	"aspect-ratio",
+	"contain",
+	"color",
+	"text-decoration-line",
+	"text-decoration-style",
+	"text-decoration-color",
+	"text-decoration-thickness",
+	"flex-basis",
+	"font-weight",
+	"font-style",
+	"visibility",
+	"opacity",
+	"z-index",
+	"background-color",
+];
+
+// An element restyled is matched and built again, ahead or by its read.
+function forgetWarm(cascade: Cascade, element: Element): void {
+	if (cascade.layout.pass > 1) {
+		return;
+	}
+	cascade.warmed = false;
+	cascade.warmRules.delete(element);
+	if (cascade.warmPseudo.delete(element)) {
+		cascade.warmAgain.add(element);
+	}
+	const warm = cascade.warmDeclarations.get(element);
+	if (warm !== undefined) {
+		cascade.currentDeclarations.delete(warm);
+		cascade.warmDeclarations.delete(element);
+	}
+}
+
+function warmValues(
+	cascade: Cascade,
+	element: Element,
+	readGroups: (element: Element) => void,
+): void {
+	warming = true;
+	try {
+		const slots = computedSlotsFor(cascade, element);
+		for (let index = 0; index < WARM_PROPERTIES.length; index++) {
+			slots._baseValue(WARM_PROPERTIES[index]);
+		}
+		readStyleGroup(element, BOX_MODEL);
+		readGroups(element);
+	} finally {
+		warming = false;
+		clearLastRead();
+	}
+}
+
+/**
+ * Matches the rules of the document's elements in tree order and builds
+ * their styles, for about `budget` ms, ahead of the first layout pass.
+ * A style built ahead is held apart until the element's first read takes
+ * it, which is when its transitions are looked at, as a first build's
+ * would be. "more" while elements are left, "idle" when none are or the
+ * sheets are not parsed yet, and "over" once layout has run.
+ */
+export function setWarmSlice(
+	document: Document,
+	slice: (() => void) | null,
+): void {
+	const cascade = documentCascades.get(document);
+	if (cascade !== undefined) {
+		cascade.warmSlice = slice;
+	}
+}
+
+export function warmStyles(
+	document: Document,
+	budget: number,
+	readGroups: (element: Element) => void = () => {},
+): "more" | "idle" | "over" {
+	const cascade = documentCascades.get(document);
+	if (cascade === undefined || cascade.layout.pass > 0) {
+		return "over";
+	}
+	if (
+		cascade.warmed ||
+		cascade.stylesheetsDirty ||
+		cascade.documentSheets === null ||
+		cascade.parsing ||
+		hasStyleTrees(document as unknown as DOMDocument)
+	) {
+		return "idle";
+	}
+	const top = document.documentElement as Element | null;
+	const end = performance.now() + budget;
+	let count = 0;
+	for (const element of cascade.warmAgain) {
+		cascade.warmAgain.delete(element);
+		if (top !== null && element.isConnected && top.contains(element)) {
+			warmElement(cascade, element, readGroups);
+		}
+		if (++count % 4 === 0 && performance.now() >= end) {
+			return "more";
+		}
+	}
+	let node = cascade.warmWalked ? null : cascade.warmCursor;
+	if (!cascade.warmWalked && (node === null || !node.isConnected)) {
+		node = top;
+	}
+	while (node !== null) {
+		warmElement(cascade, node, readGroups);
+		node = nextElementUnder(node, top!);
+		if (++count % 4 === 0 && performance.now() >= end) {
+			break;
+		}
+	}
+	cascade.warmCursor = node;
+	cascade.warmWalked = node === null;
+	cascade.warmed = cascade.warmWalked && cascade.warmAgain.size === 0;
+	return cascade.warmed ? "idle" : "more";
+}
+
+function warmElement(
+	cascade: Cascade,
+	element: Element,
+	readGroups: (element: Element) => void,
+): void {
+	if (
+		cascade.computedStyleCache.has(element) || cascade.warmPseudo.has(element)
+	) {
+		return;
+	}
+	cascade.warmRules.set(element, getCascadeRules(cascade, element));
+	const candidates = getPseudoCandidates(cascade, element);
+	let could = 0;
+	for (let index = 0; index < WARM_PSEUDO_TYPES.length; index++) {
+		const type = WARM_PSEUDO_TYPES[index];
+		if (
+			pseudoRuleCouldMatch(
+				cascade,
+				element,
+				type,
+				candidates.get(type) ?? NO_RULES,
+			)
+		) {
+			could |= 1 << index;
+		}
+	}
+	cascade.warmPseudo.set(element, could);
+	warmValues(cascade, element, readGroups);
 }
 
 function attachEveryPseudoElement(cascade: Cascade): void {
@@ -15673,7 +16082,8 @@ function pseudoRuleCouldMatch(
 		const rule = candidates[index];
 		if (
 			(!reachesHost(rule) && missed.has(rule.selector)) ||
-			!subjectCouldMatch(element, rule)
+			!subjectCouldMatch(element, rule) ||
+			!hostAncestorsCouldMatch(cascade, element, rule)
 		) {
 			continue;
 		}
@@ -15820,6 +16230,28 @@ function anyRuleMatches(
 		}
 	}
 	return false;
+}
+
+// A pseudo-element rule's compounds describe its host, whose ancestor
+// filter rules it out as an element's rules are, unless the compounds
+// describe a shadow host or a slot.
+const hostAncestorBits = new WeakMap<ParsedCSSRule, Uint32Array | null>();
+
+function hostAncestorsCouldMatch(
+	cascade: Cascade,
+	element: Element,
+	rule: ParsedCSSRule,
+): boolean {
+	let bits = hostAncestorBits.get(rule);
+	if (bits === undefined) {
+		const complex = getComplex(rule);
+		bits = isOfPart(rule) || isOfSlotted(rule) || complex.host || rule.scopes
+			? null
+			: getAncestorBits(complex) ?? null;
+		hostAncestorBits.set(rule, bits);
+	}
+	return bits === null ||
+		hasAncestorBits(getAncestorFilter(cascade, element), bits);
 }
 
 // The tag the rule's subject requires rules most elements out without
