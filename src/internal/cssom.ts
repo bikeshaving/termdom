@@ -10570,9 +10570,13 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 	// A ::marker needs no rule to exist, since list-style-type gives it
 	// content on its own, so the items are found by tag, by inline style,
 	// and by every rule that declares the display.
-	const listItems = new Set<Element>(
-		cascade.document.querySelectorAll('[style*="list-item"], li, summary'),
-	);
+	const likely = '[style*="list-item"], li, summary';
+	const listItems = new Set<Element>(cascade.document.querySelectorAll(likely));
+	for (const root of cascade.shadowRoots) {
+		for (const element of root.querySelectorAll(likely)) {
+			listItems.add(element);
+		}
+	}
 	const ownUASheet = hasOwnUASheet(cascade);
 	for (const rule of cascade.parsedRules) {
 		if (

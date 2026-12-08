@@ -1290,3 +1290,19 @@ test("a host moved out and back restyles what its shadow tree holds", async () =
 	expect(dom.window.getComputedStyle(span).color).not.toBe("rgb(255, 0, 0)");
 	dom.dispose();
 });
+
+test("a summary and an inside list item in a shadow tree built before the first frame have their markers", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const document = dom.document;
+	document.body.innerHTML = "<x-card id=c></x-card>";
+	document.getElementById("c")!.attachShadow({mode: "open"}).innerHTML =
+		"<details><summary>more</summary></details>" +
+		"<ul><li style='list-style-position: inside'>item</li></ul>";
+	dom.attach();
+	await nextFrame(dom);
+	const screen = terminal.getScreenContents();
+	expect(screen).toContain("▸ more");
+	expect(screen).toContain("• item");
+	dom.dispose();
+});
