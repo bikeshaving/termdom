@@ -7885,9 +7885,50 @@ export class Layout {
 		let nearest: {node: Text; fragment: LineFragment; rows: number} | null =
 			null;
 
-		for (const textNode of getTextNodes(root)) {
+		// A box whose rows hold no line that could win is passed over, so a
+		// point in a large box costs the boxes near it, not all its text.
+		// What a box's rows leave out: absolute and fixed boxes in it, which
+		// hang from elsewhere, and sticky ones, which move at paint, so their
+		// ancestors are never passed over.
+		let holdsPositioned: Set<Element> | null = null;
+		const skip = (element: Element): boolean => {
+			const rows = getSubtreeRows(this, element);
+			if (rows === null || (y >= rows.top && y < rows.bottom)) {
+				return false;
+			}
+			if (best === null && clampToNearestLine) {
+				const distance = y < rows.top ? rows.top - y : y - rows.bottom + 1;
+				if (nearest === null || distance < nearest.rows) {
+					return false;
+				}
+			}
+			if (holdsPositioned === null) {
+				holdsPositioned = new Set();
+				for (const positioned of this.positionedElements) {
+					const position = getPosition(positioned);
+					if (position === "static" || position === "relative") {
+						continue;
+					}
+					for (
+						let node: Element | null = positioned;
+						node !== null && !holdsPositioned.has(node);
+						node = flatParentElement(node)
+					) {
+						holdsPositioned.add(node);
+					}
+				}
+			}
+			return !holdsPositioned.has(element) && rowsBoundText(this, element);
+		};
+
+		for (const textNode of textNodesIn(root, skip)) {
 			const whiteSpace = getWhiteSpace(textNode);
 			for (const fragment of this.lineFragments(textNode)) {
+				// White space that collapsed away is given its block's empty
+				// line, which is no line of text to land on.
+				if (fragment.endOffset === 0 && textNode.data !== "") {
+					continue;
+				}
 				const rect = fragment.rect;
 				const height = Math.max(1, rect.height);
 				if (y < rect.y || y >= rect.y + height) {
@@ -8972,6 +9013,10 @@ export function collectStackingLayers(
 	if (!body) {
 		return layers;
 	}
+	// Members share most of their ancestors: the context each one is in,
+	// found once.
+	const contexts = new Map<Element, Element>();
+	const zIndices = new Map<Element, number | "auto">();
 	for (const element of layout.positionedElements) {
 		if (!element.isConnected || element === body) {
 			continue;
@@ -8985,15 +9030,25 @@ export function collectStackingLayers(
 			continue;
 		}
 		let root: Element = body;
+		const climbed: Element[] = [];
 		for (
 			let ancestor = flatParentElement(element);
 			ancestor;
 			ancestor = flatParentElement(ancestor)
 		) {
+			const known = contexts.get(ancestor);
+			if (known !== undefined) {
+				root = known;
+				break;
+			}
 			if (isStackingContext(ancestor)) {
 				root = ancestor;
 				break;
 			}
+			climbed.push(ancestor);
+		}
+		for (const ancestor of climbed) {
+			contexts.set(ancestor, root);
 		}
 		let bucket = layers.get(root);
 		if (!bucket) {
@@ -9001,6 +9056,7 @@ export function collectStackingLayers(
 			layers.set(root, bucket);
 		}
 		const z = isPositioned(element) ? getZIndexValue(element) : "auto";
+		zIndices.set(element, z);
 		if (z === "auto" || z === 0) {
 			bucket.zero.push(element);
 		} else if (z < 0) {
@@ -9014,8 +9070,8 @@ export function collectStackingLayers(
 		a.compareDocumentPosition(b) & 4 ? -1 : 1;
 	for (const bucket of layers.values()) {
 		const byZ = (a: Element, b: Element) => {
-			const za = getZIndexValue(a) as number;
-			const zb = getZIndexValue(b) as number;
+			const za = zIndices.get(a) as number;
+			const zb = zIndices.get(b) as number;
 			return za !== zb ? za - zb : treeOrder(a, b);
 		};
 		bucket.neg.sort(byZ);
@@ -9673,10 +9729,14 @@ function invalidateForRecord(
 // The text under root in the flat tree, where a point can place the
 // caret. A form control's UA shadow tree holds the control's value, and
 // pseudo-elements hold generated text, so neither is walked.
-function getTextNodes(root: Node, found: Text[] = []): Text[] {
+// In tree order, past the elements below the root that skip passes over.
+function *textNodesIn(
+	root: Node,
+	skip: (element: Element) => boolean,
+): Generator<Text> {
 	if (getNodeType(root) === root.TEXT_NODE) {
-		found.push(root as Text);
-		return found;
+		yield root as Text;
+		return;
 	}
 	const shadow = getNodeType(root) === root.ELEMENT_NODE
 		? getShadowRoot(root as Element)
@@ -9684,12 +9744,67 @@ function getTextNodes(root: Node, found: Text[] = []): Text[] {
 	const children = shadow !== null && isUAShadowTree(shadow)
 		? Array.from(root.childNodes)
 		: flatChildren(root);
-	for (const child of children) {
-		if (getPseudoHost(child) === null) {
-			getTextNodes(child, found);
+	const block =
+		getNodeType(root) === root.ELEMENT_NODE &&
+		!isInlineLevel(root) &&
+		!isDisplayContents(root);
+	for (let index = 0; index < children.length; index++) {
+		const child = children[index];
+		if (
+			getPseudoHost(child) !== null ||
+			(getNodeType(child) === child.ELEMENT_NODE && skip(child as Element)) ||
+			(block && collapsesAway(children, index))
+		) {
+			continue;
 		}
+		yield *textNodesIn(child, skip);
 	}
-	return found;
+}
+
+// White space alone between the block boxes of a block container, which
+// generates no box and shows nothing (css-text-3 §4.1.1).
+function collapsesAway(children: ArrayLike<Node>, index: number): boolean {
+	const text = children[index];
+	if (
+		getNodeType(text) !== text.TEXT_NODE ||
+		!/^[ \t\n\r\f]+$/.test((text as Text).data) ||
+		isSpacePreserving(getWhiteSpace(text as Text)) ||
+		getWhiteSpace(text as Text) === "pre-line"
+	) {
+		return false;
+	}
+	const isBlockBox = (node: Node | undefined) =>
+		node === undefined ||
+		(getNodeType(node) === node.ELEMENT_NODE &&
+			!isInlineLevel(node) &&
+			!isOutOfFlow(node) &&
+			!isDisplayContents(node) &&
+			getLayoutDisplay(node as Element) !== "none" &&
+			getComputedValue(node as Element, "float") === "none");
+	return isBlockBox(children[index - 1]) && isBlockBox(children[index + 1]);
+}
+
+// The document rows an element's subtree can paint, where its box counts
+// them in the document's own frame: none under an inline-block's own root.
+function getSubtreeRows(
+	layout: Layout,
+	element: Element,
+): {top: number; bottom: number} | null {
+	const node = layout.nodeMap.get(element);
+	const extent = node && paintExtent(node, layout.initialBlock);
+	if (!extent) {
+		return null;
+	}
+	const shift = getScrollShift(layout, node!, false);
+	return {top: extent.top + shift.y, bottom: extent.bottom + shift.y};
+}
+
+// Whether the text in an element lies in the rows it paints: not when
+// they are in fixed space, or the box clips what can lie past them.
+function rowsBoundText(layout: Layout, element: Element): boolean {
+	return !layout.isInFixedSpace(element) &&
+		!isClippingOverflow(getUsedOverflow(element, "x")) &&
+		!isClippingOverflow(getUsedOverflow(element, "y"));
 }
 
 // Where a run head's lines count from. An atomic inline heading a run
@@ -10478,6 +10593,15 @@ function hitTestContext(
 		// property of the chain. An absolute box inside a fixed bar lives there
 		// too.
 		const probeY = layout.isInFixedSpace(element) ? y - documentScrollTop : y;
+		const context = isStackingContext(element);
+		// Most members are nowhere near the point, so the clip is found only
+		// for one that is, unless a context passes it to its own members.
+		const hit = context
+			? null
+			: hitTestInFlow(layout, element, x, probeY, true);
+		if (!context && hit === null) {
+			return null;
+		}
 		// Clipped as the painter clips it, so a box cut out of view takes
 		// no clicks.
 		const clip = getPositionedClip(layout, element, root, contextClip);
@@ -10490,7 +10614,7 @@ function hitTestContext(
 		) {
 			return null;
 		}
-		return isStackingContext(element)
+		return context
 			? hitTestContext(
 				layout,
 				element,
@@ -10500,7 +10624,7 @@ function hitTestContext(
 				documentScrollTop,
 				clip,
 			)
-			: hitTestInFlow(layout, element, x, probeY, true);
+			: hit;
 	};
 	if (bucket) {
 		for (let i = bucket.pos.length - 1; i >= 0; i--) {

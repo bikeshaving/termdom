@@ -1136,12 +1136,6 @@ function renderContextLayers(
 		const previousLayer = ctx.layer;
 		const previousOffset = ctx.viewportOffset;
 		const previousScrolled = painter.scrolledRows;
-		ctx.clipRect = getPositionedClip(
-			painter.layout,
-			element,
-			root,
-			contextClip,
-		);
 		// Entered from its stacking context, not its ancestor chain.
 		painter.scrolledRows = scrolledAncestorRows(painter.layout, element);
 		// Fixed space cancels the document scroll for the whole subtree. An
@@ -1150,7 +1144,19 @@ function renderContextLayers(
 			ctx.viewportOffset = previousOffset + painter.framebuffer.scrollTop;
 		}
 		try {
-			if (isStackingContext(element)) {
+			const context = isStackingContext(element);
+			// Most members lie outside the band, so the clip is found only for
+			// one that paints in it.
+			if (!context && isEntryCulled(painter, element, ctx)) {
+				return;
+			}
+			ctx.clipRect = getPositionedClip(
+				painter.layout,
+				element,
+				root,
+				contextClip,
+			);
+			if (context) {
 				renderStackingContext(painter, element, ctx, layers);
 			} else {
 				// A sticky or fixed box is a layer of its own with no z-index too.
@@ -1254,6 +1260,26 @@ function paintEntry(
 		return;
 	}
 	paintInFrame(painter, frame, extent.origin - Math.round(rect.y), paint);
+}
+
+// Whether paintEntry would paint nothing, the band being clear of the
+// rows its box paints.
+function isEntryCulled(
+	painter: Painter,
+	element: Element,
+	ctx: CellContext,
+): boolean {
+	const node = getLayoutNode(painter.layout, element);
+	if (node === null) {
+		return true;
+	}
+	const frame = getExtentFrame(node);
+	return (
+		(frame === undefined ||
+			paintExtent(node, frame) === undefined ||
+			frame === painter.layout.initialBlock) &&
+		isOutsideViewport(painter, ctx, node, element)
+	);
 }
 
 // Paint with the band counted in another frame's rows.
