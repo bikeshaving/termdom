@@ -9596,6 +9596,11 @@ function applyRestyles(layout: Layout): void {
 			measured.add(element);
 			touchChildren(layout, element);
 			invalidateChildDerivation(layout, element);
+			// The root is no container's box, so no container derives it again
+			// with the display it has now.
+			if (element === layout.rootElement && layoutNode !== undefined) {
+				styleNode(layout, element, layoutNode);
+			}
 			// Whether it lays its content out under a root of its own follows
 			// its display, and a node kept through the change keeps no root it
 			// no longer has.
