@@ -438,6 +438,20 @@ const HOLD_LIMIT = 4096;
 
 const STRING_OPENERS = "]P_^X";
 
+// Whether a reply is due, or only one that comes late, or only one to a
+// question a console passed, answering one asked after it first. That
+// last is rare enough that a lone ESC is the Escape key at once, not the
+// start of a reply.
+type ReplyDue = boolean | "late" | "passed";
+
+function holdsLoneEscape(replyDue: ReplyDue): boolean {
+	return replyDue === true || replyDue === "late";
+}
+
+// How the strings a late reply can be start: a graphics reply, and
+// XTVERSION. An opener alone is a key with Alt.
+const LATE_STRING = /^\x1b(?:_G|P>)/;
+
 const CLIPBOARD_START = "\x1b]52;";
 // What a clipboard reply is made of past its opener: the selection and
 // base64.
@@ -597,9 +611,10 @@ class WireReader implements ParserHandlers {
 	/**
 	 * `holdEscape` is for when a reply is due: a bare trailing ESC is then
 	 * more likely a reply cut after its first byte than the Escape key, so
-	 * it waits for the next chunk or for release().
+	 * it waits for the next chunk or for release(). "late" is for when only
+	 * a late reply may come.
 	 */
-	feed(chunk: string, holdEscape = false): WireItem[] {
+	feed(chunk: string, holdEscape: ReplyDue = false): WireItem[] {
 		const items: WireItem[] = [];
 		let data = this.tail + chunk;
 		// A held ESC that the next read does not continue as a reply or a
@@ -661,13 +676,13 @@ class WireReader implements ParserHandlers {
 	readEscape(
 		data: string,
 		i: number,
-		replyDue: boolean,
+		replyDue: ReplyDue,
 		items: WireItem[],
 	): number {
 		const next = data[i + 1];
 		// A lone ESC at the end is the Escape key, unless a reply is due.
 		if (next === undefined) {
-			if (replyDue && data[i - 1] !== "\x1b") {
+			if (holdsLoneEscape(replyDue) && data[i - 1] !== "\x1b") {
 				this.tail = "\x1b";
 			} else {
 				items.push(decodeKeyToken("\x1b"));
@@ -825,15 +840,16 @@ function getKeyWidth(data: string, i: number): number {
 /**
  * Whether a string the chunk cuts waits for the rest of it. While a reply
  * is due an OSC or a DCS does, even cut between the ESC and backslash of
- * its ST. Otherwise a DCS does, and the start of a clipboard reply's
+ * its ST, and while only a late one may come, one that starts as a late
+ * reply does. Otherwise a DCS does, and the start of a clipboard reply's
  * opener.
  */
-function isHeldString(opened: string, replyDue: boolean): boolean {
+function isHeldString(opened: string, replyDue: ReplyDue): boolean {
 	if (opened.length > HOLD_LIMIT) {
 		return false;
 	}
 	const inner = opened.indexOf("\x1b", 2);
-	if (replyDue) {
+	if (replyDue === true || (replyDue !== false && LATE_STRING.test(opened))) {
 		return (opened[1] === "]" || opened[1] === "P" || opened[1] === "_") &&
 			(inner === -1 || inner === opened.length - 1);
 	}
@@ -846,20 +862,25 @@ function isHeldString(opened: string, replyDue: boolean): boolean {
 
 // Where a paste body the chunk cuts may start its end fence, or the end
 // of `data`. A lone ESC there waits only while a reply is due.
-function findFenceStart(data: string, from: number, replyDue: boolean): number {
+function findFenceStart(
+	data: string,
+	from: number,
+	replyDue: ReplyDue,
+): number {
 	const esc = data.lastIndexOf("\x1b");
 	if (esc < from) {
 		return data.length;
 	}
 	const held = esc === data.length - 1
-		? replyDue && data[esc - 1] !== "\x1b"
+		? holdsLoneEscape(replyDue) && data[esc - 1] !== "\x1b"
 		: PASTE_END.startsWith(data.slice(esc));
 	return held ? esc : data.length;
 }
 
 // A question awaiting its reply. The first pending question an item
-// fits takes it. An item fitting none is a late or duplicate reply, and
-// is dropped.
+// fits takes it, after any question still taking late replies. An item
+// fitting none is a duplicate or a reply nobody waits for, and is
+// dropped.
 interface PendingReply {
 	kind: WireItem["kind"];
 	// Mode questions only: the mode a DECRPM reply must name.
@@ -867,6 +888,18 @@ interface PendingReply {
 	settle(item: WireItem): void;
 	// Called on silence: the deadline, a replacement question, or dispose.
 	giveUp(): void;
+	// Takes a reply that comes after giveUp, until `lateUntil`, which
+	// takeLateAnswer reads.
+	late?: boolean;
+	lateUntil?: number;
+	// Asked through tmux, of the terminal it runs in.
+	throughTmux?: boolean;
+	// Ask order, across every question.
+	asked: number;
+	// A question asked after it was answered first. A terminal answers in
+	// order, so only a console between it and the program does that,
+	// answering what it can itself and passing the rest on: ConPTY, tmux.
+	passed?: boolean;
 	timer: ReturnType<typeof setTimeout> | undefined;
 	// Cursor questions only: DSR send order, shared with the width probes.
 	sequence?: number;
@@ -885,6 +918,10 @@ const kReadsNoReplies = Symbol("readsNoReplies");
 const QUERY_TIMEOUT_MS = 1000;
 
 const REPLY_WAIT_SLICE_MS = 100;
+
+// How long a question that may still be answered after its wait takes
+// the answer.
+const LATE_REPLY_MS = 30000;
 
 // Most terminals refuse clipboard reads by silence. This is what every
 // readText() waits before rejecting.
@@ -951,6 +988,14 @@ export class Exchange extends EventTarget {
 	// Oldest first. Two mode negotiations can be outstanding at once. Each
 	// names its mode, so neither takes the other's reply.
 	pendingReplies: PendingReply[];
+	// Questions past their wait whose answer is still taken, oldest first.
+	lateReplies: PendingReply[];
+	// Counts the questions asked, for their order.
+	askedCount: number;
+	// What the terminal has said of kitty graphics, after the wait too:
+	// whether it draws them through placeholders, whether it is tmux, and
+	// whether the terminal tmux runs in draws them.
+	kittyGraphics: {drawn: boolean; tmux: boolean; drawnInTmux: boolean};
 	reportedColorScheme: "light" | "dark" | null;
 	interrupted: boolean;
 	statedColorScheme: "light" | "dark" | undefined;
@@ -994,6 +1039,9 @@ export class Exchange extends EventTarget {
 		this.hasDetectedAnchor = false;
 		this.cursorDetectionPromise = null;
 		this.pendingReplies = [];
+		this.lateReplies = [];
+		this.askedCount = 0;
+		this.kittyGraphics = {drawn: false, tmux: false, drawnInTmux: false};
 		this.reportedColorScheme = null;
 		this.interrupted = false;
 		this.terminalBackground = null;
@@ -1196,6 +1244,7 @@ export class Exchange extends EventTarget {
 		for (const entry of this.pendingReplies.splice(0)) {
 			entry.giveUp();
 		}
+		this.lateReplies.length = 0;
 		widths.pending.length = 0;
 		widths.probing = false;
 
@@ -1619,33 +1668,31 @@ export function queryCellPixels(
 	return exchange.cellQuery;
 }
 
-// The terminal answers its device attributes after anything asked before
-// them, so no cell size by then is none.
+// One that comes after the wait is taken all the same, and announced as
+// cellchange.
 function askCellPixels(
 	exchange: Exchange,
 ): Promise<{width: number; height: number} | null> {
-	let answered!: () => void;
-	const until = new Promise<void>((resolve) => (answered = resolve));
-	const cell = nextReply<"cell-size", {width: number; height: number} | null>(
-		exchange,
-		"cell-size",
-		{
-			ask: CELL_SIZE_QUERY,
-			timeoutMs: QUERY_TIMEOUT_MS,
-			absent: null,
-			until,
-			// A terminal with no window reports zeroes. That is not a cell.
-			read: ({width, height}) =>
-				width > 0 &&
-					height > 0 &&
-					width <= MAX_CELL_PIXELS &&
-					height <= MAX_CELL_PIXELS
-					? {width, height}
-					: null,
-		},
-	);
-	void queryDeviceAttributes(exchange).then(answered);
-	return cell;
+	return askBeforeMarker(exchange, "cell-size", {
+		ask: CELL_SIZE_QUERY,
+		timeoutMs: QUERY_TIMEOUT_MS,
+		absent: null,
+		read: readCellPixels,
+		late: true,
+	});
+}
+
+// A terminal with no window reports zeroes. That is not a cell.
+function readCellPixels({width, height}: ReplyItem<"cell-size">): {
+	width: number;
+	height: number;
+} | null {
+	return width > 0 &&
+			height > 0 &&
+			width <= MAX_CELL_PIXELS &&
+			height <= MAX_CELL_PIXELS
+		? {width, height}
+		: null;
 }
 
 /**
@@ -1690,7 +1737,9 @@ export async function negotiateColorScheme(
  * and names itself in XTVERSION as one of the terminals known to draw
  * placeholders: others that answer the query, such as WezTerm and
  * Konsole, place images only at the cursor. tmux answers for itself, and
- * negotiateKittyGraphicsInTmux asks the terminal it runs in.
+ * negotiateKittyGraphicsInTmux asks the terminal it runs in. What is
+ * answered after the wait updates exchange.kittyGraphics and is announced
+ * as graphicschange.
  */
 export async function negotiateKittyGraphics(
 	exchange: Exchange,
@@ -1698,13 +1747,9 @@ export async function negotiateKittyGraphics(
 	if (!exchange.interactive) {
 		return {drawn: false, tmux: false};
 	}
-	const {ok, name} = await askKittyGraphics(exchange, (escape) => escape, () =>
-		queryDeviceAttributes(exchange),
-	);
-	return {
-		drawn: ok && PLACEHOLDER_TERMINALS.test(name),
-		tmux: /^tmux\b/.test(name),
-	};
+	await askKittyGraphics(exchange, false);
+	const {drawn, tmux} = exchange.kittyGraphics;
+	return {drawn, tmux};
 }
 
 /**
@@ -1718,59 +1763,160 @@ export async function negotiateKittyGraphicsInTmux(
 	if (!exchange.interactive || exchange.disposed) {
 		return false;
 	}
-	const {ok, name} = await askKittyGraphics(exchange, wrapForTmux, () =>
-		nextReply<"secondary-attributes", boolean>(
-			exchange,
-			"secondary-attributes",
-			{
-				ask: wrapForTmux(SECONDARY_ATTRIBUTES_QUERY),
-				timeoutMs: QUERY_TIMEOUT_MS,
-				absent: false,
-				read: () => true,
-			},
-		).then(() => {}));
-	return ok && PLACEHOLDER_TERMINALS.test(name);
+	await askKittyGraphics(exchange, true);
+	return exchange.kittyGraphics.drawnInTmux;
 }
 
 // XTVERSION, and then the graphics query when the name is one of the
-// placeholder terminals, each as `wrap` sends it and followed by
-// `behind`, a question whose answer ends the wait on a terminal that
-// does not answer. Through tmux that is a DA2: tmux answers a DA1 at
-// once, ahead of what comes back from the terminal it runs in. The
-// graphics query waits for the name because tmux reads an APC it is
-// sent unwrapped as a title for the pane.
+// placeholder terminals. The graphics query waits for the name because
+// tmux reads an APC it is sent unwrapped as a title for the pane.
 async function askKittyGraphics(
 	exchange: Exchange,
-	wrap: (escape: string) => string,
-	behind: () => Promise<void>,
-): Promise<{ok: boolean; name: string}> {
-	let answered!: () => void;
-	let until = new Promise<void>((resolve) => (answered = resolve));
-	const [name] = await Promise.all([
-		nextReply<"terminal-version", string>(exchange, "terminal-version", {
-			ask: wrap(VERSION_QUERY),
-			timeoutMs: QUERY_TIMEOUT_MS,
-			absent: "",
-			until,
-			read: (item) => item.name,
-		}),
-		behind().then(answered),
-	]);
-	if (!PLACEHOLDER_TERMINALS.test(name) || exchange.disposed) {
-		return {ok: false, name};
+	throughTmux: boolean,
+): Promise<void> {
+	const name = await askBeforeMarker(exchange, "terminal-version", {
+		ask: throughTmux ? wrapForTmux(VERSION_QUERY) : VERSION_QUERY,
+		timeoutMs: QUERY_TIMEOUT_MS,
+		absent: "",
+		read: (item) => item.name,
+		late: true,
+		throughTmux,
+	});
+	noteTerminalName(exchange, name, throughTmux);
+	if (PLACEHOLDER_TERMINALS.test(name) && !exchange.disposed) {
+		await askGraphicsQuery(exchange, throughTmux);
 	}
-	until = new Promise<void>((resolve) => (answered = resolve));
-	const [ok] = await Promise.all([
-		nextReply<"kitty-graphics", boolean>(exchange, "kitty-graphics", {
-			ask: wrap(KITTY_GRAPHICS_QUERY),
+}
+
+function askGraphicsQuery(
+	exchange: Exchange,
+	throughTmux: boolean,
+): Promise<boolean> {
+	return askBeforeMarker(exchange, "kitty-graphics", {
+		ask: throughTmux ? wrapForTmux(KITTY_GRAPHICS_QUERY) : KITTY_GRAPHICS_QUERY,
+		timeoutMs: QUERY_TIMEOUT_MS,
+		absent: false,
+		read: (item) => item.ok,
+		late: true,
+		throughTmux,
+	}).then((ok) => ok && noteGraphicsDrawn(exchange, throughTmux));
+}
+
+// Whether the name newly says the terminal is tmux.
+function noteTerminalName(
+	exchange: Exchange,
+	name: string,
+	throughTmux: boolean | undefined,
+): boolean {
+	const known = exchange.kittyGraphics;
+	if (throughTmux || known.tmux || !/^tmux\b/.test(name)) {
+		return false;
+	}
+	known.tmux = true;
+	return true;
+}
+
+// Whether the terminal newly draws kitty graphics.
+function noteGraphicsDrawn(
+	exchange: Exchange,
+	throughTmux: boolean | undefined,
+): boolean {
+	const known = exchange.kittyGraphics;
+	if (throughTmux ? known.drawnInTmux : known.drawn) {
+		return false;
+	}
+	if (throughTmux) {
+		known.drawnInTmux = true;
+	} else {
+		known.drawn = true;
+	}
+	return true;
+}
+
+function announceGraphics(exchange: Exchange): void {
+	exchange.dispatchEvent(constructInternal(() => new Event("graphicschange")));
+}
+
+// An answer that comes after its question's wait only adds to what the
+// terminal is known to do, and is announced. A name that does is asked
+// the graphics query then.
+function takeLateAnswer(
+	exchange: Exchange,
+	entry: PendingReply,
+	item: WireItem,
+): void {
+	if (exchange.disposed) {
+		return;
+	}
+	switch (item.kind) {
+		case "cell-size": {
+			const cell = readCellPixels(item);
+			if (
+				cell !== null &&
+				adoptCellPixels(exchange.framebuffer, cell.width, cell.height)
+			) {
+				exchange.dispatchEvent(
+					constructInternal(() => new Event("cellchange")),
+				);
+			}
+			return;
+		}
+		case "terminal-version":
+			if (noteTerminalName(exchange, item.name, entry.throughTmux)) {
+				announceGraphics(exchange);
+			}
+			if (PLACEHOLDER_TERMINALS.test(item.name)) {
+				void askGraphicsQuery(exchange, entry.throughTmux ?? false).then(
+					(drawn) => {
+						if (drawn) {
+							announceGraphics(exchange);
+						}
+					},
+				);
+			}
+			return;
+		case "kitty-graphics":
+			if (item.ok && noteGraphicsDrawn(exchange, entry.throughTmux)) {
+				announceGraphics(exchange);
+			}
+			return;
+	}
+}
+
+// Asks the question and then a marker the terminal answers after it,
+// whose answer ends the wait on a terminal that does not answer the
+// question. Through tmux the marker is a DA2: tmux answers a DA1 at once,
+// ahead of what comes back from the terminal it runs in.
+function askBeforeMarker<K extends WireItem["kind"], T>(
+	exchange: Exchange,
+	kind: K,
+	options: ReplyOptions<K, T>,
+): Promise<T> {
+	let ended!: () => void;
+	const reply = nextReply(exchange, kind, {
+		...options,
+		until: new Promise<void>((resolve) => (ended = resolve)),
+	});
+	void askMarker(exchange, options.throughTmux ?? false).then(ended);
+	return reply;
+}
+
+// Every marker takes its answer late, so a late one is not read as the
+// answer to one asked after it.
+function askMarker(exchange: Exchange, throughTmux: boolean): Promise<void> {
+	return nextReply<"device-attributes" | "secondary-attributes", boolean>(
+		exchange,
+		throughTmux ? "secondary-attributes" : "device-attributes",
+		{
+			ask: throughTmux
+				? wrapForTmux(SECONDARY_ATTRIBUTES_QUERY)
+				: DEVICE_ATTRIBUTES_QUERY,
 			timeoutMs: QUERY_TIMEOUT_MS,
 			absent: false,
-			until,
-			read: (item) => item.ok,
-		}),
-		behind().then(answered),
-	]);
-	return {ok, name};
+			read: () => true,
+			late: true,
+		},
+	).then(() => {});
 }
 
 /**
@@ -1781,16 +1927,7 @@ export function queryDeviceAttributes(exchange: Exchange): Promise<void> {
 	if (!exchange.interactive) {
 		return Promise.resolve();
 	}
-	return nextReply<"device-attributes", boolean>(
-		exchange,
-		"device-attributes",
-		{
-			ask: DEVICE_ATTRIBUTES_QUERY,
-			timeoutMs: QUERY_TIMEOUT_MS,
-			absent: false,
-			read: () => true,
-		},
-	).then(() => {});
+	return askMarker(exchange, false);
 }
 
 /**
@@ -2436,8 +2573,19 @@ function routeChunk(session: Exchange, chunk: string): void {
 		session.escapeTimer = null;
 	}
 	const reader = session.wireReader;
+	const late = session.lateReplies;
+	const now = Date.now();
+	for (let i = late.length - 1; i >= 0; i--) {
+		if (late[i].lateUntil! <= now) {
+			late.splice(i, 1);
+		}
+	}
 	const replyDue =
-		session.widths.pending.length > 0 || session.pendingReplies.length > 0;
+		session.widths.pending.length > 0 ||
+		session.pendingReplies.length > 0 ||
+		(late.some((entry) => !entry.passed)
+			? "late"
+			: late.length > 0 && "passed");
 	routeItems(session, reader.feed(chunk, replyDue));
 	if (reader.holdsEscape()) {
 		session.escapeTimer = setTimeout(() => {
@@ -2567,20 +2715,25 @@ function startReplyTimer(
 	}, slice);
 }
 
+interface ReplyOptions<K extends WireItem["kind"], T> {
+	ask: string;
+	timeoutMs: number;
+	read: (item: ReplyItem<K>) => T;
+	absent?: T;
+	until?: Promise<unknown>;
+	// Takes an answer that comes after the wait, which takeLateAnswer reads.
+	late?: boolean;
+	throughTmux?: boolean;
+	mode?: string;
+	sequence?: number;
+	clipboard?: boolean;
+	group?: string;
+}
+
 function nextReply<K extends WireItem["kind"], T>(
 	session: Exchange,
 	kind: K,
-	options: {
-		ask: string;
-		timeoutMs: number;
-		read: (item: ReplyItem<K>) => T;
-		absent?: T;
-		until?: Promise<unknown>;
-		mode?: string;
-		sequence?: number;
-		clipboard?: boolean;
-		group?: string;
-	},
+	options: ReplyOptions<K, T>,
 ): Promise<T> {
 	if (!session.asking) {
 		return options.absent !== undefined
@@ -2590,6 +2743,9 @@ function nextReply<K extends WireItem["kind"], T>(
 	return new Promise<T>((resolve, reject) => {
 		const entry: PendingReply = {
 			kind,
+			asked: ++session.askedCount,
+			late: options.late,
+			throughTmux: options.throughTmux,
 			mode: options.mode,
 			sequence: options.sequence,
 			clipboard: options.clipboard,
@@ -2605,6 +2761,10 @@ function nextReply<K extends WireItem["kind"], T>(
 				clearTimeout(entry.timer);
 				if (options.clipboard) {
 					session.wireReader.expectClipboardReply(false);
+				}
+				if (options.late && !session.disposed) {
+					entry.lateUntil = Date.now() + LATE_REPLY_MS;
+					session.lateReplies.push(entry);
 				}
 				if (options.absent !== undefined) {
 					resolve(options.absent);
@@ -2639,20 +2799,41 @@ function abandonClipboardQuery(session: Exchange): void {
 	}
 }
 
-// A cursor report goes to whichever of the anchor queries and the width
-// probes was sent first, because a terminal replies to DSR in ask order.
+function isWidthReply(session: Exchange, item: WireItem): boolean {
+	return item.kind === "cursor-report" && session.widths.pending.length > 0;
+}
+
+function findReply(
+	entries: PendingReply[],
+	item: WireItem,
+	unpassed = false,
+): number {
+	return entries.findIndex((entry) => {
+		if (entry.kind !== item.kind || (unpassed && entry.passed)) {
+			return false;
+		}
+		return item.kind !== "mode-report" || entry.mode === item.mode;
+	});
+}
+
+// A terminal answers in ask order, so a reply goes to a question past its
+// wait before one still waiting. A cursor report goes to whichever of
+// the anchor queries and the width probes was sent first.
 function dispatchReply(session: Exchange, item: WireItem): void {
 	const pending = session.pendingReplies;
-	let index = -1;
-	for (let i = 0; i < pending.length; i++) {
-		if (pending[i].kind !== item.kind) {
-			continue;
-		}
-		if (item.kind === "mode-report" && pending[i].mode !== item.mode) {
-			continue;
-		}
-		index = i;
-		break;
+	const index = findReply(pending, item);
+	// A passed question is the last to take a reply: one still waiting was
+	// asked after both it and the one answered first.
+	const late = findReply(
+		session.lateReplies,
+		item,
+		index !== -1 || isWidthReply(session, item),
+	);
+	if (late !== -1) {
+		const [entry] = session.lateReplies.splice(late, 1);
+		notePassed(session, entry);
+		takeLateAnswer(session, entry, item);
+		return;
 	}
 	if (item.kind === "cursor-report") {
 		const width = session.widths.pending[0];
@@ -2669,7 +2850,20 @@ function dispatchReply(session: Exchange, item: WireItem): void {
 		return;
 	}
 	const [entry] = pending.splice(index, 1);
+	notePassed(session, entry);
 	entry.settle(item);
+}
+
+// The questions asked before an answered one that are still unanswered
+// were passed.
+function notePassed(session: Exchange, answered: PendingReply): void {
+	for (const entries of [session.pendingReplies, session.lateReplies]) {
+		for (const entry of entries) {
+			if (entry.asked < answered.asked) {
+				entry.passed = true;
+			}
+		}
+	}
 }
 
 /** DECRQM. The mode is spelled as DECRPM reports it: "8", "?2027". */

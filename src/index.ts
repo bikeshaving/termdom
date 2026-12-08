@@ -1253,28 +1253,37 @@ function startSession(term: TermDOM): void {
 	// Whether images draw in pixels, and through tmux, which the first
 	// frame waits for so it does not draw them in cells first, or send
 	// them where tmux drops them. Whether the terminal tmux runs in draws
-	// them is asked after, and the images repaint if it does.
+	// them is asked after, and the images repaint if it does, as they do
+	// when an answer comes after the wait.
 	const {images, canvas} = slots.graphicsProtocols;
 	const asks = images === "auto" || canvas === "auto";
-	const graphicsSettled = asks || images === "kitty" || canvas === "kitty"
-		? negotiateKittyGraphics(slots.exchange).then(({drawn, tmux}) => {
-			const graphics = slots.framebuffer.graphics;
-			if (tmux && graphics !== null) {
-					graphics.passthrough = true;
+	let askedInTmux = false;
+	const adoptGraphics = () => {
+		const {drawn, tmux, drawnInTmux} = slots.exchange.kittyGraphics;
+		const graphics = slots.framebuffer.graphics;
+		if (tmux && graphics !== null) {
+			graphics.passthrough = true;
+		}
+		if (!asks || !isAttached(term)) {
+			return;
+		}
+		if (drawn || drawnInTmux) {
+			startKittyGraphics(term, !drawn);
+		} else if (tmux && !askedInTmux) {
+			askedInTmux = true;
+			void negotiateKittyGraphicsInTmux(slots.exchange).then(adoptGraphics);
+		}
+	};
+	const negotiatesGraphics = asks || images === "kitty" || canvas === "kitty";
+	if (negotiatesGraphics) {
+		slots.exchange.addEventListener("graphicschange", (event) => {
+			if (event.target === slots.exchange) {
+				adoptGraphics();
 			}
-			if (!asks || !isAttached(term)) {
-				return;
-			}
-			if (drawn) {
-				startKittyGraphics(term, false);
-			} else if (tmux) {
-				void negotiateKittyGraphicsInTmux(slots.exchange).then((found) => {
-					if (found && isAttached(term)) {
-						startKittyGraphics(term, true);
-					}
-				});
-			}
-		})
+		});
+	}
+	const graphicsSettled = negotiatesGraphics
+		? negotiateKittyGraphics(slots.exchange).then(adoptGraphics)
 		: Promise.resolve();
 	void negotiateBidi(slots.exchange);
 	void negotiateGraphemeClusters(slots.exchange);
@@ -1319,6 +1328,12 @@ function startSession(term: TermDOM): void {
 	if (measuresCell) {
 		deferResizeEvent(slots.exchange);
 	}
+	slots.exchange.addEventListener("cellchange", (event) => {
+		if (event.target === slots.exchange && isAttached(term)) {
+			cellMeasured(term);
+			void render(term);
+		}
+	});
 	slots.exchange.addEventListener("terminalresize", (event) => {
 		const {sizeChanged} = event as TerminalResizeEvent;
 		void negotiateCellPixels(slots.exchange).then((cellChanged) => {

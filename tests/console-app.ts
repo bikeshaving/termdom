@@ -46,6 +46,10 @@ window.addEventListener("resize", () => {
 	showSize();
 	log("resize", {cols: window.innerWidth, rows: window.innerHeight});
 });
+term.addEventListener("cellchange", (event) => {
+	const {width, height} = event as Event & {width: number; height: number};
+	log("cell", {width, height});
+});
 window.addEventListener("beforeunload", () => {
 	log("close");
 });

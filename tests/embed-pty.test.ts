@@ -724,6 +724,49 @@ for (const images of ["cells", "kitty"] as const) {
 	});
 }
 
+test("a TermDOM page in an embed has its image drawn in kitty graphics once the terminal's late answers come", async () => {
+	const {spawn, pages} =
+		pageSpawner(`<img src="${HALVES}" style="width: 4ch; height: 2em">`);
+	replaceSpawner(spawn);
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [
+		{ask: "\x1b[16t", reply: "\x1b[6;16;8t"},
+		{
+			ask: "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
+			reply: "\x1b_Gi=31;OK\x1b\\",
+		},
+		{ask: "\x1b[>0q", reply: "\x1bP>|kitty(0.35.2)\x1b\\"},
+	]);
+	const stdin =
+		terminal.stdin as unknown as {simulateResponse(data: string): void};
+	const respond = stdin.simulateResponse.bind(stdin);
+	stdin.simulateResponse = (data) => {
+		setTimeout(() => respond(data), 1500);
+	};
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		ptyEmbeds: "auto",
+		colorDepth: "rgb",
+		images: "auto",
+	});
+	dom.document.body.innerHTML =
+		`<embed type="application/x-pty" src="page" width="80" height="64">`;
+	await nextFrame(dom);
+	await until(() =>
+		cellColors(terminal, 3, 1).char === getPlaceholder(1, 3),
+	);
+	const uploads = [
+		...output().matchAll(/\x1b_G[^;\x1b]*a=T[^;\x1b]*,i=(\d+)[^;\x1b]*;/g),
+	];
+	expect(uploads.length).toBe(1);
+	expect(cellColors(terminal, 0, 0).fg).toBe(Number(uploads[0][1]));
+	for (const page of pages) {
+		page.dispose();
+	}
+	await dom.dispose();
+});
+
 test("a key from the terminal reaches a program that set kitty flags as a kitty key", async () => {
 	const {spawn, children} = fakeSpawner();
 	const {dom, terminal, document} = await mount(
@@ -1124,6 +1167,9 @@ test("the embed tells a program a cell's pixels once the terminal has said, and 
 		spawn,
 	);
 	children[0].options.onData("\x1b[16t\x1b[c");
+	// The first frame does not wait for the cell, so the terminal may still
+	// be asked for it, and the answers wait until it has said.
+	await until(() => children[0].written.length > 0);
 	await settle(unmeasured.dom);
 	expect(children[0].written).toEqual(["\x1b[?1;2c"]);
 	await unmeasured.dom.dispose();
