@@ -165,6 +165,11 @@ test("every attribute operator", () => {
 	expect(ids(ATTRIBUTES, '[href*="example"]')).toEqual(["a1", "a2"]);
 });
 
+test("an attribute selector folds the name's case on an HTML element", () => {
+	expect(ids(ATTRIBUTES, "[HREF]")).toEqual(["a1", "a2"]);
+	expect(ids(ATTRIBUTES, '[Rel~="next"]')).toEqual(["a1"]);
+});
+
 test("an empty or spaced value is in no whitespace-separated list", () => {
 	expect(ids(ATTRIBUTES, '[rel~=""]')).toEqual([]);
 	expect(ids(ATTRIBUTES, '[rel~="next bookmark"]')).toEqual([]);

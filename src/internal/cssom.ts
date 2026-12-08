@@ -7528,6 +7528,9 @@ const PSEUDO_ELEMENT_NAMES = ["::before", "::after", "::marker"];
 // one matches() call per rule. Counters are built when a content value
 // first reads them.
 function mayHavePseudoElements(cascade: Cascade, element: Element): boolean {
+	if (cascade.pseudoElementsPending) {
+		return false;
+	}
 	const tags = getPseudoSubjects(cascade);
 	return tags === null ||
 		tags.has(toASCIILowercase(getLocalName(element))) ||
@@ -7770,6 +7773,9 @@ export class Cascade {
 	// Every element holding a pseudo-element node, so a sheet change
 	// reconsiders them without walking the document.
 	pseudoHosts: Set<Element>;
+	// Whether every element's pseudo-elements wait for the first layout
+	// pass to be attached.
+	pseudoElementsPending: boolean;
 	summary: RuleSummary;
 
 	// Rule-existence gates. Attaching pseudo-elements and initializing
@@ -7782,11 +7788,15 @@ export class Cascade {
 	// content of each such pseudo-element and the text it came to. A
 	// counter one element changes renumbers the content of others, which
 	// nothing restyles. A change forgets the counts after it in tree order
-	// and notes the elements among them in staleCounterUsers, or, past a
-	// few such changes, sets countersStale to count everything again. Of
-	// those, the ones whose text then differs restyle.
-	counterUsers: Map<Element, Map<string, {content: string; text: string}>>;
+	// and notes the elements among them that read a counter it changes in
+	// staleCounterUsers, or, past a few such changes, sets countersStale to
+	// count everything again for those. Of those, the ones whose text then
+	// differs restyle.
+	counterUsers: Map<Element, Map<string, CounterRead>>;
 	staleCounterUsers: Set<Element>;
+	// The names whose counts a recount of everything can change, null for
+	// every name.
+	staleCounterNames: Set<string> | null;
 	countsForgotten: number;
 	countersStale: boolean;
 	// Each element's counters where its subtree starts and where it ends,
@@ -7795,6 +7805,9 @@ export class Cascade {
 	counterEnds: WeakMap<Element, CounterEnd>;
 	counterKeys: WeakMap<Element, string>;
 	countersCounted: boolean;
+	// Elements restyled since the counts were made, whose inputs are
+	// compared with their keys before counts are read again.
+	uncheckedCounters: Set<Element>;
 	// The flat tree's elements the counts walked, kept until a node moves.
 	flatTree: FlatElementTree | null;
 	// Each list's items and their numbers, dropped when its items, their
@@ -7906,16 +7919,19 @@ export class Cascade {
 		this.stylesheetsDirty = false;
 		this.parsing = false;
 		this.pseudoHosts = new Set();
+		this.pseudoElementsPending = false;
 		this.summary = createRuleSummary();
 		this.pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
 		this.counterUsers = new Map();
 		this.staleCounterUsers = new Set();
+		this.staleCounterNames = new Set();
 		this.countsForgotten = 0;
 		this.countersStale = false;
 		this.counterSets = new WeakMap();
 		this.counterEnds = new WeakMap();
 		this.counterKeys = new WeakMap();
 		this.countersCounted = false;
+		this.uncheckedCounters = new Set();
 		this.flatTree = null;
 		this.listNumberings = new WeakMap();
 		this.hasAnswers = new WeakMap();
@@ -7952,7 +7968,7 @@ export class Cascade {
 			return;
 		}
 		this.shadowRoots.add(root);
-		noteFlatTreeChange(this);
+		noteShadowHost(this, root.host);
 		// Incrementally. Rebuilding every sheet per UA shadow tree upgrade made
 		// a document of n UA shadow trees reparse everything n times.
 		syncShadowRoot(this, root);
@@ -8016,7 +8032,6 @@ export class Cascade {
 			return;
 		}
 		invalidateForState(this, element, states);
-		refreshCounters(this);
 		// No mutation record describes the change, so the frame that decides
 		// whether anything needs painting is notified here. The elements
 		// restyled name their rows.
@@ -8101,7 +8116,6 @@ export class Cascade {
 			}
 			releaseRemovedNodes(this.document);
 		}
-		refreshCounters(this);
 		if (batch.sheetTextChanged) {
 			this.syncStylesheets();
 		} else if (batch.sheetsMoved) {
@@ -8491,13 +8505,16 @@ function handleChildListMutation(
 				// styles still answer getComputedStyle.
 				const connected = isConnectedNode(element);
 				// Moved, its counters change what follows where it is now.
-				if (
-					connected &&
-					cascade.countersCounted &&
-					!cascade.countersStale &&
-					declaresCounters(cascade, element)
-				) {
-					forgetCountsFrom(cascade, flatParentElement(element), element);
+				if (connected && cascade.countersCounted && !cascade.countersStale) {
+					const names = getDeclaredCounters(cascade, element);
+					if (names.size > 0) {
+						forgetCountsFrom(
+							cascade,
+							flatParentElement(element),
+							element,
+							names,
+						);
+					}
 				}
 				const elements: Element[] = [];
 				for (
@@ -8532,12 +8549,11 @@ function handleChildListMutation(
 				batch.sheetsMoved = true;
 			}
 			batch.removedElements = true;
-			if (
-				cascade.countersCounted &&
-				!cascade.countersStale &&
-				declaresCounters(cascade, element)
-			) {
-				forgetCountsWhereRemoved(cascade, mutation);
+			if (cascade.countersCounted && !cascade.countersStale) {
+				const names = getDeclaredCounters(cascade, element);
+				if (names.size > 0) {
+					forgetCountsWhereRemoved(cascade, mutation, names);
+				}
 			}
 		}
 	}
@@ -8594,7 +8610,7 @@ function handleAttributeMutation(
 		LIST_NUMBERING_ATTRIBUTES.has(mutation.attributeName!) &&
 		(getLocalName(element) === "ol" || getLocalName(element) === "li")
 	) {
-		noteCounterChange(cascade, element);
+		noteRestyledCounters(cascade, element);
 		cascade.layout.invalidateFrame();
 	}
 	// A change to keys whose rules declare only paint properties
@@ -9250,13 +9266,13 @@ function evaluateContent(
 	pseudoType: string,
 	content: string,
 ): string {
-	let readsCounters = false;
+	let names: Set<string> | null = null;
 	const text = CSSValues.unquoteContent(content, (name, args) => {
 		if (name !== "counter" && name !== "counters") {
 			return null;
 		}
-		readsCounters = true;
 		const [counterName, ...rest] = splitArguments(args);
+		(names ??= new Set()).add(counterName);
 		const counters = getCounters(cascade, element, pseudoType);
 		const values = counters
 			.filter((counter) => counter.name === counterName)
@@ -9272,14 +9288,75 @@ function evaluateContent(
 			.map((value) => CSSValues.formatCounterValue(value, rest[1] || "decimal"))
 			.join(separator);
 	});
-	if (readsCounters) {
+	if (names !== null) {
 		let read = cascade.counterUsers.get(element);
 		if (read === undefined) {
 			cascade.counterUsers.set(element, (read = new Map()));
 		}
-		read.set(pseudoType, {content, text});
+		read.set(pseudoType, {content, text, names});
 	}
 	return text;
+}
+
+interface CounterRead {
+	content: string;
+	text: string;
+	names: ReadonlySet<string>;
+}
+
+// Whether the element's generated content reads a counter of `names`,
+// null standing for every name.
+function readsCounterNames(
+	cascade: Cascade,
+	element: Element,
+	names: ReadonlySet<string> | null,
+): boolean {
+	const read = cascade.counterUsers.get(element);
+	if (read === undefined) {
+		return false;
+	}
+	if (names === null) {
+		return true;
+	}
+	for (const each of read.values()) {
+		for (const name of each.names) {
+			if (names.has(name)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// The counter names a key resets, steps or sets, added to `names`.
+function addCounterKeyNames(key: string | null, names: Set<string>): void {
+	if (key === null) {
+		return;
+	}
+	for (const [, pairs] of key.matchAll(/(?:reset|increment|set):([^;|]*)/g)) {
+		const tokens = pairs.split(" ");
+		for (let index = 0; index + 1 < tokens.length; index += 2) {
+			names.add(tokens[index]);
+		}
+	}
+}
+
+function isHiddenKey(key: string | null): boolean {
+	return key === "hidden" || key?.startsWith("hidden|") === true;
+}
+
+function noteStaleCounterNames(
+	cascade: Cascade,
+	names: ReadonlySet<string> | null,
+): void {
+	cascade.countersStale = true;
+	if (names === null) {
+		cascade.staleCounterNames = null;
+	} else if (cascade.staleCounterNames !== null) {
+		for (const name of names) {
+			cascade.staleCounterNames.add(name);
+		}
+	}
 }
 
 // Commas outside a string part a function's arguments.
@@ -9522,6 +9599,9 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		counterEnds: cascade.counterEnds,
 		counterKeys: cascade.counterKeys,
 		countersCounted: cascade.countersCounted,
+		countersStale: cascade.countersStale,
+		staleCounterNames: cascade.staleCounterNames,
+		uncheckedCounters: cascade.uncheckedCounters,
 		sharedRoot: cascade.sharedRoot,
 		passedTokens: cascade.passedTokens,
 	};
@@ -9987,7 +10067,9 @@ function attachPseudoElementsFromRules(
 			for (const element of selectForRule(scope, rule)) {
 				matchingElements.add(element);
 			}
-			if (isOfPart(rule)) {
+			// A ::part() rule reaches into the trees below, and a UA rule
+			// matches in every tree.
+			if (isOfPart(rule) || rule.origin === "ua") {
 				for (const root of cascade.shadowRoots) {
 					for (const element of selectForRule(root, rule)) {
 						matchingElements.add(element);
@@ -10053,6 +10135,54 @@ function getCounterKey(inputs: CounterInputs): string | null {
 	return parts.length === 0 ? null : parts.join("|");
 }
 
+// An element restyled is checked when counts are next read, by when it is
+// styled again anyway.
+function noteRestyledCounters(cascade: Cascade, element: Element): void {
+	if (cascade.countersCounted && !cascade.countersStale) {
+		cascade.uncheckedCounters.add(element);
+	}
+}
+
+// A host that takes a shadow tree renders other children. What it held
+// that counted or read a count renumbers what follows; otherwise only its
+// own counts are made again, and its shadow tree's elements are checked
+// as they are restyled.
+function noteShadowHost(cascade: Cascade, host: Element): void {
+	cascade.flatTree = null;
+	if (!cascade.countersCounted || cascade.countersStale) {
+		return;
+	}
+	const held: Element[] = [];
+	for (
+		let node: Element | null = host;
+		node !== null;
+		node = nextElementUnder(node, host)
+	) {
+		held.push(node);
+	}
+	if (held.some((each) =>
+		each !== host &&
+			(cascade.counterUsers.has(each) ||
+				changesCounters(cascade.counterKeys.get(each) ?? null)),
+	)) {
+		forgetCountsFrom(cascade, flatParentElement(host), host);
+		return;
+	}
+	for (const each of held) {
+		cascade.counterSets.delete(each);
+		cascade.counterEnds.delete(each);
+	}
+}
+
+function checkCounterChanges(cascade: Cascade): void {
+	for (const element of cascade.uncheckedCounters) {
+		cascade.uncheckedCounters.delete(element);
+		if (element.isConnected) {
+			noteCounterChange(cascade, element);
+		}
+	}
+}
+
 // Whether an element restyled now computes its counters from other
 // inputs than they were counted with. One that only shows or hides,
 // with nothing under it that changes a counter or reads one, leaves
@@ -10067,21 +10197,31 @@ function noteCounterChange(cascade: Cascade, element: Element): void {
 	if (before === after) {
 		return;
 	}
-	const under = changesCounters(before) || changesCounters(after)
-		? null
-		: flatDescendants(element);
+	const changes = changesCounters(before) || changesCounters(after);
+	const shows = isHiddenKey(before) !== isHiddenKey(after);
+	const under = changes && !shows ? null : flatDescendants(element);
 	if (
-		under === null || [element, ...under].some((each) =>
+		under === null || changes || [element, ...under].some((each) =>
 			cascade.counterUsers.has(each) ||
 			changesCounters(cascade.counterKeys.get(each) ?? null),
 		)
 	) {
-		forgetCountsFrom(cascade, flatParentElement(element), element);
-		return;
-	}
-	for (const each of under) {
-		cascade.counterSets.delete(each);
-		cascade.counterEnds.delete(each);
+		// What follows the element reads other values only of the counters
+		// it or, as it shows or hides, what is under it changes.
+		const names = new Set<string>();
+		addCounterKeyNames(before, names);
+		addCounterKeyNames(after, names);
+		if (shows) {
+			for (const each of under!) {
+				addCounterKeyNames(cascade.counterKeys.get(each) ?? null, names);
+			}
+		}
+		forgetCountsFrom(cascade, flatParentElement(element), element, names);
+	} else {
+		for (const each of under) {
+			cascade.counterSets.delete(each);
+			cascade.counterEnds.delete(each);
+		}
 	}
 	if (after === null) {
 		cascade.counterKeys.delete(element);
@@ -10094,17 +10234,20 @@ function changesCounters(key: string | null): boolean {
 	return key !== null && key !== "hidden";
 }
 
-// Whether a removed subtree held an element that changed a counter,
-// which renumbers what came after it.
-function declaresCounters(cascade: Cascade, root: Element): boolean {
-	return [root, ...flatDescendants(root)].some((element) =>
-		changesCounters(cascade.counterKeys.get(element) ?? null),
-	);
+// The counters a subtree's elements change, which renumber what comes
+// after it.
+function getDeclaredCounters(cascade: Cascade, root: Element): Set<string> {
+	const names = new Set<string>();
+	for (const element of [root, ...flatDescendants(root)]) {
+		addCounterKeyNames(cascade.counterKeys.get(element) ?? null, names);
+	}
+	return names;
 }
 
 function forgetCountsWhereRemoved(
 	cascade: Cascade,
 	mutation: MutationRecord,
+	names: ReadonlySet<string>,
 ): void {
 	const parent = mutation.target as Element;
 	if (
@@ -10112,7 +10255,7 @@ function forgetCountsWhereRemoved(
 		getShadowRoot(parent) !== null ||
 		getHTMLLocalName(parent) === "slot"
 	) {
-		cascade.countersStale = true;
+		noteStaleCounterNames(cascade, names);
 		return;
 	}
 	let next =
@@ -10123,7 +10266,7 @@ function forgetCountsWhereRemoved(
 	while (next !== null && getNodeType(next) !== ELEMENT_NODE) {
 		next = next.nextSibling;
 	}
-	forgetCountsFrom(cascade, parent, next as Element | null);
+	forgetCountsFrom(cascade, parent, next as Element | null, names);
 }
 
 // A change this many times in a batch counts everything again, rather
@@ -10135,12 +10278,14 @@ const FORGOTTEN_TAILS = 8;
  * `parent`, or after the last of them when null, can reach: from there
  * on in tree order, and where each ancestor ends. Those before it are
  * made from what came before. A reversed list numbers from its count of
- * items, so a change among them starts at the list.
+ * items, so a change among them starts at the list. What reads a count
+ * is read again where it reads one of `names`, or any when null.
  */
 function forgetCountsFrom(
 	cascade: Cascade,
 	parent: Element | null,
 	child: Element | null,
+	names: ReadonlySet<string> | null = null,
 ): void {
 	if (
 		parent !== null &&
@@ -10151,36 +10296,36 @@ function forgetCountsFrom(
 		child = parent;
 		parent = flatParentElement(parent);
 	}
-	if (
-		parent === null ||
-		!parent.isConnected || ++cascade.countsForgotten > FORGOTTEN_TAILS
-	) {
-		cascade.countersStale = true;
-		return;
-	}
-	const forget = (element: Element, start: boolean): void => {
+	const forget = (element: Element, start: boolean, read: boolean): void => {
 		if (start) {
 			cascade.counterSets.delete(element);
 		}
 		cascade.counterEnds.delete(element);
-		if (cascade.counterUsers.has(element)) {
+		if (read && cascade.counterUsers.has(element)) {
 			cascade.staleCounterUsers.add(element);
 		}
 	};
+	if (
+		parent === null ||
+		!parent.isConnected || ++cascade.countsForgotten > FORGOTTEN_TAILS
+	) {
+		noteStaleCounterNames(cascade, names);
+		return;
+	}
 	let siblings = flatElementChildren(parent);
 	let index = child === null ? siblings.length : siblings.indexOf(child);
 	if (index === -1) {
-		cascade.countersStale = true;
+		noteStaleCounterNames(cascade, names);
 		return;
 	}
 	for (let at: Element | null = parent; at !== null;) {
 		for (const sibling of siblings.slice(index)) {
-			forget(sibling, true);
+			forget(sibling, true, readsCounterNames(cascade, sibling, names));
 			for (const each of flatDescendants(sibling)) {
-				forget(each, true);
+				forget(each, true, readsCounterNames(cascade, each, names));
 			}
 		}
-		forget(at, false);
+		forget(at, false, readsCounterNames(cascade, at, names));
 		const up = flatParentElement(at) as Element | null;
 		if (up !== null) {
 			siblings = flatElementChildren(up);
@@ -10204,17 +10349,30 @@ function flatElementChildren(parent: Element): Element[] {
 function noteFlatTreeChange(cascade: Cascade): void {
 	cascade.flatTree = null;
 	if (cascade.countersCounted) {
-		cascade.countersStale = true;
+		noteStaleCounterNames(cascade, null);
 	}
 }
 
 // The content that read a forgotten count is made again from the new
 // counts, and restyles where its text changed.
 function refreshCounters(cascade: Cascade): void {
+	checkCounterChanges(cascade);
 	let users: Element[];
-	if (cascade.countersStale) {
+	const names = cascade.staleCounterNames;
+	if (cascade.countersStale && names === null) {
 		forgetCounters(cascade);
 		users = [...cascade.counterUsers.keys()];
+	} else if (cascade.countersStale) {
+		// The keys still say what each element was counted with.
+		cascade.countersStale = false;
+		cascade.staleCounterNames = new Set();
+		cascade.flatTree = null;
+		cascade.counterSets = new WeakMap();
+		cascade.counterEnds = new WeakMap();
+		users = [...cascade.counterUsers.keys()].filter((user) =>
+			cascade.staleCounterUsers.has(user) ||
+			readsCounterNames(cascade, user, names),
+		);
 	} else if (cascade.staleCounterUsers.size > 0) {
 		users = [...cascade.staleCounterUsers];
 	} else {
@@ -10244,7 +10402,9 @@ function refreshCounters(cascade: Cascade): void {
 
 function forgetCounters(cascade: Cascade): void {
 	cascade.countersStale = false;
+	cascade.staleCounterNames = new Set();
 	cascade.countersCounted = false;
+	cascade.uncheckedCounters = new Set();
 	cascade.flatTree = null;
 	cascade.counterSets = new WeakMap();
 	cascade.counterEnds = new WeakMap();
@@ -10337,6 +10497,7 @@ function countCounters(
 	element: Element,
 	part: "start" | "end",
 ): void {
+	checkCounterChanges(cascade);
 	const tree = (cascade.flatTree ??= createFlatElementTree());
 	const isCounted = ([each, which]: [Element, "start" | "end"]) =>
 		which === "start"
@@ -10592,9 +10753,13 @@ function getPseudoCounterEffects(
 	candidates: ReadonlyMap<string, readonly ParsedCSSRule[]> | null,
 ): CounterEffects | null {
 	const rules = candidates?.get(type) ?? NO_RULES;
-	if (
-		narrowCandidates(rules, "counters", declaresCounterProperties).length === 0
-	) {
+	const counting = narrowCandidates(
+		rules,
+		"counters",
+		declaresCounterProperties,
+	);
+	const root = element.getRootNode() as unknown as Node;
+	if (!counting.some((rule) => isRuleMatch(element, rule, root))) {
 		return null;
 	}
 	const style = computePseudoElementStyle(cascade, element, type, rules);
@@ -11219,7 +11384,6 @@ function tickTransitions(cascade: Cascade): void {
 		}
 		invalidateElementCaches(cascade, element);
 	}
-	refreshCounters(cascade);
 	cascade.layout.invalidateFrame(false);
 	flushTransitionEvents(cascade);
 	// A window no engine set up has no requestAnimationFrame, and its reads
@@ -11383,11 +11547,18 @@ function restyleForFreshRules(
 	cascade: Cascade,
 	fresh: readonly ParsedCSSRule[],
 ): void {
-	const joined = new Set(fresh);
 	const top = cascade.document.documentElement;
 	if (top === null) {
 		return;
 	}
+	// Every element waits to be restyled and given its pseudo-elements.
+	if (cascade.pseudoElementsPending) {
+		dropCache(cascade);
+		cascade.hasAnswers = new WeakMap();
+		cascade.layout.invalidate();
+		return;
+	}
+	const joined = new Set(fresh);
 	const restyled = restyleWhereRulesMatch(
 		cascade,
 		top,
@@ -11405,7 +11576,6 @@ function restyleForFreshRules(
 	if (restyled) {
 		cascade.layout.invalidateFrame(false);
 	}
-	refreshCounters(cascade);
 }
 
 // Restyles what under `top` the change's rules match. Null when that was
@@ -12324,7 +12494,7 @@ function invalidateElementCaches(
 	if (element.parentElement) {
 		cascade.listNumberings.delete(element.parentElement);
 	}
-	noteCounterChange(cascade, element);
+	noteRestyledCounters(cascade, element);
 }
 
 // Properties the painter reads and layout never does. A rule declaring
@@ -15396,7 +15566,33 @@ function getPseudoContent(
 	return evaluateContent(cascade, hostElement, pseudoType, content);
 }
 
+// Before the first layout pass nothing reads the nodes, and a page whose
+// sheets arrive one by one would otherwise attach them all for each.
 function attachPseudoElements(cascade: Cascade): void {
+	if (cascade.layout.pass === 0) {
+		cascade.pseudoElementsPending = true;
+		return;
+	}
+	attachEveryPseudoElement(cascade);
+}
+
+/**
+ * What waits for a layout pass: the pseudo-elements before the first, and
+ * the content whose counts the changes since the last made stale.
+ */
+export function settleBeforeLayout(document: Document): void {
+	const cascade = documentCascades.get(document);
+	if (cascade === undefined) {
+		return;
+	}
+	if (cascade.pseudoElementsPending) {
+		attachEveryPseudoElement(cascade);
+	}
+	refreshCounters(cascade);
+}
+
+function attachEveryPseudoElement(cascade: Cascade): void {
+	cascade.pseudoElementsPending = false;
 	// Preserve identity, never clear wholesale. Layout keys a
 	// pseudo-element's boxes by node instance, and a fresh node per sync
 	// orphans every mapped one.

@@ -434,3 +434,117 @@ test("a counted element added restyles only the readers whose numbers it changes
 	expect(restyled.map((element) => element.id)).toEqual(["e47", "e48", "e49"]);
 	dom.dispose();
 });
+
+// Two counters, each stepped by its class and read by its own content.
+const TWO_COUNTERS =
+	"body { counter-reset: n m } .n { counter-increment: n } " +
+	".n::before { content: counter(n) \". \" } .m { counter-increment: m } " +
+	".m::after { content: \" (\" counter(m) \")\" }";
+
+const addCounted = (className: string, before: string) => (document: any) => {
+	const added = document.createElement("div");
+	added.className = className;
+	added.textContent = "new";
+	document.getElementById(before).before(added);
+};
+
+test("an element stepping one counter renumbers what reads it and leaves what reads another counter", async () => {
+	const html =
+		"<div class=n id=a>a</div><div class=m id=b>b</div>" +
+		"<div class=n id=c>c</div><div class=m id=d>d</div>";
+	expect(await renderSteps(TWO_COUNTERS, html, [addCounted("n", "b")]))
+		.toEqual(["1. a", "2. new", "b (1)", "3. c", "d (2)"]);
+	expect(await renderSteps(TWO_COUNTERS, html, [addCounted("m", "a")]))
+		.toEqual(["new (1)", "1. a", "b (2)", "2. c", "d (3)"]);
+});
+
+test("a counter changed after many changes to another in one task still renumbers what reads it", async () => {
+	const html =
+		Array.from({length: 12}, (_, index) =>
+			`<div class=k id=k${index}>k${index}</div>`).join("") +
+		"<div class=m id=m0>m0</div><div class=m id=m1>m1</div>";
+	const lines = await renderSteps(
+		TWO_COUNTERS + " .k { counter-increment: k }",
+		html,
+		[
+			(document) => {
+				for (let index = 0; index < 12; index++) {
+					addCounted("k", `k${index}`)(document);
+				}
+			},
+			addCounted("m", "m0"),
+		],
+	);
+	expect(lines.slice(-3)).toEqual(["new (1)", "m0 (2)", "m1 (3)"]);
+});
+
+test("a box holding one counter's steps hidden and shown renumbers that counter's readers after it", async () => {
+	const html =
+		"<div id=x><div class=n>a</div><div class=m>b</div></div>" +
+		"<div class=n>c</div><div class=m>d</div>";
+	expect(await renderSteps(TWO_COUNTERS + HIDES, html, [hide("x")]))
+		.toEqual(["1. c", "d (1)"]);
+	expect(await renderSteps(TWO_COUNTERS + HIDES, html, [hide("x"), show("x")]))
+		.toEqual(["1. a", "b (1)", "2. c", "d (2)"]);
+});
+
+test("a form control added after the counts were made leaves the numbers around it", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED,
+			"<div class=n>a</div><div id=p></div><div class=n>b</div>",
+			[
+				(document) => {
+					const input = document.createElement("input");
+					input.value = "v";
+					document.getElementById("p").append(input);
+				},
+			],
+		),
+	).toEqual(["1. a", expect.stringContaining("v"), "2. b"]);
+});
+
+test("a host whose shadow tree steps a counter renumbers what follows it", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED,
+			"<div class=n>a</div><div id=h></div><div class=n>b</div>",
+			[
+				(document) => {
+					document.getElementById("h").attachShadow({mode: "open"})
+						.innerHTML = "<b style=\"counter-increment: n 10\">s</b>";
+				},
+			],
+		),
+	).toEqual(["1. a", "s", "12. b"]);
+	expect(
+		await renderSteps(
+			NUMBERED,
+			"<div class=n>a</div><div id=p></div><div class=n>b</div>",
+			[
+				(document) => {
+					const host = document.createElement("div");
+					host.attachShadow({mode: "open"}).innerHTML =
+						"<b style=\"counter-increment: n 10\">s</b>";
+					document.getElementById("p").append(host);
+				},
+			],
+		),
+	).toEqual(["1. a", "s", "12. b"]);
+});
+
+test("a host whose counted children its shadow tree does not show stops counting them", async () => {
+	expect(
+		await renderSteps(
+			NUMBERED,
+			"<div class=n>a</div><div id=h><div class=n>x</div></div>" +
+				"<div class=n>b</div>",
+			[
+				(document) => {
+					document.getElementById("h").attachShadow({mode: "open"})
+						.innerHTML = "<i>s</i>";
+				},
+			],
+		),
+	).toEqual(["1. a", "s", "2. b"]);
+});
