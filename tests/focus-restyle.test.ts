@@ -1,6 +1,6 @@
 /**
- * A focus, hover or active change restyles what a rule testing that state
- * can reach, and no more. Every style and every screen after one must be
+ * A focus, hover, active or other state change, or an attribute change,
+ * restyles what a rule testing it can reach, and no more. Every style and every screen after one must be
  * what a document built fresh in the same state gives.
  */
 import {expect, test} from "@b9g/libuild/test";
@@ -417,5 +417,164 @@ test("a focus move under a nested rule restyles the chains", async () => {
 		.toEqual([...chain, "row5", "r5", "span"]);
 	expect(await restyled(() => document.getElementById("r5")!.blur()))
 		.toEqual([...chain, "row5", "r5", "span"]);
+	dom.dispose();
+});
+
+type Change = (document: Document) => void;
+
+// Each change made in turn, and compared with a fresh document given every
+// change so far before its first frame.
+async function walkChanges(build: Build, changes: Change[]): Promise<void> {
+	const mounted = await mount(build);
+	for (let index = 0; index < changes.length; index++) {
+		changes[index](mounted.document);
+		await nextFrame(mounted.dom);
+		const fresh = create(build);
+		for (const change of changes.slice(0, index + 1)) {
+			change(fresh.document);
+		}
+		fresh.dom.attach();
+		await nextFrame(fresh.dom);
+		expect(describe(mounted.dom)).toEqual(describe(fresh.dom));
+		expect(mounted.terminal.getScreenContents())
+			.toBe(fresh.terminal.getScreenContents());
+		fresh.dom.dispose();
+	}
+	mounted.dom.dispose();
+}
+
+const CHECKS =
+	"<div class=p id=p><div class=m id=m1><input type=checkbox id=c1>" +
+	"<span class=l id=l1>l</span></div>" +
+	"<div class=m id=m2><input type=checkbox id=c2><span class=l id=l2>l</span>" +
+	"</div></div><div class=m id=m3><input type=checkbox id=c3>" +
+	"<span class=l id=l3>l</span></div>";
+
+function check(id: string, value: boolean): Change {
+	return (document) => {
+		(document.getElementById(id) as HTMLInputElement).checked = value;
+	};
+}
+
+function attribute(id: string, name: string, value: string | null): Change {
+	return (document) => {
+		const element = document.getElementById(id)!;
+		if (value === null) {
+			element.removeAttribute(name);
+		} else {
+			element.setAttribute(name, value);
+		}
+	};
+}
+
+test(":has(:checked) restyles the anchors a checkbox is under", async () => {
+	await walkChanges(
+		html(
+			".m:has(:checked) .l { color: rgb(255, 0, 0) }" +
+				".m:has(+ .m :checked) { padding-left: 1px }" +
+				".m:has(:checked) + .m .l::before { content: '>' }",
+			CHECKS,
+		),
+		[
+			check("c1", true),
+			check("c2", true),
+			check("c1", false),
+			check("c3", true),
+			check("c2", false),
+		],
+	);
+});
+
+test(":has() whose argument reaches above it, for attribute and state changes", async () => {
+	await walkChanges(
+		html(
+			".m:has(:is(.on :checked)) .l { color: rgb(255, 0, 0) }" +
+				".m:has(:is([data-on] .l)) { padding-left: 2px }",
+			CHECKS,
+		),
+		[
+			check("c1", true),
+			attribute("p", "class", "p on"),
+			attribute("m3", "data-on", ""),
+			check("c3", true),
+			attribute("p", "class", "p"),
+			check("c1", false),
+			attribute("m3", "data-on", null),
+		],
+	);
+});
+
+const SIBLINGS =
+	"<div class=q id=q><p id=p>p</p><span class=c id=c1>c</span>" +
+	"<a id=a>a</a><span class=c id=c2>c</span>" +
+	"<span id=r>r</span><span class=c id=c3>c</span></div>";
+
+const SIBLING_CHANGES = [
+	attribute("p", "lang", "fr"),
+	attribute("a", "href", "#x"),
+	attribute("r", "class", "r"),
+	attribute("p", "lang", "en"),
+	attribute("a", "href", null),
+	attribute("q", "class", ""),
+	attribute("q", "class", "q"),
+];
+
+// Each rule alone, so no other makes every attribute a key.
+test("an attribute a sibling anchor's pseudo-class reads", async () => {
+	for (
+		const css of [
+			"p:lang(fr) + .c { color: rgb(255, 0, 0) }",
+			"a:any-link ~ .c { font-weight: bold }",
+			":is(.q .r) + .c { padding-left: 1px }",
+		]
+	) {
+		await walkChanges(html(css, SIBLINGS), SIBLING_CHANGES);
+	}
+});
+
+test(":has(:defined) restyles the anchors over a custom element", async () => {
+	await walkChanges(
+		html(
+			".m:has(x-el:defined) .l { color: rgb(255, 0, 0) }",
+			"<div class=m id=m1><x-el id=x>x</x-el><span class=l>l</span></div>" +
+				"<div class=m id=m2><span class=l>l</span></div>",
+		),
+		[
+			(document) => {
+				const window = document.defaultView!;
+				window.customElements.define(
+					"x-el",
+					class extends window.HTMLElement {},
+				);
+			},
+		],
+	);
+});
+
+test("state and attribute changes restyle what they reach", async () => {
+	const rows = Array.from({length: 40}, (_, i) =>
+		`<div class=m id=m${i}><input type=checkbox id=c${i}>` +
+			"<span class=l>l</span><input placeholder=x></div>",
+	).join("");
+	const {dom, document} = await mount(
+		html(
+			".m:has(:checked) .l { color: rgb(255, 0, 0) }" +
+				".m:has(:is(.on :checked)) { padding-left: 1px }" +
+				":placeholder-shown ~ .l { font-weight: bold }",
+			`<main id=main>${rows}</main>`,
+		),
+	);
+	const restyled = restyleRecorder(dom);
+	const box = document.getElementById("c7") as HTMLInputElement;
+	expect(
+		await restyled(() => {
+			box.checked = true;
+		}),
+	).toEqual(["m7", "c7", "span", "input"]);
+	await restyled(() => document.body.setAttribute("data-x", "1"));
+	expect(await restyled(() => document.body.setAttribute("data-x", "2")))
+		.toEqual(["body"]);
+	expect(await restyled(() => document.getElementById("m3")!.dataset.y = "1"))
+		.toEqual([]);
 	dom.dispose();
 });
