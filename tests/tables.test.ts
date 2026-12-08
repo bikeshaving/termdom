@@ -267,6 +267,68 @@ test("a caption renders above the table", async () => {
 	dom.dispose();
 });
 
+for (
+	const [name, html] of [
+		[
+			"a <caption>",
+			`<table style="width:20ch"><caption id=c style="caption-side:bottom">CAPTION</caption><tr><td>1</td><td>2</td></tr></table>`,
+		],
+		[
+			"a <caption> after the rows",
+			`<table style="width:20ch"><tr><td>1</td><td>2</td></tr><caption id=c style="caption-side:bottom">CAPTION</caption></table>`,
+		],
+		[
+			"a table-caption in a table figure",
+			"<style>figure { display: table; margin: 0; } figcaption { display: table-caption; caption-side: bottom; }</style>" +
+				`<figure id=t><div id=g style="width:10ch;height:2em;border:1px solid">IMG</div><figcaption id=c>CAPTION</figcaption></figure>`,
+		],
+	] as const
+) {
+	test(`caption-side: bottom puts ${name} below the grid`, async () => {
+		const {box, rows, dom} = await render(html);
+		const caption = box("#c");
+		const grid = box(html.includes("<td>") ? "td" : "#g");
+		expect(caption.top).toBe(grid.top + grid.height);
+		expect(grid.top).toBe(0);
+		const table = box(html.includes("<td>") ? "table" : "#t");
+		expect(table.height).toBe(grid.height + caption.height);
+		expect(rows.at(-1)).toContain("CAPTION");
+		expect(rows[0]).not.toContain("CAPTION");
+		dom.dispose();
+	});
+}
+
+test("captions on both sides keep their order on each", async () => {
+	const {box, rows, dom} = await render(
+		`<table style="width:20ch">
+			<caption id=b1 style="caption-side:bottom">B1</caption>
+			<caption id=t1>T1</caption>
+			<tr><td>1</td></tr>
+			<caption id=b2 style="caption-side:bottom">B2</caption>
+			<caption id=t2 style="caption-side:top">T2</caption>
+		</table>`,
+	);
+	const order = ["t1", "t2", "td", "b1", "b2"].map((id) =>
+		box(id === "td" ? "td" : `#${id}`).top);
+	expect(order).toEqual([...order].sort((a, b) => a - b));
+	expect(new Set(order).size).toBe(5);
+	expect(
+		rows
+			.map((row) => row.trim().replace(/[│|]/g, "").trim())
+			.filter((row) => /^(T1|T2|B1|B2)$/.test(row)),
+	)
+		.toEqual(["T1", "T2", "B1", "B2"]);
+	dom.dispose();
+});
+
+test("a caption-side set on the table reaches its caption", async () => {
+	const {box, dom} = await render(
+		`<table style="width:20ch;caption-side:bottom"><caption id=c>CAPTION</caption><tr><td>1</td></tr></table>`,
+	);
+	expect(box("#c").top).toBeGreaterThan(box("td").top);
+	dom.dispose();
+});
+
 test("wide characters do not break column alignment", async () => {
 	// Column widths are in cells, so a CJK cell is measured at two cells per
 	// character and the columns still tile.

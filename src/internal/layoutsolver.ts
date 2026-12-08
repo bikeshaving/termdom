@@ -284,6 +284,8 @@ export interface Style {
 	rowSpan: number;
 	borderCollapse: boolean;
 	tableLayoutFixed: boolean;
+	// A caption below its table's grid (caption-side: bottom).
+	captionBelow: boolean;
 	// A <col> or <colgroup>, which gives its columns a width and has no box.
 	tableColumn: boolean;
 
@@ -1456,6 +1458,7 @@ defineFlags(LayoutStyle.prototype, [
 	"gridAutoFlowDense",
 	"borderCollapse",
 	"tableLayoutFixed",
+	"captionBelow",
 	"tableColumn",
 	"blockFormattingContext",
 ]);
@@ -4367,8 +4370,10 @@ function layoutTable(
 		return;
 	}
 
-	// A caption sits above the grid, as wide as it.
+	// A caption sits above the grid or below it, as wide as it, in the
+	// order the captions come on each side (css2 §17.4.1).
 	let captionHeight = 0;
+	let captionAboveHeight = 0;
 	for (const caption of captions) {
 		layoutNode(
 			caption,
@@ -4381,7 +4386,10 @@ function layoutTable(
 			placing,
 		);
 		caption.result.left = leftPaddingBorder;
-		caption.result.top = topPaddingBorder + captionHeight;
+		if (!caption.style.captionBelow) {
+			caption.result.top = topPaddingBorder + captionAboveHeight;
+			captionAboveHeight += caption.result.height;
+		}
 		captionHeight += caption.result.height;
 	}
 
@@ -4514,6 +4522,13 @@ function layoutTable(
 		return rowTops[last] + rowHeights[last] - rowTops[index];
 	};
 	const contentHeight = captionHeight + gridHeight;
+	let captionBelowTop = topPaddingBorder + captionAboveHeight + gridHeight;
+	for (const caption of captions) {
+		if (caption.style.captionBelow) {
+			caption.result.top = captionBelowTop;
+			captionBelowTop += caption.result.height;
+		}
+	}
 
 	// CSS 2.1 §17.5.2 and §17.5.3: a table's width and height are the least
 	// it takes, and it grows to hold its columns and rows.
@@ -4548,7 +4563,7 @@ function layoutTable(
 
 	// Positions are parent-relative: a cell within its row, a row within
 	// its group.
-	const gridTop = topPaddingBorder + captionHeight;
+	const gridTop = topPaddingBorder + captionAboveHeight;
 
 	// A group spans its own rows, which are consecutive, and a row in one
 	// is placed from the group's top.

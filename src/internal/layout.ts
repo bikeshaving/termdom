@@ -1724,6 +1724,9 @@ function applyDisplayType(
 		display === "table-row"
 	) {
 		style.displayType = display;
+		style.captionBelow =
+			display === "table-caption" &&
+			getComputedValue(element, "caption-side") === "bottom";
 	} else if (display === "table-cell") {
 		style.displayType = "table-cell";
 		style.alignContent = getCellAlignment(getTextStyle(element).verticalAlign);
