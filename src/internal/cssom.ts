@@ -5556,6 +5556,8 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 	// Fully lazy. Most elements are only ever asked a handful of
 	// properties. The composition walker asks each element only `display`.
 	override getPropertyValue(property: string): string {
+		// A legacy alias reads as the property it names.
+		property = CSSValues.normalizePropertyName(property);
 		if (!CSSValues.isSupportedProperty(property)) {
 			return "";
 		}

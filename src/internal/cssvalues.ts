@@ -3473,6 +3473,27 @@ function replaceRelativeColors(value: string): string {
 	return out + value.slice(index);
 }
 
+// css-ui-4 §7.2: none, auto, base and base-select, then <compat-auto>
+// and <compat-special>, which older content wrote and which behave as
+// auto.
+const APPEARANCE_KEYWORDS = new Set([
+	"none",
+	"auto",
+	"base",
+	"base-select",
+	"searchfield",
+	"textarea",
+	"checkbox",
+	"radio",
+	"menulist",
+	"listbox",
+	"meter",
+	"progress-bar",
+	"button",
+	"textfield",
+	"menulist-button",
+]);
+
 function isValidByGrammar(
 	property: string,
 	value: string,
@@ -3490,6 +3511,9 @@ function isValidByGrammar(
 	}
 	if (SUBSTITUTION_FUNCTION.test(text)) {
 		return true;
+	}
+	if (property === "appearance" && !atRule) {
+		return APPEARANCE_KEYWORDS.has(toASCIILowercase(text));
 	}
 	const key = `${atRule}|${property}|${text}`;
 	const memoized = grammarMatches.get(key);
@@ -4881,6 +4905,8 @@ export function parseDeclarationText(text: string): CSSDeclaration[] {
 // A legacy name that is the same property under its standard name, so a
 // declaration made through it serializes as the standard one.
 const LEGACY_PROPERTY_ALIASES = new Map([
+	["-webkit-appearance", "appearance"],
+	["-moz-appearance", "appearance"],
 	["-webkit-line-clamp", "line-clamp"],
 	["-moz-tab-size", "tab-size"],
 ]);
