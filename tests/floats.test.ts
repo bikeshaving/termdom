@@ -1422,3 +1422,80 @@ test("random float layouts keep floats apart, lines beside them clear of them, a
 	), {numRuns: 150});
 	expect(runs).toBeGreaterThanOrEqual(150);
 });
+
+// A box whose height or width comes only from a minimum aligns its
+// content within what it came to. Each floated box is compared with the
+// same box absolutely positioned, which is sized the same way.
+const KID = "<span id=\"kid\" style=\"display:block;width:16px;height:16px\">x</span>";
+const ALIGN = "align-items:center;justify-content:center;justify-items:center";
+const MINIMUM = "min-height:44px;min-width:44px";
+
+async function childOffset(
+	style: string,
+): Promise<{box: [number, number]; kid: [number, number, number, number]}> {
+	const page = await render(
+		`${BASE}<div style="width:320px;position:relative;min-height:64px">` +
+		`<a id="box" style="${style};${ALIGN}">${KID}</a>text</div>`,
+	);
+	const box = page.rect("box");
+	const kid = page.rect("kid");
+	page.dom.dispose();
+	return {
+		box: [box[2], box[3]],
+		kid: [kid[0] - box[0], kid[1] - box[1], kid[2], kid[3]],
+	};
+}
+
+for (const [name, style, expected] of [
+	["A: inline-flex with a minimum", `display:inline-flex;${MINIMUM}`, [16, 16]],
+	["B: flex with a minimum", `display:flex;${MINIMUM}`, [16, 16]],
+	[
+		"C: inline-flex with a height",
+		"display:inline-flex;height:48px;min-width:44px",
+		[16, 16],
+	],
+	[
+		"E: border-box with a border",
+		`display:inline-flex;box-sizing:border-box;border:1px solid transparent;${MINIMUM}`,
+		[16, 16],
+	],
+	[
+		"a column flex with a minimum",
+		`display:flex;flex-direction:column;${MINIMUM}`,
+		[16, 16],
+	],
+	["a grid with a minimum", `display:grid;${MINIMUM}`, [16, 16]],
+	["a table with a minimum", `display:table;${MINIMUM}`, [0, 0]],
+	["a block with a minimum", `display:block;${MINIMUM}`, [0, 0]],
+] as const) {
+	test(`a floated box centers its child as the same box absolutely positioned does: ${name}`, async () => {
+		const floated = await childOffset(`float:right;${style}`);
+		// Blockified by hand: this branch's base sizes an absolute
+		// inline-flex box with a height wrongly, which main has since fixed.
+		const absolute = await childOffset(
+			`position:absolute;right:0;${style.replace("inline-flex", "flex")}`,
+		);
+		expect(floated).toEqual(absolute);
+		expect(floated.box).toEqual([48, 48]);
+		expect(floated.kid).toEqual([...expected, 16, 16]);
+	});
+}
+
+test("D: a flex or grid box in flow aligns within its minimum too", async () => {
+	for (const display of ["inline-flex", "flex", "grid"]) {
+		const {kid} = await childOffset(`display:${display};min-height:44px`);
+		expect(`${display} ${kid[1]}`).toBe(`${display} 16`);
+	}
+});
+
+test("a wrapping flex box with a minimum keeps its lines' own heights", async () => {
+	const page = await render(
+		`${BASE}<div id="box" style="display:flex;flex-wrap:wrap;align-content:flex-start;` +
+		"align-items:center;width:32px;min-height:96px\">" +
+		"<span id=\"one\" style=\"width:32px;height:16px\">a</span>" +
+		"<span id=\"two\" style=\"width:32px;height:16px\">b</span></div>",
+	);
+	expect(page.rect("one")[1]).toBe(0);
+	expect(page.rect("two")[1]).toBe(16);
+	page.dom.dispose();
+});
