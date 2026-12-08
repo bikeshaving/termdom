@@ -81,12 +81,37 @@ import {
 // makes a long descendant selector cheap: the first compound that fails
 // ends the walk.
 
+// What the default sheet's rules test of a control's used appearance
+// (css-ui-4 §7.2): its native look, which is there until the page draws
+// its own, and its primitive one, under appearance: none. Only a
+// user-agent sheet's selector may name them.
+const INTERNAL_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
+	"-termdom-native-appearance",
+	"-termdom-primitive-appearance",
+]);
+
+let readUsedAppearance: (element: Element) => string | null = () => null;
+
+/** The cascade's answer to what appearance a control is drawn with. */
+export function setUsedAppearanceReader(
+	read: (element: Element) => string | null,
+): void {
+	readUsedAppearance = read;
+}
+
+/** Whether a selector's text names a pseudo-class no page may use. */
+export function namesInternalPseudoClass(text: string): boolean {
+	return /:-termdom-/i.test(text);
+}
+
 // A selector naming anything else does not parse, which makes
 // `:gibberish` invalid rather than merely unmatched.
 const PSEUDO_CLASSES: ReadonlySet<string> = new Set([
 	"-moz-meter-optimum",
 	"-moz-meter-sub-optimum",
 	"-moz-meter-sub-sub-optimum",
+	"-termdom-native-appearance",
+	"-termdom-primitive-appearance",
 	"active",
 	"any-link",
 	"autofill",
@@ -242,6 +267,8 @@ const ARGUMENTLESS_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
 	"-moz-meter-optimum",
 	"-moz-meter-sub-optimum",
 	"-moz-meter-sub-sub-optimum",
+	"-termdom-native-appearance",
+	"-termdom-primitive-appearance",
 	"active",
 	"any-link",
 	"autofill",
@@ -544,6 +571,10 @@ interface CompileOptions {
 	// Allow the selector to open with a combinator, as `@scope` does.
 	relative?: boolean;
 
+	// A user-agent sheet's selector, which may name the internal
+	// pseudo-classes.
+	internal?: boolean;
+
 	// `&` is allowed inside a style rule and nowhere else. It selects
 	// nothing on its own; the rule it is nested in gives it something to
 	// refer to.
@@ -554,6 +585,7 @@ interface Compiling {
 	namespaces: SelectorNamespaces | null;
 	pseudoElements: boolean;
 	nesting: boolean;
+	internal: boolean;
 	nested?: boolean;
 	// How many functional pseudo-classes the selector is inside.
 	depth?: number;
@@ -566,6 +598,8 @@ const GRAMMAR_ONLY: CompileOptions = {
 	namespaces: null,
 	pseudoElements: true,
 	nesting: true,
+	// Whose sheet the text is from is not this check's to know.
+	internal: true,
 	// `@scope` lets a rule open with a combinator. Anywhere else such a
 	// rule parses as a selector and then selects nothing, since there is no
 	// root for it to be relative to.
@@ -647,6 +681,7 @@ function compileList(
 			: options.namespaces,
 		pseudoElements: options.pseudoElements ?? false,
 		nesting: options.nesting ?? false,
+		internal: options.internal ?? false,
 	};
 	const compiled: CompiledComplex[] = [];
 	for (const selector of getChildren(list)) {
@@ -1323,6 +1358,10 @@ const PSEUDO_CLASS_TESTS: Readonly<Record<string, Predicate>> = {
 	modal: (element) =>
 		isModalDialog(element) || isFullscreenElement(element),
 	"popover-open": (element) => isShowingPopover(element),
+	"-termdom-native-appearance": (element) =>
+		readUsedAppearance(element) === "native",
+	"-termdom-primitive-appearance": (element) =>
+		readUsedAppearance(element) === "primitive",
 	fullscreen: (element) => isFullscreenElement(element),
 	defined: (element) => isDefinedElement(element),
 	open: (element) => isOpenElement(element),
@@ -1371,7 +1410,10 @@ function compilePseudoClass(
 		compilePseudoElement(part, compound, compiling);
 		return;
 	}
-	if (!PSEUDO_CLASSES.has(name)) {
+	if (
+		!PSEUDO_CLASSES.has(name) ||
+		(INTERNAL_PSEUDO_CLASSES.has(name) && !compiling.internal)
+	) {
 		throw new SelectorError(`unknown pseudo-class :${name}`);
 	}
 	if (ARGUMENTLESS_PSEUDO_CLASSES.has(name) && args.length !== 0) {
@@ -2429,7 +2471,9 @@ function getCacheKey(text: string, options: CompileOptions): string {
 			.join(" ");
 	return `${namespaces?.default ?? ""} ${map} ${
 		options.pseudoElements ? "p" : ""
-	}${options.relative ? "r" : ""}${options.nesting ? "n" : ""} ${text}`;
+	}${options.relative ? "r" : ""}${options.nesting ? "n" : ""}${
+		options.internal ? "i" : ""
+	} ${text}`;
 }
 
 /**

@@ -16,6 +16,7 @@ import {
 	type HasResults,
 	matchesCompiled,
 	matchesCompound,
+	namesInternalPseudoClass,
 	namespacePrefixesDeclared,
 	opensWithCombinator,
 	parsePseudoElementArgument,
@@ -25,6 +26,7 @@ import {
 	selectAllCompiled,
 	type SelectorNamespaces,
 	serializeSelectorList,
+	setUsedAppearanceReader,
 	type SiblingIndexes,
 	splitSelectorList,
 	writesCombinator,
@@ -1081,7 +1083,9 @@ function supportsOperandMatches(
 	// the cascade's own selector parser decides.
 	if (part.type === "FeatureFunction" && part.feature === "selector") {
 		const selector = getSlice(part.value);
-		return selector !== null && parseSelectorList(selector) !== null;
+		return selector !== null &&
+			parseSelectorList(selector) !== null &&
+			!namesInternalPseudoClass(selector);
 	}
 	return false;
 }
@@ -8044,6 +8048,17 @@ export class Cascade {
 
 	// Set by the layout engine when geometry changed under the used values.
 	usedStale: boolean;
+
+	// What each control is drawn with, by the styles as they stand: its
+	// native appearance, a devolved one or its primitive one.
+	usedAppearances: WeakMap<Element, UsedAppearance>;
+	// The controls being worked out, for which no rule's test of the
+	// answer holds yet.
+	resolvingAppearances: Set<Element>;
+	// What each control restyled since the last layout was drawn with, to
+	// compare once the styles have settled, and whether every control was.
+	staleAppearances: Map<Element, UsedAppearance>;
+	appearancesBefore: WeakMap<Element, UsedAppearance> | null;
 	// What each media condition the rules were read under answered, and
 	// whether a style ever read the viewport's size.
 	mediaResults: Map<string, boolean>;
@@ -8116,6 +8131,10 @@ export class Cascade {
 		this.siblingIndexesForMatching = null;
 		this.filteredSiblingsForMatching = null;
 		this.usedStale = true;
+		this.usedAppearances = new WeakMap();
+		this.resolvingAppearances = new Set();
+		this.staleAppearances = new Map();
+		this.appearancesBefore = null;
 		this.mediaResults = new Map();
 		this.viewportRead = false;
 		this.noteViewportRead = () => {
@@ -10007,6 +10026,9 @@ function flushCascadeStyle(cascade: Cascade): void {
  * otherwise throws, naming it.
  */
 export function checkStylesFromScratch(cascade: Cascade): void {
+	// What layout reads: a control whose appearance changed restyles its
+	// parts as layout begins.
+	settleAppearances(cascade);
 	const elements: Element[] =
 		[...cascade.document.querySelectorAll("*")] as Element[];
 	for (const root of cascade.shadowRoots) {
@@ -10044,6 +10066,8 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		uncheckedCounters: cascade.uncheckedCounters,
 		sharedRoot: cascade.sharedRoot,
 		passedTokens: cascade.passedTokens,
+		usedAppearances: cascade.usedAppearances,
+		appearancesBefore: cascade.appearancesBefore,
 	};
 	dropCache(cascade);
 	cascade.droppedStyles = [];
@@ -10082,6 +10106,8 @@ interface DroppedStyles {
 
 function dropCache(cascade: Cascade): void {
 	// Every computed style ever handed out re-resolves on its next read.
+	cascade.appearancesBefore ??= cascade.usedAppearances;
+	cascade.usedAppearances = new WeakMap();
 	cascade.siblingIndexesForMatching = null;
 	cascade.filteredSiblingsForMatching = null;
 	cascade.currentDeclarations = new WeakSet<object>();
@@ -13105,6 +13131,285 @@ function hasSiblingKey(keys: KeySet, element: Element): boolean {
 	return false;
 }
 
+/**
+ * What a control is drawn with (css-ui-4 §7.2). "native" is the look the
+ * default sheet gives it, "primitive" what appearance: none leaves, and
+ * "devolved" a control the page gave a border or a background of its
+ * own. Null for an element that is no control.
+ */
+export type UsedAppearance = "native" | "devolved" | "primitive";
+
+// The controls that can have a native appearance (HTML §15.5.1), and
+// whether a border or background from the page takes it away. HTML has
+// meter and progress devolve too. Here they keep their bars, as a
+// checkbox keeps its mark, until appearance: none.
+function getWidgetKind(element: Element): "devolves" | "keeps" | null {
+	if (getNamespace(element) !== HTML_NAMESPACE) {
+		return null;
+	}
+	switch (getLocalName(element)) {
+		case "button":
+		case "select":
+		case "textarea":
+			return "devolves";
+		case "meter":
+		case "progress":
+			return "keeps";
+		case "input": {
+			const type = toASCIILowercase(getAttributeValue(element, "type") ?? "");
+			return type === "checkbox" || type === "radio" || type === "range"
+				? "keeps"
+				: "devolves";
+		}
+		default:
+			return null;
+	}
+}
+
+// css-ui-4 §7.2.1. A block holds a shorthand, `all` included, as the
+// longhands it sets.
+const APPEARANCE_DISABLING = new Set([
+	"background-color",
+	"background-image",
+	"background-attachment",
+	"background-position",
+	"background-position-x",
+	"background-position-y",
+	"background-clip",
+	"background-origin",
+	"background-size",
+	"border-image-source",
+	"border-image-slice",
+	"border-image-width",
+	"border-image-outset",
+	"border-image-repeat",
+	"border-top-left-radius",
+	"border-top-right-radius",
+	"border-bottom-right-radius",
+	"border-bottom-left-radius",
+	"border-start-start-radius",
+	"border-start-end-radius",
+	"border-end-start-radius",
+	"border-end-end-radius",
+]);
+for (
+	const side of [
+		"top",
+		"right",
+		"bottom",
+		"left",
+		"block-start",
+		"block-end",
+		"inline-start",
+		"inline-end",
+	]
+) {
+	for (const part of ["color", "style", "width"]) {
+		APPEARANCE_DISABLING.add(`border-${side}-${part}`);
+	}
+}
+
+const NOT_DISABLING = 0;
+const DISABLING = 1;
+const DISABLING_WITH_REVERT = 2;
+const disablingBlocks = new WeakMap<object, number>();
+
+function getBlockDisabling(block: CSSValues.DeclarationBlock): number {
+	let disabling = disablingBlocks.get(block);
+	if (disabling === undefined) {
+		disabling = NOT_DISABLING;
+		for (const name in block.declarations) {
+			if (!APPEARANCE_DISABLING.has(name)) {
+				continue;
+			}
+			if (isRevert(block.declarations[name])) {
+				disabling = DISABLING_WITH_REVERT;
+				break;
+			}
+			disabling = DISABLING;
+		}
+		disablingBlocks.set(block, disabling);
+	}
+	return disabling;
+}
+
+function isRevert(value: string): boolean {
+	const keyword = toASCIILowercase(value.trim());
+	return keyword === "revert" || keyword === "revert-layer";
+}
+
+// Whether the page's own declarations, cascaded among themselves, leave
+// a value for a property that disables native appearance, once a revert
+// has gone back to the user agent's and a revert-layer to the layer
+// before (css-ui-4 §7.2.1). The value itself is not looked at.
+function disablesNativeAppearance(
+	rules: readonly ParsedCSSRule[],
+	inline: CSSValues.DeclarationBlock,
+): boolean {
+	let reverts = false;
+	let disables = false;
+	const blocks: Array<{block: CSSValues.DeclarationBlock; layer: number}> = [];
+	for (let index = 0; index < rules.length; index++) {
+		const rule = rules[index];
+		if (rule.origin !== "author") {
+			continue;
+		}
+		const disabling = getBlockDisabling(rule.block);
+		if (disabling !== NOT_DISABLING) {
+			disables = true;
+			reverts ||= disabling === DISABLING_WITH_REVERT;
+			blocks.push({block: rule.block, layer: rule.layerRank});
+		}
+	}
+	const disabling = getBlockDisabling(inline);
+	if (disabling !== NOT_DISABLING) {
+		disables = true;
+		reverts ||= disabling === DISABLING_WITH_REVERT;
+		// A style attribute is above every layer.
+		blocks.push({block: inline, layer: Infinity});
+	}
+	if (!disables || !reverts) {
+		return disables;
+	}
+	// Each property's declarations, later ones winning as the rules are
+	// ordered, an important one over a normal one and from the earliest
+	// layer first.
+	const declared = new Map<
+		string,
+		Array<{value: string; rank: number; layer: number; important: boolean}>
+	>();
+	for (let order = 0; order < blocks.length; order++) {
+		const {block, layer} = blocks[order];
+		for (const name in block.declarations) {
+			const important = block.important[name] === true;
+			if (!APPEARANCE_DISABLING.has(name)) {
+				continue;
+			}
+			let list = declared.get(name);
+			if (list === undefined) {
+				declared.set(name, (list = []));
+			}
+			list.push({
+				value: toASCIILowercase(block.declarations[name].trim()),
+				important,
+				layer,
+				rank: important
+					? (layer === Infinity ? 3e9 : 2e9 - layer)
+					: layer === Infinity ? 1e9 : layer,
+			});
+		}
+	}
+	for (const list of declared.values()) {
+		let from = list;
+		while (from.length > 0) {
+			let winner = from[0];
+			for (let index = 1; index < from.length; index++) {
+				if (from[index].rank >= winner.rank) {
+					winner = from[index];
+				}
+			}
+			if (winner.value === "revert") {
+				break;
+			}
+			if (winner.value !== "revert-layer") {
+				return true;
+			}
+			const {layer, important} = winner;
+			from = from.filter((each) =>
+				each.layer !== layer || each.important !== important);
+		}
+	}
+	return false;
+}
+
+/** The appearance a control is drawn with, or null for what is none. */
+export function getUsedAppearance(element: Element): UsedAppearance | null {
+	const kind = getWidgetKind(element);
+	if (kind === null) {
+		return null;
+	}
+	const document = getOwnerDocument(element);
+	const cascade = document ? documentCascades.get(document) : undefined;
+	if (cascade === undefined) {
+		return null;
+	}
+	let used = cascade.usedAppearances.get(element);
+	if (used !== undefined) {
+		return used;
+	}
+	// A rule that tests the answer is not among the rules that decide it.
+	if (cascade.resolvingAppearances.has(element)) {
+		return null;
+	}
+	parseStylesheetsIfStale(cascade);
+	cascade.resolvingAppearances.add(element);
+	let rules: ParsedCSSRule[];
+	try {
+		rules = getMatchingRules(cascade, element);
+	} finally {
+		cascade.resolvingAppearances.delete(element);
+	}
+	const read = (): string => _(new ComputedStyleDeclaration(element, rules))
+		._computedValue("appearance");
+	const appearance = isInRealm(null) ? read() : runInRealm(null, read);
+	used = appearance === "none"
+		? "primitive"
+		: kind === "devolves" &&
+				disablesNativeAppearance(rules, readInlineBlock(element))
+		? "devolved"
+		: "native";
+	cascade.usedAppearances.set(element, used);
+	return used;
+}
+
+setUsedAppearanceReader(getUsedAppearance);
+
+const WIDGET_SELECTOR = "button, input, select, textarea, meter, progress";
+
+// A control whose used appearance changed is drawn by other rules: its
+// own, its pseudo-elements' and those of the parts inside it. A change
+// that seemed to touch paint alone, a background from the page, moves
+// boxes when the brackets it replaces go.
+function settleAppearances(cascade: Cascade): void {
+	const before = cascade.appearancesBefore;
+	if (before === null && cascade.staleAppearances.size === 0) {
+		return;
+	}
+	const stale = [...cascade.staleAppearances];
+	cascade.staleAppearances.clear();
+	cascade.appearancesBefore = null;
+	// The first layout builds every box from the styles as they are.
+	if (!cascade.layout.built) {
+		return;
+	}
+	if (before !== null) {
+		const roots: ParentNode[] = [cascade.document, ...cascade.shadowRoots];
+		for (const root of roots) {
+			for (const control of root.querySelectorAll(WIDGET_SELECTOR)) {
+				const was = before.get(control);
+				if (was !== undefined) {
+					stale.push([control, was]);
+				}
+			}
+		}
+	}
+	for (const [control, was] of stale) {
+		if (!control.isConnected || getUsedAppearance(control) === was) {
+			continue;
+		}
+		invalidateElementCaches(cascade, control);
+		attachPseudoElementsToElement(cascade, control);
+		const shadow = getShadowRoot(control);
+		if (shadow !== null) {
+			for (const part of shadow.querySelectorAll("*")) {
+				invalidateElementCaches(cascade, part);
+				attachPseudoElementsToElement(cascade, part);
+			}
+		}
+		cascade.layout.invalidateFrame();
+	}
+}
+
 function invalidateElementCaches(
 	cascade: Cascade,
 	element: Element,
@@ -13138,6 +13443,13 @@ function invalidateElementCaches(
 	cascade.computedStyleCache.delete(element);
 	forgetLastRead(element);
 	cascade.hasResults = null;
+	const appearance = cascade.usedAppearances.get(element);
+	if (appearance !== undefined) {
+		cascade.usedAppearances.delete(element);
+		if (!cascade.staleAppearances.has(element)) {
+			cascade.staleAppearances.set(element, appearance);
+		}
+	}
 	dropPseudoStyles(cascade, element);
 	cascade.counterSets.delete(element);
 	cascade.counterEnds.delete(element);
@@ -14210,7 +14522,12 @@ function parseStyleRule(
 		.map((selector) =>
 			parent === null ? selector : resolveNestedSelector(selector, parent),
 		);
+	// One selector a page may not write makes its whole list invalid.
+	const internal = uaOriginSheet || (scope != null && isUAShadowTree(scope));
 	for (const selector of selectors) {
+		if (!internal && selectors.some(namesInternalPseudoClass)) {
+			break;
+		}
 		parseSelector(
 			cascade,
 			selector,
@@ -15330,6 +15647,7 @@ function parseSelector(
 			namespaces,
 			relative: true,
 			pseudoElements: true,
+			internal: uaOriginSheet || (scope != null && isUAShadowTree(scope)),
 		});
 	} catch (_err) {
 		// Only the shape of a sheet's selector was checked when the rule was
@@ -16477,6 +16795,7 @@ export function settleBeforeLayout(document: Document): void {
 	if (cascade.pseudoElementsPending) {
 		attachEveryPseudoElement(cascade);
 	}
+	settleAppearances(cascade);
 	refreshCounters(cascade);
 }
 
