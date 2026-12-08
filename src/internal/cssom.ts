@@ -992,6 +992,23 @@ function supportsCondition(text: string): boolean {
 	return supportsConditionMatches(nodes[0], text);
 }
 
+// What an @supports rule's condition answers, which nothing can change
+// while the engine runs, so each condition is asked once.
+const supportsAnswers = new Map<string, boolean>();
+
+function supportsRuleMatches(rule: CSSSupportsRule): boolean {
+	const condition = rule.conditionText;
+	let answer = supportsAnswers.get(condition);
+	if (answer === undefined) {
+		answer = supportsCondition(condition);
+		if (supportsAnswers.size >= 512) {
+			supportsAnswers.clear();
+		}
+		supportsAnswers.set(condition, answer);
+	}
+	return answer;
+}
+
 // css-conditional-3's grammar is narrow: `not` opens its own condition,
 // a joined condition uses `and` throughout or `or` throughout, and
 // operands and joiners alternate. A condition outside that grammar
@@ -13438,7 +13455,9 @@ function parseStyleSheet(
 				parseStyleSheet(cascade, rule, scope, uaOrigin, context);
 			}
 		} else if (implementsInterface(rule, CSSSupportsRule)) {
-			parseStyleSheet(cascade, rule, scope, uaOrigin, context);
+			if (supportsRuleMatches(rule)) {
+				parseStyleSheet(cascade, rule, scope, uaOrigin, context);
+			}
 		} else if (implementsInterface(rule, CSSLayerStatementRule)) {
 			// `@layer a, b;` declares layer order and nothing else.
 			for (const name of rule.nameList) {
@@ -14013,7 +14032,9 @@ function parseNestedRules(
 				parseNestedRules(cascade, rule, parent, scope, uaOriginSheet, context);
 			}
 		} else if (implementsInterface(rule, CSSSupportsRule)) {
-			parseNestedRules(cascade, rule, parent, scope, uaOriginSheet, context);
+			if (supportsRuleMatches(rule)) {
+				parseNestedRules(cascade, rule, parent, scope, uaOriginSheet, context);
+			}
 		} else if (implementsInterface(rule, CSSLayerBlockRule)) {
 			const layer = rule.name
 				? declareLayer(cascade, context.layer, rule.name)
