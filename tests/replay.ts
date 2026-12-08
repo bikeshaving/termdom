@@ -307,9 +307,17 @@ const TMUX = process.env.TERMDOM_TMUX ?? "tmux";
 
 function findTmux(): string | null {
 	const found = spawnSync(TMUX, ["-V"], {encoding: "utf8"});
-	return found.status === 0
+	if (found.status !== 0) {
+		return `${TMUX} could not run: ${found.error?.message ?? found.stderr.trim()}`;
+	}
+	// bracket_paste_flag is new in 3.7.
+	const version = /(\d+)\.(\d+)/.exec(found.stdout);
+	const [major, minor] = version === null
+		? [0, 0]
+		: version.slice(1).map(Number);
+	return major > 3 || (major === 3 && minor >= 7)
 		? null
-		: `${TMUX} could not run: ${found.error?.message ?? found.stderr.trim()}`;
+		: `${found.stdout.trim()} cannot say whether bracketed paste is on (3.7 or later can)`;
 }
 
 // tmux's own formats for what a pane has set. It has none for focus
