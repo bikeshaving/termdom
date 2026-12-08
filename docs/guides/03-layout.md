@@ -66,6 +66,29 @@ columns gives 27, 26, and 27.
 `<table>`, `<tr>`, and `<td>` lay out as a table, with shared column
 widths, `colspan`, `rowspan`, and `border-collapse`.
 
+## Floats
+
+`float: left` and `right` take a box out of the flow and put it at that
+side, and the lines beside it wrap around it. A float inside a paragraph
+goes at the line it is met on when it fits there, or below that line.
+`float: inline-start` and `inline-end` follow the direction.
+
+`clear` moves a box or a float below the floats on the sides it names.
+A box that roots its own formatting context, such as one with
+`overflow: hidden`, a table, or a block image, sits beside floats
+rather than under them, narrowed to the room left, and grows to hold
+the floats inside it, so the usual clearfix patterns work.
+
+Floats land on whole cells. A float's margin box is rounded to whole
+columns and rows, half a cell or more counting as a whole one, and the
+text beside it starts at the next column, so a float and its text fill
+the line with no gap or overlap. A float under half a cell wide takes
+no room.
+
+`float` does nothing on a flex or grid item, an absolutely positioned
+box, or on `<html>` and `<body>`. `shape-outside` is not supported, so
+text wraps around a float's margin box.
+
 ## Text
 
 Text wraps at its box's width. `white-space`, `word-break`, and
@@ -118,5 +141,5 @@ renders TeX through KaTeX's MathML output.
 
 ## Not implemented
 
-Floats, `subgrid`, and masonry. The
+`subgrid`, masonry, and `shape-outside`. The
 [compatibility matrix](/compatibility/) has the full list.

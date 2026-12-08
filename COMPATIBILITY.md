@@ -7,7 +7,7 @@ properties. Every row is a probe -- the feature applied to a real
 document and rendered, with the row recording whether the output
 changed.
 
-214 features supported, 25 probed and unsupported,
+216 features supported, 23 probed and unsupported,
 150 CSS properties not applicable to a character grid,
 128 applicable and not implemented,
 10 not yet probed.
@@ -152,8 +152,8 @@ changed.
 | `transform` | yes |
 | `isolation` | yes |
 | `clip-path` | yes |
-| `float` | no (no effect) |
-| `clear` | no (no effect) |
+| `float` | yes |
+| `clear` | yes |
 | `overflow` | yes |
 | `overflow-x` | yes |
 | `overflow-y` | yes |
