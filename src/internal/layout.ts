@@ -22,6 +22,7 @@ import {
 	readStyleAgain,
 	replayStyleReads,
 	resolveLength,
+	settleBeforeLayout,
 	type StyleGroup,
 	toCellLength,
 	toWholeCells,
@@ -7008,6 +7009,9 @@ export class Layout {
 	}
 
 	runLayoutPass(): void {
+		if (this.rootElement.ownerDocument !== null) {
+			settleBeforeLayout(this.rootElement.ownerDocument);
+		}
 		this.pass++;
 		// Built on the first pass, not at construction. The engine is
 		// constructed before the cascade that provides display exists.

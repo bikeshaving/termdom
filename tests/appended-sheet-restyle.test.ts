@@ -8,6 +8,7 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {getStyleKey} from "../src/internal/cssom.ts";
+import {pseudoElementCount} from "../src/internal/dom.ts";
 import {MockProcess, nextFrame} from "./test-utils.ts";
 
 const PROPERTIES = [
@@ -286,6 +287,61 @@ test("an element out of the document while a sheet is appended takes the sheet's
 	await nextFrame(dom);
 	document.getElementById("home")!.append(a);
 	expect(dom.window.getComputedStyle(a).color).toBe(RED);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("sheets added before the first frame give no element a pseudo-element until that frame, which draws what a fresh document draws", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 30});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html:
+			"<style>body { counter-reset: n } .n { counter-increment: n }</style>" +
+			"<p class=n>a</p><ol><li>x</li><li class=n>y</li></ol><p class=n>b</p>",
+	});
+	const document = dom.document as unknown as Document;
+	addSheet(document, ".n::before { content: counter(n) \". \" }");
+	addSheet(
+		document,
+		"ol { list-style-position: inside } p::after { content: \"!\" }",
+	);
+	await Promise.resolve();
+	const added = document.createElement("p");
+	added.className = "n";
+	added.textContent = "c";
+	document.body.append(added);
+	const elements = [...document.body.querySelectorAll("*")];
+	await Promise.resolve();
+	expect(elements.map((element) => pseudoElementCount(element))).toEqual(
+		elements.map(() => 0),
+	);
+	dom.attach();
+	await nextFrame(dom);
+	expect(pseudoElementCount(added)).toBe(2);
+	expect(plain(terminal)).toEqual([
+		"1. a!",
+		"    1. x",
+		"    2. 2. y",
+		"3. b!",
+		"4. c!",
+	]);
+	await expectAsFresh(dom, terminal);
+	dom.dispose();
+});
+
+test("a style read before the first frame follows a sheet added after it", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html: "<p class=a id=a>a</p>",
+	});
+	const document = dom.document as unknown as Document;
+	const a = document.getElementById("a")!;
+	expect(dom.window.getComputedStyle(a).color).not.toBe(RED);
+	addSheet(document, ".a { color: red }");
+	await Promise.resolve();
+	expect(dom.window.getComputedStyle(a).color).toBe(RED);
+	dom.attach();
 	await expectAsFresh(dom, terminal);
 	dom.dispose();
 });

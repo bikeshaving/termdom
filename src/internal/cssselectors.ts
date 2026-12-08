@@ -1091,6 +1091,7 @@ function compileType(
 			return true;
 		}
 		return (
+			elementLocal.length === local.length &&
 			elementNamespace === HTML_NAMESPACE &&
 			isHTMLNode(element) &&
 			toASCIILowercase(elementLocal) === folded
@@ -1184,7 +1185,12 @@ function compileAttribute(
 				continue;
 			}
 			const name = attribute.extra.localName;
-			if (name === local || (fold && toASCIILowercase(name) === folded)) {
+			if (
+				name === local ||
+				(fold &&
+					name.length === local.length &&
+					toASCIILowercase(name) === folded)
+			) {
 				return attribute.extra.value;
 			}
 		}

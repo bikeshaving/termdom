@@ -1253,3 +1253,16 @@ test("a CodeMirror editor in a tab panel no slot takes goes on editing without b
 	}
 	await dom.dispose();
 });
+
+test("a UA ::before reaches a shadow tree built before the first frame", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 3});
+	const dom = new TermDOM({transport: terminal.transport});
+	const document = dom.document;
+	document.body.innerHTML = "<x-card id=c></x-card><button>light</button>";
+	document.getElementById("c")!.attachShadow({mode: "open"}).innerHTML =
+		"<button>inner</button>";
+	dom.attach();
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toContain("[ inner ][ light ]");
+	dom.dispose();
+});
