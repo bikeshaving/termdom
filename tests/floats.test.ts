@@ -740,6 +740,18 @@ test("an inline box split around a float reports a rect for each line", async ()
 	page.dom.dispose();
 });
 
+test("an absolute box after a float takes its static position from the flow, not the float", async () => {
+	const page = await render(
+		BASE +
+			"<div style='position:relative'>" +
+			"<div style='float:left;width:80px;height:64px'>F</div>" +
+			"<div id=abs style='position:absolute'>A</div><div id=inflow>inflow</div></div>",
+	);
+	expect(page.rect("abs")).toEqual([0, 0, 8, 16]);
+	expect(page.rect("inflow")).toEqual([0, 0, 480, 16]);
+	page.dom.dispose();
+});
+
 test("offset geometry of a float reads where it was placed", async () => {
 	const page = await render(
 		BASE +
