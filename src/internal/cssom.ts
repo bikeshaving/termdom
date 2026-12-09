@@ -4411,7 +4411,7 @@ function getSheet(element: Element): CSSStyleSheet {
 			if (isShadowRoot(root)) {
 				syncShadowRoot(cascade, root);
 			} else {
-				cascade.syncStylesheets();
+				cascade.stylesheetEdited();
 			}
 		});
 		elementSheets.set(element, sheet);
@@ -7855,6 +7855,8 @@ export class Cascade {
 	// Every rule was read again since the boxes were last built from the
 	// root.
 	boxesPredateParse: boolean;
+	// Sheets edited through the CSSOM since the last layout.
+	sheetsEdited: boolean;
 	// Every element holding a pseudo-element node, so a sheet change
 	// reconsiders them without walking the document.
 	pseudoHosts: Set<Element>;
@@ -8032,6 +8034,7 @@ export class Cascade {
 		this.scopedTrees = new WeakSet();
 		this.stylesheetsDirty = false;
 		this.boxesPredateParse = false;
+		this.sheetsEdited = false;
 		this.parsing = false;
 		this.pseudoHosts = new Set();
 		this.pseudoElementsPending = false;
@@ -8377,6 +8380,19 @@ export class Cascade {
 		if (body) {
 			this.layout.invalidate(body);
 		}
+	}
+
+	// A rule inserted or deleted through the CSSOM, often one of many in a
+	// row: the sheets parse at the next read, and the boxes are rebuilt
+	// once, before the next layout.
+	stylesheetEdited(): void {
+		if (this.parsing) {
+			return;
+		}
+		this.stylesheetsDirty = true;
+		this.sheetsEdited = true;
+		dropCache(this);
+		this.layout.invalidateFrame();
 	}
 }
 
@@ -16236,6 +16252,15 @@ export function settleBeforeLayout(document: Document): void {
 	cascade.warmCounters = new WeakMap();
 		cascade.warmCursor = null;
 		cascade.warmAgain = new Set();
+	}
+	if (cascade.sheetsEdited) {
+		cascade.sheetsEdited = false;
+		parseStylesheetsIfStale(cascade);
+		const body = cascade.document.body;
+		cascade.boxesPredateParse = false;
+		if (body) {
+			cascade.layout.invalidate(body);
+		}
 	}
 	if (cascade.pseudoElementsPending) {
 		attachEveryPseudoElement(cascade);

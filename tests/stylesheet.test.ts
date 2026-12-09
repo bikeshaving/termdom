@@ -833,3 +833,37 @@ test("a <style> taken out of its tree leaves its sheet with no owner", () => {
 
 	termdom.dispose();
 });
+
+// Edits parse at the next read and rebuild the boxes once before the next
+// layout, so a run of edits with no read between them costs one rebuild.
+test("rules inserted and deleted through the CSSOM move boxes at the next read and the next frame", async () => {
+	const terminal = new MockProcess({rows: 10, cols: 40});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+	});
+	const {document, window} = dom;
+	document.body.innerHTML =
+		"<style>#d { width: 80px }</style><div id=d>x</div><p id=p>para</p>";
+	await nextFrame(dom);
+	const d = document.getElementById("d")!;
+	const sheet = document.querySelector("style")!.sheet!;
+	sheet.insertRule("#d { width: 160px }", 1);
+	expect(window.getComputedStyle(d).width).toBe("160px");
+	expect(d.getBoundingClientRect().width).toBe(160);
+	sheet.insertRule("#p { display: none }", 0);
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).not.toContain("para");
+	for (let i = 0; i < 50; i++) {
+		sheet.insertRule("#p { color: red }", 1);
+	}
+	for (let i = 0; i < 50; i++) {
+		sheet.deleteRule(1);
+	}
+	sheet.deleteRule(0);
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).toContain("para");
+	sheet.deleteRule(1);
+	expect(d.getBoundingClientRect().width).toBe(80);
+	dom.dispose();
+});
