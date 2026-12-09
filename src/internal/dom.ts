@@ -17579,6 +17579,55 @@ export function getRunningProgram(
 	return program !== null && !program.exited ? program : null;
 }
 
+// Whether the pointer can be over the element: it has a box, and shows.
+function takesPointer(attached: Document, element: Element): boolean {
+	return _(attached).extra.layout.contentRect(element) !== null &&
+		getComputedValue(element, "visibility") === "visible";
+}
+
+/**
+ * Whether a program drawn in the document asked for the pointer's motion
+ * with no button held (1003), which its terminal is then asked for.
+ */
+export function programsWantMotion(document: globalThis.Document): boolean {
+	const programEmbeds = _(document as Document).extra.programEmbeds;
+	for (const embed of programEmbeds) {
+		if (_(embed).extra.program === null) {
+			programEmbeds.delete(embed);
+		} else if (
+			getRunningProgram(embed)?.terminal.mouseTracking === 1003 &&
+			takesPointer(document as Document, embed)
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * The documents drawn in the document's frames, and in theirs, each with
+ * its cascade.
+ */
+export function getDrawnFrameDocuments(
+	document: globalThis.Document,
+): Array<{document: globalThis.Document; cascade: Cascade}> {
+	const found: Array<{document: globalThis.Document; cascade: Cascade}> = [];
+	const drawnFrames = _(document as Document).extra.drawnFrames;
+	for (const frame of drawnFrames) {
+		const inner = getDrawnFrameDocument(frame) as
+			globalThis.Document | null;
+		if (inner === null) {
+			drawnFrames.delete(frame);
+		} else if (takesPointer(document as Document, frame)) {
+			found.push({
+				document: inner,
+				cascade: _(inner as Document).extra.cascade,
+			}, ...getDrawnFrameDocuments(inner));
+		}
+	}
+	return found;
+}
+
 /**
  * Whether keys go to a program now: the focused element is an embed whose
  * program is running. It takes Ctrl+C, as a terminal's program would.
@@ -17775,6 +17824,7 @@ function startProgram(embed: HTMLEmbedElement): void {
 	);
 	program.setScrollback(getScrollbackLimit(embed));
 	slots.extra.program = program;
+	attachedSlots.extra.programEmbeds.add(embed);
 	program.sendFocus(
 		getFocusedElement(slots.document) === embed &&
 		hasSystemFocus(slots.document),
@@ -19637,6 +19687,7 @@ function ensureFrameRenderer(frame: HTMLIFrameElement): void {
 			parent,
 			() => frameChanged(frame),
 		);
+		_(parent).extra.drawnFrames.add(frame);
 	}
 }
 
@@ -29009,6 +29060,10 @@ export interface DocumentExtra extends NodeExtra {
 	// none may run: the ptyEmbeds option is "none", the runtime has no
 	// pseudo-terminal, or the document is a frame's.
 	pty: PTYSpawner | "none" | "unavailable" | "framed";
+	// The embeds whose programs the document started.
+	programEmbeds: Set<HTMLEmbedElement>;
+	// The iframes whose documents the document's engine draws.
+	drawnFrames: Set<HTMLIFrameElement>;
 	load: ResourceLoader;
 	loadSignal: globalThis.AbortSignal;
 	// Whether the document's policies let an element's inline handler run.
@@ -38908,6 +38963,8 @@ export function attachDocument(
 	attachedSlots.extra.images = images;
 	attachedSlots.extra.canvas = canvas;
 	attachedSlots.extra.pty = engine.pty;
+	attachedSlots.extra.programEmbeds = new Set();
+	attachedSlots.extra.drawnFrames = new Set();
 	attachedSlots.extra.pendingCaretReveal = null;
 	attachedSlots.extra.pendingEditingReveal = null;
 	for (const type of ["input", "select", "change", "selectionchange"]) {

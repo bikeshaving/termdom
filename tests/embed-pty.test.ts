@@ -633,9 +633,16 @@ test("a program's kitty image goes to a terminal with kitty graphics as one of t
 // A TermDOM page run as the program, as a Parkour tab runs one: what it
 // writes is the program's output, and what the embed sends it is its
 // terminal's input.
-function pageSpawner(html: string): {spawn: PTYSpawner; pages: TermDOM[]} {
+// The page's own embeds run `inner`, where one is given.
+function pageSpawner(
+	html: string,
+	inner?: PTYSpawner,
+): {spawn: PTYSpawner; pages: TermDOM[]} {
 	const pages: TermDOM[] = [];
-	const spawn: PTYSpawner = (_command, options) => {
+	const spawn: PTYSpawner = (command, options) => {
+		if (inner !== undefined && command !== "page") {
+			return inner(command, options);
+		}
 		let input!: ReadableStreamDefaultController<string>;
 		const transport = {
 			cols: options.cols,
@@ -660,6 +667,7 @@ function pageSpawner(html: string): {spawn: PTYSpawner; pages: TermDOM[]} {
 				transport,
 				colorDepth: "rgb",
 				csp: "img-src data:",
+				...(inner === undefined ? {} : {ptyEmbeds: "auto" as const}),
 			});
 			page.attach();
 			page.document.body.innerHTML = html;
@@ -1838,5 +1846,286 @@ test("a drag from an embed starts no selection in the document", async () => {
 	await settle(dom);
 	expect(dom.window.getSelection()!.toString()).toContain("host text");
 	expect(dom.window.getSelection()!.toString()).toContain("foot");
+	await dom.dispose();
+});
+
+const HOVER_PAGE =
+	"<style>#t:hover ~ #out { display: none }</style>" +
+	`<p id="t">target here</p><p id="out">idle marker</p>`;
+
+test("a page in an embed is hovered through its host, which has no hover of its own", async () => {
+	const {spawn, pages} = pageSpawner(HOVER_PAGE);
+	const {dom, terminal, document} = await mount(
+		`<p>chrome</p><embed type="application/x-pty" src="page" width="30" height="6" style="display: block">`,
+		spawn,
+	);
+	await dom.attach();
+	const visible = (): string => terminal.getVisibleText();
+	await until(() => visible().includes("idle marker"));
+	expect(visible()).toContain("target here");
+	const page = pages[0].document;
+	const box = document.querySelector("embed")!.getBoundingClientRect();
+	const target = page.getElementById("t")!.getBoundingClientRect();
+	const col = Math.round(box.left + target.left) + 3;
+	const row = Math.round(box.top + target.top) + 1;
+	await send(terminal, `\x1b[<35;${col};${row}M`);
+	await send(terminal, `\x1b[<35;${col + 1};${row}M`);
+	await until(() => !visible().includes("idle marker"));
+	expect(page.getElementById("t")!.matches(":hover")).toBe(true);
+	expect(visible()).not.toContain("idle marker");
+	await dom.dispose();
+});
+
+// How many times each of DECSET and DECRST 1003 was written.
+function motionAsks(output: string): [number, number] {
+	return [
+		output.split("\x1b[?1003h").length - 1,
+		output.split("\x1b[?1003l").length - 1,
+	];
+}
+
+test("the terminal is asked for motion while a program in a box asks for it, and no longer", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<embed type="application/x-pty" src="sh" width="10" height="3" style="display: block">`,
+		spawn,
+	);
+	await dom.attach();
+	await settle(dom);
+	const written = captureRawOutput(terminal);
+	const embed = document.querySelector("embed")!;
+	const say = async (data: string): Promise<[number, number]> => {
+		children.at(-1)!.options.onData(data);
+		await settle(dom);
+		return motionAsks(written());
+	};
+	const style = async (css: string): Promise<[number, number]> => {
+		embed.style.cssText = css;
+		await settle(dom);
+		return motionAsks(written());
+	};
+	expect(await say("\x1b[?1002h\x1b[?1006h")).toEqual([0, 0]);
+	expect(await say("\x1b[?1003h")).toEqual([1, 0]);
+	expect(await say("\x1b[?1003l")).toEqual([1, 1]);
+	expect(await say("\x1b[?1003h")).toEqual([2, 1]);
+	expect(await style("display: none")).toEqual([2, 2]);
+	expect(await style("display: block")).toEqual([3, 2]);
+	expect(await style("display: block; visibility: hidden")).toEqual([3, 3]);
+	expect(await style("display: block")).toEqual([4, 3]);
+	children[0].options.onExit(0, null);
+	await settle(dom);
+	expect(motionAsks(written())).toEqual([4, 4]);
+	embed.setAttribute("src", "again");
+	await settle(dom);
+	expect(await say("\x1b[?1003h")).toEqual([5, 4]);
+	embed.remove();
+	await settle(dom);
+	expect(motionAsks(written())).toEqual([5, 5]);
+	// A hover rule of the host's own keeps motion on whatever the program does.
+	document.body.innerHTML =
+		`<style>p:hover { color: red }</style><p>host</p><embed type="application/x-pty" src="sh" width="10" height="3">`;
+	await settle(dom);
+	expect(motionAsks(written())).toEqual([6, 5]);
+	expect(await say("\x1b[?1003h")).toEqual([6, 5]);
+	expect(await say("\x1b[?1003l")).toEqual([6, 5]);
+	await dom.dispose();
+});
+
+test("motion with no button reaches a program that asked for any motion, at its own cell, and only over its box", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<div style="height: 20px"></div><embed type="application/x-pty" src="sh" width="10" height="3" style="display: block; margin-left: 4px; border: 1px solid; padding: 1px 2px; box-sizing: content-box"><div style="height: 20px"></div>`,
+		spawn,
+	);
+	children[0].options.onData("\x1b[?1003h\x1b[?1006h");
+	dom.window.scrollTo(0, 15);
+	await settle(dom);
+	expect(dom.window.scrollY).toBe(15);
+	const box = document.querySelector("embed")!.getBoundingClientRect();
+	const left = Math.round(box.left) + 1 + 2 + 1;
+	const top = Math.round(box.top) + 1 + 1 + 1;
+	const moved = async (col: number, row: number): Promise<string[]> => {
+		children[0].written.length = 0;
+		await send(terminal, `\x1b[<35;${col};${row}M`);
+		await settle(dom);
+		return [...children[0].written];
+	};
+	expect(await moved(left, top)).toEqual(["\x1b[<35;1;1M"]);
+	expect(await moved(left + 9, top + 2)).toEqual(["\x1b[<35;10;3M"]);
+	expect(await moved(left + 4, top + 1)).toEqual(["\x1b[<35;5;2M"]);
+	// The padding, the border, and the page around the embed.
+	expect(await moved(left - 1, top)).toEqual([]);
+	expect(await moved(left + 10, top)).toEqual([]);
+	expect(await moved(left, top - 1)).toEqual([]);
+	expect(await moved(left, top + 3)).toEqual([]);
+	expect(await moved(left - 4, top)).toEqual([]);
+	expect(await moved(left, top + 6)).toEqual([]);
+	expect(await moved(1, 1)).toEqual([]);
+	await dom.dispose();
+});
+
+test("motion over what covers an embed is not its program's, and the embed is hovered as any element", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<div style="position: relative"><embed type="application/x-pty" src="sh" width="10" height="3" style="display: block"><div id="cover" style="position: absolute; left: 0; top: 0; width: 4px; height: 3px">menu</div></div>`,
+		spawn,
+	);
+	const embed = document.querySelector("embed")!;
+	const heard: string[] = [];
+	for (const type of ["mouseover", "mousemove", "mouseout"]) {
+		embed.addEventListener(type, () => heard.push(type));
+	}
+	children[0].options.onData("\x1b[?1003h\x1b[?1006h");
+	await settle(dom);
+	const top = Math.round(embed.getBoundingClientRect().top);
+	await send(terminal, `\x1b[<35;2;${top + 2}M`);
+	await settle(dom);
+	expect(children[0].written).toEqual([]);
+	expect(heard).toEqual([]);
+	await send(terminal, `\x1b[<35;7;${top + 2}M`);
+	await settle(dom);
+	expect(children[0].written).toEqual(["\x1b[<35;7;2M"]);
+	expect(heard).toEqual(["mouseover", "mousemove"]);
+	await send(terminal, `\x1b[<35;3;${top + 2}M`);
+	await settle(dom);
+	expect(children[0].written).toEqual(["\x1b[<35;7;2M"]);
+	expect(heard).toEqual(["mouseover", "mousemove", "mouseout"]);
+	await dom.dispose();
+});
+
+test("a program that asked for less than any motion hears none with no button held", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<embed type="application/x-pty" src="sh" width="10" height="3" style="display: block">` +
+			`<embed type="application/x-pty" src="any" width="10" height="3" style="display: block">`,
+		spawn,
+	);
+	// Another program's asking has the terminal report motion over this one.
+	children[1].options.onData("\x1b[?1003h\x1b[?1006h");
+	const top = Math.round(
+		document.querySelector("embed")!.getBoundingClientRect().top,
+	);
+	for (const mode of [1000, 1002, 9]) {
+		children[0].options.onData(`\x1b[?${mode}h\x1b[?1006h`);
+		await settle(dom);
+		await send(terminal, `\x1b[<35;2;${top + 2}M`);
+		await settle(dom);
+		expect(children[0].written).toEqual([]);
+		children[0].options.onData(`\x1b[?${mode}l`);
+	}
+	children[0].options.onData("\x1b[?1002h");
+	await settle(dom);
+	await send(terminal, `\x1b[<0;2;${top + 2}M`);
+	await send(terminal, `\x1b[<32;3;${top + 2}M`);
+	await send(terminal, `\x1b[<0;3;${top + 2}m`);
+	await send(terminal, `\x1b[<35;4;${top + 2}M`);
+	await settle(dom);
+	expect(children[0].written).toEqual([
+		"\x1b[<0;2;2M",
+		"\x1b[<32;3;2M",
+		"\x1b[<0;3;2m",
+	]);
+	expect(children[1].written).toEqual([]);
+	await send(terminal, `\x1b[<35;4;${top + 5}M`);
+	await settle(dom);
+	expect(children[1].written).toEqual(["\x1b[<35;4;2M"]);
+	await dom.dispose();
+});
+
+test("motion between frames reaches the program once, at the last cell, and before the press or key after it", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<embed type="application/x-pty" src="sh" width="10" height="3" style="display: block">`,
+		spawn,
+	);
+	children[0].options.onData("\x1b[?1003h\x1b[?1006h");
+	await settle(dom);
+	const top = Math.round(
+		document.querySelector("embed")!.getBoundingClientRect().top,
+	);
+	const row = top + 2;
+	await send(
+		terminal,
+		`\x1b[<35;2;${row}M\x1b[<35;3;${row}M\x1b[<35;4;${row}M` +
+			`\x1b[<0;5;${row}M\x1b[<0;5;${row}m`,
+	);
+	await settle(dom);
+	expect(children[0].written).toEqual([
+		"\x1b[<35;4;2M",
+		"\x1b[<0;5;2M",
+		"\x1b[<0;5;2m",
+	]);
+	expect(document.activeElement).toBe(document.querySelector("embed"));
+	children[0].written.length = 0;
+	await send(terminal, `\x1b[<35;6;${row}M\x1b[<35;7;${row}Mx`);
+	await settle(dom);
+	expect(children[0].written).toEqual(["\x1b[<35;7;2M", "x"]);
+	children[0].written.length = 0;
+	await send(terminal, `\x1b[<35;8;${row}M\x1b[<35;2;${row + 5}M`);
+	await settle(dom);
+	expect(children[0].written).toEqual([]);
+	await dom.dispose();
+});
+
+test("motion carries its modifiers to the program, in the encoding it asked for", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<embed type="application/x-pty" src="sh" width="10" height="3" style="display: block">`,
+		spawn,
+	);
+	const top = Math.round(
+		document.querySelector("embed")!.getBoundingClientRect().top,
+	);
+	const moved = async (code: number): Promise<string[]> => {
+		children[0].written.length = 0;
+		await send(terminal, `\x1b[<${code};3;${top + 2}M`);
+		await settle(dom);
+		return [...children[0].written];
+	};
+	children[0].options.onData("\x1b[?1003h\x1b[?1006h");
+	await settle(dom);
+	expect(await moved(35 + 4)).toEqual(["\x1b[<39;3;2M"]);
+	expect(await moved(35 + 8)).toEqual(["\x1b[<43;3;2M"]);
+	expect(await moved(35 + 16)).toEqual(["\x1b[<51;3;2M"]);
+	expect(await moved(35 + 28)).toEqual(["\x1b[<63;3;2M"]);
+	children[0].options.onData("\x1b[?1006l\x1b[?1015h");
+	await settle(dom);
+	expect(await moved(35 + 4)).toEqual(["\x1b[71;3;2M"]);
+	children[0].options.onData("\x1b[?1015l");
+	await settle(dom);
+	expect(await moved(35)).toEqual(["\x1b[M" + String.fromCharCode(67, 35, 34)]);
+	await dom.dispose();
+});
+
+test("a page in an embed of a page in an embed is hovered through both", async () => {
+	const fake = fakeSpawner();
+	const {spawn, pages} = pageSpawner(
+		`<p>inner chrome</p><embed type="application/x-pty" src="sh" width="10" height="3" style="display: block">`,
+		fake.spawn,
+	);
+	const {dom, terminal, document} = await mount(
+		`<p>chrome</p><embed type="application/x-pty" src="page" width="30" height="6" style="display: block">`,
+		spawn,
+	);
+	await dom.attach();
+	const written = captureRawOutput(terminal);
+	await until(() => fake.children.length === 1);
+	fake.children[0].options.onData("\x1b[?1003h\x1b[?1006hprogram");
+	await until(() => terminal.getVisibleText().includes("program"));
+	await until(() => motionAsks(written())[0] === 1);
+	const outer = document.querySelector("embed")!.getBoundingClientRect();
+	const inner =
+		pages[0].document.querySelector("embed")!.getBoundingClientRect();
+	const col = Math.round(outer.left + inner.left) + 4;
+	const row = Math.round(outer.top + inner.top) + 2;
+	await send(terminal, `\x1b[<35;${col};${row}M`);
+	await until(() => fake.children[0].written.length > 0);
+	expect(fake.children[0].written).toEqual(["\x1b[<35;4;2M"]);
+	fake.children[0].options.onData("\x1b[?1003l");
+	await until(() => motionAsks(written())[1] === 1);
+	expect(motionAsks(written())).toEqual([1, 1]);
+	for (const page of pages) {
+		await page.dispose();
+	}
 	await dom.dispose();
 });

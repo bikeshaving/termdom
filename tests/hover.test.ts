@@ -279,6 +279,49 @@ test("removing the iframe the pointer is in hovers what is under it", async () =
 	termdom.dispose();
 });
 
+test("hover observed only in a drawn frame turns motion reporting on, while the frame has a box", async () => {
+	const {written, termdom, document} = makeApp({
+		html:
+			"<iframe srcdoc=\"<style>p:hover { color: red }</style><p>in</p>\" " +
+			"style=\"display: block; border: 0; width: 20ch; height: 2px\">" +
+			"</iframe>" +
+			"<iframe id=\"listens\" srcdoc=\"<p>in</p>\" " +
+			"style=\"display: none; border: 0; width: 20ch; height: 2px\">" +
+			"</iframe>",
+	});
+	const count = (marker: string): number => written().split(marker).length - 1;
+	const settled = async (): Promise<void> => {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		await nextFrame(termdom);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	};
+	await settled();
+	expect([count(MOTION_ON), count(MOTION_OFF)]).toEqual([1, 0]);
+	const frame = document.querySelector("iframe")!;
+	frame.style.display = "none";
+	await settled();
+	expect([count(MOTION_ON), count(MOTION_OFF)]).toEqual([1, 1]);
+	frame.style.display = "block";
+	await settled();
+	expect([count(MOTION_ON), count(MOTION_OFF)]).toEqual([2, 1]);
+	frame.remove();
+	await settled();
+	expect([count(MOTION_ON), count(MOTION_OFF)]).toEqual([2, 2]);
+
+	const listens = document.getElementById("listens") as HTMLIFrameElement;
+	listens.style.display = "block";
+	await settled();
+	expect([count(MOTION_ON), count(MOTION_OFF)]).toEqual([2, 2]);
+	const listener = (): void => {};
+	listens.contentDocument!.addEventListener("mouseover", listener);
+	await settled();
+	expect([count(MOTION_ON), count(MOTION_OFF)]).toEqual([3, 2]);
+	listens.contentDocument!.removeEventListener("mouseover", listener);
+	await settled();
+	expect([count(MOTION_ON), count(MOTION_OFF)]).toEqual([3, 3]);
+	termdom.dispose();
+});
+
 test("motion reports coalesce into at most one hit-test per frame", async () => {
 	const {proc, termdom, document} = makeApp();
 	for (let i = 0; i < 5; i++) {
