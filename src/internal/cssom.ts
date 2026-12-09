@@ -9188,9 +9188,10 @@ interface ScopeRules {
 	// from the element whose state changed.
 	hasStates: Set<string>;
 
-	// Every compound a :has() is written in, and whether one can't be
-	// tested on its own.
-	hasCompounds: Set<CompiledCompound>;
+	// Every compound a :has() is written in, with the key an element needs
+	// for the compound to match it and the ancestor bits of the compounds
+	// left of it in the rule, and whether one can't be tested on its own.
+	hasCompounds: Map<CompiledCompound, HasCompoundGate>;
 	hasUntestable: boolean;
 	// Counts the compounds added, which an answer kept from before one
 	// does not cover.
@@ -9210,7 +9211,7 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			hasReachesAbove: false,
 			hasAnchorsAbove: new Set(),
 			hasStates: new Set(),
-			hasCompounds: new Set(),
+			hasCompounds: new Map(),
 			hasUntestable: false,
 			hasVersion: 0,
 		};
@@ -9258,6 +9259,7 @@ function noteHasRules(
 	rules: ScopeRules,
 	complex: CompiledComplex,
 	subjectKey = "*",
+	outer = true,
 ): void {
 	const after = complex.pseudoElement?.after ?? null;
 	const compounds = after === null
@@ -9286,9 +9288,26 @@ function noteHasRules(
 				names.some((name) => name.startsWith("host"))
 			) {
 				rules.hasUntestable = true;
-			} else if (!rules.hasCompounds.has(compound)) {
-				rules.hasCompounds.add(compound);
-				rules.hasVersion++;
+			} else {
+				// An anchor with no ancestor the rule names is matched by none of
+				// it, whatever the :has() answers. An argument's ancestors are
+				// relative to its anchor, so it has none.
+				const bits =
+					outer &&
+						complex.combinators.length === complex.compounds.length - 1
+						? getAncestorBits({
+							...complex,
+							compounds: complex.compounds.slice(0, index + 1),
+							combinators: complex.combinators.slice(0, index),
+						}) ?? null
+						: null;
+				const known = rules.hasCompounds.get(compound);
+				if (known === undefined) {
+					rules.hasCompounds.set(compound, {key: anchorKey, bits});
+					rules.hasVersion++;
+				} else if (known.key !== anchorKey || known.bits !== bits) {
+					rules.hasCompounds.set(compound, {key: "*", bits: null});
+				}
 			}
 		}
 		for (const {name, args} of compound.pseudoClasses) {
@@ -9320,10 +9339,29 @@ function noteHasRules(
 					rules,
 					argument,
 					name === "has" || name.startsWith("host") ? "*" : anchorKey,
+					false,
 				);
 			}
 		}
 	}
+}
+
+// What decides, without running a :has() compound, that it cannot match
+// an element: a tag, id or class the element lacks, or one of the
+// compounds left of it in the rule no ancestor of the element answers.
+interface HasCompoundGate {
+	key: string;
+	bits: Uint32Array | null;
+}
+
+function hasKey(element: Element, key: string): boolean {
+	if (key.startsWith("#")) {
+		return getAttributeValue(element, "id") === key.slice(1);
+	}
+	if (key.startsWith(".")) {
+		return getClassTokens(element).has(key.slice(1));
+	}
+	return toASCIILowercase(getLocalName(element)) === key;
 }
 
 function getAnchorKey(compound: CompiledCompound): string {
@@ -9432,7 +9470,15 @@ function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
 			continue;
 		}
 		let answers = `${rules.hasVersion}:`;
-		for (const compound of rules.hasCompounds) {
+		for (const [compound, {key, bits}] of rules.hasCompounds) {
+			if (
+				(key !== "*" && !hasKey(element, key)) ||
+				(bits !== null &&
+					!hasAncestorBits(getAncestorFilter(cascade, element), bits))
+			) {
+				answers += "-";
+				continue;
+			}
 			answers += matchesCompound(element as unknown as DOMElement, compound, {
 				hasResults: null,
 			})

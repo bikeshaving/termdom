@@ -183,6 +183,58 @@ test("a change no :has() answers differently restyles only itself beside a :has(
 	dom.dispose();
 });
 
+test("a :has() compound follows the answer once an element takes the class it requires", async () => {
+	const {dom, terminal, document} = await mount(
+		".k:has(.x) { color: red }",
+		"<div id=d><span id=s>s</span></div>",
+	);
+	const {window} = dom;
+	const d = document.getElementById("d")!;
+	const s = document.getElementById("s")!;
+	s.className = "x";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(d).color).not.toBe(RED);
+	d.className = "k";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(d).color).toBe(RED);
+	await expectAsFresh(terminal, document);
+	s.className = "";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(d).color).not.toBe(RED);
+	await expectAsFresh(terminal, document);
+	dom.dispose();
+});
+
+test("a :has() whose rule names an ancestor follows the answer under that ancestor only", async () => {
+	const {dom, terminal, document} = await mount(
+		".wrap :has(.x) { color: red }",
+		"<main id=m><div id=d><span id=s>s</span></div></main>",
+	);
+	const {window} = dom;
+	const m = document.getElementById("m")!;
+	const d = document.getElementById("d")!;
+	const s = document.getElementById("s")!;
+	s.className = "x";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(d).color).not.toBe(RED);
+	m.className = "wrap";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(d).color).toBe(RED);
+	await expectAsFresh(terminal, document);
+	s.className = "";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(d).color).not.toBe(RED);
+	await expectAsFresh(terminal, document);
+	s.className = "x";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(d).color).toBe(RED);
+	m.className = "";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(d).color).not.toBe(RED);
+	await expectAsFresh(terminal, document);
+	dom.dispose();
+});
+
 test("a slot's :has() follows the answer on what the slot takes", async () => {
 	const {dom, document} = await mount(
 		"",
