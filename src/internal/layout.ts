@@ -58,14 +58,12 @@ import {
 	type Align,
 	type AvailableSpace,
 	CachePool,
-	CLEAR_LEFT,
-	CLEAR_RIGHT,
+	type ClearType,
 	createStyle,
 	type Edge,
 	type FlexDirection,
-	FLOAT_LEFT,
-	FLOAT_RIGHT,
 	type FloatAnchor,
+	type FloatType,
 	forgetLayout,
 	getChildIndex,
 	getComputedGridTracks,
@@ -302,23 +300,23 @@ export function hasItemParent(element: Element): boolean {
 // A box blockified where it stands, as a flex or grid item or a float is,
 // sized by its own width and laying its content out in its own box.
 export function isBlockifiedInPlace(element: Element): boolean {
-	return hasItemParent(element) || getFloatType(element) !== 0;
+	return hasItemParent(element) || getFloatType(element) !== "none";
 }
 
 // css-display-3 §2.7.
 function isBlockified(element: Element): boolean {
 	return isOutOfFlow(element) ||
 		hasItemParent(element) ||
-		getFloatType(element) !== 0;
+		getFloatType(element) !== "none";
 }
 
 // css2 §9.7: neither an absolutely positioned box nor a flex or grid item
 // floats (css-flexbox-1 §3), and the root and body hold the page. The
 // flow-relative sides follow the containing block's direction.
-export function getFloatType(element: Element): number {
+export function getFloatType(element: Element): FloatType {
 	const value = getComputedValue(element, "float");
 	if (value === "none" || value === "") {
-		return 0;
+		return "none";
 	}
 	if (
 		isDocumentElement(element) ||
@@ -326,13 +324,13 @@ export function getFloatType(element: Element): number {
 		isOutOfFlow(element) ||
 		hasItemParent(element)
 	) {
-		return 0;
+		return "none";
 	}
 	const display = getLayoutDisplay(element);
 	if (display === "none" || display === "contents") {
-		return 0;
+		return "none";
 	}
-	return toPhysicalSide(element, value) === "left" ? FLOAT_LEFT : FLOAT_RIGHT;
+	return toPhysicalSide(element, value) === "left" ? "left" : "right";
 }
 
 function toPhysicalSide(element: Element, value: string): string {
@@ -344,16 +342,16 @@ function toPhysicalSide(element: Element, value: string): string {
 	return (value === "inline-start") !== rtl ? "left" : "right";
 }
 
-function getClearType(element: Element): number {
+function getClearType(element: Element): ClearType {
 	const value = getComputedValue(element, "clear");
 	if (value === "none" || value === "") {
-		return 0;
+		return "none";
 	}
 	if (value === "both") {
-		return CLEAR_LEFT | CLEAR_RIGHT;
+		return "both";
 	}
 	const side = toPhysicalSide(element, value);
-	return side === "left" ? CLEAR_LEFT : side === "right" ? CLEAR_RIGHT : 0;
+	return side === "left" || side === "right" ? side : "none";
 }
 
 // An inline box, whose content flows on the lines of the run it heads or
@@ -395,7 +393,7 @@ function establishesIndependentFormattingContext(element: Element): boolean {
 // block inside it. One holding only inline content still measures as a
 // run, which is what gives a flex item its intrinsic size.
 function isMeasuredAsRun(element: Element): boolean {
-	if (isOutOfFlow(element) || getFloatType(element) !== 0) {
+	if (isOutOfFlow(element) || getFloatType(element) !== "none") {
 		return false;
 	}
 	const display = getLayoutDisplay(element);
@@ -413,7 +411,7 @@ function isMeasuredAsRun(element: Element): boolean {
 
 // An inline holding block-level content is broken apart (CSS2 §9.2.1.1).
 function isSplitAroundBlock(element: Element): boolean {
-	if (isOutOfFlow(element) || getFloatType(element) !== 0) {
+	if (isOutOfFlow(element) || getFloatType(element) !== "none") {
 		return false;
 	}
 	if (getLayoutDisplay(element) !== "inline") {
@@ -440,7 +438,7 @@ function hasBlockLevelBox(element: Element, withFloats = true): boolean {
 			continue;
 		}
 		// A float is a block an inline box holds without breaking around it.
-		if (getFloatType(childElement) !== 0) {
+		if (getFloatType(childElement) !== "none") {
 			if (withFloats) {
 				return true;
 			}
@@ -1684,7 +1682,7 @@ function applyDisplayType(
 	position: Position,
 ): void {
 	const outOfFlow = position === "absolute" || position === "fixed";
-	const floated = getFloatType(element) !== 0;
+	const floated = getFloatType(element) !== "none";
 	// An absolutely positioned or floated part of a table is a block (css2
 	// §9.7). It leaves the table, and lays out as any such box does.
 	if ((outOfFlow || floated) && BLOCKIFIED_TABLE_PARTS.has(display)) {
@@ -1906,11 +1904,11 @@ function styleLayoutNodeProperties(
 	// viewport. Layout and paint containment give a box its own context
 	// (css-contain-2 §3.2).
 	style.floatType = getFloatType(element);
-	style.clearType = style.floatType !== 0 || !isInlineLevel(element)
+	style.clearType = style.floatType !== "none" || !isInlineLevel(element)
 		? getClearType(element)
-		: 0;
+		: "none";
 	style.blockFormattingContext =
-		style.floatType !== 0 ||
+		style.floatType !== "none" ||
 		isDocumentElement(element) ||
 		getHTMLLocalName(element) === "body" ||
 		(display !== "block" && display !== "list-item") ||
@@ -2131,7 +2129,7 @@ function getContainerBox(layout: Layout, container: Element): Box {
 			}
 			// A float is a box of its own that the run around it flows past,
 			// so the run goes on after it.
-			if (getFloatType(element) !== 0) {
+			if (getFloatType(element) !== "none") {
 				const own = getPrincipalBox(layout, child, box);
 				heads.push(child, own);
 				children.push(own);
@@ -2679,7 +2677,7 @@ function getNestedFloats(run: Box): Element[] {
 			if (isOutOfFlow(childElement)) {
 				continue;
 			}
-			if (getFloatType(childElement) !== 0) {
+			if (getFloatType(childElement) !== "none") {
 				(found ??= []).push(childElement);
 				continue;
 			}
@@ -3284,7 +3282,7 @@ function dropRunContent(layout: Layout, element: Element): void {
 				continue;
 			}
 			// The container that holds the run places it.
-			if (getFloatType(child) !== 0) {
+			if (getFloatType(child) !== "none") {
 				node = flowNext(node, element, true);
 				continue;
 			}
@@ -4751,7 +4749,7 @@ function collectLeaves(
 			if (
 				display === "none" ||
 				isOutOfFlow(element) ||
-				getFloatType(element) !== 0
+				getFloatType(element) !== "none"
 			) {
 				// Neither occupies run space nor interrupts the run. Before the
 				// display branches, or an absolute inline span measures into
@@ -5933,7 +5931,7 @@ function findInlineBlockSegment(
 export function getLineStart(
 	container: Element | null,
 	lines: BreakResult,
-	line: BreakResult["lines"][number],
+	line: LineResult,
 ): number {
 	return (
 		line.left +
@@ -6385,7 +6383,7 @@ function hitTestFloats(
 			continue;
 		}
 		const childElement = child as Element;
-		if (getFloatType(childElement) !== 0) {
+		if (getFloatType(childElement) !== "none") {
 			const hit = hitTestInFlow(layout, childElement, x, y);
 			if (hit) {
 				return hit;
