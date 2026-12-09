@@ -4459,6 +4459,10 @@ function measureAtomicInline(
 		boxModel.paddingBottom +
 		boxModel.borderTopWidth +
 		boxModel.borderBottomWidth;
+	// What comes off a declared size or bound to reach the content box.
+	const borderBox = getComputedValue(element, "box-sizing") === "border-box";
+	const horizontalInset = borderBox ? horizontalBoxSpace : 0;
+	const verticalInset = borderBox ? verticalBoxSpace : 0;
 
 	let contentWidth = Number.MAX_SAFE_INTEGER;
 	let contentHeight = Number.MAX_SAFE_INTEGER;
@@ -4480,7 +4484,7 @@ function measureAtomicInline(
 			? "fit-content"
 			: declaredSizing;
 	if (boxModel.width !== undefined) {
-		contentWidth = Math.max(0, boxModel.width - horizontalBoxSpace);
+		contentWidth = Math.max(0, boxModel.width - horizontalInset);
 		contentWidthMode = "definite";
 	} else if (widthSizing === "min-content") {
 		contentWidth = 0;
@@ -4559,7 +4563,7 @@ function measureAtomicInline(
 		maxWidthCap = CSSValues.resolvePercentage(maxWidthValue, availableWidth);
 	}
 	if (maxWidthCap !== undefined) {
-		const cap = Math.max(0, maxWidthCap - horizontalBoxSpace);
+		const cap = Math.max(0, maxWidthCap - horizontalInset);
 		if (cap < contentWidth) {
 			contentWidth = cap;
 			if (contentWidthMode === "indefinite") {
@@ -4574,7 +4578,7 @@ function measureAtomicInline(
 	}
 
 	if (boxModel.height !== undefined) {
-		contentHeight = Math.max(0, boxModel.height - verticalBoxSpace);
+		contentHeight = Math.max(0, boxModel.height - verticalInset);
 		contentHeightMode = "definite";
 	}
 
@@ -4653,7 +4657,7 @@ function measureAtomicInline(
 	if (maxWidthCap !== undefined) {
 		finalContentWidth = Math.min(
 			finalContentWidth,
-			Math.max(0, maxWidthCap - horizontalBoxSpace),
+			Math.max(0, maxWidthCap - horizontalInset),
 		);
 	}
 
@@ -4684,7 +4688,7 @@ function measureAtomicInline(
 
 	// This leaf IS where an inline-block's box gets its size (the
 	// layout node only reports the whole run), so min/max apply here.
-	// Values are border-box. Convert to content-box.
+	// Values are of the box box-sizing names. Convert to content-box.
 	const minWidthValue = toCellLength(
 		CSSValues.parseUnitValue(getComputedValue(element, "min-width")),
 		false,
@@ -4693,27 +4697,27 @@ function measureAtomicInline(
 	if (typeof minWidthValue === "number") {
 		finalContentWidth = Math.max(
 			finalContentWidth,
-			minWidthValue - horizontalBoxSpace,
+			minWidthValue - horizontalInset,
 		);
 	}
 	const minHeightValue = getCellBlockSize(element, "min-height");
 	if (typeof minHeightValue === "number") {
 		finalContentHeight = Math.max(
 			finalContentHeight,
-			minHeightValue - verticalBoxSpace,
+			minHeightValue - verticalInset,
 		);
 	}
 	if (typeof maxWidthValue === "number") {
 		finalContentWidth = Math.min(
 			finalContentWidth,
-			maxWidthValue - horizontalBoxSpace,
+			Math.max(0, maxWidthValue - horizontalInset),
 		);
 	}
 	const maxHeightValue = getUsedBlockSize(element, "max-height");
 	if (typeof maxHeightValue === "number") {
 		finalContentHeight = Math.min(
 			finalContentHeight,
-			maxHeightValue - verticalBoxSpace,
+			Math.max(0, maxHeightValue - verticalInset),
 		);
 	}
 
@@ -4729,10 +4733,10 @@ function measureAtomicInline(
 		if (typeof minWidthValue === "number") {
 			width = Math.max(width, minWidthValue);
 		}
-		finalContentWidth = Math.max(0, width - horizontalBoxSpace);
+		finalContentWidth = Math.max(0, width - horizontalInset);
 	}
 	if (boxModel.height !== undefined) {
-		finalContentHeight = Math.max(0, boxModel.height - verticalBoxSpace);
+		finalContentHeight = Math.max(0, boxModel.height - verticalInset);
 	}
 
 	// Its lines align within the box it ended up in, as text-align

@@ -171,24 +171,27 @@ function resolveLength(
  * The content box's used size in cells: CSS 2's rules for a replaced
  * element. A size set on one axis takes the other from the natural
  * ratio; with neither set, the natural size; then min and max clamp,
- * carrying the ratio across to an axis that was not set. `width` and
- * `height` here are border-box lengths, as this engine computes them.
+ * carrying the ratio across to an axis that was not set. The sizes and
+ * their bounds measure the box `box-sizing` names.
  */
 export function getReplacedSize(
 	element: Element,
 	availableWidth = NaN,
 ): {width: number; height: number} {
 	const box = getBoxModel(element);
-	const horizontal =
-		box.paddingLeft +
-		box.paddingRight +
-		box.borderLeftWidth +
-		box.borderRightWidth;
-	const vertical =
-		box.paddingTop +
-		box.paddingBottom +
-		box.borderTopWidth +
-		box.borderBottomWidth;
+	const borderBox = getComputedValue(element, "box-sizing") === "border-box";
+	const horizontal = borderBox
+		? box.paddingLeft +
+			box.paddingRight +
+			box.borderLeftWidth +
+			box.borderRightWidth
+		: 0;
+	const vertical = borderBox
+		? box.paddingTop +
+			box.paddingBottom +
+			box.borderTopWidth +
+			box.borderBottomWidth
+		: 0;
 	const content = getReplacedContent(element);
 	const natural = getNaturalSize(element, content);
 	const ratio = getNaturalRatio(element, content);

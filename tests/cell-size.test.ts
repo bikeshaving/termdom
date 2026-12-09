@@ -1213,3 +1213,58 @@ test("Escape is a key at once while a question DA1 passed may still be answered"
 	expect(keys).toEqual(["Escape"]);
 	dom.dispose();
 });
+
+// Padding of 28 and 14 pixels is 1.75 and 0.875 rows, drawn as 2 and 1.
+// The used width and height are of the content box as drawn: a browser
+// would report 92px for the height, which the grid draws as 6 rows.
+test("a used width and height under fractional-cell edges are the drawn box's", async () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const fill = `<b style="display: block; height: 100%">x</b>`;
+	const boxes = [
+		`<div id=x style="SIZE">${fill}</div>`,
+		`<div id=x style="display: inline-block; SIZE">${fill}</div>`,
+		`<canvas id=x width=80 height=96 style="SIZE"></canvas>`,
+	];
+	const edges = [
+		"padding: 28px 12px 14px 4px; border: 6px solid",
+		"padding: 40px 20px 8px 12px; border: 6px solid",
+		"padding: 6px 3px 9px 5px",
+		"padding: 6px 0 7px; border: 6px solid",
+	];
+	const read: string[] = [];
+	const filled: string[] = [];
+	for (const sizing of ["content-box", "border-box"]) {
+		for (const box of boxes) {
+			for (const edge of edges) {
+				dom.document.body.innerHTML = box.replace(
+					"SIZE",
+					`${edge}; width: 80px; height: 92px; box-sizing: ${sizing}`,
+				);
+				await nextFrame(dom);
+				const element = dom.document.getElementById("x")!;
+				const rect = element.getBoundingClientRect();
+				const style = dom.window.getComputedStyle(element);
+				read.push(
+					`${sizing} ${rect.width}x${rect.height} ${style.width} ${style.height}`,
+				);
+				const child = element.querySelector("b")?.getBoundingClientRect();
+				if (child && sizing === "content-box") {
+					filled.push(`${child.width}px ${child.height}px`);
+				}
+			}
+		}
+	}
+	expect(read).toEqual([
+		...Array(3)
+			.fill([
+				"content-box 112x176 80px 96px",
+				"content-box 128x176 80px 96px",
+				"content-box 88x112 80px 96px",
+				"content-box 96x144 80px 96px",
+			])
+			.flat(),
+		...Array(12).fill("border-box 80x96 80px 96px"),
+	]);
+	expect(filled).toEqual(Array(8).fill("80px 96px"));
+	dom.dispose();
+});

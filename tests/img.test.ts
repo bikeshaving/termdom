@@ -1219,3 +1219,144 @@ test("an image from a dense candidate lays out at its size in CSS pixels", async
 	expect([rect.width, rect.height]).toEqual([8, 16]);
 	dom.dispose();
 });
+
+// box-sizing on an image. Cells are 8 by 16 CSS pixels, so the 272 by 92
+// logo is 34 columns by 6 rows.
+async function mountSized(
+	html: string,
+): Promise<{dom: TermDOM; terminal: MockProcess; document: Document}> {
+	const terminal = new MockProcess({cols: 60, rows: 20});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+		csp: "img-src data:",
+	});
+	dom.document.body.innerHTML = html;
+	for (const image of dom.document.querySelectorAll("img")) {
+		await loaded(image as HTMLImageElement);
+	}
+	await nextFrame(dom);
+	return {dom, terminal, document: dom.document};
+}
+
+const LOGO = png(272, 92, () => RED);
+
+function box(document: Document, id = "i"): string {
+	const element = document.getElementById(id)!;
+	const {width, height} = element.getBoundingClientRect();
+	const style = document.defaultView!.getComputedStyle(element);
+	return `${width}x${height} ${style.width} ${style.height}`;
+}
+
+const LOGO_ROWS: Array<[string, string]> = [
+	["width=272 height=92", ""],
+	["width=272 height=92", "padding: 28px 0 14px"],
+	["", "width: 272px; height: 92px; padding: 28px 0 14px"],
+	["width=272 height=92", "padding: 32px 0 16px"],
+	["width=272 height=92", "border: 16px solid red"],
+];
+
+test("a content-box image's width and height are its content box's", async () => {
+	const boxes: string[] = [];
+	for (const [attributes, style] of LOGO_ROWS) {
+		const {dom, document} = await mountSized(
+			`<img id=i src="${LOGO}" ${attributes} ` +
+			`style="${style}; box-sizing: content-box">`,
+		);
+		boxes.push(box(document));
+		dom.dispose();
+	}
+	expect(boxes).toEqual([
+		"272x96 272px 96px",
+		"272x144 272px 96px",
+		"272x144 272px 96px",
+		"272x144 272px 96px",
+		"304x128 272px 96px",
+	]);
+});
+
+test("a border-box image's width and height are its border box's", async () => {
+	const boxes: string[] = [];
+	for (const [attributes, style] of LOGO_ROWS) {
+		const {dom, document} = await mountSized(
+			`<img id=i src="${LOGO}" ${attributes} ` +
+			`style="${style}; box-sizing: border-box">`,
+		);
+		boxes.push(box(document));
+		dom.dispose();
+	}
+	expect(boxes).toEqual(Array(5).fill("272x96 272px 96px"));
+});
+
+test("a content-box image keeps its picture inside its padding", async () => {
+	// 34 columns by 6 rows of red, below 2 rows of green padding and above
+	// 1, the padding's 28 and 14 pixels in whole rows.
+	const {dom, terminal} = await mountSized(
+		`<img src="${LOGO}" width=272 height=92 style="padding: 28px 8px 14px; ` +
+		`box-sizing: content-box; background-color: #00ff00">`,
+	);
+	const bg = (col: number, row: number) => cell(terminal, col, row).bg;
+	for (let row = 0; row < 9; row++) {
+		const picture = row >= 2 && row < 8;
+		expect([bg(0, row), bg(1, row), bg(34, row), bg(35, row)]).toEqual(
+			picture
+				? [hex(GREEN), hex(RED), hex(RED), hex(GREEN)]
+				: Array(4).fill(hex(GREEN)),
+		);
+	}
+	dom.dispose();
+});
+
+test("an image's ratio carries one content-box size to the other", async () => {
+	// 64 by 32 pixels: 8 columns by 2 rows, 4 columns a row. Padding and
+	// border are 6 columns and 4 rows.
+	const small = png(64, 32, () => RED);
+	const edges = "padding: 16px 8px; border: 16px solid red";
+	const sized = async (style: string, sizing: string) => {
+		const {dom, document} = await mountSized(
+			`<div style="width: 400px"><img id=i src="${small}" ` +
+			`style="${edges}; ${style}; box-sizing: ${sizing}"></div>`,
+		);
+		const result = box(document);
+		dom.dispose();
+		return result;
+	};
+	const styles = [
+		"width: 128px",
+		"height: 64px",
+		"max-width: 32px",
+		"min-height: 64px",
+		"width: 50%",
+	];
+	const content: string[] = [];
+	const border: string[] = [];
+	for (const style of styles) {
+		content.push(await sized(style, "content-box"));
+		border.push(await sized(style, "border-box"));
+	}
+	expect(content).toEqual([
+		"176x128 128px 64px",
+		"176x128 128px 64px",
+		"80x80 32px 16px",
+		"176x128 128px 64px",
+		"248x160 200px 96px",
+	]);
+	expect(border).toEqual([
+		"128x112 128px 112px",
+		"48x64 48px 64px",
+		"48x64 48px 64px",
+		"112x96 112px 96px",
+		"200x144 200px 144px",
+	]);
+});
+
+test("a content-box image in a flex row takes its width from its height", async () => {
+	const small = png(64, 32, () => RED);
+	const {dom, document} = await mountSized(
+		`<div style="display: flex; align-items: flex-start">` +
+		`<img id=i src="${small}" style="height: 64px; padding: 16px 8px; ` +
+		`box-sizing: content-box"></div>`,
+	);
+	expect(box(document)).toBe("144x96 128px 64px");
+	dom.dispose();
+});

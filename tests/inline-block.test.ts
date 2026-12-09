@@ -758,3 +758,64 @@ test("an inline-block holding blocks that becomes inline-flex lays them out as f
 	]);
 	dom.dispose();
 });
+
+// Cells of 8 by 16 CSS pixels. Padding and border come to 6 columns and
+// 4 rows.
+test("an inline-block's sizes and bounds measure the box box-sizing names", async () => {
+	const terminal = new MockProcess({cols: 60, rows: 20});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+	});
+	const edges = "padding: 16px 8px; border: 16px solid";
+	const words = "<i>aaa bbb ccc ddd</i>";
+	const cases = [
+		`<span id=x style="display: inline-block; width: 64px; height: 32px"></span>`,
+		`<span id=x style="display: inline-block; min-width: 64px; min-height: 32px"></span>`,
+		`<span id=x style="display: inline-block; max-width: 64px">${words}</span>`,
+		`<span id=x style="display: inline-block; max-height: 16px">${words}</span>`,
+		`<div style="width: 400px"><span id=x style="display: inline-block; width: 50%"></span></div>`,
+		`<span id=x style="display: inline-flex; height: 32px"><i style="height: 100%">x</i></span>`,
+		`<input id=x style="width: 64px; height: 32px">`,
+		`<input id=x type=image style="width: 64px; height: 32px">`,
+	];
+	const sizes: Record<string, string[]> = {};
+	for (const sizing of ["content-box", "border-box"]) {
+		sizes[sizing] = [];
+		for (const html of cases) {
+			dom.document.body.innerHTML =
+				`<style>#x { ${edges}; box-sizing: ${sizing} }</style>${html}`;
+			await nextFrame(dom);
+			const element = dom.document.getElementById("x")!;
+			const {width, height} = element.getBoundingClientRect();
+			const words = element.querySelector("i")?.getBoundingClientRect();
+			sizes[sizing].push(
+				`${width}x${height}` +
+				(words ? ` text ${words.width}x${words.height}` : ""),
+			);
+		}
+	}
+	expect(sizes).toEqual({
+		"content-box": [
+			"112x96",
+			"112x96",
+			"112x96 text 56x32",
+			"168x80 text 120x16",
+			"248x80",
+			"56x96 text 8x32",
+			"112x96",
+			"112x96",
+		],
+		"border-box": [
+			"64x64",
+			"64x80",
+			"64x128 text 24x64",
+			"168x64 text 120x16",
+			"200x80",
+			"56x64 text 8x0",
+			"64x64",
+			"64x64",
+		],
+	});
+	dom.dispose();
+});
