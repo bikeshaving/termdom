@@ -33,7 +33,20 @@ and <code>auto-fit</code></li></ul><p>Items can be placed by line number (negati
 <code>grid-auto-flow</code>, sparse or <code>dense</code>. The <code>justify-*</code> and <code>align-*</code>
 properties apply.</p><p>Flexible tracks fill the space exactly: <code>repeat(3, 1fr)</code> across 80
 columns gives 27, 26, and 27.</p><h2 id="tables">Tables <a class="heading-anchor" href="#tables">#</a></h2><p><code>&lt;table&gt;</code>, <code>&lt;tr&gt;</code>, and <code>&lt;td&gt;</code> lay out as a table, with shared column
-widths, <code>colspan</code>, <code>rowspan</code>, and <code>border-collapse</code>.</p><h2 id="text">Text <a class="heading-anchor" href="#text">#</a></h2><p>Text wraps at its box&#039;s width. <code>white-space</code>, <code>word-break</code>, and
+widths, <code>colspan</code>, <code>rowspan</code>, and <code>border-collapse</code>.</p><h2 id="floats">Floats <a class="heading-anchor" href="#floats">#</a></h2><p><code>float: left</code> and <code>right</code> take a box out of the flow and put it at that
+side, and the lines beside it wrap around it. A float inside a paragraph
+goes at the line it is met on when it fits there, or below that line.
+<code>float: inline-start</code> and <code>inline-end</code> follow the direction.</p><p><code>clear</code> moves a box or a float below the floats on the sides it names.
+A box that roots its own formatting context, such as one with
+<code>overflow: hidden</code>, a table, or a block image, sits beside floats
+rather than under them, narrowed to the room left, and grows to hold
+the floats inside it, so the usual clearfix patterns work.</p><p>Floats land on whole cells. A float&#039;s margin box is rounded to whole
+columns and rows, half a cell or more counting as a whole one, and the
+text beside it starts at the next column, so a float and its text fill
+the line with no gap or overlap. A float under half a cell wide takes
+no room.</p><p><code>float</code> does nothing on a flex or grid item, an absolutely positioned
+box, or on <code>&lt;html&gt;</code> and <code>&lt;body&gt;</code>. <code>shape-outside</code> is not supported, so
+text wraps around a float&#039;s margin box.</p><h2 id="text">Text <a class="heading-anchor" href="#text">#</a></h2><p>Text wraps at its box&#039;s width. <code>white-space</code>, <code>word-break</code>, and
 <code>overflow-wrap</code> apply. CJK characters and emoji take two cells.</p><p>A line takes <code>floor(line-height / font-size)</code> rows, at least one, so
 <code>line-height: 2</code> spaces lines two rows apart.</p><h2 id="positioning">Positioning <a class="heading-anchor" href="#positioning">#</a></h2><p><code>position: relative</code>, <code>absolute</code>, <code>fixed</code>, and <code>sticky</code> work, with
 <code>z-index</code> and stacking contexts.</p><p>A sticky box sticks within its nearest scrolling ancestor, or the
@@ -48,5 +61,5 @@ and below.</li><li>Fences stretch to their contents.</li></ul><p>Scripts, tables
 and <code>&lt;mspace&gt;</code> work.</p><p>Variables in <code>&lt;mi&gt;</code> are italic, from a <code>text-transform: math-auto</code>
 rule. Terminals draw italics unevenly, so you may prefer a color:</p><pre class="language-css"><code class="language-css"><span class="token selector">mi</span> <span class="token punctuation">{</span> <span class="token property">text-transform</span><span class="token punctuation">:</span> none<span class="token punctuation">;</span> <span class="token property">color</span><span class="token punctuation">:</span> #ffd787<span class="token punctuation">;</span> <span class="token punctuation">}</span></code></pre><p>Math can be selected cell by cell.
 <a href="https://github.com/bikeshaving/termdom/blob/main/examples/katex.ts"><code>examples/katex.ts</code></a>
-renders TeX through KaTeX&#039;s MathML output.</p><h2 id="not-implemented">Not implemented <a class="heading-anchor" href="#not-implemented">#</a></h2><p>Floats, <code>subgrid</code>, and masonry. The
+renders TeX through KaTeX&#039;s MathML output.</p><h2 id="not-implemented">Not implemented <a class="heading-anchor" href="#not-implemented">#</a></h2><p><code>subgrid</code>, masonry, and <code>shape-outside</code>. The
 <a href="/compatibility/">compatibility matrix</a> has the full list.</p><div class="css-1fsmiy5"><a href="https://github.com/bikeshaving/termdom/edit/main/docs/guides/03-layout.md">Edit this page on GitHub</a></div></main><footer class="css-wgwyi4"><nav class="css-1cmw0m7"><a href="/guides/getting-started/">Guides</a><a href="/examples/">Examples</a><a href="/blog/">Blog</a><a href="/compatibility/">Compatibility</a><a href="https://github.com/bikeshaving/termdom">GitHub</a><a href="https://www.npmjs.com/package/@b9g/termdom">NPM</a></nav><p class="css-vv6cs2">MIT Licensed · A <a href="https://bikeshaving.org">bikeshaving</a> project</p></footer><script type="module" src="/static/navbar-f6d8a60ddbd93aa8.js"></script><script type="module" src="/static/search-246da526d14c6e23.js"></script></body></html>
