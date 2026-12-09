@@ -425,6 +425,10 @@ const FEATURES: Record<string, Feature> = {
 	"box-shadow": {value: "1px 1px red"},
 	filter: {value: "blur(1px)"},
 	cursor: {value: "pointer"},
+	appearance: {
+		value: "none",
+		markup: '<div id="parent"><button id="probe">Go</button></div>',
+	},
 };
 
 /**
@@ -843,7 +847,6 @@ const NOT_IMPLEMENTED: string[] = [
 	"animation-play-state",
 	"animation-timing-function",
 	"animation-trigger",
-	"appearance",
 	"background-clip",
 	"box-decoration-break",
 	"break-after",
@@ -1233,7 +1236,10 @@ const CATEGORIES: Array<[string, string[]]> = [
 			"counter-set",
 		],
 	],
-	["Graphical effects", ["animation", "box-shadow", "filter", "cursor"]],
+	[
+		"Graphical effects",
+		["animation", "box-shadow", "filter", "cursor", "appearance"],
+	],
 	["Images", ["object-fit", "object-position", "image-rendering"]],
 ];
 
