@@ -494,6 +494,18 @@ test("a box with its own formatting context too wide for the room beside a float
 	page.dom.dispose();
 });
 
+test("a right float whose negative margin outweighs its width sits by its outer edge and takes no room", async () => {
+	const page = await render(
+		BASE +
+			"<div style='width:240px'>" +
+			"<div id=f style='float:right;width:80px;height:16px;margin-right:-160px'>R</div>" +
+			"<p id=p>text</p></div>",
+	);
+	expect(page.rect("f")).toEqual([320, 0, 80, 16]);
+	expect(page.rect("p")).toEqual([0, 0, 240, 16]);
+	page.dom.dispose();
+});
+
 test("auto margins on a box beside a float share the room the float leaves", async () => {
 	// Browsers centre in the band: 68 and 148 here, whole cells 72 and 152.
 	for (const [side, margin, left] of [

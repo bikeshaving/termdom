@@ -6815,11 +6815,14 @@ export class FloatContext {
 		lo: number,
 		hi: number,
 	): void {
+		// A negative margin box is placed by its outer edge and takes no room.
+		const placedWidth = width;
+		width = Math.max(0, width);
 		let top = Math.max(roundValue(minTop, false), this.lastTop);
 		lo = roundValue(lo, false);
 		hi = Math.max(lo, roundValue(hi, false));
 		if (this.count >= MAX_FLOATS) {
-			placedLeft = side === "left" ? lo : hi - width;
+			placedLeft = side === "left" ? lo : hi - placedWidth;
 			placedTop = top;
 			if (side === "left") {
 				this.lowestLeft = Math.max(this.lowestLeft, top + height);
@@ -6861,14 +6864,14 @@ export class FloatContext {
 			}
 			top = next;
 		}
-		placedLeft = side === "left" ? this.bandLeft : this.bandRight - width;
+		placedLeft = side === "left" ? this.bandLeft : this.bandRight - placedWidth;
 		placedTop = top;
 		const bottom = top + height;
 		if (side === "left") {
 			this.left.push(top, bottom, placedLeft + width);
 			this.lowestLeft = Math.max(this.lowestLeft, bottom);
 		} else {
-			this.right.push(top, bottom, placedLeft);
+			this.right.push(top, bottom, this.bandRight - width);
 			this.lowestRight = Math.max(this.lowestRight, bottom);
 		}
 		this.lastTop = top;
@@ -7289,7 +7292,10 @@ function placeFloat(
 	const floats = root.floats ??= new FloatContext();
 	floats.place(
 		child.style.floatType,
-		getMarginBoxWidth(child),
+		roundValue(
+			child.result.width + child.result.marginLeft + child.result.marginRight,
+			false,
+		),
 		getMarginBoxHeight(child),
 		Math.max(originTop + minTop, floats.clearBottom(child.style.clearType)),
 		originLeft,
