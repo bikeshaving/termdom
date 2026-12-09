@@ -17579,8 +17579,8 @@ export function getRunningProgram(
 	return program !== null && !program.exited ? program : null;
 }
 
-// Whether the pointer can be over the element: it has a box, and shows.
-function takesPointer(attached: Document, element: Element): boolean {
+// Whether any of the element can be painted: it has a box, and shows.
+function hasVisibleBox(attached: Document, element: Element): boolean {
 	return _(attached).extra.layout.contentRect(element) !== null &&
 		getComputedValue(element, "visibility") === "visible";
 }
@@ -17596,7 +17596,7 @@ export function programsWantMotion(document: globalThis.Document): boolean {
 			programEmbeds.delete(embed);
 		} else if (
 			getRunningProgram(embed)?.terminal.mouseTracking === 1003 &&
-			takesPointer(document as Document, embed)
+			hasVisibleBox(document as Document, embed)
 		) {
 			return true;
 		}
@@ -17618,7 +17618,7 @@ export function getDrawnFrameDocuments(
 			globalThis.Document | null;
 		if (inner === null) {
 			drawnFrames.delete(frame);
-		} else if (takesPointer(document as Document, frame)) {
+		} else if (hasVisibleBox(document as Document, frame)) {
 			found.push({
 				document: inner,
 				cascade: _(inner as Document).extra.cascade,
@@ -17781,7 +17781,13 @@ function startProgram(embed: HTMLEmbedElement): void {
 		Math.round(width / cell.width),
 		Math.round(height / cell.height),
 		{
-			change: () => invalidateReplaced(embed, false),
+			// A screen with no box, or hidden, paints nothing, and is read
+			// whole by the frame that shows it again.
+			change: () => {
+				if (hasVisibleBox(attached, embed)) {
+					invalidateReplaced(embed, false);
+				}
+			},
 			exit: (code, signal) => {
 				invalidateReplaced(embed, false);
 				fire("close", () =>

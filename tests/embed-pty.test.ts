@@ -2129,3 +2129,81 @@ test("a page in an embed of a page in an embed is hovered through both", async (
 	}
 	await dom.dispose();
 });
+
+const HIDDEN_EMBEDS: Array<[string, string, string]> = [
+	["no box of its own", `<embed style="display: none"`, "embed"],
+	["no box for its parent", "<div hidden><embed", "div"],
+	["hidden", `<embed style="visibility: hidden"`, "embed"],
+];
+
+for (const [name, open, hider] of HIDDEN_EMBEDS) {
+	test(`a program whose embed has ${name} asks no frame of the page, is answered, and shows its screen once shown`, async () => {
+		const {spawn, children} = fakeSpawner();
+		const {dom, terminal, document} = await mount(
+			`<p>page</p>${open} type="application/x-pty" src="sh" width="20" height="3">`,
+			spawn,
+		);
+		await dom.attach();
+		await settle(dom);
+		const written = captureRawOutput(terminal);
+		const frames = _(dom).renderCount;
+		for (let frame = 0; frame < 50; frame++) {
+			children[0].options.onData(`\x1b[H\x1b[2Kframe ${frame}`);
+			await new Promise((resolve) => setTimeout(resolve, 2));
+		}
+		children[0].options.onData("\x1b[6n\x1b[c");
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(_(dom).renderCount).toBe(frames);
+		expect(written()).toBe("");
+		expect(children[0].written.join("")).toContain("\x1b[1;9R");
+		expect(children[0].written.join("")).toMatch(/\x1b\[\?[\d;]+c/);
+		expect(terminal.getVisibleText()).not.toContain("frame");
+		const element = document.querySelector(hider) as HTMLElement;
+		element.hidden = false;
+		element.style.cssText = "";
+		await settle(dom);
+		expect(terminal.getVisibleText()).toContain("frame 49");
+		children[0].options.onData("\x1b[H\x1b[2Kshown again");
+		await settle(dom);
+		expect(terminal.getVisibleText()).toContain("shown again");
+		await dom.dispose();
+	});
+}
+
+test("what a program with no box writes adds nothing to the frames and bytes of one that shows", async () => {
+	const run =
+		async (extra: string): Promise<{frames: number; bytes: string}> => {
+			const {spawn, children} = fakeSpawner();
+			const {dom, terminal} = await mount(
+				`<embed type="application/x-pty" src="sh" width="20" height="3" style="display: block">${extra}`,
+				spawn,
+			);
+			await dom.attach();
+			await settle(dom);
+			const written = captureRawOutput(terminal);
+			const before = _(dom).renderCount;
+			for (let frame = 0; frame < 12; frame++) {
+				for (const child of children) {
+					child.options.onData(`\x1b[H\x1b[2Kframe ${frame}`);
+				}
+				await settle(dom);
+			}
+			// Whether the cursor is hidden as a frame opens, and whether the
+			// cell size and DA1 queries go out before the capture, depend on
+			// timing, not on the hidden embed.
+			const bytes = written()
+				.replaceAll("\x1b[?25l", "")
+				.replaceAll("\x1b[16t", "")
+				.replaceAll("\x1b[c", "");
+			const result = {frames: _(dom).renderCount - before, bytes};
+			expect(terminal.getVisibleText()).toContain("frame 11");
+			await dom.dispose();
+			return result;
+		};
+	const alone = await run("");
+	const beside = await run(
+		`<embed type="application/x-pty" src="sh" width="20" height="3" style="display: none">`,
+	);
+	expect(alone.frames).toBeGreaterThanOrEqual(12);
+	expect(beside).toEqual(alone);
+});
