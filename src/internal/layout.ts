@@ -6528,7 +6528,8 @@ function getStaticPosition(
 		if (
 			!previousNode ||
 			previousNode.parent !== containerNode ||
-			(previous.node !== null && isOutOfFlow(previous.node))
+			(previous.node !== null && isOutOfFlow(previous.node)) ||
+			previousNode.style.floatType !== "none"
 		) {
 			continue;
 		}
