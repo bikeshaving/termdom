@@ -110,6 +110,19 @@ test("an absolute box outside its parent's rect is still clickable", async () =>
 	dom.dispose();
 });
 
+test("a box overflowing an empty parent past later, shorter siblings is still clickable", async () => {
+	const {dom} = await render(
+		"<div style='height:0'><div id=deep style='margin-left:10ch;width:5ch;height:4px'>D</div></div>" +
+			"<p style='width:5ch;margin:0'>a</p><p style='width:5ch;margin:0'>b</p>" +
+			"<p style='width:5ch;margin:0'>c</p>",
+	);
+	const deep = dom.document.getElementById("deep")!.getBoundingClientRect();
+	for (let y = deep.top; y < deep.bottom; y++) {
+		expect(dom.document.elementFromPoint(deep.left + 1, y)?.id).toBe("deep");
+	}
+	dom.dispose();
+});
+
 // Containing blocks: an absolute box positions against its nearest
 // POSITIONED ancestor (else the initial containing block), never simply
 // its parent -- and being out of flow, it neither occupies inline-run

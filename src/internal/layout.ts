@@ -8481,12 +8481,14 @@ function getVisibleChildren(
 	bottom: number,
 ): Node[] | null {
 	const layoutNode = layout.nodeMap.get(element);
+	const extent = layoutNode && paintExtent(layoutNode, layout.initialBlock);
 	if (
 		!layoutNode ||
 		// A measure-function leaf never decomposes into layout children, so
 		// empty children[] means "not decomposed," not "nothing to paint."
 		layoutNode.measure !== null ||
-		paintExtent(layoutNode, layout.initialBlock)?.unstackedChildren !== 0 ||
+		extent?.unstackedChildren !== 0 ||
+		!extent.rowOrdered ||
 		layoutNode.style.displayType !== "block" ||
 		// Cheap proxy for "every DOM child has exactly one children[]
 		// entry". A run member owns no layout node, and a pseudo-element is a
