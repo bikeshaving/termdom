@@ -411,6 +411,20 @@ test("a float met in the middle of a line goes at that line's top when it fits b
 	page.dom.dispose();
 });
 
+test("a second float in a paragraph goes no higher than the text the first one pushed down", async () => {
+	const page = await render(
+		BASE +
+			"<p style='width:160px'>intro " +
+			"<span id=f1 style='float:left;width:112px;height:80px'>F1</span> " +
+			"<span id=w1>aaaa</span> <span id=w2>bbbb</span> <span id=w3>cccc</span> " +
+			"<span id=w4>dddd</span> " +
+			"<span id=f2 style='float:right;width:48px;height:16px'>F2</span> outro</p>",
+	);
+	expect(page.rect("w4")).toEqual([112, 64, 32, 16]);
+	expect(page.rect("f2")).toEqual([112, 80, 48, 16]);
+	page.dom.dispose();
+});
+
 test("a float met where the line has no room left for it goes below that line", async () => {
 	const page = await render(
 		BASE +
