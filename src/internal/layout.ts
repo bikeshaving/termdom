@@ -6559,8 +6559,15 @@ function getInlineCursorBefore(
 	if (!breakResult) {
 		return ZERO_OFFSET;
 	}
+	// Lines count from where floats, alignment and indent start them.
+	const container = run.parent !== null ? run.container : null;
 	let cursor = ZERO_OFFSET;
-	for (const line of breakResult.lines) {
+	for (let index = 0; index < breakResult.lines.length; index++) {
+		const line = breakResult.lines[index];
+		const start = getLineStart(container, breakResult, line);
+		if (index === 0) {
+			cursor = {x: start, y: line.y + line.textTop};
+		}
 		for (const segment of line.segments) {
 			const position = element.compareDocumentPosition(segment.leaf.node);
 			if (!(position & element.DOCUMENT_POSITION_PRECEDING)) {
@@ -6568,6 +6575,7 @@ function getInlineCursorBefore(
 			}
 			cursor = {
 				x:
+					start +
 					segment.x +
 					segment.width +
 					(segment.leaf.type === "inline-block"
