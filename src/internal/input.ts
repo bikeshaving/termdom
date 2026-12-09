@@ -36,6 +36,7 @@ import {
 	moveRangeThumb,
 	nestsPress,
 	placeTextControlCaret,
+	programsWantMotion,
 	requestRender,
 	runControlDefaultAction,
 	scrollDocumentTo,
@@ -396,6 +397,10 @@ export class Input {
 		quiet: boolean;
 	} | null;
 
+	// The last motion with no button held, which a program under it hears
+	// once a frame, and before whatever else arrives.
+	pendingProgramMotion: {x: number; y: number; code: number} | null;
+
 	hoverElement: Element | null;
 	// The element hovered in each document the pointer is over: the one it
 	// is on, and the iframe it is in, in the document the iframe is in.
@@ -462,6 +467,7 @@ export class Input {
 		this.suspend = suspend;
 		this.lastMouse = null;
 		this.pendingHover = null;
+		this.pendingProgramMotion = null;
 		this.hoverElement = null;
 		this.hoveredByDocument = new Map();
 		this.frameViews = new WeakMap();
@@ -495,6 +501,9 @@ export function dispatchInput(
 	// Pseudo-state and the selection move with no mutation record. Each
 	// names the rows it changes.
 	requestFrame(input.framebuffer);
+	if (!isUnpressedMotion(item)) {
+		sendPendingProgramMotion(input);
+	}
 	if (
 		Array.isArray(item) ||
 		item.kind === "paste" ||
@@ -555,10 +564,37 @@ function takeMouseBack(input: Input): void {
 	syncSystemFocus(input);
 }
 
+function isUnpressedMotion(
+	item: WireKey[] | WireMouse | WirePaste | WireFocus,
+): boolean {
+	return !Array.isArray(item) &&
+		item.kind === "mouse" &&
+		(item.button & 32) !== 0 &&
+		(item.button & ~(4 | 8 | 16 | 32)) > 2;
+}
+
+// As a press reaches a program: where the embed is what the point hits, at
+// the cell of its box, in the report the program asked for.
+function sendPendingProgramMotion(input: Input): void {
+	const pending = input.pendingProgramMotion;
+	if (pending === null) {
+		return;
+	}
+	input.pendingProgramMotion = null;
+	if (!programsWantMotion(input.document)) {
+		return;
+	}
+	const {x, y, code} = pending;
+	const level =
+		elementAtPointThroughFrames(input.document, x, y).levels.at(-1)!;
+	sendMouseToProgram(level, x, y, {code, isRelease: false, ticks: 1}, "inside");
+}
+
 /**
  * One hit-test at the last reported position, at the start of the frame.
  */
 export function resolvePendingHover(input: Input): void {
+	sendPendingProgramMotion(input);
 	// The hovered element leaving the page moves hover to what is under the
 	// pointer now, as a browser's move synthesized after layout does.
 	if (
@@ -861,6 +897,7 @@ function deliverMouseReport(input: Input, {
 	if (isMotion) {
 		input.pendingHover = {x, y, shiftKey, altKey, ctrlKey, quiet: base <= 2};
 		if (base > 2) {
+			input.pendingProgramMotion = isInDocument ? {x, y, code} : null;
 			requestRender(input.document);
 			return;
 		}

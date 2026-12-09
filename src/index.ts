@@ -31,6 +31,7 @@ import {
 	flushLayout,
 	flushObservers,
 	focusInitialAutofocus,
+	getDrawnFrameDocuments,
 	getGraphicsSettings,
 	getProcessTimers,
 	type GraphicsSetting,
@@ -39,6 +40,7 @@ import {
 	HistoryChangeEvent,
 	HistoryTraverseEvent,
 	hoverListenerCount,
+	programsWantMotion,
 	relayoutReplacedElements,
 	requestRender,
 	revealPendingCaret,
@@ -1579,14 +1581,23 @@ function syncMouseReporting(termDOM: TermDOM): void {
 
 /**
  * Motion reporting (1003) sends a report per cell the pointer crosses, so
- * it is on only while capture is on and something observes hover.
+ * it is on only while capture is on and something observes hover: the
+ * page, a frame drawn in it, or a program in an embed that asked for
+ * motion itself.
  */
 function syncHoverReporting(termDOM: TermDOM): void {
 	const termDOMSlots = _(termDOM);
+	const document = termDOM.document;
 	const wanted =
 		hasDisplayType(termDOMSlots.exchange, "mouseCapture") &&
-		(hoverListenerCount(termDOM.document) > 0 ||
-			hoverRulesExist(termDOMSlots.cascade));
+		(programsWantMotion(document) ||
+			[
+				{document, cascade: termDOMSlots.cascade},
+				...getDrawnFrameDocuments(document),
+			].some((drawn) =>
+				hoverListenerCount(drawn.document) > 0 ||
+				hoverRulesExist(drawn.cascade),
+			));
 	setDisplayType(termDOMSlots.exchange, "motionReporting", wanted);
 }
 
