@@ -70,13 +70,13 @@ import {
 	getComputedHeight,
 	getComputedWidth,
 	getDrawnColumns,
-	getLineBands,
+	getLineFloats,
 	type Gutter,
 	insertChild,
 	isContainingBlock,
 	type Justify,
 	LayoutNode,
-	type LineBands,
+	type LineFloats,
 	MAX_FLOAT_MOVES,
 	NO_TRANSLATION,
 	type PositionType,
@@ -4192,8 +4192,15 @@ function measureInlineRun(
 		: box.node === null ? null : flatParentElement(box.node);
 	readsLineWidth =
 		block !== null && getTextStyle(block).textIndent.includes("%");
-	const bands = getLineBands();
-	const breakResult = breakNodes(layout, box, width, widthSpace, left, bands);
+	const lineFloats = getLineFloats();
+	const breakResult = breakNodes(
+		layout,
+		box,
+		width,
+		widthSpace,
+		left,
+		lineFloats,
+	);
 	const widthDependent = readsLineWidth;
 	lastRunBreak = breakResult;
 	readsLineWidth = outer || widthDependent;
@@ -4933,7 +4940,7 @@ function breakNodes(
 	width: number,
 	widthSpace: AvailableSpace,
 	left = NaN,
-	bands: LineBands | null = null,
+	lineFloats: LineFloats | null = null,
 ): BreakResult {
 	const split = splitRun(layout, source, width, widthSpace);
 	if (split === null) {
@@ -4991,7 +4998,7 @@ function breakNodes(
 		breakAnywhere,
 		block,
 		base,
-		widthSpace === "indefinite" ? null : bands,
+		widthSpace === "indefinite" ? null : lineFloats,
 	);
 
 	let maxLineWidth = 0;
@@ -5391,7 +5398,7 @@ function buildLines(
 	breakAnywhere: boolean,
 	block: Element,
 	base: "ltr" | "rtl" = "ltr",
-	bands: LineBands | null = null,
+	lineFloats: LineFloats | null = null,
 ): {lines: LineResult[]; wrapped: boolean; height: number} {
 	const lines: LineResult[] = [];
 	let wrapped = false;
@@ -5436,7 +5443,7 @@ function buildLines(
 			maxWidth = fullWidth;
 			lineLeft = 0;
 			available = NaN;
-			if (bands !== null && fullWidth > 0) {
+			if (lineFloats !== null && fullWidth > 0) {
 				const columns = Math.floor(fullWidth);
 				const firstEnd = cursor < breaks.length
 					? breaks[cursor].position
@@ -5449,21 +5456,21 @@ function buildLines(
 						firstEnd - getHangingSpaces(content, lineStart, firstEnd),
 					);
 				for (let moves = 0; ; moves++) {
-					if (!bands.band(currentY, queryRows, columns)) {
+					if (!lineFloats.room(currentY, queryRows, columns)) {
 						lineLeft = 0;
 						available = NaN;
 						maxWidth = fullWidth;
 						break;
 					}
-					lineLeft = bands.lineLeft;
-					available = bands.lineRight - bands.lineLeft;
+					lineLeft = lineFloats.lineLeft;
+					available = lineFloats.lineRight - lineFloats.lineLeft;
 					maxWidth = available + 0.4999;
 					if (first <= maxWidth && available > 0) {
 						break;
 					}
 					const next = moves < MAX_FLOAT_MOVES
-						? bands.next(currentY, queryRows)
-						: bands.floats.lowest - bands.top;
+						? lineFloats.next(currentY, queryRows)
+						: lineFloats.floats.lowest - lineFloats.top;
 					if (!(next > currentY) || !Number.isFinite(next)) {
 						break;
 					}
@@ -5565,13 +5572,17 @@ function buildLines(
 				leading = Math.max(0, rows - lineHeight);
 			}
 			if (
-				bands === null ||
+				lineFloats === null ||
 				attempt > 0 ||
 				lineNodes.length === 0 ||
 				lineHeight + leading <= queryRows ||
-				!bands.band(currentY, lineHeight + leading, Math.floor(fullWidth)) ||
-				(bands.lineLeft === lineLeft &&
-					bands.lineRight - bands.lineLeft === available)
+				!lineFloats.room(
+					currentY,
+					lineHeight + leading,
+					Math.floor(fullWidth),
+				) ||
+				(lineFloats.lineLeft === lineLeft &&
+					lineFloats.lineRight - lineFloats.lineLeft === available)
 			) {
 				break;
 			}
