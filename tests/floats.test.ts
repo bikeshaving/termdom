@@ -752,6 +752,21 @@ test("an absolute box after a float takes its static position from the flow, not
 	page.dom.dispose();
 });
 
+test("an absolute box on a line takes its static position from where the line starts", async () => {
+	const float = "<span style='float:left;width:80px;height:32px'>F</span>";
+	const abs = "<span id=abs style='position:absolute'>!</span>";
+	for (const [style, content, left] of [
+		["", `${float}hello ${abs}`, 120],
+		["text-align:center;width:240px", `hello ${abs}`, 144],
+	] as const) {
+		const page = await render(
+			BASE + `<p style='position:relative;${style}'>${content}</p>`,
+		);
+		expect(page.rect("abs")[0]).toBe(left);
+		page.dom.dispose();
+	}
+});
+
 test("offset geometry of a float reads where it was placed", async () => {
 	const page = await render(
 		BASE +
