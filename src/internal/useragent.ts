@@ -85,8 +85,6 @@ export const UA_STYLES = `
 	td, th { vertical-align: inherit; }
 
 	/* Forms */
-	button, input, select, textarea, meter, progress { appearance: auto; }
-	input[type="hidden" i], input[type="file" i] { appearance: none; }
 	button:-termdom-native-appearance::before { content: "[ "; }
 	button:-termdom-native-appearance::after { content: " ]"; }
 	button { cursor: pointer; }
@@ -155,8 +153,14 @@ export const UA_STYLES = `
 // A details' shadow tree places its children through slots, which take
 // no box, and a picker keeps its border inside the width it is given.
 // Both hold whatever sheet an embedder gives.
+//
+// A control's appearance: auto is here, under :where() so that any rule
+// of an embedder's sheet outranks it. A rule that draws a native look
+// tests :-termdom-native-appearance or :-termdom-primitive-appearance.
 export const UA_CONTROL_STYLES = `
 	slot { display: contents; }
+	:where(button, input, select, textarea, meter, progress) { appearance: auto; }
+	:where(input[type="hidden" i], input[type="file" i]) { appearance: none; }
 	input::placeholder, textarea::placeholder { color: #808080; }
 	textarea:not(:focus)::placeholder { font-weight: lighter; }
 	input::part(value), input::placeholder { display: inline-block; white-space: pre; overflow: hidden; min-width: 1ch; max-width: 100%; vertical-align: top; }
