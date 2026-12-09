@@ -443,3 +443,29 @@ test("a [class] test inside :is() follows the class alone", async () => {
 	}
 	dom.dispose();
 });
+
+// GitHub's sheets style links by :not([class]) and :not([class*=...]),
+// and a class change on <body> restyled each link's subtree.
+test("a [class] test inside :not() follows the class of the element its compound tests", async () => {
+	const {dom, terminal, document} = await mount(
+		"a:not([class]) { color: red }" +
+			".base :where(a:not([class*=\"prc-\"])) { color: blue }",
+		"<main id=m class=base><p id=p><a id=a href=#>link <b>b</b></a></p></main>",
+	);
+	const main = document.getElementById("m")!;
+	expect(await restyled(dom, document, () => main.classList.add("unused")))
+		.toEqual(["m"]);
+	await expectAsFresh(dom, terminal, document);
+	const a = document.getElementById("a")!;
+	for (const value of ["prc-x", "other", "", "x prc-y"]) {
+		a.className = value;
+		await expectAsFresh(dom, terminal, document);
+	}
+	a.removeAttribute("class");
+	await expectAsFresh(dom, terminal, document);
+	main.className = "";
+	await expectAsFresh(dom, terminal, document);
+	main.className = "base";
+	await expectAsFresh(dom, terminal, document);
+	dom.dispose();
+});

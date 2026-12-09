@@ -20,6 +20,7 @@ import {
 	opensWithCombinator,
 	parsePseudoElementArgument,
 	parseSelectorList,
+	readingAttributesBefore,
 	resolveNestedSelector,
 	selectAllCompiled,
 	type SelectorNamespaces,
@@ -12363,10 +12364,13 @@ interface ClassTests {
 	// in an argument does, or through something not listed here, as a scope
 	// root may.
 	opaque: boolean;
-	// The compounds of its own that test `[class]`, by what else each
-	// requires of its element, and whether it is the subject's: a class
-	// change on an element none could be changes nothing it matches.
-	byAttribute: ReadonlyArray<{required: RequiredKeys; subject: boolean}>;
+	// The compounds of its own that test `[class]`, with what else each
+	// requires of its element: a class change on an element none could be,
+	// or that none answers otherwise for, changes nothing it matches.
+	byAttribute: ReadonlyArray<{
+		compound: CompiledCompound;
+		required: RequiredKeys;
+	}>;
 	// The classes named in a :has() or `of S` argument, whose answers are
 	// kept from the classes elements have now.
 	kept: ReadonlySet<string>;
@@ -12382,22 +12386,28 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	const complex = getComplex(rule);
 	const classes = new Set<string>();
 	const kept = new Set<string>();
-	const byAttribute: Array<{required: RequiredKeys; subject: boolean}> = [];
+	const byAttribute: Array<
+		{compound: CompiledCompound; required: RequiredKeys}
+	> = [];
 	// A :has() argument's own compounds test what is under or beside the
 	// anchor, whose class changes its anchors answer for.
 	const ofHas = new Set<CompiledCompound>();
 	let opaque = rule.scopes !== undefined;
 	for (let index = 0; index < complex.compounds.length; index++) {
+		const own = complex.compounds[index];
+		const onOwn = new Set<CompiledCompound>([own]);
+		collectSameElementCompounds(own, onOwn);
+		let ownByAttribute = false;
 		for (const compound of getWrittenCompounds(complex, index)) {
 			for (const name of compound.classes) {
 				classes.add(name);
 			}
 			if (compound.attributes.includes("class")) {
-				if (compound === complex.compounds[index]) {
-					byAttribute.push({
-						required: getRequiredKeys(compound),
-						subject: index === complex.compounds.length - 1,
-					});
+				if (onOwn.has(compound)) {
+					if (!ownByAttribute) {
+						ownByAttribute = true;
+						byAttribute.push({compound: own, required: getRequiredKeys(own)});
+					}
 				} else if (!ofHas.has(compound)) {
 					opaque = true;
 				}
@@ -12426,6 +12436,32 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	return tests;
 }
 
+// The compounds :is(), :where() and :not() arguments of one compound
+// test on the element it does: those with no combinator.
+function collectSameElementCompounds(
+	compound: CompiledCompound,
+	into: Set<CompiledCompound>,
+): void {
+	for (const {name, args} of compound.pseudoClasses) {
+		if (
+			name !== "is" && name !== "where" && name !== "not" && name !== "matches"
+		) {
+			continue;
+		}
+		for (const argument of args) {
+			if (
+				argument.compounds.length === 1 && argument.combinators.length === 0
+			) {
+				const inner = argument.compounds[0];
+				if (inner.pseudoElement === null) {
+					into.add(inner);
+					collectSameElementCompounds(inner, into);
+				}
+			}
+		}
+	}
+}
+
 // Whether the element could be the one a compound requires, by what no
 // batch of changes gives or takes: its name, and being the root.
 function couldRequire(element: Element, required: RequiredKeys): boolean {
@@ -12443,14 +12479,26 @@ function restyleForClassChanges(
 	mutations: readonly MutationRecord[],
 ): void {
 	const earlier = new Map<Element, ReadonlySet<string>>();
+	// Every attribute the batch changed, as it was, since a compound can
+	// test a class and another attribute changed with it.
+	const earlierValues = new Map<Element, Map<string, string | null>>();
 	for (const mutation of mutations) {
 		const target = mutation.target as Element;
 		if (
-			mutation.type === "attributes" &&
-			mutation.attributeName === "class" &&
-			mutation.attributeNamespace === null &&
-			!earlier.has(target)
+			mutation.type !== "attributes" || mutation.attributeNamespace !== null
 		) {
+			continue;
+		}
+		const name = mutation.attributeName!;
+		let values = earlierValues.get(target);
+		if (values === undefined) {
+			values = new Map();
+			earlierValues.set(target, values);
+		}
+		if (!values.has(name)) {
+			values.set(name, mutation.oldValue);
+		}
+		if (name === "class" && !earlier.has(target)) {
 			earlier.set(target, getValueTokens(mutation.oldValue ?? ""));
 		}
 	}
@@ -12475,7 +12523,7 @@ function restyleForClassChanges(
 			swapClassTokens(element, tokens);
 		}
 		try {
-			return read();
+			return readingAttributesBefore(earlierValues, read);
 		} finally {
 			for (const [element, tokens] of current) {
 				swapClassTokens(element, tokens);
@@ -12497,6 +12545,19 @@ function restyleForClassChanges(
 			continue;
 		}
 		const root = element.getRootNode();
+		const answers = new Map<CompiledCompound, boolean>();
+		const answersOtherwise = (compound: CompiledCompound): boolean => {
+			let otherwise = answers.get(compound);
+			if (otherwise === undefined) {
+				const match = (): boolean =>
+					matchesCompound(element as unknown as DOMElement, compound, {
+						hasResults: null,
+					});
+				otherwise = match() !== asBefore(match);
+				answers.set(compound, otherwise);
+			}
+			return otherwise;
+		};
 		restyleWhereRulesMatch(
 			cascade,
 			element,
@@ -12505,22 +12566,15 @@ function restyleForClassChanges(
 				among: (rules) => rules.filter((rule) => {
 					const tests = getClassTests(rule);
 					return tests.opaque ||
-						tests.byAttribute.some(({required}) =>
-							couldRequire(element, required)) ||
-						changed.some((token) => tests.classes.has(token));
+						changed.some((token) => tests.classes.has(token)) ||
+						tests.byAttribute.some(({compound, required}) =>
+							couldRequire(element, required) && answersOtherwise(compound));
 				}),
+				// What `[class]` matched before is asked with the class
+				// attribute as it was.
 				matches: (candidate, rule, select) => {
 					const tests = getClassTests(rule);
 					return tests.opaque ||
-						// What `[class]` matched before cannot be asked, so it is
-						// taken as matching where the changed element could be the
-						// one it tests: any candidate under one above the subject,
-						// and the element itself for the subject's own.
-						tests.byAttribute.some(
-							({required, subject}) =>
-								(!subject || candidate === element) &&
-							couldRequire(element, required),
-						) ||
 						[...tests.kept].some((token) => batchChanged.has(token)) ||
 						select(candidate, rule) ||
 						asBefore(() => select(candidate, rule));
