@@ -7726,7 +7726,8 @@ function layoutBlock(
 		// toward the max-content width. Each stands alone in min-content.
 		const minContent = isMinContent(widthSpace, availableWidth);
 		let widest = 0;
-		let besideFloats = 0;
+		let leftFloats = 0;
+		let rightFloats = 0;
 		let lineContent = 0;
 		for (let childIndex = 0; childIndex < inFlow.length; childIndex++) {
 			const child = inFlow[childIndex];
@@ -7736,16 +7737,24 @@ function layoutBlock(
 				widest = Math.max(widest, width);
 				continue;
 			}
-			if (child.style.clearType !== "none") {
-				besideFloats = 0;
+			const clear = child.style.clearType;
+			if (clear === "left" || clear === "both") {
+				leftFloats = 0;
+			}
+			if (clear === "right" || clear === "both") {
+				rightFloats = 0;
 			}
 			if (child.style.floatType !== "none") {
-				besideFloats += width;
-				widest = Math.max(widest, besideFloats + lineContent);
+				if (child.style.floatType === "left") {
+					leftFloats += width;
+				} else {
+					rightFloats += width;
+				}
+				widest = Math.max(widest, leftFloats + rightFloats + lineContent);
 				continue;
 			}
 			lineContent = child.measure !== null && child.measuresText ? width : 0;
-			widest = Math.max(widest, besideFloats + width);
+			widest = Math.max(widest, leftFloats + rightFloats + width);
 		}
 		borderBoxWidth = widest + paddingBorderRow;
 	}

@@ -691,6 +691,20 @@ test("a shrink-to-fit box is as wide as its floats and the text beside them", as
 	page.dom.dispose();
 });
 
+test("clearing one side keeps the other side's floats in a shrink-to-fit width", async () => {
+	const page = await render(
+		BASE +
+			"<div id=stf style='display:inline-block'>" +
+			"<div style='float:left;width:80px;height:48px'>L</div>" +
+			"<div style='float:right;width:64px;height:16px'>R1</div>" +
+			"<div style='float:right;clear:right;width:64px;height:16px'>R2</div>" +
+			"<p>hello world!</p></div>",
+	);
+	expect(page.rect("stf")[2]).toBe(240);
+	expect(page.rows()[0].trimEnd()).toBe("L         hello world!R1");
+	page.dom.dispose();
+});
+
 test("a table cell holds the floats inside it", async () => {
 	const page = await render(
 		BASE +
