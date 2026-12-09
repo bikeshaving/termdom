@@ -7353,7 +7353,11 @@ function placeBesideFloats(
 			return top;
 		}
 		if (child.result.width <= right - left + 0.0001 && right > left) {
-			floatLeftOut = left;
+			// An auto margin takes its share of the room beside the floats.
+			const free = right - left - child.result.width;
+			floatLeftOut = child.style.margin.left.unit === "auto" && free > 0
+				? left + (child.style.margin.right.unit === "auto" ? free / 2 : free)
+				: left;
 			return top;
 		}
 		const next = moves < MAX_FLOAT_MOVES
