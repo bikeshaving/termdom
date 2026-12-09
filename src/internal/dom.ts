@@ -34412,13 +34412,9 @@ class Selection implements globalThis.Selection {
 			return range.toString();
 		}
 		_(attached).extra.layout.performLayout();
-		// The walk compares its nodes with the range's ends only when those
-		// are in the document's own tree. A selection in a shadow tree reads
-		// the whole text.
-		const inDocument =
-			getRoot(range.startContainer as unknown as Node) === document &&
-			getRoot(range.endContainer as unknown as Node) === document;
-		const within = inDocument ? range : undefined;
+		// The walk compares its nodes with the range's ends only in the tree
+		// the range is in: the document's own, or a shadow tree.
+		const within = isInRenderedTree(document, range) ? range : undefined;
 		const run = flattenSelectionText(
 			getSelectionTextNodes(document, attached, within),
 		);
@@ -34576,6 +34572,12 @@ function *selectionCandidates(
 	within?: globalThis.Range,
 ): Generator<SelectionCandidate> {
 	const layout = attached === undefined ? null : _(attached).extra.layout;
+	// A range in a shadow tree reaches only what that tree renders, so the
+	// walk starts at its host, and the tree's own nodes are the ordered ones.
+	const top = within === undefined
+		? null
+		: getRoot(within.startContainer as unknown as Node);
+	const tree = top !== null && isShadowRoot(top) ? top : null;
 	// What renders inside a node: an author shadow root's content in place
 	// of the host's children, and a slot's assigned nodes in place of its
 	// fallback. A UA shadow tree is a control's own, not document text.
@@ -34610,7 +34612,8 @@ function *selectionCandidates(
 	): Generator<SelectionCandidate> {
 		const children = renderedChildren(node);
 		const first = children.length === 0 ? null : children[0];
-		const own = first === null || getObject(_(first).parent) === node;
+		const parent = first === null ? null : getObject(_(first).parent);
+		const own = parent === null || parent === node || parent === tree;
 		const ordered = inTree && within !== undefined && own;
 		for (const child of children) {
 			if (ordered) {
@@ -34661,7 +34664,9 @@ function *selectionCandidates(
 			}
 		}
 	};
-	const root = document.body ?? document.documentElement;
+	const root = tree === null
+		? document.body ?? document.documentElement
+		: _(tree).extra.host;
 	if (root !== null) {
 		yield *collect(root as unknown as Node, true);
 	}
@@ -34684,11 +34689,7 @@ export function selectsText(selection: globalThis.Selection): boolean {
 	}
 	const document = slots.document;
 	const attached = getAttachedDocument(document);
-	if (
-		attached !== undefined &&
-		getRoot(range.startContainer as unknown as Node) === document &&
-		getRoot(range.endContainer as unknown as Node) === document
-	) {
+	if (attached !== undefined && isInRenderedTree(document, range)) {
 		_(attached).extra.layout.performLayout();
 		const start = range.startContainer as unknown as Node;
 		const end = range.endContainer as unknown as Node;
@@ -34709,66 +34710,18 @@ export function selectsText(selection: globalThis.Selection): boolean {
 				return true;
 			}
 		}
-	} else if (attached !== undefined) {
-		const answer = selectsTextAcrossTrees(document, attached, range);
-		if (answer !== null) {
-			return answer;
-		}
 	}
 	return selection.toString() !== "";
 }
 
-// For a range in a shadow tree, whose ends toString() places in the
-// rendered order: when both are in painted, selectable text, whether any
-// character lies between them, read up to the later one. Null otherwise.
-function selectsTextAcrossTrees(
+// Whether a range is in the document's own tree or in a shadow tree, where
+// the walk over rendered text can be kept to what the range reaches.
+function isInRenderedTree(
 	document: Document,
-	attached: AttachedDocument,
 	range: globalThis.Range,
-): boolean | null {
-	const start = range.startContainer as unknown as Node;
-	const end = range.endContainer as unknown as Node;
-	if (getNodeType(start) !== TEXT_NODE || getNodeType(end) !== TEXT_NODE) {
-		return null;
-	}
-	_(attached).extra.layout.performLayout();
-	let previous: Text | null = null;
-	let endFirst = false;
-	for (const {node, kept} of selectionCandidates(document, attached)) {
-		if (previous === null) {
-			if (node === end && node !== start) {
-				if (!kept()) {
-					return null;
-				}
-				endFirst = true;
-			} else if (node === start) {
-				if (!kept()) {
-					return null;
-				}
-				if (endFirst) {
-					return false;
-				}
-				// Not collapsed, so it holds some of the node's text.
-				if (node === end) {
-					return true;
-				}
-				previous = node as Text;
-			}
-			continue;
-		}
-		if (node === end) {
-			if (!kept()) {
-				return null;
-			}
-			return range.startOffset < getNodeLength(previous) ||
-				range.endOffset > 0 ||
-				getEnclosingBlock(previous) !== getEnclosingBlock(node);
-		}
-		if (kept()) {
-			return true;
-		}
-	}
-	return null;
+): boolean {
+	const root = getRoot(range.startContainer as unknown as Node);
+	return root === document || isShadowRoot(root);
 }
 
 function flattenSelectionText(nodes: Array<Text | Element>): SelectionText {
@@ -34815,6 +34768,14 @@ function getSelectionIndex(
 	if (child !== null) {
 		for (const part of run.parts) {
 			if (isInclusiveAncestor(child, part.node)) {
+				return part.start;
+			}
+		}
+		for (const part of run.parts) {
+			if (
+				isInclusiveAncestor(node, part.node) &&
+				comparePoints(node, offset, part.node, 0) <= 0
+			) {
 				return part.start;
 			}
 		}
