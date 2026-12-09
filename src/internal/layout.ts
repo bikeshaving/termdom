@@ -4122,8 +4122,33 @@ function readRunFloatAnchor(
 			}
 		}
 	}
+	// After everything: on the last line, or on the one a break ending it
+	// opens.
 	const last = all[all.length - 1];
-	return {top: last.y, height: last.height, used: last.width};
+	return endsInForcedBreak(last)
+		? {top: last.y + last.height, height: last.height, used: 0}
+		: {top: last.y, height: last.height, used: last.width};
+}
+
+function endsInForcedBreak(line: LineResult): boolean {
+	const segment = line.segments[line.segments.length - 1];
+	if (segment === undefined) {
+		return false;
+	}
+	if (segment.leaf.type === "br") {
+		return true;
+	}
+	if (segment.leaf.type !== "text") {
+		return false;
+	}
+	const text = segment.leaf.node as Text;
+	const parent = text.parentElement;
+	if (parent === null) {
+		return false;
+	}
+	const {whiteSpace} = getTextStyle(parent);
+	return (isSpacePreserving(whiteSpace) || whiteSpace === "pre-line") &&
+		text.data.slice(segment.dataEnd).includes("\n");
 }
 
 function followsFloat(float: Node, leaf: Leaf): boolean {

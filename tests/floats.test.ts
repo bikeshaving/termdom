@@ -425,6 +425,23 @@ test("a second float in a paragraph goes no higher than the text the first one p
 	page.dom.dispose();
 });
 
+test("a float after a line's forced break goes on the line the break opens", async () => {
+	for (const [style, breaking] of [
+		["", "<br>"],
+		["white-space:pre", "\n"],
+		["white-space:pre-line", "\n"],
+	]) {
+		const page = await render(
+			BASE +
+				`<p id=p style='${style}'>hi${breaking}` +
+				"<span id=f style='float:left;width:80px;height:16px'>F</span></p>",
+		);
+		expect(page.rect("f")).toEqual([0, 16, 80, 16]);
+		expect(page.rect("p")).toEqual([0, 0, 480, 16]);
+		page.dom.dispose();
+	}
+});
+
 test("a float met where the line has no room left for it goes below that line", async () => {
 	const page = await render(
 		BASE +
