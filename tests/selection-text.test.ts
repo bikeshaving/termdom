@@ -172,6 +172,30 @@ test("selectsText reads a long shadow tree only between the selection's ends", a
 	);
 	expect(selectsText(selection)).toBe(true);
 	expect(reads).toBeLessThan(5);
+	// As a drag out of the tree leaves it: an end at the tree's own edge.
+	reads = 0;
+	selection.setBaseAndExtent(
+		paragraphs[390].firstChild!,
+		2,
+		shadow,
+		shadow.childNodes.length,
+	);
+	expect(selectsText(selection)).toBe(true);
+	expect(reads).toBeLessThan(5);
+	// No whole node between the ends, so the text itself is read.
+	reads = 0;
+	selection.setBaseAndExtent(
+		paragraphs[390].firstChild!,
+		1,
+		paragraphs[390].firstChild!,
+		3,
+	);
+	expect(selectsText(selection)).toBe(true);
+	expect(selection.toString()).toBe("in");
+	selection.setBaseAndExtent(shadow, 0, paragraphs[0].firstChild!, 2);
+	expect(selectsText(selection)).toBe(true);
+	expect(selection.toString()).toBe("li");
+	expect(reads).toBeLessThan(12);
 	dom.dispose();
 });
 
@@ -249,5 +273,60 @@ test("a drag into or out of a shadow tree keeps its anchor and stays in the anch
 	expect(selection.toString()).toBe("shadow line\nse");
 	await release([4, 1]);
 	expect(host.isConnected).toBe(true);
+	dom.dispose();
+});
+
+// The end such a drag leaves beside a host or at a shadow tree's edge sits
+// before whatever is there, painted or not: a style element, or the white
+// space between blocks.
+test("a drag out of a tree selects up to an edge that holds no text of its own", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document, window} = dom;
+	document.body.innerHTML =
+		"<p id=a style=\"margin:0\">above text</p>\n" +
+		"<div id=host></div>\n" +
+		"<p id=b style=\"margin:0\">below text</p>";
+	const shadow = document.getElementById("host")!.attachShadow({mode: "open"});
+	shadow.innerHTML =
+		"<style>p { margin: 0 }</style><p id=s>shadow line</p>\n" +
+		"<p id=t>second line</p>\n<style>p { color: inherit }</style>";
+	dom.attach();
+	await nextFrame(dom);
+	let clicks = 0;
+	document.addEventListener("click", () => clicks++);
+	const send = async (data: string): Promise<void> => {
+		(terminal.stdin as unknown as {emit(e: string, d: Buffer): void}).emit(
+			"data",
+			Buffer.from(data),
+		);
+		await inputDispatched();
+		await nextFrame(dom);
+	};
+	const selection = window.getSelection()!;
+
+	// From the light text below up into the shadow tree.
+	await send("\x1b[<0;4;4M");
+	await send("\x1b[<32;5;3M");
+	expect(selection.focusNode).toBe(document.body);
+	expect(selection.focusOffset).toBe(3);
+	expect(selection.toString()).toBe("bel");
+	await send("\x1b[<0;5;3m");
+
+	// From the shadow tree out above it, and out below it.
+	await send("\x1b[<0;3;3M");
+	await send("\x1b[<32;4;1M");
+	expect(selection.focusNode).toBe(shadow);
+	expect(selection.focusOffset).toBe(0);
+	expect(selection.toString()).toBe("shadow line\nse");
+	await send("\x1b[<0;4;1m");
+	await send("\x1b[<0;3;2M");
+	await send("\x1b[<32;4;4M");
+	expect(selection.focusNode).toBe(shadow);
+	expect(selection.focusOffset).toBe(shadow.childNodes.length);
+	expect(selection.toString()).toBe("adow line\nsecond line");
+	await send("\x1b[<0;4;4m");
+	// Each selected text, so none was a click.
+	expect(clicks).toBe(0);
 	dom.dispose();
 });
