@@ -899,6 +899,26 @@ test("a float moved by a change above it repaints the rows it left", async () =>
 	page.dom.dispose();
 });
 
+test("a block between inline runs that starts or stops floating regroups the runs as a fresh page would", async () => {
+	for (const wrap of [false, true]) {
+		const inner =
+			"<span>before </span><div id=d style='width:48px'>FLOAT</div><span>after</span>";
+		const page = await render(
+			BASE +
+				`<div style='width:240px'>${wrap ? `<span>${inner}</span>` : inner}</div>`,
+		);
+		page.el("d").style.cssFloat = "left";
+		await page.frame();
+		expect(trim(page.rows())).toEqual(["FLOAT before after"]);
+		expect(trim(page.rows())).toEqual(trim(await page.fresh()));
+		page.el("d").style.cssFloat = "none";
+		await page.frame();
+		expect(trim(page.rows())).toEqual(["before", "FLOAT", "after"]);
+		expect(trim(page.rows())).toEqual(trim(await page.fresh()));
+		page.dom.dispose();
+	}
+});
+
 test("the first float in a context, deep in a box of fixed height, grows the context as a fresh page would", async () => {
 	const page = await render(
 		BASE +
