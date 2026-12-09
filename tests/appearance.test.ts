@@ -8,15 +8,20 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {getUsedAppearance} from "../src/internal/cssom.ts";
-import {MockProcess, nextFrame} from "./test-utils.ts";
+import {inputDispatched, MockProcess, nextFrame} from "./test-utils.ts";
 
 async function mount(
 	html: string,
 	cols = 40,
 	rows = 8,
+	userAgentStyles?: string,
 ): Promise<{dom: TermDOM; terminal: MockProcess; lines: () => string[]}> {
 	const terminal = new MockProcess({cols, rows});
-	const dom = new TermDOM({transport: terminal.transport, html});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html,
+		userAgentStyles,
+	});
 	dom.attach();
 	await nextFrame(dom);
 	const lines = (): string[] => {
@@ -712,5 +717,95 @@ test("a field's caret stands inside its brackets, empty or not", async () => {
 	await nextFrame(dom);
 	await nextFrame(dom);
 	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("[ghijkl]|");
+	await dom.dispose();
+});
+
+// An embedder's sheet and the built-in controls' own rules.
+
+const CONTROLS =
+	"<button>b</button>|<input type=checkbox checked>|<input size=3>|" +
+	"<input type=range value=50 style=\"width: 5ch\">|<select><option>one</select>|" +
+	"<meter id=m value=0.5 style=\"width: 2ch\"></meter>|";
+
+// Only what lays the controls out on one line.
+const BARE_SHEET =
+	"style { display: none; } button, input, select, meter { display: inline-block; }" +
+	" input, select { white-space: pre; } input[type=\"checkbox\" i] { width: 3ch; }";
+
+test("under an embedder's sheet a control keeps the look its own rules draw", async () => {
+	const {dom, lines} = await mount(CONTROLS, 50, 8, BARE_SHEET);
+	expect(appearance(dom, "m")).toBe("auto");
+	expect(lines()).toEqual(["b|[x]|[ ]|━━●──|one ▾|  |"]);
+	expect(getUsedAppearance(dom.document.getElementById("m")!)).toBe("native");
+	await dom.dispose();
+	const none = await mount(
+		"<style>input, select, meter { appearance: none; }</style>" + CONTROLS,
+		50,
+		8,
+		BARE_SHEET,
+	);
+	expect(none.lines()).toEqual(["b|   |   |  ●  |one  |  |"]);
+	expect(getUsedAppearance(none.dom.document.getElementById("m")!))
+		.toBe("primitive");
+	await none.dom.dispose();
+});
+
+test("an embedder's sheet sets appearance over the controls' default", async () => {
+	const {dom, lines} = await mount(
+		CONTROLS,
+		50,
+		8,
+		BARE_SHEET + " input[type=\"checkbox\" i] { appearance: none; }",
+	);
+	expect(lines()).toEqual(["b|   |[ ]|━━●──|one ▾|  |"]);
+	await dom.dispose();
+});
+
+test("an embedder's sheet may name the appearance pseudo-classes", async () => {
+	const css =
+		"button:-termdom-native-appearance::before { content: \"<\"; }" +
+		" button:-termdom-native-appearance::after { content: \">\"; }" +
+		" button:-termdom-primitive-appearance { margin-left: 1ch; }";
+	const {dom, lines} = await mount(
+		"<style>.own { background-color: #333; }</style>" +
+			"<button>a</button>|<button class=own>b</button>|" +
+			"<button style=\"appearance: none\">c</button>|",
+		40,
+		8,
+		BARE_SHEET + " " + css,
+	);
+	expect(lines()).toEqual(["<a>|b| c|"]);
+	await dom.dispose();
+});
+
+test("a rule inserted into the user-agent sheet may name them too", async () => {
+	const {dom, lines} = await mount("<button>a</button>|");
+	const sheet = dom.userAgentStyleSheet;
+	sheet.insertRule(
+		"button:-termdom-native-appearance::after { content: \" >\"; }",
+		sheet.cssRules.length,
+	);
+	await nextFrame(dom);
+	expect(lines()).toEqual(["[ a >|"]);
+	await dom.dispose();
+});
+
+test("a button styled only while hovered loses its brackets while hovered", async () => {
+	const {dom, terminal, lines} = await mount(
+		"<style>button:hover { background-color: #246; }</style><button>go</button>",
+	);
+	expect(lines()).toEqual(["[ go ]"]);
+	const move = async (col: number): Promise<void> => {
+		(terminal.stdin as unknown as {emit(e: string, d: Buffer): void}).emit(
+			"data",
+			Buffer.from(`\x1b[<35;${col};1M`),
+		);
+		await inputDispatched();
+		await nextFrame(dom);
+	};
+	await move(3);
+	expect(lines()).toEqual(["go"]);
+	await move(20);
+	expect(lines()).toEqual(["[ go ]"]);
 	await dom.dispose();
 });
