@@ -1,5 +1,5 @@
 /**
- * Image codecs: PNG, JPEG, GIF and BMP decoding, PNG encoding and the
+ * Image codecs: PNG, JPEG, GIF, BMP and WebP decoding, PNG encoding and the
  * deflate and base64 they use. Loaded the first time an image decodes or
  * a page encodes one.
  */
@@ -36,6 +36,13 @@ export function sniffImageType(bytes: Uint8Array): string | null {
 	if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
 		return "image/bmp";
 	}
+	if (
+		bytes.length >= 14 &&
+		String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" &&
+		String.fromCharCode(...bytes.subarray(8, 14)) === "WEBPVP"
+	) {
+		return "image/webp";
+	}
 	return null;
 }
 
@@ -57,8 +64,10 @@ export async function decodeImage(
 			return decodeGIF(bytes);
 		case "image/bmp":
 			return decodeBMP(bytes);
+		case "image/webp":
+			return await decodeWebP(bytes, deadline);
 		default:
-			throw new Error("Not a PNG, JPEG, GIF or BMP image");
+			throw new Error("Not a PNG, JPEG, GIF, BMP or WebP image");
 	}
 }
 
@@ -1924,4 +1933,1941 @@ function decodeBMPRunLengths(
 		}
 	}
 	return indices;
+}
+
+// ---------------------------------------------------------------------------
+// WebP: lossless (VP8L), lossy (VP8) and the extended format's alpha
+// (ALPH). An animated WebP shows its first frame, as a GIF does.
+
+type Pause = () => Promise<void> | undefined;
+
+function readUint24LE(data: Uint8Array, at: number): number {
+	return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16);
+}
+
+function readUint32LE(data: Uint8Array, at: number): number {
+	return (readUint24LE(data, at) | (data[at + 3] << 24)) >>> 0;
+}
+
+function fromBase64(text: string): Uint8Array {
+	return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+}
+
+function numbers(text: string): number[] {
+	return text.split(" ").map(Number);
+}
+
+async function decodeWebP(data: Uint8Array, deadline: number): Promise<Bitmap> {
+	const end = Math.min(data.length, 8 + readUint32LE(data, 4));
+	return await decodeWebPChunks(data, 12, end, createYielder(deadline));
+}
+
+async function decodeWebPChunks(
+	data: Uint8Array,
+	start: number,
+	end: number,
+	pause: Pause,
+): Promise<Bitmap> {
+	let alpha: Uint8Array | null = null;
+	let canvasWidth = 0;
+	let canvasHeight = 0;
+	for (let at = start; at + 8 <= end;) {
+		const tag = String.fromCharCode(...data.subarray(at, at + 4));
+		const size = readUint32LE(data, at + 4);
+		const bodyStart = at + 8;
+		const body = data.subarray(bodyStart, bodyStart + size);
+		if (body.length < size) {
+			throw new Error("The WebP data ends inside a chunk");
+		}
+		at = bodyStart + size + (size & 1);
+		if (tag === "VP8X" && size >= 10) {
+			canvasWidth = readUint24LE(body, 4) + 1;
+			canvasHeight = readUint24LE(body, 7) + 1;
+			checkImageSize(canvasWidth, canvasHeight, "WebP");
+		} else if (tag === "ALPH" && size > 0) {
+			alpha = body;
+		} else if (tag === "VP8L") {
+			return await decodeVP8L(body, pause);
+		} else if (tag === "VP8 ") {
+			const bitmap = await decodeVP8(body, pause);
+			if (alpha !== null) {
+				const values = await decodeWebPAlpha(
+					alpha,
+					bitmap.width,
+					bitmap.height,
+					pause,
+				);
+				for (let i = 0; i < values.length; i++) {
+					bitmap.data[i * 4 + 3] = values[i];
+				}
+			}
+			return bitmap;
+		} else if (tag === "ANMF" && size >= 16) {
+			if (canvasWidth === 0) {
+				throw new Error("The animated WebP image has no canvas");
+			}
+			const frame = await decodeWebPChunks(
+				data,
+				bodyStart + 16,
+				bodyStart + size,
+				pause,
+			);
+			// The first frame over a transparent canvas, where blending is
+			// copying what is not transparent.
+			const left = readUint24LE(body, 0) * 2;
+			const top = readUint24LE(body, 3) * 2;
+			const blend = (body[15] & 2) === 0;
+			const canvas = createBitmap(canvasWidth, canvasHeight);
+			for (let y = 0; y < frame.height && top + y < canvasHeight; y++) {
+				for (let x = 0; x < frame.width && left + x < canvasWidth; x++) {
+					const from = (y * frame.width + x) * 4;
+					if (blend && frame.data[from + 3] === 0) {
+						continue;
+					}
+					const to = ((top + y) * canvasWidth + left + x) * 4;
+					canvas.data.set(frame.data.subarray(from, from + 4), to);
+				}
+			}
+			return canvas;
+		}
+	}
+	throw new Error("The WebP image has no frame");
+}
+
+// Alpha for a lossy image: raw or as a lossless image's green, each
+// filtered against its neighbors.
+async function decodeWebPAlpha(
+	chunk: Uint8Array,
+	width: number,
+	height: number,
+	pause: Pause,
+): Promise<Uint8Array> {
+	const method = chunk[0] & 3;
+	const filter = (chunk[0] >> 2) & 3;
+	let alpha: Uint8Array;
+	if (method === 0) {
+		if (chunk.length - 1 < width * height) {
+			throw new Error("The WebP alpha ends before its pixels do");
+		}
+		alpha = chunk.slice(1, 1 + width * height);
+	} else if (method === 1) {
+		const argb = await decodeVP8LImage(
+			new LosslessBits(chunk.subarray(1)),
+			width,
+			height,
+			pause,
+		);
+		alpha = new Uint8Array(argb.length);
+		for (let i = 0; i < argb.length; i++) {
+			alpha[i] = argb[i] >> 8;
+		}
+	} else {
+		throw new Error("The WebP alpha uses a compression this decoder lacks");
+	}
+	if (filter === 0) {
+		return alpha;
+	}
+	for (let y = 0; y < height; y++) {
+		for (let x = 0; x < width; x++) {
+			const i = y * width + x;
+			let predicted: number;
+			if (y === 0) {
+				predicted = x === 0 ? 0 : alpha[i - 1];
+			} else if (x === 0) {
+				predicted = alpha[i - width];
+			} else if (filter === 1) {
+				predicted = alpha[i - 1];
+			} else if (filter === 2) {
+				predicted = alpha[i - width];
+			} else {
+				const value = alpha[i - 1] + alpha[i - width] - alpha[i - width - 1];
+				predicted = value < 0 ? 0 : value > 255 ? 255 : value;
+			}
+			alpha[i] += predicted;
+		}
+	}
+	return alpha;
+}
+
+// VP8L's bits are read from the low end of each byte up.
+class LosslessBits {
+	value: number;
+	count: number;
+	at: number;
+	data: Uint8Array;
+	constructor(data: Uint8Array) {
+		this.value = 0;
+		this.count = 0;
+		this.at = 0;
+		this.data = data;
+	}
+
+	// Past the end, reading yields zeros; a decode checks this now and then.
+	get overrun(): boolean {
+		return this.at - (this.count >> 3) > this.data.length;
+	}
+
+	fill(): void {
+		while (this.count <= 24) {
+			const byte = this.at < this.data.length ? this.data[this.at] : 0;
+			this.at++;
+			this.value = (this.value | (byte << this.count)) >>> 0;
+			this.count += 8;
+		}
+	}
+
+	skip(n: number): void {
+		this.value >>>= n;
+		this.count -= n;
+	}
+
+	read(n: number): number {
+		if (this.count < n) {
+			this.fill();
+		}
+		const value = this.value & ((1 << n) - 1);
+		this.skip(n);
+		return value;
+	}
+}
+
+// A canonical prefix code as one or two levels of lookup. An entry is a
+// leaf, (length << 16) | symbol, or a pointer to a second level,
+// ((16 + its bits) << 16) | its offset.
+interface PrefixCode {
+	table: Int32Array;
+	rootBits: number;
+}
+
+function buildPrefixCode(lengths: Uint8Array): PrefixCode {
+	const counts = new Int32Array(16);
+	let symbols = 0;
+	let last = 0;
+	let maxLength = 0;
+	for (let s = 0; s < lengths.length; s++) {
+		if (lengths[s] > 0) {
+			counts[lengths[s]]++;
+			symbols++;
+			last = s;
+			maxLength = Math.max(maxLength, lengths[s]);
+		}
+	}
+	if (symbols === 0) {
+		throw new Error("The WebP lossless data has an empty prefix code");
+	}
+	// One symbol takes no bits.
+	if (symbols === 1) {
+		return {table: Int32Array.of(last), rootBits: 0};
+	}
+	let space = 1 << 15;
+	const next = new Int32Array(16);
+	for (let length = 1, code = 0; length < 16; length++) {
+		space -= counts[length] << (15 - length);
+		code = (code + counts[length - 1]) << 1;
+		next[length] = code;
+	}
+	if (space !== 0) {
+		throw new Error("The WebP lossless data has an incomplete prefix code");
+	}
+	const rootBits = Math.min(8, maxLength);
+	const rootSize = 1 << rootBits;
+	const reversed = new Int32Array(lengths.length);
+	const subBits = new Int32Array(rootSize);
+	for (let s = 0; s < lengths.length; s++) {
+		const length = lengths[s];
+		if (length === 0) {
+			continue;
+		}
+		let code = next[length]++;
+		let reverse = 0;
+		for (let i = 0; i < length; i++) {
+			reverse = (reverse << 1) | (code & 1);
+			code >>= 1;
+		}
+		reversed[s] = reverse;
+		if (length > rootBits) {
+			const low = reverse & (rootSize - 1);
+			subBits[low] = Math.max(subBits[low], length - rootBits);
+		}
+	}
+	let size = rootSize;
+	for (let low = 0; low < rootSize; low++) {
+		if (subBits[low] > 0) {
+			size += 1 << subBits[low];
+		}
+	}
+	const table = new Int32Array(size);
+	for (let low = 0, offset = rootSize; low < rootSize; low++) {
+		if (subBits[low] > 0) {
+			table[low] = ((16 + subBits[low]) << 16) | offset;
+			offset += 1 << subBits[low];
+		}
+	}
+	for (let s = 0; s < lengths.length; s++) {
+		const length = lengths[s];
+		if (length === 0) {
+			continue;
+		}
+		const reverse = reversed[s];
+		if (length <= rootBits) {
+			for (let i = reverse; i < rootSize; i += 1 << length) {
+				table[i] = (length << 16) | s;
+			}
+		} else {
+			const pointer = table[reverse & (rootSize - 1)];
+			const offset = pointer & 0xffff;
+			const bits = (pointer >>> 16) - 16;
+			const step = 1 << (length - rootBits);
+			for (let i = reverse >>> rootBits; i < 1 << bits; i += step) {
+				table[offset + i] = ((length - rootBits) << 16) | s;
+			}
+		}
+	}
+	return {table, rootBits};
+}
+
+function readSymbol(bits: LosslessBits, code: PrefixCode): number {
+	if (bits.count < 15) {
+		bits.fill();
+	}
+	let entry = code.table[bits.value & ((1 << code.rootBits) - 1)];
+	if (entry >>> 16 >= 16) {
+		bits.skip(code.rootBits);
+		const sub = (entry >>> 16) - 16;
+		entry = code.table[(entry & 0xffff) + (bits.value & ((1 << sub) - 1))];
+	}
+	bits.skip(entry >>> 16);
+	return entry & 0xffff;
+}
+
+const CODE_LENGTH_ORDER =
+	numbers("17 18 0 1 2 3 4 5 16 6 7 8 9 10 11 12 13 14 15");
+
+function readPrefixCode(bits: LosslessBits, alphabetSize: number): PrefixCode {
+	const lengths = new Uint8Array(alphabetSize);
+	if (bits.read(1)) {
+		const count = bits.read(1) + 1;
+		const symbols = [bits.read(bits.read(1) ? 8 : 1)];
+		if (count === 2) {
+			symbols.push(bits.read(8));
+		}
+		for (const symbol of symbols) {
+			if (symbol >= alphabetSize) {
+				throw new Error(
+					"The WebP lossless data codes a symbol past its alphabet",
+				);
+			}
+			lengths[symbol] = 1;
+		}
+		return buildPrefixCode(lengths);
+	}
+	const lengthLengths = new Uint8Array(19);
+	const count = bits.read(4) + 4;
+	for (let i = 0; i < count; i++) {
+		lengthLengths[CODE_LENGTH_ORDER[i]] = bits.read(3);
+	}
+	const lengthCode = buildPrefixCode(lengthLengths);
+	let limit = alphabetSize;
+	if (bits.read(1)) {
+		limit = 2 + bits.read(2 + 2 * bits.read(3));
+		if (limit > alphabetSize) {
+			throw new Error("The WebP lossless data codes more lengths than symbols");
+		}
+	}
+	let previous = 8;
+	for (let s = 0; s < alphabetSize && limit-- > 0;) {
+		const length = readSymbol(bits, lengthCode);
+		if (length < 16) {
+			lengths[s++] = length;
+			if (length > 0) {
+				previous = length;
+			}
+			continue;
+		}
+		const repeat = length === 16
+			? 3 + bits.read(2)
+			: length === 17 ? 3 + bits.read(3) : 11 + bits.read(7);
+		if (s + repeat > alphabetSize) {
+			throw new Error("The WebP lossless data codes more lengths than symbols");
+		}
+		lengths.fill(length === 16 ? previous : 0, s, s + repeat);
+		s += repeat;
+	}
+	return buildPrefixCode(lengths);
+}
+
+function subsample(size: number, bits: number): number {
+	return (size + (1 << bits) - 1) >> bits;
+}
+
+async function decodeVP8L(data: Uint8Array, pause: Pause): Promise<Bitmap> {
+	if (data[0] !== 0x2f) {
+		throw new Error("The WebP lossless data has no signature");
+	}
+	const bits = new LosslessBits(data.subarray(1));
+	const width = bits.read(14) + 1;
+	const height = bits.read(14) + 1;
+	bits.read(1);
+	if (bits.read(3) !== 0) {
+		throw new Error("The WebP lossless data has an unknown version");
+	}
+	checkImageSize(width, height, "WebP");
+	const argb = await decodeVP8LImage(bits, width, height, pause);
+	const bitmap = createBitmap(width, height);
+	for (let i = 0, to = 0; i < argb.length; i++, to += 4) {
+		const pixel = argb[i];
+		bitmap.data[to] = (pixel >> 16) & 0xff;
+		bitmap.data[to + 1] = (pixel >> 8) & 0xff;
+		bitmap.data[to + 2] = pixel & 0xff;
+		bitmap.data[to + 3] = pixel >>> 24;
+	}
+	return bitmap;
+}
+
+interface LosslessTransform {
+	type: number;
+	width: number;
+	bits: number;
+	data: Uint32Array | null;
+}
+
+// The image with its transforms, as ARGB.
+async function decodeVP8LImage(
+	bits: LosslessBits,
+	width: number,
+	height: number,
+	pause: Pause,
+): Promise<Uint32Array> {
+	const transforms: LosslessTransform[] = [];
+	let codedWidth = width;
+	while (bits.read(1)) {
+		const type = bits.read(2);
+		if (transforms.some((transform) => transform.type === type)) {
+			throw new Error("The WebP lossless data repeats a transform");
+		}
+		if (type === 0 || type === 1) {
+			const blockBits = bits.read(3) + 2;
+			const data = await decodeVP8LPixels(
+				bits,
+				subsample(codedWidth, blockBits),
+				subsample(height, blockBits),
+				pause,
+				false,
+			);
+			transforms.push({type, width: codedWidth, bits: blockBits, data});
+		} else if (type === 2) {
+			transforms.push({type, width: codedWidth, bits: 0, data: null});
+		} else {
+			const colors = bits.read(8) + 1;
+			const packBits = colors > 16 ? 0 : colors > 4 ? 1 : colors > 2 ? 2 : 3;
+			const palette = await decodeVP8LPixels(bits, colors, 1, pause, false);
+			// An index past the palette is transparent black.
+			const table = new Uint32Array(256);
+			table[0] = palette[0];
+			for (let i = 1; i < colors; i++) {
+				table[i] = addPixels(palette[i], table[i - 1]);
+			}
+			transforms.push({type, width: codedWidth, bits: packBits, data: table});
+			codedWidth = subsample(codedWidth, packBits);
+		}
+	}
+	let pixels = await decodeVP8LPixels(bits, codedWidth, height, pause, true);
+	for (let i = transforms.length - 1; i >= 0; i--) {
+		const transform = transforms[i];
+		if (transform.type === 0) {
+			await inversePredict(pixels, transform, height, pause);
+		} else if (transform.type === 1) {
+			inverseCrossColor(pixels, transform, height);
+		} else if (transform.type === 2) {
+			for (let at = 0; at < pixels.length; at++) {
+				const pixel = pixels[at];
+				const green = (pixel >> 8) & 0xff;
+				pixels[at] =
+					(pixel & 0xff00ff00) |
+					((((pixel >> 16) + green) & 0xff) << 16) |
+					((pixel + green) & 0xff);
+			}
+		} else {
+			pixels = expandPalette(pixels, transform, height);
+		}
+	}
+	return pixels;
+}
+
+// RFC 9649's distance codes for nearby pixels, each 16 * dy + 8 - dx.
+const VP8L_NEAR_DISTANCES = new Uint8Array(
+	numbers(
+		"24 7 23 25 40 6 39 41 22 26 38 42 56 5 55 57 21 27 54 58 37 43 72 " +
+		"4 71 73 20 28 53 59 70 74 36 44 88 69 75 52 60 3 87 89 19 29 86 90 " +
+		"35 45 68 76 85 91 51 61 104 2 103 105 18 30 102 106 34 46 84 92 67 " +
+		"77 101 107 50 62 120 1 119 121 83 93 17 31 100 108 66 78 118 122 " +
+		"33 47 117 123 49 63 99 109 82 94 0 116 124 65 79 16 32 98 110 48 " +
+		"115 125 81 95 64 114 126 97 111 80 113 127 96 112",
+	),
+);
+
+function readLZ77Value(bits: LosslessBits, prefix: number): number {
+	if (prefix < 4) {
+		return prefix + 1;
+	}
+	const extra = (prefix - 2) >> 1;
+	return ((2 + (prefix & 1)) << extra) + bits.read(extra) + 1;
+}
+
+// Entropy-coded pixels: literals, backward references and the color
+// cache. Only the image itself has meta prefix codes.
+async function decodeVP8LPixels(
+	bits: LosslessBits,
+	width: number,
+	height: number,
+	pause: Pause,
+	isImage: boolean,
+): Promise<Uint32Array> {
+	let cacheBits = 0;
+	if (bits.read(1)) {
+		cacheBits = bits.read(4);
+		if (cacheBits < 1 || cacheBits > 11) {
+			throw new Error("The WebP lossless data has a color cache past 11 bits");
+		}
+	}
+	let groupBits = 0;
+	let groupWidth = 0;
+	let groupImage: Uint32Array | null = null;
+	let groupCount = 1;
+	if (isImage && bits.read(1)) {
+		groupBits = bits.read(3) + 2;
+		groupWidth = subsample(width, groupBits);
+		groupImage = await decodeVP8LPixels(
+			bits,
+			groupWidth,
+			subsample(height, groupBits),
+			pause,
+			false,
+		);
+		for (let i = 0; i < groupImage.length; i++) {
+			groupImage[i] = (groupImage[i] >> 8) & 0xffff;
+			groupCount = Math.max(groupCount, groupImage[i] + 1);
+		}
+	}
+	const cacheSize = cacheBits > 0 ? 1 << cacheBits : 0;
+	const groups: PrefixCode[][] = [];
+	for (let g = 0; g < groupCount; g++) {
+		groups.push([
+			readPrefixCode(bits, 256 + 24 + cacheSize),
+			readPrefixCode(bits, 256),
+			readPrefixCode(bits, 256),
+			readPrefixCode(bits, 256),
+			readPrefixCode(bits, 40),
+		]);
+		if (bits.overrun) {
+			throw new Error("The WebP data ends inside its image");
+		}
+	}
+	const total = width * height;
+	const pixels = new Uint32Array(total);
+	const cache = new Uint32Array(cacheSize);
+	const cacheShift = 32 - cacheBits;
+	let group = groups[0];
+	let x = 0;
+	let y = 0;
+	for (let at = 0; at < total;) {
+		if (groupImage !== null) {
+			group = groups[groupImage[(y >> groupBits) * groupWidth +
+				(x >> groupBits)]];
+		}
+		const start = at;
+		const green = readSymbol(bits, group[0]);
+		if (green < 256) {
+			const red = readSymbol(bits, group[1]);
+			const blue = readSymbol(bits, group[2]);
+			const alpha = readSymbol(bits, group[3]);
+			pixels[at++] = (alpha << 24) | (red << 16) | (green << 8) | blue;
+			x++;
+		} else if (green < 280) {
+			const length = readLZ77Value(bits, green - 256);
+			const code = readLZ77Value(bits, readSymbol(bits, group[4]));
+			let distance = code - 120;
+			if (code <= 120) {
+				const near = VP8L_NEAR_DISTANCES[code - 1];
+				distance = Math.max(1, (near >> 4) * width + 8 - (near & 15));
+			}
+			if (distance > at || at + length > total) {
+				throw new Error("The WebP lossless data copies from outside its image");
+			}
+			for (let i = 0; i < length; i++, at++) {
+				pixels[at] = pixels[at - distance];
+			}
+			x += length;
+		} else {
+			pixels[at++] = cache[green - 280];
+			x++;
+		}
+		if (cacheSize > 0) {
+			for (let i = start; i < at; i++) {
+				cache[Math.imul(pixels[i], 0x1e35a7bd) >>> cacheShift] = pixels[i];
+			}
+		}
+		if (x >= width) {
+			y += Math.floor(x / width);
+			x %= width;
+			if (bits.overrun) {
+				throw new Error("The WebP data ends inside its image");
+			}
+			await pause();
+		}
+	}
+	return pixels;
+}
+
+// Per channel, modulo 256.
+function addPixels(a: number, b: number): number {
+	return (((a & 0xff00ff00) + (b & 0xff00ff00)) & 0xff00ff00) |
+		(((a & 0x00ff00ff) + (b & 0x00ff00ff)) & 0x00ff00ff);
+}
+
+function average2(a: number, b: number): number {
+	return (((a ^ b) & 0xfefefefe) >>> 1) + (a & b);
+}
+
+function clampChannel(value: number): number {
+	return value < 0 ? 0 : value > 255 ? 255 : value;
+}
+
+function predictPixel(
+	mode: number,
+	left: number,
+	top: number,
+	topRight: number,
+	topLeft: number,
+): number {
+	switch (mode) {
+		case 1:
+			return left;
+		case 2:
+			return top;
+		case 3:
+			return topRight;
+		case 4:
+			return topLeft;
+		case 5:
+			return average2(average2(left, topRight), top);
+		case 6:
+			return average2(left, topLeft);
+		case 7:
+			return average2(left, top);
+		case 8:
+			return average2(topLeft, top);
+		case 9:
+			return average2(top, topRight);
+		case 10:
+			return average2(average2(left, topLeft), average2(top, topRight));
+		case 11: {
+			let toLeft = 0;
+			let toTop = 0;
+			for (let shift = 0; shift < 32; shift += 8) {
+				const corner = (topLeft >>> shift) & 0xff;
+				toLeft += Math.abs(((top >>> shift) & 0xff) - corner);
+				toTop += Math.abs(((left >>> shift) & 0xff) - corner);
+			}
+			return toLeft < toTop ? left : top;
+		}
+		case 12:
+		case 13: {
+			const a = mode === 12 ? left : average2(left, top);
+			let out = 0;
+			for (let shift = 0; shift < 32; shift += 8) {
+				const ca = (a >>> shift) & 0xff;
+				const value = mode === 12
+					? ca + ((top >>> shift) & 0xff) - ((topLeft >>> shift) & 0xff)
+					: ca + Math.trunc((ca - ((topLeft >>> shift) & 0xff)) / 2);
+				out |= clampChannel(value) << shift;
+			}
+			return out;
+		}
+		default:
+			return 0xff000000;
+	}
+}
+
+async function inversePredict(
+	pixels: Uint32Array,
+	{width, bits, data}: LosslessTransform,
+	height: number,
+	pause: Pause,
+): Promise<void> {
+	const modes = data!;
+	const blocksWide = subsample(width, bits);
+	pixels[0] = addPixels(pixels[0], 0xff000000);
+	for (let x = 1; x < width; x++) {
+		pixels[x] = addPixels(pixels[x], pixels[x - 1]);
+	}
+	for (let y = 1; y < height; y++) {
+		const row = y * width;
+		const modeRow = (y >> bits) * blocksWide;
+		pixels[row] = addPixels(pixels[row], pixels[row - width]);
+		for (let x = 1; x < width; x++) {
+			const at = row + x;
+			const mode = (modes[modeRow + (x >> bits)] >> 8) & 15;
+			// The last column's top right is the first pixel of its own row.
+			const predicted = predictPixel(
+				mode,
+				pixels[at - 1],
+				pixels[at - width],
+				pixels[at - width + 1],
+				pixels[at - width - 1],
+			);
+			pixels[at] = addPixels(pixels[at], predicted);
+		}
+		await pause();
+	}
+}
+
+function inverseCrossColor(
+	pixels: Uint32Array,
+	{width, bits, data}: LosslessTransform,
+	height: number,
+): void {
+	const elements = data!;
+	const blocksWide = subsample(width, bits);
+	const signed = (value: number) => (value << 24) >> 24;
+	for (let y = 0; y < height; y++) {
+		for (let x = 0; x < width; x++) {
+			const element = elements[(y >> bits) * blocksWide + (x >> bits)];
+			const at = y * width + x;
+			const pixel = pixels[at];
+			const green = signed(pixel >> 8);
+			let red = (pixel >> 16) & 0xff;
+			let blue = pixel & 0xff;
+			red = (red + ((signed(element) * green) >> 5)) & 0xff;
+			blue = (blue + ((signed(element >> 8) * green) >> 5)) & 0xff;
+			blue = (blue + ((signed(element >> 16) * signed(red)) >> 5)) & 0xff;
+			pixels[at] = (pixel & 0xff00ff00) | (red << 16) | blue;
+		}
+	}
+}
+
+function expandPalette(
+	packed: Uint32Array,
+	{width, bits, data}: LosslessTransform,
+	height: number,
+): Uint32Array {
+	const palette = data!;
+	const packedWidth = subsample(width, bits);
+	const indexBits = 8 >> bits;
+	const mask = (1 << indexBits) - 1;
+	const out = new Uint32Array(width * height);
+	for (let y = 0; y < height; y++) {
+		for (let x = 0; x < width; x++) {
+			const green = (packed[y * packedWidth + (x >> bits)] >> 8) & 0xff;
+			const shift = (x & ((1 << bits) - 1)) * indexBits;
+			out[y * width + x] = palette[(green >> shift) & mask];
+		}
+	}
+	return out;
+}
+
+// VP8: a lossy key frame (RFC 6386), reconstructed as libwebp does, with
+// its chroma upsampled by the same filter.
+
+// The boolean entropy decoder as libwebp has it: `range` less one, and
+// `bits` more bits in `value` than the 8 a decision reads, two bytes
+// loaded at a time.
+class BoolDecoder {
+	value: number;
+	range: number;
+	bits: number;
+	at: number;
+	data: Uint8Array;
+	end: number;
+	constructor(data: Uint8Array, start: number, end: number) {
+		this.value = 0;
+		this.range = 254;
+		this.bits = -8;
+		this.data = data;
+		this.at = start;
+		this.end = end;
+	}
+
+	load(): void {
+		const {data, at, end} = this;
+		const high = at < end ? data[at] : 0;
+		const low = at + 1 < end ? data[at + 1] : 0;
+		this.value = (this.value << 16) | (high << 8) | low;
+		this.at = at + 2;
+		this.bits += 16;
+	}
+
+	read(probability: number): number {
+		if (this.bits < 0) {
+			this.load();
+		}
+		const bits = this.bits;
+		let range = this.range;
+		const split = (range * probability) >> 8;
+		let bit = 0;
+		if (this.value >>> bits > split) {
+			bit = 1;
+			range -= split;
+			this.value -= (split + 1) << bits;
+		} else {
+			range = split + 1;
+		}
+		const shift = Math.clz32(range) - 24;
+		this.range = (range << shift) - 1;
+		this.bits = bits - shift;
+		return bit;
+	}
+
+	literal(bits: number): number {
+		let value = 0;
+		while (bits-- > 0) {
+			value = (value << 1) | this.read(128);
+		}
+		return value;
+	}
+
+	signed(bits: number): number {
+		const value = this.literal(bits);
+		return this.read(128) ? -value : value;
+	}
+
+	optionalSigned(bits: number): number {
+		return this.read(128) ? this.signed(bits) : 0;
+	}
+
+	// RFC 6386's treed_read.
+	tree(
+		tree: ArrayLike<number>,
+		probabilities: ArrayLike<number>,
+		offset = 0,
+	): number {
+		let i = 0;
+		while ((i = tree[i + this.read(probabilities[offset + (i >> 1)])]) > 0);
+		return -i;
+	}
+}
+
+// RFC 6386's dc_qlookup and ac_qlookup.
+const VP8_DC_QUANT = new Uint16Array(
+	numbers(
+		"4 5 6 7 8 9 10 10 11 12 13 14 15 16 17 17 18 19 20 20 21 21 22 22 " +
+		"23 23 24 25 25 26 27 28 29 30 31 32 33 34 35 36 37 37 38 39 40 41 " +
+		"42 43 44 45 46 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 " +
+		"63 64 65 66 67 68 69 70 71 72 73 74 75 76 76 77 78 79 80 81 82 83 " +
+		"84 85 86 87 88 89 91 93 95 96 98 100 101 102 104 106 108 110 112 " +
+		"114 116 118 122 124 126 128 130 132 134 136 138 140 143 145 148 " +
+		"151 154 157",
+	),
+);
+
+const VP8_AC_QUANT = new Uint16Array(
+	numbers(
+		"4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 " +
+		"28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 " +
+		"50 51 52 53 54 55 56 57 58 60 62 64 66 68 70 72 74 76 78 80 82 84 " +
+		"86 88 90 92 94 96 98 100 102 104 106 108 110 112 114 116 119 122 " +
+		"125 128 131 134 137 140 143 146 149 152 155 158 161 164 167 170 " +
+		"173 177 181 185 189 193 197 201 205 209 213 217 221 225 229 234 " +
+		"239 245 249 254 259 264 269 274 279 284",
+	),
+);
+
+// RFC 6386's kf_bmode_prob, by the modes above and left.
+const VP8_BMODE_PROBS = fromBase64(
+	"53gwWXNxeJhwmLNAfqp2LkZfr0WPUFVSSJtnODoKq9q9EQ2YkEcKJqvVkCIachoRoyzD" +
+	"FQqteRhQwxo+LEBVqi43E4igIc5HPxQIcnLQDAniUSgLYLZUHRAkhrdZiWJlaqWUSLtk" +
+	"gp1vIEtQQmanY0o+KOqAKTUJsvGNGghraE8MG9n/VxEHSisakkmmMRedQSZpoDM0H3OA" +
+	"V0RHLHIzD7oXLykObra3FRHCQi0ZZsW9FxIWWFiTliouLcTNK2G3dVUmI7M9JzXIVxoV" +
+	"K+irOCIzaHJmHV1NazYgGjMBUSsfJxxVqzqlWmJAIhZ0zhciK6ZJRBlqFkCrJOFyIhMV" +
+	"ZoS8EEx8PhJOX1U5MjAzwWUjn9dvWS5vPJQfrNvkFRJvcHFNVbP/JnhyKCoBxPXRChlt" +
+	"ZFAIK5oBMxpHWCsdjKbVJSuaPT8em0MtRAHRjk5OEP+AIsWrKSgFZtO3BAHdMzIRqNHA" +
+	"FxlSfWIqWGhVda9SX1Q1WYBkcWUtS097LzOAUasBOREFR2Y5NSkxcxUCCmb/phcGJiEN" +
+	"eTlJGgFVKQpDik1uWi9yZR0QClWAZcQaORIKZmbVIhQrdRQPJKOARAEaih8kqxumJizl" +
+	"Q1c6qVJzGjuzPztatDumXUmaKCgVdI/RIievOS4WGIABNhElLw8QtyLfMS23LhEhtwZi" +
+	"DyC3QSBJcxyAF4DNKAMJczPAEgbfVyUJcztNQBUvaDcs2gk2NYLiQFpGzSgpFxo5Njlw" +
+	"uAUpJqbVHiIahZh0CiCGSyAMM8D/oCszJxM13RpyIEn/HwlB6gIPAXZJWB8jQ2ZVN7pV" +
+	"OBUXbzvNLSXANyZGfElmASJiZj1HJSI1H/PARTxHJkl3HN4lRC2AIgEvC/WrPhETRpJV" +
+	"Nz5GSw8JCUD/uHcQJSslmmSjVaABPwlciBxAIMlVVgYcBUD/GfgBOAgRhIn/N3SAOg8U" +
+	"Uoc5GnkopDIfiZqFGSPaM2csg4N7HwaeVihAh5TgLbeAFhoRg/CaDgHRUwwNNsD/RC8c" +
+	"LRAVW0DeBwHFOBUnmzyKF2bVVRpVVYCAIJKrEgsHP5CrBAT2IxsKkq6rDBqAvlAjY7RQ" +
+	"fjYtVX4vV7AzKRQgZUuAi3aSdIBVOCkPsOxVJQk+kiQTHqv/YRsURx4Rd3b/ERKKZSY8" +
+	"ijdGKxqOii09PtsBUbxAICkUdZeOFBWjcBMMPcOAMAQY",
+);
+
+// RFC 6386's default_coeff_probs and coeff_update_probs, by block
+// type, band, context and token.
+const VP8_COEFF_PROBS = fromBase64(
+	"gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA/Yj+/+TbgICAgIC9gfL/49X/" +
+	"24CAgGp+4/zW0f//gICAAWL4/+zi//+AgIC1he7+3er/moCAgE6GyvfGtP/bgICAAbn5" +
+	"//P/gICAgIC4lvf/7OCAgICAgE1u2P/s5oCAgICAAWX7//H/gICAgICqi/H87NH//4CA" +
+	"gCV0xPPk////gICAAcz+//X/gICAgIDPoPr/7oCAgICAgGZn5//Tq4CAgICAAZj8//D/" +
+	"gICAgICxh/P/6uGAgICAgFCB0//C4ICAgICAAQH/gICAgICAgID2Af+AgICAgICAgP+A" +
+	"gICAgICAgICAxiPt38G7oqCRmz6DLcbdrLDcnfzdAUQvktCVp92i/9+AAZXx/93g//+A" +
+	"gIC4jer93tz/x4CAgFFjtfKwvvnK//+AAYHo/dbF8sT//4BjedL6ycb/yoCAgBdbo/Kq" +
+	"u/fS//+AAcj2/+r/gICAgIBtsvH/5/X//4CAgCyCyf3NwP//gICAAYTv+9vR/6WAgIBe" +
+	"iOH72r7//4CAgBZkrvW6of/HgICAAbb5/+jrgICAgIB8j/H/4+qAgICAgCNNtfvB0//N" +
+	"gICAAZ33/+zn//+AgIB5jev/4eP//4CAgC1jvPvD2f/ggICAAQH7/9X/gICAgIDLAfj/" +
+	"/4CAgICAgIkBsf/g/4CAgICA/Qn4+8/Q/8CAgICvDeDzwbn5xv//gEkRq92hs+yn/+qA" +
+	"AV/3/dS3//+AgIDvWvT609H//4CAgJtNw/i8w///gICAARjv+9rb/82AgIDJM9v/xLqA" +
+	"gICAgEUuvu/J2v/kgICAAb/7//+AgICAgIDfpfn/1f+AgICAgI18+P//gICAgICAARD4" +
+	"//+AgICAgIC+JOb/7P+AgICAgJUB/4CAgICAgICAAeL/gICAgICAgID3wP+AgICAgICA" +
+	"gPCA/4CAgICAgICAAYb8//+AgICAgIDVPvr//4CAgICAgDdd/4CAgICAgICAgICAgICA" +
+	"gICAgICAgICAgICAgICAgICAgICAgICAgICAyhjV67q/3KDwr/9+Jrboqbjkrv+7gD0u" +
+	"ituXsvCq/9iAAXDm+se/95///4CmbeT809f/roCAgCdNouistPWy//+AATTc9sbH+dz/" +
+	"/4B8Sr/zt8H63f//gBhHgtuaqvO2//+AAbbh+dvw/+CAgICVluL82M3/q4CAgBxsqvK3" +
+	"wv7f//+AAVHm/MzL/8CAgIB7ZtH3vMT/6YCAgBRfmfOkrf/LgICAAd74/9jVgICAgICo" +
+	"r/b8683//4CAgC901//T1P//gICAAXns/dTW//+AgICNVNX8ycr/24CAgCpQoPCiuf/N" +
+	"gICAAQH/gICAgICAgID0Af+AgICAgICAgO4B/4CAgICAgICA",
+);
+
+const VP8_COEFF_UPDATE_PROBS = fromBase64(
+	"////////////////////////////////////////////sPb////////////f8fz/////" +
+	"//////n9/f////////////T8///////////q/v7///////////3///////////////b+" +
+	"///////////v/f7///////////7//v////////////j+///////////7//7/////////" +
+	"//////////////////3+///////////7/v7///////////7//v////////////79//7/" +
+	"///////6//7//v////////7/////////////////////////////////////////////" +
+	"////////////2f/////////////h/PH9///+/////+r68fr9//3+//////7/////////" +
+	"///f/v7//////////+79/v7///////////j+///////////5/v//////////////////" +
+	"//////////3////////////3/v////////////////////////////3+///////////8" +
+	"//////////////////////////////7+///////////9////////////////////////" +
+	"//////79///////////6//////////////7/////////////////////////////////" +
+	"////////////////////////uvv6///////////q+/T+//////////v78/3+//7/////" +
+	"//3+///////////s/f7///////////v9/f7+//////////7+///////////+/v7/////" +
+	"//////////////////////7////////////+/v////////////7/////////////////" +
+	"///////////+////////////////////////////////////////////////////////" +
+	"////////////////////////////////////////////////////////////////////" +
+	"////////////////////////////////////+P/////////////6/vz+//////////j+" +
+	"+f3///////////39///////////2/f3///////////z++/7+//////////78////////" +
+	"///4/v3///////////3//v7///////////v+///////////1+/7///////////39/v//" +
+	"//////////v9///////////8/f7////////////+//////////////z////////////5" +
+	"//7//////////////v/////////////9///////////6////////////////////////" +
+	"///////////////////+////////////////////////////",
+);
+
+const VP8_ZIGZAG = new Uint8Array(
+	numbers("0 1 4 8 5 2 3 6 9 12 13 10 7 11 14 15"),
+);
+// The band of each coefficient, and a 17th for the one past the last.
+const VP8_BANDS = new Uint8Array(numbers("0 1 2 3 6 4 5 6 6 6 6 6 6 6 6 7 0"));
+// The subblock modes: DC, TM, VE, HE, LD, RD, VR, VL, HD and HU.
+const VP8_BMODE_TREE =
+	numbers("-0 2 -1 4 -2 6 8 12 -3 10 -5 -6 -4 14 -7 16 -8 -9");
+// The 16 by 16 modes DC, V, H and TM; B_PRED is 4. Each also stands for
+// a subblock mode as the context of its neighbors.
+const VP8_YMODE_TREE = [-4, 2, 4, 6, -0, -1, -2, -3];
+const VP8_YMODE_PROBS = [145, 156, 163, 128];
+const VP8_UVMODE_TREE = [-0, 2, -1, 4, -2, -3];
+const VP8_UVMODE_PROBS = [142, 114, 183];
+const VP8_YMODE_AS_BMODE = [0, 2, 3, 1];
+const VP8_SEGMENT_TREE = [2, 4, -0, -1, -2, -3];
+const VP8_CATEGORY_PROBS = [
+	[173, 148, 140],
+	[176, 155, 140, 135],
+	[180, 157, 141, 134, 130],
+	[254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129],
+];
+
+function readLargeCoefficient(
+	d: BoolDecoder,
+	probs: Uint8Array,
+	p: number,
+): number {
+	if (!d.read(probs[p + 3])) {
+		return d.read(probs[p + 4]) ? 3 + d.read(probs[p + 5]) : 2;
+	}
+	if (!d.read(probs[p + 6])) {
+		if (!d.read(probs[p + 7])) {
+			return 5 + d.read(159);
+		}
+		return 7 + 2 * d.read(165) + d.read(145);
+	}
+	const high = d.read(probs[p + 8]);
+	const category = 2 * high + d.read(probs[p + 9 + high]);
+	let value = 0;
+	for (const probability of VP8_CATEGORY_PROBS[category]) {
+		value = 2 * value + d.read(probability);
+	}
+	return value + 3 + (8 << category);
+}
+
+// One block's coefficients, dequantized, as libwebp's GetCoeffs reads
+// them: the index past the last one read, or `first` for none.
+function readCoefficients(
+	d: BoolDecoder,
+	probs: Uint8Array,
+	type: number,
+	context: number,
+	dc: number,
+	ac: number,
+	first: number,
+	out: Int16Array,
+	at: number,
+): number {
+	let n = first;
+	let p = ((type * 8 + VP8_BANDS[n]) * 3 + context) * 11;
+	while (n < 16) {
+		if (!d.read(probs[p])) {
+			return n;
+		}
+		while (!d.read(probs[p + 1])) {
+			if (++n === 16) {
+				return 16;
+			}
+			p = (type * 8 + VP8_BANDS[n]) * 33;
+		}
+		let value = 1;
+		let next = 1;
+		if (d.read(probs[p + 2])) {
+			value = readLargeCoefficient(d, probs, p);
+			next = 2;
+		}
+		if (d.read(128)) {
+			value = -value;
+		}
+		out[at + VP8_ZIGZAG[n]] = value * (n > 0 ? ac : dc);
+		n++;
+		p = ((type * 8 + VP8_BANDS[n]) * 3 + next) * 11;
+	}
+	return 16;
+}
+
+const mul1 = (v: number) => ((v * 20091) >> 16) + v;
+const mul2 = (v: number) => (v * 35468) >> 16;
+
+function inverseWHT(input: Int16Array, out: Int16Array): void {
+	const tmp = new Int32Array(16);
+	for (let i = 0; i < 4; i++) {
+		const a0 = input[i] + input[12 + i];
+		const a1 = input[4 + i] + input[8 + i];
+		const a2 = input[4 + i] - input[8 + i];
+		const a3 = input[i] - input[12 + i];
+		tmp[i] = a0 + a1;
+		tmp[8 + i] = a0 - a1;
+		tmp[4 + i] = a3 + a2;
+		tmp[12 + i] = a3 - a2;
+	}
+	for (let i = 0; i < 4; i++) {
+		const dc = tmp[i * 4] + 3;
+		const a0 = dc + tmp[i * 4 + 3];
+		const a1 = tmp[i * 4 + 1] + tmp[i * 4 + 2];
+		const a2 = tmp[i * 4 + 1] - tmp[i * 4 + 2];
+		const a3 = dc - tmp[i * 4 + 3];
+		out[i * 64] = (a0 + a1) >> 3;
+		out[i * 64 + 16] = (a3 + a2) >> 3;
+		out[i * 64 + 32] = (a0 - a1) >> 3;
+		out[i * 64 + 48] = (a3 - a2) >> 3;
+	}
+}
+
+const idctTemp = new Int32Array(16);
+
+// Adds a block's inverse DCT to the prediction under it.
+function addInverseDCT(
+	coeffs: Int16Array,
+	at: number,
+	plane: Uint8Array,
+	to: number,
+	stride: number,
+): void {
+	let any = false;
+	for (let i = 1; i < 16; i++) {
+		if (coeffs[at + i] !== 0) {
+			any = true;
+			break;
+		}
+	}
+	if (!any) {
+		if (coeffs[at] === 0) {
+			return;
+		}
+		const dc = (coeffs[at] + 4) >> 3;
+		for (let y = 0; y < 4; y++) {
+			for (let x = 0; x < 4; x++) {
+				const i = to + y * stride + x;
+				plane[i] = clampChannel(plane[i] + dc);
+			}
+		}
+		return;
+	}
+	const tmp = idctTemp;
+	for (let i = 0; i < 4; i++) {
+		const in0 = coeffs[at + i];
+		const in4 = coeffs[at + 4 + i];
+		const in8 = coeffs[at + 8 + i];
+		const in12 = coeffs[at + 12 + i];
+		const a = in0 + in8;
+		const b = in0 - in8;
+		const c = mul2(in4) - mul1(in12);
+		const d = mul1(in4) + mul2(in12);
+		tmp[i * 4] = a + d;
+		tmp[i * 4 + 1] = b + c;
+		tmp[i * 4 + 2] = b - c;
+		tmp[i * 4 + 3] = a - d;
+	}
+	for (let i = 0; i < 4; i++) {
+		const dc = tmp[i] + 4;
+		const a = dc + tmp[8 + i];
+		const b = dc - tmp[8 + i];
+		const c = mul2(tmp[4 + i]) - mul1(tmp[12 + i]);
+		const d = mul1(tmp[4 + i]) + mul2(tmp[12 + i]);
+		const row = to + i * stride;
+		plane[row] = clampChannel(plane[row] + ((a + d) >> 3));
+		plane[row + 1] = clampChannel(plane[row + 1] + ((b + c) >> 3));
+		plane[row + 2] = clampChannel(plane[row + 2] + ((b - c) >> 3));
+		plane[row + 3] = clampChannel(plane[row + 3] + ((a - d) >> 3));
+	}
+}
+
+// A 16 by 16 luma or 8 by 8 chroma prediction: DC, V, H or TM. Only DC
+// minds a missing edge; the others read the 127s and 129s around the
+// frame.
+function predictBlock(
+	plane: Uint8Array,
+	at: number,
+	stride: number,
+	size: number,
+	mode: number,
+	hasTop: boolean,
+	hasLeft: boolean,
+): void {
+	if (mode === 0) {
+		let sum = 0;
+		let shift = size === 16 ? 3 : 2;
+		if (hasTop) {
+			for (let x = 0; x < size; x++) {
+				sum += plane[at - stride + x];
+			}
+			shift++;
+		}
+		if (hasLeft) {
+			for (let y = 0; y < size; y++) {
+				sum += plane[at + y * stride - 1];
+			}
+			shift++;
+		}
+		const value = hasTop || hasLeft ? (sum + (1 << (shift - 1))) >> shift : 128;
+		for (let y = 0; y < size; y++) {
+			plane.fill(value, at + y * stride, at + y * stride + size);
+		}
+		return;
+	}
+	for (let y = 0; y < size; y++) {
+		const row = at + y * stride;
+		const left = plane[row - 1];
+		for (let x = 0; x < size; x++) {
+			const top = plane[at - stride + x];
+			plane[row + x] = mode === 1
+				? top
+				: mode === 2 ? left : clampChannel(left + top - plane[at - stride - 1]);
+		}
+	}
+}
+
+const subblockEdge = new Int32Array(13);
+
+// A 4 by 4 subblock prediction (RFC 6386 12.3) from its edge: the left
+// column bottom up, the corner, and the eight pixels above.
+function predictSubblock(
+	plane: Uint8Array,
+	at: number,
+	stride: number,
+	mode: number,
+	aboveRight: number,
+): void {
+	const e = subblockEdge;
+	for (let i = 0; i < 4; i++) {
+		e[3 - i] = plane[at + i * stride - 1];
+		e[5 + i] = plane[at - stride + i];
+		e[9 + i] = plane[aboveRight + i];
+	}
+	e[4] = plane[at - stride - 1];
+	const avg3 = (i: number) => (e[i - 1] + 2 * e[i] + e[i + 1] + 2) >> 2;
+	const avg2 = (i: number) => (e[i] + e[i + 1] + 1) >> 1;
+	const put = (x: number, y: number, value: number) => {
+		plane[at + y * stride + x] = value;
+	};
+	switch (mode) {
+		case 0: {
+			let sum = 4;
+			for (let i = 0; i < 4; i++) {
+				sum += e[i] + e[5 + i];
+			}
+			for (let y = 0; y < 4; y++) {
+				for (let x = 0; x < 4; x++) {
+					put(x, y, sum >> 3);
+				}
+			}
+			break;
+		}
+		case 1:
+			for (let y = 0; y < 4; y++) {
+				for (let x = 0; x < 4; x++) {
+					put(x, y, clampChannel(e[3 - y] + e[5 + x] - e[4]));
+				}
+			}
+			break;
+		case 2:
+			for (let y = 0; y < 4; y++) {
+				for (let x = 0; x < 4; x++) {
+					put(x, y, avg3(5 + x));
+				}
+			}
+			break;
+		case 3:
+			for (let y = 0; y < 4; y++) {
+				const value = y === 3 ? (e[1] + 3 * e[0] + 2) >> 2 : avg3(3 - y);
+				for (let x = 0; x < 4; x++) {
+					put(x, y, value);
+				}
+			}
+			break;
+		case 4:
+			for (let y = 0; y < 4; y++) {
+				for (let x = 0; x < 4; x++) {
+					put(
+						x,
+						y,
+						x + y === 6 ? (e[11] + 3 * e[12] + 2) >> 2 : avg3(6 + x + y),
+					);
+				}
+			}
+			break;
+		case 5:
+			for (let y = 0; y < 4; y++) {
+				for (let x = 0; x < 4; x++) {
+					put(x, y, avg3(4 - y + x));
+				}
+			}
+			break;
+		case 6:
+			put(0, 3, avg3(2));
+			put(0, 2, avg3(3));
+			put(1, 3, avg3(4));
+			put(0, 1, avg3(4));
+			put(1, 2, avg2(4));
+			put(0, 0, avg2(4));
+			put(2, 3, avg3(5));
+			put(1, 1, avg3(5));
+			put(2, 2, avg2(5));
+			put(1, 0, avg2(5));
+			put(3, 3, avg3(6));
+			put(2, 1, avg3(6));
+			put(3, 2, avg2(6));
+			put(2, 0, avg2(6));
+			put(3, 1, avg3(7));
+			put(3, 0, avg2(7));
+			break;
+		case 7:
+			put(0, 0, avg2(5));
+			put(0, 1, avg3(6));
+			put(0, 2, avg2(6));
+			put(1, 0, avg2(6));
+			put(1, 1, avg3(7));
+			put(0, 3, avg3(7));
+			put(1, 2, avg2(7));
+			put(2, 0, avg2(7));
+			put(2, 1, avg3(8));
+			put(1, 3, avg3(8));
+			put(2, 2, avg2(8));
+			put(3, 0, avg2(8));
+			put(3, 1, avg3(9));
+			put(2, 3, avg3(9));
+			put(3, 2, avg3(10));
+			put(3, 3, avg3(11));
+			break;
+		case 8:
+			put(0, 3, avg2(0));
+			put(1, 3, avg3(1));
+			put(0, 2, avg2(1));
+			put(2, 3, avg2(1));
+			put(1, 2, avg3(2));
+			put(3, 3, avg3(2));
+			put(2, 2, avg2(2));
+			put(0, 1, avg2(2));
+			put(3, 2, avg3(3));
+			put(1, 1, avg3(3));
+			put(2, 1, avg2(3));
+			put(0, 0, avg2(3));
+			put(3, 1, avg3(4));
+			put(1, 0, avg3(4));
+			put(2, 0, avg3(5));
+			put(3, 0, avg3(6));
+			break;
+		default: {
+			// HU, from the left column top down.
+			const l = [e[3], e[2], e[1], e[0]];
+			const a2 = (i: number) => (l[i] + l[i + 1] + 1) >> 1;
+			const a3 = (i: number) => (l[i - 1] + 2 * l[i] + l[i + 1] + 2) >> 2;
+			put(0, 0, a2(0));
+			put(1, 0, a3(1));
+			put(2, 0, a2(1));
+			put(0, 1, a2(1));
+			put(3, 0, a3(2));
+			put(1, 1, a3(2));
+			put(2, 1, a2(2));
+			put(0, 2, a2(2));
+			put(3, 1, (l[2] + 3 * l[3] + 2) >> 2);
+			put(1, 2, (l[2] + 3 * l[3] + 2) >> 2);
+			for (const [x, y] of [[2, 2], [3, 2], [0, 3], [1, 3], [2, 3], [3, 3]]) {
+				put(x, y, l[3]);
+			}
+		}
+	}
+}
+
+interface VP8Segment {
+	y1: [number, number];
+	y2: [number, number];
+	uv: [number, number];
+	// The loop filter by whether a macroblock has subblock modes.
+	filter: Array<{limit: number; interior: number; hev: number}>;
+}
+
+async function decodeVP8(data: Uint8Array, pause: Pause): Promise<Bitmap> {
+	if (data.length < 10) {
+		throw new Error("The WebP lossy data ends inside its header");
+	}
+	const frameTag = readUint24LE(data, 0);
+	if (frameTag & 1) {
+		throw new Error("The WebP lossy data is not a key frame");
+	}
+	if (data[3] !== 0x9d || data[4] !== 0x01 || data[5] !== 0x2a) {
+		throw new Error("The WebP lossy data has no start code");
+	}
+	const width = (data[6] | (data[7] << 8)) & 0x3fff;
+	const height = (data[8] | (data[9] << 8)) & 0x3fff;
+	checkImageSize(width, height, "WebP");
+	const firstEnd = 10 + (frameTag >>> 5);
+	if (firstEnd > data.length) {
+		throw new Error("The WebP lossy data ends inside its first partition");
+	}
+	const d = new BoolDecoder(data, 10, firstEnd);
+	d.literal(2);
+	const segmentation = d.read(128) === 1;
+	let updateMap = false;
+	let absolute = false;
+	const segmentQuant = [0, 0, 0, 0];
+	const segmentLevel = [0, 0, 0, 0];
+	const segmentProbs = [255, 255, 255];
+	if (segmentation) {
+		updateMap = d.read(128) === 1;
+		if (d.read(128)) {
+			absolute = d.read(128) === 1;
+			for (let s = 0; s < 4; s++) {
+				segmentQuant[s] = d.optionalSigned(7);
+			}
+			for (let s = 0; s < 4; s++) {
+				segmentLevel[s] = d.optionalSigned(6);
+			}
+		}
+		if (updateMap) {
+			for (let s = 0; s < 3; s++) {
+				segmentProbs[s] = d.read(128) ? d.literal(8) : 255;
+			}
+		}
+	}
+	const simple = d.read(128) === 1;
+	const level = d.literal(6);
+	const sharpness = d.literal(3);
+	const refDelta = [0, 0, 0, 0];
+	const modeDelta = [0, 0, 0, 0];
+	const useDeltas = d.read(128) === 1;
+	if (useDeltas && d.read(128)) {
+		for (let i = 0; i < 4; i++) {
+			if (d.read(128)) {
+				refDelta[i] = d.signed(6);
+			}
+		}
+		for (let i = 0; i < 4; i++) {
+			if (d.read(128)) {
+				modeDelta[i] = d.signed(6);
+			}
+		}
+	}
+	const filterType = level === 0 ? 0 : simple ? 1 : 2;
+
+	const partitionCount = 1 << d.literal(2);
+	const partitions: BoolDecoder[] = [];
+	let partitionAt = firstEnd + 3 * (partitionCount - 1);
+	if (partitionAt > data.length) {
+		throw new Error("The WebP lossy data ends inside its partition sizes");
+	}
+	for (let p = 0; p < partitionCount; p++) {
+		const size = p < partitionCount - 1
+			? readUint24LE(data, firstEnd + 3 * p)
+			: data.length - partitionAt;
+		if (partitionAt + size > data.length) {
+			throw new Error("The WebP lossy data ends inside a partition");
+		}
+		partitions.push(new BoolDecoder(data, partitionAt, partitionAt + size));
+		partitionAt += size;
+	}
+
+	const baseQuant = d.literal(7);
+	const y1DC = d.optionalSigned(4);
+	const y2DC = d.optionalSigned(4);
+	const y2AC = d.optionalSigned(4);
+	const uvDC = d.optionalSigned(4);
+	const uvAC = d.optionalSigned(4);
+	const segments: VP8Segment[] = [];
+	for (let s = 0; s < 4; s++) {
+		const q = segmentation
+			? segmentQuant[s] + (absolute ? 0 : baseQuant)
+			: baseQuant;
+		const index = (delta: number, max = 127) =>
+			Math.max(0, Math.min(max, q + delta));
+		const filter = [];
+		for (let subblocks = 0; subblocks < 2; subblocks++) {
+			let strength = segmentation
+				? segmentLevel[s] + (absolute ? 0 : level)
+				: level;
+			if (useDeltas) {
+				strength += refDelta[0] + (subblocks ? modeDelta[0] : 0);
+			}
+			strength = Math.max(0, Math.min(63, strength));
+			let interior = strength;
+			if (sharpness > 0) {
+				interior >>= sharpness > 4 ? 2 : 1;
+				interior = Math.min(interior, 9 - sharpness);
+			}
+			interior = Math.max(1, interior);
+			filter.push({
+				limit: strength === 0 ? 0 : 2 * strength + interior,
+				interior,
+				hev: strength >= 40 ? 2 : strength >= 15 ? 1 : 0,
+			});
+		}
+		segments.push({
+			y1: [VP8_DC_QUANT[index(y1DC)], VP8_AC_QUANT[index(0)]],
+			y2: [
+				VP8_DC_QUANT[index(y2DC)] * 2,
+				Math.max(8, (VP8_AC_QUANT[index(y2AC)] * 101581) >> 16),
+			],
+			uv: [VP8_DC_QUANT[index(uvDC, 117)], VP8_AC_QUANT[index(uvAC)]],
+			filter,
+		});
+	}
+	d.read(128);
+	const probs = new Uint8Array(VP8_COEFF_PROBS);
+	for (let i = 0; i < probs.length; i++) {
+		if (d.read(VP8_COEFF_UPDATE_PROBS[i])) {
+			probs[i] = d.literal(8);
+		}
+	}
+	const skipProb = d.read(128) ? d.literal(8) : -1;
+
+	// Planes with a border: a row of 127 above, a column of 129 to the
+	// left, and four more columns for the last macroblock's above right.
+	const mbWide = (width + 15) >> 4;
+	const mbHigh = (height + 15) >> 4;
+	const yStride = mbWide * 16 + 5;
+	const uvStride = mbWide * 8 + 1;
+	const yPlane = new Uint8Array(yStride * (mbHigh * 16 + 1));
+	const uPlane = new Uint8Array(uvStride * (mbHigh * 8 + 1));
+	const vPlane = new Uint8Array(uvStride * (mbHigh * 8 + 1));
+	for (const [plane, stride] of [
+		[yPlane, yStride],
+		[uPlane, uvStride],
+		[vPlane, uvStride],
+	] as const) {
+		plane.fill(129);
+		plane.fill(127, 0, stride);
+	}
+
+	const coeffs = new Int16Array(384);
+	const y2Coeffs = new Int16Array(16);
+	const subModes = new Uint8Array(16);
+	const topModes = new Uint8Array(mbWide * 4);
+	const leftModes = new Uint8Array(4);
+	// Whether each block's neighbor above and left had coefficients: four
+	// luma, two of each chroma, and Y2.
+	const topNonZero = new Uint8Array(mbWide * 9);
+	const leftNonZero = new Uint8Array(9);
+	const filterLimit = new Uint8Array(mbWide * mbHigh);
+	const filterInterior = new Uint8Array(mbWide * mbHigh);
+	const filterHev = new Uint8Array(mbWide * mbHigh);
+	const filterInner = new Uint8Array(mbWide * mbHigh);
+
+	for (let mbY = 0; mbY < mbHigh; mbY++) {
+		const tokens = partitions[mbY & (partitionCount - 1)];
+		leftModes.fill(0);
+		leftNonZero.fill(0);
+		const yRow = (mbY * 16 + 1) * yStride + 1;
+		if (mbY > 0) {
+			const above = yRow - yStride + mbWide * 16;
+			yPlane.fill(yPlane[above - 1], above, above + 4);
+		}
+		for (let mbX = 0; mbX < mbWide; mbX++) {
+			const segment = updateMap ? d.tree(VP8_SEGMENT_TREE, segmentProbs) : 0;
+			const skip = skipProb >= 0 ? d.read(skipProb) === 1 : false;
+			const yMode = d.tree(VP8_YMODE_TREE, VP8_YMODE_PROBS);
+			const subblocks = yMode === 4;
+			if (subblocks) {
+				for (let y = 0; y < 4; y++) {
+					let left = leftModes[y];
+					for (let x = 0; x < 4; x++) {
+						const above = topModes[mbX * 4 + x];
+						left = d.tree(
+							VP8_BMODE_TREE,
+							VP8_BMODE_PROBS,
+							(above * 10 + left) * 9,
+						);
+						subModes[y * 4 + x] = left;
+						topModes[mbX * 4 + x] = left;
+					}
+					leftModes[y] = left;
+				}
+			} else {
+				const mode = VP8_YMODE_AS_BMODE[yMode];
+				topModes.fill(mode, mbX * 4, mbX * 4 + 4);
+				leftModes.fill(mode);
+			}
+			const uvMode = d.tree(VP8_UVMODE_TREE, VP8_UVMODE_PROBS);
+
+			const quant = segments[segment];
+			const top = mbX * 9;
+			coeffs.fill(0);
+			let nonZero = false;
+			if (skip) {
+				topNonZero.fill(0, top, top + 8);
+				leftNonZero.fill(0, 0, 8);
+				if (!subblocks) {
+					topNonZero[top + 8] = 0;
+					leftNonZero[8] = 0;
+				}
+			} else {
+				let first = 0;
+				let type = 3;
+				if (!subblocks) {
+					y2Coeffs.fill(0);
+					const n = readCoefficients(
+						tokens,
+						probs,
+						1,
+						topNonZero[top + 8] + leftNonZero[8],
+						quant.y2[0],
+						quant.y2[1],
+						0,
+						y2Coeffs,
+						0,
+					);
+					topNonZero[top + 8] = leftNonZero[8] = n > 0 ? 1 : 0;
+					if (n > 1) {
+						inverseWHT(y2Coeffs, coeffs);
+					} else {
+						const dc = (y2Coeffs[0] + 3) >> 3;
+						for (let i = 0; i < 16; i++) {
+							coeffs[i * 16] = dc;
+						}
+					}
+					first = 1;
+					type = 0;
+				}
+				for (let y = 0; y < 4; y++) {
+					for (let x = 0; x < 4; x++) {
+						const n = readCoefficients(
+							tokens,
+							probs,
+							type,
+							topNonZero[top + x] + leftNonZero[y],
+							quant.y1[0],
+							quant.y1[1],
+							first,
+							coeffs,
+							(y * 4 + x) * 16,
+						);
+						topNonZero[top + x] = leftNonZero[y] = n > first ? 1 : 0;
+					}
+				}
+				for (let c = 0; c < 2; c++) {
+					for (let y = 0; y < 2; y++) {
+						for (let x = 0; x < 2; x++) {
+							const t = top + 4 + c * 2 + x;
+							const l = 4 + c * 2 + y;
+							const n = readCoefficients(
+								tokens,
+								probs,
+								2,
+								topNonZero[t] + leftNonZero[l],
+								quant.uv[0],
+								quant.uv[1],
+								0,
+								coeffs,
+								256 + c * 64 + (y * 2 + x) * 16,
+							);
+							topNonZero[t] = leftNonZero[l] = n > 0 ? 1 : 0;
+						}
+					}
+				}
+				nonZero = coeffs.some((value) => value !== 0);
+			}
+			if (filterType > 0) {
+				const at = mbY * mbWide + mbX;
+				const filter = quant.filter[subblocks ? 1 : 0];
+				filterLimit[at] = filter.limit;
+				filterInterior[at] = filter.interior;
+				filterHev[at] = filter.hev;
+				filterInner[at] = subblocks || nonZero ? 1 : 0;
+			}
+
+			const yAt = yRow + mbX * 16;
+			if (subblocks) {
+				for (let y = 0; y < 4; y++) {
+					for (let x = 0; x < 4; x++) {
+						const at = yAt + y * 4 * yStride + x * 4;
+						// The right column's subblocks below the first take
+						// the macroblock's above right.
+						const aboveRight = x === 3 && y > 0
+							? yAt - yStride + 16
+							: at - yStride + 4;
+						predictSubblock(
+							yPlane,
+							at,
+							yStride,
+							subModes[y * 4 + x],
+							aboveRight,
+						);
+						addInverseDCT(coeffs, (y * 4 + x) * 16, yPlane, at, yStride);
+					}
+				}
+			} else {
+				predictBlock(yPlane, yAt, yStride, 16, yMode, mbY > 0, mbX > 0);
+				for (let b = 0; b < 16; b++) {
+					const at = yAt + (b >> 2) * 4 * yStride + (b & 3) * 4;
+					addInverseDCT(coeffs, b * 16, yPlane, at, yStride);
+				}
+			}
+			const uvAt = (mbY * 8 + 1) * uvStride + 1 + mbX * 8;
+			for (let c = 0; c < 2; c++) {
+				const plane = c === 0 ? uPlane : vPlane;
+				predictBlock(plane, uvAt, uvStride, 8, uvMode, mbY > 0, mbX > 0);
+				for (let b = 0; b < 4; b++) {
+					const at = uvAt + (b >> 1) * 4 * uvStride + (b & 1) * 4;
+					addInverseDCT(coeffs, 256 + c * 64 + b * 16, plane, at, uvStride);
+				}
+			}
+		}
+		await pause();
+	}
+	if (tokensOverrun(partitions) || d.at > d.end + 2) {
+		throw new Error("The WebP lossy data ends inside its image");
+	}
+
+	if (filterType > 0) {
+		for (let mbY = 0; mbY < mbHigh; mbY++) {
+			for (let mbX = 0; mbX < mbWide; mbX++) {
+				const at = mbY * mbWide + mbX;
+				const limit = filterLimit[at];
+				if (limit === 0) {
+					continue;
+				}
+				const yAt = (mbY * 16 + 1) * yStride + 1 + mbX * 16;
+				const uvAt = (mbY * 8 + 1) * uvStride + 1 + mbX * 8;
+				const inner = filterInner[at] === 1;
+				if (filterType === 1) {
+					filterSimple(yPlane, yAt, yStride, limit, mbX > 0, mbY > 0, inner);
+				} else {
+					const interior = filterInterior[at];
+					const hev = filterHev[at];
+					filterNormal(
+						yPlane,
+						yAt,
+						yStride,
+						16,
+						limit,
+						interior,
+						hev,
+						mbX > 0,
+						mbY > 0,
+						inner,
+					);
+					filterNormal(
+						uPlane,
+						uvAt,
+						uvStride,
+						8,
+						limit,
+						interior,
+						hev,
+						mbX > 0,
+						mbY > 0,
+						inner,
+					);
+					filterNormal(
+						vPlane,
+						uvAt,
+						uvStride,
+						8,
+						limit,
+						interior,
+						hev,
+						mbX > 0,
+						mbY > 0,
+						inner,
+					);
+				}
+			}
+			await pause();
+		}
+	}
+
+	const bitmap = createBitmap(width, height);
+	upsampleYUV(bitmap, yPlane, yStride, uPlane, vPlane, uvStride);
+	return bitmap;
+}
+
+function tokensOverrun(partitions: BoolDecoder[]): boolean {
+	return partitions.some((partition) => partition.at > partition.end + 2);
+}
+
+// libwebp's loop filters, which RFC 6386 describes another way.
+function needsFilter(
+	p: Uint8Array,
+	at: number,
+	step: number,
+	limit: number,
+): boolean {
+	return 4 * Math.abs(p[at - step] - p[at]) +
+		Math.abs(p[at - 2 * step] - p[at + step]) <= limit;
+}
+
+function clampSigned(value: number, low: number, high: number): number {
+	return value < low ? low : value > high ? high : value;
+}
+
+// Two pixels out of four, by the common adjustment.
+function filterCommon(
+	p: Uint8Array,
+	at: number,
+	step: number,
+	useOuter: boolean,
+): number {
+	const p1 = p[at - 2 * step];
+	const p0 = p[at - step];
+	const q0 = p[at];
+	const q1 = p[at + step];
+	const a = 3 * (q0 - p0) + (useOuter ? clampSigned(p1 - q1, -128, 127) : 0);
+	const a1 = clampSigned((a + 4) >> 3, -16, 15);
+	const a2 = clampSigned((a + 3) >> 3, -16, 15);
+	p[at - step] = clampChannel(p0 + a2);
+	p[at] = clampChannel(q0 - a1);
+	return a1;
+}
+
+function filterSimple(
+	p: Uint8Array,
+	at: number,
+	stride: number,
+	limit: number,
+	hasLeft: boolean,
+	hasTop: boolean,
+	inner: boolean,
+): void {
+	if (hasLeft) {
+		filterSimpleEdge(p, at, 1, stride, limit + 4);
+	}
+	if (inner) {
+		for (let x = 4; x < 16; x += 4) {
+			filterSimpleEdge(p, at + x, 1, stride, limit);
+		}
+	}
+	if (hasTop) {
+		filterSimpleEdge(p, at, stride, 1, limit + 4);
+	}
+	if (inner) {
+		for (let y = 4; y < 16; y += 4) {
+			filterSimpleEdge(p, at + y * stride, stride, 1, limit);
+		}
+	}
+}
+
+// Sixteen pixels along an edge, `step` across it and `along` down it.
+function filterSimpleEdge(
+	p: Uint8Array,
+	start: number,
+	step: number,
+	along: number,
+	limit: number,
+): void {
+	for (let i = 0; i < 16; i++) {
+		const at = start + i * along;
+		if (needsFilter(p, at, step, 2 * limit + 1)) {
+			filterCommon(p, at, step, true);
+		}
+	}
+}
+
+function filterNormal(
+	p: Uint8Array,
+	at: number,
+	stride: number,
+	size: number,
+	limit: number,
+	interior: number,
+	hev: number,
+	hasLeft: boolean,
+	hasTop: boolean,
+	inner: boolean,
+): void {
+	if (hasLeft) {
+		filterNormalEdge(p, at, 1, stride, size, limit + 4, interior, hev, true);
+	}
+	if (inner) {
+		for (let x = 4; x < size; x += 4) {
+			filterNormalEdge(p, at + x, 1, stride, size, limit, interior, hev, false);
+		}
+	}
+	if (hasTop) {
+		filterNormalEdge(p, at, stride, 1, size, limit + 4, interior, hev, true);
+	}
+	if (inner) {
+		for (let y = 4; y < size; y += 4) {
+			filterNormalEdge(
+				p,
+				at + y * stride,
+				stride,
+				1,
+				size,
+				limit,
+				interior,
+				hev,
+				false,
+			);
+		}
+	}
+}
+
+function filterNormalEdge(
+	p: Uint8Array,
+	start: number,
+	step: number,
+	along: number,
+	size: number,
+	limit: number,
+	interior: number,
+	hevThreshold: number,
+	isMacroblock: boolean,
+): void {
+	const t = 2 * limit + 1;
+	for (let i = 0; i < size; i++) {
+		const q = start + i * along;
+		const p3 = p[q - 4 * step];
+		const p2 = p[q - 3 * step];
+		const p1 = p[q - 2 * step];
+		const p0 = p[q - step];
+		const q0 = p[q];
+		const q1 = p[q + step];
+		const q2 = p[q + 2 * step];
+		const q3 = p[q + 3 * step];
+		if (
+			4 * Math.abs(p0 - q0) + Math.abs(p1 - q1) > t ||
+			Math.abs(p3 - p2) > interior ||
+			Math.abs(p2 - p1) > interior ||
+			Math.abs(p1 - p0) > interior ||
+			Math.abs(q3 - q2) > interior ||
+			Math.abs(q2 - q1) > interior ||
+			Math.abs(q1 - q0) > interior
+		) {
+			continue;
+		}
+		if (Math.abs(p1 - p0) > hevThreshold || Math.abs(q1 - q0) > hevThreshold) {
+			filterCommon(p, q, step, true);
+		} else if (isMacroblock) {
+			const a = clampSigned(
+				3 * (q0 - p0) + clampSigned(p1 - q1, -128, 127),
+				-128,
+				127,
+			);
+			const a1 = (27 * a + 63) >> 7;
+			const a2 = (18 * a + 63) >> 7;
+			const a3 = (9 * a + 63) >> 7;
+			p[q - 3 * step] = clampChannel(p2 + a3);
+			p[q - 2 * step] = clampChannel(p1 + a2);
+			p[q - step] = clampChannel(p0 + a1);
+			p[q] = clampChannel(q0 - a1);
+			p[q + step] = clampChannel(q1 - a2);
+			p[q + 2 * step] = clampChannel(q2 - a3);
+		} else {
+			const a1 = filterCommon(p, q, step, false);
+			const a3 = (a1 + 1) >> 1;
+			p[q - 2 * step] = clampChannel(p1 + a3);
+			p[q + step] = clampChannel(q1 - a3);
+		}
+	}
+}
+
+// libwebp's YUV to RGB, in 14-bit fixed point.
+function putYUV(
+	out: Uint8ClampedArray,
+	to: number,
+	y: number,
+	u: number,
+	v: number,
+): void {
+	const luma = (y * 19077) >> 8;
+	out[to] = (luma + ((v * 26149) >> 8) - 14234) >> 6;
+	out[to + 1] = (luma - ((u * 6419) >> 8) - ((v * 13320) >> 8) + 8708) >> 6;
+	out[to + 2] = (luma + ((u * 33050) >> 8) - 17685) >> 6;
+	out[to + 3] = 255;
+}
+
+// libwebp's "fancy" upsampling: each chroma sample spreads over the four
+// pixels nearest it, 9:3:3:1.
+function upsampleYUV(
+	bitmap: Bitmap,
+	yPlane: Uint8Array,
+	yStride: number,
+	uPlane: Uint8Array,
+	vPlane: Uint8Array,
+	uvStride: number,
+): void {
+	const {width, height, data} = bitmap;
+	const chromaHeight = (height + 1) >> 1;
+	const u = new Uint8Array(width);
+	const v = new Uint8Array(width);
+	for (let y = 0; y < height; y++) {
+		// The chroma row nearest this one and the one past it.
+		const k = (y + 1) >> 1;
+		let near = k;
+		let far = k - 1;
+		if (y === 0) {
+			near = far = 0;
+		} else if (y & 1) {
+			near = k - 1;
+			far = Math.min(k, chromaHeight - 1);
+		}
+		const nearAt = (near + 1) * uvStride + 1;
+		const farAt = (far + 1) * uvStride + 1;
+		upsampleRow(uPlane, nearAt, farAt, u);
+		upsampleRow(vPlane, nearAt, farAt, v);
+		const yAt = (y + 1) * yStride + 1;
+		for (let x = 0, to = y * width * 4; x < width; x++, to += 4) {
+			putYUV(data, to, yPlane[yAt + x], u[x], v[x]);
+		}
+	}
+}
+
+function upsampleRow(
+	plane: Uint8Array,
+	nearAt: number,
+	farAt: number,
+	out: Uint8Array,
+): void {
+	const width = out.length;
+	out[0] = (3 * plane[nearAt] + plane[farAt] + 2) >> 2;
+	for (let c = 1; 2 * c - 1 < width; c++) {
+		const tl = plane[nearAt + c - 1];
+		const l = plane[farAt + c - 1];
+		if (2 * c === width) {
+			out[2 * c - 1] = (3 * tl + l + 2) >> 2;
+			break;
+		}
+		const t = plane[nearAt + c];
+		const r = plane[farAt + c];
+		const average = tl + t + l + r + 8;
+		out[2 * c - 1] = (((average + 2 * (t + l)) >> 3) + tl) >> 1;
+		if (2 * c < width) {
+			out[2 * c] = (((average + 2 * (tl + r)) >> 3) + t) >> 1;
+		}
+	}
 }
