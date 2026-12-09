@@ -6298,6 +6298,9 @@ function hitTestInFlow(
 	// broken inline covers only its fragments, so neither gates the
 	// descent.
 	const boxless = isDisplayContents(element);
+	// Paint extents are unscrolled document rows, so only an unscrolled
+	// element culls by them.
+	const unscrolledAbove = scrolledAncestorRows(layout, element) === 0;
 	let contained = false;
 	if (!boxless) {
 		try {
@@ -6317,19 +6320,16 @@ function hitTestInFlow(
 			}
 			// A box measured on a line is covered by the line's extent. With no
 			// extent counted in document rows, nothing is ruled out.
-			const node =
-				getLayoutNode(layout, element) ?? getBox(layout, element)?.layoutNode;
+			const node = unscrolledAbove
+				? getLayoutNode(layout, element) ?? getBox(layout, element)?.layoutNode
+				: undefined;
 			const extent = node ? paintExtent(node, layout.initialBlock) : undefined;
 			if (extent !== undefined && (y < extent.top || y >= extent.bottom)) {
 				return null;
 			}
 		}
 	}
-	// Paint extents are unscrolled document rows, so only an unscrolled
-	// element culls by them.
-	const unscrolled =
-		scrolledAncestorRows(layout, element) === 0 &&
-		getScrollOffset(element, "top") === 0;
+	const unscrolled = unscrolledAbove && getScrollOffset(element, "top") === 0;
 	// Floats paint over the blocks of their formatting context, so they
 	// take the point first.
 	const context = boxless ? undefined : getContainerLayoutNode(layout, element);
