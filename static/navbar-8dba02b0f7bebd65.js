@@ -100,9 +100,9 @@ Use prop or !prop but not both.`),this.include=!0,this.props.clear()):this.inclu
 					aria-current=${e.startsWith("/blog")&&"page"}
 				>Blog</a>
 				<a
-					href="/compatibility/"
-					aria-current=${e.startsWith("/compatibility")&&"page"}
-				>Compatibility</a>
+					href="/reference/"
+					aria-current=${e.startsWith("/reference")&&"page"}
+				>Reference</a>
 			</div>
 			<div class=${rr}>
 				<a href="https://github.com/bikeshaving/termdom">GitHub</a>
