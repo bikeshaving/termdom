@@ -6287,6 +6287,7 @@ function hitTestInFlow(
 	element: Element,
 	x: number,
 	y: number,
+	layerRoot = false,
 ): Element | null {
 	if (getNodeType(element) !== 1) {
 		return null;
@@ -6330,10 +6331,14 @@ function hitTestInFlow(
 		}
 	}
 	const unscrolled = unscrolledAbove && getScrollOffset(element, "top") === 0;
-	// Floats paint over the blocks of their formatting context, so they
-	// take the point first.
+	// Floats paint over the blocks of their formatting context, or of the
+	// layer they paint in, so they take the point first.
 	const context = boxless ? undefined : getContainerLayoutNode(layout, element);
-	if (context?.floats != null && context.floats.count > 0) {
+	if (
+		context !== undefined &&
+		((context.floats !== null && context.floats.count > 0) ||
+			(layerRoot && context.floatCount !== 0))
+	) {
 		const hit = hitTestFloats(layout, element, x, y, unscrolled);
 		if (hit) {
 			return hit;
@@ -10191,7 +10196,7 @@ function hitTestContext(
 				documentScrollTop,
 				clip,
 			)
-			: hitTestInFlow(layout, element, x, probeY);
+			: hitTestInFlow(layout, element, x, probeY, true);
 	};
 	if (bucket) {
 		for (let i = bucket.pos.length - 1; i >= 0; i--) {
@@ -10207,7 +10212,7 @@ function hitTestContext(
 			}
 		}
 	}
-	const inFlow = hitTestInFlow(layout, root, x, y);
+	const inFlow = hitTestInFlow(layout, root, x, y, true);
 	if (inFlow) {
 		return inFlow;
 	}

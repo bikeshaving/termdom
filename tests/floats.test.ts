@@ -749,6 +749,24 @@ test("a point over a float hits the float, not the block whose box runs under it
 	page.dom.dispose();
 });
 
+test("a float in a layer that is no formatting context takes the point over the blocks beside it", async () => {
+	for (const layer of [
+		"position:relative;z-index:1",
+		"position:relative",
+		"clip-path:inset(0 0 0 40px)",
+	]) {
+		const page = await render(
+			BASE +
+				`<div style='${layer}'>` +
+				"<div id=f style='float:left;width:80px;height:32px'>F</div>" +
+				"<div id=under style='height:32px'>UNDER</div></div>",
+		);
+		expect(page.dom.document.elementFromPoint(48, 8)).toBe(page.el("f"));
+		expect(page.dom.document.elementFromPoint(120, 8)).toBe(page.el("under"));
+		page.dom.dispose();
+	}
+});
+
 test("a float a clip-path hides takes no point", async () => {
 	const page = await render(
 		BASE +
