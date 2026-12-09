@@ -2760,7 +2760,8 @@ function getRunContainerFromParent(
 		current;
 		current = getBoxParentElement(current)
 	) {
-		if (isOutOfFlow(current)) {
+		// A float holds its content as a block does, whatever its display.
+		if (isOutOfFlow(current) || getFloatType(current) !== "none") {
 			return current;
 		}
 		// An inline box is transparent. Its content belongs to the run around

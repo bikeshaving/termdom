@@ -738,6 +738,50 @@ test("offset geometry of a float reads where it was placed", async () => {
 	page.dom.dispose();
 });
 
+test("a floated control or inline-block paints its content, on the screen and in the whole page", async () => {
+	for (const control of [
+		"<button style='float:right'><span>hide</span></button>",
+		"<input type=button value=hide style='float:right'>",
+		"<span style='display:inline-block;float:right'>hide</span>",
+	]) {
+		const page = await render(
+			BASE + `<div style='width:240px'>${control}Title</div>`,
+		);
+		expect(page.rows()[0]).toContain("hide");
+		expect(page.dom.renderANSI()).toContain("hide");
+		page.dom.dispose();
+	}
+});
+
+test("a floated button in a table heading, there at first or put there later, paints the whole page", async () => {
+	// MediaWiki's collapsible toggle, which its script adds to a navbox.
+	const style =
+		"<style>.t{float:right;appearance:none;margin:0;padding:0;border:0}" +
+		".t::before{content:'['}.t::after{content:']'}</style>";
+	const button =
+		"<button type=button class=t aria-expanded=true tabindex=0><span>hide</span></button>";
+	for (const later of [true, false]) {
+		const page = await render(
+			BASE +
+				style +
+				`<table><tr><th>${later ? "" : button}<div>Title</div></th></tr>` +
+				"<tr><td>cell</td></tr></table>",
+		);
+		page.dom.renderANSI();
+		if (later) {
+			page.dom.document.querySelector("th")!.insertAdjacentHTML(
+				"afterbegin",
+				button,
+			);
+			await page.frame();
+		}
+		const whole = page.dom.renderANSI();
+		expect(whole).toContain("hide");
+		expect(whole).toContain("cell");
+		page.dom.dispose();
+	}
+});
+
 test("a point over a float hits the float, not the block whose box runs under it", async () => {
 	const page = await render(
 		BASE +
