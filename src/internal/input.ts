@@ -782,10 +782,13 @@ function updateHoveredDocuments(input: Input, target: Element): void {
 		if (was === now) {
 			continue;
 		}
-		setHoveredElement(document, now);
 		const attached = getAttachedDocument(document);
-		if (attached !== undefined) {
-			_(attached).extra.cascade.handleHoverChange(was, now);
+		if (attached === undefined) {
+			setHoveredElement(document, now);
+		} else {
+			_(attached).extra.cascade.handleHoverChange(was, now, () =>
+				setHoveredElement(document, now),
+			);
 			if (document !== input.document) {
 				requestRender(document);
 			}
@@ -1610,8 +1613,9 @@ function setPressed(input: Input, target: Element | null): void {
 	if (previous === target) {
 		return;
 	}
-	setActiveElement(document, target);
-	input.cascade.handleActiveChange(previous, target);
+	input.cascade.handleActiveChange(previous, target, () =>
+		setActiveElement(document, target),
+	);
 	requestRender(document);
 }
 

@@ -471,3 +471,44 @@ for (const [name, hover] of Object.entries(MESSAGE_LIST_HOVERS)) {
 		termdom.dispose();
 	});
 }
+
+// Each frame's styles are checked against styles built from nothing, so
+// these moves fail if a restyle the narrower anchors skip was needed.
+test(":hover through an :is() list, a rule's ancestors, a sibling combinator and a :has() restyles what it styles", async () => {
+	const {proc, termdom, document} = makeApp({
+		html:
+			"<style>" +
+			":is(.a, .b):hover { color: rgb(255, 0, 0); }" +
+			".wrap [data-k]:hover { text-decoration: underline; }" +
+			":hover + .t { color: rgb(0, 0, 255); }" +
+			".k:has(:hover) { background-color: rgb(0, 128, 0); }" +
+			"</style>" +
+			"<div class=k id=k><span class=a id=a>aaaa</span></div>" +
+			"<div class=wrap><span data-k id=dk>dkdk</span></div>" +
+			"<div><span id=h>hh</span><span class=t id=t>tt</span>" +
+			"<span id=u>uu</span></div>" +
+			"<p data-k id=out>out</p>",
+	});
+	await nextFrame(termdom);
+	const style = (id: string, property: string): string =>
+		termdom.window.getComputedStyle(document.getElementById(id)!)
+			.getPropertyValue(property);
+	await send(proc, motion(2, 1));
+	await nextFrame(termdom);
+	expect(style("a", "color")).toBe("rgb(255, 0, 0)");
+	expect(style("k", "background-color")).toBe("rgb(0, 128, 0)");
+	await send(proc, motion(2, 2));
+	await nextFrame(termdom);
+	expect(style("a", "color")).not.toBe("rgb(255, 0, 0)");
+	expect(style("k", "background-color")).not.toBe("rgb(0, 128, 0)");
+	expect(style("dk", "text-decoration-line")).toBe("underline");
+	await send(proc, motion(1, 3));
+	await nextFrame(termdom);
+	expect(style("t", "color")).toBe("rgb(0, 0, 255)");
+	expect(style("u", "color")).not.toBe("rgb(0, 0, 255)");
+	await send(proc, motion(2, 4));
+	await nextFrame(termdom);
+	expect(style("t", "color")).not.toBe("rgb(0, 0, 255)");
+	expect(style("out", "text-decoration-line")).not.toBe("underline");
+	termdom.dispose();
+});

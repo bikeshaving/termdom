@@ -8181,14 +8181,24 @@ export class Cascade {
 	// The same staleness a focus move leaves, scoped to the symmetric
 	// difference of the two flat-tree chains. The shared ancestors above the
 	// fork were hovered before and are hovered still.
-	handleHoverChange(previous: Element | null, next: Element | null): void {
-		chainStateChange(this, previous, next, "hover");
+	// `apply` moves the state, after the :has() anchors it can reach have
+	// said what they answer before it.
+	handleHoverChange(
+		previous: Element | null,
+		next: Element | null,
+		apply: () => void,
+	): void {
+		chainStateChange(this, previous, next, "hover", apply);
 	}
 
 	// The same for the element a mouse button is held down on, which with
 	// its ancestors is :active.
-	handleActiveChange(previous: Element | null, next: Element | null): void {
-		chainStateChange(this, previous, next, "active");
+	handleActiveChange(
+		previous: Element | null,
+		next: Element | null,
+		apply: () => void,
+	): void {
+		chainStateChange(this, previous, next, "active", apply);
 	}
 
 	handleMutations(mutations: MutationRecord[]): void {
@@ -8605,9 +8615,11 @@ interface HasAnchorWalk {
 	under(root: Element): boolean;
 }
 
+// With `recordOnly`, each anchor only notes what it answers.
 function createHasAnchorWalk(
 	cascade: Cascade,
 	batch: MutationBatch,
+	recordOnly = false,
 ): HasAnchorWalk | null {
 	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
 		return null;
@@ -8631,6 +8643,10 @@ function createHasAnchorWalk(
 			return;
 		}
 		anchors.add(element);
+		if (recordOnly) {
+			hasAnswersChanged(cascade, element);
+			return;
+		}
 		if (hasAnswersChanged(cascade, element)) {
 			invalidateOnce(cascade, batch, element);
 			// What a slot's ::slotted() styles is what it was given.
@@ -9731,7 +9747,14 @@ function getStateSubjects(
 	for (const state of states) {
 		for (const anchor of cascade.summary.descendantPseudoClasses.get(state) ??
 			[]) {
-			if (couldAnchor(element, anchor)) {
+			if (
+				couldAnchor(element, anchor) &&
+				(anchor.ancestorBits === undefined ||
+					hasAncestorBits(
+						getAncestorFilter(cascade, element),
+						anchor.ancestorBits,
+					))
+			) {
 				if (anchor.reach == null) {
 					return null;
 				}
@@ -9787,16 +9810,28 @@ function restyleSubjectsUnder(
 	visit(root, true);
 }
 
-function reachesSiblings(
+// The keys a later sibling needs to be styled through a state the element
+// changed, each a sibling combinator's next compound's, or null for any
+// sibling, or an empty list for none.
+function getSiblingTargets(
 	cascade: Cascade,
 	element: Element,
 	states: readonly string[],
-): boolean {
+): RequiredKeys[] | null {
 	parseStylesheetsIfStale(cascade);
-	return states.some((state) =>
-		cascade.summary.siblingPseudoClasses
-			.get(state)?.some((anchor) => couldAnchor(element, anchor)),
-	);
+	const targets: RequiredKeys[] = [];
+	for (const state of states) {
+		for (const anchor of cascade.summary.siblingPseudoClasses.get(state) ??
+			[]) {
+			if (couldAnchor(element, anchor)) {
+				if (anchor.siblingTarget === undefined) {
+					return null;
+				}
+				targets.push(anchor.siblingTarget);
+			}
+		}
+	}
+	return targets;
 }
 
 function pseudoDeclarationsFor(
@@ -9916,8 +9951,9 @@ function invalidateForState(
 		invalidateElementCaches(cascade, element);
 		attachPseudoElementsToElement(cascade, element);
 	}
-	if (reachesSiblings(cascade, element, states)) {
-		invalidateLaterSiblings(cascade, element);
+	const targets = getSiblingTargets(cascade, element, states);
+	if (targets === null || targets.length > 0) {
+		invalidateLaterSiblings(cascade, element, targets);
 	}
 	invalidateSlotted(cascade, element);
 }
@@ -10126,12 +10162,15 @@ function addClassSubjects(
 
 // A state that follows one element and its flat-tree ancestors, :hover or
 // :active, moved from one chain to another. Only the elements on one
-// chain and not the other changed.
+// chain and not the other changed. The :has() anchors the change can
+// reach say what they answer before `apply` moves the state, so one asked
+// for the first time compares with that, not with nothing.
 function chainStateChange(
 	cascade: Cascade,
 	previous: Element | null,
 	next: Element | null,
 	state: string,
+	apply: () => void,
 ): void {
 	const getChain = (element: Element | null): Set<Element> => {
 		const chain = new Set<Element>();
@@ -10155,10 +10194,18 @@ function chainStateChange(
 			changed.add(node);
 		}
 	}
+	const hasRules = hasStateRules(cascade, state);
+	if (hasRules) {
+		const walk = createHasAnchorWalk(cascade, createMutationBatch(), true);
+		for (const node of changed) {
+			walk?.from(node);
+		}
+	}
+	apply();
 	for (const node of changed) {
 		invalidateForState(cascade, node, [state]);
 	}
-	if (hasStateRules(cascade, state)) {
+	if (hasRules) {
 		restyleHasStateAnchors(cascade, changed);
 	}
 }
@@ -12837,7 +12884,12 @@ function earlierChild(
 
 // `:focus ~ .card` and `:hover + label` match siblings AFTER the element
 // whose state changed, and their cached styles know nothing of it.
-function invalidateLaterSiblings(cascade: Cascade, element: Element): void {
+// With `targets`, only the siblings that have one's keys.
+function invalidateLaterSiblings(
+	cascade: Cascade,
+	element: Element,
+	targets: readonly RequiredKeys[] | null = null,
+): void {
 	if (!getSiblingRuleIndex(cascade, element)?.reachesSiblings) {
 		return;
 	}
@@ -12846,7 +12898,12 @@ function invalidateLaterSiblings(cascade: Cascade, element: Element): void {
 		sibling;
 		sibling = sibling.nextElementSibling
 	) {
-		invalidateSibling(cascade, sibling);
+		if (
+			targets === null ||
+			targets.some((keys) => hasRequiredKeys(sibling!, keys))
+		) {
+			invalidateSibling(cascade, sibling);
+		}
 	}
 }
 
@@ -14254,16 +14311,54 @@ interface StateAnchor {
 	classes: string[];
 	ids: string[];
 	attributes: string[];
+	// For a compound that names nothing of its own but an :is() or
+	// :where() of several, as `:is(.a, .b):hover`, the keys of each: the
+	// element has one of them.
+	anyOf?: RequiredKeys[];
+	// The ancestor filter bits of the compounds left of it in the rule.
+	ancestorBits?: Uint32Array;
+	// For a state before a sibling combinator, the keys of the compound
+	// after it, which a later sibling must have to be styled through it.
+	siblingTarget?: RequiredKeys;
 }
 
 function getStateAnchor(nested: CompiledCompound[]): StateAnchor {
 	const names = getPseudoClassNames(nested);
-	return {
+	const keys = getRequiredKeys(nested[0]);
+	const anchor: StateAnchor = {
 		anyElement:
 			writesNestedCombinator(nested) || names.includes("host-context"),
 		host: names.includes("host"),
-		...getRequiredKeys(nested[0]),
+		...keys,
 	};
+	if (!namesAnyKey(keys)) {
+		const anyOf = getAlternativeKeys(nested[0]);
+		if (anyOf !== null) {
+			anchor.anyOf = anyOf;
+		}
+	}
+	return anchor;
+}
+
+function namesAnyKey(keys: RequiredKeys): boolean {
+	return keys.tag !== null ||
+		keys.classes.length > 0 ||
+		keys.ids.length > 0 ||
+		keys.attributes.length > 0;
+}
+
+// The keys of each argument of the compound's first :is() or :where() of
+// several, by its last compound, which is the element's own, or null when
+// one names none.
+function getAlternativeKeys(compound: CompiledCompound): RequiredKeys[] | null {
+	for (const {name, args} of compound.pseudoClasses) {
+		if ((name === "is" || name === "where") && args.length > 1) {
+			const keys = args.map((argument) =>
+				getRequiredKeys(argument.compounds.at(-1)!));
+			return keys.every(namesAnyKey) ? keys : null;
+		}
+	}
+	return null;
 }
 
 const LOGICAL_PSEUDO_CLASSES = new Set([
@@ -14563,11 +14658,20 @@ function couldAnchor(element: Element, anchor: StateAnchor): boolean {
 	if (anchor.host && getShadowRoot(element) === null) {
 		return false;
 	}
+	return hasRequiredKeys(element, anchor) &&
+		(anchor.anyOf === undefined ||
+			anchor.anyOf.some((keys) => hasRequiredKeys(element, keys)));
+}
+
+function hasRequiredKeys(
+	element: Element,
+	keys: Omit<RequiredKeys, "root">,
+): boolean {
 	return (
-		(anchor.tag === null || anchor.tag === getLocalName(element)) &&
-		anchor.classes.every((name) => getClassTokens(element).has(name)) &&
-		anchor.ids.every((id) => element.id === id) &&
-		anchor.attributes.every((name) => hasAttributeByName(element, name))
+		(keys.tag === null || keys.tag === getLocalName(element)) &&
+		keys.classes.every((name) => getClassTokens(element).has(name)) &&
+		keys.ids.every((id) => element.id === id) &&
+		keys.attributes.every((name) => hasAttributeByName(element, name))
 	);
 }
 
@@ -14889,6 +14993,15 @@ function indexReachingKeys(
 		// A compound with a combinator inside an argument describes other
 		// elements too, so what it tests can reach anywhere, from anyone.
 		const inner = writesNestedCombinator(nested);
+		// An element none of the compounds left of this one could be above
+		// is matched by none of the rule, whatever its state.
+		const ancestorBits = complex.pseudoElement === null && !complex.host
+			? getAncestorBits({
+				...complex,
+				compounds: complex.compounds.slice(0, i + 1),
+				combinators: complex.combinators.slice(0, i),
+			})
+			: undefined;
 		const anchor = getStateAnchor(nested);
 		const after = complex.pseudoElement?.after;
 		const places = getPseudoClassPlaces(
@@ -14910,11 +15023,25 @@ function indexReachingKeys(
 			if (i < last || reachesAny) {
 				addStateAnchor(cascade.summary.descendantPseudoClasses, name, {
 					...named,
+					ancestorBits: ancestorBits ?? undefined,
 					reach: i < count - 1 && !reachesAny ? stateReach : null,
 				});
 			}
 			if (isSiblingCombinator(complex.combinators[i]) || reachesAny) {
-				addStateAnchor(cascade.summary.siblingPseudoClasses, name, named);
+				// The sibling is the next compound's only when no other sibling
+				// combinator follows it.
+				const target =
+					reachesAny ||
+						isSiblingCombinator(complex.combinators[i + 1])
+						? null
+						: getRequiredKeys(complex.compounds[i + 1]);
+				addStateAnchor(
+					cascade.summary.siblingPseudoClasses,
+					name,
+					target !== null && namesAnyKey(target)
+						? {...named, siblingTarget: target}
+						: named,
+				);
 			}
 		}
 	}
