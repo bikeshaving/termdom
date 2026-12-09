@@ -1784,6 +1784,7 @@ async function render(termDOM: TermDOM): Promise<void> {
 			// is handed back, so the crash reads as one: the last frame in
 			// the scrollback, the shell restored, the stack below.
 			termDOMSlots.transport.logError?.(formatError(error));
+			const live = !termDOMSlots.exchange.transportClosed;
 			try {
 				await termDOM.dispose();
 			} catch (_err) {
@@ -1793,11 +1794,17 @@ async function render(termDOM: TermDOM): Promise<void> {
 			// loop.
 			const waiters = termDOMSlots.frameWaiters;
 			termDOMSlots.frameWaiters = [];
-			if (waiters.length === 0) {
-				throw error;
-			}
 			for (const waiter of waiters) {
 				waiter.reject(error);
+			}
+			// The transport closes with a failing status, as failFast's does,
+			// so an embedder can tell a crash from a quit.
+			if (live) {
+				termDOMSlots.errored = true;
+				termDOMSlots.transport.close({status: getExitStatus(termDOM)});
+			}
+			if (waiters.length === 0) {
+				throw error;
 			}
 		} finally {
 			termDOMSlots.renderInFlight = null;
