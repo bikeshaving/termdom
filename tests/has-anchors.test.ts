@@ -2,7 +2,8 @@
  * A change restyles the elements a :has() could be tested on only where
  * one answers otherwise than before: a rule that styles the subject's
  * ::after through :has() is tested like any other, and a :has() inside
- * :not() or :is() is tested only on what the compound around it names.
+ * :not() or :is() is tested only on what the compound around it names,
+ * as is a compound with more than one :has().
  * Each screen must be what a document built fresh from the markup gives.
  */
 import {expect, test} from "@b9g/libuild/test";
@@ -136,6 +137,49 @@ test("a change under no element a :has() inside :not() could be tested on restyl
 		await restyled(dom, document, () =>
 			document.getElementById("t")!.classList.add("y")),
 	).toEqual(["t"]);
+	dom.dispose();
+});
+
+test("a compound with a :has() and a :not(:has()) follows both answers", async () => {
+	const {dom, terminal, document} = await mount(
+		"a:has(> p):not(:has(.q)) { color: red }",
+		"<a id=a href=#><span id=s>s</span></a>",
+	);
+	const {window} = dom;
+	const a = document.getElementById("a")!;
+	const s = document.getElementById("s")!;
+	expect(window.getComputedStyle(a).color).not.toBe(RED);
+	const p = document.createElement("p");
+	p.textContent = "p";
+	a.append(p);
+	await nextFrame(dom);
+	expect(window.getComputedStyle(a).color).toBe(RED);
+	await expectAsFresh(terminal, document);
+	s.className = "q";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(a).color).not.toBe(RED);
+	await expectAsFresh(terminal, document);
+	s.className = "";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(a).color).toBe(RED);
+	await expectAsFresh(terminal, document);
+	dom.dispose();
+});
+
+// GitHub's repository pages have both kinds of rule.
+test("a change no :has() answers differently restyles only itself beside a :has() any element could be tested on", async () => {
+	const {dom, document} = await mount(
+		".zz :has(.yy) { cursor: not-allowed } a:has(> p):not(:has(.q)) { color: red }",
+		`<main><section><p>${LINKS}<b id=t>t</b></p></section></main>`,
+	);
+	const t = document.getElementById("t")!;
+	// The first change asks the anchors above it for the first time.
+	await restyled(dom, document, () => t.classList.add("first"));
+	expect(
+		await restyled(dom, document, () => t.classList.add("unused")),
+	).toEqual(
+		["t"],
+	);
 	dom.dispose();
 });
 

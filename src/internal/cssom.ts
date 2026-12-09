@@ -9267,7 +9267,6 @@ function noteHasRules(
 			if (
 				compound.pseudoElement !== null ||
 				index >= complex.compounds.length ||
-				names.filter((name) => name === "has").length > 1 ||
 				names.some((name) => name.startsWith("host"))
 			) {
 				rules.hasUntestable = true;
