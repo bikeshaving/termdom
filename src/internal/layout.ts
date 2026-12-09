@@ -9168,12 +9168,15 @@ function applyRestyles(layout: Layout): void {
 				// it stands: the node reads its new style, and only a display
 				// or measurement change re-derives its own children.
 				// A display the style record cannot tell apart, block for
-				// inline-block, still changes the box the parent derives.
+				// inline-block, still changes the box the parent derives, as
+				// does a block that starts or stops floating.
 				if (
 					sameDisplay &&
 					isBoxKindMatch(element, layoutNode!) &&
 					!isDisplayContents(element) &&
-					probe.style.positionType === layoutNode!.style.positionType
+					probe.style.positionType === layoutNode!.style.positionType &&
+					(probe.style.floatType === "none") ===
+						(layoutNode!.style.floatType === "none")
 				) {
 					const displayChanged =
 						probe.style.displayType !== layoutNode!.style.displayType;
