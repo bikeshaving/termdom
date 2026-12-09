@@ -71,6 +71,7 @@ for (const name of [
 	"bmp-24.bmp",
 	"bmp-4.bmp",
 	"bmp-rle8.bmp",
+	"webp-lossless.webp",
 ]) {
 	test(`decodes ${name} pixel for pixel`, async () => {
 		expectQuadrants(await decodeImage(getImageBytes(name)), 0);
@@ -112,6 +113,66 @@ for (const [name, digest] of Object.entries(SUBSAMPLED_JPEGS)) {
 		expect(hex).toBe(digest);
 	});
 }
+
+test("decodes webp-lossy.webp within lossy error", async () => {
+	expectQuadrants(await decodeImage(getImageBytes("webp-lossy.webp")), 4);
+});
+
+// SHA-256 of each image's RGBA as Pillow decodes it with libwebp 1.6,
+// which the decoder reproduces byte for byte, lossy or not.
+const WEBP_REFERENCES: Record<string, string> = {
+	"webp-lossless.webp":
+		"e9182794f07539f2124dec73c75a980dc23e69aeb9626797bd248ce55c92dee8",
+	"webp-lossy.webp":
+		"ee6e28e34882e7b5894308b22979ddf11ba50d9cd4764b6ffdfce5752ce56ea1",
+	"webp-lossless-photo.webp":
+		"2efdef80f352098f748d1e2c0c34b43be172da0e66ecb76e0639c11a6e914d86",
+	"webp-lossy-photo.webp":
+		"d725fbbdf6248fba44516faf91ca563d519dfb9d7a9a5ee880ea7a02e838cfa3",
+	"webp-lossy-alpha.webp":
+		"1d4aa9593b91eaefc5935de00c4110087bedc2b7ed64feb1f8230633b5c764d6",
+	"webp-lossy-alpha-raw.webp":
+		"1d4aa9593b91eaefc5935de00c4110087bedc2b7ed64feb1f8230633b5c764d6",
+	"webp-animated.webp":
+		"5b1813529280aa3e59498c4c1e54b6e020564a485ec48f349fbc5e3ed7f8bb10",
+};
+
+async function sha256(bytes: Uint8ClampedArray): Promise<string> {
+	const hash = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
+	return Array.from(new Uint8Array(hash), (byte) =>
+		byte.toString(16).padStart(2, "0"),
+	).join("");
+}
+
+for (const [name, digest] of Object.entries(WEBP_REFERENCES)) {
+	test(`${name} decodes byte for byte as libwebp does`, async () => {
+		const bitmap = await decodeImage(getImageBytes(name));
+		expect(await sha256(bitmap.data)).toBe(digest);
+	});
+}
+
+test("a lossy WebP's alpha comes through, raw or compressed, filtered", async () => {
+	for (const name of ["webp-lossy-alpha.webp", "webp-lossy-alpha-raw.webp"]) {
+		const bitmap = await decodeImage(getImageBytes(name));
+		expect([bitmap.width, bitmap.height]).toEqual([40, 30]);
+		expect(pixel(bitmap, 0, 10)[3]).toBe(0);
+		expect(pixel(bitmap, 39, 29)[3]).toBe(255);
+		const [, , , a] = pixel(bitmap, 20, 10);
+		expect(a).toBeGreaterThan(100);
+		expect(a).toBeLessThan(200);
+	}
+});
+
+test("an animated WebP shows its first frame on its canvas", async () => {
+	const bitmap = await decodeImage(getImageBytes("webp-animated.webp"));
+	expect([bitmap.width, bitmap.height]).toEqual([24, 20]);
+	expect(pixel(bitmap, 0, 0)).toEqual([0, 0, 0, 0]);
+	expect(pixel(bitmap, 4, 3)).toEqual([255, 0, 0, 255]);
+	expect(pixel(bitmap, 13, 14)).toEqual([255, 0, 0, 255]);
+	// The later frames move the box right.
+	expect(pixel(bitmap, 14, 5)).toEqual([0, 0, 0, 0]);
+	expect(pixel(bitmap, 3, 17)).toEqual([0, 0, 255, 128]);
+});
 
 test("grayscale images decode to equal channels", async () => {
 	for (const name of ["png-gray.png", "jpeg-gray.jpg"]) {
@@ -161,6 +222,10 @@ test("the format is sniffed from the bytes, not named", () => {
 	expect(sniffImageType(getImageBytes("jpeg-444.jpg"))).toBe("image/jpeg");
 	expect(sniffImageType(getImageBytes("gif.gif"))).toBe("image/gif");
 	expect(sniffImageType(getImageBytes("bmp-24.bmp"))).toBe("image/bmp");
+	expect(sniffImageType(getImageBytes("webp-lossy.webp"))).toBe("image/webp");
+	expect(sniffImageType(getImageBytes("webp-animated.webp"))).toBe(
+		"image/webp",
+	);
 	expect(sniffImageType(new TextEncoder().encode("<svg></svg>"))).toBeNull();
 });
 
@@ -376,6 +441,27 @@ test("a size no image may have rejects before it is allocated", async () => {
 			patched("bmp-24.bmp", 18, 0xa0, 0x86, 0x01, 0x00, 0xa0, 0x86, 0x01, 0x00),
 		),
 	).rejects.toThrow("more than an image may be");
+});
+
+test("a WebP's size past what an image may be rejects before it is allocated", async () => {
+	await expect(
+		decodeImage(patched("webp-lossless.webp", 21, 0xff, 0xff, 0xff, 0x0f)),
+	).rejects.toThrow("more than an image may be");
+	await expect(
+		decodeImage(patched("webp-lossy.webp", 26, 0xff, 0x3f, 0xff, 0x3f)),
+	).rejects.toThrow("more than an image may be");
+	await expect(
+		decodeImage(patched("webp-animated.webp", 24, 0xff, 0xff, 0xff)),
+	).rejects.toThrow("more than an image may be");
+});
+
+test("a truncated WebP rejects", async () => {
+	for (const name of Object.keys(WEBP_REFERENCES)) {
+		const bytes = getImageBytes(name);
+		for (const length of [20, 30, bytes.length >> 1]) {
+			await expect(decodeImage(bytes.subarray(0, length))).rejects.toThrow();
+		}
+	}
 });
 
 test("a BMP shorter than the pixels its header states rejects before it is allocated", async () => {
