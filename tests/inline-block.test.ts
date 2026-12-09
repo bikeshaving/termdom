@@ -728,3 +728,33 @@ test("an inline-block's boxes stay laid out through changes elsewhere", async ()
 	expect(touched).toEqual([]);
 	dom.dispose();
 });
+
+test("an inline-block holding blocks that becomes inline-flex lays them out as flex items, and back", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+	});
+	dom.document.body.innerHTML =
+		"<div id=box style='display:inline-block'><div id=a>a ccc</div><div id=b>eeeee bb</div></div>";
+	await nextFrame(dom);
+	const box = dom.document.getElementById("box")!;
+	const b = dom.document.getElementById("b")!;
+	expect([b.getBoundingClientRect().x, b.getBoundingClientRect().y]).toEqual([
+		0,
+		16,
+	]);
+	box.style.display = "inline-flex";
+	await nextFrame(dom);
+	expect([b.getBoundingClientRect().x, b.getBoundingClientRect().y]).toEqual([
+		40,
+		0,
+	]);
+	box.style.display = "inline-block";
+	await nextFrame(dom);
+	expect([b.getBoundingClientRect().x, b.getBoundingClientRect().y]).toEqual([
+		0,
+		16,
+	]);
+	dom.dispose();
+});
