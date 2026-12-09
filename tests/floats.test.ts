@@ -1386,6 +1386,8 @@ interface FloatSpec {
 	width: number;
 	height: number;
 	clear: string;
+	// A float of each display holds its content in a run of its own.
+	display: string;
 }
 
 interface TextSpec {
@@ -1404,6 +1406,7 @@ const floatSpec = fc.record({
 	width: fc.integer({min: 0, max: 12}),
 	height: fc.integer({min: 0, max: 4}),
 	clear: fc.constantFrom(...CLEARS),
+	display: fc.constantFrom("block", "inline-block"),
 });
 
 const textSpec = fc.record({
@@ -1434,8 +1437,9 @@ function buildFloatPage(
 		if (item.kind === "float") {
 			html +=
 				`<div id=f${floats++} class=float data-side=${item.side} ` +
-				`style='float:${item.side};clear:${item.clear};` +
-				`width:${Math.min(item.width, columns) * 8}px;height:${item.height * 16}px'></div>`;
+				`style='float:${item.side};clear:${item.clear};display:${item.display};` +
+				`width:${Math.min(item.width, columns) * 8}px;height:${item.height * 16}px'>` +
+				"<span>x</span></div>";
 		} else {
 			const list = Array.from({length: item.words}, (_, index) => WORDS[(index *
 				7 + item.words) % WORDS.length]);
@@ -1545,6 +1549,7 @@ test("random float layouts keep floats apart, lines beside them clear of them, a
 			const page = await render(buildFloatPage(columns, items), 50, 60);
 			try {
 				checkFloatInvariants(page.dom.document);
+				page.dom.renderANSI();
 				const floats =
 					page.dom.document.querySelectorAll<HTMLElement>(".float");
 				if (floats.length > 0) {
@@ -1554,6 +1559,7 @@ test("random float layouts keep floats apart, lines beside them clear of them, a
 					float.dataset.side = float.style.cssFloat;
 					await page.frame();
 					checkFloatInvariants(page.dom.document);
+					page.dom.renderANSI();
 				}
 			} finally {
 				page.dom.dispose();
