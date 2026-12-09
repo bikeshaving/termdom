@@ -8339,6 +8339,11 @@ export class Cascade {
 		if (batch.classWalks.size > 0) {
 			restyleForClassChanges(this, batch, mutations);
 		}
+		if (batch.slotMoved) {
+			for (const root of batch.rootsChanged) {
+				invalidateAssigned(this, batch, root.host as Element);
+			}
+		}
 		for (const root of batch.rootsToSync) {
 			syncShadowRoot(this, root);
 		}
@@ -8547,6 +8552,10 @@ interface MutationBatch {
 	// Elements whose class change can restyle what is under them, with
 	// whether layout is told, walked once the batch's records are read.
 	classWalks: Map<Element, boolean>;
+	// Whether a slot came or went, and the shadow trees whose nodes did:
+	// what each host holds is assigned again.
+	slotMoved: boolean;
+	rootsChanged: Set<ShadowRoot>;
 }
 
 function createMutationBatch(): MutationBatch {
@@ -8559,6 +8568,8 @@ function createMutationBatch(): MutationBatch {
 		invalidated: new Map(),
 		reattached: new Map(),
 		classWalks: new Map(),
+		slotMoved: false,
+		rootsChanged: new Set(),
 	};
 }
 
@@ -8847,12 +8858,71 @@ function restyleIfBlanknessChanged(cascade: Cascade, owner: Element): void {
 	}
 }
 
+// A host's children, which its slots are given: a slot that came, went
+// or was renamed changes what each inherits from and which ::slotted()
+// rules reach it.
+function invalidateAssigned(
+	cascade: Cascade,
+	batch: MutationBatch,
+	host: Element,
+): void {
+	for (
+		let child = host.firstElementChild;
+		child !== null;
+		child = child.nextElementSibling
+	) {
+		invalidateOnce(cascade, batch, child);
+	}
+}
+
+function holdsSlot(node: DOMNode): boolean {
+	for (
+		let next: DOMNode | null = node;
+		next !== null;
+		next = nextInTree(next, node)
+	) {
+		if (
+			getNodeType(next) === ELEMENT_NODE &&
+			getHTMLLocalName(next as unknown as Element) === "slot"
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function noteSlotsMoved(
+	cascade: Cascade,
+	batch: MutationBatch,
+	mutation: MutationRecord,
+): void {
+	if (cascade.shadowRoots.size === 0) {
+		return;
+	}
+	const root = mutation.target.getRootNode();
+	if (isShadowRoot(root)) {
+		batch.rootsChanged.add(root);
+	}
+	if (batch.slotMoved) {
+		return;
+	}
+	for (const nodes of [getAddedNodes(mutation), getRemovedNodes(mutation)]) {
+		for (const node of nodes) {
+			if (holdsSlot(node as unknown as DOMNode)) {
+				batch.slotMoved = true;
+				return;
+			}
+		}
+	}
+}
+
 function handleChildListMutation(
 	cascade: Cascade,
 	batch: MutationBatch,
 	mutation: MutationRecord,
 ): void {
 	restyleIfBlanknessChanged(cascade, mutation.target as Element);
+	noteSlotsMoved(cascade, batch, mutation);
 	// A <style>'s children ARE its stylesheet text.
 	if (getHTMLLocalName(mutation.target as Element) === "style") {
 		noteStyleText(batch, mutation.target as Element);
@@ -8985,6 +9055,14 @@ function handleAttributeMutation(
 	}
 	if (attributeReaders.get(element)?.has(mutation.attributeName!)) {
 		invalidateElementCaches(cascade, element);
+	}
+	if (
+		mutation.attributeName === "name" && getHTMLLocalName(element) === "slot"
+	) {
+		const root = element.getRootNode();
+		if (isShadowRoot(root)) {
+			invalidateAssigned(cascade, batch, root.host as Element);
+		}
 	}
 	// A <style>'s media is its sheet's, and decides whether its rules
 	// apply at all.
