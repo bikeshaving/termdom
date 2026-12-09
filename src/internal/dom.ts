@@ -28588,17 +28588,96 @@ function checkObserver<TState, TEntry, TOptions>(
 	}
 }
 
-interface ResizeObserverSize {
-	inlineSize: number;
-	blockSize: number;
+interface ResizeObserverSizeSlots {
+	sizeValues: {inlineSize: number; blockSize: number};
 }
 
-interface ResizeObserverEntry {
+interface ResizeObserverSize {
+	readonly [internals]: ResizeObserverSizeSlots;
+}
+
+class ResizeObserverSize {
+	constructor() {
+		seal(this, new.target, ResizeObserverSize);
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
+	}
+
+	get inlineSize(): number {
+		return _(this).sizeValues.inlineSize;
+	}
+
+	get blockSize(): number {
+		return _(this).sizeValues.blockSize;
+	}
+}
+
+declareSealedRoot(ResizeObserverSize);
+
+function createResizeObserverSize(
+	inlineSize: number,
+	blockSize: number,
+): ResizeObserverSize {
+	const size = constructInternal(() => new ResizeObserverSize());
+	_(size).sizeValues = {inlineSize, blockSize};
+	return size;
+}
+
+interface ResizeObserverEntryValues {
 	target: globalThis.Element;
-	contentRect: globalThis.DOMRect;
+	contentRect: globalThis.DOMRectReadOnly;
 	borderBoxSize: readonly ResizeObserverSize[];
 	contentBoxSize: readonly ResizeObserverSize[];
 	devicePixelContentBoxSize: readonly ResizeObserverSize[];
+}
+
+interface ResizeObserverEntrySlots {
+	entryValues: ResizeObserverEntryValues;
+}
+
+interface ResizeObserverEntry {
+	readonly [internals]: ResizeObserverEntrySlots;
+}
+
+// Its fields are the platform's FrozenArrays and read-only rect.
+class ResizeObserverEntry {
+	constructor() {
+		seal(this, new.target, ResizeObserverEntry);
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
+	}
+
+	get target(): globalThis.Element {
+		return _(this).entryValues.target;
+	}
+
+	get contentRect(): globalThis.DOMRectReadOnly {
+		return _(this).entryValues.contentRect;
+	}
+
+	get borderBoxSize(): readonly ResizeObserverSize[] {
+		return _(this).entryValues.borderBoxSize;
+	}
+
+	get contentBoxSize(): readonly ResizeObserverSize[] {
+		return _(this).entryValues.contentBoxSize;
+	}
+
+	get devicePixelContentBoxSize(): readonly ResizeObserverSize[] {
+		return _(this).entryValues.devicePixelContentBoxSize;
+	}
+}
+
+declareSealedRoot(ResizeObserverEntry);
+
+function createResizeObserverEntry(
+	values: ResizeObserverEntryValues,
+): ResizeObserverEntry {
+	const entry = constructInternal(() => new ResizeObserverEntry());
+	_(entry).entryValues = values;
+	return entry;
 }
 
 type ResizeObserverCallback = (
@@ -28705,36 +28784,34 @@ class ResizeObserver {
 		}
 
 		const ratio = getDevicePixelRatio(target as unknown as Node);
-		const box: ResizeObserverSize = {
-			inlineSize: content.width,
-			blockSize: content.height,
-		};
 		return {
 			state: watched,
-			entry: {
+			entry: createResizeObserverEntry({
 				target,
 				// The origin is the content box's offset inside the border box
 				// (the padding and border before it), not zero.
-				contentRect: new DOMRect(
+				contentRect: new DOMRectReadOnly(
 					content.left,
 					content.top,
 					content.width,
 					content.height,
 				),
-				contentBoxSize: [box],
-				borderBoxSize: [
-					{
-						inlineSize: border?.width ?? content.width,
-						blockSize: border?.height ?? content.height,
-					},
-				],
-				devicePixelContentBoxSize: [
-					{
-						inlineSize: Math.round(content.width * ratio),
-						blockSize: Math.round(content.height * ratio),
-					},
-				],
-			},
+				contentBoxSize: Object.freeze([
+					createResizeObserverSize(content.width, content.height),
+				]),
+				borderBoxSize: Object.freeze([
+					createResizeObserverSize(
+						border?.width ?? content.width,
+						border?.height ?? content.height,
+					),
+				]),
+				devicePixelContentBoxSize: Object.freeze([
+					createResizeObserverSize(
+						Math.round(content.width * ratio),
+						Math.round(content.height * ratio),
+					),
+				]),
+			}),
 		};
 	}
 }
@@ -28764,7 +28841,101 @@ function getContentBox(
 
 type IntersectionObserverInit = globalThis.IntersectionObserverInit;
 
-type IntersectionObserverEntry = globalThis.IntersectionObserverEntry;
+interface IntersectionObserverEntryValues {
+	time: number;
+	rootBounds: globalThis.DOMRectReadOnly | null;
+	boundingClientRect: globalThis.DOMRectReadOnly;
+	intersectionRect: globalThis.DOMRectReadOnly;
+	isIntersecting: boolean;
+	intersectionRatio: number;
+	target: globalThis.Element;
+}
+
+interface IntersectionObserverEntryInit {
+	time: number;
+	rootBounds?: DOMRectInit | null;
+	boundingClientRect: DOMRectInit;
+	intersectionRect: DOMRectInit;
+	isIntersecting?: boolean;
+	intersectionRatio?: number;
+	target: globalThis.Element;
+}
+
+interface IntersectionObserverEntrySlots {
+	entryValues: IntersectionObserverEntryValues;
+}
+
+interface IntersectionObserverEntry {
+	readonly [internals]: IntersectionObserverEntrySlots;
+}
+
+// Pages test for this interface before they trust IntersectionObserver,
+// and load a polyfill that polls layout without it.
+class IntersectionObserverEntry {
+	constructor(init: IntersectionObserverEntryInit) {
+		seal(this, new.target, IntersectionObserverEntry);
+		if (init === null || typeof init !== "object") {
+			throw new TypeError(
+				"Failed to construct 'IntersectionObserverEntry': 1 argument required, but only 0 present.",
+			);
+		}
+		for (
+			const name of [
+				"time",
+				"boundingClientRect",
+				"intersectionRect",
+				"target",
+			] as const
+		) {
+			if (init[name] === undefined) {
+				throw new TypeError(
+					`Failed to construct 'IntersectionObserverEntry': required member ${name} is undefined.`,
+				);
+			}
+		}
+		_(this).entryValues = {
+			time: Number(init.time),
+			rootBounds: init.rootBounds == null
+				? null
+				: DOMRectReadOnly.fromRect(init.rootBounds),
+			boundingClientRect: DOMRectReadOnly.fromRect(init.boundingClientRect),
+			intersectionRect: DOMRectReadOnly.fromRect(init.intersectionRect),
+			isIntersecting: Boolean(init.isIntersecting),
+			intersectionRatio: Number(init.intersectionRatio ?? 0),
+			target: init.target,
+		};
+	}
+
+	get time(): number {
+		return _(this).entryValues.time;
+	}
+
+	get rootBounds(): globalThis.DOMRectReadOnly | null {
+		return _(this).entryValues.rootBounds;
+	}
+
+	get boundingClientRect(): globalThis.DOMRectReadOnly {
+		return _(this).entryValues.boundingClientRect;
+	}
+
+	get intersectionRect(): globalThis.DOMRectReadOnly {
+		return _(this).entryValues.intersectionRect;
+	}
+
+	get isIntersecting(): boolean {
+		return _(this).entryValues.isIntersecting;
+	}
+
+	get intersectionRatio(): number {
+		return _(this).entryValues.intersectionRatio;
+	}
+
+	get target(): globalThis.Element {
+		return _(this).entryValues.target;
+	}
+}
+
+declareSealedRoot(IntersectionObserverEntry);
 
 type IntersectionObserverCallback = (
 	entries: IntersectionObserverEntry[],
@@ -28873,7 +29044,7 @@ class IntersectionObserver {
 	// flushObservers()), so nothing is ever queued undelivered and this is
 	// always empty. It exists because the interface has it and code checks
 	// for it.
-	takeRecords(): IntersectionObserverEntry[] {
+	takeRecords(): globalThis.IntersectionObserverEntry[] {
 		return [];
 	}
 
@@ -28912,7 +29083,7 @@ class IntersectionObserver {
 
 		return {
 			state: index,
-			entry: {
+			entry: new IntersectionObserverEntry({
 				target,
 				isIntersecting: index > 0,
 				intersectionRatio: ratio,
@@ -28920,7 +29091,7 @@ class IntersectionObserver {
 				intersectionRect: index > 0 ? rect : new DOMRect(0, 0, 0, 0),
 				rootBounds,
 				time: frame,
-			},
+			}),
 		};
 	}
 }
@@ -42715,7 +42886,10 @@ export class Window extends EventTarget {
 	declare CSSStyleDeclaration: typeof globalThis.CSSStyleDeclaration;
 	declare CSSStyleSheet: typeof globalThis.CSSStyleSheet;
 	declare ResizeObserver: typeof globalThis.ResizeObserver;
+	declare ResizeObserverEntry: typeof globalThis.ResizeObserverEntry;
+	declare ResizeObserverSize: typeof globalThis.ResizeObserverSize;
 	declare IntersectionObserver: typeof globalThis.IntersectionObserver;
+	declare IntersectionObserverEntry: typeof globalThis.IntersectionObserverEntry;
 	declare onabort: globalThis.Window["onabort"];
 	declare onanimationcancel: globalThis.Window["onanimationcancel"];
 	declare onanimationend: globalThis.Window["onanimationend"];
@@ -43696,6 +43870,7 @@ export const platform = {
 	History,
 	InputEvent,
 	IntersectionObserver,
+	IntersectionObserverEntry,
 	KeyboardEvent,
 	Location,
 	ErrorEvent,
@@ -43729,6 +43904,8 @@ export const platform = {
 	RadioNodeList,
 	Range,
 	ResizeObserver,
+	ResizeObserverEntry,
+	ResizeObserverSize,
 	SVGElement,
 	Screen,
 	ScreenOrientation,
@@ -44178,7 +44355,10 @@ export type {
 	ElementInternals,
 	DOMRectReadOnly,
 	ResizeObserver,
+	ResizeObserverEntry,
+	ResizeObserverSize,
 	IntersectionObserver,
+	IntersectionObserverEntry,
 	XMLDocument,
 	DOMImplementation,
 	AbstractRange,

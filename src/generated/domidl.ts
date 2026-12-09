@@ -2434,6 +2434,20 @@ export const DOM_INTERFACES: Readonly<Record<string, IdlInterface>> = {
 			["unobserve", "o1:Element"],
 		],
 	},
+	IntersectionObserverEntry: {
+		constructible: 1,
+		constructorArguments: "o1",
+		members: [
+			["boundingClientRect", "r:DOMRectReadOnly"],
+			["intersectionRatio", "r"],
+			["intersectionRect", "r:DOMRectReadOnly"],
+			["isIntersecting", "r"],
+			["isVisible", "r"],
+			["rootBounds", "r:DOMRectReadOnly?"],
+			["target", "r:Element"],
+			["time", "r"],
+		],
+	},
 	KeyboardEvent: {
 		parent: "UIEvent",
 		constructible: 1,
@@ -2998,6 +3012,16 @@ export const DOM_INTERFACES: Readonly<Record<string, IdlInterface>> = {
 			["unobserve", "o1:Element"],
 		],
 	},
+	ResizeObserverEntry: {
+		members: [
+			["borderBoxSize", "r"],
+			["contentBoxSize", "r"],
+			["contentRect", "r:DOMRectReadOnly"],
+			["devicePixelContentBoxSize", "r"],
+			["target", "r:Element"],
+		],
+	},
+	ResizeObserverSize: {members: [["blockSize", "r"], ["inlineSize", "r"]]},
 	Screen: {
 		members: [
 			["availHeight", "r"],

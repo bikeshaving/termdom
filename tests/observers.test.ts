@@ -115,6 +115,52 @@ test("unobserve stops further ResizeObserver callbacks", async () => {
 	dom.dispose();
 });
 
+// The intersection-observer polyfill loader checks exactly this, and a
+// page that fails it polls layout through the polyfill.
+test("observer entries are instances of their interfaces, with their fields on the prototype", async () => {
+	const {dom, document, window} = make();
+	expect(
+		"IntersectionObserver" in window &&
+			"IntersectionObserverEntry" in window &&
+			"intersectionRatio" in window.IntersectionObserverEntry.prototype,
+	).toBe(true);
+	document.body.innerHTML = "<div id=a>a</div>";
+	const target = document.getElementById("a");
+	const seen: any[] = [];
+	new window.IntersectionObserver((entries: any[]) => seen.push(...entries))
+		.observe(target);
+	new window.ResizeObserver((entries: any[]) => seen.push(...entries))
+		.observe(target);
+	await nextFrame(dom);
+	const intersection = seen.find((entry) =>
+		entry instanceof window.IntersectionObserverEntry);
+	const resize = seen.find((entry) =>
+		entry instanceof window.ResizeObserverEntry);
+	expect(intersection.target).toBe(target);
+	expect(intersection.isIntersecting).toBe(true);
+	expect(Object.keys(intersection)).toEqual([]);
+	expect(intersection.boundingClientRect).toBeInstanceOf(
+		window.DOMRectReadOnly,
+	);
+	expect(resize.target).toBe(target);
+	expect(resize.contentBoxSize[0]).toBeInstanceOf(window.ResizeObserverSize);
+	expect(Object.isFrozen(resize.borderBoxSize)).toBe(true);
+	expect(() => new window.ResizeObserverEntry()).toThrow(TypeError);
+	expect(() => new window.ResizeObserverSize()).toThrow(TypeError);
+	const made = new window.IntersectionObserverEntry({
+		time: 1,
+		rootBounds: null,
+		boundingClientRect: {x: 0, y: 0, width: 4, height: 2},
+		intersectionRect: {x: 0, y: 0, width: 4, height: 1},
+		isIntersecting: true,
+		intersectionRatio: 0.5,
+		target,
+	});
+	expect(made.intersectionRect.height).toBe(1);
+	expect(made.rootBounds).toBe(null);
+	dom.dispose();
+});
+
 test("IntersectionObserver reports an off-screen element as not intersecting", async () => {
 	const {dom, document, window} = make(10, 40) as any;
 	document.body.innerHTML = Array.from(
