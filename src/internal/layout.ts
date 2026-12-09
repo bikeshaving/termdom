@@ -6281,7 +6281,7 @@ function getBreakResultTextIndex(
 }
 
 // Children are probed in REVERSE tree order (last-painted wins).
-// Positioned children are skipped. Their context probes them.
+// Positioned and isolated children are skipped. Their context probes them.
 function hitTestInFlow(
 	layout: Layout,
 	element: Element,
@@ -6349,7 +6349,9 @@ function hitTestInFlow(
 		if (getNodeType(child) !== 1) {
 			continue;
 		}
-		if (isPositioned(child as Element)) {
+		if (
+			isPositioned(child as Element) || hoistedToLayer(layout, child as Element)
+		) {
 			continue;
 		}
 		children.push(child as Element);
@@ -6381,7 +6383,8 @@ function hitTestFloats(
 		const child = content[index];
 		if (
 			getNodeType(child) !== child.ELEMENT_NODE ||
-			isPositioned(child as Element)
+			isPositioned(child as Element) ||
+			hoistedToLayer(layout, child as Element)
 		) {
 			continue;
 		}

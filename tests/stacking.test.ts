@@ -110,6 +110,18 @@ test("an absolute box outside its parent's rect is still clickable", async () =>
 	dom.dispose();
 });
 
+test("a box a clip-path hides takes no click", async () => {
+	const {dom} = await render(
+		"<div style='clip-path:inset(50%)'><div id=hidden style='height:2px'>hidden</div></div>" +
+			"<div id=after>after</div>",
+	);
+	const hidden = dom.document.getElementById("hidden")!.getBoundingClientRect();
+	expect(dom.document.elementFromPoint(hidden.left, hidden.top)?.id).not.toBe(
+		"hidden",
+	);
+	dom.dispose();
+});
+
 test("a box overflowing an empty parent past later, shorter siblings is still clickable", async () => {
 	const {dom} = await render(
 		"<div style='height:0'><div id=deep style='margin-left:10ch;width:5ch;height:4px'>D</div></div>" +

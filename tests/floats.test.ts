@@ -749,6 +749,18 @@ test("a point over a float hits the float, not the block whose box runs under it
 	page.dom.dispose();
 });
 
+test("a float a clip-path hides takes no point", async () => {
+	const page = await render(
+		BASE +
+			"<div style='clip-path:inset(50%)'>" +
+			"<a id=skip style='float:left;width:80px;height:32px'>Skip</a></div>" +
+			"<div id=nav style='height:32px'>Nav</div>",
+	);
+	expect(page.rows()[0].trimEnd()).toBe("          Nav");
+	expect(page.dom.document.elementFromPoint(16, 8)).toBe(page.el("nav"));
+	page.dom.dispose();
+});
+
 test("a point over a float in a scrolled box hits the float", async () => {
 	const page = await render(
 		BASE +
