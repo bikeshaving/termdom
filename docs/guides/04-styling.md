@@ -225,7 +225,7 @@ The user-agent stylesheet sets these, and any rule can override them:
 
 | Element | Default |
 | --- | --- |
-| `*` and its pseudo-elements | `box-sizing: border-box` |
+| `*`, `::before`, `::after` | `box-sizing: border-box` |
 | `b`, `strong`, `th`, `legend` | Bold |
 | `i`, `em`, `cite`, `dfn`, `var` | Italic |
 | `u`, `ins` | Underline |
@@ -279,7 +279,7 @@ for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
 ```
 
 and sizes boxes by their content, as a browser does, by deleting the
-rules that make boxes and their pseudo-elements `border-box`:
+rules that make boxes `border-box`:
 
 ```ts
 const sheet = term.userAgentStyleSheet;
