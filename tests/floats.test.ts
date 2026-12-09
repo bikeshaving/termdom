@@ -494,6 +494,24 @@ test("a box with its own formatting context too wide for the room beside a float
 	page.dom.dispose();
 });
 
+test("auto margins on a box beside a float share the room the float leaves", async () => {
+	// Browsers centre in the band: 68 and 148 here, whole cells 72 and 152.
+	for (const [side, margin, left] of [
+		["right", "margin:0 auto", 72],
+		["left", "margin:0 auto", 152],
+		["left", "margin-left:auto", 216],
+	] as const) {
+		const page = await render(
+			BASE +
+				"<div style='width:320px'>" +
+				`<div style='float:${side};width:80px;height:48px'>F</div>` +
+				`<div id=box style='overflow:hidden;width:104px;height:32px;${margin}'>BOX</div></div>`,
+		);
+		expect(page.rect("box")).toEqual([left, 0, 104, 32]);
+		page.dom.dispose();
+	}
+});
+
 test("a margin on a box beside a float counts from the container's edge", async () => {
 	const page = await render(
 		BASE +
