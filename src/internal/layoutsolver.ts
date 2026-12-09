@@ -7238,6 +7238,10 @@ function placeAnchoredFloats(
 			innerHeight,
 			placing,
 		);
+		// The floats placed before this one may have moved its line.
+		if (end > runIndex + 1) {
+			layOutInFlow(root, run, left, top, contentWidth, innerHeight, placing);
+		}
 		const anchor = readFloatAnchor === null
 			? null
 			: readFloatAnchor(run, float);
