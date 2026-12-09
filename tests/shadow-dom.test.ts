@@ -1348,3 +1348,57 @@ test("a class above a slot in a shadow tree restyles what the slot was given", a
 	expect(terminal.getStaticANSI()).toContain("38;2;255;0;0mlight");
 	dom.dispose();
 });
+
+for (
+	const [name, change] of [
+		["removed", (root: ShadowRoot) => root.querySelector("slot")!.remove()],
+		[
+			"removed in a subtree",
+			(root: ShadowRoot) => root.getElementById("wrap")!.remove(),
+		],
+		[
+			"removed from a subtree that then leaves",
+			(root: ShadowRoot) => {
+				const wrap = root.getElementById("wrap")!;
+				root.querySelector("slot")!.remove();
+				wrap.remove();
+			},
+		],
+		[
+			"renamed",
+			(root: ShadowRoot) => {
+				root.querySelector("slot")!.name = "other";
+			},
+		],
+	] as const
+) {
+	test(`a slot ${name} restyles what it was given, and again when it is back`, async () => {
+		const terminal = new MockProcess({cols: 30, rows: 3});
+		const dom = new TermDOM({transport: terminal.transport});
+		const {document, window} = dom;
+		document.body.innerHTML =
+			"<x-card id=c><span id=light slot=s>light</span></x-card>";
+		const root = document.getElementById("c")!.attachShadow({mode: "open"});
+		const markup =
+			"<style>::slotted(span) { font-weight: bold } section { color: rgb(255, 0, 0) }</style>" +
+			"<div id=wrap><section><slot name=s></slot></section></div>";
+		root.innerHTML = markup;
+		await nextFrame(dom);
+		const light = document.getElementById("light")!;
+		expect(window.getComputedStyle(light).fontWeight).toBe("700");
+		expect(window.getComputedStyle(light).color).toBe("rgb(255, 0, 0)");
+		change(root);
+		await nextFrame(dom);
+		expect(window.getComputedStyle(light).fontWeight).not.toBe("700");
+		expect(window.getComputedStyle(light).color).not.toBe("rgb(255, 0, 0)");
+		expect(terminal.getScreenContents()).not.toContain("light");
+		const template = document.createElement("div");
+		template.innerHTML = "<section><slot name=s></slot></section>";
+		root.append(template);
+		await nextFrame(dom);
+		expect(window.getComputedStyle(light).fontWeight).toBe("700");
+		expect(window.getComputedStyle(light).color).toBe("rgb(255, 0, 0)");
+		expect(terminal.getScreenContents()).toContain("light");
+		dom.dispose();
+	});
+}
