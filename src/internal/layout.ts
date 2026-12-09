@@ -3153,8 +3153,10 @@ function syncIndependentFormattingContext(
 		root.onStale = () => {
 			layout.staleHosts.add(element);
 		};
-		styleContextRoot(element, root);
 	}
+	// Kept through a change of display, from inline-block to inline-flex,
+	// it lays its content out as the new one does.
+	styleContextRoot(element, root);
 
 	for (const child of flowContent(element)) {
 		if (getNodeType(child) === child.ELEMENT_NODE) {
