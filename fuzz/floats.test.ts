@@ -384,7 +384,9 @@ async function runCase(seed: number): Promise<string | null> {
 			const markup = live.document.body.innerHTML;
 			const fresh = mount(markup, cols);
 			try {
-				await settle(fresh);
+				await settle(fresh).catch((error) => {
+					throw new Error(`fresh: ${error}`);
+				});
 				const a = snapshot(live);
 				const b = snapshot(fresh);
 				if (a.boxes.length !== b.boxes.length) {
@@ -432,6 +434,12 @@ test("floats lay out and paint after random changes as the same markup does fres
 				appendFileSync(process.env.FLOAT_FUZZ_LOG, `seed ${seed}\n`);
 			}
 			const failure = await runCase(seed);
+			if (failure !== null && process.env.FLOAT_FUZZ_LOG) {
+				appendFileSync(
+					process.env.FLOAT_FUZZ_LOG,
+					`${JSON.stringify({seed, ...lastSteps})}\n`,
+				);
+			}
 			if (failure !== null) {
 				failures.push(
 					`seed ${seed} cols ${lastSteps.cols}: ${failure}\n` +
