@@ -59,10 +59,9 @@ export function isContainingBlock(style: Style): boolean {
 	return style.positionType !== "static" || style.containsPositioned;
 }
 
-export const FLOAT_LEFT = 1;
-export const FLOAT_RIGHT = 2;
-export const CLEAR_LEFT = 1;
-export const CLEAR_RIGHT = 2;
+export type FloatType = "none" | "left" | "right";
+
+export type ClearType = "none" | "left" | "right" | "both";
 
 export type AvailableSpace = "indefinite" | "definite" | "shrink-to-fit";
 
@@ -290,10 +289,9 @@ export interface Style {
 	// edges (css2 §8.3.1, §9.4.1).
 	blockFormattingContext: boolean;
 
-	// FLOAT_LEFT or FLOAT_RIGHT for a floated box, else 0. CLEAR_LEFT and
-	// CLEAR_RIGHT as bits for the sides it clears.
-	floatType: number;
-	clearType: number;
+	// The side a floated box floats to, and the sides a box clears.
+	floatType: FloatType;
+	clearType: ClearType;
 
 	flexGrow: number;
 	order: number;
@@ -961,7 +959,8 @@ export class LayoutNode {
 			Number(isOutOfFlowType(this.currentStyle.positionType));
 		const relaid = style.displayType !== this.currentStyle.displayType;
 		const floats =
-			Number(style.floatType !== 0) - Number(this.currentStyle.floatType !== 0);
+			Number(style.floatType !== "none") -
+			Number(this.currentStyle.floatType !== "none");
 		this.currentStyle = style;
 		if (change !== 0) {
 			countOutOfFlow(this, change);
@@ -1404,8 +1403,8 @@ class LayoutStyle {
 		this.colSpan = 1;
 		this.rowSpan = 1;
 
-		this.floatType = 0;
-		this.clearType = 0;
+		this.floatType = "none";
+		this.clearType = "none";
 
 		this.flexGrow = NaN;
 		this.order = 0;
@@ -6794,12 +6793,12 @@ export class FloatContext {
 		return next;
 	}
 
-	clearBottom(clear: number): number {
+	clearBottom(clear: ClearType): number {
 		let bottom = -Infinity;
-		if (clear & CLEAR_LEFT) {
+		if (clear === "left" || clear === "both") {
 			bottom = this.lowestLeft;
 		}
-		if (clear & CLEAR_RIGHT) {
+		if (clear === "right" || clear === "both") {
 			bottom = Math.max(bottom, this.lowestRight);
 		}
 		return bottom;
@@ -6809,7 +6808,7 @@ export class FloatContext {
 	// as minTop, the earlier floats and the room beside them allow, then as
 	// far to its side as it goes. Writes placedLeft and placedTop.
 	place(
-		side: number,
+		side: FloatType,
 		width: number,
 		height: number,
 		minTop: number,
@@ -6820,9 +6819,9 @@ export class FloatContext {
 		lo = roundValue(lo, false);
 		hi = Math.max(lo, roundValue(hi, false));
 		if (this.count >= MAX_FLOATS) {
-			placedLeft = side === FLOAT_LEFT ? lo : hi - width;
+			placedLeft = side === "left" ? lo : hi - width;
 			placedTop = top;
-			if (side === FLOAT_LEFT) {
+			if (side === "left") {
 				this.lowestLeft = Math.max(this.lowestLeft, top + height);
 			} else {
 				this.lowestRight = Math.max(this.lowestRight, top + height);
@@ -6837,7 +6836,7 @@ export class FloatContext {
 			if (!this.bandMet) {
 				break;
 			}
-			if (side === FLOAT_LEFT) {
+			if (side === "left") {
 				const right = this.bandLeft + width;
 				if (
 					right <= this.floatsRight &&
@@ -6862,10 +6861,10 @@ export class FloatContext {
 			}
 			top = next;
 		}
-		placedLeft = side === FLOAT_LEFT ? this.bandLeft : this.bandRight - width;
+		placedLeft = side === "left" ? this.bandLeft : this.bandRight - width;
 		placedTop = top;
 		const bottom = top + height;
-		if (side === FLOAT_LEFT) {
+		if (side === "left") {
 			this.left.push(top, bottom, placedLeft + width);
 			this.lowestLeft = Math.max(this.lowestLeft, bottom);
 		} else {
@@ -7228,7 +7227,7 @@ function placeAnchoredFloats(
 	const run = inFlow[runIndex];
 	const contentTop = top + run.style.border.top + run.result.paddingTop;
 	let end = runIndex + 1;
-	for (; end < inFlow.length && inFlow[end].style.floatType !== 0; end++) {
+	for (; end < inFlow.length && inFlow[end].style.floatType !== "none"; end++) {
 		const float = inFlow[end];
 		resolveNodeMargins(float, contentWidth);
 		layoutBlockChild(
@@ -7439,7 +7438,7 @@ function layOutAmongFloats(
 	for (let i = 0; i < inFlow.length; i++) {
 		const child = inFlow[i];
 		resolveNodeMargins(child, contentWidth);
-		if (child.style.floatType !== 0) {
+		if (child.style.floatType !== "none") {
 			if (i < anchoredUntil) {
 				continue;
 			}
@@ -7471,12 +7470,12 @@ function layOutAmongFloats(
 				Math.min(adjoining.negative, child.result.marginTop, 0);
 		const mark = root.floats !== null && !beside ? root.floats.mark() : null;
 		// Clearance is from the floats before the box, not those in it.
-		const clearTo = root.floats === null || child.style.clearType === 0
+		const clearTo = root.floats === null || child.style.clearType === "none"
 			? -Infinity
 			: root.floats.clearBottom(child.style.clearType) - originTop;
 		if (child.measure !== null && child.measuresText) {
 			child.holdsFloats =
-				i + 1 < inFlow.length && inFlow[i + 1].style.floatType !== 0;
+				i + 1 < inFlow.length && inFlow[i + 1].style.floatType !== "none";
 		}
 		layOutInFlow(
 			beside ? null : root,
@@ -7723,10 +7722,10 @@ function layoutBlock(
 				widest = Math.max(widest, width);
 				continue;
 			}
-			if (child.style.clearType !== 0) {
+			if (child.style.clearType !== "none") {
 				besideFloats = 0;
 			}
-			if (child.style.floatType !== 0) {
+			if (child.style.floatType !== "none") {
 				besideFloats += width;
 				widest = Math.max(widest, besideFloats + lineContent);
 				continue;

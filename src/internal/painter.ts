@@ -1600,7 +1600,7 @@ function paintNodes(
 			(implementsInterface(owner, HTMLElement) || isMathRoot(owner)) &&
 			!hoistedToLayer(layout, owner as Element)
 		) {
-			if (child.style.floatType !== 0) {
+			if (child.style.floatType !== "none") {
 				painter.floats.push(child, childOrigin);
 			} else {
 				paintBlock(painter, owner as Element, child, childOrigin, ctx);
