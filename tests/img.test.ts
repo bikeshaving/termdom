@@ -16,6 +16,7 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {encodePNG} from "../src/internal/imagecodecs.ts";
+import {IMAGES} from "./fixtures/images.ts";
 import {MockProcess, nextFrame, scriptReplies, until} from "./test-utils.ts";
 
 type RGBA = [number, number, number, number];
@@ -1184,7 +1185,7 @@ test("a <picture> takes the first <source> whose media and type apply, through t
 		1,
 		"<picture>" +
 		`<source media="(max-width: 600px)" srcset="${set("narrow 1x")}">` +
-		`<source type="image/webp" srcset="${set("webp 1x")}">` +
+		`<source type="image/avif" srcset="${set("avif 1x")}">` +
 		`<source type="image/png" srcset="${set("20 20w", "1920 1920w", "2622 2622w")}" sizes="840px">` +
 		`<img id=a src="https://example.com/fallback" srcset="${set("own 1x")}">` +
 		"</picture>",
@@ -1358,5 +1359,73 @@ test("a content-box image in a flex row takes its width from its height", async 
 		`box-sizing: content-box"></div>`,
 	);
 	expect(box(document)).toBe("144x96 128px 64px");
+	dom.dispose();
+});
+
+// 16 by 16 in quadrants, red, green / blue, white: two columns of one row.
+const WEBP = `data:image/webp;base64,${IMAGES["webp-lossless.webp"]}`;
+
+test("a WebP image loads and paints", async () => {
+	const {dom, terminal, document} = await mount(`<img src="${WEBP}">`);
+	const image = document.querySelector("img")!;
+	await loaded(image);
+	await nextFrame(dom);
+	expect([image.naturalWidth, image.naturalHeight]).toEqual([2, 1]);
+	for (const [
+		col,
+		top,
+		bottom,
+	] of [[0, RED, BLUE], [1, GREEN, WHITE]] as const) {
+		const painted = cell(terminal, col, 0);
+		expect(painted.fg).toBe(hex(bottom));
+		expect(painted.bg).toBe(hex(top));
+	}
+	dom.dispose();
+});
+
+test("a <picture> takes the first <source> whose type decodes and media matches", async () => {
+	const red = png(8, 16, () => RED);
+	const blue = png(8, 16, () => BLUE);
+	const {dom, document} = await mount(
+		`<picture>
+		<source srcset="${blue}" type="image/avif">
+		<source srcset="${blue}" media="(min-width: 100000px)">
+		<source srcset="${WEBP} 1x, ${blue} 2x" type="image/webp">
+		<source srcset="${blue}">
+		<img src="${red}">
+	</picture>`,
+	);
+	const image = document.querySelector("img")!;
+	await loaded(image);
+	expect(image.currentSrc).toBe(WEBP);
+	expect(image.naturalWidth).toBe(2);
+	dom.dispose();
+});
+
+test("a <picture>'s image selects again as its sources change", async () => {
+	const red = png(8, 16, () => RED);
+	const {dom, document} = await mount(
+		`<picture><source srcset="${WEBP}" type="image/webp"><img src="${red}"></picture>`,
+	);
+	const image = document.querySelector("img")!;
+	const source = document.querySelector("source")!;
+	await loaded(image);
+	expect(image.currentSrc).toBe(WEBP);
+
+	source.type = "image/x-unknown";
+	await until(() => image.currentSrc === red);
+	await loaded(image);
+	expect(image.naturalWidth).toBe(1);
+
+	source.type = "image/webp; codecs=vp8";
+	await until(() => image.currentSrc === WEBP);
+	source.remove();
+	await until(() => image.currentSrc === red);
+
+	// An image moved out of its picture leaves its sources behind.
+	image.parentNode!.insertBefore(source, image);
+	await until(() => image.currentSrc === WEBP);
+	document.body.append(image);
+	await until(() => image.currentSrc === red);
 	dom.dispose();
 });

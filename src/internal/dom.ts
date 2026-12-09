@@ -19941,6 +19941,7 @@ const SOURCE_TYPES = new Set([
 	"image/jpeg",
 	"image/gif",
 	"image/bmp",
+	"image/webp",
 ]);
 
 // HTML's "select an image source": the <source> in a <picture> that
