@@ -103,3 +103,18 @@ test("a video whose height is auto takes the ratio its attributes give", async (
 	expect(rect(dom, "w").split(" ")[1]).toBe("64x32");
 	await dom.dispose();
 });
+
+test("a video's and an iframe's width and height follow box-sizing", async () => {
+	const edges = "padding: 16px 8px; border: 16px solid";
+	const {dom} = await mount(
+		`<video id=a width=64 height=32 style="${edges}; box-sizing: content-box"></video><br>` +
+		`<video id=b width=64 height=32 style="${edges}; box-sizing: content-box; height: auto"></video><br>` +
+		`<video id=c width=160 height=96 style="${edges}; box-sizing: border-box"></video><br>` +
+		`<iframe id=d style="${edges}; width: 64px; height: 32px; box-sizing: content-box"></iframe><br>` +
+		`<iframe id=e style="${edges}; width: 160px; height: 96px; box-sizing: border-box"></iframe>`,
+	);
+	const size = (id: string) => rect(dom, id).split(" ")[1];
+	expect(["a", "b", "c", "d", "e"].map(size))
+		.toEqual(["112x96", "112x96", "160x96", "112x96", "160x96"]);
+	await dom.dispose();
+});

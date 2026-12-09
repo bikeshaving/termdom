@@ -1509,3 +1509,38 @@ test("a cell grid in a scroller shifts with the terminal's scroll", async () => 
 	]);
 	dom.dispose();
 });
+
+test("a canvas's width and height follow box-sizing", async () => {
+	// 64 by 32 pixels is 8 columns by 2 rows. Padding is a cell each way.
+	const canvas = (id: string, sizing: string, style = "") =>
+		`<canvas id=${id} width=64 height=32 style="padding: 16px 8px; ` +
+		`background-color: #00ff00; box-sizing: ${sizing}; ${style}"></canvas>`;
+	const {dom, terminal, document} = await mount(
+		canvas("a", "content-box", "height: 64px") +
+		"<br>" +
+		canvas("b", "border-box", "height: 64px") +
+		"<br>" +
+		canvas("c", "content-box"),
+		40,
+		20,
+		PIXELS,
+	);
+	const size = (id: string) => {
+		const {width, height} = document.getElementById(id)!
+			.getBoundingClientRect();
+		return `${width}x${height}`;
+	};
+	expect([size("a"), size("b"), size("c")])
+		.toEqual(["144x96", "80x64", "80x64"]);
+	const ctx = context2d(document, "a");
+	ctx.fillStyle = "#ff0000";
+	ctx.fillRect(0, 0, 64, 32);
+	await nextFrame(dom);
+	// The picture is 16 columns by 4 rows inside the padding.
+	expect([0, 1, 16, 17].map((col) => cell(terminal, col, 1).bg))
+		.toEqual([0x00ff00, 0xff0000, 0xff0000, 0x00ff00]);
+	expect([0, 5].map((row) => cell(terminal, 1, row).bg))
+		.toEqual([0x00ff00, 0x00ff00]);
+	expect(cell(terminal, 1, 4).bg).toBe(0xff0000);
+	dom.dispose();
+});

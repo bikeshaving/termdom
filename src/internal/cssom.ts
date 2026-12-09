@@ -5880,7 +5880,11 @@ function measureUsedValue(
 			) +
 			getEdgeLength(declaration, vertical ? "padding-top" : "padding-left") +
 			getEdgeLength(declaration, vertical ? "padding-bottom" : "padding-right");
-		return CSSValues.getUsedLength(Math.max(0, border - edges));
+		// The content box as drawn, on whole cells.
+		const cell = pxFromCells(1, vertical, _(declaration).element);
+		return CSSValues.getUsedLength(
+			Math.max(0, Math.round((border - edges) / cell) * cell),
+		);
 	}
 
 	// An `auto` margin is whatever space the box was given: the distance
