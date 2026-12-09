@@ -131,6 +131,7 @@ test("the engine failing in a frame is told to a transport that logs, then ends 
 				logged.push(text);
 				return true;
 			},
+			close: () => {},
 		},
 	});
 	await dom.attach();
@@ -151,6 +152,38 @@ test("the engine failing in a frame is told to a transport that logs, then ends 
 	await expect(render()).rejects.toThrow("the engine broke");
 	expect(logged.join("")).toContain("the engine broke");
 	await until(() => dom.window.closed);
+});
+
+test("the engine failing in a frame closes the transport once, failing, after the error is logged", async () => {
+	const events: string[] = [];
+	const terminal = new MockProcess({rows: 8, cols: 40});
+	const dom = new TermDOM({
+		transport: {
+			...terminal.transport,
+			logError: (text: string) => {
+				events.push(`log ${text.includes("the engine broke")}`);
+				return true;
+			},
+			close: (options?: {status?: number}) => {
+				events.push(`close ${options?.status}`);
+			},
+		},
+	});
+	await dom.attach();
+	await dom.measureCell();
+	await nextFrame(dom);
+	const layout =
+		(_(dom) as unknown as {layout: {performLayout(): void}}).layout;
+	layout.performLayout = () => {
+		throw new Error("the engine broke");
+	};
+	const render =
+		(_(dom.document as never) as {extra: {render(): Promise<void>}})
+			.extra.render;
+	await expect(render()).rejects.toThrow("the engine broke");
+	await until(() => events.some((event) => event.startsWith("close")));
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	expect(events).toEqual(["log true", "close 1"]);
 });
 
 test("a frame callback's exception does not stop the frames", async () => {
