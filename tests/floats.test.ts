@@ -749,6 +749,23 @@ test("a point over a float hits the float, not the block whose box runs under it
 	page.dom.dispose();
 });
 
+test("a point over a float in a scrolled box hits the float", async () => {
+	const page = await render(
+		BASE +
+			"<div id=scroller style='overflow:auto;width:200px;height:48px'>" +
+			"<div style='height:96px'>spacer</div><div>" +
+			"<div id=f style='float:left;width:80px;height:32px'>FLOAT</div>" +
+			"<div id=under style='height:32px'>UNDER</div></div>" +
+			"<div style='height:96px'>tail</div></div>",
+	);
+	page.el("scroller").scrollTop = 96;
+	await page.frame();
+	expect(page.rect("f")).toEqual([0, 0, 80, 32]);
+	expect(page.dom.document.elementFromPoint(16, 8)).toBe(page.el("f"));
+	expect(page.dom.document.elementFromPoint(120, 8)).toBe(page.el("under"));
+	page.dom.dispose();
+});
+
 test("a float paints over the background of a later block it overhangs", async () => {
 	const page = await render(
 		BASE +

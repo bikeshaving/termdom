@@ -6325,23 +6325,25 @@ function hitTestInFlow(
 			}
 		}
 	}
+	// Paint extents are unscrolled document rows, so only an unscrolled
+	// element culls by them.
+	const unscrolled =
+		scrolledAncestorRows(layout, element) === 0 &&
+		getScrollOffset(element, "top") === 0;
 	// Floats paint over the blocks of their formatting context, so they
 	// take the point first.
 	const context = boxless ? undefined : getContainerLayoutNode(layout, element);
 	if (context?.floats != null && context.floats.count > 0) {
-		const hit = hitTestFloats(layout, element, x, y);
+		const hit = hitTestFloats(layout, element, x, y, unscrolled);
 		if (hit) {
 			return hit;
 		}
 	}
 	// A plain vertical stack knows which children reach the row, so a
-	// long list is not walked whole for every pointer move. Paint extents
-	// are unscrolled document rows, so only an unscrolled element asks.
-	const candidates =
-		scrolledAncestorRows(layout, element) === 0 &&
-		getScrollOffset(element, "top") === 0
-			? getVisibleChildren(layout, element, y, y + 1)
-			: null;
+	// long list is not walked whole for every pointer move.
+	const candidates = unscrolled
+		? getVisibleChildren(layout, element, y, y + 1)
+		: null;
 	const children: Element[] = [];
 	for (const child of candidates ?? flowContent(element)) {
 		if (getNodeType(child) !== 1) {
@@ -6372,6 +6374,7 @@ function hitTestFloats(
 	element: Element,
 	x: number,
 	y: number,
+	unscrolled: boolean,
 ): Element | null {
 	const content = flowContent(element);
 	for (let index = content.length - 1; index >= 0; index--) {
@@ -6395,14 +6398,16 @@ function hitTestFloats(
 			if (node.style.blockFormattingContext || node.measure !== null) {
 				continue;
 			}
-			const extent = paintExtent(node, layout.initialBlock);
+			const extent = unscrolled
+				? paintExtent(node, layout.initialBlock)
+				: undefined;
 			if (extent !== undefined && (y < extent.top || y >= extent.bottom)) {
 				continue;
 			}
 		} else if (getLayoutDisplay(childElement) !== "inline") {
 			continue;
 		}
-		const hit = hitTestFloats(layout, childElement, x, y);
+		const hit = hitTestFloats(layout, childElement, x, y, unscrolled);
 		if (hit) {
 			return hit;
 		}
