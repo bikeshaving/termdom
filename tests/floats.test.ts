@@ -1494,7 +1494,7 @@ const floatSpec = fc.record({
 	width: fc.integer({min: 0, max: 12}),
 	height: fc.integer({min: 0, max: 4}),
 	clear: fc.constantFrom(...CLEARS),
-	display: fc.constantFrom("block", "inline-block"),
+	display: fc.constantFrom("block", "inline-block", "inline-flex"),
 });
 
 const textSpec = fc.record({
@@ -1655,6 +1655,23 @@ test("random float layouts keep floats apart, lines beside them clear of them, a
 		},
 	), {numRuns: 150});
 	expect(runs).toBeGreaterThanOrEqual(150);
+});
+
+// The flex item a zero-height float stretches to no height still paints
+// the line it overflows with, so a frame repainting its rows paints it.
+test("a frame repainting a float's rows paints the text its flex item of no height overflows with", async () => {
+	const page = await render(
+		`${BASE}<div id=root style='overflow:hidden;width:184px'>` +
+			"<div style='clear:both'><span>bb dddd a ccc eeeee bb dddd a ccc eeeee bb " +
+			"<b style='float:left;width:40px;height:48px'></b></span></div>" +
+			"<div id=f1 style='float:left;clear:right;display:inline-flex;width:80px;height:32px'>" +
+			"<span>x</span></div></div>",
+	);
+	page.el("f1").style.height = "0px";
+	await page.frame();
+	expect(page.rows()).toEqual(await page.fresh());
+	expect(page.rows()[2][5]).toBe("x");
+	page.dom.dispose();
 });
 
 // A box whose height or width comes only from a minimum aligns its

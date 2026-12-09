@@ -1414,6 +1414,10 @@ function computePaintExtents(
 		// An inline-block on a line paints its content, which can reach past
 		// its own box and the line.
 		const contentTop = top + node.style.border.top + node.result.paddingTop;
+		// Lines past a box too short for them, a stretched flex item of no
+		// height, still paint.
+		lowest = Math.max(lowest, contentTop + lines.totalHeight);
+		bottom = Math.max(bottom, contentTop - top + lines.totalHeight);
 		for (const [reach, overflow] of getInlineBlockReaches(layout, lines)) {
 			highest = Math.min(highest, contentTop + reach);
 			lowest = Math.max(lowest, contentTop + overflow);
