@@ -693,7 +693,7 @@ let placedLeft = 0;
 let placedTop = 0;
 
 // The floats beside the run being measured.
-let lineBands: LineBands | null = null;
+let lineFloats: LineFloats | null = null;
 
 // Where placeFloat and placeBesideFloats put a box: its border box's
 // left and top in the content box of the block that holds it.
@@ -1900,9 +1900,9 @@ function layoutMeasuredContent(
 	}
 
 	const floats = floatRoot === null ? null : floatRoot.floats;
-	const outerBands = lineBands;
-	lineBands = floats !== null && floats.count > 0 && floats.lowest > floatTop
-		? new LineBands(
+	const outerLineFloats = lineFloats;
+	lineFloats = floats !== null && floats.count > 0 && floats.lowest > floatTop
+		? new LineFloats(
 			floats,
 			floatLeft + node.style.border.left + node.result.paddingLeft,
 			floatTop + node.style.border.top + node.result.paddingTop,
@@ -1917,7 +1917,7 @@ function layoutMeasuredContent(
 			getContentLeft(node),
 		);
 	} finally {
-		lineBands = outerBands;
+		lineFloats = outerLineFloats;
 	}
 	// What the placed lines were measured at, which a probe leaves while
 	// that layout stands.
@@ -6673,12 +6673,12 @@ export class FloatContext {
 	lastTop: number;
 	lowestLeft: number;
 	lowestRight: number;
-	// The band the last query found.
-	bandLeft: number;
-	bandRight: number;
+	// The room the last query found.
+	roomLeft: number;
+	roomRight: number;
 	// Whether any float reached the rows of the last query, narrowing the
-	// band or not, and the edges of those floats, outside [lo, hi] or not.
-	bandMet: boolean;
+	// room or not, and the edges of those floats, outside [lo, hi] or not.
+	floatBeside: boolean;
 	floatsLeft: number;
 	floatsRight: number;
 
@@ -6689,9 +6689,9 @@ export class FloatContext {
 		this.lastTop = -Infinity;
 		this.lowestLeft = -Infinity;
 		this.lowestRight = -Infinity;
-		this.bandLeft = 0;
-		this.bandRight = 0;
-		this.bandMet = false;
+		this.roomLeft = 0;
+		this.roomRight = 0;
+		this.floatBeside = false;
 		this.floatsLeft = -Infinity;
 		this.floatsRight = Infinity;
 	}
@@ -6739,7 +6739,7 @@ export class FloatContext {
 
 	// The room between the floats whose margin boxes reach rows
 	// [top, top + height), within [lo, hi]. Whether any float narrowed it.
-	band(top: number, height: number, lo: number, hi: number): boolean {
+	room(top: number, height: number, lo: number, hi: number): boolean {
 		const bottom = top + (height > 0 ? height : NO_HEIGHT_QUERY);
 		const left = lo;
 		const right = hi;
@@ -6766,9 +6766,9 @@ export class FloatContext {
 				floatsRight = Math.min(floatsRight, rights[i + 2]);
 			}
 		}
-		this.bandLeft = Math.max(left, floatsLeft);
-		this.bandRight = Math.min(right, floatsRight);
-		this.bandMet = met;
+		this.roomLeft = Math.max(left, floatsLeft);
+		this.roomRight = Math.min(right, floatsRight);
+		this.floatBeside = met;
 		this.floatsLeft = floatsLeft;
 		this.floatsRight = floatsRight;
 		return floatsLeft > left || floatsRight < right;
@@ -6835,12 +6835,12 @@ export class FloatContext {
 		// Rule 7: past the containing block's far edge only with no float
 		// on its own side beside it.
 		for (let moves = 0; ; moves++) {
-			this.band(top, height, lo, hi);
-			if (!this.bandMet) {
+			this.room(top, height, lo, hi);
+			if (!this.floatBeside) {
 				break;
 			}
 			if (side === "left") {
-				const right = this.bandLeft + width;
+				const right = this.roomLeft + width;
 				if (
 					right <= this.floatsRight &&
 					(this.floatsLeft === -Infinity || right <= hi)
@@ -6848,7 +6848,7 @@ export class FloatContext {
 					break;
 				}
 			} else {
-				const left = this.bandRight - width;
+				const left = this.roomRight - width;
 				if (
 					left >= this.floatsLeft &&
 					(this.floatsRight === Infinity || left >= lo)
@@ -6864,14 +6864,14 @@ export class FloatContext {
 			}
 			top = next;
 		}
-		placedLeft = side === "left" ? this.bandLeft : this.bandRight - placedWidth;
+		placedLeft = side === "left" ? this.roomLeft : this.roomRight - placedWidth;
 		placedTop = top;
 		const bottom = top + height;
 		if (side === "left") {
 			this.left.push(top, bottom, placedLeft + width);
 			this.lowestLeft = Math.max(this.lowestLeft, bottom);
 		} else {
-			this.right.push(top, bottom, this.bandRight - width);
+			this.right.push(top, bottom, this.roomRight - width);
 			this.lowestRight = Math.max(this.lowestRight, bottom);
 		}
 		this.lastTop = top;
@@ -6891,7 +6891,7 @@ interface FloatMark {
 // edge, in whole columns: a line starts at the first column clear of the
 // floats on its left and ends before the first one a float on its right
 // takes.
-export class LineBands {
+export class LineFloats {
 	floats: FloatContext;
 	left: number;
 	top: number;
@@ -6908,8 +6908,8 @@ export class LineBands {
 
 	// Whether floats narrow rows [top, top + height) of a run `width`
 	// columns wide. Writes lineLeft and lineRight.
-	band(top: number, height: number, width: number): boolean {
-		const narrowed = this.floats.band(
+	room(top: number, height: number, width: number): boolean {
+		const narrowed = this.floats.room(
 			this.top + top,
 			height,
 			this.left,
@@ -6922,11 +6922,11 @@ export class LineBands {
 		}
 		this.lineLeft = Math.max(
 			0,
-			Math.ceil(this.floats.bandLeft - this.left - 0.0001),
+			Math.ceil(this.floats.roomLeft - this.left - 0.0001),
 		);
 		this.lineRight = Math.max(
 			this.lineLeft,
-			Math.min(width, Math.floor(this.floats.bandRight - this.left + 0.0001)),
+			Math.min(width, Math.floor(this.floats.roomRight - this.left + 0.0001)),
 		);
 		return true;
 	}
@@ -6939,8 +6939,8 @@ export class LineBands {
 }
 
 /** The floats beside the run being measured, or null. */
-export function getLineBands(): LineBands | null {
-	return lineBands;
+export function getLineFloats(): LineFloats | null {
+	return lineFloats;
 }
 
 /**
@@ -7252,13 +7252,13 @@ function placeAnchoredFloats(
 		if (anchor !== null) {
 			minTop += anchor.top;
 			const floats = root.floats ??= new FloatContext();
-			floats.band(
+			floats.room(
 				minTop,
 				getMarginBoxHeight(float),
 				originLeft,
 				originLeft + contentWidth,
 			);
-			const room = floats.bandRight - floats.bandLeft - anchor.used;
+			const room = floats.roomRight - floats.roomLeft - anchor.used;
 			if (anchor.used > 0 && room < getMarginBoxWidth(float)) {
 				minTop += anchor.height;
 			}
@@ -7325,17 +7325,17 @@ function placeBesideFloats(
 	const fill = !isShrinkToFitWidth(child);
 	let request = contentWidth;
 	for (let moves = 0; ; moves++) {
-		const narrowed = floats.band(
+		const narrowed = floats.room(
 			originTop + top,
 			child.result.height,
 			originLeft,
 			originLeft + contentWidth,
 		);
 		const left = narrowed
-			? Math.max(floats.bandLeft - originLeft, marginLeft)
+			? Math.max(floats.roomLeft - originLeft, marginLeft)
 			: marginLeft;
 		const right = narrowed
-			? Math.min(floats.bandRight - originLeft, contentWidth - marginRight)
+			? Math.min(floats.roomRight - originLeft, contentWidth - marginRight)
 			: contentWidth - marginRight;
 		const wanted = narrowed
 			? Math.max(0, right - left) + marginLeft + marginRight
