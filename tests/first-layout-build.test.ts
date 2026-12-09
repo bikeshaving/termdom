@@ -7,7 +7,6 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {warmStyles} from "../src/internal/cssom.ts";
 import {_} from "../src/internal/slots.ts";
 import {MockProcess, nextFrame} from "./test-utils.ts";
 
@@ -82,9 +81,9 @@ test("restyles before the first frame queue nothing for layout", async () => {
 	});
 	dom.attach();
 	const {document} = dom;
-	// The styles built ahead, as while the first frame waits.
-	while (warmStyles(document as unknown as Document, 1000) === "more") {
-		continue;
+	// Styles a script builds before the first frame.
+	for (const element of document.querySelectorAll("*")) {
+		void dom.window.getComputedStyle(element).display;
 	}
 	for (const [index, p] of [...document.querySelectorAll(".sec p")].entries()) {
 		if (index % 3 === 0) {
@@ -154,8 +153,9 @@ async function resizedBeforeFirstFrame(
 		cellSize: {width: 8, height: 16},
 		html: `<style>${css}</style>${VIEWPORT_HTML}`,
 	});
-	while (warmStyles(dom.document as unknown as Document, 1000) === "more") {
-		continue;
+	// Styles built before the first frame, as a script's reads build them.
+	for (const element of dom.document.querySelectorAll("*")) {
+		_(dom).cascade.getComputedValue(element, "margin-left");
 	}
 	const slots = _(dom);
 	let layouts = 0;
