@@ -186,6 +186,24 @@ test("elementFromPoint sees the row the scroll put there", async () => {
 	dom.dispose();
 });
 
+test("elementFromPoint after scrolling finds a box that overflows an empty parent", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div id=box style='overflow:auto;height:3px;margin:0'>" +
+		"<div style='height:6px'>spacer</div>" +
+		"<div style='height:0'><div id=over style='height:4px'>over</div></div></div>";
+	await nextFrame(dom);
+	(dom.document.getElementById("box") as HTMLElement).scrollTop = 6;
+	await nextFrame(dom);
+	const over = dom.document.getElementById("over")!.getBoundingClientRect();
+	expect(terminal.getPlainText().startsWith("over")).toBe(true);
+	expect(dom.document.elementFromPoint(over.left + 1, over.top)?.id).toBe(
+		"over",
+	);
+	dom.dispose();
+});
+
 test("a click after scrolling lands on the element shown there", async () => {
 	const {terminal, dom, box} = makeScrollerApp();
 	await nextFrame(dom);
