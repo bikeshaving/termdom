@@ -28,7 +28,6 @@
 export const UA_STYLES = `
 	/* Sizing */
 	*, ::before, ::after { box-sizing: border-box; }
-	::marker, ::backdrop, ::placeholder, ::selection, ::first-line, ::first-letter, ::file-selector-button, ::details-content, ::picker(select), ::picker-icon, ::checkmark, ::slider-track, ::slider-fill, ::slider-thumb, ::-webkit-progress-bar, ::-webkit-progress-value, ::-moz-progress-bar, ::-webkit-meter-bar, ::-moz-meter-bar, ::-webkit-meter-optimum-value, ::-webkit-meter-suboptimum-value, ::-webkit-meter-even-less-good-value, ::grammar-error, ::spelling-error, ::target-text, ::cue, ::cue-region, ::column, ::scroll-marker, ::scroll-marker-group, ::view-transition { box-sizing: border-box; }
 
 	/* Not rendered */
 	head, link, meta, script, style, title, datalist { display: none; }

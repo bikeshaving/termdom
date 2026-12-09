@@ -63,7 +63,7 @@ function deleteSizingRules(term: TermDOM): void {
 	}
 }
 
-test("under the default sheet boxes and their pseudo-elements are border-box", async () => {
+test("under the default sheet boxes, ::before and ::after are border-box", async () => {
 	const dom = webPage();
 	expect(await measure(dom)).toEqual([416, 416, 416, 64]);
 	dom.document.body.innerHTML =
@@ -73,11 +73,21 @@ test("under the default sheet boxes and their pseudo-elements are border-box", a
 		dom.window.getComputedStyle(dom.document.getElementById(id)!, pseudo);
 	expect(style("li").boxSizing).toBe("border-box");
 	expect(style("li", "::before").boxSizing).toBe("border-box");
-	expect(style("li", "::marker").boxSizing).toBe("border-box");
-	expect(style("li", "::backdrop").boxSizing).toBe("border-box");
-	expect(style("input", "::placeholder").boxSizing).toBe("border-box");
-	expect(style("li", "::selection").boxSizing).toBe("border-box");
+	expect(style("li", "::after").boxSizing).toBe("border-box");
+	expect(style("li", "::marker").boxSizing).toBe("content-box");
+	expect(style("li", "::selection").boxSizing).toBe("content-box");
 	dom.dispose();
+});
+
+test("a control's part takes border-box from the * rule", () => {
+	const term = new TermDOM();
+	const sized = "width: 8ch; padding: 0 1ch; border: 1px solid";
+	const output = term.renderANSI(
+		`<style>input::placeholder { ${sized} }</style><input placeholder="ph">`,
+	);
+	const top = output.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").split("\n")[0];
+	expect(top.trimEnd()).toBe("┌──────┐");
+	term.dispose();
 });
 
 test("box-sizing starts as content-box, which initial and all: initial give", async () => {
