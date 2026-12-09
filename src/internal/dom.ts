@@ -20437,11 +20437,6 @@ function updateImageData(image: HTMLImageElement): void {
 					),
 				);
 			}
-			// The first frame's styles are built ahead between such tasks.
-			const attached = getAttachedDocument(image);
-			if (attached !== undefined) {
-				_(attached).extra.cascade.warmSlice?.();
-			}
 		});
 	};
 	const resolve = ({url}: ImageSource): string | null =>
@@ -24297,10 +24292,6 @@ export class HTMLStyleElement extends HTMLElement {
  * sheet that appeared before the mutation observer delivers, which is
  * cheaper than walking the tree.
  */
-export function hasStyleTrees(document: Document): boolean {
-	return _(document).extra.styleTrees.size > 0;
-}
-
 export function takeStyleTrees(document: Document): Set<Node> | null {
 	const extra = _(document).extra;
 	if (extra.styleTrees.size === 0) {

@@ -1651,11 +1651,6 @@ function getTextStyle(element: Element): TextStyle {
 	return getStyleGroup(element, TEXT_STYLE);
 }
 
-// The style groups layout reads of most elements, read ahead.
-export function readLayoutGroups(element: Element): void {
-	getStyleGroup(element, TEXT_STYLE);
-}
-
 // A box's aspect ratio, margins, padding and borders, in cells.
 function applyBoxEdges(style: Style, element: Element): void {
 	const ratio = CSSValues.parseAspectRatio(
