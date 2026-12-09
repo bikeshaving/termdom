@@ -965,7 +965,10 @@ function compileSimple(
 			compound.ids.push(id);
 			const folded = toASCIILowercase(id);
 			compound.tests.push((element) => {
-				const value = getAttributeValue(element, "id");
+				const before = readBefore(element, "id");
+				const value = before === undefined
+					? getAttributeValue(element, "id")
+					: before;
 				if (value === null) {
 					return false;
 				}
@@ -1153,6 +1156,34 @@ const CASE_INSENSITIVE_ATTRIBUTES: ReadonlySet<string> = new Set([
 
 const ATTRIBUTE_OPERATORS = new Set(["=", "~=", "|=", "^=", "$=", "*="]);
 
+// The attribute values, in no namespace, read in place of some elements'
+// own while a restyle asks what a selector matched before a batch of
+// changes to them.
+let attributesBefore: ReadonlyMap<object, ReadonlyMap<string, string | null>> |
+	null = null;
+
+/** Runs `read` with the attributes the elements had before. */
+export function readingAttributesBefore<T>(
+	values: ReadonlyMap<object, ReadonlyMap<string, string | null>>,
+	read: () => T,
+): T {
+	const outer = attributesBefore;
+	attributesBefore = values;
+	try {
+		return read();
+	} finally {
+		attributesBefore = outer;
+	}
+}
+
+// What the element's attribute was before, or undefined when it is read
+// as it is.
+function readBefore(element: Element, name: string): string | null | undefined {
+	return attributesBefore === null
+		? undefined
+		: attributesBefore.get(element)?.get(name);
+}
+
 function compileAttribute(
 	part: CSSTree.SelectorNode,
 	compound: CompiledCompound,
@@ -1176,6 +1207,12 @@ function compileAttribute(
 	// Read the attribute the way HTML reads a name. An HTML element in an
 	// HTML document lowercases its attribute names.
 	const read = (element: Element): string | null => {
+		if (namespace == null) {
+			const before = readBefore(element, folded);
+			if (before !== undefined) {
+				return before;
+			}
+		}
 		const fold =
 			getNamespace(element) === HTML_NAMESPACE && isHTMLNode(element);
 		const attributes = getAttributeList(element);
