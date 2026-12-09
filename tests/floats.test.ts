@@ -838,6 +838,21 @@ test("a float moved by a change above it repaints the rows it left", async () =>
 	page.dom.dispose();
 });
 
+test("the first float in a context, deep in a box of fixed height, grows the context as a fresh page would", async () => {
+	const page = await render(
+		BASE +
+			"<div id=bfc style='overflow:hidden;width:240px'>" +
+			"<div style='height:16px'><div><div id=f style='width:80px;height:64px'>F</div></div></div>" +
+			"<p id=p>Lorem ipsum dolor sit amet consectetur adipiscing elit</p></div>",
+	);
+	page.el("f").style.cssFloat = "left";
+	await page.frame();
+	expect(page.rect("bfc")).toEqual([0, 0, 240, 64]);
+	expect(page.rect("p")).toEqual([0, 16, 240, 48]);
+	expect(trim(page.rows())).toEqual(trim(await page.fresh()));
+	page.dom.dispose();
+});
+
 test("a float narrower than half a cell takes no room and one of half a cell takes a whole one", async () => {
 	const page = await render(
 		BASE +

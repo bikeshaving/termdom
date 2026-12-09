@@ -8427,7 +8427,13 @@ function relayOutStaleChildrenAt(node: LayoutNode, at: number): boolean {
 		if (!child.stale) {
 			continue;
 		}
-		if (child.selfStale || !child.hasCachedLayout || !hasCache(child)) {
+		// Floats under a child that joins this context are placed here.
+		if (
+			child.selfStale ||
+			!child.hasCachedLayout ||
+			!hasCache(child) ||
+			(child.floatCount !== 0 && !child.style.blockFormattingContext)
+		) {
 			return false;
 		}
 		const cache = child.pool.data;
