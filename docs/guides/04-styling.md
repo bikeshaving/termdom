@@ -240,10 +240,11 @@ The user-agent stylesheet sets these, and any rule can override them:
 | `fieldset`, `textarea`, `dialog`, `[popover]` | A solid border with `0 1ch` padding |
 | `td`, `th` | A solid border with `0 1ch` padding, collapsed into the table's |
 | `table[border="0"]` `td`, `th` | No border, for layout tables. Nested tables follow their own `border` |
-| `button` | The label between `[` and `]` |
+| `button` | The label between `[` and `]`, while it has its native appearance |
 | `summary` | A `▸` marker when closed, `▾` when open; `list-style: none` hides it |
 | `progress`, `meter` | A `10ch` bar over a gray track. `progress` is blue; `meter` is green, yellow, or red by level |
 | `input`, `select` | Inline, `white-space: pre` |
+| `input` text fields | A `[` and a `]` at the ends, inside its width, while it has its native appearance |
 | `input[type=checkbox]`, `input[type=radio]` | `3ch` wide, drawn as `[x]` or `(x)` |
 | `input[type=range]` | A `20ch` slider: a blue fill and a `●` thumb over a gray track |
 | `dialog:modal`, `[popover]` | Centered, `position: fixed`, on a `Canvas` background |
@@ -259,6 +260,27 @@ h2 { font-weight: bold; }
 A focused element shows a solid outline, except a text field or
 editing host, which shows the cursor at its caret.
 
+### appearance
+
+A control has its native appearance, the look in the table above,
+until the page draws its own (css-ui-4 §7.2). `-webkit-appearance` and
+`-moz-appearance` are the same property.
+
+- `appearance: none` takes the native look away. A button and a text
+  field lose their brackets, a checkbox or radio its mark, a range all
+  but its thumb, a meter or progress its bar, and a select its icon.
+- A button, text field, textarea or select also loses it when the page
+  declares a `background-*` (but `background-repeat`), a border side's
+  color, style or width, a `border-image-*`, or a corner radius on it.
+  Only that the page declares one counts, not its value. A textarea
+  keeps its default border on the sides the page does not set.
+- A checkbox, radio, range, meter or progress keeps its native look
+  under the page's borders and backgrounds.
+- Any other value, `base` included, is `auto`.
+
+A declaration counts where it applies, so a button styled only on
+`:hover` loses its brackets while hovered, as in a browser.
+
 ### Changing the defaults
 
 `term.userAgentStyleSheet` holds these rules. Changing it changes the
@@ -272,7 +294,10 @@ A page made for a browser draws buttons without brackets:
 const sheet = term.userAgentStyleSheet;
 for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
   const selector = (sheet.cssRules[i] as CSSStyleRule).selectorText;
-  if (selector === "button::before" || selector === "button::after") {
+  if (
+    selector === "button:-termdom-native-appearance::before" ||
+    selector === "button:-termdom-native-appearance::after"
+  ) {
     sheet.deleteRule(i);
   }
 }
@@ -294,7 +319,29 @@ The selectors in the table above are stable. The order of the rules,
 and so their indexes, may change in any release.
 
 The `userAgentStyles` option replaces the whole sheet with CSS text.
-The built-in controls keep the rules they need either way.
+The built-in controls keep the rules they need either way, including
+their `appearance: auto` and the looks drawn inside them: a checkbox's
+mark, a gauge's bar, a range's track, a select's icon, a submit
+input's brackets and a text field's.
+
+A user-agent sheet, the default or an embedder's, may test a control's
+used appearance with two pseudo-classes no page can write:
+
+- `:-termdom-native-appearance` matches a control drawn with its native
+  look.
+- `:-termdom-primitive-appearance` matches one under `appearance: none`.
+
+A rule of an embedder's sheet that draws a native look names the first,
+so it gives way when the page styles the control, as the default
+button rules do:
+
+```css
+button:-termdom-native-appearance { background-color: #303030; }
+```
+
+A rule without it applies whatever the page does. A border or
+background in an embedder's sheet is not the page's, so it devolves
+nothing.
 
 ## Where terminals differ
 

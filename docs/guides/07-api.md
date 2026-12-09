@@ -97,9 +97,10 @@ Options:
   closes the transport with status 1. See "Errors" in the events guide.
 - `userAgentStyles?: string`: the user-agent stylesheet, as CSS text,
   in place of TermDOM's own. Its rules sit beneath every rule of the
-  page, and its frames use it too. The built-in controls keep the rules they
-  need. Read once, when the TermDOM is made. See "Changing the defaults"
-  in the styling guide.
+  page, and its frames use it too. The built-in controls keep the rules
+  they need. Its selectors may name `:-termdom-native-appearance` and
+  `:-termdom-primitive-appearance`, which no page can. Read once, when
+  the TermDOM is made. See "Changing the defaults" in the styling guide.
 
 Invalid values for `colorDepth`, `colorScheme`, `failFast`, and
 `userAgentStyles` throw a `TypeError`.
