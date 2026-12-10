@@ -911,7 +911,7 @@ test("children of a display: contents element are the flex container's items", a
 	await nextFrame(dom);
 	const lines = terminal.getPlainText().split("\n").map((l) => l.trimEnd());
 	expect(lines[0]).toBe("B C A");
-	expect(lines[1]).toBe("[ ] [edit] [ x ]");
+	expect(lines[1]).toBe("[ ] edit [ x ]");
 	dom.dispose();
 });
 

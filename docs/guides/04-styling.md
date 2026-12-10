@@ -244,7 +244,6 @@ The user-agent stylesheet sets these, and any rule can override them:
 | `summary` | A `▸` marker when closed, `▾` when open; `list-style: none` hides it |
 | `progress`, `meter` | A `10ch` bar over a gray track. `progress` is blue; `meter` is green, yellow, or red by level |
 | `input`, `select` | Inline, `white-space: pre` |
-| `input` text fields | A `[` and a `]` at the ends, inside its width, while it has its native appearance |
 | `input[type=checkbox]`, `input[type=radio]` | `3ch` wide, drawn as `[x]` or `(x)` |
 | `input[type=range]` | A `20ch` slider: a blue fill and a `●` thumb over a gray track |
 | `dialog:modal`, `[popover]` | Centered, `position: fixed`, on a `Canvas` background |
@@ -321,8 +320,8 @@ and so their indexes, may change in any release.
 The `userAgentStyles` option replaces the whole sheet with CSS text.
 The built-in controls keep the rules they need either way, including
 their `appearance: auto` and the looks drawn inside them: a checkbox's
-mark, a gauge's bar, a range's track, a select's icon, a submit
-input's brackets and a text field's.
+mark, a gauge's bar, a range's track, a select's icon and a submit
+input's brackets.
 
 A user-agent sheet, the default or an embedder's, may test a control's
 used appearance with two pseudo-classes no page can write:
