@@ -20,6 +20,7 @@ import {
 	clearHighlights,
 	clearWindowTimers,
 	constructInternal,
+	createPTYEmbedEvent,
 	discardFrames,
 	disconnectObservers,
 	dispatchAsUserAgent,
@@ -36,12 +37,14 @@ import {
 	getGraphicsSettings,
 	getProcessTimers,
 	type GraphicsSetting,
+	hasEventListener,
 	hasFrameCallbacks,
 	hasObservers,
 	HistoryChangeEvent,
 	HistoryTraverseEvent,
 	hoverListenerCount,
 	programsWantMotion,
+	type PTYEmbedEvent,
 	relayoutReplacedElements,
 	requestRender,
 	revealPendingCaret,
@@ -142,9 +145,8 @@ import {
 } from "./internal/painter.ts";
 import {
 	findSpawner,
-	type PTYEmbedRunner,
 	type PTYSpawner,
-	spawnerFromFunction,
+	spawnerFromOffer,
 } from "./internal/pty.ts";
 import {
 	answerRequest,
@@ -172,6 +174,7 @@ import {
 	UNIT_CELL,
 } from "./internal/units.ts";
 import {UA_STYLES} from "./internal/useragent.ts";
+import {runInRealm} from "./internal/webidl.ts";
 import {createWindow} from "./internal/window.ts";
 
 export type {CanvasCellGridContext} from "./internal/canvas.ts";
@@ -181,6 +184,8 @@ export {
 	type HistoryChangeEventInit,
 	HistoryTraverseEvent,
 	type HistoryTraverseEventInit,
+	PTYEmbedEvent,
+	type PTYEmbedEventInit,
 } from "./internal/dom.ts";
 export {transportFromProcess, transportFromSSH} from "./internal/exchange.ts";
 export {
@@ -358,18 +363,11 @@ export interface TermDOMOptions {
 	 *   `error`.
 	 * - `"auto"`: deprecated, the name `"shell"` had in 0.2.8. It will be
 	 *   removed in a later release.
-	 * - a function: it runs no process. The function is called for each
-	 *   embed as it starts, with its `src` and the embed as a
-	 *   `TerminalTransport`, the program's terminal: what the program
-	 *   writes to it is drawn, keys and the answers to its questions come
-	 *   out of it, and `closed` settles when the embed is done with it.
-	 *   Another TermDOM takes it as its `transport`; a socket or a remote
-	 *   session is piped to its streams. The program ends with `close()`.
-	 *   The embed is an xterm-256color terminal to it. Returning
-	 *   `"shell"` runs that embed as `"shell"` would, and returning
-	 *   `"none"` runs nothing, so one function can decide each embed.
-	 *   Throwing or rejecting fires `error`. The `src` comes from markup,
-	 *   so the function decides what it may name.
+	 *
+	 * The option decides the embeds no `"ptyembed"` listener takes: each
+	 * embed first fires a `PTYEmbedEvent` at the TermDOM, and a listener
+	 * that calls `preventDefault()` runs the program itself, on the
+	 * event's `transport`.
 	 *
 	 * Only the page runs programs, never a frame. Any other value throws
 	 * a TypeError.
@@ -377,11 +375,7 @@ export interface TermDOMOptions {
 	 * @experimental The element and its events may change in a minor
 	 * release.
 	 */
-	ptyEmbeds?: "none" |
-		"shell" |
-		"auto" |
-		((src: string, transport: TerminalTransport) =>
-			void | "none" | "shell" | Promise<void | "none" | "shell">);
+	ptyEmbeds?: "none" | "shell" | "auto";
 
 	/**
 	 * The colors the terminal shows, in the bits `screen.colorDepth`
@@ -514,6 +508,30 @@ function toReducedMotion(option: TermDOMOptions["reducedMotion"]): boolean {
 	throw new TypeError('reducedMotion must be "no-preference" or "reduce"');
 }
 
+// The ptyembed event for an embed's program: null when no listener took
+// it, or a promise that settles once the ones that did have started it.
+function offerProgram(
+	term: TermDOM,
+	src: string,
+	transport: TerminalTransport,
+): Promise<void> | null {
+	const waits: Array<Promise<unknown>> = [];
+	const lifetimes = _(term).lifetimes;
+	const event = runInRealm(null, () =>
+		createPTYEmbedEvent(src, transport, (promise) => {
+			waits.push(promise);
+			const lifetime = promise.then(() => {}, () => {});
+			lifetimes.add(lifetime);
+			void lifetime.then(() => lifetimes.delete(lifetime));
+		}),
+	);
+	term.dispatchEvent(event);
+	if (!event.defaultPrevented) {
+		return null;
+	}
+	return Promise.all(waits).then(() => {});
+}
+
 function toPTYSpawner(
 	option: TermDOMOptions["ptyEmbeds"],
 ): PTYSpawner | "none" | "unavailable" {
@@ -523,10 +541,7 @@ function toPTYSpawner(
 	if (option === "shell" || option === "auto") {
 		return findSpawner() ?? "unavailable";
 	}
-	if (typeof option === "function") {
-		return spawnerFromFunction(option as PTYEmbedRunner);
-	}
-	throw new TypeError('ptyEmbeds must be "none", "shell" or a function');
+	throw new TypeError('ptyEmbeds must be "none" or "shell"');
 }
 
 function toUserAgentStyles(option: unknown): string {
@@ -622,6 +637,7 @@ const HELD_ERROR_LIMIT = 50;
 export interface TermDOMEventMap {
 	cellchange: CellChangeEvent;
 	fetch: FetchEvent;
+	ptyembed: PTYEmbedEvent;
 
 	/** @deprecated Listen for currententrychange at window.navigation. */
 	historychange: HistoryChangeEvent;
@@ -852,6 +868,11 @@ export class TermDOM extends EventTarget {
 			images: images.setting,
 			canvas: canvas.setting,
 			pty,
+			offerPrograms: (fallback) =>
+				hasEventListener(this, "ptyembed")
+					? spawnerFromOffer((src, transport) =>
+						offerProgram(this, src, transport), fallback)
+					: null,
 			load: (request, context) =>
 				answerRequest(
 					slots.fetchTarget,

@@ -82,15 +82,11 @@ Options:
   context. With `"none"`, `getContext("2d")` returns `null`. The
   `"termdom-cellgrid"` context always works, but its `drawImage()`
   draws nothing under `"none"`.
-- `ptyEmbeds?: "none" | "shell" | ((src, transport) => void | "none" | "shell")`:
-  whether `<embed type="application/x-pty">` runs a program. `"none"`
-  (default) runs nothing. `"shell"` runs `src` as a shell command;
-  `"auto"`, its name in 0.2.8, still works but is deprecated. Enable it
-  only for trusted markup. A function decides each embed: it gets `src`
-  and the embed as a `TerminalTransport` and runs the program on it, or
-  answers `"shell"` or `"none"` for that embed, or throws. It may return
-  a promise. `src` comes from markup, so the function must check it.
-  Experimental; see the images and canvas guide.
+- `ptyEmbeds?: "none" | "shell"`: whether `<embed type="application/x-pty">`
+  runs a program that no `"ptyembed"` listener takes. `"none"` (default)
+  runs nothing. `"shell"` runs `src` as a shell command; `"auto"`, its
+  name in 0.2.8, still works but is deprecated. Enable it only for
+  trusted markup. Experimental; see the images and canvas guide.
 - `colorDepth?: "auto" | ColorDepth`: `24`, `8`, or `4` bits, or
   `"rgb"`, `"256"`, or `"ansi"`. `"auto"` (default) asks the terminal.
   See "Color depth" in the styling guide.
@@ -233,6 +229,16 @@ term.addEventListener("fetch", (event) => {
 
 Blocked loads fire `securitypolicyviolation` at the element instead.
 The images guide covers both.
+
+### `term.addEventListener("ptyembed", listener)`
+
+Each `<embed type="application/x-pty">` the page may run fires a
+`"ptyembed"` event, a `PTYEmbedEvent`, as it starts. A listener that
+calls `preventDefault()` runs the program on `event.transport`, a
+`TerminalTransport`, and passes a start that takes time to
+`event.waitUntil()`. `event.src` comes from markup, so check it. Embeds
+no listener takes go to the `ptyEmbeds` option. Experimental; see the
+images and canvas guide.
 
 ### `term.measureCell()`
 
@@ -505,6 +511,7 @@ Besides `TermDOM`, `installGlobals`, `transportFromProcess`, and
 `transportFromSSH`, the package exports:
 
 - `FetchEvent`, `ExtendableEvent`, and `FetchEventInit`, for `"fetch"`.
+- `PTYEmbedEvent` and `PTYEmbedEventInit`, for `"ptyembed"`.
 - `CellChangeEvent` and `CellChangeEventInit`, for `"cellchange"`.
 - The types `TermDOMOptions`, `TermDOMEventMap`, `CellSize`,
   `ColorDepth`, `TerminalTransport`, `TerminalCloseInfo`,

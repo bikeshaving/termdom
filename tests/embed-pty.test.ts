@@ -1659,13 +1659,12 @@ test("with scrollback=\"0\", the wheel passes to the page", async () => {
 	await dom.dispose();
 });
 
-test("the ptyEmbeds option takes none, shell or a function, and throws on anything else", () => {
-	for (const value of [true, "pty", {readable: null}, null]) {
+test("the ptyEmbeds option takes none or shell, and throws on anything else", () => {
+	for (const value of [true, "pty", {readable: null}, null, () => {}]) {
 		expect(() => new TermDOM({ptyEmbeds: value as unknown as "shell"})).toThrow(
-			new TypeError('ptyEmbeds must be "none", "shell" or a function'),
+			new TypeError('ptyEmbeds must be "none" or "shell"'),
 		);
 	}
-	expect(() => new TermDOM({ptyEmbeds: () => {}})).not.toThrow();
 });
 
 test("nothing a program writes reaches the terminal but its screen", async () => {

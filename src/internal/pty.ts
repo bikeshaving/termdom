@@ -121,13 +121,14 @@ interface NodePTY {
 }
 
 /**
- * Runs an embed's program for the embedder: called with the embed's
- * `src`, trimmed, and the embed as the program's terminal.
+ * Offers an embed's program to the embedder, with the embed's `src`,
+ * trimmed, and the embed as the program's terminal: null when it is not
+ * taken, or a promise that settles once the program has started.
  */
-export type PTYEmbedRunner = (
+export type PTYEmbedOffer = (
 	src: string,
 	transport: TerminalTransport,
-) => unknown;
+) => Promise<void> | null;
 
 function toMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -137,12 +138,17 @@ function toMessage(error: unknown): string {
 const MAX_BACKLOG = 256;
 
 /**
- * Runs each embed's program by handing `run` the embed as a terminal: what
- * the program writes to it is drawn, what the embed sends comes out of it,
- * and it closes when the embed is done with the program.
+ * Offers each embed's program to `offer` as a terminal: what the program
+ * writes to it is drawn, what the embed sends comes out of it, and it
+ * closes when the embed is done with the program. One not taken goes to
+ * `fallback`.
  */
-export function spawnerFromFunction(run: PTYEmbedRunner): PTYSpawner {
-	return (src, {cols, rows, onData, onExit}) => {
+export function spawnerFromOffer(
+	offer: PTYEmbedOffer,
+	fallback: PTYSpawner | "none" | "unavailable",
+): PTYSpawner {
+	return (src, options) => {
+		const {cols, rows, onData, onExit} = options;
 		let size: TerminalSize = {cols, rows};
 		let done = false;
 		let input!: ReadableStreamDefaultController<string>;
@@ -228,87 +234,39 @@ export function spawnerFromFunction(run: PTYEmbedRunner): PTYSpawner {
 					exit(typeof status === "number" ? status : 0, null), 0);
 			},
 		};
-		// The system's program, when the function answers "shell" for the
-		// embed, and what was sent before it said so.
-		let shell: PTYProcess | null = null;
-		let early: string[] | null = [];
+		const claimed = offer(src, terminal);
+		if (claimed === null) {
+			release();
+			if (fallback === "none") {
+				throw new Error('The ptyEmbeds option is "none"');
+			}
+			if (fallback === "unavailable") {
+				throw new Error("This runtime has no pseudo-terminal");
+			}
+			return fallback(src, options);
+		}
 		const start = async () => {
-			let answer: unknown;
 			try {
-				answer = await run(src, terminal);
+				await claimed;
 			} catch (error) {
 				release();
 				throw error;
 			}
-			if (answer === "none") {
-				release();
-				throw new Error('The ptyEmbeds function returned "none"');
-			}
-			if (answer === "shell" || answer === "auto") {
-				const sent = early ?? [];
-				early = null;
-				const spawn = findSpawner();
-				if (spawn === null) {
-					release();
-					throw new Error("This runtime has no pseudo-terminal");
-				}
-				if (done) {
-					return;
-				}
-				// The terminal it was handed is not the program's.
-				release();
-				done = false;
-				shell = spawn(src, {
-					cols: size.cols,
-					rows: size.rows,
-					onData,
-					onExit: (code, signal) => {
-						if (!done) {
-							done = true;
-							onExit(code, signal);
-						}
-					},
-				});
-				for (const data of sent) {
-					shell.write(data);
-				}
-				await shell.started;
-				return;
-			}
-			early = null;
 			markStarted();
 		};
 		return {
 			write: (data) => {
-				if (shell !== null) {
-					if (!done) {
-						shell.write(data);
-					}
-				} else if (!done && data !== "") {
-					early?.push(data);
+				if (!done && data !== "") {
 					input.enqueue(data);
 				}
 			},
 			resize: (newCols, newRows) => {
 				size = {cols: newCols, rows: newRows};
-				if (shell !== null) {
-					if (!done) {
-						shell.resize(newCols, newRows);
-					}
-				} else if (!done) {
+				if (!done) {
 					resizes.enqueue({cols: newCols, rows: newRows});
 				}
 			},
-			kill: () => {
-				if (shell !== null) {
-					if (!done) {
-						done = true;
-						shell.kill();
-					}
-				} else {
-					release();
-				}
-			},
+			kill: release,
 			started: start(),
 		};
 	};

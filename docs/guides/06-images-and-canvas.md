@@ -412,34 +412,36 @@ so does one in a document whose Content-Security-Policy has
 
 ### Your own programs
 
-`ptyEmbeds` also takes a function, which decides each embed. It is
-called with the embed's `src` and the embed itself as a
-`TerminalTransport`, the same type TermDOM's own `transport` option
-takes, and runs the program on it: another TermDOM in the same
-process, a socket, or an SSH channel. It can also answer as the option
-would for that one embed: `"shell"` runs `src` as `ptyEmbeds: "shell"`
-does, and `"none"` runs nothing.
+Each embed fires a `"ptyembed"` event, a `PTYEmbedEvent`, at the
+TermDOM as it starts, as each load fires `"fetch"`. A listener that
+calls `preventDefault()` runs the program itself, on `event.transport`:
+the embed as a `TerminalTransport`, the same type TermDOM's own
+`transport` option takes. The program behind it can be another TermDOM
+in the same process, a socket, or an SSH channel. Embeds no listener
+takes go to the `ptyEmbeds` option, so one page can run its own
+programs for some and the shell for others:
 
 ```ts
-new TermDOM({
-  ptyEmbeds: (src, transport) => {
-    if (src.startsWith("app:")) {
-      return runOwn(src, transport);
-    }
-    return trusted(src) ? "shell" : "none";
-  },
+const term = new TermDOM({ptyEmbeds: "shell"});
+term.addEventListener("ptyembed", (event) => {
+  if (event.src.startsWith("app:")) {
+    event.preventDefault();
+    runOwn(event.src, event.transport);
+  }
 });
 ```
 
 Another TermDOM takes the embed as its transport:
 
 ```ts
-new TermDOM({
-  ptyEmbeds: (src, transport) => {
+term.addEventListener("ptyembed", (event) => {
+  const {src, transport} = event;
+  if (src in pages) {
+    event.preventDefault();
     const page = new TermDOM({transport, html: pages[src]});
     void page.attach();
     void transport.closed.then(() => page.dispose());
-  },
+  }
 });
 ```
 
@@ -449,35 +451,39 @@ A socket is piped to its streams:
 import {connect} from "node:net";
 import {Duplex} from "node:stream";
 
-new TermDOM({
-  ptyEmbeds: (src, transport) => {
-    const url = new URL(src);
-    if (url.protocol !== "tcp:" || !allowed(url.host)) {
-      throw new Error(`${src} is not served here`);
-    }
-    const socket = connect({host: url.hostname, port: Number(url.port)});
-    const {readable, writable} = Duplex.toWeb(socket);
-    void readable.pipeThrough(new TextDecoderStream())
-      .pipeTo(transport.writable).catch(() => {});
-    void transport.readable.pipeThrough(new TextEncoderStream())
-      .pipeTo(writable).catch(() => {});
-    void transport.closed.then(() => socket.destroy());
-  },
+term.addEventListener("ptyembed", (event) => {
+  const {src, transport} = event;
+  const url = URL.parse(src);
+  if (url?.protocol !== "tcp:" || !allowed(url.host)) {
+    return;
+  }
+  event.preventDefault();
+  const socket = connect({host: url.hostname, port: Number(url.port)});
+  const {readable, writable} = Duplex.toWeb(socket);
+  void readable.pipeThrough(new TextDecoderStream())
+    .pipeTo(transport.writable).catch(() => {});
+  void transport.readable.pipeThrough(new TextEncoderStream())
+    .pipeTo(writable).catch(() => {});
+  void transport.closed.then(() => socket.destroy());
 });
 ```
 
-The function is called once each time an embed starts. `src` is the
+The event fires once each time an embed starts, only for an embed the
+page may run: never in a frame, or under a Content-Security-Policy that
+forbids it. Add listeners before the embeds start. `src` is the
 attribute, trimmed. It is whatever the markup says and is not resolved
-against the document's URL. Treat it as untrusted: parse it, and throw
-for what you don't serve, or answer `"none"`. A throw, a rejected
-promise or `"none"` fires `error`. A function that answers `"shell"` or
-`"none"` leaves `transport` alone.
+against the document's URL, so check it before taking the embed.
+
+A program that starts asynchronously passes its promise to
+`event.waitUntil()`: `load` fires once it settles, and a rejection
+fires `error` with its message, which is also how a listener refuses an
+embed the option would run.
 
 `transport` is a [`TerminalTransport`](/guides/api/#terminaltransport),
 used as TermDOM uses one. What is particular to an embed's:
 
-- What the program writes before the function returns, or its promise
-  settles, is drawn after `load`.
+- What the program writes before the event, and the promises given to
+  `waitUntil()`, are done is drawn after `load`.
 - `closed` settles when the embed is done with the program: it was
   removed, `src` or `type` changed, the TermDOM was disposed, or the
   program ended.

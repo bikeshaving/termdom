@@ -23,7 +23,7 @@ import {
 } from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import type {Exchange} from "./exchange.ts";
+import type {Exchange, TerminalTransport} from "./exchange.ts";
 import {defineFlags} from "./flags.ts";
 import {
 	type Caret,
@@ -2239,6 +2239,65 @@ export function createFetchEvent(
 /** The answer a listener gave a fetch event, or null for none. */
 export function getFetchResponse(event: FetchEvent): Promise<Response> | null {
 	return _(event).response;
+}
+
+export interface PTYEmbedEventInit extends EventInit {
+	src: string;
+	transport: TerminalTransport;
+}
+
+export interface PTYEmbedEventSlots extends ExtendableEventSlots {
+	src: string;
+	transport: TerminalTransport;
+}
+
+export interface PTYEmbedEvent {
+	readonly [internals]: PTYEmbedEventSlots;
+}
+
+/**
+ * An <embed type="application/x-pty"> starting, dispatched at the TermDOM
+ * as a load is in a fetch event. A listener that calls preventDefault()
+ * runs the program on `transport`, and the ptyEmbeds option decides the
+ * embeds none takes.
+ */
+export class PTYEmbedEvent extends ExtendableEvent {
+	constructor(type: string, init: PTYEmbedEventInit) {
+		super(type, init);
+		const slots = _(this);
+		slots.src = init.src;
+		slots.transport = init.transport;
+	}
+
+	get src(): string {
+		return _(this).src;
+	}
+
+	get transport(): TerminalTransport {
+		return _(this).transport;
+	}
+}
+
+/**
+ * A ptyembed event the dispatching TermDOM waits on through `extend`.
+ */
+export function createPTYEmbedEvent(
+	src: string,
+	transport: TerminalTransport,
+	extend: (promise: Promise<unknown>) => void,
+): PTYEmbedEvent {
+	const event = constructInternal(() =>
+		new PTYEmbedEvent("ptyembed", {src, transport, cancelable: true}),
+	);
+	_(event).extend = extend;
+	return event;
+}
+
+/** Whether `target` has a listener for events of `type`. */
+export function hasEventListener(target: EventTarget, type: string): boolean {
+	return _(target).listeners.some(
+		(listener) => listener.type === type && !listener.removed,
+	);
 }
 
 // The interface declares no constructor, so `new` throws for authors.
@@ -17755,7 +17814,10 @@ function startProgram(embed: HTMLEmbedElement): void {
 	const fire = (type: string, build = (): Event => new Event(type)) =>
 		setTimeout(() => dispatch(build), 0);
 	const fail = (message: string) => new ErrorEvent("error", {message});
-	const spawn = attachedSlots.extra.pty;
+	let spawn = attachedSlots.extra.pty;
+	if (spawn !== "framed") {
+		spawn = attachedSlots.extra.offerPrograms?.(spawn) ?? spawn;
+	}
 	if (spawn === "none") {
 		fire("error", () => fail('The ptyEmbeds option is "none"'));
 		return;
@@ -29247,6 +29309,7 @@ export interface DocumentExtra extends NodeExtra {
 	// none may run: the ptyEmbeds option is "none", the runtime has no
 	// pseudo-terminal, or the document is a frame's.
 	pty: PTYSpawner | "none" | "unavailable" | "framed";
+	offerPrograms?: DocumentEngine["offerPrograms"];
 	// The embeds whose programs the document started.
 	programEmbeds: Set<HTMLEmbedElement>;
 	// The iframes whose documents the document's engine draws.
@@ -39085,6 +39148,12 @@ export interface DocumentEngine {
 	images: GraphicsSetting;
 	canvas: GraphicsSetting;
 	pty: PTYSpawner | "none" | "unavailable" | "framed";
+	// The spawner that offers an embed's program to the TermDOM's
+	// ptyembed listeners before `pty` runs it, or null when none listens.
+	offerPrograms?: (
+		fallback: PTYSpawner | "none" | "unavailable",
+	) => PTYSpawner |
+		null;
 	// Answers the loads the document's markup asks for.
 	load: ResourceLoader;
 	allowsInlineHandler(element: globalThis.Element): boolean;
@@ -39150,6 +39219,7 @@ export function attachDocument(
 	attachedSlots.extra.images = images;
 	attachedSlots.extra.canvas = canvas;
 	attachedSlots.extra.pty = engine.pty;
+	attachedSlots.extra.offerPrograms = engine.offerPrograms;
 	attachedSlots.extra.programEmbeds = new Set();
 	attachedSlots.extra.drawnFrames = new Set();
 	attachedSlots.extra.pendingCaretReveal = null;

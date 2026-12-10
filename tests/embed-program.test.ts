@@ -1,11 +1,12 @@
 /**
- * <embed type="application/x-pty"> with a ptyEmbeds function: the
- * function is handed the embed as its program's terminal, a
+ * <embed type="application/x-pty"> taken by a ptyembed listener: the
+ * listener is handed the embed as its program's terminal, a
  * TerminalTransport, and no pseudo-terminal is involved.
  */
 import {expect, test} from "@b9g/libuild/test";
 
 import {
+	PTYEmbedEvent,
 	TermDOM,
 	type TerminalSize,
 	type TerminalTransport,
@@ -13,10 +14,11 @@ import {
 import {type PTYSpawner, replaceSpawner} from "../src/internal/pty.ts";
 import {findCollector, MockProcess, nextFrame, until} from "./test-utils.js";
 
+// What a ptyembed listener does with each embed it takes.
 type Runner = (
 	src: string,
 	transport: TerminalTransport,
-) => void | "none" | "shell" | Promise<void | "none" | "shell">;
+) => void | Promise<void>;
 
 // One program: what it read from its terminal, the sizes it was told, and
 // whether its terminal closed under it.
@@ -95,10 +97,7 @@ interface Mounted {
 	spawned(): number;
 }
 
-async function mount(
-	html: string,
-	ptyEmbeds: Runner | "shell",
-): Promise<Mounted> {
+async function mount(html: string, runner: Runner | "shell"): Promise<Mounted> {
 	let spawned = 0;
 	const system: PTYSpawner = () => {
 		spawned++;
@@ -106,7 +105,23 @@ async function mount(
 	};
 	replaceSpawner(system);
 	const terminal = new MockProcess({cols: 40, rows: 12});
-	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		ptyEmbeds: runner === "shell" ? "shell" : "none",
+	});
+	if (runner !== "shell") {
+		dom.addEventListener("ptyembed", (event) => {
+			event.preventDefault();
+			try {
+				const started = runner(event.src, event.transport);
+				if (started) {
+					event.waitUntil(started);
+				}
+			} catch (error) {
+				event.waitUntil(Promise.reject(error));
+			}
+		});
+	}
 	const heard: Event[] = [];
 	for (const type of ["load", "error", "close"]) {
 		dom.document.addEventListener(type, (event) => heard.push(event), true);
@@ -546,7 +561,7 @@ test("each embed gets a call and a terminal of its own, and an embed that may ru
 	await dom.dispose();
 });
 
-test('a function is one page\'s own: a page with "shell" beside it runs the system\'s program', async () => {
+test('a listener is one page\'s own: a page with "shell" beside it runs the system\'s program', async () => {
 	const {run, runs} = programs();
 	const {dom, types, spawned} = await mount(EMBED, run);
 	await until(() => types().includes("load"));
@@ -703,56 +718,73 @@ function recordingShell(): {
 	return record;
 }
 
-test("a function answers \"shell\" for an embed it leaves to the system, and \"none\" for one it refuses", async () => {
+test("embeds no listener takes go to the ptyEmbeds option, and one it only looks at too", async () => {
 	const {run, runs} = programs();
-	const {dom, terminal, document, heard, types} = await mount(
-		"",
-		(src, transport) => {
-			if (src.startsWith("app:")) {
-				return run(src, transport);
-			}
-			return src === "top" ? "shell" : "none";
-		},
-	);
 	const shell = recordingShell();
-	document.body.innerHTML =
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "shell"});
+	const seen: string[] = [];
+	dom.addEventListener("ptyembed", (event) => seen.push(event.src));
+	dom.addEventListener("ptyembed", (event) => {
+		if (event.src.startsWith("app:")) {
+			event.preventDefault();
+			run(event.src, event.transport);
+		}
+	});
+	const types: string[] = [];
+	dom.document.addEventListener(
+		"load",
+		(event) => types.push(event.type),
+		true,
+	);
+	dom.document.body.innerHTML =
 		`<embed type="application/x-pty" src="app:own" width="10" height="1" style="display: block">` +
-		`<embed type="application/x-pty" src="top" width="10" height="1" style="display: block">` +
-		`<embed type="application/x-pty" src="rm" width="10" height="1" style="display: block">`;
-	await until(() => types().length >= 3);
+		`<embed type="application/x-pty" src="top" width="10" height="1" style="display: block">`;
+	await nextFrame(dom);
+	await until(() => types.length === 2);
 	await settle(dom);
+	expect(seen).toEqual(["app:own", "top"]);
 	expect(runs.map((each) => each.src)).toEqual(["app:own"]);
 	expect(shell.commands).toEqual(["top"]);
 	expect(shell.sizes[0]).toEqual([10, 1]);
 	expect(rowText(terminal, 1)).toBe("ran top");
-	expect(types().sort()).toEqual(["error", "load", "load"]);
-	const refused = heard.find((event) => event.type === "error") as ErrorEvent;
-	expect(refused.message).toBe('The ptyEmbeds function returned "none"');
-	const embeds = document.querySelectorAll("embed");
-	embeds[1].postMessage("q");
+	dom.document.querySelectorAll("embed")[1].postMessage("q");
 	expect(shell.written).toEqual(["q"]);
 	expect(runs[0].written).toEqual([]);
 	await dom.dispose();
 });
 
-test("what is sent while a function decides reaches the system's program it answers \"shell\" for", async () => {
-	let answer!: () => void;
-	const {dom, document, types} = await mount("", () =>
-		new Promise<"shell">((resolve) => {
-			answer = () => resolve("shell");
-		}));
-	const shell = recordingShell();
-	document.body.innerHTML =
-		`<embed type="application/x-pty" src="top" width="10" height="1">`;
-	await until(() => answer !== undefined);
-	const embed = document.querySelector("embed")!;
-	embed.postMessage("a");
-	embed.setAttribute("width", "12");
-	await settle(dom);
-	answer();
-	await until(() => types().includes("load"));
-	expect(shell.commands).toEqual(["top"]);
-	expect(shell.sizes[0]).toEqual([12, 1]);
-	expect(shell.written).toEqual(["a"]);
+test("an embed no listener takes under \"none\" fires error, and a listener refuses one by rejecting", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.addEventListener("ptyembed", (event) => {
+		if (event.src === "rm") {
+			event.preventDefault();
+			event.waitUntil(Promise.reject(new Error("Not this one")));
+		}
+	});
+	const messages: string[] = [];
+	dom.document.addEventListener(
+		"error",
+		(event) => messages.push((event as ErrorEvent).message),
+		true,
+	);
+	dom.document.body.innerHTML =
+		`<embed type="application/x-pty" src="top" width="10" height="1">` +
+		`<embed type="application/x-pty" src="rm" width="10" height="1">`;
+	await nextFrame(dom);
+	await until(() => messages.length === 2);
+	expect(messages.sort()).toEqual([
+		"Not this one",
+		'The ptyEmbeds option is "none"',
+	]);
 	await dom.dispose();
+});
+
+test("the ptyembed event is a PTYEmbedEvent that authors cannot extend", async () => {
+	const transport = new MockProcess({cols: 4, rows: 1}).transport;
+	const event = new PTYEmbedEvent("ptyembed", {src: "x", transport});
+	expect(event.src).toBe("x");
+	expect(event.transport).toBe(transport);
+	expect(() => event.waitUntil(Promise.resolve())).toThrow();
 });
