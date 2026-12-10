@@ -60,9 +60,18 @@ background is light or dark, as <code>prefers-color-scheme</code> reports it.
 <code>&quot;auto&quot;</code> (default) asks the terminal, falling back to light.</p></li><li><p><code>failFast?: boolean</code>: whether an uncaught exception ends the session.
 With <code>false</code> (default), it&#039;s reported and the program continues. With
 <code>true</code>, the first one restores the terminal, prints the error, and
-closes the transport with status 1. See &quot;Errors&quot; in the events guide.</p></li></ul><p>Invalid values for <code>colorDepth</code>, <code>colorScheme</code>, and <code>failFast</code> throw a
-<code>TypeError</code>.</p><p>TermDOM reads no environment variables. It asks the terminal what it
-can, and everything else is an option.</p><h3 id="term-document-term-window"><code>term.document</code>, <code>term.window</code> <a class="heading-anchor" href="#term-document-term-window">#</a></h3><p><code>document</code> is a <code>Document</code>. <code>document.title</code> sets the terminal window&#039;s
+closes the transport with status 1. See &quot;Errors&quot; in the events guide.</p></li><li><p><code>userAgentStyles?: string</code>: the user-agent stylesheet, as CSS text,
+in place of TermDOM&#039;s own. Its rules sit beneath every rule of the
+page, and its frames use it too. The built-in controls keep the rules they
+need. Read once, when the TermDOM is made. See &quot;Changing the defaults&quot;
+in the styling guide.</p></li></ul><p>Invalid values for <code>colorDepth</code>, <code>colorScheme</code>, <code>failFast</code>, and
+<code>userAgentStyles</code> throw a <code>TypeError</code>.</p><p>TermDOM reads no environment variables. It asks the terminal what it
+can, and everything else is an option.</p><h3 id="term-useragentstylesheet"><code>term.userAgentStyleSheet</code> <a class="heading-anchor" href="#term-useragentstylesheet">#</a></h3><p>The user-agent stylesheet of the document and its frames, as a
+<code>CSSStyleSheet</code>. <code>insertRule()</code>, <code>deleteRule()</code>, and <code>replaceSync()</code>
+change it for this TermDOM alone, and its rules stay beneath every rule
+of the page. No document lists it and no tree can adopt it, and like
+any constructed sheet it takes no <code>@import</code>. An instance that never
+reads it shares one parsed copy of the default sheet with every other.</p><h3 id="term-document-term-window"><code>term.document</code>, <code>term.window</code> <a class="heading-anchor" href="#term-document-term-window">#</a></h3><p><code>document</code> is a <code>Document</code>. <code>document.title</code> sets the terminal window&#039;s
 title, and <code>dispose()</code> restores the old one.</p><p><code>window</code> is typed <code>Window &amp; typeof globalThis</code> from TypeScript 6&#039;s DOM
 types. TypeScript 5&#039;s DOM types are missing some interfaces, so set
 <code>skipLibCheck</code> there.</p><p><code>window</code> has the DOM interfaces and event constructors. These members
