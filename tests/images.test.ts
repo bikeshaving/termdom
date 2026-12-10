@@ -21,6 +21,7 @@ import {
 	decodeImageOffThread,
 	getFullBitmap,
 	keepAtMost,
+	MAX_FULL_BYTES,
 	MAX_IMAGE_BYTES,
 	MAX_KEPT_PIXELS,
 	readImageResponse,
@@ -823,4 +824,22 @@ test("an image without its full pixels draws at its natural size from those kept
 		spread.data.length,
 	]).toEqual([5, 5, 100]);
 	expect(spread.data[0]).toBe(200);
+});
+
+test("past the bytes of full pixels images may hold, the images decoded longest ago let theirs go", () => {
+	const side = 2048;
+	const count = MAX_FULL_BYTES / (side * side * 4) + 2;
+	const kept = Array.from(
+		{length: count},
+		() =>
+			keepAtMost({
+				width: side,
+				height: side,
+				data: new Uint8ClampedArray(side * side * 4),
+			}),
+	);
+	const holding = kept.map((bitmap) => bitmap.full !== undefined);
+	expect(holding.slice(0, 2)).toEqual([false, false]);
+	expect(holding.slice(2).every(Boolean)).toBe(true);
+	expect(getFullBitmap(kept[0]).width).toBe(side);
 });

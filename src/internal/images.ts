@@ -57,9 +57,12 @@ export function getFullBitmap(bitmap: Bitmap): Bitmap {
 	};
 }
 
-// The most bytes of full-size pixels all images hold together. Past it
-// the oldest let theirs go.
-const MAX_FULL_BYTES = 1 << 30;
+// The most bytes of full-size pixels all images hold together: a
+// 16-megapixel photo's. Past it the oldest let theirs go, and a canvas
+// draws them from the pixels kept. Only a canvas reads them, so a page of
+// many large images holds a few, and an engine sharing its memory with
+// the page, as an isolate does, keeps room for the page.
+export const MAX_FULL_BYTES = 64 << 20;
 
 // The images holding full pixels, oldest first.
 const fullBitmaps = new Set<{image: WeakRef<Bitmap>; bytes: number}>();
