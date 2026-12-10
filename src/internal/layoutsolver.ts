@@ -2991,6 +2991,13 @@ function stretchFlexItem(
 	);
 }
 
+// A share of free space in whole cells, the nearest, and on a tie the
+// lower, so a cell left over goes after what is placed: centred in an
+// odd space, a box sits a cell left of the middle.
+function wholeCellsOf(value: number): number {
+	return Math.ceil(value - 0.5 - 1e-6);
+}
+
 function positionMainAxis(
 	node: LayoutNode,
 	line: FlexLine,
@@ -3065,7 +3072,15 @@ function positionMainAxis(
 		? free / autoMarginCount
 		: 0;
 
-	let cursor = leadingPaddingBorderMain + leading;
+	// The free space handed out so far, kept apart from the items' own
+	// sizes. Each item takes whole cells of it, so a cell left over goes
+	// after the items: centred in an odd space, a box sits a cell left of
+	// the middle, and the later gaps of space-between are the wider ones.
+	let shared = leading;
+	const whole = free > 0
+		? (value: number) => wholeCellsOf(value)
+		: (value: number) => value;
+	let cursor = leadingPaddingBorderMain;
 	for (let childIndex = 0; childIndex < line.items.length; childIndex++) {
 		const child = line.items[childIndex];
 		const leadingAuto =
@@ -3074,7 +3089,7 @@ function positionMainAxis(
 			child.style.margin[getTrailingEdge(mainAxis)].unit === "auto";
 
 		if (leadingAuto) {
-			cursor += autoShare;
+			shared += autoShare;
 		}
 
 		cursor += resolveMargin(
@@ -3083,10 +3098,11 @@ function positionMainAxis(
 		);
 
 		if (placing) {
+			const at = cursor + whole(shared);
 			if (mainIsRow) {
-				child.result.left = cursor;
+				child.result.left = at;
 			} else {
-				child.result.top = cursor;
+				child.result.top = at;
 			}
 		}
 
@@ -3097,9 +3113,9 @@ function positionMainAxis(
 		);
 
 		if (trailingAuto) {
-			cursor += autoShare;
+			shared += autoShare;
 		}
-		cursor += between;
+		shared += between;
 		cursor += mainGap;
 	}
 
@@ -3239,15 +3255,18 @@ function positionCrossAxis(
 
 			let offset: number;
 			if (leadingAuto && trailingAuto) {
-				offset = Math.max(availableCross, 0) / 2;
+				offset = wholeCellsOf(Math.max(availableCross, 0) / 2);
 			} else if (trailingAuto) {
 				offset = 0;
 			} else if (leadingAuto) {
 				offset = Math.max(availableCross, 0);
 			} else {
 				switch (align) {
+					// A cell left over goes after the item, as on the main axis.
 					case "center":
-						offset = availableCross / 2;
+						offset = availableCross > 0
+							? wholeCellsOf(availableCross / 2)
+							: availableCross / 2;
 						break;
 					case "flex-end":
 						offset = availableCross;

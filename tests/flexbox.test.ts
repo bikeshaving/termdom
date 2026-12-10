@@ -1286,3 +1286,28 @@ test("a stretched flex item stops at its max cross size, in a column and in a ro
 		dom.dispose();
 	}
 });
+
+// A cell flex alignment leaves over goes after the items, as Yoga does:
+// centred in an odd space a box sits a cell left of the middle, and
+// space-between widens its later gaps. Other fractions round to the
+// nearest cell.
+test("a cell left over by centring or space-between goes after the items", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div style=\"display:flex;justify-content:center;width:20px\"><span id=\"c\" style=\"width:3px\">abc</span></div>" +
+		"<div style=\"display:flex;justify-content:space-between;width:20px\">" +
+		"<span id=\"a\" style=\"width:1px\">a</span><span id=\"b\" style=\"width:1px\">b</span><span id=\"z\" style=\"width:1px\">z</span></div>" +
+		"<div style=\"display:flex;align-items:center;height:4px\"><span id=\"m\" style=\"height:1px\">m</span></div>";
+	await nextFrame(dom);
+	const x =
+		(id: string) => dom.document.getElementById(id)!.getBoundingClientRect().x;
+	expect(x("c")).toBe(8);
+	expect([x("a"), x("b"), x("z")]).toEqual([0, 9, 19]);
+	const m = dom.document.getElementById("m")!.getBoundingClientRect();
+	const row =
+		m.y -
+		dom.document.getElementById("m")!.parentElement!.getBoundingClientRect().y;
+	expect(row).toBe(1);
+	dom.dispose();
+});
