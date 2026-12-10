@@ -1935,8 +1935,9 @@ function setCaretAt(
 
 // css-ui-4 §6.2: the shapes the terminal's cursor can take, as the
 // blinking DECSCUSR style. caret-animation: manual holds it steady, the
-// style after it. auto leaves the terminal's own.
+// style after it. auto is a bar, as a browser draws it in text.
 const CURSOR_SHAPES: Readonly<Record<string, number>> = {
+	auto: 5,
 	block: 1,
 	underscore: 3,
 	bar: 5,

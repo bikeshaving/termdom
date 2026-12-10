@@ -126,7 +126,7 @@ CSS on the caret styles the cursor:
 
 | Property | Effect |
 | --- | --- |
-| `caret-shape` | `block`, `underscore`, or `bar`. `auto` keeps the terminal's |
+| `caret-shape` | `block`, `underscore`, or `bar`. `auto`, the default, is a bar, as in a browser |
 | `caret-animation` | With a shape set, `manual` holds the cursor steady and `auto` lets it blink |
 | `caret-color` | The cursor's color. `auto` and system colors keep the terminal's |
 

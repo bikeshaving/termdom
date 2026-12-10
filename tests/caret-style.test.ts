@@ -60,12 +60,15 @@ test("caret-shape picks the cursor style, and caret-animation: manual holds it s
 	}
 });
 
-test("an auto caret leaves the terminal's cursor alone, and resets nothing", async () => {
+test("an auto caret is a blinking bar, steady under caret-animation: manual, and its color is left alone", async () => {
 	const {dom, output} = await focusInput("");
-	await dom.dispose();
-	expect(output()).not.toMatch(/\x1b\[\d q/);
+	expect(await written(output, "\x1b[5 q")).toContain("\x1b[5 q");
+	void dom.dispose();
+	expect(output()).toContain("\x1b[0 q");
 	expect(output()).not.toContain("\x1b]12;");
-	expect(output()).not.toContain("\x1b]112");
+	const steady = await focusInput("input { caret-animation: manual }");
+	expect(await written(steady.output, "\x1b[6 q")).toContain("\x1b[6 q");
+	await steady.dom.dispose();
 });
 
 test("the cursor style is written once, and reset as the session ends", async () => {
