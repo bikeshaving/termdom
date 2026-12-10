@@ -5612,6 +5612,10 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		// A system color computes as its keyword, and reads back as the color
 		// it stands for here.
 		if (slots.cascade && CSSValues.isColorProperty(property)) {
+			if (CSSValues.isFieldColor(computed)) {
+				const shade = getFieldBackground(slots.element, false);
+				return `rgb(${(shade >> 16) & 0xff}, ${(shade >> 8) & 0xff}, ${shade & 0xff})`;
+			}
 			return CSSValues.resolveSystemColor(
 				computed,
 				getColorScheme(slots.element.ownerDocument),
@@ -14273,13 +14277,36 @@ function getTerminalBackground(
 	return getDocumentExchange(document)?.terminalBackground ?? null;
 }
 
-/** The cell color Field paints on this element's terminal. */
-export function getFieldBackground(element: Element): number {
+// The background a field stands on: the nearest opaque one an ancestor
+// paints, or null where it is the terminal's own.
+function getFieldBackdrop(element: Element): number | null {
+	for (
+		let ancestor = flatParentElement(element);
+		ancestor !== null;
+		ancestor = flatParentElement(ancestor)
+	) {
+		const value = getComputedValue(ancestor, "background-color");
+		if (CSSValues.isCanvasColor(value)) {
+			return null;
+		}
+		const parsed = CSSValues.parseColor(value);
+		if (parsed !== null && parsed.alpha === 1) {
+			return parsed.color;
+		}
+	}
+	return null;
+}
+
+/**
+ * The color Field paints behind this element: a step from what it stands
+ * on, a page's white as a terminal's own dark, toward the other end.
+ */
+export function getFieldBackground(element: Element, ansi?: boolean): number {
 	const document = element.ownerDocument;
 	return CSSValues.getFieldShade(
 		getColorScheme(document),
-		getTerminalBackground(document),
-		getDocumentExchange(document)?.framebuffer.colorDepth === "ansi",
+		getFieldBackdrop(element) ?? getTerminalBackground(document),
+		ansi ?? getDocumentExchange(document)?.framebuffer.colorDepth === "ansi",
 	);
 }
 

@@ -853,3 +853,34 @@ test("attr() in generated content reads the element's attribute, and follows it"
 	expect(lines()).toEqual(["<22> x", "<> y"]);
 	await dom.dispose();
 });
+
+// A browser's Field is white on a light page. On a page that paints its
+// own background, the field steps off that, not off the terminal's.
+test("Field shades from the background a field stands on, and from the terminal's where the page paints none", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 6});
+	const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
+	dom.document.body.innerHTML =
+		"<input id=\"own\" size=6>" +
+		"<div style=\"background: #000; color: #eee\"><input id=\"dark\" size=6></div>" +
+		"<div style=\"background: rgba(0, 0, 0, 0.5)\"><input id=\"see-through\" size=6></div>" +
+		"<div style=\"background: #000\"><p style=\"background: Canvas\"><input id=\"canvas\" size=6></p></div>";
+	dom.attach();
+	await nextFrame(dom);
+	const field = (id: string) =>
+		dom.window.getComputedStyle(dom.document.getElementById(id)!)
+			.backgroundColor;
+	expect(field("own")).toBe("rgb(224, 224, 224)");
+	expect(field("dark")).toBe("rgb(31, 31, 31)");
+	expect(field("see-through")).toBe("rgb(224, 224, 224)");
+	expect(field("canvas")).toBe("rgb(224, 224, 224)");
+	const cell = (terminal as any).terminal.buffer.active.getLine(1).getCell(0);
+	expect(cell.getBgColor()).toBe(0x1f1f1f);
+	(dom.document.getElementById("dark")!.parentElement as HTMLElement).style
+		.background = "#fff";
+	await nextFrame(dom);
+	expect(field("dark")).toBe("rgb(224, 224, 224)");
+	expect(
+		(terminal as any).terminal.buffer.active.getLine(1).getCell(0).getBgColor(),
+	).toBe(0xe0e0e0);
+	await dom.dispose();
+});

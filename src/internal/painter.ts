@@ -144,6 +144,10 @@ interface PaintStyle {
 	fg: number | undefined;
 	bg: number | undefined;
 	fill: number | "default" | "inverse" | null;
+	// Whether the fill is Field, which shades from what the box stands on,
+	// so it is taken where the box is painted rather than kept with the
+	// style other boxes share.
+	field: boolean;
 	gradient: Gradient | null;
 	border: BorderPaint | null;
 	outlineColor: number | undefined | null;
@@ -269,7 +273,8 @@ function readPaintStyle(element: Element): PaintStyle {
 		Boolean(backgroundColor) && CSSValues.isCanvasColor(backgroundColor);
 	const isHighlightBox =
 		Boolean(backgroundColor) && CSSValues.isHighlightColor(backgroundColor);
-	const bg = CSSValues.isFieldColor(backgroundColor ?? "")
+	const field = CSSValues.isFieldColor(backgroundColor ?? "");
+	const bg = field
 		? getFieldBackground(element)
 		: backgroundColor &&
 		!isCanvasBg &&
@@ -379,6 +384,7 @@ function readPaintStyle(element: Element): PaintStyle {
 		fg,
 		bg,
 		fill,
+		field,
 		gradient,
 		border: border.top || border.right || border.bottom || border.left
 			? border
@@ -1773,7 +1779,7 @@ function paintBox(
 				Math.round(fragment.top),
 				Math.round(fragment.width),
 				Math.round(fragment.height),
-				style.fill,
+				style.field ? getFieldBackground(element) : style.fill,
 				joined,
 			);
 		}
