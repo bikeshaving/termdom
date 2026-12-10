@@ -419,7 +419,8 @@ the embed as a `TerminalTransport`, the same type TermDOM's own
 `transport` option takes. The program behind it can be another TermDOM
 in the same process, a socket, or an SSH channel. Embeds no listener
 takes go to the `ptyEmbeds` option, so one page can run its own
-programs for some and the shell for others:
+programs for some and the shell for others. Add the listener before
+setting any markup: an embed that starts first goes to the option.
 
 ```ts
 const term = new TermDOM({ptyEmbeds: "shell"});
@@ -470,14 +471,16 @@ term.addEventListener("ptyembed", (event) => {
 
 The event fires once each time an embed starts, only for an embed the
 page may run: never in a frame, or under a Content-Security-Policy that
-forbids it. Add listeners before the embeds start. `src` is the
+forbids it. `src` is the
 attribute, trimmed. It is whatever the markup says and is not resolved
 against the document's URL, so check it before taking the embed.
 
 A program that starts asynchronously passes its promise to
 `event.waitUntil()`: `load` fires once it settles, and a rejection
 fires `error` with its message, which is also how a listener refuses an
-embed the option would run.
+embed the option would run. As for `"fetch"`, `dispose()` waits for
+these promises too, so a start should give up once `transport.closed`
+settles.
 
 `transport` is a [`TerminalTransport`](/guides/api/#terminaltransport),
 used as TermDOM uses one. What is particular to an embed's:
