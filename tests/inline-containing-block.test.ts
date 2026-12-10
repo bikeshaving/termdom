@@ -201,3 +201,51 @@ test("an inline holding only empty inline-blocks has a client rect on each line 
 	expect(rects).toEqual(["4,0 6x1", "4,1 6x1"]);
 	dom.dispose();
 });
+
+test("a positioned atomic inline blockified as a flex or grid item contains the absolute boxes in it", async () => {
+	for (const outer of ["flex", "grid"]) {
+		for (const display of [
+			"inline-flex",
+			"inline-block",
+			"inline-grid",
+			"flex",
+		]) {
+			const {dom} = await render(
+				"<div style=\"height:3px\"></div>" +
+				`<form style="display:${outer};flex-direction:column;margin-left:6px;width:20px;padding:1px">` +
+				`<section id="s" style="display:${display};flex-direction:column;position:relative;width:100%">` +
+				"<label id=\"l\" style=\"position:absolute;top:1px;left:2px\">Email</label>" +
+				"<span style=\"display:flex\"><input style=\"width:10px;height:3px;box-sizing:border-box\"></span>" +
+				"</section><button>Go</button></form>",
+			);
+			const section = dom.document.getElementById("s")!.getBoundingClientRect();
+			const label = dom.document.getElementById("l")!.getBoundingClientRect();
+			expect(
+				`${outer} ${display} ${label.x - section.x},${label.y - section.y}`,
+			)
+				.toBe(`${outer} ${display} 2,1`);
+			dom.dispose();
+		}
+	}
+});
+
+test("a blockified positioned inline-flex contains its absolute boxes from inside its border", async () => {
+	const {dom} = await render(
+		"<div style=\"display:flex;margin-left:3px\">" +
+		"<section id=\"s\" style=\"display:inline-flex;position:relative;width:12px;height:5px;border:1px solid;padding:2px\">" +
+		"<i id=\"l\" style=\"position:absolute;top:1px;left:2px;width:1px;height:1px\"></i>" +
+		"<i id=\"r\" style=\"position:absolute;right:0;bottom:0;width:1px;height:1px\"></i>" +
+		"</section></div>",
+	);
+	const at = (id: string) => {
+		const section = dom.document.getElementById("s")!.getBoundingClientRect();
+		const box = dom.document.getElementById(id)!.getBoundingClientRect();
+		return `${box.x - section.x},${box.y - section.y}`;
+	};
+	const section = dom.document.getElementById("s")!;
+	expect(at("l")).toBe(`${section.clientLeft + 2},${section.clientTop + 1}`);
+	expect(at("r")).toBe(
+		`${section.clientLeft + section.clientWidth - 1},${section.clientTop + section.clientHeight - 1}`,
+	);
+	dom.dispose();
+});

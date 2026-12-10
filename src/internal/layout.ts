@@ -3368,9 +3368,16 @@ function getContainingBlockLayoutNode(
 			const layoutNode = layout.nodeMap.get(ancestor);
 			// A measure-function node cannot take flex children, so a
 			// positioned inline-block cannot serve, and the hoist keeps
-			// climbing.
+			// climbing. One blockified in place holds them in the root its
+			// content lays out under.
 			if (layoutNode && !layoutNode.measure) {
 				return layoutNode;
+			}
+			const context = isBlockifiedInPlace(ancestor)
+				? layout.boxes.get(ancestor)?.independentFormattingContext
+				: null;
+			if (context) {
+				return context;
 			}
 		}
 	}
@@ -6648,6 +6655,43 @@ function getInlineContainingArea(
 		!isInlineDisplay(getLayoutDisplay(block))
 	) {
 		return null;
+	}
+	// A flex or grid item, or a float, is placed by its own node, which
+	// measures its content as one unit and so cannot hold them: they hang
+	// from the root its content lays out under, at its content edge, or
+	// with no such root, from an outer node.
+	if (isBlockifiedInPlace(block)) {
+		const box = getBoxModel(block);
+		if (layout.boxes.get(block)?.independentFormattingContext === node) {
+			return {
+				left: -box.paddingLeft,
+				top: -box.paddingTop,
+				width: node.result.width + box.paddingLeft + box.paddingRight,
+				height: node.result.height + box.paddingTop + box.paddingBottom,
+			};
+		}
+		const blockNode = layout.nodeMap.get(block);
+		if (!blockNode || getLayoutRoot(blockNode) !== getLayoutRoot(node)) {
+			return null;
+		}
+		const origin = getAbsolutePosition(layout, blockNode, true);
+		const nodeOrigin = getAbsolutePosition(layout, node, true);
+		return {
+			left: origin.x - nodeOrigin.x + box.borderLeftWidth,
+			top: origin.y - nodeOrigin.y + box.borderTopWidth,
+			width: Math.max(
+				0,
+				getComputedWidth(blockNode) -
+					box.borderLeftWidth -
+					box.borderRightWidth,
+			),
+			height: Math.max(
+				0,
+				getComputedHeight(blockNode) -
+					box.borderTopWidth -
+					box.borderBottomWidth,
+			),
+		};
 	}
 	const container = getRunContainer(layout, block);
 	if (!container) {
