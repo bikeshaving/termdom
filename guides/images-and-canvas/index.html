@@ -191,7 +191,8 @@ the embed as a <code>TerminalTransport</code>, the same type TermDOM&#039;s own
 <code>transport</code> option takes. The program behind it can be another TermDOM
 in the same process, a socket, or an SSH channel. Embeds no listener
 takes go to the <code>ptyEmbeds</code> option, so one page can run its own
-programs for some and the shell for others:</p><pre class="language-typescript"><code class="language-typescript"><span class="token keyword">const</span> term <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">TermDOM</span><span class="token punctuation">(</span><span class="token punctuation">{</span>ptyEmbeds<span class="token operator">:</span> <span class="token string">"shell"</span><span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+programs for some and the shell for others. Add the listener before
+setting any markup: an embed that starts first goes to the option.</p><pre class="language-typescript"><code class="language-typescript"><span class="token keyword">const</span> term <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">TermDOM</span><span class="token punctuation">(</span><span class="token punctuation">{</span>ptyEmbeds<span class="token operator">:</span> <span class="token string">"shell"</span><span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
 term<span class="token punctuation">.</span><span class="token function">addEventListener</span><span class="token punctuation">(</span><span class="token string">"ptyembed"</span><span class="token punctuation">,</span> <span class="token punctuation">(</span>event<span class="token punctuation">)</span> <span class="token operator">=></span> <span class="token punctuation">{</span>
   <span class="token keyword">if</span> <span class="token punctuation">(</span>event<span class="token punctuation">.</span>src<span class="token punctuation">.</span><span class="token function">startsWith</span><span class="token punctuation">(</span><span class="token string">"app:"</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">{</span>
     event<span class="token punctuation">.</span><span class="token function">preventDefault</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
@@ -224,12 +225,14 @@ term<span class="token punctuation">.</span><span class="token function">addEven
   <span class="token keyword">void</span> transport<span class="token punctuation">.</span>closed<span class="token punctuation">.</span><span class="token function">then</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">=></span> socket<span class="token punctuation">.</span><span class="token function">destroy</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
 <span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span></code></pre><p>The event fires once each time an embed starts, only for an embed the
 page may run: never in a frame, or under a Content-Security-Policy that
-forbids it. Add listeners before the embeds start. <code>src</code> is the
+forbids it. <code>src</code> is the
 attribute, trimmed. It is whatever the markup says and is not resolved
 against the document&#039;s URL, so check it before taking the embed.</p><p>A program that starts asynchronously passes its promise to
 <code>event.waitUntil()</code>: <code>load</code> fires once it settles, and a rejection
 fires <code>error</code> with its message, which is also how a listener refuses an
-embed the option would run.</p><p><code>transport</code> is a <a href="/guides/api/#terminaltransport"><code>TerminalTransport</code></a>,
+embed the option would run. As for <code>&quot;fetch&quot;</code>, <code>dispose()</code> waits for
+these promises too, so a start should give up once <code>transport.closed</code>
+settles.</p><p><code>transport</code> is a <a href="/guides/api/#terminaltransport"><code>TerminalTransport</code></a>,
 used as TermDOM uses one. What is particular to an embed&#039;s:</p><ul><li>What the program writes before the event, and the promises given to
 <code>waitUntil()</code>, are done is drawn after <code>load</code>.</li><li><code>closed</code> settles when the embed is done with the program: it was
 removed, <code>src</code> or <code>type</code> changed, the TermDOM was disposed, or the
