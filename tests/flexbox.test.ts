@@ -1258,3 +1258,31 @@ test("a column item that may not shrink is as tall as its content, though its ch
 		dom.dispose();
 	}
 });
+
+// css-flexbox-1 §9.4: a stretched item is clamped by its own min and
+// max cross size. A flex container as the item stretched past it.
+test("a stretched flex item stops at its max cross size, in a column and in a row", async () => {
+	const cases: Array<[string, string, string]> = [
+		[
+			"display:flex;flex-direction:column;width:30px",
+			"display:flex;max-width:8px",
+			"8x6",
+		],
+		["display:flex;height:6px", "display:flex;max-height:2px", "30x2"],
+		[
+			"display:flex;flex-direction:column;width:30px",
+			"display:flex;max-width:50%",
+			"15x2",
+		],
+	];
+	for (const [parent, child, expected] of cases) {
+		const terminal = new MockProcess({cols: 30, rows: 10});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML =
+			`<div style="${parent}"><div id="c" style="${child}">The quick brown fox jumps over</div></div>`;
+		await nextFrame(dom);
+		const box = dom.document.getElementById("c")!.getBoundingClientRect();
+		expect(`${box.width}x${box.height}`).toBe(expected);
+		dom.dispose();
+	}
+});

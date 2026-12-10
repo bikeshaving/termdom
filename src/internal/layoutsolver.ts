@@ -3218,7 +3218,13 @@ function positionCrossAxis(
 			if (
 				align === "stretch" && !crossDimDefined && !leadingAuto && !trailingAuto
 			) {
-				const targetCross = lineCross - leadingMargin - trailingMargin;
+				// css-flexbox-1 §9.4: stretched, but no wider than its max.
+				const targetCross = boundAxisWithinMinMax(
+					child,
+					cross,
+					lineCross - leadingMargin - trailingMargin,
+					containerInnerCross,
+				);
 				const currentCross = crossIsRow
 					? child.result.width
 					: child.result.height;
