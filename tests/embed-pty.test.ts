@@ -58,7 +58,7 @@ function fakeSpawner(): {spawn: PTYSpawner; children: FakeChild[]} {
 
 async function mount(
 	html: string,
-	pty: "none" | "auto" | PTYSpawner,
+	pty: "none" | "shell" | PTYSpawner,
 ): Promise<{
 	dom: TermDOM;
 	terminal: MockProcess;
@@ -69,7 +69,7 @@ async function mount(
 	const terminal = new MockProcess({cols: 40, rows: 12});
 	const dom = new TermDOM({
 		transport: terminal.transport,
-		ptyEmbeds: typeof pty === "function" ? "auto" : pty,
+		ptyEmbeds: typeof pty === "function" ? "shell" : pty,
 	});
 	const heard: string[] = [];
 	for (const type of ["load", "error", "close"]) {
@@ -121,7 +121,7 @@ test("an embed disposed with its page before its error is due fires none", async
 
 async function errorMessages(
 	html: string,
-	pty: "none" | "auto",
+	pty: "none" | "shell",
 ): Promise<{dom: TermDOM; messages: string[]}> {
 	const terminal = new MockProcess({cols: 40, rows: 12});
 	const dom =
@@ -170,7 +170,7 @@ for (const policy of [
 		const {dom, messages} = await errorMessages(
 			`<head><meta http-equiv="Content-Security-Policy" content="${policy}"></head>` +
 				`<body><embed type="application/x-pty" src="top"></body>`,
-			"auto",
+			"shell",
 		);
 		expect(messages).toEqual(["The Content-Security-Policy forbids it"]);
 		expect(children).toEqual([]);
@@ -232,7 +232,7 @@ test("a program that cannot start fires error on its embed and nothing on the wi
 	});
 	const {dom, messages} = await errorMessages(
 		`<embed type="application/x-pty" src="top">`,
-		"auto",
+		"shell",
 	);
 	expect(messages).toEqual(["no such shell"]);
 	await dom.dispose();
@@ -244,7 +244,7 @@ test("a pty embed's src reads back as the command it was given", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 12});
 	const dom = new TermDOM({
 		transport: terminal.transport,
-		ptyEmbeds: "auto",
+		ptyEmbeds: "shell",
 		url: "file:///home/user/app/",
 	});
 	const pty = dom.document.createElement("embed");
@@ -519,7 +519,7 @@ async function mountImages(
 	const output = captureRawOutput(terminal);
 	const dom = new TermDOM({
 		transport: terminal.transport,
-		ptyEmbeds: "auto",
+		ptyEmbeds: "shell",
 		colorDepth: "rgb",
 		images,
 	});
@@ -667,7 +667,7 @@ function pageSpawner(
 				transport,
 				colorDepth: "rgb",
 				csp: "img-src data:",
-				...(inner === undefined ? {} : {ptyEmbeds: "auto" as const}),
+				...(inner === undefined ? {} : {ptyEmbeds: "shell" as const}),
 			});
 			page.attach();
 			page.document.body.innerHTML = html;
@@ -701,7 +701,7 @@ for (const images of ["cells", "kitty"] as const) {
 		const output = captureRawOutput(terminal);
 		const dom = new TermDOM({
 			transport: terminal.transport,
-			ptyEmbeds: "auto",
+			ptyEmbeds: "shell",
 			colorDepth: "rgb",
 			images,
 		});
@@ -754,7 +754,7 @@ test("a TermDOM page in an embed has its image drawn in kitty graphics once the 
 	const output = captureRawOutput(terminal);
 	const dom = new TermDOM({
 		transport: terminal.transport,
-		ptyEmbeds: "auto",
+		ptyEmbeds: "shell",
 		colorDepth: "rgb",
 		images: "auto",
 	});
@@ -1033,7 +1033,7 @@ test("with ptyEmbeds: \"auto\", Bun runs the command in its own pseudo-terminal"
 	}
 	const {dom, terminal, heard} = await mount(
 		`<embed type="application/x-pty" src="stty size; printf '\\033[1mdone'" width="20" height="3">`,
-		"auto",
+		"shell",
 	);
 	await until(() => heard.includes("close"));
 	await settle(dom);
@@ -1148,7 +1148,7 @@ test("what the program puts on the clipboard goes to the terminal's, and what it
 		{ask: "\x1b]52;c;?\x07", reply: "\x1b]52;c;cGFzdGVk\x07"},
 	]);
 	const output = captureRawOutput(terminal);
-	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "auto"});
+	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "shell"});
 	dom.document.body.innerHTML =
 		`<embed type="application/x-pty" src="sh" width="10" height="2">`;
 	await nextFrame(dom);
@@ -1227,7 +1227,7 @@ async function mountUnanswered(
 			held.push(data);
 		}
 	};
-	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "auto"});
+	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "shell"});
 	dom.document.body.innerHTML = html;
 	dom.attach();
 	await until(() => children.length > 0 && held !== null);
@@ -1343,7 +1343,7 @@ test("a TermDOM page in an embed and the embed agree on how wide a cluster is", 
 	const {spawn, pages} = pageSpawner(`<pre>${CLUSTERS}</pre>`);
 	replaceSpawner(spawn);
 	const terminal = new MockProcess({cols: 40, rows: 12});
-	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "auto"});
+	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "shell"});
 	dom.document.body.innerHTML =
 		`<embed type="application/x-pty" src="page" width="20" height="2">`;
 	await nextFrame(dom);
@@ -1570,7 +1570,7 @@ test("an embed in the starting markup starts once the page is attached", async (
 	const terminal = new MockProcess({cols: 40, rows: 12});
 	const dom = new TermDOM({
 		transport: terminal.transport,
-		ptyEmbeds: "auto",
+		ptyEmbeds: "shell",
 		html: `<embed type="application/x-pty" src="top" width="10" height="2">`,
 	});
 	await settle(dom);
@@ -1659,10 +1659,10 @@ test("with scrollback=\"0\", the wheel passes to the page", async () => {
 	await dom.dispose();
 });
 
-test("the ptyEmbeds option takes none, auto or a function, and throws on anything else", () => {
+test("the ptyEmbeds option takes none, shell or a function, and throws on anything else", () => {
 	for (const value of [true, "pty", {readable: null}, null]) {
-		expect(() => new TermDOM({ptyEmbeds: value as unknown as "auto"})).toThrow(
-			new TypeError('ptyEmbeds must be "none", "auto" or a function'),
+		expect(() => new TermDOM({ptyEmbeds: value as unknown as "shell"})).toThrow(
+			new TypeError('ptyEmbeds must be "none", "shell" or a function'),
 		);
 	}
 	expect(() => new TermDOM({ptyEmbeds: () => {}})).not.toThrow();
@@ -2210,4 +2210,17 @@ test("what a program with no box writes adds nothing to the frames and bytes of 
 	);
 	expect(alone.frames).toBeGreaterThanOrEqual(12);
 	expect(beside).toEqual(alone);
+});
+
+test("\"auto\", the old name for \"shell\", still runs the program", async () => {
+	const {spawn, children} = fakeSpawner();
+	replaceSpawner(spawn);
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "auto"});
+	dom.document.body.innerHTML =
+		`<embed type="application/x-pty" src="top" width="10" height="2">`;
+	await nextFrame(dom);
+	await until(() => children.length === 1);
+	expect(children.length).toBe(1);
+	await dom.dispose();
 });

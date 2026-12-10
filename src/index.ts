@@ -352,10 +352,12 @@ export interface TermDOMOptions {
 	 *
 	 * - `"none"` (the default): it runs nothing and fires `error`. Markup
 	 *   from anywhere else, such as email, must never start a program.
-	 * - `"auto"`: it runs `src` with `/bin/sh -c` in a pseudo-terminal:
+	 * - `"shell"`: it runs `src` with `/bin/sh -c` in a pseudo-terminal:
 	 *   Bun's own, or on Node the node-pty package when it is installed.
 	 *   Where there is none, such as on Deno or on Windows, it fires
 	 *   `error`.
+	 * - `"auto"`: deprecated, the name `"shell"` had in 0.2.8. It will be
+	 *   removed in a later release.
 	 * - a function: it runs no process. The function is called for each
 	 *   embed as it starts, with its `src` and the embed as a
 	 *   `TerminalTransport`, the program's terminal: what the program
@@ -364,7 +366,7 @@ export interface TermDOMOptions {
 	 *   Another TermDOM takes it as its `transport`; a socket or a remote
 	 *   session is piped to its streams. The program ends with `close()`.
 	 *   The embed is an xterm-256color terminal to it. Throwing or
-	 *   rejecting fires `error`, and never falls back to `"auto"`. The
+	 *   rejecting fires `error`, and never falls back to `"shell"`. The
 	 *   `src` comes from markup, so the function decides what it may
 	 *   name.
 	 *
@@ -375,6 +377,7 @@ export interface TermDOMOptions {
 	 * release.
 	 */
 	ptyEmbeds?: "none" |
+		"shell" |
 		"auto" |
 		((src: string, transport: TerminalTransport) => void | Promise<void>);
 
@@ -515,13 +518,13 @@ function toPTYSpawner(
 	if (option === undefined || option === "none") {
 		return "none";
 	}
-	if (option === "auto") {
+	if (option === "shell" || option === "auto") {
 		return findSpawner() ?? "unavailable";
 	}
 	if (typeof option === "function") {
 		return spawnerFromFunction(option as PTYEmbedRunner);
 	}
-	throw new TypeError('ptyEmbeds must be "none", "auto" or a function');
+	throw new TypeError('ptyEmbeds must be "none", "shell" or a function');
 }
 
 function toUserAgentStyles(option: unknown): string {

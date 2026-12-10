@@ -13,7 +13,7 @@ import {TermDOM} from "@b9g/termdom";
 
 const file = join(mkdtempSync(join(tmpdir(), "vim-chat-")), "message.txt");
 
-const term = new TermDOM({ptyEmbeds: "auto"});
+const term = new TermDOM({ptyEmbeds: "shell"});
 term.attach();
 const {document} = term;
 

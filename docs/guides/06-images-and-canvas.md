@@ -395,13 +395,13 @@ Removing the embed or its `src` stops the program.
 Nothing runs unless the `ptyEmbeds` option allows it:
 
 ```ts
-new TermDOM({ptyEmbeds: "auto"});
+new TermDOM({ptyEmbeds: "shell"});
 ```
 
 Leave it off for untrusted markup: any embed in the document runs its
 command, however it got there.
 
-Under `"auto"`, Bun uses its own pseudo-terminal and Node uses
+Under `"shell"`, Bun uses its own pseudo-terminal and Node uses
 `node-pty` if it is installed. The program gets the process's
 environment and working directory, with `TERM` set to `xterm-256color`.
 It needs `/bin/sh`, so nothing runs on Windows.
@@ -457,7 +457,7 @@ The function is called once each time an embed starts. `src` is the
 attribute, trimmed. It is whatever the markup says and is not resolved
 against the document's URL. Treat it as untrusted: parse it, and throw
 for what you don't serve. A throw or a rejected promise fires `error`.
-A function never falls back to `"auto"`.
+A function never falls back to `"shell"`.
 
 `transport` is a [`TerminalTransport`](/guides/api/#terminaltransport),
 used as TermDOM uses one. What is particular to an embed's:
@@ -471,7 +471,7 @@ used as TermDOM uses one. What is particular to an embed's:
   `writable` ends it cleanly with status 0; aborting it, with status 1.
 - `readable` queues until the program reads it, without bound.
 
-The embed is an xterm-256color terminal, as under `"auto"`. The program
+The embed is an xterm-256color terminal, as under `"shell"`. The program
 gets no environment or working directory, and asks for pixel sizes and
 colors with the usual queries.
 

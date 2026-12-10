@@ -97,7 +97,7 @@ interface Mounted {
 
 async function mount(
 	html: string,
-	ptyEmbeds: Runner | "auto",
+	ptyEmbeds: Runner | "shell",
 ): Promise<Mounted> {
 	let spawned = 0;
 	const system: PTYSpawner = () => {
@@ -546,12 +546,13 @@ test("each embed gets a call and a terminal of its own, and an embed that may ru
 	await dom.dispose();
 });
 
-test('a function is one page\'s own: a page with "auto" beside it runs the system\'s program', async () => {
+test('a function is one page\'s own: a page with "shell" beside it runs the system\'s program', async () => {
 	const {run, runs} = programs();
 	const {dom, types, spawned} = await mount(EMBED, run);
 	await until(() => types().includes("load"));
 	const terminal = new MockProcess({cols: 40, rows: 12});
-	const other = new TermDOM({transport: terminal.transport, ptyEmbeds: "auto"});
+	const other =
+		new TermDOM({transport: terminal.transport, ptyEmbeds: "shell"});
 	other.document.body.innerHTML = EMBED;
 	await nextFrame(other);
 	await until(() => spawned() === 1);
