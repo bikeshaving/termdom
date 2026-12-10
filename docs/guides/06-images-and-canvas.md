@@ -412,11 +412,24 @@ so does one in a document whose Content-Security-Policy has
 
 ### Your own programs
 
-`ptyEmbeds` also takes a function. It runs no process: the function is
+`ptyEmbeds` also takes a function, which decides each embed. It is
 called with the embed's `src` and the embed itself as a
 `TerminalTransport`, the same type TermDOM's own `transport` option
-takes. The program behind it can be another TermDOM in the same
-process, a socket, or an SSH channel.
+takes, and runs the program on it: another TermDOM in the same
+process, a socket, or an SSH channel. It can also answer as the option
+would for that one embed: `"shell"` runs `src` as `ptyEmbeds: "shell"`
+does, and `"none"` runs nothing.
+
+```ts
+new TermDOM({
+  ptyEmbeds: (src, transport) => {
+    if (src.startsWith("app:")) {
+      return runOwn(src, transport);
+    }
+    return trusted(src) ? "shell" : "none";
+  },
+});
+```
 
 Another TermDOM takes the embed as its transport:
 
@@ -456,8 +469,9 @@ new TermDOM({
 The function is called once each time an embed starts. `src` is the
 attribute, trimmed. It is whatever the markup says and is not resolved
 against the document's URL. Treat it as untrusted: parse it, and throw
-for what you don't serve. A throw or a rejected promise fires `error`.
-A function never falls back to `"shell"`.
+for what you don't serve, or answer `"none"`. A throw, a rejected
+promise or `"none"` fires `error`. A function that answers `"shell"` or
+`"none"` leaves `transport` alone.
 
 `transport` is a [`TerminalTransport`](/guides/api/#terminaltransport),
 used as TermDOM uses one. What is particular to an embed's:

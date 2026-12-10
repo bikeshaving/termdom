@@ -228,28 +228,87 @@ export function spawnerFromFunction(run: PTYEmbedRunner): PTYSpawner {
 					exit(typeof status === "number" ? status : 0, null), 0);
 			},
 		};
+		// The system's program, when the function answers "shell" for the
+		// embed, and what was sent before it said so.
+		let shell: PTYProcess | null = null;
+		let early: string[] | null = [];
 		const start = async () => {
+			let answer: unknown;
 			try {
-				await run(src, terminal);
+				answer = await run(src, terminal);
 			} catch (error) {
 				release();
 				throw error;
 			}
+			if (answer === "none") {
+				release();
+				throw new Error('The ptyEmbeds function returned "none"');
+			}
+			if (answer === "shell" || answer === "auto") {
+				const sent = early ?? [];
+				early = null;
+				const spawn = findSpawner();
+				if (spawn === null) {
+					release();
+					throw new Error("This runtime has no pseudo-terminal");
+				}
+				if (done) {
+					return;
+				}
+				// The terminal it was handed is not the program's.
+				release();
+				done = false;
+				shell = spawn(src, {
+					cols: size.cols,
+					rows: size.rows,
+					onData,
+					onExit: (code, signal) => {
+						if (!done) {
+							done = true;
+							onExit(code, signal);
+						}
+					},
+				});
+				for (const data of sent) {
+					shell.write(data);
+				}
+				await shell.started;
+				return;
+			}
+			early = null;
 			markStarted();
 		};
 		return {
 			write: (data) => {
-				if (!done && data !== "") {
+				if (shell !== null) {
+					if (!done) {
+						shell.write(data);
+					}
+				} else if (!done && data !== "") {
+					early?.push(data);
 					input.enqueue(data);
 				}
 			},
 			resize: (newCols, newRows) => {
 				size = {cols: newCols, rows: newRows};
-				if (!done) {
+				if (shell !== null) {
+					if (!done) {
+						shell.resize(newCols, newRows);
+					}
+				} else if (!done) {
 					resizes.enqueue({cols: newCols, rows: newRows});
 				}
 			},
-			kill: release,
+			kill: () => {
+				if (shell !== null) {
+					if (!done) {
+						done = true;
+						shell.kill();
+					}
+				} else {
+					release();
+				}
+			},
 			started: start(),
 		};
 	};

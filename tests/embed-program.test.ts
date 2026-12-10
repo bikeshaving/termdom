@@ -16,7 +16,7 @@ import {findCollector, MockProcess, nextFrame, until} from "./test-utils.js";
 type Runner = (
 	src: string,
 	transport: TerminalTransport,
-) => void | Promise<void>;
+) => void | "none" | "shell" | Promise<void | "none" | "shell">;
 
 // One program: what it read from its terminal, the sizes it was told, and
 // whether its terminal closed under it.
@@ -676,5 +676,83 @@ test(`${CYCLES} embeds made and removed close ${CYCLES} terminals once each and 
 		}
 		expect(held).toBeLessThanOrEqual(2);
 	}
+	await dom.dispose();
+});
+
+// A system pseudo-terminal that records what it was asked to run.
+function recordingShell(): {
+	commands: string[];
+	written: string[];
+	sizes: Array<[number, number]>;
+} {
+	const record = {
+		commands: [] as string[],
+		written: [] as string[],
+		sizes: [] as Array<[number, number]>,
+	};
+	replaceSpawner((command, {cols, rows, onData}) => {
+		record.commands.push(command);
+		record.sizes.push([cols, rows]);
+		onData(`ran ${command}`);
+		return {
+			write: (data) => record.written.push(data),
+			resize: (newCols, newRows) => record.sizes.push([newCols, newRows]),
+			kill() {},
+		};
+	});
+	return record;
+}
+
+test("a function answers \"shell\" for an embed it leaves to the system, and \"none\" for one it refuses", async () => {
+	const {run, runs} = programs();
+	const {dom, terminal, document, heard, types} = await mount(
+		"",
+		(src, transport) => {
+			if (src.startsWith("app:")) {
+				return run(src, transport);
+			}
+			return src === "top" ? "shell" : "none";
+		},
+	);
+	const shell = recordingShell();
+	document.body.innerHTML =
+		`<embed type="application/x-pty" src="app:own" width="10" height="1" style="display: block">` +
+		`<embed type="application/x-pty" src="top" width="10" height="1" style="display: block">` +
+		`<embed type="application/x-pty" src="rm" width="10" height="1" style="display: block">`;
+	await until(() => types().length >= 3);
+	await settle(dom);
+	expect(runs.map((each) => each.src)).toEqual(["app:own"]);
+	expect(shell.commands).toEqual(["top"]);
+	expect(shell.sizes[0]).toEqual([10, 1]);
+	expect(rowText(terminal, 1)).toBe("ran top");
+	expect(types().sort()).toEqual(["error", "load", "load"]);
+	const refused = heard.find((event) => event.type === "error") as ErrorEvent;
+	expect(refused.message).toBe('The ptyEmbeds function returned "none"');
+	const embeds = document.querySelectorAll("embed");
+	embeds[1].postMessage("q");
+	expect(shell.written).toEqual(["q"]);
+	expect(runs[0].written).toEqual([]);
+	await dom.dispose();
+});
+
+test("what is sent while a function decides reaches the system's program it answers \"shell\" for", async () => {
+	let answer!: () => void;
+	const {dom, document, types} = await mount("", () =>
+		new Promise<"shell">((resolve) => {
+			answer = () => resolve("shell");
+		}));
+	const shell = recordingShell();
+	document.body.innerHTML =
+		`<embed type="application/x-pty" src="top" width="10" height="1">`;
+	await until(() => answer !== undefined);
+	const embed = document.querySelector("embed")!;
+	embed.postMessage("a");
+	embed.setAttribute("width", "12");
+	await settle(dom);
+	answer();
+	await until(() => types().includes("load"));
+	expect(shell.commands).toEqual(["top"]);
+	expect(shell.sizes[0]).toEqual([12, 1]);
+	expect(shell.written).toEqual(["a"]);
 	await dom.dispose();
 });

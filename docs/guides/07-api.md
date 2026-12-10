@@ -82,14 +82,15 @@ Options:
   context. With `"none"`, `getContext("2d")` returns `null`. The
   `"termdom-cellgrid"` context always works, but its `drawImage()`
   draws nothing under `"none"`.
-- `ptyEmbeds?: "none" | "shell" | ((src, transport) => void | Promise<void>)`:
+- `ptyEmbeds?: "none" | "shell" | ((src, transport) => void | "none" | "shell")`:
   whether `<embed type="application/x-pty">` runs a program. `"none"`
   (default) runs nothing. `"shell"` runs `src` as a shell command;
   `"auto"`, its name in 0.2.8, still works but is deprecated. Enable it
-  only for trusted markup. A function runs no process: it gets
-  `src` and the embed as a `TerminalTransport` for its program, and
-  throws to refuse. `src` comes from markup, so the function must check
-  it. Experimental; see the images and canvas guide.
+  only for trusted markup. A function decides each embed: it gets `src`
+  and the embed as a `TerminalTransport` and runs the program on it, or
+  answers `"shell"` or `"none"` for that embed, or throws. It may return
+  a promise. `src` comes from markup, so the function must check it.
+  Experimental; see the images and canvas guide.
 - `colorDepth?: "auto" | ColorDepth`: `24`, `8`, or `4` bits, or
   `"rgb"`, `"256"`, or `"ansi"`. `"auto"` (default) asks the terminal.
   See "Color depth" in the styling guide.

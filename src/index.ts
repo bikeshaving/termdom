@@ -365,10 +365,11 @@ export interface TermDOMOptions {
 	 *   out of it, and `closed` settles when the embed is done with it.
 	 *   Another TermDOM takes it as its `transport`; a socket or a remote
 	 *   session is piped to its streams. The program ends with `close()`.
-	 *   The embed is an xterm-256color terminal to it. Throwing or
-	 *   rejecting fires `error`, and never falls back to `"shell"`. The
-	 *   `src` comes from markup, so the function decides what it may
-	 *   name.
+	 *   The embed is an xterm-256color terminal to it. Returning
+	 *   `"shell"` runs that embed as `"shell"` would, and returning
+	 *   `"none"` runs nothing, so one function can decide each embed.
+	 *   Throwing or rejecting fires `error`. The `src` comes from markup,
+	 *   so the function decides what it may name.
 	 *
 	 * Only the page runs programs, never a frame. Any other value throws
 	 * a TypeError.
@@ -379,7 +380,8 @@ export interface TermDOMOptions {
 	ptyEmbeds?: "none" |
 		"shell" |
 		"auto" |
-		((src: string, transport: TerminalTransport) => void | Promise<void>);
+		((src: string, transport: TerminalTransport) =>
+			void | "none" | "shell" | Promise<void | "none" | "shell">);
 
 	/**
 	 * The colors the terminal shows, in the bits `screen.colorDepth`
