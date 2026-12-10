@@ -51,14 +51,15 @@ whether the terminal supports it (TermDOM still checks for tmux),
 and <code>&quot;none&quot;</code> loads nothing and shows <code>alt</code> text.</p></li><li><p><code>canvas?: &quot;auto&quot; | &quot;cells&quot; | &quot;kitty&quot; | &quot;none&quot;</code>: the same for the <code>&quot;2d&quot;</code>
 context. With <code>&quot;none&quot;</code>, <code>getContext(&quot;2d&quot;)</code> returns <code>null</code>. The
 <code>&quot;termdom-cellgrid&quot;</code> context always works, but its <code>drawImage()</code>
-draws nothing under <code>&quot;none&quot;</code>.</p></li><li><p><code>ptyEmbeds?: &quot;none&quot; | &quot;shell&quot; | ((src, transport) =&gt; void | Promise&lt;void&gt;)</code>:
+draws nothing under <code>&quot;none&quot;</code>.</p></li><li><p><code>ptyEmbeds?: &quot;none&quot; | &quot;shell&quot; | ((src, transport) =&gt; void | &quot;none&quot; | &quot;shell&quot;)</code>:
 whether <code>&lt;embed type=&quot;application/x-pty&quot;&gt;</code> runs a program. <code>&quot;none&quot;</code>
 (default) runs nothing. <code>&quot;shell&quot;</code> runs <code>src</code> as a shell command;
 <code>&quot;auto&quot;</code>, its name in 0.2.8, still works but is deprecated. Enable it
-only for trusted markup. A function runs no process: it gets
-<code>src</code> and the embed as a <code>TerminalTransport</code> for its program, and
-throws to refuse. <code>src</code> comes from markup, so the function must check
-it. Experimental; see the images and canvas guide.</p></li><li><p><code>colorDepth?: &quot;auto&quot; | ColorDepth</code>: <code>24</code>, <code>8</code>, or <code>4</code> bits, or
+only for trusted markup. A function decides each embed: it gets <code>src</code>
+and the embed as a <code>TerminalTransport</code> and runs the program on it, or
+answers <code>&quot;shell&quot;</code> or <code>&quot;none&quot;</code> for that embed, or throws. It may return
+a promise. <code>src</code> comes from markup, so the function must check it.
+Experimental; see the images and canvas guide.</p></li><li><p><code>colorDepth?: &quot;auto&quot; | ColorDepth</code>: <code>24</code>, <code>8</code>, or <code>4</code> bits, or
 <code>&quot;rgb&quot;</code>, <code>&quot;256&quot;</code>, or <code>&quot;ansi&quot;</code>. <code>&quot;auto&quot;</code> (default) asks the terminal.
 See &quot;Color depth&quot; in the styling guide.</p></li><li><p><code>colorScheme?: &quot;auto&quot; | &quot;light&quot; | &quot;dark&quot;</code>: whether the terminal&#039;s
 background is light or dark, as <code>prefers-color-scheme</code> reports it.

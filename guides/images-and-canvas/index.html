@@ -184,11 +184,20 @@ command, however it got there.</p><p>Under <code>&quot;shell&quot;</code>, Bun u
 environment and working directory, with <code>TERM</code> set to <code>xterm-256color</code>.
 It needs <code>/bin/sh</code>, so nothing runs on Windows.</p><p>Only the page runs programs. An embed in an iframe fires <code>error</code>, and
 so does one in a document whose Content-Security-Policy has
-<code>object-src &#039;none&#039;</code>, or <code>default-src &#039;none&#039;</code> and no <code>object-src</code>.</p><h3 id="your-own-programs">Your own programs <a class="heading-anchor" href="#your-own-programs">#</a></h3><p><code>ptyEmbeds</code> also takes a function. It runs no process: the function is
+<code>object-src &#039;none&#039;</code>, or <code>default-src &#039;none&#039;</code> and no <code>object-src</code>.</p><h3 id="your-own-programs">Your own programs <a class="heading-anchor" href="#your-own-programs">#</a></h3><p><code>ptyEmbeds</code> also takes a function, which decides each embed. It is
 called with the embed&#039;s <code>src</code> and the embed itself as a
 <code>TerminalTransport</code>, the same type TermDOM&#039;s own <code>transport</code> option
-takes. The program behind it can be another TermDOM in the same
-process, a socket, or an SSH channel.</p><p>Another TermDOM takes the embed as its transport:</p><pre class="language-typescript"><code class="language-typescript"><span class="token keyword">new</span> <span class="token class-name">TermDOM</span><span class="token punctuation">(</span><span class="token punctuation">{</span>
+takes, and runs the program on it: another TermDOM in the same
+process, a socket, or an SSH channel. It can also answer as the option
+would for that one embed: <code>&quot;shell&quot;</code> runs <code>src</code> as <code>ptyEmbeds: &quot;shell&quot;</code>
+does, and <code>&quot;none&quot;</code> runs nothing.</p><pre class="language-typescript"><code class="language-typescript"><span class="token keyword">new</span> <span class="token class-name">TermDOM</span><span class="token punctuation">(</span><span class="token punctuation">{</span>
+  <span class="token function-variable function">ptyEmbeds</span><span class="token operator">:</span> <span class="token punctuation">(</span>src<span class="token punctuation">,</span> transport<span class="token punctuation">)</span> <span class="token operator">=></span> <span class="token punctuation">{</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>src<span class="token punctuation">.</span><span class="token function">startsWith</span><span class="token punctuation">(</span><span class="token string">"app:"</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">{</span>
+      <span class="token keyword">return</span> <span class="token function">runOwn</span><span class="token punctuation">(</span>src<span class="token punctuation">,</span> transport<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">}</span>
+    <span class="token keyword">return</span> <span class="token function">trusted</span><span class="token punctuation">(</span>src<span class="token punctuation">)</span> <span class="token operator">?</span> <span class="token string">"shell"</span> <span class="token operator">:</span> <span class="token string">"none"</span><span class="token punctuation">;</span>
+  <span class="token punctuation">}</span><span class="token punctuation">,</span>
+<span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span></code></pre><p>Another TermDOM takes the embed as its transport:</p><pre class="language-typescript"><code class="language-typescript"><span class="token keyword">new</span> <span class="token class-name">TermDOM</span><span class="token punctuation">(</span><span class="token punctuation">{</span>
   <span class="token function-variable function">ptyEmbeds</span><span class="token operator">:</span> <span class="token punctuation">(</span>src<span class="token punctuation">,</span> transport<span class="token punctuation">)</span> <span class="token operator">=></span> <span class="token punctuation">{</span>
     <span class="token keyword">const</span> page <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">TermDOM</span><span class="token punctuation">(</span><span class="token punctuation">{</span>transport<span class="token punctuation">,</span> html<span class="token operator">:</span> pages<span class="token punctuation">[</span>src<span class="token punctuation">]</span><span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
     <span class="token keyword">void</span> page<span class="token punctuation">.</span><span class="token function">attach</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
@@ -214,8 +223,9 @@ process, a socket, or an SSH channel.</p><p>Another TermDOM takes the embed as i
 <span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span></code></pre><p>The function is called once each time an embed starts. <code>src</code> is the
 attribute, trimmed. It is whatever the markup says and is not resolved
 against the document&#039;s URL. Treat it as untrusted: parse it, and throw
-for what you don&#039;t serve. A throw or a rejected promise fires <code>error</code>.
-A function never falls back to <code>&quot;shell&quot;</code>.</p><p><code>transport</code> is a <a href="/guides/api/#terminaltransport"><code>TerminalTransport</code></a>,
+for what you don&#039;t serve, or answer <code>&quot;none&quot;</code>. A throw, a rejected
+promise or <code>&quot;none&quot;</code> fires <code>error</code>. A function that answers <code>&quot;shell&quot;</code> or
+<code>&quot;none&quot;</code> leaves <code>transport</code> alone.</p><p><code>transport</code> is a <a href="/guides/api/#terminaltransport"><code>TerminalTransport</code></a>,
 used as TermDOM uses one. What is particular to an embed&#039;s:</p><ul><li>What the program writes before the function returns, or its promise
 settles, is drawn after <code>load</code>.</li><li><code>closed</code> settles when the embed is done with the program: it was
 removed, <code>src</code> or <code>type</code> changed, the TermDOM was disposed, or the
