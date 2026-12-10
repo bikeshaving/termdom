@@ -51,15 +51,11 @@ whether the terminal supports it (TermDOM still checks for tmux),
 and <code>&quot;none&quot;</code> loads nothing and shows <code>alt</code> text.</p></li><li><p><code>canvas?: &quot;auto&quot; | &quot;cells&quot; | &quot;kitty&quot; | &quot;none&quot;</code>: the same for the <code>&quot;2d&quot;</code>
 context. With <code>&quot;none&quot;</code>, <code>getContext(&quot;2d&quot;)</code> returns <code>null</code>. The
 <code>&quot;termdom-cellgrid&quot;</code> context always works, but its <code>drawImage()</code>
-draws nothing under <code>&quot;none&quot;</code>.</p></li><li><p><code>ptyEmbeds?: &quot;none&quot; | &quot;shell&quot; | ((src, transport) =&gt; void | &quot;none&quot; | &quot;shell&quot;)</code>:
-whether <code>&lt;embed type=&quot;application/x-pty&quot;&gt;</code> runs a program. <code>&quot;none&quot;</code>
-(default) runs nothing. <code>&quot;shell&quot;</code> runs <code>src</code> as a shell command;
-<code>&quot;auto&quot;</code>, its name in 0.2.8, still works but is deprecated. Enable it
-only for trusted markup. A function decides each embed: it gets <code>src</code>
-and the embed as a <code>TerminalTransport</code> and runs the program on it, or
-answers <code>&quot;shell&quot;</code> or <code>&quot;none&quot;</code> for that embed, or throws. It may return
-a promise. <code>src</code> comes from markup, so the function must check it.
-Experimental; see the images and canvas guide.</p></li><li><p><code>colorDepth?: &quot;auto&quot; | ColorDepth</code>: <code>24</code>, <code>8</code>, or <code>4</code> bits, or
+draws nothing under <code>&quot;none&quot;</code>.</p></li><li><p><code>ptyEmbeds?: &quot;none&quot; | &quot;shell&quot;</code>: whether <code>&lt;embed type=&quot;application/x-pty&quot;&gt;</code>
+runs a program that no <code>&quot;ptyembed&quot;</code> listener takes. <code>&quot;none&quot;</code> (default)
+runs nothing. <code>&quot;shell&quot;</code> runs <code>src</code> as a shell command; <code>&quot;auto&quot;</code>, its
+name in 0.2.8, still works but is deprecated. Enable it only for
+trusted markup. Experimental; see the images and canvas guide.</p></li><li><p><code>colorDepth?: &quot;auto&quot; | ColorDepth</code>: <code>24</code>, <code>8</code>, or <code>4</code> bits, or
 <code>&quot;rgb&quot;</code>, <code>&quot;256&quot;</code>, or <code>&quot;ansi&quot;</code>. <code>&quot;auto&quot;</code> (default) asks the terminal.
 See &quot;Color depth&quot; in the styling guide.</p></li><li><p><code>colorScheme?: &quot;auto&quot; | &quot;light&quot; | &quot;dark&quot;</code>: whether the terminal&#039;s
 background is light or dark, as <code>prefers-color-scheme</code> reports it.
@@ -117,7 +113,13 @@ with <code>respondWith()</code>:</p><pre class="language-typescript"><code class
 term<span class="token punctuation">.</span><span class="token function">addEventListener</span><span class="token punctuation">(</span><span class="token string">"fetch"</span><span class="token punctuation">,</span> <span class="token punctuation">(</span>event<span class="token punctuation">)</span> <span class="token operator">=></span> <span class="token punctuation">{</span>
   event<span class="token punctuation">.</span><span class="token function">respondWith</span><span class="token punctuation">(</span><span class="token function">fetch</span><span class="token punctuation">(</span>event<span class="token punctuation">.</span>request<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
 <span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span></code></pre><p>Blocked loads fire <code>securitypolicyviolation</code> at the element instead.
-The images guide covers both.</p><h3 id="term-measurecell"><code>term.measureCell()</code> <a class="heading-anchor" href="#term-measurecell">#</a></h3><p>Resolves to the terminal&#039;s cell size in its own pixels, <code>{width,
+The images guide covers both.</p><h3 id="term-addeventlistener-ptyembed-listener"><code>term.addEventListener(&quot;ptyembed&quot;, listener)</code> <a class="heading-anchor" href="#term-addeventlistener-ptyembed-listener">#</a></h3><p>Each <code>&lt;embed type=&quot;application/x-pty&quot;&gt;</code> the page may run fires a
+<code>&quot;ptyembed&quot;</code> event, a <code>PTYEmbedEvent</code>, as it starts. A listener that
+calls <code>preventDefault()</code> runs the program on <code>event.transport</code>, a
+<code>TerminalTransport</code>, and passes a start that takes time to
+<code>event.waitUntil()</code>. <code>event.src</code> comes from markup, so check it. Embeds
+no listener takes go to the <code>ptyEmbeds</code> option. Experimental; see the
+images and canvas guide.</p><h3 id="term-measurecell"><code>term.measureCell()</code> <a class="heading-anchor" href="#term-measurecell">#</a></h3><p>Resolves to the terminal&#039;s cell size in its own pixels, <code>{width,
 height}</code>, whatever <code>cellSize</code> says. Resolves to <code>null</code> with no terminal
 to ask (before <code>attach()</code>, after <code>dispose()</code>, or when output isn&#039;t a
 terminal) or no answer. Most terminals answer XTWINOPS 16; the Linux
@@ -242,7 +244,7 @@ own window and log. Two things are shared by the whole process:</p><ul><li>Globa
 <code>document</code> to its framework instead, such as
 <code>createRoot(term.document.body)</code>.</li><li>Unhandled rejections, which end the process on Node. Listen with
 <code>process.on(&quot;unhandledRejection&quot;, ...)</code> to survive them.</li></ul><h2 id="other-exports">Other exports <a class="heading-anchor" href="#other-exports">#</a></h2><p>Besides <code>TermDOM</code>, <code>installGlobals</code>, <code>transportFromProcess</code>, and
-<code>transportFromSSH</code>, the package exports:</p><ul><li><code>FetchEvent</code>, <code>ExtendableEvent</code>, and <code>FetchEventInit</code>, for <code>&quot;fetch&quot;</code>.</li><li><code>CellChangeEvent</code> and <code>CellChangeEventInit</code>, for <code>&quot;cellchange&quot;</code>.</li><li>The types <code>TermDOMOptions</code>, <code>TermDOMEventMap</code>, <code>CellSize</code>,
+<code>transportFromSSH</code>, the package exports:</p><ul><li><code>FetchEvent</code>, <code>ExtendableEvent</code>, and <code>FetchEventInit</code>, for <code>&quot;fetch&quot;</code>.</li><li><code>PTYEmbedEvent</code> and <code>PTYEmbedEventInit</code>, for <code>&quot;ptyembed&quot;</code>.</li><li><code>CellChangeEvent</code> and <code>CellChangeEventInit</code>, for <code>&quot;cellchange&quot;</code>.</li><li>The types <code>TermDOMOptions</code>, <code>TermDOMEventMap</code>, <code>CellSize</code>,
 <code>ColorDepth</code>, <code>TerminalTransport</code>, <code>TerminalCloseInfo</code>,
 <code>TerminalSize</code>, <code>ProcessLike</code>, and <code>SSHSessionLike</code>.</li><li><code>CanvasCellGridContext</code>, the experimental <code>&quot;termdom-cellgrid&quot;</code>
 context&#039;s type.</li></ul><p>Members added to the transport and process types later will be
