@@ -90,7 +90,7 @@ test("arrows change the selection in place, skipping disabled options", async ()
 	dom.dispose();
 });
 
-test("a focused select lines both edges of its field", async () => {
+test("a focused select is drawn inverse, with no outline", async () => {
 	const terminal = new MockProcess({rows: 4, cols: 40});
 	const dom = new TermDOM({transport: terminal.transport});
 	const {document} = dom;
@@ -99,12 +99,13 @@ test("a focused select lines both edges of its field", async () => {
 	await nextFrame(dom);
 	const cellAt = (row: number, col: number) =>
 		(terminal as any).terminal.buffer.active.getLine(row).getCell(col);
-	expect(cellAt(0, 0).isUnderline()).toBeFalsy();
+	expect(cellAt(0, 0).isInverse()).toBeFalsy();
 
 	select.focus();
 	await nextFrame(dom);
-	expect(cellAt(0, 0).isUnderline()).toBeTruthy();
-	expect(cellAt(0, 0).isOverline()).toBeTruthy();
+	expect(cellAt(0, 0).isInverse()).toBeTruthy();
+	expect(cellAt(0, 0).isUnderline()).toBeFalsy();
+	expect(cellAt(0, 0).isOverline()).toBeFalsy();
 
 	dom.dispose();
 });

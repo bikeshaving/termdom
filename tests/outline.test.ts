@@ -64,7 +64,7 @@ test("focusing an element outlines it without moving its content", async () => {
 	dom.dispose();
 });
 
-test("focus shows the cursor on a text field and an outline on other controls", async () => {
+test("focus shows the cursor on a text field and inverts another control", async () => {
 	const focus = async (html: string) => {
 		const terminal = new MockProcess({cols: 30, rows: 3});
 		const dom = new TermDOM({transport: terminal.transport});
@@ -78,21 +78,24 @@ test("focus shows the cursor on a text field and an outline on other controls", 
 		const result = {
 			cursor: output.lastIndexOf("\x1b[?25h") > output.lastIndexOf("\x1b[?25l"),
 			outlined: Boolean(cell.isOverline()) && Boolean(cell.isUnderline()),
+			inverse: Boolean(cell.isInverse()),
 		};
 		dom.dispose();
 		return result;
 	};
 
 	expect(await focus("<input id=\"control\" value=\"hi\">"))
-		.toEqual({cursor: true, outlined: false});
+		.toEqual({cursor: true, outlined: false, inverse: false});
 	expect(await focus("<textarea id=\"control\" rows=\"1\"></textarea>"))
-		.toEqual({cursor: true, outlined: false});
+		.toEqual({cursor: true, outlined: false, inverse: false});
 	expect(await focus("<input id=\"control\" type=\"checkbox\">"))
-		.toEqual({cursor: false, outlined: true});
+		.toEqual({cursor: false, outlined: false, inverse: true});
 	expect(await focus("<input id=\"control\" type=\"submit\" value=\"Go\">"))
-		.toEqual({cursor: false, outlined: true});
+		.toEqual({cursor: false, outlined: false, inverse: true});
 	expect(await focus("<select id=\"control\"><option>one</option></select>"))
-		.toEqual({cursor: false, outlined: true});
+		.toEqual({cursor: false, outlined: false, inverse: true});
+	expect(await focus("<span id=\"control\" tabindex=\"0\">go</span>"))
+		.toEqual({cursor: false, outlined: true, inverse: false});
 });
 
 test("an outline on a one-row box lines both edges of that row", async () => {

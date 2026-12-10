@@ -1732,15 +1732,24 @@ function setCell(
 
 	// A style that names no background of its own takes the one already in
 	// the cell. Text painted over a filled box sits ON the fill rather than
-	// punching a default-colored hole through it.
+	// punching a default-colored hole through it. A Highlight fill is
+	// inverse, which the text keeps unless it says otherwise.
 	let bgColor: number | undefined;
+	let inverted = false;
 	if (style && style.bg == null && grid.cluster[index] !== 0) {
 		bgColor = grid.bg[index];
+		inverted =
+			style.inverse === undefined && (grid.attrs[index] & ATTR.Inverse) !== 0;
 	} else if (style?.bg != null && style.bg >= TRANSPARENCY_UNIT) {
 		bgColor = blendOntoCell(context, index, style.bg);
 	}
 
-	grid.setCell(index, char, style, bgColor);
+	grid.setCell(
+		index,
+		char,
+		inverted ? {...style, inverse: true} : style,
+		bgColor,
+	);
 }
 
 // A translucent color over what the cell already shows, or over the

@@ -26,6 +26,7 @@ import {
 	selectAllCompiled,
 	type SelectorNamespaces,
 	serializeSelectorList,
+	setPageFocusStyleReader,
 	setUsedAppearanceReader,
 	type SiblingIndexes,
 	splitSelectorList,
@@ -13382,6 +13383,72 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 }
 
 setUsedAppearanceReader(getUsedAppearance);
+
+// What the terminal paints. A page rule that tests focus and sets one of
+// these shows the focus itself. A box-shadow ring, a transform or an
+// opacity is not drawn, so a page that shows focus only by those keeps
+// the outline.
+const FOCUS_PAINTED =
+	/^(?:color|background(?:-color|-image)?|border(?:-[a-z-]+)?|outline(?:-[a-z-]+)?|text-decoration(?:-[a-z-]+)?|font-weight|font-style)$/;
+
+const FOCUS_PSEUDO_CLASSES =
+	new Set(["focus", "focus-visible", "focus-within"]);
+
+// Whether a rule's selector tests focus, and its block sets something the
+// terminal paints.
+const showsFocus = new WeakMap<ParsedCSSRule, boolean>();
+
+function ruleShowsFocus(rule: ParsedCSSRule): boolean {
+	let shows = showsFocus.get(rule);
+	if (shows === undefined) {
+		const complex = getComplex(rule);
+		shows =
+			complex.pseudoElement === null &&
+			complex.compounds.some((_compound, index) =>
+				getPseudoClassNames(getWrittenCompounds(complex, index))
+					.some((name) => FOCUS_PSEUDO_CLASSES.has(name))) &&
+			Object.keys(rule.block.declarations)
+				.some((property) => FOCUS_PAINTED.test(property));
+		showsFocus.set(rule, shows);
+	}
+	return shows;
+}
+
+const checkingFocusStyle = new Set<Element>();
+
+/**
+ * Whether a page rule that tests focus matches the element and sets
+ * something the terminal paints: the page shows the element's focus, and
+ * the default sheet's outline gives way to it.
+ */
+export function hasPageFocusStyle(element: Element): boolean {
+	const document = getOwnerDocument(element);
+	const cascade = document ? documentCascades.get(document) : undefined;
+	if (cascade === undefined || checkingFocusStyle.has(element)) {
+		return false;
+	}
+	parseStylesheetsIfStale(cascade);
+	const root = element.getRootNode();
+	const host = isShadowRoot(root) ? root.host : null;
+	checkingFocusStyle.add(element);
+	try {
+		const {rules} = getCandidateRules(cascade, element, host);
+		for (const rule of rules) {
+			if (
+				rule.origin === "author" &&
+				ruleShowsFocus(rule) &&
+				isRuleMatch(element, rule, root as unknown as Node)
+			) {
+				return true;
+			}
+		}
+		return false;
+	} finally {
+		checkingFocusStyle.delete(element);
+	}
+}
+
+setPageFocusStyleReader(hasPageFocusStyle);
 
 const WIDGET_SELECTOR = "button, input, select, textarea, meter, progress";
 

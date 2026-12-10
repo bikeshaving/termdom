@@ -87,6 +87,7 @@ import {
 // user-agent sheet's selector may name them.
 const INTERNAL_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
 	"-termdom-native-appearance",
+	"-termdom-page-focus-style",
 	"-termdom-primitive-appearance",
 ]);
 
@@ -97,6 +98,17 @@ export function setUsedAppearanceReader(
 	read: (element: Element) => string | null,
 ): void {
 	readUsedAppearance = read;
+}
+
+// Whether a page rule that tests focus styles the element with something
+// the terminal paints.
+let readPageFocusStyle: (element: Element) => boolean = () => false;
+
+/** The cascade's answer to whether the page shows an element's focus. */
+export function setPageFocusStyleReader(
+	read: (element: Element) => boolean,
+): void {
+	readPageFocusStyle = read;
 }
 
 /** Whether a selector's text names a pseudo-class no page may use. */
@@ -111,6 +123,7 @@ const PSEUDO_CLASSES: ReadonlySet<string> = new Set([
 	"-moz-meter-sub-optimum",
 	"-moz-meter-sub-sub-optimum",
 	"-termdom-native-appearance",
+	"-termdom-page-focus-style",
 	"-termdom-primitive-appearance",
 	"active",
 	"any-link",
@@ -268,6 +281,7 @@ const ARGUMENTLESS_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
 	"-moz-meter-sub-optimum",
 	"-moz-meter-sub-sub-optimum",
 	"-termdom-native-appearance",
+	"-termdom-page-focus-style",
 	"-termdom-primitive-appearance",
 	"active",
 	"any-link",
@@ -1362,6 +1376,7 @@ const PSEUDO_CLASS_TESTS: Readonly<Record<string, Predicate>> = {
 		readUsedAppearance(element) === "native",
 	"-termdom-primitive-appearance": (element) =>
 		readUsedAppearance(element) === "primitive",
+	"-termdom-page-focus-style": (element) => readPageFocusStyle(element),
 	fullscreen: (element) => isFullscreenElement(element),
 	defined: (element) => isDefinedElement(element),
 	open: (element) => isOpenElement(element),

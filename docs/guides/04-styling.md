@@ -258,8 +258,20 @@ h1 { font-weight: bold; text-decoration: underline; }
 h2 { font-weight: bold; }
 ```
 
-A focused element shows a solid outline, except a text field or
-editing host, which shows the cursor at its caret.
+How a focused element shows its focus:
+
+- A text field or editing host shows the cursor at its caret.
+- A button, select, checkbox, radio or range with its native appearance
+  is drawn inverse, as a focused link is.
+- Any other element shows a solid outline.
+
+A page rule that tests `:focus`, `:focus-visible` or `:focus-within`,
+matches the element and sets something the terminal draws (a color, a
+background, a border, an outline, a text decoration, a weight or a
+style) shows the focus itself, and the outline and the inverse give way
+to it. A `box-shadow` ring, a `transform` or an `opacity` is not drawn,
+so the outline stays under one. `outline: none` takes it away, as in a
+browser.
 
 ### appearance
 
