@@ -86,8 +86,11 @@ names allows <code>&#039;unsafe-inline&#039;</code> without a nonce or hash. Blo
 fire <code>securitypolicyviolation</code>. Leave scripting off for untrusted
 markup.</p><h3 id="formats">Formats <a class="heading-anchor" href="#formats">#</a></h3><table><thead><tr><th>Format</th><th>Supported</th></tr></thead><tbody><tr><td>PNG</td><td>All color types and bit depths, palettes, <code>tRNS</code> transparency, Adam7 interlacing</td></tr><tr><td>JPEG</td><td>Baseline and progressive, any chroma subsampling, restart markers, grayscale, CMYK, YCCK. Rotated by Exif orientation</td></tr><tr><td>GIF</td><td>The first frame, with transparency</td></tr><tr><td>BMP</td><td>1, 4, 8, 16, 24, and 32 bits, RLE4 and RLE8</td></tr></tbody></table><p>WebP, AVIF, SVG, and arithmetic-coded or lossless JPEG are not
 supported.</p><p><code>load</code>, <code>error</code>, <code>decode()</code>, <code>complete</code>, <code>naturalWidth</code>,
-<code>naturalHeight</code>, <code>currentSrc</code>, and <code>new Image()</code> work. Only the <code>1x</code>
-<code>srcset</code> candidate is used.</p><p>An image that isn&#039;t showing:</p><ul><li>If it failed, was blocked, or has no <code>src</code>, its <code>alt</code> text shows
+<code>naturalHeight</code>, <code>currentSrc</code>, and <code>new Image()</code> work. <code>srcset</code>,
+<code>sizes</code>, and <code>&lt;picture&gt;</code> with <code>&lt;source media type&gt;</code> choose as a browser
+does: the least dense candidate at least <code>window.devicePixelRatio</code>, or
+the densest when none is. The choice is made when the image loads, and
+a later change of <code>devicePixelRatio</code> or viewport doesn&#039;t choose again.</p><p>An image that isn&#039;t showing:</p><ul><li>If it failed, was blocked, or has no <code>src</code>, its <code>alt</code> text shows
 inline and wraps like other text.</li><li>If it has a <code>src</code> and no <code>alt</code> attribute, it&#039;s an empty bordered box.</li><li>If it has a size from attributes or CSS, and is loading or in a
 quirks-mode document, it&#039;s a bordered box of that size with its <code>alt</code>
 text inside, cut off with an ellipsis.</li><li>If <code>alt</code> is empty, or there&#039;s neither <code>src</code> nor <code>alt</code>, nothing shows.</li></ul><h3 id="size">Size <a class="heading-anchor" href="#size">#</a></h3><p>An image&#039;s natural size in cells is its pixel size divided by the cell
@@ -98,7 +101,9 @@ divided by <code>devicePixelRatio</code>, assuming 8 by 16 until it answers, so 
 on resize. <code>term.measureCell()</code> and the <code>&quot;cellchange&quot;</code> event expose the
 same measurement.</p><p><code>naturalWidth</code> and <code>naturalHeight</code> are in CSS pixels. Under the unit
 cell that&#039;s cells, so a 400 by 200 image with 8 by 16 cells reports 50
-by 13. With <code>cellSize</code> set, they&#039;re the file&#039;s pixel size.</p><p><code>width</code> and <code>height</code>, as attributes or CSS, are CSS pixels. If only one
+by 13. With <code>cellSize</code> set, they&#039;re the file&#039;s pixel size. An image
+chosen from a <code>srcset</code> divides by its density, as in a browser: a 2x
+candidate 400 pixels wide is 200 CSS pixels.</p><p><code>width</code> and <code>height</code>, as attributes or CSS, are CSS pixels. If only one
 is set, the other keeps the aspect ratio. <code>max-width: 100%</code> keeps an
 image inside its container.</p><p>Inline, an image keeps its full height, aligned to the top of the line.</p><h3 id="fitting">Fitting <a class="heading-anchor" href="#fitting">#</a></h3><p><code>object-fit</code> and <code>object-position</code> place the image when its box is a
 different shape. <code>fill</code> is the default; <code>contain</code>, <code>cover</code>, <code>none</code>, and
