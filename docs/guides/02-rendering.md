@@ -128,7 +128,7 @@ CSS on the caret styles the cursor:
 | --- | --- |
 | `caret-shape` | `block`, `underscore`, or `bar`. `auto`, the default, is a bar, as in a browser |
 | `caret-animation` | With a shape set, `manual` holds the cursor steady and `auto` lets it blink |
-| `caret-color` | The cursor's color. `auto` and system colors keep the terminal's |
+| `caret-color` | The cursor's color. `auto` is the text's color, as in a browser; a system color keeps the terminal's |
 
 An editor can switch between a block and a bar by toggling a class.
 TermDOM restores the terminal's own cursor when the session ends or is

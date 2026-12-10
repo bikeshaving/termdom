@@ -1960,14 +1960,12 @@ function getCursorShape(element: Element): number {
 }
 
 // A color the terminal can take for its cursor, or null to leave its own:
-// for auto, a system color, which names the terminal's colors, and one it
-// could not show.
+// for a system color, which names the terminal's colors, and one it could
+// not show. auto is the text's color, as in a browser, so a bar caret
+// shows on a field the page made light under a dark terminal's cursor.
 function getCursorColor(element: Element): number | null {
 	let value = getComputedValue(element, "caret-color");
-	if (value === "auto") {
-		return null;
-	}
-	if (value.toLowerCase() === "currentcolor") {
+	if (value === "auto" || value.toLowerCase() === "currentcolor") {
 		value = getComputedValue(element, "color");
 	}
 	const parsed = CSSValues.parseColor(value);

@@ -140,3 +140,16 @@ test("a suspended session hands the cursor's style back, and sets it again", asy
 	expect(output().slice(resumedAt)).toContain("\x1b[5 q");
 	await dom.dispose();
 });
+
+test("an auto caret takes the text's color, and a text in the terminal's own color leaves the cursor's", async () => {
+	const {dom, output} = await focusInput("input { color: #1f1f1f }");
+	expect(await written(output, "\x1b]12;")).toContain(
+		"\x1b]12;rgb:1f/1f/1f\x07",
+	);
+	void dom.dispose();
+	expect(output()).toContain("\x1b]112\x07");
+	const plain = await focusInput("input { color: CanvasText }");
+	await written(plain.output, "\x1b[5 q");
+	await plain.dom.dispose();
+	expect(plain.output()).not.toContain("\x1b]12;");
+});
