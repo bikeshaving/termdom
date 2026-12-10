@@ -62,9 +62,10 @@ With <code>false</code> (default), it&#039;s reported and the program continues.
 <code>true</code>, the first one restores the terminal, prints the error, and
 closes the transport with status 1. See &quot;Errors&quot; in the events guide.</p></li><li><p><code>userAgentStyles?: string</code>: the user-agent stylesheet, as CSS text,
 in place of TermDOM&#039;s own. Its rules sit beneath every rule of the
-page, and its frames use it too. The built-in controls keep the rules they
-need. Read once, when the TermDOM is made. See &quot;Changing the defaults&quot;
-in the styling guide.</p></li></ul><p>Invalid values for <code>colorDepth</code>, <code>colorScheme</code>, <code>failFast</code>, and
+page, and its frames use it too. The built-in controls keep the rules
+they need. Its selectors may name <code>:-termdom-native-appearance</code> and
+<code>:-termdom-primitive-appearance</code>, which no page can. Read once, when
+the TermDOM is made. See &quot;Changing the defaults&quot; in the styling guide.</p></li></ul><p>Invalid values for <code>colorDepth</code>, <code>colorScheme</code>, <code>failFast</code>, and
 <code>userAgentStyles</code> throw a <code>TypeError</code>.</p><p>TermDOM reads no environment variables. It asks the terminal what it
 can, and everything else is an option.</p><h3 id="term-useragentstylesheet"><code>term.userAgentStyleSheet</code> <a class="heading-anchor" href="#term-useragentstylesheet">#</a></h3><p>The user-agent stylesheet of the document and its frames, as a
 <code>CSSStyleSheet</code>. <code>insertRule()</code>, <code>deleteRule()</code>, and <code>replaceSync()</code>
