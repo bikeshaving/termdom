@@ -7,6 +7,7 @@ import {
 	getCellPadding,
 	getComputedValue,
 	getDeclaredDisplay,
+	getFieldBackground,
 	getMarkerContent,
 	getPseudoStyleGroup,
 	getStyleGroup,
@@ -268,8 +269,9 @@ function readPaintStyle(element: Element): PaintStyle {
 		Boolean(backgroundColor) && CSSValues.isCanvasColor(backgroundColor);
 	const isHighlightBox =
 		Boolean(backgroundColor) && CSSValues.isHighlightColor(backgroundColor);
-	const bg =
-		backgroundColor &&
+	const bg = CSSValues.isFieldColor(backgroundColor ?? "")
+		? getFieldBackground(element)
+		: backgroundColor &&
 		!isCanvasBg &&
 		backgroundColor !== "initial" &&
 		!CSSValues.isTransparentColor(backgroundColor) &&

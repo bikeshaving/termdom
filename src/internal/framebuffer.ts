@@ -1526,6 +1526,10 @@ export function drawDecoration(
 				attrs = style.dim ? attrs | ATTR.Dim : attrs & ~ATTR.Dim;
 			}
 			grid.attrs[index] = attrs;
+			// A blank cell's fg colors only the edge, as over a field's fill.
+			if (grid.cluster[index] === 0x20 && (grid.fg[index] & COLOR_MASK) === 0) {
+				grid.fg[index] = (style.fg ?? 0) & COLOR_MASK;
+			}
 		} else {
 			grid.cluster[index] = 0x20;
 			grid.fg[index] = (style.fg ?? 0) & COLOR_MASK;

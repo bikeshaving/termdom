@@ -14141,6 +14141,16 @@ function getTerminalBackground(
 	return getDocumentExchange(document)?.terminalBackground ?? null;
 }
 
+/** The cell color Field paints on this element's terminal. */
+export function getFieldBackground(element: Element): number {
+	const document = element.ownerDocument;
+	return CSSValues.getFieldShade(
+		getColorScheme(document),
+		getTerminalBackground(document),
+		getDocumentExchange(document)?.framebuffer.colorDepth === "ansi",
+	);
+}
+
 // What a range feature measures on this terminal. Its px are cells.
 const MEDIA_RANGE_FEATURES: Record<
 	string,

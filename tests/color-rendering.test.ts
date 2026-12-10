@@ -289,23 +289,22 @@ test("system colors map onto the terminal palette", async () => {
 	dom.dispose();
 });
 
-test("Field and ButtonFace clear to the terminal's default background", async () => {
-	// The surface system colors stand for the terminal's own background: the
-	// box is filled, but with no SGR background color asserted -- the same
-	// clear background-color: Canvas paints.
+test("ButtonFace clears to the terminal's default background, and Field shades it", async () => {
+	// ButtonFace stands for the terminal's own background: the box is
+	// filled with no SGR background asserted, as Canvas is. Field, an
+	// input's background, is a step off it, so an empty field shows.
 	const terminal = new MockProcess({rows: 4, cols: 40});
 	const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
 	const {document} = dom;
 	document.body.innerHTML =
-		"<div style=\"background-color: Field; display: block\">field row</div>" +
 		"<div style=\"background-color: ButtonFace; display: block\">button row</div>";
 	await nextFrame(dom);
-	const snapshot = terminal.getScreenContents();
-
-	expect(snapshot).toContain("field row");
-	expect(snapshot).toContain("button row");
-	expect(snapshot).not.toMatch(/48;2;/);
-
+	expect(terminal.getScreenContents()).toContain("button row");
+	expect(terminal.getScreenContents()).not.toMatch(/48;2;/);
+	document.body.innerHTML =
+		"<div style=\"background-color: Field; display: block\">field row</div>";
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toMatch(/48;2;/);
 	dom.dispose();
 });
 

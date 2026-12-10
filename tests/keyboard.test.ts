@@ -1720,7 +1720,10 @@ test(":focus rules apply on focus and revert on blur", async () => {
 
 	const bg = (el: Element) =>
 		window.getComputedStyle(el).getPropertyValue("background-color");
-	expect(bg(a)).toBe("rgba(0, 0, 0, 0)");
+	// An unfocused field is Field, a step off the terminal's background.
+	const field = bg(a);
+	expect(field).toMatch(/^rgb\(/);
+	expect(field).not.toBe("rgb(38, 79, 120)");
 
 	a.focus();
 	expect(bg(a)).toBe("rgb(38, 79, 120)");
@@ -1729,11 +1732,11 @@ test(":focus rules apply on focus and revert on blur", async () => {
 
 	// Focus moving to b un-applies on a and applies on b.
 	b.focus();
-	expect(bg(a)).toBe("rgba(0, 0, 0, 0)");
+	expect(bg(a)).toBe(field);
 	expect(bg(b)).toBe("rgb(38, 79, 120)");
 
 	b.blur();
-	expect(bg(b)).toBe("rgba(0, 0, 0, 0)");
+	expect(bg(b)).toBe(field);
 
 	dom.dispose();
 });

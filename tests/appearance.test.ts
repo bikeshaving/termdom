@@ -741,3 +741,34 @@ test("a button styled only while hovered loses its brackets while hovered", asyn
 	expect(lines()).toEqual(["[ go ]"]);
 	await dom.dispose();
 });
+
+// A text field's native look is its Field background, a step off the
+// terminal's, so an empty one shows. Brackets are a button's.
+test("a text field no page has styled is shaded with Field, and gives it up as it devolves", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 6});
+	const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
+	dom.document.body.innerHTML =
+		"<input size=6>|<br><input size=6 value=abc>|<br>" +
+		"<input size=6 style=\"border-bottom: 1px solid\">|<br>" +
+		"<input size=6 style=\"appearance: none\">|<br>" +
+		"<input type=checkbox>|<button>b</button>|";
+	dom.attach();
+	await nextFrame(dom);
+	const cell = (row: number, col: number) =>
+		(terminal as any).terminal.buffer.active.getLine(row).getCell(col);
+	const shaded = (row: number, col: number): boolean =>
+		cell(row, col).isBgRGB();
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("      |");
+	for (let col = 0; col < 6; col++) {
+		expect(shaded(0, col)).toBe(true);
+		expect(shaded(1, col)).toBe(true);
+	}
+	expect(shaded(0, 6)).toBe(false);
+	expect(shaded(2, 0)).toBe(false);
+	expect(shaded(4, 0)).toBe(false);
+	// The checkbox and the button keep their marks and no fill.
+	expect(terminal.getPlainText().split("\n")[5].trimEnd()).toBe("[ ]|[ b ]|");
+	expect(shaded(5, 1)).toBe(false);
+	expect(shaded(5, 5)).toBe(false);
+	await dom.dispose();
+});

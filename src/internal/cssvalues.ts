@@ -1518,6 +1518,10 @@ export function resolveSystemColor(
 	if (cell === undefined) {
 		return null;
 	}
+	if (keyword === "field") {
+		const shade = getFieldShade(scheme, background, false);
+		return `rgb(${(shade >> 16) & 0xff}, ${(shade >> 8) & 0xff}, ${shade & 0xff})`;
+	}
 	if (cell !== 0) {
 		return `rgb(${(cell >> 16) & 0xff}, ${(cell >> 8) & 0xff}, ${cell & 0xff})`;
 	}
@@ -3281,6 +3285,37 @@ export function parseTextDecorationLine(value: string): {
 /** Canvas: the terminal's own background. */
 export function isCanvasColor(value: string): boolean {
 	return toASCIILowercase(value.trim()) === "canvas";
+}
+
+export function isFieldColor(value: string): boolean {
+	return toASCIILowercase(value.trim()) === "field";
+}
+
+/**
+ * Field, an input's background, as a cell color: a step from the
+ * terminal's background toward its text, so a field shows where nothing
+ * is typed. With 16 colors, bright black on a dark background and light
+ * gray on a light one, as nothing nearer is there.
+ */
+export function getFieldShade(
+	scheme: "light" | "dark",
+	background: number | null,
+	ansi: boolean,
+): number {
+	const channels = (rgb: number) =>
+		[(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff];
+	const dark = background === null
+		? scheme === "dark"
+		: channels(background).reduce((sum, channel) => sum + channel, 0) < 3 * 128;
+	if (ansi) {
+		return toCellColor(dark ? 0x808080 : 0xc0c0c0);
+	}
+	const toward = dark ? 0xff : 0x00;
+	const [red, green, blue] = channels(
+		background ?? (dark ? 0x000000 : 0xffffff),
+	)
+		.map((channel) => Math.round(channel + (toward - channel) * 0.12));
+	return toCellColor((red << 16) | (green << 8) | blue);
 }
 
 /**
