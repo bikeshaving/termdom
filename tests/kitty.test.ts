@@ -834,8 +834,16 @@ test("a terminal that says it has no graphics after the wait leaves the images i
 	await nextFrame(dom);
 	await loaded(dom);
 	await until(() => output().includes(KITTY_QUERY));
-	await settle(2000);
+	// The late answers come in a second and a half; a slow machine takes
+	// longer to read them than a fixed wait allows.
+	const exchange = _(dom).exchange;
+	await until(() =>
+		exchange.pendingReplies.length === 0 &&
+		!exchange.lateReplies.some((entry) =>
+			["cell-size", "kitty-graphics", "terminal-version"].includes(entry.kind)),
+	);
 	dom.document.body.append("x");
+	await nextFrame(dom);
 	await nextFrame(dom);
 	expect(readUploads(output())).toEqual([]);
 	expect(cell(terminal, 0, 0).char).toBe("▄");
@@ -865,6 +873,9 @@ test("\"auto\" in a tmux that drops passthrough does not hold the first frame", 
 		],
 	});
 	expect(performance.now() - started).toBeLessThan(1000);
+	// Asked once the first frame's questions are answered, through the
+	// write queue.
+	await until(() => output().includes(wrapForTmux(VERSION_QUERY)));
 	expect(output()).toContain(wrapForTmux(VERSION_QUERY));
 	await loaded(dom);
 	expect(cell(terminal, 0, 0).char).toBe("▄");

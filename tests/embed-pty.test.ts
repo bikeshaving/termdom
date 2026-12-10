@@ -2180,6 +2180,11 @@ test("what a program with no box writes adds nothing to the frames and bytes of 
 			);
 			await dom.attach();
 			await settle(dom);
+			// An answer to a question asked at attach, arriving within the
+			// frames counted, draws one more frame, which a slow machine
+			// shows.
+			await until(() => _(dom).exchange.pendingReplies.length === 0);
+			await settle(dom);
 			const written = captureRawOutput(terminal);
 			const before = _(dom).renderCount;
 			for (let frame = 0; frame < 12; frame++) {
