@@ -2600,14 +2600,21 @@ function resolveFlexibleLengths(
 }
 
 // The automatic minimum floors every clamp, not only the hypothetical
-// size.
+// size. An item at least a cell long shrinks to no less than one, or
+// items squeezed below a cell each would round to none and drop out of
+// the middle of the line; the line overflows instead, as with
+// min-height: auto. Its own max still bounds it.
 function clampFlexMain(
 	child: LayoutNode,
 	mainAxis: FlexDirection,
 	value: number,
 	mainOwnerSize: number,
 ): number {
-	const bounded = boundAxisWithinMinMax(child, mainAxis, value, mainOwnerSize);
+	const basis = child.result.computedFlexBasis;
+	const whole = !Number.isNaN(basis) && value < 1
+		? Math.max(value, Math.min(1, basis))
+		: value;
+	const bounded = boundAxisWithinMinMax(child, mainAxis, whole, mainOwnerSize);
 	const floor = child.result.automaticMinimumSize;
 	return !Number.isNaN(floor) ? Math.max(bounded, floor) : bounded;
 }

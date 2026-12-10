@@ -1311,3 +1311,31 @@ test("a cell left over by centring or space-between goes after the items", async
 	expect(row).toBe(1);
 	dom.dispose();
 });
+
+// Squeezed below a cell each, items would round to none and drop out of
+// the middle of the line. Each keeps a cell, and the line overflows.
+test("items squeezed below a cell keep one each, and the line overflows at its end", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const item = (text: string) =>
+		`<div style="min-height:0;flex-shrink:1;height:1px">${text}</div>`;
+	dom.document.body.innerHTML =
+		"<div style=\"display:flex;flex-direction:column;height:2px;overflow:hidden\">" +
+		item("one") +
+		item("two") +
+		item("three") +
+		"</div>" +
+		"<div style=\"display:flex;flex-direction:column;height:2px\">" +
+		"<div style=\"height:1px;max-height:0.5px;flex-shrink:1\"></div>" +
+		"<div style=\"height:0;flex-shrink:1\"></div></div>";
+	await nextFrame(dom);
+	expect(
+		terminal
+			.getVisibleText()
+			.split("\n")
+			.slice(0, 2)
+			.map((line) => line.trimEnd()),
+	)
+		.toEqual(["one", "two"]);
+	await dom.dispose();
+});
