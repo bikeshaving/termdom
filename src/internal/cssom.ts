@@ -14,6 +14,7 @@ import {
 	compileSelectors,
 	type FilteredSiblingIndexes,
 	type HasResults,
+	isBlankButton,
 	matchesCompiled,
 	matchesCompound,
 	namesInternalPseudoClass,
@@ -8301,6 +8302,9 @@ export class Cascade {
 				if (owner !== null && getHTMLLocalName(owner) === "style") {
 					noteStyleText(batch, owner);
 				}
+				if (owner !== null) {
+					restyleIfBlanknessChanged(this, owner);
+				}
 			}
 		}
 		if (batch.classWalks.size > 0) {
@@ -8785,11 +8789,32 @@ function createHasAnchorWalk(
 	return {reachesAbove, siblings, visit, from, under};
 }
 
+// The attributes an element's generated content reads with attr(), by
+// element, so a change to one restyles it.
+const attributeReaders = new WeakMap<Element, Set<string>>();
+
+// The buttons whose used appearance was settled while they held nothing.
+const blankAppearances = new WeakSet<Element>();
+
+// A button whose children change may now hold something to draw, or
+// nothing, which decides its appearance and its label.
+function restyleIfBlanknessChanged(cascade: Cascade, owner: Element): void {
+	if (
+		!cascade.usedAppearances.has(owner) || getHTMLLocalName(owner) !== "button"
+	) {
+		return;
+	}
+	if (isBlankButton(owner) !== blankAppearances.has(owner)) {
+		invalidateElementCaches(cascade, owner);
+	}
+}
+
 function handleChildListMutation(
 	cascade: Cascade,
 	batch: MutationBatch,
 	mutation: MutationRecord,
 ): void {
+	restyleIfBlanknessChanged(cascade, mutation.target as Element);
 	// A <style>'s children ARE its stylesheet text.
 	if (getHTMLLocalName(mutation.target as Element) === "style") {
 		noteStyleText(batch, mutation.target as Element);
@@ -8919,6 +8944,9 @@ function handleAttributeMutation(
 		mutation.oldValue === getAttributeValue(element, mutation.attributeName!)
 	) {
 		return;
+	}
+	if (attributeReaders.get(element)?.has(mutation.attributeName!)) {
+		invalidateElementCaches(cascade, element);
 	}
 	// A <style>'s media is its sheet's, and decides whether its rules
 	// apply at all.
@@ -9658,8 +9686,9 @@ function restyleAll(cascade: Cascade): void {
 	}
 }
 
-// A content value's text: its strings, and what counter() and counters()
-// stand for where the pseudo-element is.
+// A content value's text: its strings, what counter() and counters()
+// stand for where the pseudo-element is, and what attr() reads of the
+// element (CSS 2 §12.2).
 function evaluateContent(
 	cascade: Cascade,
 	element: Element,
@@ -9668,6 +9697,15 @@ function evaluateContent(
 ): string {
 	let names: Set<string> | null = null;
 	const text = CSSValues.unquoteContent(content, (name, args) => {
+		if (name === "attr") {
+			const attribute = toASCIILowercase(args.trim());
+			let read = attributeReaders.get(element);
+			if (read === undefined) {
+				attributeReaders.set(element, (read = new Set()));
+			}
+			read.add(attribute);
+			return getAttributeValue(element, attribute) ?? "";
+		}
 		if (name !== "counter" && name !== "counters") {
 			return null;
 		}
@@ -13372,13 +13410,21 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 	const read = (): string => _(new ComputedStyleDeclaration(element, rules))
 		._computedValue("appearance");
 	const appearance = isInRealm(null) ? read() : runInRealm(null, read);
+	// A button with nothing in it keeps its brackets, as an image the
+	// terminal cannot draw keeps its alt text.
 	used = appearance === "none"
 		? "primitive"
 		: kind === "devolves" &&
+				!isBlankButton(element) &&
 				disablesNativeAppearance(rules, readInlineBlock(element))
 		? "devolved"
 		: "native";
 	cascade.usedAppearances.set(element, used);
+	if (isBlankButton(element)) {
+		blankAppearances.add(element);
+	} else {
+		blankAppearances.delete(element);
+	}
 	return used;
 }
 

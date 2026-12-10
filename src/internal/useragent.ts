@@ -88,6 +88,8 @@ export const UA_STYLES = `
 	/* Forms */
 	button:-termdom-native-appearance::before { content: "[ "; }
 	button:-termdom-native-appearance::after { content: " ]"; }
+	button:-termdom-native-appearance:-termdom-blank-button[title]::before { content: "[ " attr(title); }
+	button:-termdom-native-appearance:-termdom-blank-button[aria-label]::before { content: "[ " attr(aria-label); }
 	button { cursor: pointer; }
 	input, select, progress, meter { white-space: pre; }
 	input, select, textarea { text-align: initial; }

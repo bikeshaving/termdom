@@ -83,9 +83,11 @@ import {
 
 // What the default sheet's rules test of a control's used appearance
 // (css-ui-4 §7.2): its native look, which is there until the page draws
-// its own, and its primitive one, under appearance: none. Only a
-// user-agent sheet's selector may name them.
+// its own, and its primitive one, under appearance: none; whether the
+// page shows its focus; and whether a button holds nothing to draw. Only
+// a user-agent sheet's selector may name them.
 const INTERNAL_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
+	"-termdom-blank-button",
 	"-termdom-native-appearance",
 	"-termdom-page-focus-style",
 	"-termdom-primitive-appearance",
@@ -111,6 +113,34 @@ export function setPageFocusStyleReader(
 	readPageFocusStyle = read;
 }
 
+/**
+ * Whether `element` is a button with nothing in it to draw: no element and
+ * no text but white space. Its look is all the page's, so a page whose
+ * border and background the terminal cannot show leaves nothing on the
+ * screen.
+ */
+export function isBlankButton(
+	element: Pick<Element, "localName" | "namespaceURI" | "firstChild">,
+): boolean {
+	if (
+		element.localName !== "button" ||
+		element.namespaceURI !== "http://www.w3.org/1999/xhtml"
+	) {
+		return false;
+	}
+	for (let child = element.firstChild;
+		child !== null;
+		child = child.nextSibling) {
+		if (
+			child.nodeType === 1 ||
+			(child.nodeType === 3 && /[^\t\n\f\r ]/.test(child.nodeValue!))
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /** Whether a selector's text names a pseudo-class no page may use. */
 export function namesInternalPseudoClass(text: string): boolean {
 	return /:-termdom-/i.test(text);
@@ -122,6 +152,7 @@ const PSEUDO_CLASSES: ReadonlySet<string> = new Set([
 	"-moz-meter-optimum",
 	"-moz-meter-sub-optimum",
 	"-moz-meter-sub-sub-optimum",
+	"-termdom-blank-button",
 	"-termdom-native-appearance",
 	"-termdom-page-focus-style",
 	"-termdom-primitive-appearance",
@@ -280,6 +311,7 @@ const ARGUMENTLESS_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
 	"-moz-meter-optimum",
 	"-moz-meter-sub-optimum",
 	"-moz-meter-sub-sub-optimum",
+	"-termdom-blank-button",
 	"-termdom-native-appearance",
 	"-termdom-page-focus-style",
 	"-termdom-primitive-appearance",
@@ -1377,6 +1409,7 @@ const PSEUDO_CLASS_TESTS: Readonly<Record<string, Predicate>> = {
 	"-termdom-primitive-appearance": (element) =>
 		readUsedAppearance(element) === "primitive",
 	"-termdom-page-focus-style": (element) => readPageFocusStyle(element),
+	"-termdom-blank-button": (element) => isBlankButton(element),
 	fullscreen: (element) => isFullscreenElement(element),
 	defined: (element) => isDefinedElement(element),
 	open: (element) => isOpenElement(element),

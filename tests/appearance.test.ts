@@ -772,3 +772,84 @@ test("a text field no page has styled is shaded with Field, and gives it up as i
 	expect(shaded(5, 5)).toBe(false);
 	await dom.dispose();
 });
+
+const ICON_BUTTON = "button { background: none; border: 0; padding: 0 }";
+
+test("a styled button with nothing in it keeps its brackets, with its aria-label or title between them", async () => {
+	const {dom, lines} = await mount(
+		`<style>${ICON_BUTTON}</style>` +
+			`<p><button id="a" aria-label="Toggle navigation"></button></p>` +
+			`<p><button id="b" title="Search the site"> </button></p>` +
+			`<p><button id="c" title="Title" aria-label="Label"></button></p>` +
+			`<p><button id="d"></button></p>` +
+			`<p><button id="e" aria-label="Ignored">Text</button></p>`,
+	);
+	expect(lines()).toEqual([
+		"[ Toggle navigation ]",
+		"[ Search the site ]",
+		"[ Label ]",
+		"[ ]",
+		"Text",
+	]);
+	const used = (id: string) =>
+		getUsedAppearance(dom.document.getElementById(id)!);
+	expect(["a", "b", "c", "d", "e"].map(used)).toEqual([
+		"native",
+		"native",
+		"native",
+		"native",
+		"devolved",
+	]);
+	await dom.dispose();
+});
+
+test("a styled button that gains or loses its content changes its look as one built with it", async () => {
+	const steps: Array<[string, (button: HTMLButtonElement) => void]> = [
+		["text appended", (button) => button.append("Go")],
+		[
+			"an element appended",
+			(button) => button.append(button.ownerDocument.createElement("span")),
+		],
+		["text set", (button) => (button.textContent = "Go")],
+	];
+	for (const [, change] of steps) {
+		const {dom, lines} = await mount(
+			`<style>${ICON_BUTTON}</style><button id="b" aria-label="Go"></button>`,
+		);
+		expect(lines()).toEqual(["[ Go ]"]);
+		const button = dom.document.getElementById("b") as HTMLButtonElement;
+		change(button);
+		await nextFrame(dom);
+		const changed = lines();
+		const fresh =
+			await mount(`<style>${ICON_BUTTON}</style>${button.outerHTML}`);
+		expect(changed).toEqual(fresh.lines());
+		button.replaceChildren();
+		await nextFrame(dom);
+		expect(lines()).toEqual(["[ Go ]"]);
+		await fresh.dom.dispose();
+		await dom.dispose();
+	}
+	const {dom, lines} = await mount(
+		`<style>${ICON_BUTTON}</style><button id="b" aria-label="Go">x</button>`,
+	);
+	const text = dom.document.getElementById("b")!.firstChild as Text;
+	text.data = " ";
+	await nextFrame(dom);
+	expect(lines()).toEqual(["[ Go ]"]);
+	text.data = "x";
+	await nextFrame(dom);
+	expect(lines()).toEqual(["x"]);
+	await dom.dispose();
+});
+
+test("attr() in generated content reads the element's attribute, and follows it", async () => {
+	const {dom, lines} = await mount(
+		"<style>p::before { content: \"<\" attr(data-n) \"> \" }</style><p id=\"p\" data-n=\"1\">x</p><p>y</p>",
+	);
+	expect(lines()).toEqual(["<1> x", "<> y"]);
+	dom.document.getElementById("p")!.setAttribute("data-n", "22");
+	await nextFrame(dom);
+	expect(lines()).toEqual(["<22> x", "<> y"]);
+	await dom.dispose();
+});
