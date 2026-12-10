@@ -3927,7 +3927,7 @@ export function getComputedEntry(
 			contextual:
 				ABSOLUTIZED_PROPERTIES.has(property) &&
 				(RELATIVE_UNIT.test(value) ||
-					value.includes("calc(") ||
+					/(?:calc|min|max|clamp)\(/i.test(value) ||
 					(FONT_RELATIVE_PERCENTAGES.has(property) && value.includes("%"))),
 			// A custom property holds tokens, which resolve where they are used.
 			schemed: !property.startsWith("--") && LIGHT_DARK.test(value),
@@ -4067,7 +4067,9 @@ export function absolutizeLengths(
 	value: string,
 	context: LengthContext,
 ): string {
-	const reduced = value.includes("calc(") ? replaceCalc(value, context) : value;
+	const reduced = /(?:calc|min|max|clamp)\(/i.test(value)
+		? replaceCalc(value, context)
+		: value;
 	let out = "";
 	let index = 0;
 	LENGTH_TOKEN.lastIndex = 0;
@@ -4088,18 +4090,21 @@ export function absolutizeLengths(
 	return index === 0 ? reduced : out + reduced.slice(index);
 }
 
+const MATH_FUNCTION = /(?<![\w-])(calc|min|max|clamp)\(/gi;
+
 function replaceCalc(value: string, context: LengthContext): string {
 	let out = "";
 	let index = 0;
-	while (index < value.length) {
-		const start = toASCIILowercase(value).indexOf("calc(", index);
-		if (start === -1) {
-			out += value.slice(index);
-			break;
-		}
+	MATH_FUNCTION.lastIndex = 0;
+	for (
+		let found = MATH_FUNCTION.exec(value);
+		found !== null;
+		found = MATH_FUNCTION.exec(value)
+	) {
+		const start = found.index;
 		out += value.slice(index, start);
 		let depth = 0;
-		let end = start + 4;
+		let end = start + found[1].length;
 		for (; end < value.length; end++) {
 			if (value[end] === "(") {
 				depth++;
@@ -4107,12 +4112,63 @@ function replaceCalc(value: string, context: LengthContext): string {
 				break;
 			}
 		}
-		const body = value.slice(start + 5, end);
-		const terms = evaluateCalc(body, context);
+		const body = value.slice(start + found[1].length + 1, end);
+		const name = toASCIILowercase(found[1]);
+		const terms = name === "calc"
+			? evaluateCalc(body, context)
+			: evaluateComparison(name, body, context);
 		out += terms === null ? value.slice(start, end + 1) : serializeCalc(terms);
 		index = end + 1;
+		MATH_FUNCTION.lastIndex = index;
 	}
-	return out;
+	return out + value.slice(index);
+}
+
+// min(), max() and clamp() of terms of one kind, with no percentage to
+// wait for: null for anything else, which is left as written.
+function evaluateComparison(
+	name: string,
+	body: string,
+	context: LengthContext,
+): CalcTerms | null {
+	const values: number[] = [];
+	let kind: "px" | "number" | null = null;
+	let depth = 0;
+	let from = 0;
+	const args: string[] = [];
+	for (let at = 0; at <= body.length; at++) {
+		const char = body[at];
+		if (char === "(") {
+			depth++;
+		} else if (char === ")") {
+			depth--;
+		} else if (at === body.length || (char === "," && depth === 0)) {
+			args.push(body.slice(from, at));
+			from = at + 1;
+		}
+	}
+	if (name === "clamp" ? args.length !== 3 : args.length === 0) {
+		return null;
+	}
+	for (const arg of args) {
+		const terms = evaluateCalc(arg, context);
+		if (terms === null || terms.percent !== 0) {
+			return null;
+		}
+		const argKind = terms.px !== 0 || terms.number === 0 ? "px" : "number";
+		if ((kind ??= argKind) !== argKind) {
+			return null;
+		}
+		values.push(argKind === "px" ? terms.px : terms.number);
+	}
+	const result = name === "min"
+		? Math.min(...values)
+		: name === "max"
+		? Math.max(...values)
+		: Math.max(values[0], Math.min(values[1], values[2]));
+	return kind === "px"
+		? {px: result, percent: 0, number: 0}
+		: {px: 0, percent: 0, number: result};
 }
 
 interface CalcTerms {

@@ -1614,3 +1614,20 @@ test("a flow-relative shorthand holding a var() fills the physical properties", 
 	expect(read("b", "left")).toBe("4px");
 	dom.dispose();
 });
+
+test("min(), max() and clamp() of lengths compute to a length, and keep a percentage as written", () => {
+	const dom = domFor(
+		"<div id=\"a\" style=\"border: max(1px, 1px) solid; min-width: min(10px, 20px); " +
+		"height: clamp(1px, 5px, 3px); margin-left: calc(max(1px, 2px) + 1px); " +
+		"padding-left: min(10px, 50%); grid-template-columns: minmax(10px, 1fr)\"></div>",
+	);
+	const style = dom.window.getComputedStyle(dom.document.getElementById("a")!);
+	expect([
+		style.borderTopWidth,
+		style.minWidth,
+		style.height,
+		style.paddingLeft,
+		style.gridTemplateColumns,
+	]).toEqual(["1px", "10px", "3px", "min(10px, 50%)", "minmax(10px, 1fr)"]);
+	void dom.dispose();
+});
