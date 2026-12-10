@@ -22,9 +22,10 @@
 // shown as a popover from clearing the viewport.
 //
 // Focus on an element that edits text shows as the terminal cursor, and
-// on a program's embed as that program's cursor. Every other focused
-// element takes an outline instead. The input types listed match
-// takesTextCursor in dom.ts.
+// on a program's embed as that program's cursor. A control with its
+// native look shows it inverse. Every other focused element takes an
+// outline, unless a page rule that tests focus paints it already. The
+// input types listed match takesTextCursor in dom.ts.
 export const UA_STYLES = `
 	/* Sizing */
 	*, ::before, ::after { box-sizing: border-box; }
@@ -105,7 +106,8 @@ export const UA_STYLES = `
 	:popover-open::backdrop { background-color: transparent; }
 
 	/* Focus and selection */
-	:focus-visible { outline-width: 1px; outline-style: solid; }
+	:focus-visible:not(:-termdom-page-focus-style) { outline-width: 1px; outline-style: solid; }
+	:is(button, select, input:is([type="button" i], [type="checkbox" i], [type="color" i], [type="image" i], [type="radio" i], [type="range" i], [type="reset" i], [type="submit" i])):focus-visible:-termdom-native-appearance:not(:-termdom-page-focus-style) { outline-style: none; background-color: Highlight; color: HighlightText; }
 	textarea:focus-visible, input:not([type="button" i], [type="checkbox" i], [type="color" i], [type="file" i], [type="image" i], [type="radio" i], [type="range" i], [type="reset" i], [type="submit" i]):focus-visible, [contenteditable]:not([contenteditable="false" i]):focus-visible, embed[type="application/x-pty" i]:focus-visible { outline-style: none; }
 	a[href]:focus-visible { background-color: Highlight; color: HighlightText; }
 	::selection { background-color: Highlight; color: HighlightText; }

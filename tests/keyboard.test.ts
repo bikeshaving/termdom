@@ -1992,7 +1992,7 @@ test("an author-colored link keeps its focus ring", async () => {
 	dom.dispose();
 });
 
-test("non-mouse nav: a button lines both edges of its whole box on Tab focus", async () => {
+test("non-mouse nav: a button is drawn inverse on Tab focus, with no outline", async () => {
 	const terminal = new MockProcess({rows: 4, cols: 40});
 	const dom = new TermDOM({transport: transportFromProcess(terminal as any)});
 	dom.attach();
@@ -2015,10 +2015,11 @@ test("non-mouse nav: a button lines both edges of its whole box on Tab focus", a
 	await nextFrame(dom);
 	expect(dom.document.activeElement?.tagName).toBe("BUTTON");
 	for (const col of [0, 5]) {
-		expect(cellAt(0, col).isUnderline()).toBeTruthy();
-		expect(cellAt(0, col).isOverline()).toBeTruthy();
+		expect(cellAt(0, col).isInverse()).toBeTruthy();
+		expect(cellAt(0, col).isUnderline()).toBeFalsy();
+		expect(cellAt(0, col).isOverline()).toBeFalsy();
 	}
-	expect(cellAt(0, 6).isUnderline()).toBeFalsy();
+	expect(cellAt(0, 6).isInverse()).toBeFalsy();
 	dom.dispose();
 });
 
@@ -3229,5 +3230,58 @@ test("a one-line control taller than its line holds the line, and the caret, in 
 		expect([row("two"), row("area")]).toEqual([14, 17]);
 		expect((terminal as any).terminal.buffer.active.cursorY).toBe(1);
 	}
+	dom.dispose();
+});
+
+// The outline is the default sheet's way to show focus. A page rule that
+// tests focus and paints something shows it already; a box-shadow ring
+// is not drawn, so the outline stays under one.
+test("the focus outline gives way to a page's own focus style, but not to a box-shadow ring", async () => {
+	const terminal = new MockProcess({rows: 6, cols: 40});
+	const dom = new TermDOM({transport: transportFromProcess(terminal as any)});
+	dom.attach();
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>.own:focus { background-color: #333333; }" +
+		" .ring:focus { box-shadow: 0 0 0 2px blue; }</style>";
+	document.body.innerHTML =
+		"<div tabindex=0 class=own>own</div><div tabindex=0 class=ring>ring</div>" +
+		"<div tabindex=0>plain</div>";
+	await nextFrame(dom);
+	const cellAt = (row: number, col: number) =>
+		(terminal as any).terminal.buffer.active.getLine(row).getCell(col);
+	const lined = (row: number) =>
+		Boolean(cellAt(row, 0).isOverline() && cellAt(row, 0).isUnderline());
+	const divs = [...document.querySelectorAll("div")] as HTMLElement[];
+	divs[0].focus();
+	await nextFrame(dom);
+	expect(lined(0)).toBe(false);
+	expect(cellAt(0, 0).isBgRGB()).toBeTruthy();
+	divs[1].focus();
+	await nextFrame(dom);
+	expect(lined(0)).toBe(false);
+	expect(lined(1)).toBe(true);
+	divs[2].focus();
+	await nextFrame(dom);
+	expect(lined(1)).toBe(false);
+	expect(lined(2)).toBe(true);
+	dom.dispose();
+});
+
+test("a button the page gives a focus style shows that, not inverse", async () => {
+	const terminal = new MockProcess({rows: 4, cols: 40});
+	const dom = new TermDOM({transport: transportFromProcess(terminal as any)});
+	dom.attach();
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>button:focus { color: rgb(255, 0, 0); }</style>";
+	document.body.innerHTML = "<button>go</button>";
+	await nextFrame(dom);
+	document.querySelector("button")!.focus();
+	await nextFrame(dom);
+	const cell = (terminal as any).terminal.buffer.active.getLine(0).getCell(2);
+	expect(cell.isInverse()).toBeFalsy();
+	expect(cell.isOverline()).toBeFalsy();
+	expect(cell.getFgColor()).toBe(0xff0000);
 	dom.dispose();
 });

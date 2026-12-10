@@ -543,12 +543,12 @@ test("an inline-block's margins stay outside its box", async () => {
 		expect(deny.getBoundingClientRect().left).toBe(left[1]);
 		expect(deny.getBoundingClientRect().width).toBe(8);
 		expect(terminal.getVisibleText()).toContain("[ Allow ]  [ Deny ]");
-		// The outline covers the box and not the margin beside it.
+		// The focus covers the box and not the margin beside it.
 		const row = (terminal as any).terminal.buffer.active.getLine(0);
-		const lined = Array.from({length: 13}, (_, col) =>
-			Boolean(row.getCell(col).isUnderline()));
-		expect(lined.indexOf(false)).toBe(9);
-		expect(lined.slice(9).some(Boolean)).toBe(false);
+		const shown = Array.from({length: 13}, (_, col) =>
+			Boolean(row.getCell(col).isInverse()));
+		expect(shown.indexOf(false)).toBe(9);
+		expect(shown.slice(9).some(Boolean)).toBe(false);
 		dom.dispose();
 	}
 });
