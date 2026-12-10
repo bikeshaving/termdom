@@ -4264,9 +4264,27 @@ function fitColumns(
 			widths[i] = mins[i];
 		}
 	} else {
-		const ratio = (target - totalMin) / (totalMax - totalMin);
+		// css-tables-3 §3.9.3's min-content-specified guess: the columns a
+		// width was given for reach it before the auto columns grow past
+		// their min-content, and grow toward it first when there is less.
+		let specified = 0;
 		for (const i of columns) {
-			widths[i] = mins[i] + (maxs[i] - mins[i]) * ratio;
+			specified += fixed[i] ? maxs[i] : mins[i];
+		}
+		const growing = target < specified
+			? columns.filter((i) => fixed[i])
+			: columns.filter((i) => !fixed[i]);
+		const from = target < specified ? totalMin : specified;
+		let room = 0;
+		for (const i of growing) {
+			room += maxs[i] - mins[i];
+		}
+		const ratio = room > 0 ? (target - from) / room : 0;
+		for (const i of columns) {
+			const grows = growing.includes(i);
+			widths[i] = grows
+				? mins[i] + (maxs[i] - mins[i]) * ratio
+				: target < specified || !fixed[i] ? mins[i] : maxs[i];
 		}
 	}
 }

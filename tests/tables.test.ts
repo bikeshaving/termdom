@@ -1407,3 +1407,29 @@ test("a card's text in an inline-block with max-width and padding ends above the
 	expect(rect("d").bottom).toBeLessThanOrEqual(rect("c").bottom - 15);
 	dom.dispose();
 });
+
+// css-tables-3 §3.9.3: a column given a width reaches it before an auto
+// column grows past its min-content. A newsletter's 96px avatar column
+// beside a long description was drawn a sliver of its width.
+test("a cell's width holds against a long auto column, and gives way first when there is too little", async () => {
+	const words = "word ".repeat(80);
+	const cases: Array<[number, string, number]> = [
+		[60, "width=\"12\"", 12],
+		[60, "style=\"width:12px\"", 12],
+		// 6 of room past the two min-contents of 4: the sized column grows
+		// first and the auto column keeps its minimum.
+		[10, "width=\"12\"", 6],
+	];
+	for (const [tableWidth, attribute, expected] of cases) {
+		const terminal = new MockProcess({cols: 80, rows: 30});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML =
+			`<div style="width:${tableWidth}px"><table style="width:100%;border-collapse:collapse">` +
+			`<tr><td id="sized" ${attribute} style="padding:0;border:0"></td>` +
+			`<td style="padding:0;border:0">${words}</td></tr></table></div>`;
+		await nextFrame(dom);
+		expect(dom.document.getElementById("sized")!.getBoundingClientRect().width)
+			.toBe(expected);
+		dom.dispose();
+	}
+});
