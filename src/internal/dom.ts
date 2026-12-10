@@ -17893,16 +17893,27 @@ function startProgram(embed: HTMLEmbedElement): void {
 				),
 			);
 		}
+		const refuse = (error: unknown) => {
+			if (!run.aborted) {
+				stopProgram(embed);
+				deliver(() =>
+					fail(error instanceof Error ? error.message : String(error)),
+				);
+			}
+		};
+		let started: Promise<void> | undefined;
 		try {
-			program.start(command, spawn);
+			started = program.start(command, spawn);
 		} catch (error) {
-			stopProgram(embed);
-			deliver(() =>
-				fail(error instanceof Error ? error.message : String(error)),
-			);
+			refuse(error);
 			return;
 		}
-		dispatch(() => new Event("load"));
+		if (started === undefined) {
+			dispatch(() => new Event("load"));
+		} else {
+			// A program the embedder gives loads once it has given it.
+			started.then(() => dispatch(() => new Event("load")), refuse);
+		}
 	}, 0);
 }
 
