@@ -693,8 +693,7 @@ test("a field's selection shows no caret, and a field in a shadow root shows one
 	field.setSelectionRange(2, 2);
 	await nextFrame(dom);
 	expect(await isCursorHidden(fixture)).toBe(false);
-	// Two characters in, past the field's bracket.
-	expect(fixture.cursor().x).toBe(3);
+	expect(fixture.cursor().x).toBe(2);
 
 	const shadow = document.getElementById("host").attachShadow({mode: "open"});
 	shadow.innerHTML = "<input id=inner value=abc>";

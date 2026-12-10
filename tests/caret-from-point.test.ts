@@ -62,8 +62,7 @@ test("caretPositionFromPoint over a text control gives the value offset", async 
 	const dom = await open("<input value=abcdef>");
 	const {document} = dom;
 	const input = document.querySelector("input")!;
-	// The value starts a cell in, past the field's bracket.
-	const left = input.getBoundingClientRect().left + 1;
+	const left = input.getBoundingClientRect().left;
 	const position = document.caretPositionFromPoint(left + 3, 0)!;
 	expect(position.offsetNode).toBe(input);
 	expect(position.offset).toBe(3);
@@ -79,7 +78,7 @@ test("a text control in a shadow tree not passed in retargets to its host", asyn
 	root.innerHTML = "<input value=secret>";
 	await nextFrame(dom);
 	const input = root.querySelector("input")!;
-	const left = input.getBoundingClientRect().left + 1;
+	const left = input.getBoundingClientRect().left;
 	const outside = document.caretPositionFromPoint(left + 3, 0)!;
 	expect([outside.offsetNode, outside.offset]).toEqual([document.body, 0]);
 	const inside = document.caretPositionFromPoint(left + 3, 0, {
