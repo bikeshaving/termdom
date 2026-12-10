@@ -33,6 +33,7 @@ const RUNNABLE = [
 	"codemirror",
 	"commit-editor",
 	"flexbox",
+	"floats",
 	"focus",
 	"form",
 	"fullscreen",

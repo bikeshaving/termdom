@@ -7,8 +7,9 @@
  * when rendering succeeds.
  *
  * Flow-mode examples (lists, markdown without a pager-sized file, rtl,
- * hello-world, borders, flexbox, git-log, commit-editor) print and exit;
- * for those the assertion is scrollback content and a clean exit.
+ * hello-world, borders, flexbox, floats, git-log, commit-editor) print
+ * and exit; for those the assertion is scrollback content and a clean
+ * exit.
  */
 import {execSync} from "node:child_process";
 import {existsSync, readdirSync} from "node:fs";
