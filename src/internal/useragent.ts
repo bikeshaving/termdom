@@ -168,6 +168,7 @@ export const UA_CONTROL_STYLES = `
 	input:-termdom-native-appearance::part(label)::before { content: "[ "; }
 	input:-termdom-native-appearance::part(label)::after { content: " ]"; }
 	input:-termdom-primitive-appearance::part(glyph) { display: none; }
+	input:-termdom-native-appearance:not([type="button" i], [type="checkbox" i], [type="color" i], [type="file" i], [type="image" i], [type="radio" i], [type="range" i], [type="reset" i], [type="submit" i]) { background-color: Field; }
 
 	details::details-content { display: block; }
 
