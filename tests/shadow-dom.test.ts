@@ -1266,3 +1266,27 @@ test("a UA ::before reaches a shadow tree built before the first frame", async (
 	expect(terminal.getScreenContents()).toContain("[ inner ][ light ]");
 	dom.dispose();
 });
+
+test("a host moved out and back restyles what its shadow tree holds", async () => {
+	const terminal = new MockProcess({rows: 4, cols: 40});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.attach();
+	const {document} = dom;
+	document.head.innerHTML = "<style>div:focus { color: rgb(255, 0, 0); }</style>";
+	const host = document.createElement("div");
+	host.tabIndex = 0;
+	host.attachShadow({mode: "open"}).innerHTML = "<span id=s>in</span>";
+	document.body.append(host);
+	await nextFrame(dom);
+	host.focus();
+	await nextFrame(dom);
+	const span = host.shadowRoot!.getElementById("s")!;
+	expect(dom.window.getComputedStyle(span).color).toBe("rgb(255, 0, 0)");
+	// Removal takes the focus, and the span inherits from a host that has
+	// none, though nothing but the host was restyled.
+	host.remove();
+	document.body.append(host);
+	await nextFrame(dom);
+	expect(dom.window.getComputedStyle(span).color).not.toBe("rgb(255, 0, 0)");
+	dom.dispose();
+});

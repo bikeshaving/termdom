@@ -8827,19 +8827,38 @@ function handleChildListMutation(
 					}
 				}
 				const elements: Element[] = [];
-				for (
-					let next: DOMNode | null = element as unknown as DOMNode;
-					next !== null;
-					next = nextInTree(next, element as unknown as DOMNode)
-				) {
-					if (getNodeType(next) === ELEMENT_NODE) {
-						elements.push(next as unknown as Element);
+				// What a shadow tree holds was styled where the host was too,
+				// and inherits from it.
+				const inShadow = new Set<Element>();
+				const collect = (top: DOMNode, shadowed: boolean): void => {
+					for (
+						let next: DOMNode | null = top;
+						next !== null;
+						next = nextInTree(next, top)
+					) {
+						if (getNodeType(next) !== ELEMENT_NODE) {
+							continue;
+						}
+						const each = next as unknown as Element;
+						elements.push(each);
+						if (shadowed) {
+							inShadow.add(each);
+						}
+						const shadow = getShadowRoot(each);
+						for (
+							let child = shadow?.firstElementChild ?? null;
+							child !== null;
+							child = child.nextElementSibling
+						) {
+							collect(child as unknown as DOMNode, true);
+						}
 					}
-				}
+				};
+				collect(element as unknown as DOMNode, false);
 				for (const each of elements) {
 					// A sheet brought in inside what was added, a <style>
 					// in an added <head>, is synced as one added alone.
-					if (each !== element && isStyleElement(each)) {
+					if (each !== element && !inShadow.has(each) && isStyleElement(each)) {
 						noteSheetMoved(batch, each);
 					}
 					invalidateElementCaches(cascade, each);
