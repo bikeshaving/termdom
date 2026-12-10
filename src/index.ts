@@ -140,7 +140,12 @@ import {
 	resolveScrollShift,
 	scrollShiftCarriesPaint,
 } from "./internal/painter.ts";
-import {findSpawner, type PTYSpawner} from "./internal/pty.ts";
+import {
+	findSpawner,
+	type PTYEmbedRunner,
+	type PTYSpawner,
+	spawnerFromFunction,
+} from "./internal/pty.ts";
 import {
 	answerRequest,
 	checkInlineHandler,
@@ -351,6 +356,17 @@ export interface TermDOMOptions {
 	 *   Bun's own, or on Node the node-pty package when it is installed.
 	 *   Where there is none, such as on Deno or on Windows, it fires
 	 *   `error`.
+	 * - a function: it runs no process. The function is called for each
+	 *   embed as it starts, with its `src` and the embed as a
+	 *   `TerminalTransport`, the program's terminal: what the program
+	 *   writes to it is drawn, keys and the answers to its questions come
+	 *   out of it, and `closed` settles when the embed is done with it.
+	 *   Another TermDOM takes it as its `transport`; a socket or a remote
+	 *   session is piped to its streams. The program ends with `close()`.
+	 *   The embed is an xterm-256color terminal to it. Throwing or
+	 *   rejecting fires `error`, and never falls back to `"auto"`. The
+	 *   `src` comes from markup, so the function decides what it may
+	 *   name.
 	 *
 	 * Only the page runs programs, never a frame. Any other value throws
 	 * a TypeError.
@@ -358,7 +374,9 @@ export interface TermDOMOptions {
 	 * @experimental The element and its events may change in a minor
 	 * release.
 	 */
-	ptyEmbeds?: "none" | "auto";
+	ptyEmbeds?: "none" |
+		"auto" |
+		((src: string, transport: TerminalTransport) => void | Promise<void>);
 
 	/**
 	 * The colors the terminal shows, in the bits `screen.colorDepth`
@@ -500,7 +518,10 @@ function toPTYSpawner(
 	if (option === "auto") {
 		return findSpawner() ?? "unavailable";
 	}
-	throw new TypeError('ptyEmbeds must be "none" or "auto"');
+	if (typeof option === "function") {
+		return spawnerFromFunction(option as PTYEmbedRunner);
+	}
+	throw new TypeError('ptyEmbeds must be "none", "auto" or a function');
 }
 
 function toUserAgentStyles(option: unknown): string {

@@ -5,6 +5,11 @@
  */
 
 import {toCellColor} from "./cssvalues.ts";
+import type {
+	TerminalCloseInfo,
+	TerminalSize,
+	TerminalTransport,
+} from "./exchange.ts";
 import {
 	ANSI_PALETTE,
 	type Caret,
@@ -46,6 +51,8 @@ export interface PTYProcess {
 	// Hangs up, as closing a terminal window does. A shell ignores
 	// SIGTERM, but never SIGHUP.
 	kill(): void;
+	// Settles once a program that starts later has started or failed to.
+	started?: Promise<void>;
 }
 
 export interface PTYSpawnOptions {
@@ -111,6 +118,141 @@ interface NodePTY {
 			env: Record<string, string | undefined>;
 		},
 	): NodePTYChild;
+}
+
+/**
+ * Runs an embed's program for the embedder: called with the embed's
+ * `src`, trimmed, and the embed as the program's terminal.
+ */
+export type PTYEmbedRunner = (
+	src: string,
+	transport: TerminalTransport,
+) => unknown;
+
+function toMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+// The chunks a program's terminal takes before it holds the program.
+const MAX_BACKLOG = 256;
+
+/**
+ * Runs each embed's program by handing `run` the embed as a terminal: what
+ * the program writes to it is drawn, what the embed sends comes out of it,
+ * and it closes when the embed is done with the program.
+ */
+export function spawnerFromFunction(run: PTYEmbedRunner): PTYSpawner {
+	return (src, {cols, rows, onData, onExit}) => {
+		let size: TerminalSize = {cols, rows};
+		let done = false;
+		let input!: ReadableStreamDefaultController<string>;
+		let resizes!: ReadableStreamDefaultController<TerminalSize>;
+		let markClosed!: (info: TerminalCloseInfo) => void;
+		let markStarted!: () => void;
+		const begun = new Promise<void>((resolve) => (markStarted = resolve));
+		// What the program wrote before its start settled waits for it, so
+		// load comes first. An exit waits for what was written before it.
+		// Each chunk is taken as it is written, so a close right after
+		// writes comes after them, and only a backlog holds the program.
+		let output: Promise<void> = begun;
+		let backlog = 0;
+		const release = () => {
+			if (done) {
+				return;
+			}
+			done = true;
+			for (const stream of [input, resizes]) {
+				try {
+					stream.close();
+				} catch (_error) {
+					// Already closed or errored.
+				}
+			}
+			markClosed({});
+		};
+		const exit = (code: number, reason: string | null) => {
+			output = output.then(() => {
+				if (!done) {
+					release();
+					onExit(code, reason);
+				}
+			});
+		};
+		const terminal: TerminalTransport = {
+			get cols() {
+				return size.cols;
+			},
+			get rows() {
+				return size.rows;
+			},
+			readable: new ReadableStream<string>({
+				start: (controller) => {
+					input = controller;
+				},
+			}),
+			writable: new WritableStream<string>({
+				write: (chunk) => {
+					if (typeof chunk !== "string") {
+						const error = new TypeError("A program writes text");
+						exit(1, error.message);
+						throw error;
+					}
+					backlog++;
+					output = output.then(() => {
+						backlog--;
+						if (!done && chunk !== "") {
+							onData(chunk);
+						}
+					});
+					return backlog > MAX_BACKLOG ? output : undefined;
+				},
+				close: () => exit(0, null),
+				abort: (reason) => exit(1, toMessage(reason)),
+			}),
+			resizes: new ReadableStream<TerminalSize>({
+				start: (controller) => {
+					resizes = controller;
+				},
+			}),
+			sharesScreen: false,
+			interactive: true,
+			ready: Promise.resolve(),
+			closed: new Promise<TerminalCloseInfo>((resolve) => {
+				markClosed = resolve;
+			}),
+			// What was written before is in the writable's queue, which hands
+			// it on a microtask at a time: the exit follows a task later.
+			close: (info) => {
+				const status = info?.status;
+				setTimeout(() =>
+					exit(typeof status === "number" ? status : 0, null), 0);
+			},
+		};
+		const start = async () => {
+			try {
+				await run(src, terminal);
+			} catch (error) {
+				release();
+				throw error;
+			}
+			markStarted();
+		};
+		return {
+			write: (data) => {
+				if (!done && data !== "") {
+					input.enqueue(data);
+				}
+			},
+			resize: (newCols, newRows) => {
+				size = {cols: newCols, rows: newRows};
+				if (!done) {
+					resizes.enqueue({cols: newCols, rows: newRows});
+				}
+			},
+			kill: release,
+			started: start(),
+		};
+	};
 }
 
 let replacement: PTYSpawner | null = null;
@@ -721,7 +863,7 @@ export class PTYSession {
 	}
 
 	/** Runs `command` at the session's size. */
-	start(command: string, spawn: PTYSpawner): void {
+	start(command: string, spawn: PTYSpawner): Promise<void> | undefined {
 		const listeners = this.listeners;
 		this.process = spawn(command, {
 			cols: this.cols,
@@ -765,6 +907,7 @@ export class PTYSession {
 		for (const data of pending) {
 			this.process.write(data);
 		}
+		return this.process.started;
 	}
 
 	// What the program writes is drawn at once, except while it has

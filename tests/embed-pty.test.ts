@@ -1659,14 +1659,13 @@ test("with scrollback=\"0\", the wheel passes to the page", async () => {
 	await dom.dispose();
 });
 
-test("the ptyEmbeds option takes none or auto, and throws on anything else", () => {
-	expect(() => new TermDOM({ptyEmbeds: true as unknown as "auto"})).toThrow(
-		TypeError,
-	);
-	const {spawn} = fakeSpawner();
-	expect(() => new TermDOM({ptyEmbeds: spawn as unknown as "auto"})).toThrow(
-		TypeError,
-	);
+test("the ptyEmbeds option takes none, auto or a function, and throws on anything else", () => {
+	for (const value of [true, "pty", {readable: null}, null]) {
+		expect(() => new TermDOM({ptyEmbeds: value as unknown as "auto"})).toThrow(
+			new TypeError('ptyEmbeds must be "none", "auto" or a function'),
+		);
+	}
+	expect(() => new TermDOM({ptyEmbeds: () => {}})).not.toThrow();
 });
 
 test("nothing a program writes reaches the terminal but its screen", async () => {

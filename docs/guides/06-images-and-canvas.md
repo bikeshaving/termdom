@@ -410,6 +410,71 @@ Only the page runs programs. An embed in an iframe fires `error`, and
 so does one in a document whose Content-Security-Policy has
 `object-src 'none'`, or `default-src 'none'` and no `object-src`.
 
+### Your own programs
+
+`ptyEmbeds` also takes a function. It runs no process: the function is
+called with the embed's `src` and the embed itself as a
+`TerminalTransport`, the same type TermDOM's own `transport` option
+takes. The program behind it can be another TermDOM in the same
+process, a socket, or an SSH channel.
+
+Another TermDOM takes the embed as its transport:
+
+```ts
+new TermDOM({
+  ptyEmbeds: (src, transport) => {
+    const page = new TermDOM({transport, html: pages[src]});
+    void page.attach();
+    void transport.closed.then(() => page.dispose());
+  },
+});
+```
+
+A socket is piped to its streams:
+
+```ts
+import {connect} from "node:net";
+import {Duplex} from "node:stream";
+
+new TermDOM({
+  ptyEmbeds: (src, transport) => {
+    const url = new URL(src);
+    if (url.protocol !== "tcp:" || !allowed(url.host)) {
+      throw new Error(`${src} is not served here`);
+    }
+    const socket = connect({host: url.hostname, port: Number(url.port)});
+    const {readable, writable} = Duplex.toWeb(socket);
+    void readable.pipeThrough(new TextDecoderStream())
+      .pipeTo(transport.writable).catch(() => {});
+    void transport.readable.pipeThrough(new TextEncoderStream())
+      .pipeTo(writable).catch(() => {});
+    void transport.closed.then(() => socket.destroy());
+  },
+});
+```
+
+The function is called once each time an embed starts. `src` is the
+attribute, trimmed. It is whatever the markup says and is not resolved
+against the document's URL. Treat it as untrusted: parse it, and throw
+for what you don't serve. A throw or a rejected promise fires `error`.
+A function never falls back to `"auto"`.
+
+`transport` is a [`TerminalTransport`](/guides/api/#terminaltransport),
+used as TermDOM uses one. What is particular to an embed's:
+
+- What the program writes before the function returns, or its promise
+  settles, is drawn after `load`.
+- `closed` settles when the embed is done with the program: it was
+  removed, `src` or `type` changed, the TermDOM was disposed, or the
+  program ended.
+- `close({status})` ends the program after what it wrote. Closing
+  `writable` ends it cleanly with status 0; aborting it, with status 1.
+- `readable` queues until the program reads it, without bound.
+
+The embed is an xterm-256color terminal, as under `"auto"`. The program
+gets no environment or working directory, and asks for pixel sizes and
+colors with the usual queries.
+
 ### Size
 
 The program gets the embed's content box. Size it with CSS: `ch` and
@@ -460,8 +525,9 @@ embed.postMessage({type: "keydown", key: "c", ctrlKey: true});
 - `error`: it didn't. An `ErrorEvent` whose `message` says why.
 - `close`: it ended. A `CloseEvent` whose `code` is the exit code. When
   a signal ended it, `wasClean` is false, `reason` is the signal's name,
-  such as `"SIGKILL"`, and `code` is 128 plus its number. The last
-  screen stays.
+  such as `"SIGKILL"`, and `code` is 128 plus its number. For a
+  function's program that failed, `reason` is the error's message. The
+  last screen stays.
 - `titlechange`: a `CustomEvent` with the new title in `detail`.
 - `bell`: the program rang the bell.
 
