@@ -2052,7 +2052,11 @@ function computeFlexBasisForChild(
 		childWidth.value = width;
 		childWidth.mode = "shrink-to-fit";
 	}
-	if (Number.isNaN(childHeight.value) && !Number.isNaN(height)) {
+	// css-flexbox-1 §9.2.3: a column item's content-based basis is its
+	// max-content height, which no height it is offered can shorten. One
+	// offered the container's height let items that may shrink inside it
+	// shrink to fit, before its own flex-shrink was asked.
+	if (Number.isNaN(childHeight.value) && !Number.isNaN(height) && mainIsRow) {
 		childHeight.value = height;
 		childHeight.mode = "shrink-to-fit";
 	}

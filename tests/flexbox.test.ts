@@ -1235,3 +1235,26 @@ test("a wrapping flex box with a min-height keeps its lines as tall as their ite
 	expect([top("one"), top("two")]).toEqual([0, 1]);
 	dom.dispose();
 });
+
+// css-flexbox-1 §9.2.3: a column item's content-based basis is its
+// max-content height. Ink sets min-height: 0 on every box, which let the
+// rows shrink inside an item measured against its container's height.
+test("a column item that may not shrink is as tall as its content, though its children may shrink", async () => {
+	for (const overflow of ["auto", "visible"]) {
+		const terminal = new MockProcess({cols: 20, rows: 12});
+		const dom = new TermDOM({transport: terminal.transport});
+		const row = "<div style=\"display:flex;margin-bottom:1px;min-height:0;flex-shrink:1\">row</div>";
+		dom.document.body.innerHTML =
+			`<div id="o" style="display:flex;flex-direction:column;height:6px;overflow-y:${overflow}">` +
+			`<div id="c" style="display:flex;flex-direction:column;flex-shrink:0">${row.repeat(5)}</div></div>`;
+		await nextFrame(dom);
+		const c = dom.document.getElementById("c")!;
+		expect(c.getBoundingClientRect().height).toBe(10);
+		expect([...c.children].map((each) => each.getBoundingClientRect().y))
+			.toEqual([0, 2, 4, 6, 8]);
+		if (overflow === "auto") {
+			expect(dom.document.getElementById("o")!.scrollHeight).toBe(10);
+		}
+		dom.dispose();
+	}
+});
