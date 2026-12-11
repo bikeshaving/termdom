@@ -414,6 +414,11 @@ Under `"shell"`, Bun uses its own pseudo-terminal and Node uses
 environment and working directory, with `TERM` set to `xterm-256color`.
 It needs `/bin/sh`, so nothing runs on Windows.
 
+On macOS, node-pty 1.1.0's published package ships its `spawn-helper`
+without the execute bit, so every program fails to start with
+`posix_spawnp failed`; it also has no Linux prebuilds, so installing it
+needs a compiler. The 1.2.0 betas fix both, and TermDOM accepts them.
+
 Only the page runs programs. An embed in an iframe fires `error`, and
 so does one in a document whose Content-Security-Policy has
 `object-src 'none'`, or `default-src 'none'` and no `object-src`.
