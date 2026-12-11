@@ -4126,6 +4126,15 @@ function getPrefixWidths(
 // The lines a run that holds floats last broke into, placing or not.
 // Its floats are placed from them.
 const floatHolderLines = new WeakMap<Box, BreakResult>();
+// Where the last float was met, on which lines, for the next float of the
+// same run to search on from.
+let lastAnchor: {
+	lines: BreakResult;
+	float: Node;
+	line: number;
+	segment: number;
+} |
+	null = null;
 let lastRunBreak: BreakResult | null = null;
 
 function readRunFloatAnchor(
@@ -4145,14 +4154,34 @@ function readRunFloatAnchor(
 	if (all.length === 0) {
 		return {top: 0, height: 0, used: 0};
 	}
-	for (let index = 0; index < all.length; index++) {
+	// A run's floats are asked for in document order, and a later float is
+	// met no earlier than one before it, so the search starts where the
+	// last one on these same lines ended.
+	let fromLine = 0;
+	let fromSegment = 0;
+	if (
+		lastAnchor !== null &&
+		lastAnchor.lines === lines &&
+		(lastAnchor.float.compareDocumentPosition(element) &
+			element.DOCUMENT_POSITION_FOLLOWING) !== 0
+	) {
+		fromLine = lastAnchor.line;
+		fromSegment = lastAnchor.segment;
+	}
+	for (let index = fromLine; index < all.length; index++) {
 		const line = all[index];
-		for (const segment of line.segments) {
+		const segments = line.segments;
+		for (
+			let at = index === fromLine ? fromSegment : 0; at < segments.length; at++
+		) {
+			const segment = segments[at];
 			if (followsFloat(element, segment.leaf)) {
+				lastAnchor = {lines, float: element, line: index, segment: at};
 				return {top: line.y, height: line.height, used: segment.x};
 			}
 		}
 	}
+	lastAnchor = {lines, float: element, line: all.length, segment: 0};
 	// After everything: on the last line, or on the one a break ending it
 	// opens.
 	const last = all[all.length - 1];

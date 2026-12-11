@@ -6932,6 +6932,13 @@ const MAX_FLOATS = 1000;
 // goes below them all.
 export const MAX_FLOAT_MOVES = 64;
 
+// The most times one run breaks again to find where its next float is met.
+// Past it, the later floats are met on the lines of the last break, and
+// the run still breaks once more around them all. Each break reads every
+// line and asks the floats of each, so unbounded, a paragraph of floats
+// cost the cube of its length.
+const MAX_RUN_BREAKS = MAX_FLOAT_MOVES;
+
 // A float that has no height still holds rule 5's top. A query for no
 // height asks about the row at its top.
 const NO_HEIGHT_QUERY = 1e-6;
@@ -7504,6 +7511,7 @@ function placeAnchoredFloats(
 ): number {
 	const run = inFlow[runIndex];
 	const contentTop = top + run.style.border.top + run.result.paddingTop;
+	let breaks = 0;
 	let end = runIndex + 1;
 	for (; end < inFlow.length && inFlow[end].style.floatType !== "none"; end++) {
 		const float = inFlow[end];
@@ -7516,9 +7524,15 @@ function placeAnchoredFloats(
 			innerHeight,
 			placing,
 		);
-		// The floats placed before this one may have moved its line.
-		if (end > runIndex + 1) {
+		// The floats placed before this one may have moved its line. Past
+		// MAX_FLOATS, one takes no room, and moves none.
+		if (
+			end > runIndex + 1 &&
+			breaks < MAX_RUN_BREAKS &&
+			(root.floats?.count ?? 0) < MAX_FLOATS
+		) {
 			layOutInFlow(root, run, left, top, contentWidth, innerHeight, placing);
+			breaks++;
 		}
 		const anchor = readFloatAnchor === null
 			? null

@@ -1750,3 +1750,36 @@ test("a wrapping flex box with a minimum keeps its lines' own heights", async ()
 	expect(page.rect("two")[1]).toBe(16);
 	page.dom.dispose();
 });
+
+// Each float of a run broke the run again to find where the next was met,
+// and each break read every line and every float: a paragraph of n floats
+// cost n cubed. Four times the floats now cost a few times as long.
+test(
+	"a run of many floats lays out in time that grows no faster than its length squared",
+	async () => {
+		const shapes: Array<(n: number) => string> = [
+			(n) =>
+				`<p>${"word <span style=float:left;width:1ch>f</span>".repeat(n)}</p>`,
+			(n) =>
+				`<div style=display:inline-block>${"<span style=float:left>x</span>w ".repeat(n)}</div>`,
+		];
+		const time = async (html: string): Promise<number> => {
+			const dom = new TermDOM({
+				transport: new MockProcess({cols: 80, rows: 24}).transport,
+			});
+			const start = performance.now();
+			dom.document.body.innerHTML = html;
+			await nextFrame(dom);
+			const elapsed = performance.now() - start;
+			dom.dispose();
+			return elapsed;
+		};
+		for (const shape of shapes) {
+			await time(shape(100));
+			const small = await time(shape(200));
+			const large = await time(shape(800));
+			expect(large).toBeLessThan(small * 16 + 200);
+		}
+	},
+	120000,
+);
