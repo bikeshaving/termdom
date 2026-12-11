@@ -15,7 +15,12 @@ jobs:
   stage:
     if: github.event_name == 'release' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: npm
+    # A canary records no deployment, so only releases show under the
+    # environment's deployments. It still gets the environment's approvals
+    # and the identity npm's trusted publishing checks.
+    environment:
+      name: npm
+      deployment: ${{ github.event_name == 'release' }}
     permissions:
       contents: read
       id-token: write
