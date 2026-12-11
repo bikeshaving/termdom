@@ -101,6 +101,26 @@ cells. `mousedown` moves focus, and `wheel` scrolls.
 Each wheel notch scrolls three lines. There's no context menu; the
 right button is an ordinary press.
 
+With `hyperlinks: "osc8"`, a link's text is painted as a terminal
+hyperlink (OSC 8) when its `href` resolves to an absolute `http` or
+`https` URL, or a `mailto` URL. A terminal that supports them opens it on
+its own click or modifier-click, whether or not the page has the mouse.
+
+What a terminal is given is held to what it can open safely:
+
+- A `mailto` link is made again from its addresses, its `subject` and its
+  `body`. Fields a mail client acts on, such as `attach` and `bcc`, are
+  left out, as RFC 6068 advises.
+- A URL with a user name or password, which reads as the host it names
+  first, links nothing, nor does one past 2083 characters.
+- Each TermDOM's link ids are its own, so links left in the scrollback
+  never join another program's on hover.
+
+Some terminals open a link on a plain click without showing where it
+goes, so leave hyperlinks off for markup the reader has no reason to
+trust. The engine never follows a link itself; a `click` listener is
+where an app acts on one.
+
 ```ts
 row.addEventListener("click", () => open(row.dataset.path!));
 ```

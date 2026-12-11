@@ -989,7 +989,7 @@ export function checkPartialFrame(
 	previousCaret: Caret | null,
 ): void {
 	const whole = new CellContext(
-		new CellGrid(ctx.rows, ctx.cols),
+		new CellGrid(ctx.rows, ctx.cols, ctx.grid.links),
 		ctx.rows,
 		ctx.cols,
 		ctx.viewportOffset,
@@ -1010,6 +1010,7 @@ export function checkPartialFrame(
 			a.bg[index] !== b.bg[index] ||
 			a.attrs[index] !== b.attrs[index] ||
 			a.border[index] !== b.border[index] ||
+			a.link[index] !== b.link[index] ||
 			(a.border[index] !== 0 &&
 				ctx.layers !== null &&
 				ctx.layers[index] !== whole.layers![index])
@@ -1066,6 +1067,119 @@ const PAINT_STYLE: StyleGroup<PaintStyle> = {
 	name: "paint",
 	read: readPaintStyle,
 };
+
+// The absolute URL of the nearest enclosing link, for the terminal to
+// open (OSC 8). A fragment or a relative URL means nothing outside the
+// document, and an anchor without href is not a link. No file: URLs:
+// the page may not be from the machine the terminal is on.
+const LINK_SCHEMES = /^(?:https?|mailto):/i;
+const MAX_LINK_LENGTH = 2083;
+// What OSC 8 lets a URL hold: printable ASCII, bytes 0x21 to 0x7e.
+const LINK_BYTES = /^[\x21-\x7e]+$/;
+
+function getLinkURL(element: Element): string | null {
+	for (
+		let node: Element | null = element;
+		node !== null;
+		node = flatParentElement(node)
+	) {
+		if (
+			(node.localName === "a" || node.localName === "area") &&
+			node.hasAttribute("href")
+		) {
+			return toLinkURL((node as HTMLAnchorElement).href);
+		}
+	}
+	return null;
+}
+
+// The URL a terminal may open for an href, or null for none. A URL with
+// a user name or password reads as the host it names first
+// (https://bank.example@evil.example), so it links nowhere.
+function toLinkURL(href: string): string | null {
+	if (!LINK_SCHEMES.test(href)) {
+		return null;
+	}
+	let url: URL;
+	try {
+		url = new URL(href);
+	} catch (_error) {
+		return null;
+	}
+	const linked = url.protocol === "mailto:"
+		? toMailtoURL(url)
+		: url.username === "" && url.password === "" ? url.href : null;
+	return linked !== null &&
+		linked.length <= MAX_LINK_LENGTH &&
+		LINK_BYTES.test(linked)
+		? linked
+		: null;
+}
+
+// RFC 6068 §7 names only Subject, Keywords and Body as safe: a mail
+// client given attach=, bcc= or its own fields has sent files and hidden
+// copies from a link. A mailto link is made again from its addresses, and
+// its subject and body, each the last given, and nothing else.
+const MAIL_ADDRESS = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@([^@\s]+)$/;
+const MAIL_FIELDS = new Set(["subject", "body"]);
+
+function toMailtoURL(url: URL): string | null {
+	const addresses: string[] = [];
+	for (const part of decodeURIComponentOrNull(url.pathname)?.split(",") ?? []) {
+		const address = part.trim();
+		const match = MAIL_ADDRESS.exec(address);
+		if (match === null) {
+			return null;
+		}
+		let host: string;
+		try {
+			host = new URL(`http://${match[1]}`).hostname;
+		} catch (_error) {
+			return null;
+		}
+		if (!/^[a-z0-9.-]+$/.test(host)) {
+			return null;
+		}
+		addresses.push(`${address.slice(0, -match[1].length)}${host}`);
+	}
+	if (addresses.length === 0) {
+		return null;
+	}
+	const fields = new Map<string, string>();
+	for (const [key, value] of url.searchParams) {
+		const name = key.toLowerCase();
+		if (MAIL_FIELDS.has(name)) {
+			fields.set(name, value);
+		}
+	}
+	const query = [...fields]
+		.map(([name, value]) => `${name}=${encodeStrictly(value)}`)
+		.join("&");
+	return `mailto:${addresses.map(encodeAddress).join(",")}${
+		query === "" ? "" : `?${query}`
+	}`;
+}
+
+function decodeURIComponentOrNull(text: string): string | null {
+	try {
+		return decodeURIComponent(text);
+	} catch (_error) {
+		return null;
+	}
+}
+
+// Every byte but the unreserved ones escaped, so no handler splits the
+// URL at a quote, comma or semicolon.
+function encodeStrictly(text: string): string {
+	return encodeURIComponent(text).replace(/[!'()*]/g, (char) =>
+		`%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+	);
+}
+
+function encodeAddress(address: string): string {
+	const at = address.lastIndexOf("@");
+	return `${encodeStrictly(address.slice(0, at))}@${address.slice(at + 1)}`;
+}
 
 function getPaintStyle(painter: Painter, element: Element): PaintStyle {
 	const key = painter.cascade.getStyleKey(element);
@@ -2429,7 +2543,11 @@ function paintText(
 	if (!style.visible) {
 		return;
 	}
-	const cell = getDecoratedCell(painter, parentElement);
+	// Elements whose values match share one paint style, and a link is not
+	// one of those values, so it joins per text node.
+	const decorated = getDecoratedCell(painter, parentElement);
+	const link = getLinkURL(parentElement);
+	const cell = link === null ? decorated : {...decorated, link};
 	let painted = false;
 	for (let index = 0; index < fragments.length; index++) {
 		const fragment = fragments[index];

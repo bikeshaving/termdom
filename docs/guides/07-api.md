@@ -82,6 +82,12 @@ Options:
   context. With `"none"`, `getContext("2d")` returns `null`. The
   `"termdom-cellgrid"` context always works, but its `drawImage()`
   draws nothing under `"none"`.
+- `hyperlinks?: "none" | "osc8"`: whether a link's text is a terminal
+  hyperlink (OSC 8). `"none"` (default) draws links underlined only.
+  `"osc8"` links `http` and `https` URLs, and `mailto` URLs remade from
+  their addresses, subject and body. A URL with a user name or password
+  links nothing. Leave it off for untrusted markup; see the events and
+  input guide.
 - `ptyEmbeds?: "none" | "shell"`: whether `<embed type="application/x-pty">`
   runs a program that no `"ptyembed"` listener takes. `"none"` (default)
   runs nothing. `"shell"` runs `src` as a shell command; `"auto"`, its
