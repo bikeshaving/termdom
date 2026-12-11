@@ -44,7 +44,13 @@ markup such as email, set <code>csp</code>:</p><pre class="language-typescript">
 <span class="token comment">// A mail client: attachments by cid:, nothing remote.</span>
 <span class="token keyword">new</span> <span class="token class-name">TermDOM</span><span class="token punctuation">(</span><span class="token punctuation">{</span>csp<span class="token operator">:</span> <span class="token string">"img-src cid: data:"</span><span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span></code></pre><p>The value is a <code>Content-Security-Policy</code> header. Images load only what
 <code>img-src</code> allows, or <code>default-src</code> if there&#039;s no <code>img-src</code>. Leaving it
-out or setting <code>&quot;&quot;</code> means no policy.</p><p>Sources match per CSP Level 3: <code>&#039;none&#039;</code>, <code>&#039;self&#039;</code>, <code>*</code>, schemes such as
+out or setting <code>&quot;&quot;</code> means no policy.</p><p>Which image a page loads can tell its server about the reader, as in a
+browser. <code>srcset</code>, <code>sizes</code> and <code>&lt;picture&gt;</code> sources pick a URL by the
+viewport&#039;s width, the pixel ratio, the color scheme the terminal
+reports and <code>prefers-reduced-motion</code>, so a remote image in an email
+tells its sender those along with the fact the message was opened. A
+policy that allows no remote images, or <code>images: &quot;none&quot;</code>, keeps them
+private too.</p><p>Sources match per CSP Level 3: <code>&#039;none&#039;</code>, <code>&#039;self&#039;</code>, <code>*</code>, schemes such as
 <code>https:</code> or <code>cid:</code>, and hosts such as <code>https://*.example.com:8443/img/</code>.
 <code>*</code> covers the network schemes and the document&#039;s own scheme, but not
 <code>data:</code> or <code>cid:</code>. A host without a scheme takes the document&#039;s scheme,
