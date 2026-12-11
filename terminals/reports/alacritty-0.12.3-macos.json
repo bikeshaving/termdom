@@ -1,0 +1,36 @@
+{
+	"terminal": "Alacritty",
+	"version": "0.12.3",
+	"how": "In Alacritty 0.12.3, from its release binary, on macOS 15.8.3 (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?6c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>0;1901;1c",
+		"xtversion": "",
+		"kittyKeyboard": "",
+		"background": "\u001b]11;rgb:1d1d/1f1f/2121\u001b\\",
+		"cellSize": "",
+		"rgb": "",
+		"tcapRGB": "",
+		"kittyGraphics": "",
+		"kittyPlaceholders": "",
+		"overline": "",
+		"standardMode8": "",
+		"mode1002": "",
+		"mode1003": "",
+		"mode1004": "",
+		"mode1006": "",
+		"mode1049": "",
+		"mode2004": "",
+		"mode2026": "",
+		"mode2027": ""
+	},
+	"observed": {
+		"title": true,
+		"clipboard": true,
+		"modifyOtherKeys": false
+	},
+	"row": "alacritty-0.12.3-macos-15",
+	"asked": "d27f6788fd9f"
+}

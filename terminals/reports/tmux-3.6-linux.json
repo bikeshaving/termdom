@@ -1,0 +1,36 @@
+{
+	"terminal": "tmux",
+	"version": "3.6",
+	"how": "In tmux 3.6, built from source, detached, in a ubuntu:24.04 container (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?1;2c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>84;0;0c",
+		"xtversion": "\u001bP>|tmux 3.6\u001b\\",
+		"kittyKeyboard": "",
+		"background": "",
+		"cellSize": "\u001b[6;32;16t",
+		"rgb": "\u001bP0$r\u001b\\",
+		"tcapRGB": "",
+		"kittyGraphics": "",
+		"kittyPlaceholders": "",
+		"overline": "\u001bP0$r\u001b\\",
+		"standardMode8": "",
+		"mode1002": "",
+		"mode1003": "",
+		"mode1004": "\u001b[?1004;2$y",
+		"mode1006": "\u001b[?1006;2$y",
+		"mode1049": "",
+		"mode2004": "\u001b[?2004;2$y",
+		"mode2026": "",
+		"mode2027": ""
+	},
+	"observed": {
+		"title": true,
+		"clipboard": false,
+		"modifyOtherKeys": false
+	},
+	"row": "tmux-3.6-ubuntu-24.04",
+	"asked": "d27f6788fd9f"
+}

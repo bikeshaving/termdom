@@ -1,0 +1,36 @@
+{
+	"terminal": "tmux",
+	"version": "3.0a",
+	"how": "In tmux 3.0a, from the distribution's package, detached, in a ubuntu:20.04 container (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?1;2c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>84;0;0c",
+		"xtversion": "",
+		"kittyKeyboard": "",
+		"background": "",
+		"cellSize": "",
+		"rgb": "",
+		"tcapRGB": "",
+		"kittyGraphics": "",
+		"kittyPlaceholders": "",
+		"overline": "",
+		"standardMode8": "",
+		"mode1002": "",
+		"mode1003": "",
+		"mode1004": "",
+		"mode1006": "",
+		"mode1049": "",
+		"mode2004": "",
+		"mode2026": "",
+		"mode2027": ""
+	},
+	"observed": {
+		"title": true,
+		"clipboard": false,
+		"modifyOtherKeys": true
+	},
+	"row": "tmux-3.0a-ubuntu-20.04",
+	"asked": "d27f6788fd9f"
+}
