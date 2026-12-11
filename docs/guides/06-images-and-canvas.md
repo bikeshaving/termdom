@@ -78,6 +78,14 @@ The value is a `Content-Security-Policy` header. Images load only what
 `img-src` allows, or `default-src` if there's no `img-src`. Leaving it
 out or setting `""` means no policy.
 
+Which image a page loads can tell its server about the reader, as in a
+browser. `srcset`, `sizes` and `<picture>` sources pick a URL by the
+viewport's width, the pixel ratio, the color scheme the terminal
+reports and `prefers-reduced-motion`, so a remote image in an email
+tells its sender those along with the fact the message was opened. A
+policy that allows no remote images, or `images: "none"`, keeps them
+private too.
+
 Sources match per CSP Level 3: `'none'`, `'self'`, `*`, schemes such as
 `https:` or `cid:`, and hosts such as `https://*.example.com:8443/img/`.
 `*` covers the network schemes and the document's own scheme, but not
