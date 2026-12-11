@@ -1268,3 +1268,47 @@ test("a used width and height under fractional-cell edges are the drawn box's", 
 	expect(filled).toEqual(Array(8).fill("80px 96px"));
 	dom.dispose();
 });
+
+// A thin border is a row where the page counted a pixel, so a box of a
+// set height overflowed it by that row: GitHub's sign-up field drew its
+// text on its wrapper's bottom border. A child with a row of padding
+// there shares the border's row, and the border is stroked over what it
+// left blank. A box of no set height keeps its rows.
+test("a child with a row of padding shares the row of its set-height parent's thin border", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN, 50, 12);
+	const rows = (html: string) => {
+		dom.document.body.innerHTML = html;
+		return drawn(dom).map((line) => line.trimEnd()).filter(Boolean);
+	};
+	expect(
+		rows(
+			"<section style=\"display:flex;width:300px;height:48px\">" +
+			"<span style=\"display:flex;width:100%;border:1px solid\">" +
+			"<input value=\"someone@example.com\" style=\"height:48px;width:100%;" +
+			"padding:16px 12px 0 16px;border:0;box-sizing:border-box\"></span></section>",
+		),
+	).toEqual([
+		"┌────────────────────────────────────┐",
+		"│  someone@example.com               │",
+		"└────────────────────────────────────┘",
+	]);
+	expect(
+		rows(
+			"<div style=\"border:1px solid;height:64px;width:80px\">" +
+			"<p style=\"margin:0;padding:16px 8px\">text</p></div>",
+		),
+	).toEqual(["┌────────┐", "│ text   │", "│        │", "└────────┘"]);
+	expect(
+		rows(
+			"<div style=\"border:1px solid;width:80px\">" +
+			"<p style=\"margin:0;padding:16px 8px\">text</p></div>",
+		),
+	).toEqual([
+		"┌────────┐",
+		"│        │",
+		"│ text   │",
+		"│        │",
+		"└────────┘",
+	]);
+	dom.dispose();
+});
