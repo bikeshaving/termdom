@@ -33,6 +33,16 @@ import {
 	setDecodeWorkerURL,
 } from "../src/internal/images.ts";
 import {IMAGES} from "./fixtures/images.ts";
+import {
+	anmf,
+	type BitWriter,
+	chunk,
+	flatCode,
+	riff,
+	simpleCode,
+	vp8l,
+	vp8x,
+} from "./fixtures/webp-craft.ts";
 
 function getImageBytes(name: string): Uint8Array {
 	const binary = atob(IMAGES[name]);
@@ -858,4 +868,106 @@ test("an image without its full pixels is drawn from those kept, never rebuilt a
 	const holding: Bitmap = {...kept, naturalWidth: 4, naturalHeight: 4, full};
 	expect(getSampleSource(holding).data).toBe(full);
 	expect(sampleBitmap(kept, 3, 3)[0]).toBe(200);
+});
+
+// Crafted WebP files that once cost seconds or gigabytes.
+test("an animation frame holding another canvas or frame is refused at once", async () => {
+	let inner = chunk("VP8L", vp8l(1, 1));
+	for (let depth = 0; depth < 60; depth++) {
+		inner = anmf([...vp8x(8192, 8192), ...inner], 1, 1);
+	}
+	const file = riff([...vp8x(8192, 8192), ...inner]);
+	const started = performance.now();
+	await expect(decodeImage(file)).rejects.toThrow("a frame may not");
+	expect(performance.now() - started).toBeLessThan(1000);
+});
+
+test("an animation's first frame decodes inside its canvas, and one outside it is refused", async () => {
+	const frame = await decodeImage(
+		riff([...vp8x(4, 4), ...anmf(chunk("VP8L", vp8l(2, 2)), 2, 2, 2, 2)]),
+	);
+	expect([frame.width, frame.height]).toEqual([4, 4]);
+	await expect(
+		decodeImage(
+			riff([...vp8x(4, 4), ...anmf(chunk("VP8L", vp8l(2, 2)), 2, 2, 4, 0)]),
+		),
+	).rejects.toThrow("outside its canvas");
+	await expect(
+		decodeImage(
+			riff([...vp8x(4, 4), ...anmf(chunk("VP8L", vp8l(1, 1)), 2, 2)]),
+		),
+	).rejects.toThrow("not the size it states");
+});
+
+// A one-pixel group image naming the last of many groups: every group's
+// codes are read, but only the named one keeps its tables.
+function manyGroups(groups: number): Uint8Array {
+	return riff(
+		chunk(
+			"VP8L",
+			vp8l(1, 1, (bits) => {
+				bits.write(0, 1);
+				bits.write(1, 1);
+				bits.write(11, 4);
+				bits.write(1, 1);
+				bits.write(7, 3);
+				bits.write(0, 1);
+				const last = groups - 1;
+				for (const symbol of [last & 255, last >> 8, 0, 0, 0]) {
+					simpleCode(bits, symbol);
+				}
+				for (let i = 0; i < groups; i++) {
+					flatCode(bits, 11, 2048);
+					flatCode(bits, 8);
+					flatCode(bits, 8);
+					flatCode(bits, 8);
+					flatCode(bits, 5, 32);
+				}
+				bits.write(0, 64);
+			}),
+		),
+	);
+}
+
+test("thousands of meta prefix groups decode, and give the event loop turns, so a deadline stops them", async () => {
+	const file = manyGroups(4096);
+	const bitmap = await decodeImage(file);
+	expect([bitmap.width, bitmap.height]).toEqual([1, 1]);
+	await expect(decodeImage(manyGroups(16384), Date.now() - 1))
+		.rejects.toThrow("took too long");
+});
+
+test("a large image's transforms give the event loop turns, so a deadline stops them", async () => {
+	const zeroImage = (bits: BitWriter) => {
+		bits.write(0, 1);
+		for (const symbol of [0, 0, 0, 255, 0]) {
+			simpleCode(bits, symbol);
+		}
+	};
+	const file = riff(
+		chunk(
+			"VP8L",
+			vp8l(4096, 4096, (bits) => {
+				bits.write(1, 1);
+				bits.write(0, 2);
+				bits.write(0, 3);
+				zeroImage(bits);
+				bits.write(1, 1);
+				bits.write(1, 2);
+				bits.write(0, 3);
+				zeroImage(bits);
+				bits.write(1, 1);
+				bits.write(2, 2);
+				bits.write(0, 1);
+				bits.write(0, 1);
+				bits.write(0, 1);
+				for (const symbol of [0, 0, 0, 255, 0]) {
+					simpleCode(bits, symbol);
+				}
+			}),
+		),
+	);
+	await expect(decodeImage(file, Date.now() - 1)).rejects.toThrow(
+		"took too long",
+	);
 });

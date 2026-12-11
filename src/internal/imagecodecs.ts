@@ -1962,11 +1962,14 @@ async function decodeWebP(data: Uint8Array, deadline: number): Promise<Bitmap> {
 	return await decodeWebPChunks(data, 12, end, createYielder(deadline));
 }
 
+// A frame's body holds only ALPH, VP8 and VP8L, so a frame never opens
+// another canvas or frame.
 async function decodeWebPChunks(
 	data: Uint8Array,
 	start: number,
 	end: number,
 	pause: Pause,
+	inFrame = false,
 ): Promise<Bitmap> {
 	let alpha: Uint8Array | null = null;
 	let canvasWidth = 0;
@@ -1980,6 +1983,9 @@ async function decodeWebPChunks(
 			throw new Error("The WebP data ends inside a chunk");
 		}
 		at = bodyStart + size + (size & 1);
+		if (inFrame && (tag === "VP8X" || tag === "ANMF")) {
+			throw new Error("The WebP frame holds a chunk a frame may not");
+		}
 		if (tag === "VP8X" && size >= 10) {
 			canvasWidth = readUint24LE(body, 4) + 1;
 			canvasHeight = readUint24LE(body, 7) + 1;
@@ -2006,20 +2012,29 @@ async function decodeWebPChunks(
 			if (canvasWidth === 0) {
 				throw new Error("The animated WebP image has no canvas");
 			}
+			const left = readUint24LE(body, 0) * 2;
+			const top = readUint24LE(body, 3) * 2;
+			const frameWidth = readUint24LE(body, 6) + 1;
+			const frameHeight = readUint24LE(body, 9) + 1;
+			if (left + frameWidth > canvasWidth || top + frameHeight > canvasHeight) {
+				throw new Error("The WebP frame lies outside its canvas");
+			}
 			const frame = await decodeWebPChunks(
 				data,
 				bodyStart + 16,
 				bodyStart + size,
 				pause,
+				true,
 			);
+			if (frame.width !== frameWidth || frame.height !== frameHeight) {
+				throw new Error("The WebP frame is not the size it states");
+			}
 			// The first frame over a transparent canvas, where blending is
 			// copying what is not transparent.
-			const left = readUint24LE(body, 0) * 2;
-			const top = readUint24LE(body, 3) * 2;
 			const blend = (body[15] & 2) === 0;
 			const canvas = createBitmap(canvasWidth, canvasHeight);
-			for (let y = 0; y < frame.height && top + y < canvasHeight; y++) {
-				for (let x = 0; x < frame.width && left + x < canvasWidth; x++) {
+			for (let y = 0; y < frame.height; y++) {
+				for (let x = 0; x < frame.width; x++) {
 					const from = (y * frame.width + x) * 4;
 					if (blend && frame.data[from + 3] === 0) {
 						continue;
@@ -2027,6 +2042,7 @@ async function decodeWebPChunks(
 					const to = ((top + y) * canvasWidth + left + x) * 4;
 					canvas.data.set(frame.data.subarray(from, from + 4), to);
 				}
+				await pause();
 			}
 			return canvas;
 		}
@@ -2068,6 +2084,7 @@ async function decodeWebPAlpha(
 		return alpha;
 	}
 	for (let y = 0; y < height; y++) {
+		await pause();
 		for (let x = 0; x < width; x++) {
 			const i = y * width + x;
 			let predicted: number;
@@ -2320,6 +2337,9 @@ async function decodeVP8L(data: Uint8Array, pause: Pause): Promise<Bitmap> {
 		bitmap.data[to + 1] = (pixel >> 8) & 0xff;
 		bitmap.data[to + 2] = pixel & 0xff;
 		bitmap.data[to + 3] = pixel >>> 24;
+		if ((i + 1) % width === 0) {
+			await pause();
+		}
 	}
 	return bitmap;
 }
@@ -2377,18 +2397,23 @@ async function decodeVP8LImage(
 		if (transform.type === 0) {
 			await inversePredict(pixels, transform, height, pause);
 		} else if (transform.type === 1) {
-			inverseCrossColor(pixels, transform, height);
+			await inverseCrossColor(pixels, transform, height, pause);
 		} else if (transform.type === 2) {
-			for (let at = 0; at < pixels.length; at++) {
-				const pixel = pixels[at];
-				const green = (pixel >> 8) & 0xff;
-				pixels[at] =
-					(pixel & 0xff00ff00) |
-					((((pixel >> 16) + green) & 0xff) << 16) |
-					((pixel + green) & 0xff);
+			const rowWidth = transform.width;
+			for (let row = 0; row < pixels.length; row += rowWidth) {
+				const rowEnd = Math.min(pixels.length, row + rowWidth);
+				for (let at = row; at < rowEnd; at++) {
+					const pixel = pixels[at];
+					const green = (pixel >> 8) & 0xff;
+					pixels[at] =
+						(pixel & 0xff00ff00) |
+						((((pixel >> 16) + green) & 0xff) << 16) |
+						((pixel + green) & 0xff);
+				}
+				await pause();
 			}
 		} else {
-			pixels = expandPalette(pixels, transform, height);
+			pixels = await expandPalette(pixels, transform, height, pause);
 		}
 	}
 	return pixels;
@@ -2449,31 +2474,46 @@ async function decodeVP8LPixels(
 			groupCount = Math.max(groupCount, groupImage[i] + 1);
 		}
 	}
+	// Every group's codes are read, but only the groups the image names
+	// keep their tables, as libwebp does since CVE-2023-4863: a one-pixel
+	// group image may name group 65535 and ask for 65536 sets of tables.
+	const used = new Uint8Array(groupCount);
+	if (groupImage === null) {
+		used[0] = 1;
+	} else {
+		for (let i = 0; i < groupImage.length; i++) {
+			used[groupImage[i]] = 1;
+		}
+	}
 	const cacheSize = cacheBits > 0 ? 1 << cacheBits : 0;
-	const groups: PrefixCode[][] = [];
+	const groups: Array<PrefixCode[] | null> = [];
 	for (let g = 0; g < groupCount; g++) {
-		groups.push([
+		const codes = [
 			readPrefixCode(bits, 256 + 24 + cacheSize),
 			readPrefixCode(bits, 256),
 			readPrefixCode(bits, 256),
 			readPrefixCode(bits, 256),
 			readPrefixCode(bits, 40),
-		]);
+		];
+		groups.push(used[g] === 1 ? codes : null);
 		if (bits.overrun) {
 			throw new Error("The WebP data ends inside its image");
+		}
+		if ((g & 63) === 63) {
+			await pause();
 		}
 	}
 	const total = width * height;
 	const pixels = new Uint32Array(total);
 	const cache = new Uint32Array(cacheSize);
 	const cacheShift = 32 - cacheBits;
-	let group = groups[0];
+	let group = groups[0]!;
 	let x = 0;
 	let y = 0;
 	for (let at = 0; at < total;) {
 		if (groupImage !== null) {
 			group = groups[groupImage[(y >> groupBits) * groupWidth +
-				(x >> groupBits)]];
+				(x >> groupBits)]]!;
 		}
 		const start = at;
 		const green = readSymbol(bits, group[0]);
@@ -2622,11 +2662,12 @@ async function inversePredict(
 	}
 }
 
-function inverseCrossColor(
+async function inverseCrossColor(
 	pixels: Uint32Array,
 	{width, bits, data}: LosslessTransform,
 	height: number,
-): void {
+	pause: Pause,
+): Promise<void> {
 	const elements = data!;
 	const blocksWide = subsample(width, bits);
 	const signed = (value: number) => (value << 24) >> 24;
@@ -2643,14 +2684,16 @@ function inverseCrossColor(
 			blue = (blue + ((signed(element >> 16) * signed(red)) >> 5)) & 0xff;
 			pixels[at] = (pixel & 0xff00ff00) | (red << 16) | blue;
 		}
+		await pause();
 	}
 }
 
-function expandPalette(
+async function expandPalette(
 	packed: Uint32Array,
 	{width, bits, data}: LosslessTransform,
 	height: number,
-): Uint32Array {
+	pause: Pause,
+): Promise<Uint32Array> {
 	const palette = data!;
 	const packedWidth = subsample(width, bits);
 	const indexBits = 8 >> bits;
@@ -2662,6 +2705,7 @@ function expandPalette(
 			const shift = (x & ((1 << bits) - 1)) * indexBits;
 			out[y * width + x] = palette[(green >> shift) & mask];
 		}
+		await pause();
 	}
 	return out;
 }
@@ -3547,10 +3591,12 @@ async function decodeVP8(data: Uint8Array, pause: Pause): Promise<Bitmap> {
 				}
 			}
 		}
+		// Reading past the end only grows, so the row it happens in can
+		// stop the decode as well as the end can.
+		if (tokensOverrun(partitions) || d.at > d.end + 2) {
+			throw new Error("The WebP lossy data ends inside its image");
+		}
 		await pause();
-	}
-	if (tokensOverrun(partitions) || d.at > d.end + 2) {
-		throw new Error("The WebP lossy data ends inside its image");
 	}
 
 	if (filterType > 0) {
