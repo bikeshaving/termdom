@@ -3617,6 +3617,26 @@ function touchChildren(layout: Layout, element: Element): void {
 }
 
 function invalidateInlineRun(layout: Layout, node: Node): void {
+	// A container already to be derived again keeps the boxes it had, and
+	// the derivation reuses them in order. Those are made dirty as they
+	// stand. Deriving the container here, for each of its children a sheet
+	// edit restyles, made giving or taking a ::before from n buttons or
+	// spans on a line cost n squared.
+	const pending = flatIsConnected(node) ? getRunContainer(layout, node) : null;
+	if (pending !== null && !layout.derivedContainers.has(pending)) {
+		const boxes = layout.boxes.get(pending)?.children ?? [];
+		for (let index = 0; index < boxes.length; index++) {
+			const box = boxes[index];
+			if (box.kind === "anonymous") {
+				invalidateBox(layout, box);
+			} else if (box.fragments) {
+				markRunMeasureDirty(layout, box.node!);
+			}
+		}
+		layout.dirtyRunContainers.add(pending);
+		dropLayoutNode(layout, node);
+		return;
+	}
 	const entry = getBoxEntry(layout, node);
 	if (!entry) {
 		return;

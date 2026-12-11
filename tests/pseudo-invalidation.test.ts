@@ -291,3 +291,39 @@ test("a removed sheet takes the ::after its :has() rule gave, though the content
 	expect(terminal.getScreenContents()).not.toContain("0.");
 	termdom.dispose();
 });
+
+// A sheet edit that gives or takes a ::before from each of n inline
+// siblings derived their container again for each of them: 4000 buttons
+// whose appearance flipped took 78 s. The time grows with n now.
+test("one sheet edit over n inline buttons or spans gaining or losing a ::before grows with n, not n squared", async () => {
+	const time = async (
+		count: number,
+		markup: string,
+		before: string,
+		after: string,
+	) => {
+		const terminal = new MockProcess({cols: 80, rows: 10});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML = `<style id="s">${before}</style><p>${markup.repeat(count)}</p>`;
+		await nextFrame(dom);
+		const start = performance.now();
+		dom.document.getElementById("s")!.textContent = after;
+		await nextFrame(dom);
+		const elapsed = performance.now() - start;
+		dom.dispose();
+		return elapsed;
+	};
+	for (const [markup, before, after] of [
+		[
+			"<button>x</button>",
+			"button{color:red}",
+			"button{background:none;border:0}",
+		],
+		["<span>x</span>", "span{color:red}", "span::before{content:'a'}"],
+	] as const) {
+		const small = await time(250, markup, before, after);
+		const large = await time(1000, markup, before, after);
+		// Quadratic would be 16 times; allow linear with noise.
+		expect(large / Math.max(small, 5)).toBeLessThan(8);
+	}
+});
