@@ -884,3 +884,28 @@ test("Field shades from the background a field stands on, and from the terminal'
 	).toBe(0xe0e0e0);
 	await dom.dispose();
 });
+
+// A page that escapes an internal name is still asking for it, and a
+// colon it escapes belongs to the name before it.
+test("CSS.supports() and @supports refuse an internal pseudo-class however it is escaped", async () => {
+	const {dom, lines} = await mount(
+		"<style>" +
+			"@supports selector(:\\2d termdom-native-appearance) { p { display: none } }" +
+			"@supports selector(.a\\:-termdom-native-appearance) { #b { color: red } }" +
+			"</style><p>shown</p><b id=\"b\">b</b>",
+	);
+	const supports =
+		(dom.window as any).CSS.supports as (text: string) => boolean;
+	expect([
+		supports("selector(:-termdom-native-appearance)"),
+		supports("selector(:\\-termdom-native-appearance)"),
+		supports("selector(:\\2d termdom-native-appearance)"),
+		supports("selector(:\\2D TERMDOM-native-appearance)"),
+		supports("selector(.a\\:-termdom-native-appearance)"),
+	]).toEqual([false, false, false, false, true]);
+	expect(lines()[0]).toBe("shown");
+	expect(
+		dom.window.getComputedStyle(dom.document.getElementById("b")!).color,
+	).toBe("rgb(255, 0, 0)");
+	await dom.dispose();
+});

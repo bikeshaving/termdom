@@ -141,9 +141,54 @@ export function isBlankButton(
 	return true;
 }
 
-/** Whether a selector's text names a pseudo-class no page may use. */
+const INTERNAL_PREFIX = "-termdom-";
+
+/**
+ * Whether a selector's text names a pseudo-class no page may use, read
+ * as the compiler reads it: the name after each colon not escaped, with
+ * its own escapes decoded, so `:\-termdom-x` and `:\2d termdom-x` count
+ * and the class `.a\:-termdom-x` does not.
+ */
 export function namesInternalPseudoClass(text: string): boolean {
-	return /:-termdom-/i.test(text);
+	for (let index = 0; index < text.length; index++) {
+		const char = text[index];
+		if (char === "\\") {
+			index++;
+			continue;
+		}
+		if (char !== ":") {
+			continue;
+		}
+		let name = "";
+		let at = index + 1;
+		while (at < text.length && name.length < INTERNAL_PREFIX.length) {
+			const next = text[at];
+			if (next === "\\") {
+				const hex = /^[0-9a-fA-F]{1,6}[ \t\n\r\f]?/.exec(
+					text.slice(at + 1, at + 8),
+				);
+				if (hex) {
+					const code = parseInt(hex[0], 16);
+					name += code === 0 || code > 0x10ffff
+						? "\ufffd"
+						: String.fromCodePoint(code);
+					at += 1 + hex[0].length;
+				} else {
+					name += text[at + 1] ?? "";
+					at += 2;
+				}
+			} else if (/[\w\-\u0080-\uffff]/.test(next)) {
+				name += next;
+				at++;
+			} else {
+				break;
+			}
+		}
+		if (toASCIILowercase(name) === INTERNAL_PREFIX) {
+			return true;
+		}
+	}
+	return false;
 }
 
 // A selector naming anything else does not parse, which makes
