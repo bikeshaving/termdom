@@ -20,6 +20,7 @@ import {
 	decodeImageForPage,
 	decodeImageOffThread,
 	getFullBitmap,
+	getSampleSource,
 	keepAtMost,
 	MAX_FULL_BYTES,
 	MAX_IMAGE_BYTES,
@@ -842,4 +843,19 @@ test("past the bytes of full pixels images may hold, the images decoded longest 
 	expect(holding.slice(0, 2)).toEqual([false, false]);
 	expect(holding.slice(2).every(Boolean)).toBe(true);
 	expect(getFullBitmap(kept[0]).width).toBe(side);
+});
+
+test("an image without its full pixels is drawn from those kept, never rebuilt at its natural size", () => {
+	const kept: Bitmap = {
+		width: 2,
+		height: 2,
+		data: new Uint8ClampedArray(16).fill(200),
+		naturalWidth: 8192,
+		naturalHeight: 8192,
+	};
+	expect(getSampleSource(kept)).toBe(kept);
+	const full = new Uint8ClampedArray(4 * 4 * 4);
+	const holding: Bitmap = {...kept, naturalWidth: 4, naturalHeight: 4, full};
+	expect(getSampleSource(holding).data).toBe(full);
+	expect(sampleBitmap(kept, 3, 3)[0]).toBe(200);
 });

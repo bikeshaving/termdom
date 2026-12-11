@@ -57,6 +57,16 @@ export function getFullBitmap(bitmap: Bitmap): Bitmap {
 	};
 }
 
+/**
+ * The pixels to sample a drawing from: the full ones while they are
+ * kept, and otherwise those kept, which sampleBitmap reads at natural
+ * coordinates. Never the full size rebuilt, which for a large image let
+ * go of its full pixels would allocate it whole on every draw.
+ */
+export function getSampleSource(bitmap: Bitmap): Bitmap {
+	return bitmap.full === undefined ? bitmap : getFullBitmap(bitmap);
+}
+
 // The most bytes of full-size pixels all images hold together: a
 // 16-megapixel photo's. Past it the oldest let theirs go, and a canvas
 // draws them from the pixels kept. Only a canvas reads them, so a page of

@@ -29,10 +29,10 @@ import {
 } from "./framebuffer.ts";
 import {
 	type Bitmap,
-	getFullBitmap,
 	getNaturalHeight,
 	getNaturalWidth,
 	getReplacedContent,
+	getSampleSource,
 	type GridImage,
 	isReplacedElement,
 	MAX_IMAGE_PIXELS,
@@ -584,7 +584,7 @@ function getPlaceholderCells(
 		{width, height, cols, rows},
 		() =>
 			drawPlaced(
-				getFullBitmap(bitmap),
+				getSampleSource(bitmap),
 				place,
 				width,
 				height,
@@ -678,7 +678,7 @@ function drawGridImages(
 				{width, height, cols: image.cols, rows: image.rows},
 				() =>
 					drawPlaced(
-						getFullBitmap(image.bitmap),
+						getSampleSource(image.bitmap),
 						{x: 0, y: 0, width: image.cols, height: image.rows * 2},
 						width,
 						height,
