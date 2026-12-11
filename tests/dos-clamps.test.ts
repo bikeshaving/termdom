@@ -151,3 +151,32 @@ test("renderANSI paints a page taller than any grid in bands, and stops at 10000
 	expect(short).toContain("deep");
 	dom.dispose();
 });
+
+// Each was quadratic in how many there were: a relative color that does
+// not parse rescanned what came after it, and light-dark() rescanned the
+// value for quotes and copied it whole at every one.
+test("relative colors that do not parse, and light-dark() many and nested, cost what they are long", async () => {
+	for (const style of [
+		`color: ${"rgb(from x ".repeat(16000)}`,
+		`color: ${"rgb(from ".repeat(3200)}red r g b${")".repeat(3200)}`,
+		`color: ${"light-dark(".repeat(32000)}red${", blue)".repeat(32000)}`,
+		`box-shadow: ${Array.from({length: 32000}, () => "light-dark(red, blue) 1px 1px").join(",")}`,
+		`box-shadow: ${Array.from({length: 16000}, () => "min(1px,2px) 1px red").join(",")}`,
+	]) {
+		await renderQuickly(`<p style="${style}">x</p>`);
+	}
+});
+
+test("light-dark() picks the argument of the element's scheme, nested in either", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	dom.document.body.innerHTML =
+		"<p id=l style=\"color-scheme:light;color:light-dark(light-dark(red, green), blue)\">x</p>" +
+		"<p id=d style=\"color-scheme:dark;color:light-dark(red, light-dark(green, blue))\">x</p>";
+	const color = (id: string) =>
+		dom.window.getComputedStyle(dom.document.getElementById(id)!).color;
+	expect([
+		color("l"),
+		color("d"),
+	]).toEqual(["rgb(255, 0, 0)", "rgb(0, 0, 255)"]);
+	dom.dispose();
+});

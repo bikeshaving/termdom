@@ -175,38 +175,40 @@ function splitCommaList(value: string): string[] {
 // the details: a custom property keeps every number as written, a family
 // name written as identifiers drops its quotes, and a counter() naming
 // the default style drops the argument.
-// The token after `out`, spaced from it where whitespace stood between
-// them or a comma ends it.
-function appendToken(out: string, space: boolean, token: string): string {
-	if (out.endsWith(",")) {
-		return `${out} ${token}`;
-	}
-	return space && out !== "" && !out.endsWith("(")
-		? `${out} ${token}`
-		: out + token;
-}
-
 export function serializeCSSValue(input: string, property = ""): string {
 	const custom = property.startsWith("--");
-	let out = "";
+	// Kept as parts with the last character apart: asking a string built
+	// by appending for its end makes V8 flatten it, every token.
+	const parts: string[] = [];
+	let last = "";
+	// The token, spaced from what is before it where whitespace stood
+	// between them or a comma ends it.
+	const append = (space: boolean, token: string): void => {
+		if (last === "," || (space && last !== "" && last !== "(")) {
+			parts.push(" ");
+		}
+		parts.push(token);
+		if (token !== "") {
+			last = token[token.length - 1];
+		}
+	};
 	let space = false;
 
 	for (let i = 0; i < input.length; i++) {
 		const character = input[i];
 		if (WHITESPACE.has(character)) {
-			space = out !== "";
+			space = last !== "";
 			continue;
 		}
 		if (character === "/" && input[i + 1] === "*") {
 			const end = input.indexOf("*/", i + 2);
 			i = end === -1 ? input.length : end + 1;
-			space = out !== "";
+			space = last !== "";
 			continue;
 		}
 		if (character === '"' || character === "'") {
 			const end = endOfString(input, i);
-			out = appendToken(
-				out,
+			append(
 				space,
 				serializeCSSString(unescapeCSSString(input.slice(i + 1, end))),
 			);
@@ -215,7 +217,8 @@ export function serializeCSSValue(input: string, property = ""): string {
 			continue;
 		}
 		if (character === "," || character === ")") {
-			out += character;
+			parts.push(character);
+			last = character;
 			space = false;
 			continue;
 		}
@@ -228,8 +231,7 @@ export function serializeCSSValue(input: string, property = ""): string {
 			if (unit) {
 				i += unit.length;
 			}
-			out = appendToken(
-				out,
+			append(
 				space,
 				(custom ? number : serializeCSSNumber(number)) +
 				(unit === "%" ? "%" : toASCIILowercase(unit ?? "")),
@@ -249,26 +251,27 @@ export function serializeCSSValue(input: string, property = ""): string {
 				const url = body.startsWith('"') || body.startsWith("'")
 					? unescapeCSSString(body.slice(1, -1))
 					: unescapeCSSString(body);
-				out = appendToken(out, space, `url(${serializeCSSString(url)})`);
+				append(space, `url(${serializeCSSString(url)})`);
 				space = false;
 				i = end === -1 ? input.length : end;
 				continue;
 			}
-			out = appendToken(out, space, name);
+			append(space, name);
 			space = false;
 			i--;
 			continue;
 		}
 		if (character === "#") {
 			const name = /^#[a-zA-Z0-9_\u0080-\uFFFF\\-]*/.exec(input.slice(i))![0];
-			out = appendToken(out, space, name);
+			append(space, name);
 			space = false;
 			i += name.length - 1;
 			continue;
 		}
-		out = appendToken(out, space, character);
+		append(space, character);
 		space = false;
 	}
+	const out = parts.join("");
 	return custom ? out : canonicalizeValue(property, out);
 }
 
@@ -566,9 +569,27 @@ const SYSTEM_COLORS: Record<string, number> = {
 	windowtext: 0, // deprecated -> CanvasText
 };
 
+// A relative color's origin, or a color-mix() argument, is a color in
+// turn, read again from its own text: nested n deep, n readings of up to
+// n. Past this depth a color does not parse.
+const MAX_COLOR_DEPTH = 32;
+let colorDepth = 0;
+
 export function parseColor(
 	text: string,
 ): {color: number; alpha: number} | null {
+	if (colorDepth >= MAX_COLOR_DEPTH) {
+		return null;
+	}
+	colorDepth++;
+	try {
+		return parseColorText(text);
+	} finally {
+		colorDepth--;
+	}
+}
+
+function parseColorText(text: string): {color: number; alpha: number} | null {
 	const color = toASCIILowercase(text.trim());
 
 	if (color in CSS_NAMED_COLORS) {
@@ -3497,8 +3518,15 @@ function replaceRelativeColors(value: string): string {
 				break;
 			}
 		}
+		// Unclosed, it runs to the end, as every match after it would.
+		if (end >= value.length) {
+			break;
+		}
 		const color = resolveLightDark(value.slice(match.index, end + 1), false);
+		// A relative color that fails leaves the declaration invalid, and
+		// one inside it is not read again.
 		if (parseColor(color) === null) {
+			RELATIVE_COLOR.lastIndex = end + 1;
 			continue;
 		}
 		out += value.slice(index, match.index) + "rgb(0 0 0)";
@@ -3839,68 +3867,120 @@ const EMPTY_ENTRY: ComputedEntry = {
 };
 
 const LIGHT_DARK = /(?<![\w-])light-dark\(/i;
-const LIGHT_DARK_ALL = /(?<![\w-])light-dark\(/gi;
+
+// What light-dark() in a value resolved to, by scheme.
+const lightResolved = new Map<string, string>();
+const darkResolved = new Map<string, string>();
 
 /**
  * The value with each light-dark() replaced by its first argument in a
- * light scheme and its second in a dark one (CSS Color 5 §4), innermost
- * first, so either argument may hold another.
+ * light scheme and its second in a dark one (CSS Color 5 §4), so either
+ * argument may hold another. One pass: the parentheses are matched once,
+ * and a chosen argument is read where it stands before the rest.
  */
 export function resolveLightDark(value: string, dark: boolean): string {
-	let out = value;
-	for (let start = findLightDark(out, 0); start !== -1;) {
-		const open = start + "light-dark(".length;
-		let depth = 1;
-		let comma = -1;
-		let end = open;
-		for (; end < out.length && depth > 0; end++) {
-			const char = out[end];
-			if (char === "(") {
-				depth++;
-			} else if (char === ")") {
-				depth--;
-			} else if (char === "," && depth === 1 && comma === -1) {
-				comma = end;
-			}
-		}
-		// Two arguments or none: the grammar admits no other.
-		if (comma === -1) {
-			return out;
-		}
-		const chosen = (
-			dark ? out.slice(comma + 1, end - 1) : out.slice(open, comma)
-		).trim();
-		out = out.slice(0, start) + chosen + out.slice(end);
-		// The chosen argument may hold another, which the next scan finds.
-		start = findLightDark(out, start);
+	if (!LIGHT_DARK.test(value)) {
+		return value;
 	}
-	return out;
+	const cache = dark ? darkResolved : lightResolved;
+	let resolved = cache.get(value);
+	if (resolved === undefined) {
+		resolved = resolveLightDarkOnce(value, dark);
+		if (cache.size >= 512) {
+			cache.clear();
+		}
+		cache.set(value, resolved);
+	}
+	return resolved;
 }
 
-// The next light-dark( at or after `from` that is not in a string.
-function findLightDark(value: string, from: number): number {
-	LIGHT_DARK_ALL.lastIndex = from;
-	for (
-		let match = LIGHT_DARK_ALL.exec(value);
-		match !== null;
-		match = LIGHT_DARK_ALL.exec(value)
-	) {
-		let quote = "";
-		for (let index = 0; index < match.index; index++) {
-			const char = value[index];
-			if (char === "\\") {
-				index++;
-			} else if (quote === "" && (char === "\"" || char === "'")) {
-				quote = char;
-			} else if (char === quote) {
-				quote = "";
+function resolveLightDarkOnce(value: string, dark: boolean): string {
+	// Each "(" by index: its ")" and the first comma between them at its
+	// own depth, or -1.
+	const close = new Int32Array(value.length).fill(-1);
+	const comma = new Int32Array(value.length).fill(-1);
+	const open: number[] = [];
+	for (let index = 0; index < value.length; index++) {
+		const char = value[index];
+		if (char === "(") {
+			open.push(index);
+		} else if (char === ")") {
+			const at = open.pop();
+			if (at !== undefined) {
+				close[at] = index;
+			}
+		} else if (char === "," && open.length > 0) {
+			const at = open[open.length - 1];
+			if (comma[at] === -1) {
+				comma[at] = index;
 			}
 		}
-		if (quote === "") {
-			return match.index;
-		}
 	}
-	return -1;
+	// What is left to read: ranges of the value, the innermost last.
+	const ranges: Array<[number, number]> = [[0, value.length]];
+	let out = "";
+	let quote = "";
+	while (ranges.length > 0) {
+		const range = ranges[ranges.length - 1];
+		const index = range[0];
+		if (index >= range[1]) {
+			ranges.pop();
+			continue;
+		}
+		const char = value[index];
+		range[0] = index + 1;
+		if (char === "\\") {
+			out += value.slice(index, Math.min(index + 2, range[1]));
+			range[0] = Math.min(index + 2, range[1]);
+			continue;
+		}
+		if (quote !== "") {
+			out += char;
+			if (char === quote) {
+				quote = "";
+			}
+			continue;
+		}
+		if (char === "\"" || char === "'") {
+			quote = char;
+			out += char;
+			continue;
+		}
+		const paren = index + "light-dark".length;
+		if (
+			(char === "l" || char === "L") &&
+			value[paren] === "(" &&
+			toASCIILowercase(value.slice(index, paren)) === "light-dark" &&
+			!/[\w-]/.test(out[out.length - 1] ?? "")
+		) {
+			const end = close[paren];
+			const split = comma[paren];
+			// Unclosed, or not two arguments: the grammar admits no other,
+			// and the rest stands as written.
+			if (end === -1 || end >= range[1] || split === -1) {
+				out += value.slice(index, range[1]);
+				range[0] = range[1];
+				for (let at = ranges.length - 2; at >= 0; at--) {
+					out += value.slice(ranges[at][0], ranges[at][1]);
+					ranges[at][0] = ranges[at][1];
+				}
+				break;
+			}
+			let from = dark ? split + 1 : paren + 1;
+			let to = dark ? end : split;
+			while (from < to && /\s/.test(value[from])) {
+				from++;
+			}
+			while (to > from && /\s/.test(value[to - 1])) {
+				to--;
+			}
+			range[0] = end + 1;
+			ranges.push([from, to]);
+			continue;
+		}
+		out += char;
+	}
+	return out;
 }
 
 // A document uses a small vocabulary of declared values, so the same
