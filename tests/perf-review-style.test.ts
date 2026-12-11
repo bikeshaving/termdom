@@ -931,10 +931,20 @@ test("a batch of class changes under a [class] rule costs in proportion to its s
 		await dom.dispose();
 		return elapsed;
 	};
+	// The fastest of three, so one slow run, a collection or a busy
+	// machine, does not decide it. Linear, four times the elements take
+	// three to four times as long; swapped, nine to thirteen.
+	const fastest = async (n: number): Promise<number> => {
+		let best = Infinity;
+		for (let run = 0; run < 3; run++) {
+			best = Math.min(best, await time(n));
+		}
+		return best;
+	};
 	await time(250);
-	const small = await time(1000);
-	const large = await time(4000);
-	expect(large).toBeLessThan(small * 6 + 500);
+	const small = await fastest(1000);
+	const large = await fastest(4000);
+	expect(large).toBeLessThan(small * 6 + 100);
 });
 
 // Each slot assigned asked every child of the host for its slot, and
