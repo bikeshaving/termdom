@@ -936,3 +936,46 @@ test("a batch of class changes under a [class] rule costs in proportion to its s
 	const large = await time(4000);
 	expect(large).toBeLessThan(small * 6 + 500);
 });
+
+// Each slot assigned asked every child of the host for its slot, and
+// each child walked the shadow tree to find it, so a host given n slots,
+// or n children one at a time, cost n cubed: 109 s for 1000 slots. Slots
+// are assigned from one walk of the tree and one of the children. Each
+// insertion still assigns the whole tree, as the DOM says, so the total
+// is quadratic, not cubic.
+test("slots and children added to a host one at a time cost no more than quadratically", async () => {
+	const time =
+		async (n: number, what: "slots" | "children"): Promise<number> => {
+			const terminal = new MockProcess({cols: 80, rows: 24});
+			const dom = new TermDOM({transport: terminal.transport});
+			dom.document.body.innerHTML = '<div id="h"></div>';
+			const host = dom.document.getElementById("h")!;
+			const root = host.attachShadow({mode: "open"});
+			if (what === "slots") {
+				for (let i = 0; i < n; i++) {
+					host.append(dom.document.createElement("span"));
+				}
+			} else {
+				root.innerHTML = "<p>a</p><slot></slot><p>b</p>";
+			}
+			await nextFrame(dom);
+			const start = performance.now();
+			for (let i = 0; i < n; i++) {
+				if (what === "slots") {
+					root.append(dom.document.createElement("slot"));
+				} else {
+					host.append(dom.document.createElement("span"));
+				}
+			}
+			await nextFrame(dom);
+			const elapsed = performance.now() - start;
+			await dom.dispose();
+			return elapsed;
+		};
+	for (const what of ["slots", "children"] as const) {
+		await time(100, what);
+		const small = await time(250, what);
+		const large = await time(1000, what);
+		expect(`${what} ${large < small * 32 + 1000}`).toBe(`${what} true`);
+	}
+});

@@ -15526,6 +15526,14 @@ function hasInclusiveDescendantSlot(node: Node): boolean {
 	return false;
 }
 
+// While slots are assigned, the slottables of each slot of a shadow tree
+// that assigns them by name, found in one walk of the tree and one of the
+// host's children. Asking each slot alone walks the tree for each child,
+// so a host given n slots, or n children one at a time, cost n cubed.
+// Nothing changes the tree while slots are assigned, so the groups hold.
+let slotGroups: Map<ShadowRoot, Map<HTMLSlotElement, Slottable[]>> | null =
+	null;
+
 function findASlot(slottable: Slottable, open = false): HTMLSlotElement | null {
 	const parent = getObject(_(slottable).parent);
 	if (parent === null || getNodeType(parent) !== ELEMENT_NODE) {
@@ -15582,6 +15590,13 @@ function findSlottables(slot: HTMLSlotElement): Slottable[] {
 		}
 		return result;
 	}
+	if (slotGroups !== null) {
+		let groups = slotGroups.get(shadow);
+		if (groups === undefined) {
+			slotGroups.set(shadow, (groups = groupSlottables(shadow, host)));
+		}
+		return groups.get(slot)?.slice() ?? result;
+	}
 	for (let childSlots = _(host).firstChild;
 		childSlots !== null;
 		childSlots = childSlots.next) {
@@ -15594,6 +15609,54 @@ function findSlottables(slot: HTMLSlotElement): Slottable[] {
 		}
 	}
 	return result;
+}
+
+function groupSlottables(
+	shadow: ShadowRoot,
+	host: Element,
+): Map<HTMLSlotElement, Slottable[]> {
+	const byName = new Map<string, HTMLSlotElement>();
+	for (const descendant of descendants(shadow)) {
+		if (implementsInterface(descendant, HTMLSlotElement)) {
+			const name = _(descendant).extra.slotName;
+			if (!byName.has(name)) {
+				byName.set(name, descendant);
+			}
+		}
+	}
+	const groups = new Map<HTMLSlotElement, Slottable[]>();
+	for (let childSlots = _(host).firstChild;
+		childSlots !== null;
+		childSlots = childSlots.next) {
+		const child = getObject(childSlots);
+		if (!isSlottable(child)) {
+			continue;
+		}
+		const name = isElement(child) ? _(child as Element).slottableName : "";
+		const slot = byName.get(name);
+		if (slot === undefined) {
+			continue;
+		}
+		let group = groups.get(slot);
+		if (group === undefined) {
+			groups.set(slot, (group = []));
+		}
+		group.push(child as Slottable);
+	}
+	return groups;
+}
+
+function withSlotGroups(assign: () => void): void {
+	if (slotGroups !== null) {
+		assign();
+		return;
+	}
+	slotGroups = new Map();
+	try {
+		assign();
+	} finally {
+		slotGroups = null;
+	}
 }
 
 function assignSlottables(slot: HTMLSlotElement): void {
@@ -15623,17 +15686,19 @@ function assignSlottables(slot: HTMLSlotElement): void {
 }
 
 function assignSlottablesForTree(root: Node): void {
-	for (const node of inclusiveDescendants(root)) {
-		if (implementsInterface(node, HTMLSlotElement)) {
-			assignSlottables(node);
+	withSlotGroups(() => {
+		for (const node of inclusiveDescendants(root)) {
+			if (implementsInterface(node, HTMLSlotElement)) {
+				assignSlottables(node);
+			}
 		}
-	}
+	});
 }
 
 function assignASlot(slottable: Slottable): void {
 	const slot = findASlot(slottable);
 	if (slot !== null) {
-		assignSlottables(slot);
+		withSlotGroups(() => assignSlottables(slot));
 	}
 }
 
