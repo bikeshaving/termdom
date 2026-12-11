@@ -437,3 +437,29 @@ test("a body whose pseudo-element styles were read fills the canvas with a backg
 	expect(filled.length).toBe(5);
 	dom.dispose();
 });
+
+// An outline is drawn on its box's edge rows, and stays put while the
+// box's content scrolls under it. A focused scroll box rings itself once
+// a key makes its focus visible, so whether the ring was there for the
+// scroll that key made decided whether a frame dropped it.
+test("a scroll box with an outline repaints the rows its ring is on as it scrolls", async () => {
+	for (const style of ["outline: 1px solid red", "outline: 1px dashed"]) {
+		const terminal = new MockProcess({cols: 20, rows: 10});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML =
+			`<div id="box" style="height: 4px; overflow: auto; ${style}">` +
+			Array.from({length: 12}, (_, i) => `<div>line ${i}</div>`).join("") +
+			"</div>" +
+			Array.from({length: 30}, (_, i) => `<div>row ${i}</div>`).join("");
+		await dom.attach();
+		await nextFrame(dom);
+		const box = dom.document.getElementById("box")!;
+		// Each frame of a test is checked against one painted whole.
+		for (const top of [1, 2, 5, 4]) {
+			box.scrollTop = top;
+			await nextFrame(dom);
+		}
+		expect(box.scrollTop).toBe(4);
+		await dom.dispose();
+	}
+});

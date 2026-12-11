@@ -755,7 +755,8 @@ export function resolveScrollShift(
  * Whether a frame can paint only the rows a box's scroll exposed, and
  * those that changed, the rest carried by the shift: the shift spans the
  * width, and nothing over the shifted rows stays put while the box's
- * content moves. A background drawn as a gradient stays put too.
+ * content moves. A background drawn as a gradient stays put too, and so
+ * does an outline around the box or one it is in.
  */
 export function scrollShiftCarriesPaint(
 	painter: Painter,
@@ -784,7 +785,10 @@ export function scrollShiftCarriesPaint(
 		box !== null;
 		box = flatParentElement(box)
 	) {
-		if (getPaintStyle(painter, box).gradient !== null) {
+		// An outline is drawn on its box's edge rows, so it stays put, as a
+		// focus ring does while the box it rings scrolls under it.
+		const style = getPaintStyle(painter, box);
+		if (style.gradient !== null || style.outlineColor !== null) {
 			return false;
 		}
 		around.add(box);
