@@ -9800,10 +9800,34 @@ const NO_CLASS_TOKENS: ReadonlySet<string> = new Set();
 const CLASS_TOKEN_SETS = 1024;
 const classTokenSets = new Map<string, ReadonlySet<string>>();
 
+// The classes some elements had before a batch changed them, read in
+// place of their own while a restyle asks what matched before.
+let classTokensBefore: ReadonlyMap<object, ReadonlySet<string>> | null = null;
+
+/** Runs `read` with the elements' classes as `before` gives them. */
+export function readingClassesBefore<T>(
+	before: ReadonlyMap<object, ReadonlySet<string>>,
+	read: () => T,
+): T {
+	const outer = classTokensBefore;
+	classTokensBefore = before;
+	try {
+		return read();
+	} finally {
+		classTokensBefore = outer;
+	}
+}
+
 export function getClassTokens(
 	target: globalThis.Element,
 ): ReadonlySet<string> {
 	const element = target as Element;
+	if (classTokensBefore !== null) {
+		const before = classTokensBefore.get(element);
+		if (before !== undefined) {
+			return before;
+		}
+	}
 	const elementSlots = _(element);
 	let tokens = elementSlots.classTokens;
 	if (tokens === null) {
@@ -9812,17 +9836,6 @@ export function getClassTokens(
 		elementSlots.classTokens = tokens;
 	}
 	return tokens;
-}
-
-// Matching reads `tokens` as the element's classes until they are swapped
-// back. The ones it read before are returned.
-export function swapClassTokens(
-	target: globalThis.Element,
-	tokens: ReadonlySet<string>,
-): ReadonlySet<string> {
-	const previous = getClassTokens(target);
-	_(target as Element).classTokens = tokens;
-	return previous;
 }
 
 export function getValueTokens(value: string): ReadonlySet<string> {

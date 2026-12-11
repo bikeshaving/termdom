@@ -74,11 +74,11 @@ import {
 	isUAShadowTree,
 	pseudoElement,
 	pseudoElementCount,
+	readingClassesBefore,
 	releaseRemovedNodes,
 	reobserveShadowRoot,
 	requestRender,
 	setAttributeByName,
-	swapClassTokens,
 	takeStyleTrees,
 	TransitionEvent,
 	type Window,
@@ -12736,18 +12736,11 @@ function restyleForClassChanges(
 			}
 		}
 	}
-	const asBefore = <T>(read: () => T): T => {
-		for (const [element, tokens] of earlier) {
-			swapClassTokens(element, tokens);
-		}
-		try {
-			return readingAttributesBefore(earlierValues, read);
-		} finally {
-			for (const [element, tokens] of current) {
-				swapClassTokens(element, tokens);
-			}
-		}
-	};
+	// Every class read sees the batch's elements as they were, at no cost
+	// per element: swapping each one's tokens in and out cost the batch's
+	// size for every answer asked, quadratic over a batch.
+	const asBefore = <T>(read: () => T): T => readingClassesBefore(earlier, () =>
+		readingAttributesBefore(earlierValues, read));
 	for (const [element, notifyLayout] of batch.classWalks) {
 		if (
 			!element.isConnected ||
