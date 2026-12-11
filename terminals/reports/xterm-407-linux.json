@@ -2,7 +2,7 @@
 	"terminal": "xterm",
 	"version": "407",
 	"how": "In xterm 407, from the distribution's package, under Xvfb, in a ubuntu:26.04 container (GitHub Actions)",
-	"date": "2026-12-08",
+	"date": "2026-12-11",
 	"answers": {
 		"da1": "\u001b[?64;1;2;6;9;15;17;18;21;22;28c",
 		"cpr": "\u001b[1;1R",
@@ -14,6 +14,7 @@
 		"rgb": "\u001bP1$r0;38:2::111:122:133m\u001b\\",
 		"tcapRGB": "",
 		"kittyGraphics": "",
+		"kittyPlaceholders": "",
 		"overline": "\u001bP1$r0m\u001b\\",
 		"standardMode8": "\u001b[8;0$y",
 		"mode1002": "\u001b[?1002;2$y",
@@ -31,5 +32,5 @@
 		"modifyOtherKeys": true
 	},
 	"row": "xterm-407-ubuntu-26.04",
-	"asked": "1de661a52fa4"
+	"asked": "d27f6788fd9f"
 }
