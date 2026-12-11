@@ -163,13 +163,11 @@ export function resolveLengthMath(
 				0,
 			);
 		case "min":
-			return Math.min(
-				...math.terms.map((term) => resolveLengthMath(term, basis)),
-			);
+			return math.terms.reduce((least, term) =>
+				Math.min(least, resolveLengthMath(term, basis)), Infinity);
 		case "max":
-			return Math.max(
-				...math.terms.map((term) => resolveLengthMath(term, basis)),
-			);
+			return math.terms.reduce((most, term) =>
+				Math.max(most, resolveLengthMath(term, basis)), -Infinity);
 	}
 }
 
@@ -4312,9 +4310,9 @@ function fitColumns(
 			room += maxs[i] - mins[i];
 		}
 		const ratio = room > 0 ? (target - from) / room : 0;
+		const grows = new Set(growing);
 		for (const i of columns) {
-			const grows = growing.includes(i);
-			widths[i] = grows
+			widths[i] = grows.has(i)
 				? mins[i] + (maxs[i] - mins[i]) * ratio
 				: target < specified || !fixed[i] ? mins[i] : maxs[i];
 		}

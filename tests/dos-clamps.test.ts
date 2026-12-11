@@ -1,6 +1,8 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {absolutizeLengths, NO_LENGTHS} from "../src/internal/cssvalues.ts";
+import {resolveLengthMath} from "../src/internal/layoutsolver.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
 // Each input here has one number that, unclamped, drives work far past what a
@@ -178,5 +180,55 @@ test("light-dark() picks the argument of the element's scheme, nested in either"
 		color("l"),
 		color("d"),
 	]).toEqual(["rgb(255, 0, 0)", "rgb(0, 0, 255)"]);
+	dom.dispose();
+});
+
+// Spread into Math.min(), 125,000 arguments overflowed the stack and
+// ended the process.
+test("a min() or max() of a hundred thousand arguments is left as written, not computed", () => {
+	const args = Array.from({length: 130000}, () => "1px").join(",");
+	const context = NO_LENGTHS;
+	expect(absolutizeLengths(`min(${args})`, context)).toBe(`min(${args})`);
+	expect(absolutizeLengths("max(3px, 2px, 5px)", context)).toBe("5px");
+	const terms = Array.from({length: 200000}, (_, index) => ({
+		type: "linear",
+		length: index,
+		percent: 0,
+	}) as const);
+	expect(resolveLengthMath({type: "max", terms}, 0)).toBe(199999);
+	expect(resolveLengthMath({type: "min", terms}, 0)).toBe(0);
+});
+
+test("generated content that repeats an attribute stops at 64 KB", async () => {
+	const readers = Array.from({length: 8000}, () => "attr(a)").join(" ");
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 24}).transport,
+	});
+	const start = Date.now();
+	dom.document.body.innerHTML =
+		`<style>p::before{content:${readers}}</style><p a="${"x".repeat(10000)}">y</p>`;
+	await nextFrame(dom);
+	expect(Date.now() - start).toBeLessThan(3000);
+	dom.dispose();
+});
+
+test("a button's children changed many times in one batch are checked once", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 24}).transport,
+	});
+	const button = dom.document.createElement("button");
+	for (let i = 0; i < 4000; i++) {
+		button.append(" ", dom.document.createComment(""));
+	}
+	dom.document.body.append(button);
+	await nextFrame(dom);
+	const start = Date.now();
+	for (let i = 0; i < 4000; i++) {
+		const mark = dom.document.createElement("i");
+		button.append(mark);
+		mark.remove();
+	}
+	await nextFrame(dom);
+	expect(Date.now() - start).toBeLessThan(3000);
 	dom.dispose();
 });

@@ -2972,6 +2972,10 @@ function hasPercent(math: LengthMath): boolean {
 	}
 }
 
+// Past this many, a min() or max() is left as written rather than
+// computed, so a page cannot make one cost what its length allows.
+const MAX_COMPARISON_ARGUMENTS = 1024;
+
 const MATH_FUNCTIONS = new Set(["calc", "min", "max", "clamp"]);
 const MAX_MATH_DEPTH = 32;
 
@@ -3089,7 +3093,11 @@ function parseMathFunction(
 			continue;
 		}
 		const term = parseMathSum(argument, depth);
-		if (term === null || typeof term === "number") {
+		if (
+			term === null ||
+			typeof term === "number" ||
+			terms.length >= MAX_COMPARISON_ARGUMENTS
+		) {
 			return null;
 		}
 		terms.push(term);
@@ -3383,6 +3391,9 @@ export function parseBorderWidthValue(
 	return parseUnitValue(value);
 }
 
+// The longest generated content text, as var() substitution is held.
+const MAX_CONTENT_LENGTH = 64 * 1024;
+
 /**
  * width / height, counting cells on both axes. `aspect-ratio: 1` on a box
  * 10 cells wide makes it 10 rows tall. Undefined leaves the box to size
@@ -3660,6 +3671,11 @@ export function unquoteContent(
 			const call = /^([\w-]+)\(([\s\S]*)\)$/.exec(token);
 			out += (call && evaluate?.(toASCIILowercase(call[1]), call[2])) ?? token;
 			index = end;
+		}
+		// attr() and counters() repeat what a page gives them, so the text
+		// stops where var() substitution does.
+		if (out.length > MAX_CONTENT_LENGTH) {
+			return out.slice(0, MAX_CONTENT_LENGTH);
 		}
 	}
 
@@ -4117,7 +4133,7 @@ function getUnitFactor(unit: string, context: LengthContext): number | null {
 	}
 }
 
-const NO_LENGTHS: LengthContext = {
+export const NO_LENGTHS: LengthContext = {
 	font: 0,
 	cellWidth: 0,
 	cellAlong: 0,
@@ -4227,7 +4243,11 @@ function evaluateComparison(
 			from = at + 1;
 		}
 	}
-	if (name === "clamp" ? args.length !== 3 : args.length === 0) {
+	if (
+		name === "clamp"
+			? args.length !== 3
+			: args.length === 0 || args.length > MAX_COMPARISON_ARGUMENTS
+	) {
 		return null;
 	}
 	for (const arg of args) {
@@ -4241,11 +4261,16 @@ function evaluateComparison(
 		}
 		values.push(argKind === "px" ? terms.px : terms.number);
 	}
-	const result = name === "min"
-		? Math.min(...values)
-		: name === "max"
-		? Math.max(...values)
-		: Math.max(values[0], Math.min(values[1], values[2]));
+	let result = values[0];
+	if (name === "clamp") {
+		result = Math.max(values[0], Math.min(values[1], values[2]));
+	} else {
+		for (const value of values) {
+			result = name === "min"
+				? Math.min(result, value)
+				: Math.max(result, value);
+		}
+	}
 	return kind === "px"
 		? {px: result, percent: 0, number: 0}
 		: {px: 0, percent: 0, number: result};

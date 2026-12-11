@@ -7907,6 +7907,9 @@ function createRuleSummary(): RuleSummary {
 	};
 }
 
+// The buttons whose used appearance was settled while they held nothing.
+const blankAppearances = new WeakSet<Element>();
+
 export class Cascade {
 	// Each element's computed declaration, as its slots.
 	computedStyleCache: WeakMap<Element, Slots<ComputedStyleDeclaration>>;
@@ -8332,8 +8335,13 @@ export class Cascade {
 					noteStyleText(batch, owner);
 				}
 				if (owner !== null) {
-					restyleIfBlanknessChanged(this, owner);
+					noteButtonChildren(this, batch, owner);
 				}
+			}
+		}
+		for (const button of batch.buttons) {
+			if (isBlankButton(button) !== blankAppearances.has(button)) {
+				invalidateElementCaches(this, button);
 			}
 		}
 		if (batch.classWalks.size > 0) {
@@ -8530,6 +8538,10 @@ interface MutationBatch {
 	// a time sent a record per rule.
 	rootsToSync: Set<ShadowRoot>;
 
+	// Buttons whose children changed, checked once after the batch for
+	// whether they now hold something to draw.
+	buttons: Set<Element>;
+
 	// A <style> whose text changed holds other rules than the cascade
 	// read. One that joined or left a tree is caught up with alone.
 	sheetTextChanged: boolean;
@@ -8561,6 +8573,7 @@ interface MutationBatch {
 function createMutationBatch(): MutationBatch {
 	return {
 		rootsToSync: new Set(),
+		buttons: new Set(),
 		sheetTextChanged: false,
 		sheetsMoved: false,
 		removedElements: false,
@@ -8842,19 +8855,18 @@ function createHasAnchorWalk(
 // element, so a change to one restyles it.
 const attributeReaders = new WeakMap<Element, Set<string>>();
 
-// The buttons whose used appearance was settled while they held nothing.
-const blankAppearances = new WeakSet<Element>();
-
 // A button whose children change may now hold something to draw, or
-// nothing, which decides its appearance and its label.
-function restyleIfBlanknessChanged(cascade: Cascade, owner: Element): void {
+// nothing, which decides its appearance and its label. It is checked
+// once a batch, however many records touched it.
+function noteButtonChildren(
+	cascade: Cascade,
+	batch: MutationBatch,
+	owner: Element,
+): void {
 	if (
-		!cascade.usedAppearances.has(owner) || getHTMLLocalName(owner) !== "button"
+		cascade.usedAppearances.has(owner) && getHTMLLocalName(owner) === "button"
 	) {
-		return;
-	}
-	if (isBlankButton(owner) !== blankAppearances.has(owner)) {
-		invalidateElementCaches(cascade, owner);
+		batch.buttons.add(owner);
 	}
 }
 
@@ -8921,7 +8933,7 @@ function handleChildListMutation(
 	batch: MutationBatch,
 	mutation: MutationRecord,
 ): void {
-	restyleIfBlanknessChanged(cascade, mutation.target as Element);
+	noteButtonChildren(cascade, batch, mutation.target as Element);
 	noteSlotsMoved(cascade, batch, mutation);
 	// A <style>'s children ARE its stylesheet text.
 	if (getHTMLLocalName(mutation.target as Element) === "style") {

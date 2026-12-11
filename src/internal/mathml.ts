@@ -2578,7 +2578,8 @@ function layoutTable(element: Element, context: MathContext): MathBox {
 			};
 		});
 	});
-	const columnCount = Math.max(...grid.map((row) => row.length));
+	const columnCount =
+		grid.reduce((most, row) => Math.max(most, row.length), -Infinity);
 	// A column is as wide as its widest operand plus the widest hanging
 	// sign, so the operands line up down the column.
 	const columnWidths = new Array<number>(columnCount).fill(0);
@@ -2674,7 +2675,8 @@ function layoutTable(element: Element, context: MathContext): MathBox {
 		}
 		return rowBox ?? createEmptyBox(1);
 	});
-	const width = Math.max(...rowBoxes.map((row) => row.width));
+	const width =
+		rowBoxes.reduce((most, row) => Math.max(most, row.width), -Infinity);
 	const ruleRow = (): MathBox => {
 		let text = "";
 		for (let x = 0; x < width; x++) {
