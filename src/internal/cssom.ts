@@ -8785,6 +8785,10 @@ function invalidateHasAnchors(
 	if (walk === null) {
 		return;
 	}
+	// The siblings a walk went back over. A walk from one goes back over
+	// all before it, so a later walk that reaches it stops: n children
+	// appended one at a time walked n squared siblings.
+	const walkedBack = new Set<Element>();
 	for (const mutation of mutations) {
 		const start = getNodeType(mutation.target) === ELEMENT_NODE
 			? (mutation.target as Element)
@@ -8812,9 +8816,10 @@ function invalidateHasAnchors(
 			}
 			for (
 				let element = before as Element | null;
-				element !== null;
+				element !== null && !walkedBack.has(element);
 				element = element.previousElementSibling
 			) {
+				walkedBack.add(element);
 				walk.visit(element);
 			}
 		}

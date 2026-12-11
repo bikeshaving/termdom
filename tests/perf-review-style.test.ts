@@ -1015,3 +1015,29 @@ test("a sheet edit restyling every button in a run costs in proportion to how ma
 	const large = await time(4000);
 	expect(large).toBeLessThan(small * 8 + 1000);
 });
+
+// Each child appended under a :has(+ x) rule went back over every
+// sibling before it, so n appended one at a time cost n squared: 31 s
+// for 20000. A walk stops at a sibling an earlier one went over.
+test("children appended one at a time under a :has(+ x) rule cost in proportion to how many", async () => {
+	const time = async (n: number): Promise<number> => {
+		const terminal = new MockProcess({cols: 80, rows: 24});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML =
+			"<style>p:has(+ p){color:red}</style><div id=\"d\"></div>";
+		await nextFrame(dom);
+		const parent = dom.document.getElementById("d")!;
+		const start = performance.now();
+		for (let i = 0; i < n; i++) {
+			parent.append(dom.document.createElement("p"));
+		}
+		await nextFrame(dom);
+		const elapsed = performance.now() - start;
+		await dom.dispose();
+		return elapsed;
+	};
+	await time(500);
+	const small = await time(2000);
+	const large = await time(8000);
+	expect(large).toBeLessThan(small * 8 + 1000);
+});
