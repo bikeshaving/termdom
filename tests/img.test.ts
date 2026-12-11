@@ -1449,3 +1449,45 @@ test("a <picture>'s image selects again as its sources change", async () => {
 	await until(() => image.currentSrc === red);
 	dom.dispose();
 });
+
+// Each source a <picture> gains asked every image after it to choose
+// again, and each choice read every srcset before it: inserting a picture
+// of a few hundred sources with long invalid srcsets took a minute, with
+// images off too. A source no image can choose changes no choice, and a
+// srcset is read once until it changes.
+test("a picture of many sources with invalid srcsets is inserted in linear time", () => {
+	const invalid = "a 1q,".repeat(2000);
+	for (const images of ["auto", "none"] as const) {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 40, rows: 10}).transport,
+			images,
+		});
+		const started = performance.now();
+		dom.document.body.innerHTML =
+			"<picture>" +
+			`<source srcset="${invalid}">`.repeat(200) +
+			"<img src=\"data:,x\">".repeat(200) +
+			"</picture>";
+		expect(performance.now() - started).toBeLessThan(3000);
+		void dom.dispose();
+	}
+});
+
+test("a picture's images choose again when a source they could choose comes or goes, or changes", async () => {
+	const {dom, document} = await mount(
+		"<picture><source id=\"s\" srcset=\"data:,a\"><img id=\"i\" src=\"data:,z\"></picture>",
+	);
+	const image = document.getElementById("i") as HTMLImageElement;
+	expect(image.currentSrc).toBe("data:,a");
+	const source = document.getElementById("s")!;
+	source.setAttribute("srcset", "data:,b");
+	expect(image.currentSrc).toBe("data:,b");
+	source.setAttribute("srcset", "a 1q");
+	expect(image.currentSrc).toBe("data:,z");
+	source.setAttribute("srcset", "data:,c");
+	source.remove();
+	expect(image.currentSrc).toBe("data:,z");
+	image.before(source);
+	expect(image.currentSrc).toBe("data:,c");
+	dom.dispose();
+});

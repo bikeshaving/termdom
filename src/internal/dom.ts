@@ -19863,10 +19863,14 @@ const SOURCE_SET_SPACE = /[\t\n\f\r ]/;
 
 // HTML's "parse a srcset attribute". A URL is a run without whitespace,
 // so a data: URL's commas stay in it.
+// Every candidate counts toward the limit, an invalid one too, so a page
+// cannot make one read as long as it likes.
 function parseSourceSet(srcset: string): SourceCandidate[] {
 	const candidates: SourceCandidate[] = [];
 	let at = 0;
-	while (at < srcset.length && candidates.length < MAX_SOURCE_CANDIDATES) {
+	for (let read = 0;
+		at < srcset.length && read < MAX_SOURCE_CANDIDATES;
+		read++) {
 		while (at < srcset.length && /[\t\n\f\r ,]/.test(srcset[at])) {
 			at++;
 		}
@@ -19912,6 +19916,28 @@ function parseSourceSet(srcset: string): SourceCandidate[] {
 			candidates.push(candidate);
 		}
 	}
+	return candidates;
+}
+
+// What each <source>'s and <img>'s srcset parsed to, as long as it reads
+// the same. A <picture> asks again of every source before each of its
+// images, whenever one of them changes.
+const parsedSourceSets = new WeakMap<
+	Element,
+	{srcset: string; candidates: readonly SourceCandidate[]}
+>();
+
+function getSourceSet(element: Element): readonly SourceCandidate[] | null {
+	const srcset = getAttributeValue(element, "srcset");
+	if (srcset === null) {
+		return null;
+	}
+	const known = parsedSourceSets.get(element);
+	if (known !== undefined && known.srcset === srcset) {
+		return known.candidates;
+	}
+	const candidates = parseSourceSet(srcset);
+	parsedSourceSets.set(element, {srcset, candidates});
 	return candidates;
 }
 
@@ -20017,6 +20043,35 @@ const SOURCE_TYPES = new Set([
 	"image/webp",
 ]);
 
+// A <source>'s candidates where an image may choose it: its media matches,
+// its type is one that draws, and its srcset holds one. Null otherwise.
+function getApplicableSourceSet(
+	source: Element,
+	cascade: Cascade | undefined,
+): readonly SourceCandidate[] | null {
+	const media = getAttributeValue(source, "media");
+	const type = getAttributeValue(source, "type");
+	if (
+		(media !== null && !cascade?.mediaQueryMatches(media)) ||
+		(type !== null &&
+			!SOURCE_TYPES.has(type.split(";")[0].trim().toLowerCase()))
+	) {
+		return null;
+	}
+	const candidates = getSourceSet(source);
+	return candidates !== null && candidates.length > 0 ? candidates : null;
+}
+
+// Whether inserting or removing a source can change what an image after
+// it chooses: only one an image could choose can.
+// `context` is where it is or was, as a removed source is detached.
+function canBeChosen(source: Element, context: Node): boolean {
+	return getApplicableSourceSet(
+		source,
+		_maybe(getAttachedDocument(context))?.extra.cascade,
+	) !== null;
+}
+
 // HTML's "select an image source": the <source> in a <picture> that
 // applies, else the image's own srcset and src. Of its candidates, the
 // least dense that is at least the window's devicePixelRatio, or the
@@ -20026,7 +20081,7 @@ function selectImageSource(
 	image: HTMLImageElement,
 	cascade: Cascade | undefined,
 ): ImageSource | null {
-	let candidates: SourceCandidate[] | null = null;
+	let candidates: readonly SourceCandidate[] | null = null;
 	let sizes: string | null = null;
 	const parent = image.parentNode as Node | null;
 	if (parent !== null && isHTMLElementNamed(parent, "picture")) {
@@ -20038,19 +20093,8 @@ function selectImageSource(
 			if (!isHTMLElementNamed(child, "source")) {
 				continue;
 			}
-			const srcset = getAttributeValue(child as Element, "srcset");
-			const media = getAttributeValue(child as Element, "media");
-			const type = getAttributeValue(child as Element, "type");
-			if (
-				srcset === null ||
-				(media !== null && !cascade?.mediaQueryMatches(media)) ||
-				(type !== null &&
-					!SOURCE_TYPES.has(type.split(";")[0].trim().toLowerCase()))
-			) {
-				continue;
-			}
-			const parsed = parseSourceSet(srcset);
-			if (parsed.length > 0) {
+			const parsed = getApplicableSourceSet(child as Element, cascade);
+			if (parsed !== null) {
 				candidates = parsed;
 				sizes = getAttributeValue(child as Element, "sizes");
 				break;
@@ -20058,19 +20102,17 @@ function selectImageSource(
 		}
 	}
 	if (candidates === null) {
-		const srcset = getAttributeValue(image, "srcset");
 		const src = getAttributeValue(image, "src");
-		candidates = srcset === null ? [] : parseSourceSet(srcset);
+		const own = getSourceSet(image) ?? [];
 		sizes = getAttributeValue(image, "sizes");
-		if (
+		candidates =
 			src !== null &&
-			(src !== "" || candidates.length === 0) &&
-			!candidates.some(({width, density}) =>
-				width !== undefined || (density ?? 1) === 1,
-			)
-		) {
-			candidates.push({url: src});
-		}
+				(src !== "" || own.length === 0) &&
+				!own.some(({width, density}) =>
+					width !== undefined || (density ?? 1) === 1,
+				)
+				? [...own, {url: src}]
+				: own;
 	}
 	const ratio = getDevicePixelRatio(image as unknown as Node);
 	let size: number | undefined;
@@ -20416,13 +20458,16 @@ function reselectImage(image: HTMLImageElement): void {
 	updateImageData(image);
 }
 
-// The images a change to a <picture>'s sources can choose for.
-function reselectPictureImages(picture: Node): void {
+// The images a change to a <picture>'s sources can choose for: every one,
+// or with `from`, those after it, since an image reads only the sources
+// before it.
+function reselectPictureImages(picture: Node, from: Node | null = null): void {
 	if (!isHTMLElementNamed(picture, "picture")) {
 		return;
 	}
 	for (
-		let child = picture.firstChild as Node | null, index = 0;
+		let child = (from === null ? picture.firstChild : from.nextSibling) as
+			Node | null, index = 0;
 		child !== null && index < MAX_PICTURE_CHILDREN;
 		child = child.nextSibling as Node | null, index++
 	) {
@@ -20446,8 +20491,8 @@ function updateImageData(image: HTMLImageElement): void {
 			domError("EncodingError", "The image's source changed before it decoded"),
 		);
 	}
-	const cascade = _maybe(getAttachedDocument(image))?.extra.cascade;
-	const selected = selectImageSource(image, cascade);
+	const engine = _maybe(getAttachedDocument(image))?.extra;
+	const cascade = engine?.cascade;
 	state.pending = false;
 	// No source, or images disabled, as HTML's "update the image data"
 	// puts it: the request ends unavailable with nothing to report, and the
@@ -20459,14 +20504,12 @@ function updateImageData(image: HTMLImageElement): void {
 		state.version++;
 		invalidateReplaced(image, true);
 	};
-	if (
-		selected === null ||
-		_maybe(getAttachedDocument(image))?.extra.images === "none"
-	) {
+	// Neither chooses a source, which reads every <source> before the
+	// image: nothing would be fetched from it.
+	if (engine?.images === "none") {
 		endUnavailable();
 		return;
 	}
-	let chosen = selected;
 	// A document with no window, such as a <template>'s contents or what
 	// DOMParser returns, loads no images and runs no handlers, as in a
 	// browser. Inserting the image into a document with one starts it.
@@ -20474,6 +20517,12 @@ function updateImageData(image: HTMLImageElement): void {
 		state.pending = true;
 		return;
 	}
+	const selected = selectImageSource(image, cascade);
+	if (selected === null) {
+		endUnavailable();
+		return;
+	}
+	let chosen = selected;
 	const settle = (
 		status: "complete" | "broken",
 		bitmap: Bitmap | null,
@@ -24274,8 +24323,8 @@ class HTMLSourceElement extends HTMLElement {
 	override _insertionSteps(this: Slots<HTMLSourceElement>): void {
 		superStep(HTMLSourceElement, "_insertionSteps").call(this);
 		const parent = getOwner(this).parentNode as Node | null;
-		if (parent !== null) {
-			reselectPictureImages(parent);
+		if (parent !== null && canBeChosen(getOwner(this), parent)) {
+			reselectPictureImages(parent, getOwner(this) as unknown as Node);
 		}
 	}
 
@@ -24284,7 +24333,10 @@ class HTMLSourceElement extends HTMLElement {
 		oldParent: Node,
 	): void {
 		superStep(HTMLSourceElement, "_removingSteps").call(this, oldParent);
-		if (getOwner(this).parentNode === null) {
+		if (
+			getOwner(this).parentNode === null &&
+			canBeChosen(getOwner(this), oldParent)
+		) {
 			reselectPictureImages(oldParent);
 		}
 	}
@@ -24309,7 +24361,7 @@ class HTMLSourceElement extends HTMLElement {
 			parent !== null &&
 			["srcset", "sizes", "media", "type"].includes(localName)
 		) {
-			reselectPictureImages(parent);
+			reselectPictureImages(parent, getOwner(this) as unknown as Node);
 		}
 	}
 }
