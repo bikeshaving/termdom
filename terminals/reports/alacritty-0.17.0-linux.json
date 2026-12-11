@@ -1,0 +1,36 @@
+{
+	"terminal": "Alacritty",
+	"version": "0.17.0",
+	"how": "In Alacritty 0.17.0, from the distribution's package, under Xvfb, in a archlinux:latest container (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?6c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>0;2600;1c",
+		"xtversion": "",
+		"kittyKeyboard": "\u001b[?0u",
+		"background": "\u001b]11;rgb:1818/1818/1818\u001b\\",
+		"cellSize": "",
+		"rgb": "",
+		"tcapRGB": "",
+		"kittyGraphics": "",
+		"kittyPlaceholders": "",
+		"overline": "",
+		"standardMode8": "\u001b[8;0$y",
+		"mode1002": "\u001b[?1002;2$y",
+		"mode1003": "\u001b[?1003;2$y",
+		"mode1004": "\u001b[?1004;2$y",
+		"mode1006": "\u001b[?1006;2$y",
+		"mode1049": "\u001b[?1049;1$y",
+		"mode2004": "\u001b[?2004;2$y",
+		"mode2026": "\u001b[?2026;2$y",
+		"mode2027": "\u001b[?2027;0$y"
+	},
+	"observed": {
+		"title": true,
+		"clipboard": false,
+		"modifyOtherKeys": false
+	},
+	"row": "alacritty-0.17.0-archlinux-latest",
+	"asked": "d27f6788fd9f"
+}

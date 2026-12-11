@@ -1,0 +1,36 @@
+{
+	"terminal": "Konsole",
+	"version": "26.08.3",
+	"how": "In Konsole 26.08.3, from the distribution's package, under Xvfb, in a archlinux:latest container (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?62;1;4c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>1;115;0c",
+		"xtversion": "\u001bP>|Konsole 26.08.3\u001b\\",
+		"kittyKeyboard": "\u001b[?0u",
+		"background": "\u001b]11;rgb:2323/2626/2727\u001b\\",
+		"cellSize": "\u001b[6;14;7t",
+		"rgb": "",
+		"tcapRGB": "",
+		"kittyGraphics": "\u001b_Gi=31;OK\u001b\\",
+		"kittyPlaceholders": "\u001b_Gi=32;OK\u001b\\",
+		"overline": "",
+		"standardMode8": "",
+		"mode1002": "",
+		"mode1003": "",
+		"mode1004": "",
+		"mode1006": "",
+		"mode1049": "",
+		"mode2004": "",
+		"mode2026": "",
+		"mode2027": ""
+	},
+	"observed": {
+		"title": false,
+		"clipboard": true,
+		"modifyOtherKeys": false
+	},
+	"row": "konsole-26.08.3-archlinux-latest",
+	"asked": "d27f6788fd9f"
+}

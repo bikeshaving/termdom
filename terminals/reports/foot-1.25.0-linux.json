@@ -1,0 +1,36 @@
+{
+	"terminal": "foot",
+	"version": "1.25.0",
+	"how": "In foot 1.25.0, from the distribution's package, under cage, headless, in a ubuntu:26.04 container (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?62;4;22;28;52c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>1;012500;0c",
+		"xtversion": "\u001bP>|foot(1.25.0)\u001b\\",
+		"kittyKeyboard": "\u001b[?0u",
+		"background": "\u001b]11;rgb:2424/2424/2424\u001b\\",
+		"cellSize": "\u001b[6;13;6t",
+		"rgb": "\u001bP1$r0;38:2::111:122:133m\u001b\\",
+		"tcapRGB": "\u001bP1+r524742=38\u001b\\",
+		"kittyGraphics": "",
+		"kittyPlaceholders": "",
+		"overline": "\u001bP1$r0m\u001b\\",
+		"standardMode8": "",
+		"mode1002": "\u001b[?1002;2$y",
+		"mode1003": "\u001b[?1003;2$y",
+		"mode1004": "\u001b[?1004;2$y",
+		"mode1006": "\u001b[?1006;2$y",
+		"mode1049": "\u001b[?1049;1$y",
+		"mode2004": "\u001b[?2004;2$y",
+		"mode2026": "\u001b[?2026;2$y",
+		"mode2027": "\u001b[?2027;1$y"
+	},
+	"observed": {
+		"cursorColor": true,
+		"clipboard": false,
+		"modifyOtherKeys": true
+	},
+	"row": "foot-1.25.0-ubuntu-26.04",
+	"asked": "d27f6788fd9f"
+}

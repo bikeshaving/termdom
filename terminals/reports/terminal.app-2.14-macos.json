@@ -1,0 +1,36 @@
+{
+	"terminal": "Terminal.app",
+	"version": "2.14",
+	"how": "In Terminal.app 2.14, on macOS 15.8.2 (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?1;2c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>1;95;0c",
+		"xtversion": "",
+		"kittyKeyboard": "",
+		"background": "\u001b]11;rgb:ffff/ffff/ffff\u0007",
+		"cellSize": "",
+		"rgb": "",
+		"tcapRGB": "",
+		"kittyGraphics": "",
+		"kittyPlaceholders": "",
+		"overline": "",
+		"standardMode8": "",
+		"mode1002": "",
+		"mode1003": "",
+		"mode1004": "",
+		"mode1006": "",
+		"mode1049": "",
+		"mode2004": "",
+		"mode2026": "",
+		"mode2027": ""
+	},
+	"observed": {
+		"title": true,
+		"clipboard": false,
+		"modifyOtherKeys": false
+	},
+	"row": "terminal-app-macos-15-macos-15",
+	"asked": "d27f6788fd9f"
+}

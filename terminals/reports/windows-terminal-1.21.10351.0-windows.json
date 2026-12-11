@@ -1,0 +1,31 @@
+{
+	"terminal": "Windows Terminal",
+	"version": "1.21.10351.0",
+	"how": "In Windows Terminal 1.21.10351.0, from its release binary, on Windows 10.0.26100 (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?61;6;7;14;21;22;23;24;28;32;42c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>0;10;1c",
+		"xtversion": "",
+		"kittyKeyboard": "",
+		"background": "",
+		"cellSize": "",
+		"rgb": "\u001bP1$r0;38:2::111:122:133m\u001b\\",
+		"tcapRGB": "",
+		"kittyGraphics": "",
+		"kittyPlaceholders": "",
+		"overline": "\u001bP1$r0;53m\u001b\\",
+		"standardMode8": "\u001b[8;0$y",
+		"mode1002": "\u001b[?1002;2$y",
+		"mode1003": "\u001b[?1003;2$y",
+		"mode1004": "\u001b[?1004;2$y",
+		"mode1006": "\u001b[?1006;2$y",
+		"mode1049": "\u001b[?1049;1$y",
+		"mode2004": "\u001b[?2004;2$y",
+		"mode2026": "\u001b[?2026;0$y",
+		"mode2027": "\u001b[?2027;0$y"
+	},
+	"row": "windows-terminal-1.21.10351.0-windows-2025",
+	"asked": "d27f6788fd9f"
+}

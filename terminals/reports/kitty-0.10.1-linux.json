@@ -1,0 +1,36 @@
+{
+	"terminal": "kitty",
+	"version": "0.10.1",
+	"how": "In kitty 0.10.1, from its release binary, under Xvfb, in a ubuntu:24.04 container (GitHub Actions)",
+	"date": "2026-12-11",
+	"answers": {
+		"da1": "\u001b[?62;c",
+		"cpr": "\u001b[1;1R",
+		"da2": "\u001b[>1;4000;10c",
+		"xtversion": "",
+		"kittyKeyboard": "",
+		"background": "\u001b]11;rgb:0000/0000/0000\u001b\\",
+		"cellSize": "\u001b[6;18;9t",
+		"rgb": "\u001bP1$r38:2:111:122:133m\u001b\\",
+		"tcapRGB": "\u001bP0+r524742\u001b\\",
+		"kittyGraphics": "\u001b_Gi=31;OK\u001b\\",
+		"kittyPlaceholders": "",
+		"overline": "\u001bP1$rm\u001b\\",
+		"standardMode8": "\u001b[8;0$y",
+		"mode1002": "\u001b[?1002;0$y",
+		"mode1003": "\u001b[?1003;0$y",
+		"mode1004": "\u001b[?1004;2$y",
+		"mode1006": "\u001b[?1006;0$y",
+		"mode1049": "\u001b[?1049;0$y",
+		"mode2004": "\u001b[?2004;2$y",
+		"mode2026": "\u001b[?2026;0$y",
+		"mode2027": "\u001b[?2027;0$y"
+	},
+	"observed": {
+		"title": true,
+		"clipboard": true,
+		"modifyOtherKeys": false
+	},
+	"row": "kitty-0.10.1-ubuntu-24.04",
+	"asked": "d27f6788fd9f"
+}
