@@ -344,6 +344,22 @@ export interface TermDOMOptions {
 	images?: "auto" | "cells" | "kitty" | "none";
 
 	/**
+	 * Whether a link's text is written as a terminal hyperlink (OSC 8),
+	 * which the terminal opens on a click or modifier-click.
+	 *
+	 * - `"none"` (the default): links are drawn underlined, and the
+	 *   terminal is told nothing of where they go.
+	 * - `"osc8"`: http and https links, and mailto links remade from
+	 *   their addresses, subject and body alone, are hyperlinks. A URL
+	 *   with a user name or password, or past 2083 characters, is not.
+	 *
+	 * Which links a terminal opens, and how, is the terminal's: some open
+	 * on a plain click, without showing where. Leave it off for markup
+	 * the reader has no reason to trust.
+	 */
+	hyperlinks?: "none" | "osc8";
+
+	/**
 	 * How a canvas's "2d" context draws, with the same values as `images`.
 	 * With `"none"`, `getContext("2d")` returns null, so the canvas shows
 	 * its fallback content. The "termdom-cellgrid" context, which draws
@@ -496,6 +512,13 @@ function toScripting(option: TermDOMOptions["scripting"]): boolean {
 		return true;
 	}
 	throw new TypeError('scripting must be "none" or "enabled"');
+}
+
+function toHyperlinks(option: TermDOMOptions["hyperlinks"]): "none" | "osc8" {
+	if (option === undefined || option === "none" || option === "osc8") {
+		return option ?? "none";
+	}
+	throw new TypeError('hyperlinks must be "none" or "osc8"');
 }
 
 function toReducedMotion(option: TermDOMOptions["reducedMotion"]): boolean {
@@ -764,6 +787,7 @@ export class TermDOM extends EventTarget {
 		const images = toGraphicsOption("images", options.images);
 		const canvas = toGraphicsOption("canvas", options.canvas);
 		const pty = toPTYSpawner(options.ptyEmbeds);
+		const hyperlinks = toHyperlinks(options.hyperlinks);
 		const userAgentStyles =
 			(options as StaticOptions)[inheritedUserAgentStyles] ??
 			createUserAgentStyles(toUserAgentStyles(options.userAgentStyles));
@@ -844,6 +868,7 @@ export class TermDOM extends EventTarget {
 			slots.transport.cols,
 			slots.colorDepth ?? "256",
 		);
+		slots.framebuffer.writer.hyperlinks = hyperlinks === "osc8";
 
 		const exchange = slots.exchange = new Exchange(
 			slots.transport,

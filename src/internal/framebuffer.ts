@@ -146,10 +146,21 @@ class FrameWriter {
 	escapes: Map<number, Map<number, Map<number, string>>>;
 	escapeCount: number;
 
+	// Whether links are written as OSC 8 hyperlinks: the hyperlinks
+	// option, off unless the embedder asks.
+	hyperlinks: boolean;
+
+	// Each TermDOM's ids are its own, so links a run left in the
+	// scrollback never join another's on hover. No ':' or ';', which
+	// OSC 8 parameters cannot hold.
+	linkPrefix: string;
+
 	constructor(colorDepth: ColorDepth) {
 		this.colorDepth = colorDepth;
 		this.out = "";
 		this.openLink = 0;
+		this.hyperlinks = false;
+		this.linkPrefix = `t${Math.random().toString(36).slice(2, 10)}-`;
 		this.escapes = new Map();
 		this.escapeCount = 0;
 	}
@@ -165,7 +176,7 @@ class FrameWriter {
 			return this;
 		}
 		this.openLink = id;
-		this.out += `\x1b]8;id=${id};${url}\x1b\\`;
+		this.out += `\x1b]8;id=${this.linkPrefix}${id};${url}\x1b\\`;
 		return this;
 	}
 
@@ -1931,7 +1942,7 @@ function getStyleDiff(
 	writer: FrameWriter,
 ): void {
 	writeStyleDiff(grid, index, prev, writer);
-	const link = grid.link[index];
+	const link = writer.hyperlinks ? grid.link[index] : 0;
 	const url = link === 0 ? undefined : grid.links.urls.get(link);
 	if (url === undefined) {
 		writer.endHyperlink();
@@ -2706,7 +2717,10 @@ export function resize(
 }
 
 export function rebind(framebuffer: Framebuffer, colorDepth: ColorDepth): void {
+	const before = framebuffer.writer;
 	framebuffer.writer = new FrameWriter(colorDepth);
+	framebuffer.writer.hyperlinks = before.hyperlinks;
+	framebuffer.writer.linkPrefix = before.linkPrefix;
 }
 
 export function scrollTo(framebuffer: Framebuffer, row: number): void {

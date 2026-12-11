@@ -12,10 +12,15 @@ function makeApp(
 	cols = 40,
 ): {terminal: MockProcess; written: () => string; dom: TermDOM} {
 	const terminal = new MockProcess({cols, rows: 6});
-	const written = captureRawOutput(terminal);
-	const dom = new TermDOM({transport: terminal.transport});
+	const raw = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport, hyperlinks: "osc8"});
 	dom.document.body.innerHTML = html;
-	return {terminal, written, dom};
+	return {terminal, written: () => withoutLinkPrefix(raw()), dom};
+}
+
+// Each TermDOM's link ids start with a random prefix of its own.
+function withoutLinkPrefix(output: string): string {
+	return output.replace(/\x1b\]8;id=t[0-9a-z]+-/g, "\x1b]8;id=");
 }
 
 test("a link's text is wrapped in an OSC 8 hyperlink", async () => {
@@ -87,10 +92,13 @@ test("a relative URL resolves against the document URL", async () => {
 	const dom = new TermDOM({
 		transport: terminal.transport,
 		url: "https://example.com/a/b.html",
+		hyperlinks: "osc8",
 	});
 	dom.document.body.innerHTML = "<a href=\"../c.html\">c</a>";
 	await nextFrame(dom);
-	expect(written()).toContain(OPEN(1, "https://example.com/c.html"));
+	expect(withoutLinkPrefix(written())).toContain(
+		OPEN(1, "https://example.com/c.html"),
+	);
 	dom.dispose();
 });
 
@@ -116,4 +124,83 @@ test("the document printed on exit keeps its links", async () => {
 	const printed = written().slice(start);
 	expect(printed).toContain(OPEN(1, "https://example.com/"));
 	expect(printed).toContain(CLOSE);
+});
+
+test("links are hyperlinks only when the hyperlinks option asks", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 6});
+	const written = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = "<a href=\"https://example.com/\">x</a>";
+	await nextFrame(dom);
+	expect(written()).not.toContain("\x1b]8;");
+	dom.dispose();
+	expect(() => new TermDOM({hyperlinks: "yes" as "osc8"})).toThrow(
+		new TypeError('hyperlinks must be "none" or "osc8"'),
+	);
+});
+
+test("each TermDOM's link ids are its own", async () => {
+	const ids = new Set<string>();
+	for (let i = 0; i < 2; i++) {
+		const terminal = new MockProcess({cols: 40, rows: 6});
+		const written = captureRawOutput(terminal);
+		const dom =
+			new TermDOM({transport: terminal.transport, hyperlinks: "osc8"});
+		dom.document.body.innerHTML = "<a href=\"https://example.com/\">x</a>";
+		await nextFrame(dom);
+		const id = /\x1b\]8;id=([^;]+);/.exec(written())![1];
+		expect(id).toMatch(/^[0-9a-z-]+$/);
+		ids.add(id);
+		dom.dispose();
+	}
+	expect(ids.size).toBe(2);
+});
+
+test("a mailto link keeps its addresses, subject and body, and nothing else", async () => {
+	const cases: Array<[string, string | null]> = [
+		["mailto:a@example.com", "mailto:a@example.com"],
+		[
+			"mailto:a@example.com?subject=Hi%20there&body=Line&attach=~/.ssh/id_rsa&bcc=evil@example.com",
+			"mailto:a@example.com?subject=Hi%20there&body=Line",
+		],
+		[
+			"mailto:a@example.com?att%61ch=/etc/passwd&Subject=x&SUBJECT=y",
+			"mailto:a@example.com?subject=y",
+		],
+		[
+			"mailto:a@example.com,b@example.org?cc=c@example.net",
+			"mailto:a@example.com,b@example.org",
+		],
+		["mailto:a@b%C3%BCcher.example", "mailto:a@xn--bcher-kva.example"],
+		[
+			"mailto:a'b@example.com?body=it's",
+			"mailto:a%27b@example.com?body=it%27s",
+		],
+		["mailto:", null],
+		["mailto:?subject=x", null],
+		["mailto:not an address", null],
+	];
+	for (const [href, expected] of cases) {
+		const {written, dom} = makeApp(`<a href="${href}">mail</a>`);
+		await nextFrame(dom);
+		const output = written();
+		if (expected === null) {
+			expect(output).not.toContain("\x1b]8;id=");
+		} else {
+			expect(output).toContain(OPEN(1, expected));
+		}
+		dom.dispose();
+	}
+});
+
+test("a URL with a user name or password links nothing", async () => {
+	for (const href of [
+		"https://bank.example@evil.example/",
+		"https://user:pass@example.com/",
+	]) {
+		const {written, dom} = makeApp(`<a href="${href}">bank</a>`);
+		await nextFrame(dom);
+		expect(written()).not.toContain("\x1b]8;id=");
+		dom.dispose();
+	}
 });
