@@ -2,7 +2,7 @@
 	"emulator": "libghostty",
 	"version": "ghostty-web 0.4.0",
 	"how": "libghostty-vt, Ghostty's terminal core, as ghostty-web builds it to WebAssembly, through ghostty-web's terminal, paste and key handler, with no window. This is not the Ghostty app.",
-	"date": "2026-12-07",
+	"date": "2026-12-11",
 	"features": {
 		"decset-2004": [
 			{
@@ -235,6 +235,14 @@
 			{
 				"check": "kitty-graphics/error",
 				"says": "An image that claims 2 by 2 pixels and carries one answers `APC G i=33 ; error ST`, with an error code, not OK.",
+				"result": "untestable",
+				"detail": "The WebAssembly build of libghostty-vt in ghostty-web answers only the cursor position report, so this question gets no reply here."
+			}
+		],
+		"kitty-graphics-placeholders": [
+			{
+				"check": "kitty-graphics-placeholders/query",
+				"says": "The feature query `APC G a=q, i=32, e=T, U=1 ST` answers with `e=T` and `U=1` among its keys, in any order, and `OK`.",
 				"result": "untestable",
 				"detail": "The WebAssembly build of libghostty-vt in ghostty-web answers only the cursor position report, so this question gets no reply here."
 			}

@@ -2,7 +2,7 @@
 	"emulator": "tmux",
 	"version": "3.8",
 	"how": "tmux on a private server, its status line off and extended-keys, set-clipboard and focus-events on, with a client on a pseudo-terminal attached only to carry mouse and focus events in",
-	"date": "2026-12-07",
+	"date": "2026-12-11",
 	"features": {
 		"decset-2004": [
 			{
@@ -224,6 +224,14 @@
 				"says": "An image that claims 2 by 2 pixels and carries one answers `APC G i=33 ; error ST`, with an error code, not OK.",
 				"result": "fail",
 				"detail": "The image sent: expected the form `APC G i=33 ; ECODE:… ST`, got nothing."
+			}
+		],
+		"kitty-graphics-placeholders": [
+			{
+				"check": "kitty-graphics-placeholders/query",
+				"says": "The feature query `APC G a=q, i=32, e=T, U=1 ST` answers with `e=T` and `U=1` among its keys, in any order, and `OK`.",
+				"result": "fail",
+				"detail": "The feature query: expected the form `APC G i=32, e=T, U=1 ; OK ST`, got nothing."
 			}
 		],
 		"sm-8": [

@@ -2,7 +2,7 @@
 	"terminal": "xterm.js",
 	"version": "6.0.0",
 	"how": "Headless, in process",
-	"date": "2026-12-07",
+	"date": "2026-12-11",
 	"answers": {
 		"da1": "\u001b[?1;2c",
 		"cpr": "\u001b[1;1R",
@@ -14,6 +14,7 @@
 		"rgb": "\u001bP1$r0m\u001b\\",
 		"tcapRGB": "",
 		"kittyGraphics": "",
+		"kittyPlaceholders": "",
 		"overline": "\u001bP1$r0m\u001b\\",
 		"standardMode8": "\u001b[8;0$y",
 		"mode1002": "\u001b[?1002;2$y",

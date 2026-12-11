@@ -2,7 +2,7 @@
 	"emulator": "kitty",
 	"version": "0.51.1",
 	"how": "kitty's screen model run by `kitty +launch` with no window, its window's own reply methods and key encoder, and the default options",
-	"date": "2026-12-07",
+	"date": "2026-12-11",
 	"features": {
 		"decset-2004": [
 			{
@@ -217,6 +217,13 @@
 			{
 				"check": "kitty-graphics/error",
 				"says": "An image that claims 2 by 2 pixels and carries one answers `APC G i=33 ; error ST`, with an error code, not OK.",
+				"result": "pass"
+			}
+		],
+		"kitty-graphics-placeholders": [
+			{
+				"check": "kitty-graphics-placeholders/query",
+				"says": "The feature query `APC G a=q, i=32, e=T, U=1 ST` answers with `e=T` and `U=1` among its keys, in any order, and `OK`.",
 				"result": "pass"
 			}
 		],

@@ -678,6 +678,20 @@ export const CHECKS: Check[] = [
 		],
 	},
 	{
+		id: "kitty-graphics-placeholders/query",
+		slug: "kitty-graphics-placeholders",
+		says: "The feature query `APC G a=q, i=32, e=T, U=1 ST` answers with `e=T` and `U=1` among its keys, in any order, and `OK`.",
+		steps: [w(`${APC}Ga=q,i=32,e=T,U=1${ST}`), replies("the feature query")],
+		expect: [
+			form(
+				new RegExp(
+					`^${ESC}_G(?=(?:[^;${ESC}]*,)?i=32[,;])(?=(?:[^;${ESC}]*,)?e=T[,;])(?=(?:[^;${ESC}]*,)?U=1[,;])[^;${ESC}]*;OK${ESC}\\\\$`,
+				),
+				"APC G i=32, e=T, U=1 ; OK ST",
+			),
+		],
+	},
+	{
 		id: "sm-8/form",
 		slug: "sm-8",
 		says: "`CSI 8 $ p` answers in the standard-mode form `CSI 8 ; Ps $ y`, without the `?`.",
@@ -1570,6 +1584,7 @@ const GHOSTTY_UNANSWERED = [
 	"kitty-graphics/query",
 	"kitty-graphics/transmit",
 	"kitty-graphics/error",
+	"kitty-graphics-placeholders/query",
 	"sm-8/form",
 	"sm-8/set",
 	"da1/reply",

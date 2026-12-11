@@ -30,6 +30,15 @@ export const QUERIES: Query[] = [
 		name: "Kitty graphics",
 		bytes: "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
 	},
+	// A feature query: a terminal that draws Unicode placeholders names
+	// U=1 in its reply, one that knows feature queries but not
+	// placeholders leaves it out, and one that knows neither answers as
+	// to a plain a=q, with no e, or not at all.
+	{
+		id: "kittyPlaceholders",
+		name: "Kitty graphics placeholders",
+		bytes: "\x1b_Ga=q,i=32,e=T,U=1\x1b\\",
+	},
 	{
 		id: "overline",
 		name: "The overline just set",

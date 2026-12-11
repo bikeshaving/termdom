@@ -78,6 +78,11 @@
 			"since": "0.4.0",
 			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/docs/changelog.rst?plain=1#L5988"
 		},
+		"kitty-graphics-placeholders": {
+			"since": "0.50.0",
+			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/docs/graphics-protocol.rst?plain=1#L551",
+			"note": "Placeholders arrived in 0.28.0; the feature query that names them, in 0.50.0."
+		},
 		"sm-8": {
 			"since": false,
 			"source": "https://github.com/kovidgoyal/kitty/blob/v0.51.1/kitty/modes.h",

@@ -476,6 +476,43 @@ printf '\033[>4m'`,
 		detect: {answerHas: ["kittyGraphics", "OK"]},
 	},
 	{
+		slug: "kitty-graphics-placeholders",
+		name: "Kitty graphics placeholders",
+		group: "Queries",
+		sequence: "APC G a=q, i=id, e=T, U=1 ST",
+		definedBy: "kitty",
+		reference: [
+			"Terminal graphics protocol, querying support for protocol features",
+			"https://sw.kovidgoyal.net/kitty/graphics-protocol/#graphics-query-features",
+		],
+		does: "Asks whether the terminal draws an image placed with Unicode placeholders (`U=1`), the placement TermDOM uses, which works inside tmux. A terminal that does names `U=1` in its reply. One that answers a plain `a=q` with `OK` may still draw no placeholders, so this is the question that settles it.",
+		syntax: [
+			[
+				"APC G a=q, i=id, e=T, U=1 ST",
+				"A feature query about displaying images (`e=T`) placed with placeholders (`U=1`)",
+			],
+		],
+		sends: [
+			["APC G i=id, e=T, U=1 ; OK ST", "Placeholders are drawn"],
+			[
+				"APC G i=id, e=T ; OK ST",
+				"Feature queries are understood, and placeholders are not drawn",
+			],
+			[
+				"APC G i=id ; OK ST, or nothing",
+				"Feature queries are not understood, and the query settles nothing",
+			],
+		],
+		example:
+			r`printf '\033_Ga=q,i=32,e=T,U=1\033\\'; cat -v   # Ctrl+C to stop`,
+		related: ["Kitty graphics"],
+		web: [
+			"`<img>` and `<canvas>` in pixels inside tmux",
+			"Drawn with character cells",
+		],
+		detect: {answerHas: ["kittyPlaceholders", "U=1"]},
+	},
+	{
 		slug: "sm-8",
 		name: "Bidi mode",
 		group: "Output",

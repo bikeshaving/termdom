@@ -2,7 +2,7 @@
 	"emulator": "xterm.js",
 	"version": "6.0.0",
 	"how": "@xterm/headless in Node or Bun: the parser, the buffer and the mouse encoder, with no renderer, the title stack and cell size reports on in windowOptions, and no addons, none being installed",
-	"date": "2026-12-07",
+	"date": "2026-12-11",
 	"features": {
 		"decset-2004": [
 			{
@@ -230,6 +230,14 @@
 				"says": "An image that claims 2 by 2 pixels and carries one answers `APC G i=33 ; error ST`, with an error code, not OK.",
 				"result": "fail",
 				"detail": "The image sent: expected the form `APC G i=33 ; ECODE:… ST`, got nothing."
+			}
+		],
+		"kitty-graphics-placeholders": [
+			{
+				"check": "kitty-graphics-placeholders/query",
+				"says": "The feature query `APC G a=q, i=32, e=T, U=1 ST` answers with `e=T` and `U=1` among its keys, in any order, and `OK`.",
+				"result": "fail",
+				"detail": "The feature query: expected the form `APC G i=32, e=T, U=1 ; OK ST`, got nothing."
 			}
 		],
 		"sm-8": [
