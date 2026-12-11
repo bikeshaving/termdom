@@ -979,3 +979,29 @@ test("slots and children added to a host one at a time cost no more than quadrat
 		expect(`${what} ${large < small * 32 + 1000}`).toBe(`${what} true`);
 	}
 });
+
+// A run of n inline-blocks restyled together, as buttons are when a
+// sheet changes their appearance, was gone over once for each of them
+// to see whether its measure read them differently: n squared, 4 s for
+// 2000 buttons. The run's reads are gone over once for all of them.
+test("a sheet edit restyling every button in a run costs in proportion to how many", async () => {
+	const time = async (n: number): Promise<number> => {
+		const terminal = new MockProcess({cols: 80, rows: 24});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML =
+			"<style id=\"s\">button{color:red}</style>" +
+			"<button>x</button>".repeat(n);
+		await nextFrame(dom);
+		const start = performance.now();
+		dom.document.getElementById("s")!.textContent =
+			"button{background:none;border:0}";
+		await nextFrame(dom);
+		const elapsed = performance.now() - start;
+		await dom.dispose();
+		return elapsed;
+	};
+	await time(250);
+	const small = await time(1000);
+	const large = await time(4000);
+	expect(large).toBeLessThan(small * 8 + 1000);
+});

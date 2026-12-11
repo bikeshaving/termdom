@@ -9525,26 +9525,51 @@ function forgetReads(node: LayoutNode): void {
 	}
 }
 
-// Every measure that read the element and would read it differently now
-// measures again.
-function invalidateMeasureReaders(element: Element): void {
-	const readers = measureReaders.get(element);
-	if (readers === undefined) {
-		return;
-	}
-	for (const node of readers instanceof Set ? readers : [readers]) {
-		const reads = measureReads.get(node);
-		if (reads === undefined || !reads.includes(element)) {
-			removeMeasureReader(element, node);
+// Every measure that read the elements and would read one differently
+// now measures again. Each box is gone over once for all the elements it
+// read: a run of n restyled inline-blocks read each of them, and going
+// over its reads for each element cost n squared.
+function invalidateMeasureReaders(elements: Iterable<Element>): void {
+	const byNode = new Map<LayoutNode, Set<Element>>();
+	for (const element of elements) {
+		const readers = measureReaders.get(element);
+		if (readers === undefined) {
 			continue;
 		}
-		for (let i = 0; i < reads.length; i += 3) {
-			if (
-				reads[i] === element &&
-				readStyleAgain(element, reads[i + 1] as string) !== reads[i + 2]
-			) {
-				node.invalidate();
-				break;
+		for (const node of readers instanceof Set ? readers : [readers]) {
+			let read = byNode.get(node);
+			if (read === undefined) {
+				byNode.set(node, (read = new Set()));
+			}
+			read.add(element);
+		}
+	}
+	for (const [node, restyled] of byNode) {
+		const reads = measureReads.get(node);
+		const found = new Set<Element>();
+		let stale = false;
+		if (reads !== undefined) {
+			for (let i = 0; i < reads.length; i += 3) {
+				const element = reads[i] as Element;
+				if (!restyled.has(element)) {
+					continue;
+				}
+				found.add(element);
+				if (
+					!stale &&
+					readStyleAgain(element, reads[i + 1] as string) !== reads[i + 2]
+				) {
+					stale = true;
+				}
+			}
+		}
+		if (stale) {
+			node.invalidate();
+		}
+		// A box that no longer reads an element stops being its reader.
+		for (const element of restyled) {
+			if (!found.has(element)) {
+				removeMeasureReader(element, node);
 			}
 		}
 	}
@@ -9556,11 +9581,13 @@ function applyRestyles(layout: Layout): void {
 	}
 	// What a measure read is checked first, whatever the restyle changed,
 	// a property the cascade calls paint-only included.
+	const connected: Element[] = [];
 	for (const element of layout.restyledSinceLayout) {
 		if (flatIsConnected(element)) {
-			invalidateMeasureReaders(element);
+			connected.push(element);
 		}
 	}
+	invalidateMeasureReaders(connected);
 	layout.restyledSinceLayout.clear();
 	const measured = new Set<Element>();
 	while (layout.restyled.size > 0) {
