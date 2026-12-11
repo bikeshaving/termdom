@@ -22,6 +22,7 @@ import {
 	getFullBitmap,
 	getSampleSource,
 	keepAtMost,
+	keepWithinBudget,
 	MAX_FULL_BYTES,
 	MAX_IMAGE_BYTES,
 	MAX_KEPT_PIXELS,
@@ -31,6 +32,7 @@ import {
 	retainDecoder,
 	sampleBitmap,
 	setDecodeWorkerURL,
+	setKeptBudget,
 } from "../src/internal/images.ts";
 import {IMAGES} from "./fixtures/images.ts";
 import {
@@ -970,4 +972,44 @@ test("a large image's transforms give the event loop turns, so a deadline stops 
 	await expect(decodeImage(file, Date.now() - 1)).rejects.toThrow(
 		"took too long",
 	);
+});
+
+// A page of many images, each decoded large from a tiny file, kept them
+// all at full kept size. Past the budget the oldest are kept smaller and
+// still draw at their natural size.
+test("past the bytes images may keep, the oldest are kept smaller and keep their natural size", () => {
+	const side = 512;
+	const image = (): Bitmap => ({
+		width: side,
+		height: side,
+		data: new Uint8ClampedArray(side * side * 4).fill(120),
+	});
+	try {
+		// Room for three whole and one halved on each side.
+		setKeptBudget(side * side * 4 * 3 + (side / 2) * (side / 2) * 4);
+		const kept = Array.from({length: 4}, () => keepWithinBudget(image()));
+		expect(kept[0].width).toBe(side / 2);
+		expect([kept[0].naturalWidth, kept[0].naturalHeight]).toEqual([side, side]);
+		expect(kept[0].data.length).toBe((side / 2) * (side / 2) * 4);
+		expect(kept[0].data[0]).toBe(120);
+		expect(kept.slice(1).map((bitmap) => bitmap.width)).toEqual([
+			side,
+			side,
+			side,
+		]);
+		// However far past, no image is kept below 64 pixels a side, and the
+		// newest is kept whole.
+		setKeptBudget(1);
+		const many = Array.from({length: 5}, () => keepWithinBudget(image()));
+		expect(many.slice(0, 4).map((bitmap) => bitmap.width)).toEqual([
+			64,
+			64,
+			64,
+			64,
+		]);
+		expect(many[4].width).toBe(side);
+		expect(getFullBitmap(many[0]).width).toBe(side);
+	} finally {
+		setKeptBudget(256 << 20);
+	}
 });

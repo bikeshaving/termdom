@@ -191,6 +191,79 @@ export function keepAtMost(bitmap: Bitmap): Bitmap {
 	});
 }
 
+// The most bytes of pixels a process's images keep to draw from, all
+// together: 64 images of a megapixel. Past it the images kept longest are
+// kept smaller, halved on each side down to MIN_KEPT_SIDE, and draw at
+// their natural size from fewer pixels; images already let go are
+// forgotten first. A page of a thousand tiny files that each decode to a
+// large image holds this, not gigabytes.
+let maxKeptBytes = 256 << 20;
+const MIN_KEPT_SIDE = 64;
+
+// The images keeping pixels, oldest first.
+const keptBitmaps = new Set<{image: WeakRef<Bitmap>; bytes: number}>();
+let keptBytes = 0;
+
+/** For tests: the budget, and to forget every image kept so far. */
+export function setKeptBudget(bytes: number): void {
+	maxKeptBytes = bytes;
+	keptBitmaps.clear();
+	keptBytes = 0;
+}
+
+/** Counts `bitmap` against the budget, keeping older images smaller past it. */
+export function keepWithinBudget(bitmap: Bitmap): Bitmap {
+	// eslint-disable-next-line no-restricted-globals
+	keptBitmaps.add({image: new WeakRef(bitmap), bytes: bitmap.data.length});
+	keptBytes += bitmap.data.length;
+	if (keptBytes <= maxKeptBytes) {
+		return bitmap;
+	}
+	for (const entry of keptBitmaps) {
+		if (entry.image.deref() === undefined) {
+			keptBitmaps.delete(entry);
+			keptBytes -= entry.bytes;
+		}
+	}
+	let shrank = true;
+	while (keptBytes > maxKeptBytes && shrank) {
+		shrank = false;
+		for (const entry of keptBitmaps) {
+			if (keptBytes <= maxKeptBytes) {
+				break;
+			}
+			const image = entry.image.deref();
+			if (image === undefined || image === bitmap) {
+				continue;
+			}
+			const bytes = keepSmaller(image);
+			if (bytes < entry.bytes) {
+				keptBytes -= entry.bytes - bytes;
+				entry.bytes = bytes;
+				shrank = true;
+			}
+		}
+	}
+	return bitmap;
+}
+
+// Halves the pixels an image keeps on each side, down to MIN_KEPT_SIDE,
+// and returns the bytes it keeps. Its natural size stays what it was.
+function keepSmaller(bitmap: Bitmap): number {
+	const {width, height} = bitmap;
+	if (width <= MIN_KEPT_SIDE && height <= MIN_KEPT_SIDE) {
+		return bitmap.data.length;
+	}
+	const keptWidth = Math.max(1, Math.ceil(width / 2));
+	const keptHeight = Math.max(1, Math.ceil(height / 2));
+	bitmap.naturalWidth ??= width;
+	bitmap.naturalHeight ??= height;
+	bitmap.data = sampleBitmap(bitmap, keptWidth, keptHeight);
+	bitmap.width = keptWidth;
+	bitmap.height = keptHeight;
+	return bitmap.data.length;
+}
+
 declare const require: (id: string) => unknown;
 
 let imageCodecs: typeof ImageCodecs | null = null;
@@ -594,7 +667,12 @@ export function decodeImageOffThread(
 			reject(signal.reason);
 			return;
 		}
-		const job: Job = {bytes, resolve, reject, started: () => {}};
+		const job: Job = {
+			bytes,
+			resolve: (bitmap) => resolve(keepWithinBudget(bitmap)),
+			reject,
+			started: () => {},
+		};
 		// A decode that has not started is dropped, with its bytes. One
 		// that has runs to its end or its time limit.
 		if (signal !== undefined) {
