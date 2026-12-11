@@ -17,6 +17,7 @@ import {
 	type PseudoStyleGroup,
 	resolveBorderSides,
 	resolveLength,
+	sharesBorderRow,
 	type StyleGroup,
 	toCellLength,
 } from "./cssom.ts";
@@ -49,6 +50,7 @@ import {
 	type CellStyle,
 	drawBox,
 	drawDecoration,
+	drawLine,
 	drawRect,
 	drawText,
 	type Framebuffer,
@@ -1380,6 +1382,7 @@ function paintBlock(
 		return;
 	}
 	paintContent(painter, element, style, rect, ctx, node);
+	strokeSharedBorders(element, style, rect, ctx);
 	paintOutline(element, style, rect, ctx);
 }
 
@@ -1813,6 +1816,51 @@ function paintBox(
 	}
 }
 
+// A child that shares its parent's thin border row painted over it. The
+// parent strokes its top and bottom again over the cells the child left
+// blank, so the line shows across the child's padding and not its text.
+function strokeSharedBorders(
+	element: Element,
+	style: PaintStyle,
+	rect: Rect,
+	ctx: CellContext,
+): void {
+	const border = style.border;
+	if (border === null || !style.visible || (!border.top && !border.bottom)) {
+		return;
+	}
+	const shared = {top: false, bottom: false};
+	for (let child = element.firstElementChild;
+		child;
+		child = child.nextElementSibling) {
+		shared.top ||= Boolean(border.top) && sharesBorderRow(child, "top");
+		shared.bottom ||=
+			Boolean(border.bottom) && sharesBorderRow(child, "bottom");
+	}
+	if (!shared.top && !shared.bottom) {
+		return;
+	}
+	const x = Math.round(rect.left);
+	const y = Math.round(rect.top);
+	const right = x + Math.round(rect.width);
+	const bottom = y + Math.round(rect.height) - 1;
+	const cap = (adjacent: LineStyle | undefined, corner: "round" | undefined) =>
+		adjacent ? corner : "square";
+	for (const [side, row, start, end] of [
+		[border.top, y, border.topLeft, border.topRight],
+		[border.bottom, bottom, border.bottomLeft, border.bottomRight],
+	] as const) {
+		if (side) {
+			drawLine(ctx, x, row, right, row, {
+				...side,
+				startCap: cap(border.left, start),
+				endCap: cap(border.right, end),
+				blankOnly: true,
+			});
+		}
+	}
+}
+
 // A borderless outline is an overline and an underline on each of the
 // box's fragments, so an inline broken across lines is marked along
 // its own text on each line and not across the union of them.
@@ -2179,6 +2227,7 @@ function paintAtomic(
 		return;
 	}
 	paintContent(painter, element, style, rect, ctx, leaf);
+	strokeSharedBorders(element, style, rect, ctx);
 	paintOutline(element, style, rect, ctx);
 }
 

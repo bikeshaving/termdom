@@ -546,6 +546,8 @@ export interface LineStyle {
 	color?: number | null;
 	startCap?: "round" | "square";
 	endCap?: "round" | "square";
+	// Stroked only where no text is: over a box laid into the border's row.
+	blankOnly?: boolean;
 }
 
 const LINE_BITS: Record<LineStyle["style"], number> = {
@@ -1593,6 +1595,7 @@ export function drawLine(
 				y1,
 				(toRight << BORDER_SHIFT.Right) | (toLeft << BORDER_SHIFT.Left),
 				style,
+				line.blankOnly,
 			);
 		}
 	} else {
@@ -1778,6 +1781,7 @@ function setBorderCell(
 	y: number,
 	borderEncoding: number,
 	style?: CellStyle,
+	blankOnly = false,
 ): void {
 	// A box whose extent touches an exposed row still stamps its whole
 	// outline. The gate drops the strokes on carried-over rows (a top border
@@ -1788,6 +1792,9 @@ function setBorderCell(
 	}
 
 	const grid = context.grid;
+	if (blankOnly && grid.cluster[index] !== 0x20 && grid.cluster[index] !== 0) {
+		return;
+	}
 
 	// Two boxes sharing a cell union their edges, so a shared wall becomes a
 	// tee or a cross rather than the later box's corner. A box in another

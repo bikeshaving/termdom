@@ -332,8 +332,95 @@ function readMargin(
 	) {
 		return -1;
 	}
+	if (
+		px === 0 &&
+		(edge === "top" || edge === "bottom") &&
+		sharesBorderRow(element, edge)
+	) {
+		return -1;
+	}
 	const margin = toCellLength(px, vertical, element);
 	return vertical && typeof margin === "number" ? toWholeCells(margin) : margin;
+}
+
+// Whether a box's height is set, by itself or by a flex row of a set
+// height that stretches it.
+function hasDefiniteRows(element: Element): boolean {
+	if (typeof getCellBlockSize(element, "height") === "number") {
+		return true;
+	}
+	const row = flatParentElement(element);
+	if (
+		row === null ||
+		!/flex/.test(getComputedValue(row, "display")) ||
+		getComputedValue(row, "flex-direction").startsWith("column") ||
+		typeof getCellBlockSize(row, "height") !== "number"
+	) {
+		return false;
+	}
+	const align = getComputedValue(element, "align-self");
+	const items = getComputedValue(row, "align-items");
+	return (align === "auto" || align === "normal" || align === "stretch") &&
+		(align === "stretch" || items === "normal" || items === "stretch");
+}
+
+/**
+ * Whether a box lays its padding on `edge` into the row of the thin
+ * border its parent has there. The border is a row where the page
+ * counted it as a pixel, so in a parent of a set height the box would
+ * overflow by that row, as GitHub's sign-up field drew its text on its
+ * wrapper's bottom border. With a row of padding of its own on that
+ * side, the box and the border share the row, and the parent strokes
+ * the border again over what the box left blank there.
+ */
+export function sharesBorderRow(
+	element: Element,
+	edge: "top" | "bottom",
+): boolean {
+	const padding = readPadding(element, edge, true);
+	if (typeof padding !== "number" || toWholeCells(padding) < 1) {
+		return false;
+	}
+	const parent = flatParentElement(element);
+	if (
+		parent === null ||
+		getCellSize(element).height === 1 ||
+		!hasDefiniteRows(parent) ||
+		readPadding(parent, edge, true) !== 0
+	) {
+		return false;
+	}
+	const border = readBorderEdge(parent, edge, true);
+	if (!border.thin || border.cells !== 1) {
+		return false;
+	}
+	const position = getComputedValue(element, "position");
+	if (
+		position === "absolute" ||
+		position === "fixed" ||
+		getComputedValue(element, "float") !== "none"
+	) {
+		return false;
+	}
+	// Every item of a flex row meets its top and bottom. Otherwise only
+	// the first box meets the top, and the last the bottom.
+	const display = getComputedValue(parent, "display");
+	if (
+		/flex/.test(display) &&
+		!getComputedValue(parent, "flex-direction").startsWith("column")
+	) {
+		return true;
+	}
+	const step = edge === "top" ? "previousSibling" : "nextSibling";
+	for (let node = element[step]; node !== null; node = node[step]) {
+		if (node.nodeType === 1) {
+			return false;
+		}
+		if (node.nodeType === 3 && /[^\t\n\f\r ]/.test(node.nodeValue!)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /** A vertical size in whole rows, as a vertical margin is. */
