@@ -188,7 +188,10 @@ Removing the embed or its <code>src</code> stops the program.</p><pre class="lan
 command, however it got there.</p><p>Under <code>&quot;shell&quot;</code>, Bun uses its own pseudo-terminal and Node uses
 <code>node-pty</code> if it is installed. The program gets the process&#039;s
 environment and working directory, with <code>TERM</code> set to <code>xterm-256color</code>.
-It needs <code>/bin/sh</code>, so nothing runs on Windows.</p><p>Only the page runs programs. An embed in an iframe fires <code>error</code>, and
+It needs <code>/bin/sh</code>, so nothing runs on Windows.</p><p>On macOS, node-pty 1.1.0&#039;s published package ships its <code>spawn-helper</code>
+without the execute bit, so every program fails to start with
+<code>posix_spawnp failed</code>; it also has no Linux prebuilds, so installing it
+needs a compiler. The 1.2.0 betas fix both, and TermDOM accepts them.</p><p>Only the page runs programs. An embed in an iframe fires <code>error</code>, and
 so does one in a document whose Content-Security-Policy has
 <code>object-src &#039;none&#039;</code>, or <code>default-src &#039;none&#039;</code> and no <code>object-src</code>.</p><h3 id="your-own-programs">Your own programs <a class="heading-anchor" href="#your-own-programs">#</a></h3><p>Each embed fires a <code>&quot;ptyembed&quot;</code> event, a <code>PTYEmbedEvent</code>, at the
 TermDOM as it starts, as each load fires <code>&quot;fetch&quot;</code>. A listener that
