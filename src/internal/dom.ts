@@ -5557,7 +5557,7 @@ const PREFIXED_HANDLER_TYPES = new Map([
 
 // Per spec a handler IS a listener. It goes through the same listener
 // list as any other, so dispatch order and dedup are the same.
-function installEventHandler(prototype: object, name: string): void {
+export function installEventHandler(prototype: object, name: string): void {
 	const type = PREFIXED_HANDLER_TYPES.get(name) ?? name.slice(2);
 	Object.defineProperty(prototype, name, {
 		get(this: EventTarget): EventHandlerValue | null {

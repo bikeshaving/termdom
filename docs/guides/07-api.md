@@ -61,6 +61,11 @@ Options:
 - `csp?: string`: a `Content-Security-Policy` that limits what markup
   may load. Without it, everything loads. Set one for untrusted markup;
   the images guide has examples.
+- `syncLoader?: SyncLoader`: what answers a synchronous
+  `XMLHttpRequest`: a worker, or a port to one, that TermDOM posts each
+  `SyncLoadRequest` to and waits on with `Atomics.wait()`. Without it, a
+  worker of TermDOM's own goes to the network. See the `"fetch"` event
+  below.
 - `scripting?: "none" | "enabled"`: what the markup treats as the
   scripting state, matching `@media (scripting)`. TermDOM never runs
   `<script>`. With `"none"` (default), `<noscript>` content shows and
@@ -229,6 +234,16 @@ term.addEventListener("fetch", (event) => {
 
 Blocked loads fire `securitypolicyviolation` at the element instead.
 The images guide covers both.
+
+The window's `fetch()` and an asynchronous `XMLHttpRequest` are loads
+too: checked against `connect-src`, then offered to the listener. A
+synchronous `XMLHttpRequest` is checked the same, but no listener hears
+it, since the thread a listener would run on is the one waiting. It
+goes to the `syncLoader` option's worker, or to TermDOM's own, and
+fails after 30 seconds or past 64 MB. The worker answers in the
+request's `buffer`, in the layout `SyncLoadRequest` documents, and
+answers a redirect as it came: TermDOM checks each hop and posts it
+again.
 
 ### `term.addEventListener("ptyembed", listener)`
 
@@ -511,6 +526,7 @@ Besides `TermDOM`, `installGlobals`, `transportFromProcess`, and
 `transportFromSSH`, the package exports:
 
 - `FetchEvent`, `ExtendableEvent`, and `FetchEventInit`, for `"fetch"`.
+- The types `SyncLoader` and `SyncLoadRequest`, for `syncLoader`.
 - `PTYEmbedEvent` and `PTYEmbedEventInit`, for `"ptyembed"`.
 - `CellChangeEvent` and `CellChangeEventInit`, for `"cellchange"`.
 - The types `TermDOMOptions`, `TermDOMEventMap`, `CellSize`,

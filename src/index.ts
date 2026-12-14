@@ -150,6 +150,7 @@ import {
 } from "./internal/pty.ts";
 import {
 	answerRequest,
+	answerRequestSync,
 	checkInlineHandler,
 	checkPlugin,
 	createWindowFetch,
@@ -160,6 +161,8 @@ import {
 	parseContentSecurityPolicies,
 	type RequestPolicy,
 	setDocumentLoader,
+	setSyncDocumentLoader,
+	type SyncLoader,
 } from "./internal/resources.ts";
 import {_, type internals, moveLateMembers} from "./internal/slots.ts";
 import {showControlBytes} from "./internal/text.ts";
@@ -247,6 +250,8 @@ setDecodeWorkerURL(
 		: null,
 );
 
+export type {SyncLoader, SyncLoadRequest} from "./internal/resources.ts";
+
 export interface TermDOMOptions {
 
 	/** Defaults to the global process. */
@@ -299,6 +304,20 @@ export interface TermDOMOptions {
 	 * not trust, such as email, sets one.
 	 */
 	csp?: string;
+
+	/**
+	 * What answers a synchronous `XMLHttpRequest`: a worker, or a port to
+	 * one, which TermDOM posts each `SyncLoadRequest` to and then waits on
+	 * with `Atomics.wait()`. The page's thread is stopped until the answer
+	 * is in the request's buffer, so no "fetch" listener hears the request
+	 * and whatever answers must run on another thread. Left out, a worker
+	 * of TermDOM's own, started with the first such request, goes to the
+	 * network. The request is checked against `csp` first either way, and
+	 * fails after 30 seconds or past 64 MB. Asynchronous requests are
+	 * loads like any other and fire "fetch". Anything without a
+	 * `postMessage` method throws a TypeError.
+	 */
+	syncLoader?: SyncLoader;
 
 	/**
 	 * Whether the page's scripts run, as far as its markup is concerned,
@@ -458,6 +477,20 @@ function toColorScheme(
 		return option;
 	}
 	throw new TypeError('colorScheme must be "auto", "light" or "dark"');
+}
+
+function toSyncLoader(option: unknown): SyncLoader | null {
+	if (option === undefined) {
+		return null;
+	}
+	if (
+		typeof option !== "object" ||
+		option === null ||
+		typeof (option as SyncLoader).postMessage !== "function"
+	) {
+		throw new TypeError("syncLoader must be a worker or a message port");
+	}
+	return option as SyncLoader;
 }
 
 function toDocumentURL(option: string | undefined): string | undefined {
@@ -829,6 +862,9 @@ export class TermDOM extends EventTarget {
 		const loader: DocumentLoader = (target, request, context) =>
 			answerRequest(slots.fetchTarget, target, request, context, requestPolicy);
 		setDocumentLoader(this.window, loader);
+		const syncLoader = toSyncLoader(options.syncLoader);
+		setSyncDocumentLoader(this.window, (target, load) =>
+			answerRequestSync(target, load, requestPolicy, syncLoader));
 		this.window.fetch = createWindowFetch(document, loader) as
 			typeof this.window.fetch;
 
