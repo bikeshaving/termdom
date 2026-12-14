@@ -274,6 +274,11 @@ function notationLink(notation: Notation): string {
 	return `[\`${notation.written}\`](${notationURL(notation)})`;
 }
 
+// "The Fullscreen API" as it reads in the middle of a sentence.
+function inSentence(api: string): string {
+	return /^[A-Z][a-z]/.test(api) ? api[0].toLowerCase() + api.slice(1) : api;
+}
+
 function list(items: string[]): string {
 	return items.length < 2
 		? items.join("")
@@ -319,7 +324,8 @@ function writtenWith(feature: Feature): string {
 
 /**
  * The sequence as a program writes it in a string: `CSI ? 2004 h` is
- * `\x1b[?2004h`. Words that stand for a value are left as they are.
+ * `\x1b[?2004h`. Words that stand for a value are left as they are, and
+ * `SP` is the space it names.
  */
 function bytes(sequence: string): string {
 	return sequence
@@ -329,7 +335,9 @@ function bytes(sequence: string): string {
 		.replace(/\bAPC /g, "\\x1b_")
 		.replace(/ ST$/, "\\x1b\\\\")
 		.replace(/ BEL$/, "\\x07")
-		.replace(/ /g, "");
+		.replace(/ SP /g, "\0")
+		.replace(/ /g, "")
+		.replace(/\0/g, " ");
 }
 
 function forms(heading: string, entries: Form[]): string[] {
@@ -782,9 +790,9 @@ function page(
 	if (feature.web !== undefined) {
 		const [api, without] = feature.web;
 		lines.push(
-			"## On the web",
+			"## In TermDOM",
 			"",
-			`In TermDOM this is ${api}.${
+			`With this sequence, TermDOM implements ${inSentence(api)}.${
 				without ? ` In a terminal without it: ${without.toLowerCase()}.` : ""
 			}`,
 			"",
@@ -923,8 +931,8 @@ function landing(compatibility: string): string {
 		`## [Terminal sequences](${BASE})`,
 		"",
 		"Each escape sequence TermDOM uses: its syntax, what the terminal",
-		"sends back, a line of shell that shows it, the web API it becomes,",
-		"and which terminals have it.",
+		"sends back, a line of shell that shows it, the web API TermDOM",
+		"implements with it, and which terminals have it.",
 		"",
 		`The notation they are written in has pages too: ${list(NOTATION.map(notationLink))}.`,
 		"",
@@ -932,7 +940,7 @@ function landing(compatibility: string): string {
 			`### ${group}`,
 			"",
 			table(
-				["Sequence", "Feature", "On the web"],
+				["Sequence", "Feature", "Implements"],
 				FEATURES.filter((feature) => feature.group === group).map(
 					(feature) => [
 						`\`${feature.sequence}\``,
