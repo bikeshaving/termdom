@@ -2,7 +2,7 @@
 	"emulator": "kitty",
 	"version": "0.51.1",
 	"how": "kitty's screen model run by `kitty +launch` with no window, its window's own reply methods and key encoder, and the default options",
-	"date": "2026-12-11",
+	"date": "2026-12-14",
 	"features": {
 		"decset-2004": [
 			{
@@ -194,6 +194,13 @@
 				"says": "After `CSI 53 m`, DECRQSS for `m` answers with 53 among the settings, as TermDOM asks.",
 				"result": "fail",
 				"detail": "The question: expected the form `DCS 1 $ r … 53 … m ST`, got `DCS 1$rm ST`. kitty has no overline: its SGR handler has no case for 53."
+			}
+		],
+		"decscusr": [
+			{
+				"check": "decscusr/decrqss",
+				"says": "After `CSI 4 SP q`, DECRQSS for `SP q` answers `DCS 1 $ r 4 SP q ST`, the steady underline.",
+				"result": "pass"
 			}
 		],
 		"xtwinops-16": [

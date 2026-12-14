@@ -2,7 +2,7 @@
 	"emulator": "tmux",
 	"version": "3.8",
 	"how": "tmux on a private server, its status line off and extended-keys, set-clipboard and focus-events on, with a client on a pseudo-terminal attached only to carry mouse and focus events in",
-	"date": "2026-12-11",
+	"date": "2026-12-14",
 	"features": {
 		"decset-2004": [
 			{
@@ -197,6 +197,14 @@
 				"says": "After `CSI 53 m`, DECRQSS for `m` answers with 53 among the settings, as TermDOM asks.",
 				"result": "untestable",
 				"detail": "It reads the result back with DECRQSS for `m`, which does not report the settings here (see `decrqss/sgr`)."
+			}
+		],
+		"decscusr": [
+			{
+				"check": "decscusr/decrqss",
+				"says": "After `CSI 4 SP q`, DECRQSS for `SP q` answers `DCS 1 $ r 4 SP q ST`, the steady underline.",
+				"result": "untestable",
+				"detail": "It reads the result back with DECRQSS for `SP q`, which does not report the settings here (see `decrqss/sgr`)."
 			}
 		],
 		"xtwinops-16": [

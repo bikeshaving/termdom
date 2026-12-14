@@ -2,7 +2,7 @@
 	"emulator": "xterm.js",
 	"version": "6.0.0",
 	"how": "@xterm/headless in Node or Bun: the parser, the buffer and the mouse encoder, with no renderer, the title stack and cell size reports on in windowOptions, and no addons, none being installed",
-	"date": "2026-12-11",
+	"date": "2026-12-14",
 	"features": {
 		"decset-2004": [
 			{
@@ -202,6 +202,14 @@
 				"says": "After `CSI 53 m`, DECRQSS for `m` answers with 53 among the settings, as TermDOM asks.",
 				"result": "untestable",
 				"detail": "It reads the result back with DECRQSS for `m`, which does not report the settings here (see `decrqss/sgr`)."
+			}
+		],
+		"decscusr": [
+			{
+				"check": "decscusr/decrqss",
+				"says": "After `CSI 4 SP q`, DECRQSS for `SP q` answers `DCS 1 $ r 4 SP q ST`, the steady underline.",
+				"result": "untestable",
+				"detail": "It reads the result back with DECRQSS for `SP q`, which does not report the settings here (see `decrqss/sgr`)."
 			}
 		],
 		"xtwinops-16": [

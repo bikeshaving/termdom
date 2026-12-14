@@ -39,7 +39,7 @@ export interface Feature {
 	example?: string;
 	// Names of features to read with this one.
 	related?: string[];
-	// The web API it becomes, and what a page gets without it.
+	// The web API TermDOM implements with it, and what a page gets without it.
 	web?: [api: string, without: string];
 	// How a report says whether a terminal has it.
 	detect?: Detect;
@@ -390,6 +390,31 @@ printf '\033[>4m'`,
 		detect: {observed: "cursorColor"},
 	},
 	{
+		slug: "decscusr",
+		name: "Cursor style",
+		group: "Output",
+		sequence: "CSI Ps SP q",
+		definedBy: "DEC, xterm",
+		reference: CSI,
+		does: "Sets the shape of the text cursor, and whether it blinks.",
+		syntax: [
+			["CSI 0 SP q", "The terminal's own style"],
+			["CSI 1 SP q", "A blinking block"],
+			["CSI 2 SP q", "A steady block"],
+			["CSI 3 SP q", "A blinking underline"],
+			["CSI 4 SP q", "A steady underline"],
+			["CSI 5 SP q", "A blinking bar, which xterm added to DEC's four"],
+			["CSI 6 SP q", "A steady bar, also xterm's"],
+		],
+		example: r`printf '\033[5 q'; sleep 2; printf '\033[0 q'`,
+		related: ["Cursor color", "Setting queries"],
+		web: [
+			"`caret-shape` and `caret-animation`",
+			"The cursor keeps the terminal's style",
+		],
+		detect: {kept: ["cursorStyle", "4 q"]},
+	},
+	{
 		slug: "sgr-38-2",
 		name: "Direct color",
 		group: "Output",
@@ -609,7 +634,7 @@ printf '\033[>4m'`,
 		syntax: [
 			[
 				"DCS $ q Pt ST",
-				"Ask for a setting. `Pt` is the end of the sequence that sets it: `m` for colors and text styles, `r` for the scrolling rows.",
+				"Ask for a setting. `Pt` is the end of the sequence that sets it: `m` for colors and text styles, `r` for the scrolling rows, a space and `q` for the cursor's style.",
 			],
 		],
 		sends: [
@@ -621,7 +646,7 @@ printf '\033[>4m'`,
 		],
 		example:
 			r`printf '\033[53m\033P$qm\033\\\033[0m'; cat -v   # Ctrl+C to stop`,
-		related: ["Mode queries", "Direct color", "Overline"],
+		related: ["Mode queries", "Direct color", "Overline", "Cursor style"],
 		detect: {answers: "rgb"},
 	},
 	{

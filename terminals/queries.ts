@@ -44,6 +44,11 @@ export const QUERIES: Query[] = [
 		name: "The overline just set",
 		bytes: "\x1b[53m\x1bP$qm\x1b\\\x1b[55m",
 	},
+	{
+		id: "cursorStyle",
+		name: "The cursor style just set",
+		bytes: "\x1b[4 q\x1bP$q q\x1b\\\x1b[0 q",
+	},
 	{id: "standardMode8", name: "Standard mode 8", bytes: "\x1b[8$p"},
 	...MODES.map((mode) => ({
 		id: `mode${mode}`,

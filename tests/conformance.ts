@@ -631,6 +631,14 @@ export const CHECKS: Check[] = [
 		readsWith: ["decrqss/sgr", "DECRQSS for `m`"],
 	},
 	{
+		id: "decscusr/decrqss",
+		slug: "decscusr",
+		says: "After `CSI 4 SP q`, DECRQSS for `SP q` answers `DCS 1 $ r 4 SP q ST`, the steady underline.",
+		steps: [w(`${CSI}4 q${DCS}$q q${ST}${CSI}0 q`), replies("the question")],
+		expect: [`${DCS}1$r4 q${ST}`],
+		readsWith: ["decrqss/sgr", "DECRQSS for `SP q`"],
+	},
+	{
 		id: "xtwinops-16/reply",
 		slug: "xtwinops-16",
 		says: "`CSI 16 t` answers `CSI 6 ; height ; width t`, both whole numbers above 0.",
@@ -1580,6 +1588,7 @@ const GHOSTTY_UNANSWERED = [
 	"osc-12/query",
 	"osc/answer",
 	"sgr-53/decrqss",
+	"decscusr/decrqss",
 	"xtwinops-16/reply",
 	"kitty-graphics/query",
 	"kitty-graphics/transmit",
