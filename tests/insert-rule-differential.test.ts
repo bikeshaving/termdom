@@ -1,5 +1,5 @@
 /**
- * Rules inserted after a sheet's others are read alone. A page that
+ * Rules inserted after a sheet's others, or before them, are read alone. A page that
  * takes a random run of inserts, with reads between them, must style
  * every element as a page given the same sheets whole does.
  */
@@ -91,7 +91,7 @@ function read(dom: TermDOM): string[] {
 }
 
 test("rules inserted a few at a time style as the sheets read whole", async () => {
-	for (let seed = 1; seed <= 60; seed++) {
+	for (let seed = 1; seed <= 120; seed++) {
 		const next = random(seed);
 		const pick = <T>(list: T[]): T => list[Math.floor(next() * list.length)];
 		const rule = () =>
@@ -106,8 +106,13 @@ test("rules inserted a few at a time style as the sheets read whole", async () =
 			const index = Math.floor(next() * sheets.length);
 			const sheet = dom.document.styleSheets[index];
 			const text = rule();
-			// Now and then at the start, which reads every sheet again.
-			const at = next() < 0.15 ? 0 : sheet.cssRules.length;
+			// Now and then in the middle, which reads every sheet again.
+			const place = next();
+			const at = place < 0.4
+				? 0
+				: place < 0.5
+					? Math.floor(sheet.cssRules.length / 2)
+					: sheet.cssRules.length;
 			sheet.insertRule(text, at);
 			sheets[index].splice(at, 0, text);
 			if (next() < 0.6) {
