@@ -1,5 +1,5 @@
 /**
- * Rules inserted after a sheet's others, or before them, are read alone. A page that
+ * Rules inserted among a sheet's others are read alone. A page that
  * takes a random run of inserts, with reads between them, must style
  * every element as a page given the same sheets whole does.
  */
@@ -45,6 +45,7 @@ const WRAPPERS = [
 	(rule: string) => `@media (min-width: 10px) { ${rule} }`,
 	(rule: string) => `@media (min-width: 10000px) { ${rule} }`,
 	(rule: string) => `@supports (display: block) { ${rule} }`,
+	(rule: string) => `@container (min-width: 1px) { ${rule} }`,
 ];
 const BODY = `<div class="a" id="x"><span class="b">one</span><span>two</span>
 	<div class="b"><span class="a c">three</span></div></div>
@@ -105,13 +106,7 @@ test("rules inserted a few at a time style as the sheets read whole", async () =
 			const index = Math.floor(next() * sheets.length);
 			const sheet = dom.document.styleSheets[index];
 			const text = rule();
-			// Now and then in the middle, which reads every sheet again.
-			const place = next();
-			const at = place < 0.45
-				? 0
-				: place < 0.5
-					? Math.floor(sheet.cssRules.length / 2)
-					: sheet.cssRules.length;
+			const at = Math.floor(next() * (sheet.cssRules.length + 1));
 			sheet.insertRule(text, at);
 			sheets[index].splice(at, 0, text);
 			if (next() < 0.05) {
