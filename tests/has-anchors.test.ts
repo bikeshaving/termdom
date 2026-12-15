@@ -260,3 +260,51 @@ test("a slot's :has() follows the answer on what the slot takes", async () => {
 	expect(window.getComputedStyle(s).color).not.toBe(RED);
 	dom.dispose();
 });
+
+test("the first change under elements a :has() could be tested on restyles only itself when none answers otherwise", async () => {
+	const {dom, document} = await mount(
+		"section:has([class*=\"late\"]) { color: red } .x { font-weight: bold }",
+		`<main><section id=s>${LINKS}<p>${LINKS}<b id=t>t</b></p></section></main>`,
+	);
+	const t = document.getElementById("t")!;
+	expect(await restyled(dom, document, () => t.classList.add("x"))).toEqual([
+		"t",
+	]);
+	expect(
+		await restyled(dom, document, () => t.setAttribute("data-k", "1")),
+	).toEqual(
+		["t"],
+	);
+	dom.dispose();
+});
+
+test("the first change follows a :has() it answers otherwise, alone or with others", async () => {
+	for (const others of [false, true]) {
+		const {dom, terminal, document} = await mount(
+			"section:has([class*=\"late\"]) { color: red } " +
+				".wrap p:has([data-k]) { color: red }",
+			"<main id=m><section id=s><p id=p><b id=t>t</b></p></section></main>",
+		);
+		const {window} = dom;
+		const s = document.getElementById("s")!;
+		const p = document.getElementById("p")!;
+		const t = document.getElementById("t")!;
+		t.className = "x-late";
+		if (others) {
+			t.setAttribute("data-k", "1");
+			document.getElementById("m")!.className = "wrap";
+		}
+		await nextFrame(dom);
+		expect(window.getComputedStyle(s).color).toBe(RED);
+		await expectAsFresh(terminal, document);
+		t.className = "";
+		if (others) {
+			t.removeAttribute("data-k");
+		}
+		await nextFrame(dom);
+		expect(window.getComputedStyle(s).color).not.toBe(RED);
+		expect(window.getComputedStyle(p).color).not.toBe(RED);
+		await expectAsFresh(terminal, document);
+		dom.dispose();
+	}
+});
