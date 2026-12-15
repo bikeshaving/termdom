@@ -39,6 +39,7 @@ import {
 import {
 	decodeBase64,
 	encodeBase64,
+	FRAME_OSC,
 	OSC_LIMIT,
 	Parser,
 	type ParserHandlers,
@@ -189,7 +190,8 @@ type WireItem =
 	{kind: "device-attributes"} |
 	{kind: "kitty-graphics"; ok: boolean} |
 	{kind: "keyboard-flags"; flags: number} |
-	{kind: "terminal-version"; name: string};
+	{kind: "terminal-version"; name: string} |
+	{kind: "frame-message"; text: string};
 
 // Line feed is not here. It is the Ctrl+J chord. A lone ESC is the
 // Escape key, since the reader peels CSI and SS3 off whole.
@@ -453,6 +455,7 @@ function holdsLoneEscape(replyDue: ReplyDue): boolean {
 const LATE_STRING = /^\x1b(?:_G|P>)/;
 
 const CLIPBOARD_START = "\x1b]52;";
+const FRAME_START = "\x1b]" + FRAME_OSC;
 // What a clipboard reply is made of past its opener: the selection and
 // base64.
 const CLIPBOARD_BODY = /[^A-Za-z0-9+/=;]/g;
@@ -538,6 +541,9 @@ class WireReader implements ParserHandlers {
 	pasteBody: string | null;
 	pasteOverflowed: boolean;
 	expectingReply: boolean;
+	// The terminal is the window this document is framed in, which posts
+	// messages as FRAME_OSC strings.
+	framed: boolean;
 	// Inside a clipboard reply that is being discarded, and when the last
 	// of it came.
 	discarding: boolean;
@@ -552,6 +558,7 @@ class WireReader implements ParserHandlers {
 		this.pasteBody = null;
 		this.pasteOverflowed = false;
 		this.expectingReply = false;
+		this.framed = false;
 		this.discarding = false;
 		this.discardedAt = 0;
 		this.parser = new Parser(this);
@@ -728,6 +735,14 @@ class WireReader implements ParserHandlers {
 				this.discard();
 				return i + CLIPBOARD_START.length;
 			}
+			if (
+				this.framed &&
+				opened.length < OSC_LIMIT.input &&
+				(opened.startsWith(FRAME_START) || FRAME_START.startsWith(opened))
+			) {
+				this.tail = opened;
+				return data.length;
+			}
 			if (isHeldString(opened, replyDue)) {
 				this.tail = opened;
 				return data.length;
@@ -779,6 +794,10 @@ class WireReader implements ParserHandlers {
 
 	// A whole string is a reply, or is discarded.
 	osc(text: string): void {
+		if (this.framed && text.startsWith(FRAME_OSC)) {
+			this.item = {kind: "frame-message", text: text.slice(FRAME_OSC.length)};
+			return;
+		}
 		if (this.expectingReply && text.startsWith("52;")) {
 			const decoded = decodeBase64(text.slice(text.indexOf(";", 3) + 1));
 			this.item = {
@@ -998,6 +1017,8 @@ export class Exchange extends EventTarget {
 	kittyGraphics: {drawn: boolean; tmux: boolean; drawnInTmux: boolean};
 	reportedColorScheme: "light" | "dark" | null;
 	interrupted: boolean;
+	// Takes a message the window this document is framed in posted.
+	frameMessage: ((text: string) => void) | null;
 	statedColorScheme: "light" | "dark" | undefined;
 	terminalBackground: number | null;
 	// The BDSM state the terminal reported before we touched it.
@@ -1035,6 +1056,7 @@ export class Exchange extends EventTarget {
 		this.disposed = false;
 		this.lastWrite = Promise.resolve();
 		this.wireReader = new WireReader();
+		this.frameMessage = null;
 		this.escapeTimer = null;
 		this.hasDetectedAnchor = false;
 		this.cursorDetectionPromise = null;
@@ -2658,6 +2680,10 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 			case "focus":
 				flushKeys();
 				dispatchInput(input, item);
+				break;
+			case "frame-message":
+				flushKeys();
+				session.frameMessage?.(item.text);
 				break;
 			default:
 				flushKeys();

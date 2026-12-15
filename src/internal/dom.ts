@@ -138,7 +138,12 @@ import {
 	pxFromCells,
 	UNIT_CELL,
 } from "./units.ts";
-import type {DefaultColors} from "./vt.ts";
+import {
+	decodeBase64,
+	type DefaultColors,
+	encodeBase64,
+	FRAME_OSC,
+} from "./vt.ts";
 import {
 	applyInRealm,
 	createDocumentIn,
@@ -2288,6 +2293,63 @@ export function createPTYEmbedEvent(
 ): PTYEmbedEvent {
 	const event = constructInternal(() =>
 		new PTYEmbedEvent("ptyembed", {src, transport, cancelable: true}),
+	);
+	_(event).extend = extend;
+	return event;
+}
+
+export interface FrameEventInit extends EventInit {
+	element: globalThis.HTMLIFrameElement;
+	src: string;
+	transport: TerminalTransport;
+}
+
+export interface FrameEventSlots extends ExtendableEventSlots {
+	element: globalThis.HTMLIFrameElement;
+	src: string;
+	transport: TerminalTransport;
+}
+
+export interface FrameEvent {
+	readonly [internals]: FrameEventSlots;
+}
+
+/**
+ * An <iframe src> loading, dispatched at the TermDOM as an embed's
+ * program is in a ptyembed event. A listener that calls preventDefault()
+ * shows the document on `transport`, as another TermDOM does. Experimental.
+ */
+export class FrameEvent extends ExtendableEvent {
+	constructor(type: string, init: FrameEventInit) {
+		super(type, init);
+		const slots = _(this);
+		slots.element = init.element;
+		slots.src = init.src;
+		slots.transport = init.transport;
+	}
+
+	get element(): globalThis.HTMLIFrameElement {
+		return _(this).element;
+	}
+
+	get src(): string {
+		return _(this).src;
+	}
+
+	get transport(): TerminalTransport {
+		return _(this).transport;
+	}
+}
+
+/** A frame event the dispatching TermDOM waits on through `extend`. */
+export function createFrameEvent(
+	element: globalThis.HTMLIFrameElement,
+	src: string,
+	transport: TerminalTransport,
+	extend: (promise: Promise<unknown>) => void,
+): FrameEvent {
+	const event = constructInternal(() =>
+		new FrameEvent("frame", {element, src, transport, cancelable: true}),
 	);
 	_(event).extend = extend;
 	return event;
@@ -17984,8 +18046,18 @@ function startProgram(embed: HTMLEmbedElement): void {
 					? await exchange.queryClipboard()
 					: null;
 			},
+			frameMessage: (text) => receiveFrameMessage(embed, text),
 		},
 	);
+	const link = _maybe(slots.document.defaultView as Window | null)?.frameLink;
+	if (link !== undefined) {
+		link.program = program;
+		for (const text of link.outbox.splice(0)) {
+			program.write(text);
+		}
+		// The frame's keys are its program's, with no focus moved to it.
+		_(slots.document).extra.activeElement = embed;
+	}
 	program.setScrollback(getScrollbackLimit(embed));
 	slots.extra.program = program;
 	attachedSlots.extra.programEmbeds.add(embed);
@@ -19480,6 +19552,20 @@ function getTopWindow(window: Window): Window {
 	return current;
 }
 
+// The top of `window`'s frames in this TermDOM, under any ancestors that
+// are another TermDOM's.
+function getLocalTopWindow(window: Window): Window {
+	let current = window;
+	for (
+		let parent = _(current).parentWindow;
+		parent !== null && _(parent).remote === undefined;
+		parent = _(current).parentWindow
+	) {
+		current = parent;
+	}
+	return current;
+}
+
 // Whether `window` is `ancestor`, or a frame somewhere inside it.
 function isWindowWithin(window: Window, ancestor: Window): boolean {
 	for (
@@ -19803,16 +19889,25 @@ function crossOriginPostMessage(
 // A cross-origin close reaches a top window the viewer may navigate.
 function crossOriginClose(record: CrossOriginWindowRecord): void {
 	const {viewer, target} = record;
+	if (_(target).remote !== undefined) {
+		return;
+	}
 	if (_(target).parentWindow === null && isAllowedToNavigate(viewer, target)) {
 		target.close();
 	}
 }
 
 function crossOriginFocus(record: CrossOriginWindowRecord): void {
+	if (_(record.target).remote !== undefined) {
+		return;
+	}
 	record.target.focus();
 }
 
 function crossOriginBlur(record: CrossOriginWindowRecord): void {
+	if (_(record.target).remote !== undefined) {
+		return;
+	}
 	record.target.blur();
 }
 
@@ -19820,6 +19915,9 @@ function crossOriginSetHref(
 	record: CrossOriginLocationRecord,
 	...args: unknown[]
 ): void {
+	if (_(record.target).remote !== undefined) {
+		return;
+	}
 	navigateWindow(record.viewer, record.target, String(args[0]), "auto");
 }
 
@@ -19831,6 +19929,9 @@ function crossOriginReplace(
 		throw new TypeError(
 			"Failed to execute 'replace' on 'Location': 1 argument required, but only 0 present.",
 		);
+	}
+	if (_(record.target).remote !== undefined) {
+		return;
 	}
 	navigateWindow(record.viewer, record.target, String(args[0]), "replace");
 }
@@ -19918,7 +20019,12 @@ function createCrossOriginWindow(viewer: Window, target: Window): Window {
  * `viewer` gets each time.
  */
 function viewWindow(viewer: Window, target: Window): Window {
-	if (getWindowOrigin(viewer) === getWindowOrigin(target)) {
+	// A frame another TermDOM shows has no document here to share.
+	if (
+		getWindowOrigin(viewer) === getWindowOrigin(target) &&
+		_(viewer).frameLink === undefined &&
+		_(target).frameLink === undefined
+	) {
 		return target;
 	}
 	const slots = _(target);
@@ -20066,7 +20172,8 @@ class HTMLIFrameElement extends HTMLElement {
 		const slots = _(this);
 		const window = slots.extra.contentWindow;
 		return implementsInterface(window, Window) &&
-			getWindowOrigin(window) !== getDocumentOrigin(slots.document)
+			(_(window).frameLink !== undefined ||
+				getWindowOrigin(window) !== getDocumentOrigin(slots.document))
 			? null
 			: slots.extra.contentDocument;
 	}
@@ -20167,6 +20274,10 @@ export function discardFrames(document: globalThis.Document | Document): void {
 function scheduleFrameLoad(frame: HTMLIFrameElement): void {
 	const slots = _(frame);
 	const run = (slots.extra.frameDocumentRun = {});
+	// A frame another TermDOM shows loads when that one says.
+	if (offerFrame(frame) !== null) {
+		return;
+	}
 	setTimeout(() => {
 		if (frame.isConnected && slots.extra.frameDocumentRun === run) {
 			frame.dispatchEvent(constructInternal(() => new Event("load")));
@@ -20344,6 +20455,303 @@ function frameChanged(frame: HTMLIFrameElement): void {
 	invalidateReplaced(frame, false);
 }
 
+// What a frame another TermDOM shows holds here: one embed the size of
+// the iframe's box, whose program is that TermDOM.
+const FRAME_HOST_MARKUP =
+	'<!DOCTYPE html><html style="height:100%"><body style="margin:0;' +
+	'height:100%;overflow:hidden"><embed type="application/x-pty" ' +
+	'src="frame" style="display:block;width:100%;height:100%;border:0;' +
+	'padding:0;margin:0">';
+
+export type FrameOffer = (
+	frame: HTMLIFrameElement,
+	src: string,
+) => PTYSpawner | null;
+
+interface FrameLink {
+	spawner: PTYSpawner;
+	program: PTYSession | null;
+	outbox: string[];
+}
+
+interface AncestorLink {
+	windows: Window[];
+	send(text: string): void;
+}
+
+/** Offers the frames of `window`'s documents to `offer`. */
+export function setFrameOffer(
+	window: globalThis.Window,
+	offer: FrameOffer,
+): void {
+	_(window as unknown as Window).frameOffer = offer;
+}
+
+// The URL and the program of an <iframe src> a frame listener may show,
+// or null for a frame that is this TermDOM's own: one with srcdoc, with
+// no src, or with nothing listening.
+function offerFrame(
+	frame: HTMLIFrameElement,
+): {url: string; spawner: PTYSpawner} | null {
+	const src = getAttributeValue(frame, "src")?.trim() ?? "";
+	const parent = _(_(frame).document).extra.defaultView as Window | null;
+	if (src === "" || parent === null || frame.hasAttribute("srcdoc")) {
+		return null;
+	}
+	const url = parseURL(src, getDocumentBaseURL(_(frame).document));
+	if (
+		url === null || url.protocol === "about:" || url.protocol === "javascript:"
+	) {
+		return null;
+	}
+	const spawner =
+		_(getLocalTopWindow(parent)).frameOffer?.(frame, url.href) ?? null;
+	return spawner === null ? null : {url: url.href, spawner};
+}
+
+// What follows FRAME_OSC: a value as JSON in base64. JSON has no
+// undefined and no NaN, which a message may hold, so an array is a tag
+// and what it says.
+function encodeFrameValue(value: unknown): unknown {
+	if (value === undefined) {
+		return ["u"];
+	}
+	if (
+		value === null || typeof value === "boolean" || typeof value === "string"
+	) {
+		return value;
+	}
+	if (typeof value === "number") {
+		return Number.isFinite(value) ? value : ["n", String(value)];
+	}
+	if (Array.isArray(value)) {
+		return ["a", ...Array.from(value, encodeFrameValue)];
+	}
+	if (
+		typeof value === "object" &&
+		Object.prototype.toString.call(value) === "[object Object]"
+	) {
+		const encoded: Record<string, unknown> = {};
+		for (const key of Object.keys(value)) {
+			encoded[key] = encodeFrameValue((value as Record<string, unknown>)[key]);
+		}
+		return encoded;
+	}
+	throw domError(
+		"DataCloneError",
+		"A message to another TermDOM holds only plain values.",
+	);
+}
+
+function decodeFrameValue(value: unknown): unknown {
+	if (Array.isArray(value)) {
+		switch (value[0]) {
+			case "u":
+				return undefined;
+			case "n":
+				return Number(value[1]);
+			default:
+				return value.slice(1).map(decodeFrameValue);
+		}
+	}
+	if (typeof value === "object" && value !== null) {
+		const decoded: Record<string, unknown> = {};
+		for (const key of Object.keys(value)) {
+			Object.defineProperty(decoded, key, {
+				value: decodeFrameValue((value as Record<string, unknown>)[key]),
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
+		}
+		return decoded;
+	}
+	return value;
+}
+
+function encodeFramePayload(payload: Record<string, unknown>): string {
+	return encodeBase64(
+		new TextEncoder().encode(JSON.stringify(encodeFrameValue(payload))),
+	);
+}
+
+function decodeFramePayload(text: string): Record<string, unknown> | null {
+	const bytes = decodeBase64(text);
+	if (bytes === null) {
+		return null;
+	}
+	try {
+		const decoded = decodeFrameValue(
+			JSON.parse(new TextDecoder().decode(bytes)),
+		);
+		return typeof decoded === "object" && decoded !== null
+			? decoded as Record<string, unknown>
+			: null;
+	} catch (_error) {
+		return null;
+	}
+}
+
+// A frame's window takes what is posted to it for the TermDOM that
+// shows the frame, and its program takes it from there.
+function linkFrame(
+	frame: HTMLIFrameElement,
+	window: Window,
+	spawner: PTYSpawner,
+): void {
+	const link: FrameLink = {spawner, program: null, outbox: []};
+	_(window).frameLink = link;
+	window.addEventListener("message", (event) => {
+		const message = event as unknown as globalThis.MessageEvent;
+		let from = -1;
+		let index = 0;
+		for (
+			let ancestor = _(window).parentWindow;
+			ancestor !== null;
+			ancestor = _(ancestor).parentWindow, index++
+		) {
+			if ((message.source as unknown) === viewWindow(window, ancestor)) {
+				from = index;
+				break;
+			}
+		}
+		let payload: string;
+		try {
+			payload = encodeFramePayload({
+				from,
+				origin: message.origin,
+				data: message.data as unknown,
+			});
+		} catch (_error) {
+			return;
+		}
+		const text = `\x1b]${FRAME_OSC}m;${payload}\x07`;
+		if (link.program !== null) {
+			link.program.write(text);
+		} else {
+			link.outbox.push(text);
+		}
+	});
+	// A frame nothing shows has loaded all it will.
+	const embed = window.document.querySelector("embed");
+	embed?.addEventListener("error", () => {
+		if (_(frame).extra.contentWindow === window) {
+			frame.dispatchEvent(constructInternal(() => new Event("load")));
+		}
+	});
+}
+
+// What the TermDOM that shows a frame wrote for the windows the frame is
+// in: a message for one of them, or that its document has loaded.
+function receiveFrameMessage(embed: HTMLEmbedElement, text: string): void {
+	const window = _(_(embed).document).extra.defaultView as Window | null;
+	if (window === null || _(window).frameLink === undefined) {
+		return;
+	}
+	const frame = _(window).frameOwner;
+	if (frame === null || _(frame).extra.contentWindow !== window) {
+		return;
+	}
+	if (text === "l") {
+		frame.dispatchEvent(constructInternal(() => new Event("load")));
+		return;
+	}
+	const payload = text.startsWith("m;")
+		? decodeFramePayload(text.slice(2))
+		: null;
+	if (
+		payload === null ||
+		typeof payload.to !== "number" ||
+		typeof payload.targetOrigin !== "string"
+	) {
+		return;
+	}
+	let target: Window | null = window;
+	for (let index = 0; index <= payload.to && target !== null; index++) {
+		target = _(target).parentWindow;
+	}
+	if (target === null) {
+		return;
+	}
+	try {
+		postWindowMessage(target, window, payload.data, payload.targetOrigin);
+	} catch (_error) {
+		// A target origin that is no URL posts nothing.
+	}
+}
+
+/**
+ * Makes `window` a frame's: its parent and top are stand-ins for windows
+ * of `origins`, the parent's first, in the TermDOM that shows it, which
+ * takes the sequences `send` is given. Experimental.
+ */
+export function frameWindow(
+	window: globalThis.Window,
+	origins: readonly string[],
+	send: (text: string) => void,
+): void {
+	const top = window as unknown as Window;
+	const ambient = ambientDocument;
+	const windows = origins.map((origin, index) => {
+		const ancestor = constructInternal(() =>
+			new Window(parseHTMLDocument("", "about:blank", true, null)));
+		const slots = _(ancestor);
+		slots.remote = {index, origin};
+		slots.sandboxOrigin = {};
+		return ancestor;
+	});
+	ambientDocument = ambient;
+	for (let index = 0; index < windows.length; index++) {
+		_(index === 0 ? top : windows[index - 1]).parentWindow = windows[index];
+	}
+	const write = (text: string) => send(`\x1b]${FRAME_OSC}${text}\x1b\\`);
+	_(top).ancestorLink = {windows, send: write};
+	top.addEventListener("load", () => write("l"));
+}
+
+/** A message the window `window` is framed in wrote for it. */
+export function receiveAncestorMessage(
+	window: globalThis.Window,
+	text: string,
+): void {
+	const target = window as unknown as Window;
+	const link = _(target).ancestorLink;
+	const payload = text.startsWith("m;")
+		? decodeFramePayload(text.slice(2))
+		: null;
+	if (
+		link === undefined ||
+		payload === null ||
+		typeof payload.origin !== "string" ||
+		typeof payload.from !== "number"
+	) {
+		return;
+	}
+	const realm = _(target).realm;
+	let data: unknown;
+	try {
+		data = runInRealm(realm, () => {
+			const clone = cloneStructured(payload.data, "post a message") as unknown;
+			return realm === null ? clone : rehomeClone(clone, realm);
+		});
+	} catch (_error) {
+		return;
+	}
+	const from = link.windows[payload.from];
+	const source = from === undefined ? null : viewWindow(target, from);
+	const origin = payload.origin;
+	queueWindowTask(target, () => {
+		const event = runInRealm(realm, () =>
+			constructInternal(() =>
+				new MessageEvent("message", {
+					data,
+					origin,
+					source: source as unknown as globalThis.MessageEventSource,
+				})));
+		dispatch(target, event);
+	});
+}
+
 function ensureFrameDocument(frame: HTMLIFrameElement): void {
 	const frameSlots = _(frame);
 	if (!frame.isConnected) {
@@ -20360,12 +20768,23 @@ function ensureFrameDocument(frame: HTMLIFrameElement): void {
 		return;
 	}
 	const srcdoc = getAttributeValue(frame, "srcdoc");
-	const url = srcdoc === null ? "about:blank" : "about:srcdoc";
+	const offer = offerFrame(frame);
+	const url = offer !== null
+		? offer.url
+		: srcdoc === null ? "about:blank" : "about:srcdoc";
 	const registry = createWindowRegistry();
 	const built =
-		_(parent).buildFrameWindow?.(srcdoc ?? "", url, registry, frame) ?? null;
+		_(parent).buildFrameWindow?.(
+			offer !== null ? FRAME_HOST_MARKUP : srcdoc ?? "",
+			url,
+			registry,
+			frame,
+		) ?? null;
 	if (built !== null) {
 		const windowSlots = _(built.window);
+		if (offer !== null) {
+			linkFrame(frame, built.window, offer.spawner);
+		}
 		const sandbox = getFrameSandbox(frame, parent);
 		windowSlots.sandbox = sandbox;
 		windowSlots.sandboxOrigin =
@@ -40964,9 +41383,19 @@ class Location {
 		}
 	}
 
-	/** A terminal document is not in a frame, so it has no ancestors. */
 	get ancestorOrigins(): DOMStringList {
-		return constructInternal(() => new DOMStringList([]));
+		const origins: string[] = [];
+		for (
+			let ancestor = _(_(this).locationWindow).parentWindow;
+			ancestor !== null;
+			ancestor = _(ancestor).parentWindow
+		) {
+			origins.push(
+				_(ancestor).remote?.origin ??
+					serializeOrigin(getWindowOrigin(ancestor)),
+			);
+		}
+		return constructInternal(() => new DOMStringList(origins));
 	}
 
 	assign(url: string | URL): void {
@@ -43492,6 +43921,17 @@ export interface WindowSlots extends EventTargetSlots {
 	// The cross-origin WindowProxy each window of another origin holds this
 	// one by.
 	crossOriginViews?: WeakMap<Window, Window>;
+	// A top window's: offers an <iframe src> to the TermDOM's frame
+	// listeners, as the spawner of the program that shows it.
+	frameOffer?: FrameOffer;
+	// The window of a frame another TermDOM shows: the program it is, and
+	// what was posted to it before the program was there.
+	frameLink?: FrameLink;
+	// A framed TermDOM's top window: how it writes to the window it is
+	// framed in, and the stand-ins for its ancestors, the parent first.
+	ancestorLink?: AncestorLink;
+	// A stand-in for an ancestor in another TermDOM.
+	remote?: {index: number; origin: string};
 	// A frame's window whose iframe left the page or showed another
 	// document.
 	discarded: boolean;
@@ -44366,7 +44806,7 @@ export class Window extends EventTarget {
 	postMessage(message: any, settings?: unknown): void {
 		postWindowMessage(
 			this,
-			getIncumbentWindow(this) ?? getTopWindow(this),
+			getIncumbentWindow(this) ?? getLocalTopWindow(this),
 			message,
 			settings,
 		);
@@ -44814,6 +45254,19 @@ function postWindowMessage(
 			);
 		}
 		targetOrigin = getURLOrigin(parsed.href, {});
+	}
+	// An ancestor in another TermDOM: that one checks the origin and
+	// posts the message.
+	const remote = _(target).remote;
+	if (remote !== undefined) {
+		const link = _(getLocalTopWindow(source)).ancestorLink;
+		const payload = encodeFramePayload({
+			to: remote.index,
+			targetOrigin: targetOrigin === null ? "*" : serializeOrigin(targetOrigin),
+			data: cloneStructured(message, "execute 'postMessage' on 'Window'"),
+		});
+		link?.send(`m;${payload}`);
+		return;
 	}
 	const realm = _(target).realm;
 	const data = runInRealm(realm, () => {

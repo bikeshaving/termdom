@@ -108,13 +108,14 @@ export function buildFrameRenderer(
 		devicePixelRatio: parentSlots.devicePixelRatio,
 		images: parentSlots.images,
 		canvas: parentSlots.canvas,
-		pty: "framed",
+		// A frame another TermDOM shows runs that one as its program.
+		pty: _(window).frameLink?.spawner ?? "framed",
 		load: loader === null
 			? parentSlots.load
 			: (request, context) => loader(document, request, context),
 		// A frame's handler attributes stay inert.
 		allowsInlineHandler: () => false,
-		allowsPlugin: () => false,
+		allowsPlugin: () => _(window).frameLink !== undefined,
 		loadSignal: AbortSignal.any([parentSlots.loadSignal, unloaded.signal]),
 		buildFrameRenderer,
 		render: () => {

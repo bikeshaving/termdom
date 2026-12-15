@@ -20,6 +20,7 @@ import {
 	clearHighlights,
 	clearWindowTimers,
 	constructInternal,
+	createFrameEvent,
 	createPTYEmbedEvent,
 	discardFrames,
 	disconnectObservers,
@@ -33,6 +34,8 @@ import {
 	flushLayout,
 	flushObservers,
 	focusInitialAutofocus,
+	type FrameEvent,
+	frameWindow,
 	getDrawnFrameDocuments,
 	getGraphicsSettings,
 	getProcessTimers,
@@ -45,6 +48,7 @@ import {
 	hoverListenerCount,
 	programsWantMotion,
 	type PTYEmbedEvent,
+	receiveAncestorMessage,
 	relayoutReplacedElements,
 	requestRender,
 	revealPendingCaret,
@@ -54,6 +58,7 @@ import {
 	runFrameCallbacks,
 	runScrollSteps,
 	setDocumentVisible,
+	setFrameOffer,
 	syncFormControls,
 	syncMediaQueries,
 	takeScrollShift,
@@ -180,6 +185,8 @@ import {createWindow} from "./internal/window.ts";
 export type {CanvasCellGridContext} from "./internal/canvas.ts";
 export type {CellSize} from "./internal/units.ts";
 export {
+	FrameEvent,
+	type FrameEventInit,
 	HistoryChangeEvent,
 	type HistoryChangeEventInit,
 	HistoryTraverseEvent,
@@ -260,6 +267,14 @@ export interface TermDOMOptions {
 	 * Anything but an absolute URL throws a TypeError.
 	 */
 	url?: string;
+
+	/**
+	 * Experimental. Makes the document a frame's, shown by the TermDOM its
+	 * transport came from in a `frame` event: the origins of the windows it
+	 * is framed in, the parent's first. `parent` and `top` stand in for
+	 * them, and messages go between over the transport.
+	 */
+	ancestorOrigins?: string[];
 
 	/**
 	 * What one terminal cell measures in CSS pixels. Layout places each
@@ -508,6 +523,31 @@ function toReducedMotion(option: TermDOMOptions["reducedMotion"]): boolean {
 	throw new TypeError('reducedMotion must be "no-preference" or "reduce"');
 }
 
+// The frame event for an <iframe src>: null when no listener took it, or
+// a promise that settles once the ones that did have started showing it.
+function offerFrameDocument(
+	term: TermDOM,
+	element: globalThis.HTMLIFrameElement,
+	src: string,
+	transport: TerminalTransport,
+): Promise<void> | null {
+	const waits: Array<Promise<unknown>> = [];
+	const lifetimes = _(term).lifetimes;
+	const event = runInRealm(null, () =>
+		createFrameEvent(element, src, transport, (promise) => {
+			waits.push(promise);
+			const lifetime = promise.then(() => {}, () => {});
+			lifetimes.add(lifetime);
+			void lifetime.then(() => lifetimes.delete(lifetime));
+		}),
+	);
+	term.dispatchEvent(event);
+	if (!event.defaultPrevented) {
+		return null;
+	}
+	return Promise.all(waits).then(() => {});
+}
+
 // The ptyembed event for an embed's program: null when no listener took
 // it, or a promise that settles once the ones that did have started it.
 function offerProgram(
@@ -639,6 +679,9 @@ export interface TermDOMEventMap {
 	fetch: FetchEvent;
 	ptyembed: PTYEmbedEvent;
 
+	/** Experimental. */
+	frame: FrameEvent;
+
 	/** @deprecated Listen for currententrychange at window.navigation. */
 	historychange: HistoryChangeEvent;
 
@@ -735,6 +778,8 @@ interface TermDOMSlots extends EventTargetSlots {
 	fetchTarget: TermDOM;
 	// What "fetch" listeners passed to waitUntil(). dispose() waits for it.
 	lifetimes: Set<Promise<void>>;
+	// What a framed document posts before it is attached, or null after.
+	frameOutbox: string[] | null;
 	// Aborts the document's loads when the TermDOM is disposed.
 	loads: AbortController;
 	// What dispose() returns, to every call.
@@ -853,6 +898,30 @@ export class TermDOM extends EventTarget {
 			slots.framebuffer,
 			toColorScheme(options.colorScheme),
 		);
+
+		setFrameOffer(this.window, (frame, src) =>
+			hasEventListener(this, "frame")
+				? spawnerFromOffer((_command, transport) =>
+					offerFrameDocument(
+						this,
+						frame as unknown as globalThis.HTMLIFrameElement,
+						src,
+						transport,
+					), "none")
+				: null);
+		slots.frameOutbox = [];
+		if (options.ancestorOrigins !== undefined) {
+			exchange.wireReader.framed = true;
+			exchange.frameMessage = (text) =>
+				receiveAncestorMessage(this.window, text);
+			frameWindow(this.window, options.ancestorOrigins, (sequence) => {
+				if (slots.frameOutbox === null) {
+					void exchange.write(sequence);
+				} else {
+					slots.frameOutbox.push(sequence);
+				}
+			});
+		}
 
 		// The framebuffer measures widths over the exchange's probe channel.
 		slots.framebuffer.measurer = exchange;
@@ -1308,6 +1377,10 @@ function listenToExchange(term: TermDOM, exchange: Exchange): void {
 function startSession(term: TermDOM): void {
 	const slots = _(term);
 	startExchange(slots.exchange, slots.input);
+	for (const sequence of slots.frameOutbox ?? []) {
+		void slots.exchange.write(sequence);
+	}
+	slots.frameOutbox = null;
 	if (slots.transport.interactive) {
 		setDisplayType(slots.exchange, "bracketedPaste", true);
 		setDisplayType(slots.exchange, "focusReporting", true);

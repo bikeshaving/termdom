@@ -49,6 +49,9 @@ const CLIPBOARD_LIMIT = 1 << 20;
 // An APC, where the kitty graphics protocol sends an image in chunks of
 // 4096 bytes. A program that sends one whole has a megabyte.
 const APC_LIMIT = 1 << 20;
+// The OSC a framed TermDOM and the one its iframe is in post messages
+// with. Experimental.
+export const FRAME_OSC = "6973;";
 // No sequence this reads has more intermediates.
 const MAX_INTERMEDIATES = 8;
 // The UTF-16 units one cell's cluster holds. Marks past it are dropped.
@@ -619,7 +622,8 @@ export class Parser {
 					const length = this.osc.length;
 					if (length === OSC_LIMIT[mode]) {
 						this.clipboardString =
-							mode === "output" && this.osc.startsWith("52;");
+							mode === "output" &&
+							(this.osc.startsWith("52;") || this.osc.startsWith(FRAME_OSC));
 					}
 					if (
 						length < OSC_LIMIT[mode] ||
@@ -751,6 +755,8 @@ export class Terminal {
 	// Takes OSC 52's selection and what follows it: the clipboard's text
 	// in base64, or ? to ask for it. Without one, they are dropped.
 	clipboard: ((selection: string, data: string) => void) | null;
+	// Takes what follows FRAME_OSC. Without one, it is dropped.
+	frameMessage: ((text: string) => void) | null;
 	// How many times the program rang the bell.
 	bells: number;
 	insertMode: boolean;
@@ -791,6 +797,7 @@ export class Terminal {
 		this.graphics = null;
 		this.cellPixels = null;
 		this.clipboard = null;
+		this.frameMessage = null;
 		this.decoder = new TextDecoder();
 		this.normal = createBuffer(this.cols, this.rows);
 		this.alternate = createBuffer(this.cols, this.rows);
@@ -2024,6 +2031,9 @@ export class Terminal {
 		const clipboard = /^52;([^;]*);(.*)$/s.exec(text);
 		if (clipboard !== null && text.length <= CLIPBOARD_LIMIT) {
 			this.clipboard?.(clipboard[1], clipboard[2]);
+		}
+		if (text.startsWith(FRAME_OSC) && text.length <= CLIPBOARD_LIMIT) {
+			this.frameMessage?.(text.slice(FRAME_OSC.length));
 		}
 		this.preceding = null;
 	}
