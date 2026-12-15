@@ -8823,7 +8823,12 @@ function invalidateHasAnchors(
 	batch: MutationBatch,
 	mutations: MutationRecord[],
 ): void {
-	const walk = createHasAnchorWalk(cascade, batch);
+	const walk = createHasAnchorWalk(
+		cascade,
+		batch,
+		false,
+		getReadBefore(mutations),
+	);
 	if (walk === null) {
 		return;
 	}
@@ -8831,10 +8836,17 @@ function invalidateHasAnchors(
 	// all before it, so a later walk that reaches it stops: n children
 	// appended one at a time walked n squared siblings.
 	const walkedBack = new Set<Element>();
+	let named: HasNames | null | undefined;
 	for (const mutation of mutations) {
 		const start = getNodeType(mutation.target) === ELEMENT_NODE
 			? (mutation.target as Element)
 			: mutation.target.parentElement;
+		if (mutation.type === "attributes") {
+			named = named === undefined ? getHasNames(cascade) : named;
+			if (named !== null && !changesHasAnswer(mutation, named)) {
+				continue;
+			}
+		}
 		// The anchors under the change are not checked one by one, so the
 		// answers they last gave are dropped with their styles.
 		if (
@@ -8868,6 +8880,63 @@ function invalidateHasAnchors(
 	}
 }
 
+// The classes and attributes the compounds holding a :has() name, in
+// their arguments and themselves, folded to lowercase.
+interface HasNames {
+	classes: ReadonlySet<string>;
+	attributes: ReadonlySet<string>;
+}
+
+// Null when a :has() is where its compound is not kept to ask.
+function getHasNames(cascade: Cascade): HasNames | null {
+	const classes = new Set<string>();
+	const attributes = new Set<string>();
+	for (const rules of cascade.summary.scopeRules.values()) {
+		if (rules.hasUntestable) {
+			return null;
+		}
+		for (const compound of rules.hasCompounds.keys()) {
+			for (const nested of getNestedCompounds(compound)) {
+				for (const name of nested.classes) {
+					classes.add(toASCIILowercase(name));
+				}
+				for (const name of nested.attributes) {
+					attributes.add(toASCIILowercase(name));
+				}
+			}
+		}
+	}
+	return {classes, attributes};
+}
+
+// Whether an attribute's change could change what a :has() answers. A
+// class no :has() names cannot, nor a data-* attribute or a style none
+// reads, and no pseudo-class reads those. An anchor asked for the first
+// time answers as changed, so a class toggled on a leaf restyled every
+// ancestor a :has() could be tested on, and so the page.
+function changesHasAnswer(mutation: MutationRecord, named: HasNames): boolean {
+	const name = mutation.attributeName!;
+	if (mutation.attributeNamespace !== null || named.attributes.has(name)) {
+		return true;
+	}
+	if (name !== "class") {
+		return name !== "style" && !name.startsWith("data-");
+	}
+	const before = getValueTokens(mutation.oldValue ?? "");
+	const after = getClassTokens(mutation.target as Element);
+	for (const token of before) {
+		if (!after.has(token) && named.classes.has(toASCIILowercase(token))) {
+			return true;
+		}
+	}
+	for (const token of after) {
+		if (!before.has(token) && named.classes.has(toASCIILowercase(token))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 interface HasAnchorWalk {
 	reachesAbove: boolean;
 	siblings: boolean;
@@ -8883,11 +8952,67 @@ interface HasAnchorWalk {
 	under(root: Element): boolean;
 }
 
-// With `recordOnly`, each anchor only notes what it answers.
+interface ReadBefore {
+	read<T>(read: () => T): T;
+	// The elements whose classes the batch changed.
+	classTargets: ReadonlySet<Element>;
+}
+
+// The attributes no pseudo-class reads, which a selector asked as before
+// a batch sees as they were.
+function isReadAsBefore(name: string): boolean {
+	return name === "class" ||
+		name === "style" ||
+		name === "role" ||
+		name === "title" ||
+		name.startsWith("data-") ||
+		name.startsWith("aria-");
+}
+
+// Asks a selector as it was before a batch, when all the batch did was
+// change attributes that can be read as they were. Null otherwise.
+function getReadBefore(
+	mutations: readonly MutationRecord[],
+): ReadBefore | null {
+	const classes = new Map<Element, ReadonlySet<string>>();
+	const values = new Map<Element, Map<string, string | null>>();
+	for (const mutation of mutations) {
+		if (
+			mutation.type !== "attributes" ||
+			mutation.attributeNamespace !== null ||
+			!isReadAsBefore(mutation.attributeName!)
+		) {
+			return null;
+		}
+		const target = mutation.target as Element;
+		const name = mutation.attributeName!;
+		let earlier = values.get(target);
+		if (earlier === undefined) {
+			earlier = new Map();
+			values.set(target, earlier);
+		}
+		if (!earlier.has(name)) {
+			earlier.set(name, mutation.oldValue);
+			if (name === "class") {
+				classes.set(target, getValueTokens(mutation.oldValue ?? ""));
+			}
+		}
+	}
+	return {
+		read: (read) => readingClassesBefore(classes, () =>
+			readingAttributesBefore(values, read)),
+		classTargets: new Set(classes.keys()),
+	};
+}
+
+// With `recordOnly`, each anchor only notes what it answers. With
+// `before`, an anchor asked for the first time is asked as before the
+// batch too, and answers as changed only when it is.
 function createHasAnchorWalk(
 	cascade: Cascade,
 	batch: MutationBatch,
 	recordOnly = false,
+	before: ReadBefore | null = null,
 ): HasAnchorWalk | null {
 	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
 		return null;
@@ -8915,7 +9040,7 @@ function createHasAnchorWalk(
 			hasAnswersChanged(cascade, element);
 			return;
 		}
-		if (hasAnswersChanged(cascade, element)) {
+		if (hasAnswersChanged(cascade, element, before)) {
 			invalidateOnce(cascade, batch, element);
 			// What a slot's ::slotted() styles is what it was given.
 			if (getHTMLLocalName(element) === "slot") {
@@ -9826,38 +9951,70 @@ function couldAnchorHas(
 }
 
 // Whether the element answers any :has() compound otherwise than it did
-// when last asked, which a first ask always counts as.
-function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
+// when last asked. A first ask counts as that, unless `before` asks as
+// things were: a class toggled on a leaf had each ancestor a :has()
+// could be tested on, and so the page, restyle for an answer it had
+// never been asked.
+function hasAnswersChanged(
+	cascade: Cascade,
+	element: Element,
+	before: ReadBefore | null = null,
+): boolean {
 	const reaching = getReachingScopeRules(cascade, element);
 	if (reaching.some((rules) => rules.hasUntestable)) {
 		return true;
 	}
+	// The ancestors' keys are kept as they are now, so they gate an answer
+	// asked as before only when no ancestor's classes changed.
+	const ask = (rules: ScopeRules, above: boolean): string => {
+		let answers = `${rules.hasVersion}:`;
+		for (const [compound, {key, bits}] of rules.hasCompounds) {
+			const could =
+				(key === "*" || hasKey(element, key)) &&
+				(!above ||
+					bits === null ||
+					hasAncestorBits(getAncestorFilter(cascade, element), bits));
+			// An answer not asked is kept apart from a no, so that one asked
+			// once the anchor could be matched counts as changed.
+			answers += !could
+				? "-"
+				: matchesCompound(element as unknown as DOMElement, compound, {
+					hasResults: null,
+				})
+				? "1"
+				: "0";
+		}
+		return answers;
+	};
 	let known = cascade.hasAnswers.get(element);
 	if (known === undefined) {
 		known = new WeakMap();
 		cascade.hasAnswers.set(element, known);
+		if (before !== null) {
+			const asked = known;
+			let above = true;
+			for (
+				let ancestor = getFilterParent(element);
+				ancestor !== null && above;
+				ancestor = getFilterParent(ancestor)
+			) {
+				above = !before.classTargets.has(ancestor);
+			}
+			before.read(() => {
+				for (const rules of reaching) {
+					if (rules.hasCompounds.size > 0) {
+						asked.set(rules, ask(rules, above));
+					}
+				}
+			});
+		}
 	}
 	let changed = false;
 	for (const rules of reaching) {
 		if (rules.hasCompounds.size === 0) {
 			continue;
 		}
-		let answers = `${rules.hasVersion}:`;
-		for (const [compound, {key, bits}] of rules.hasCompounds) {
-			if (
-				(key !== "*" && !hasKey(element, key)) ||
-				(bits !== null &&
-					!hasAncestorBits(getAncestorFilter(cascade, element), bits))
-			) {
-				answers += "-";
-				continue;
-			}
-			answers += matchesCompound(element as unknown as DOMElement, compound, {
-				hasResults: null,
-			})
-				? "1"
-				: "0";
-		}
+		const answers = ask(rules, true);
 		if (known.get(rules) !== answers) {
 			known.set(rules, answers);
 			changed = true;
