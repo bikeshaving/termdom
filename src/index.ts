@@ -184,6 +184,7 @@ export {
 	type HistoryChangeEventInit,
 	HistoryTraverseEvent,
 	type HistoryTraverseEventInit,
+	PTYClipboardReadEvent,
 	PTYEmbedEvent,
 	type PTYEmbedEventInit,
 } from "./internal/dom.ts";

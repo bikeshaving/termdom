@@ -2293,6 +2293,42 @@ export function createPTYEmbedEvent(
 	return event;
 }
 
+export interface PTYClipboardReadEventSlots extends EventSlots {
+	answer: Promise<string> | null;
+}
+
+export interface PTYClipboardReadEvent {
+	readonly [internals]: PTYClipboardReadEventSlots;
+}
+
+/**
+ * An embedded program asking for the clipboard, dispatched at its embed.
+ * A listener answers with respondWith(), which stops the other
+ * listeners. Unanswered, the program is told nothing.
+ */
+export class PTYClipboardReadEvent extends Event {
+	constructor(type: string, init?: EventInit) {
+		super(type, init);
+		_(this).answer = null;
+	}
+
+	/** Answer the program, during the event. A rejection tells it nothing. */
+	respondWith(text: string | PromiseLike<string>): void {
+		if (this.eventPhase === Event.NONE) {
+			throw domError(
+				"InvalidStateError",
+				"respondWith() is only called while the event is dispatched",
+			);
+		}
+		const slots = _(this);
+		if (slots.answer !== null) {
+			throw domError("InvalidStateError", "The program was already answered");
+		}
+		this.stopImmediatePropagation();
+		slots.answer = Promise.resolve(text).then((value) => String(value));
+	}
+}
+
 /** Whether `target` has a listener for events of `type`. */
 export function hasEventListener(target: EventTarget, type: string): boolean {
 	return _(target).listeners.some(
@@ -17889,6 +17925,16 @@ function startProgram(embed: HTMLEmbedElement): void {
 			deliver(build);
 		}
 	};
+	// Dispatched as a user's event is, for the clipboard's sake.
+	const dispatchActive = (build: () => Event) => {
+		const extra = _(embed.ownerDocument as Document).extra;
+		extra.activationDepth = (extra.activationDepth ?? 0) + 1;
+		try {
+			dispatch(build);
+		} finally {
+			extra.activationDepth--;
+		}
+	};
 	const fire = (type: string, build = (): Event => new Event(type)) =>
 		setTimeout(() => dispatch(build), 0);
 	const fail = (message: string) => new ErrorEvent("error", {message});
@@ -17961,18 +18007,24 @@ function startProgram(embed: HTMLEmbedElement): void {
 				}
 				return attachedSlots.extra.exchange?.cellQuery ?? null;
 			},
+			// The program reaches no clipboard itself. Its embed hears of
+			// it, and a listener may act as it may in a key or a click.
 			writeClipboard: (text) => {
-				const exchange = attachedSlots.extra.exchange;
-				if (attachedSlots.extra.visible && exchange?.interactive) {
-					void exchange.writeClipboard(text);
-				}
+				setTimeout(() =>
+					dispatchActive(() =>
+						new CustomEvent("clipboardwrite", {detail: text}),
+					), 0);
 			},
-			readClipboard: async () => {
-				const exchange = attachedSlots.extra.exchange;
-				return attachedSlots.extra.visible && exchange?.interactive
-					? await exchange.queryClipboard()
-					: null;
-			},
+			readClipboard: () => new Promise((resolve) => {
+				setTimeout(() => {
+					let event: PTYClipboardReadEvent | undefined;
+					dispatchActive(() =>
+						(event = new PTYClipboardReadEvent("clipboardread")),
+					);
+					const answer = event === undefined ? null : _(event).answer;
+					resolve(answer === null ? null : answer.catch(() => null));
+				}, 0);
+			}),
 		},
 	);
 	program.setScrollback(getScrollbackLimit(embed));

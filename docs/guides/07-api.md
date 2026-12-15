@@ -512,6 +512,7 @@ Besides `TermDOM`, `installGlobals`, `transportFromProcess`, and
 
 - `FetchEvent`, `ExtendableEvent`, and `FetchEventInit`, for `"fetch"`.
 - `PTYEmbedEvent` and `PTYEmbedEventInit`, for `"ptyembed"`.
+- `PTYClipboardReadEvent`, for an embed's `"clipboardread"`.
 - `CellChangeEvent` and `CellChangeEventInit`, for `"cellchange"`.
 - The types `TermDOMOptions`, `TermDOMEventMap`, `CellSize`,
   `ColorDepth`, `TerminalTransport`, `TerminalCloseInfo`,
