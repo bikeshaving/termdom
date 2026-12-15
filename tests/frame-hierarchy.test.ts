@@ -295,3 +295,72 @@ test("an iframe in a closed shadow root is offered too", async () => {
 	expect(framed.events[0].element).toBe(root.querySelector("iframe"));
 	await framed.dispose();
 });
+
+function heardOn(port: MessagePort): MessageEvent[] {
+	const heard: MessageEvent[] = [];
+	port.addEventListener("message", (event) => heard.push(event));
+	port.start();
+	return heard;
+}
+
+test("a MessagePort posted to a frame is a working port there", async () => {
+	const framed = await mountFramed(IFRAME);
+	await until(() => framed.children.length === 1);
+	const {window} = framed.children[0];
+	const inFrame: MessageEvent[] = [];
+	window.addEventListener("message", (event) => inFrame.push(event));
+
+	const channel = new MessageChannel();
+	const onPage = heardOn(channel.port1);
+	framed.frame.contentWindow!.postMessage("setup", FRAME, [channel.port2]);
+	await until(() => inFrame.length === 1);
+	expect(inFrame[0].ports).toHaveLength(1);
+	const port = inFrame[0].ports[0];
+	const onFrame = heardOn(port);
+
+	port.postMessage({from: "frame", none: undefined});
+	await until(() => onPage.length === 1);
+	expect(onPage[0].data).toEqual({from: "frame", none: undefined});
+	channel.port1.postMessage({from: "page"});
+	await until(() => onFrame.length === 1);
+	expect(onFrame[0].data).toEqual({from: "page"});
+
+	// A port over the port, as reCAPTCHA sends one with each request.
+	const request = new MessageChannel();
+	const answers = heardOn(request.port1);
+	channel.port1.postMessage("request", [request.port2]);
+	await until(() => onFrame.length === 2);
+	expect(onFrame[1].ports).toHaveLength(1);
+	onFrame[1].ports[0].postMessage("answer");
+	await until(() => answers.length === 1);
+	expect(answers[0].data).toBe("answer");
+	channel.port1.close();
+	request.port1.close();
+	await framed.dispose();
+});
+
+test("a MessagePort a frame posts to its parent is a working port there", async () => {
+	const framed = await mountFramed(IFRAME);
+	await until(() => framed.children.length === 1);
+	const {window} = framed.children[0];
+	const inPage: MessageEvent[] = [];
+	framed.page.window.addEventListener("message", (event) => inPage.push(event));
+
+	const channel = new MessageChannel();
+	const onFrame = heardOn(channel.port1);
+	window.parent.postMessage("setup", {
+		targetOrigin: PAGE,
+		transfer: [channel.port2],
+	});
+	await until(() => inPage.length === 1);
+	expect(inPage[0].ports).toHaveLength(1);
+	const onPage = heardOn(inPage[0].ports[0]);
+	inPage[0].ports[0].postMessage("to frame");
+	await until(() => onFrame.length === 1);
+	expect(onFrame[0].data).toBe("to frame");
+	channel.port1.postMessage("to page");
+	await until(() => onPage.length === 1);
+	expect(onPage[0].data).toBe("to page");
+	channel.port1.close();
+	await framed.dispose();
+});

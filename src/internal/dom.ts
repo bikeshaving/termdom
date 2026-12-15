@@ -19883,7 +19883,7 @@ function crossOriginPostMessage(
 			"Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.",
 		);
 	}
-	postWindowMessage(record.target, record.viewer, args[0], args[1]);
+	postWindowMessage(record.target, record.viewer, args[0], args[1], args[2]);
 }
 
 // A cross-origin close reaches a top window the viewer may navigate.
@@ -20248,6 +20248,7 @@ function discardFrame(frame: HTMLIFrameElement): void {
 		disconnectObservers(document as unknown as globalThis.Document);
 	}
 	if (implementsInterface(window, Window)) {
+		_(window).frameLink?.ports.close();
 		clearWindowTimers(window);
 		_(window).discarded = true;
 		_(window).parentWindow = null;
@@ -20472,11 +20473,139 @@ interface FrameLink {
 	spawner: PTYSpawner;
 	program: PTYSession | null;
 	outbox: string[];
+	ports: PortTunnel;
 }
 
 interface AncestorLink {
 	windows: Window[];
 	send(text: string): void;
+	ports: PortTunnel;
+}
+
+// What of a MessagePort a tunnel uses, the platform's or an embedder's.
+interface PortLike {
+	postMessage(message: unknown, transfer?: unknown[]): void;
+	addEventListener(type: "message", listener: (event: any) => void): void;
+	start?(): void;
+	close?(): void;
+	unref?(): void;
+}
+
+function isPortLike(value: unknown): value is PortLike {
+	return typeof value === "object" &&
+		value !== null &&
+		typeof (value as PortLike).postMessage === "function" &&
+		typeof (value as PortLike).addEventListener === "function";
+}
+
+// The ports of a transfer list, which is all of one this engine moves.
+function getTransferredPorts(transfer: unknown): PortLike[] {
+	if (transfer == null) {
+		return [];
+	}
+	return Array.from(transfer as Iterable<unknown>).filter(isPortLike);
+}
+
+/**
+ * The MessagePorts posted between a frame and the TermDOM that shows it.
+ * A port does not cross a stream, so each side keeps one end: a port
+ * sent is held here and named, a port named by the other side is one of
+ * a channel made here, and what either hears goes over under the name.
+ */
+class PortTunnel {
+	side: string;
+	window: Window;
+	send: (text: string) => void;
+	held: Map<string, PortLike>;
+	count: number;
+
+	constructor(side: string, window: Window, send: (text: string) => void) {
+		this.side = side;
+		this.window = window;
+		this.send = send;
+		this.held = new Map();
+		this.count = 0;
+	}
+
+	hold(name: string, port: PortLike): void {
+		this.held.set(name, port);
+		port.addEventListener(
+			"message",
+			(event: {data: unknown; ports?: unknown}) => {
+				if (this.held.get(name) !== port) {
+					return;
+				}
+				let payload: string;
+				try {
+					payload = encodeFramePayload({
+						port: name,
+						data: event.data,
+						ports: this.name(getTransferredPorts(event.ports)),
+					});
+				} catch (_error) {
+					return;
+				}
+				this.send(`p;${payload}`);
+			},
+		);
+		port.start?.();
+		// A port nobody posts to must not keep the process.
+		port.unref?.();
+	}
+
+	/** Names for ports posted from this side, which it keeps. */
+	name(ports: PortLike[]): string[] {
+		return ports.map((port) => {
+			const name = `${this.side}${this.count++}`;
+			this.hold(name, port);
+			return name;
+		});
+	}
+
+	/** Ports for the names the other side sent. */
+	open(names: unknown): PortLike[] {
+		const Channel = (
+			(this.window as unknown as Record<string, unknown>).MessageChannel ??
+			(globalThis as Record<string, unknown>).MessageChannel
+		) as (new () => {port1: PortLike; port2: PortLike}) | undefined;
+		if (!Array.isArray(names) || Channel === undefined) {
+			return [];
+		}
+		const ports: PortLike[] = [];
+		for (const name of names) {
+			if (
+				typeof name !== "string" || this.held.has(name) || ports.length >= 64
+			) {
+				continue;
+			}
+			const channel = new Channel();
+			this.hold(name, channel.port2);
+			ports.push(channel.port1);
+		}
+		return ports;
+	}
+
+	/** What the other side heard on the port it holds under a name. */
+	receive(payload: Record<string, unknown>): void {
+		const port = typeof payload.port === "string"
+			? this.held.get(payload.port)
+			: undefined;
+		if (port === undefined) {
+			return;
+		}
+		try {
+			port.postMessage(payload.data, this.open(payload.ports));
+		} catch (_error) {
+			// A port closed since.
+		}
+	}
+
+	close(): void {
+		for (const port of this.held.values()) {
+			port.close?.();
+		}
+		this.held.clear();
+	}
 }
 
 /** Offers the frames of `window`'s documents to `offer`. */
@@ -20599,7 +20728,16 @@ function linkFrame(
 	window: Window,
 	spawner: PTYSpawner,
 ): void {
-	const link: FrameLink = {spawner, program: null, outbox: []};
+	const link = {spawner, program: null, outbox: []} as unknown as FrameLink;
+	const write = (text: string) => {
+		const sequence = `\x1b]${FRAME_OSC}${text}\x07`;
+		if (link.program !== null) {
+			link.program.write(sequence);
+		} else {
+			link.outbox.push(sequence);
+		}
+	};
+	link.ports = new PortTunnel("p", window, write);
 	_(window).frameLink = link;
 	window.addEventListener("message", (event) => {
 		const message = event as unknown as globalThis.MessageEvent;
@@ -20621,16 +20759,12 @@ function linkFrame(
 				from,
 				origin: message.origin,
 				data: message.data as unknown,
+				ports: link.ports.name(getTransferredPorts(message.ports)),
 			});
 		} catch (_error) {
 			return;
 		}
-		const text = `\x1b]${FRAME_OSC}m;${payload}\x07`;
-		if (link.program !== null) {
-			link.program.write(text);
-		} else {
-			link.outbox.push(text);
-		}
+		write(`m;${payload}`);
 	});
 	// A frame nothing shows has loaded all it will.
 	const embed = window.document.querySelector("embed");
@@ -20652,8 +20786,16 @@ function receiveFrameMessage(embed: HTMLEmbedElement, text: string): void {
 	if (frame === null || _(frame).extra.contentWindow !== window) {
 		return;
 	}
+	const link = _(window).frameLink!;
 	if (text === "l") {
 		frame.dispatchEvent(constructInternal(() => new Event("load")));
+		return;
+	}
+	if (text.startsWith("p;")) {
+		const heard = decodeFramePayload(text.slice(2));
+		if (heard !== null) {
+			link.ports.receive(heard);
+		}
 		return;
 	}
 	const payload = text.startsWith("m;")
@@ -20674,7 +20816,13 @@ function receiveFrameMessage(embed: HTMLEmbedElement, text: string): void {
 		return;
 	}
 	try {
-		postWindowMessage(target, window, payload.data, payload.targetOrigin);
+		postWindowMessage(
+			target,
+			window,
+			payload.data,
+			payload.targetOrigin,
+			link.ports.open(payload.ports),
+		);
 	} catch (_error) {
 		// A target origin that is no URL posts nothing.
 	}
@@ -20705,8 +20853,17 @@ export function frameWindow(
 		_(index === 0 ? top : windows[index - 1]).parentWindow = windows[index];
 	}
 	const write = (text: string) => send(`\x1b]${FRAME_OSC}${text}\x1b\\`);
-	_(top).ancestorLink = {windows, send: write};
+	_(top).ancestorLink = {
+		windows,
+		send: write,
+		ports: new PortTunnel("c", top, write),
+	};
 	top.addEventListener("load", () => write("l"));
+}
+
+/** Closes the ports a framed window shares with the TermDOM showing it. */
+export function closeAncestorPorts(window: globalThis.Window): void {
+	_(window as unknown as Window).ancestorLink?.ports.close();
 }
 
 /** A message the window `window` is framed in wrote for it. */
@@ -20716,6 +20873,13 @@ export function receiveAncestorMessage(
 ): void {
 	const target = window as unknown as Window;
 	const link = _(target).ancestorLink;
+	if (link !== undefined && text.startsWith("p;")) {
+		const heard = decodeFramePayload(text.slice(2));
+		if (heard !== null) {
+			link.ports.receive(heard);
+		}
+		return;
+	}
 	const payload = text.startsWith("m;")
 		? decodeFramePayload(text.slice(2))
 		: null;
@@ -20740,6 +20904,7 @@ export function receiveAncestorMessage(
 	const from = link.windows[payload.from];
 	const source = from === undefined ? null : viewWindow(target, from);
 	const origin = payload.origin;
+	const ports = link.ports.open(payload.ports);
 	queueWindowTask(target, () => {
 		const event = runInRealm(realm, () =>
 			constructInternal(() =>
@@ -20747,6 +20912,7 @@ export function receiveAncestorMessage(
 					data,
 					origin,
 					source: source as unknown as globalThis.MessageEventSource,
+					ports: ports as unknown as globalThis.MessagePort[],
 				})));
 		dispatch(target, event);
 	});
@@ -44803,12 +44969,13 @@ export class Window extends EventTarget {
 		transfer?: globalThis.Transferable[],
 	): void;
 	postMessage(message: any, options?: globalThis.WindowPostMessageOptions): void;
-	postMessage(message: any, settings?: unknown): void {
+	postMessage(message: any, settings?: unknown, transfer?: unknown): void {
 		postWindowMessage(
 			this,
 			getIncumbentWindow(this) ?? getLocalTopWindow(this),
 			message,
 			settings,
+			transfer,
 		);
 	}
 
@@ -45237,10 +45404,16 @@ function postWindowMessage(
 	source: Window,
 	message: unknown,
 	settings: unknown,
+	transfer?: unknown,
 ): void {
 	const named = typeof settings === "object" && settings !== null
 		? (settings as {targetOrigin?: unknown}).targetOrigin
 		: settings;
+	const ports = getTransferredPorts(
+		typeof settings === "object" && settings !== null
+			? (settings as {transfer?: unknown}).transfer
+			: transfer,
+	);
 	const text = named === undefined ? "/" : String(named);
 	let targetOrigin: Origin | null = null;
 	if (text === "/") {
@@ -45264,6 +45437,7 @@ function postWindowMessage(
 			to: remote.index,
 			targetOrigin: targetOrigin === null ? "*" : serializeOrigin(targetOrigin),
 			data: cloneStructured(message, "execute 'postMessage' on 'Window'"),
+			ports: link?.ports.name(ports) ?? [],
 		});
 		link?.send(`m;${payload}`);
 		return;
@@ -45285,6 +45459,7 @@ function postWindowMessage(
 					data,
 					origin,
 					source: eventSource as unknown as globalThis.MessageEventSource,
+					ports: ports as unknown as globalThis.MessagePort[],
 				})));
 		dispatch(target, event);
 	});

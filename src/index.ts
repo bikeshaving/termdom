@@ -19,6 +19,7 @@ import {
 	clampScrollOffsets,
 	clearHighlights,
 	clearWindowTimers,
+	closeAncestorPorts,
 	constructInternal,
 	createFrameEvent,
 	createPTYEmbedEvent,
@@ -1255,6 +1256,7 @@ export class TermDOM extends EventTarget {
 
 		const wasAttached = isAttached(this);
 		slots.lifecycle = "disposed";
+		closeAncestorPorts(this.window);
 		slots.loads.abort();
 		releaseDecoder();
 		setDocumentVisible(this.document, false);
