@@ -12935,6 +12935,47 @@ function couldRequire(element: Element, required: RequiredKeys): boolean {
 		(!required.root || element === element.ownerDocument.documentElement);
 }
 
+// What a rule requires above its subject, for a change whose rules are
+// not known one by one.
+interface AncestorRequirement {
+	bits: Uint32Array | undefined;
+	classes: ReadonlySet<string>;
+	ids: boolean;
+}
+
+const ruleAncestorRequirements = new WeakMap<
+	ParsedCSSRule,
+	AncestorRequirement
+>();
+
+function getAncestorRequirement(rule: ParsedCSSRule): AncestorRequirement {
+	let requirement = ruleAncestorRequirements.get(rule);
+	if (requirement === undefined) {
+		const complex = getComplex(rule);
+		const classes = new Set<string>();
+		let ids = false;
+		for (let index = 0; index < complex.compounds.length - 1; index++) {
+			if (isSiblingCombinator(complex.combinators[index])) {
+				continue;
+			}
+			const required = getRequiredKeys(complex.compounds[index]);
+			ids ||= required.ids.length > 0;
+			for (const name of required.classes) {
+				classes.add(toASCIILowercase(name));
+			}
+		}
+		requirement = {
+			bits: complex.pseudoElement !== null || complex.host || rule.scopes
+				? undefined
+				: getAncestorBits(complex),
+			classes,
+			ids,
+		};
+		ruleAncestorRequirements.set(rule, requirement);
+	}
+	return requirement;
+}
+
 // Restyles what under each element whose classes the batch changed a rule
 // testing those classes matches now or matched before. Before is every
 // such element's first class list in the batch, together, since one
@@ -12970,6 +13011,10 @@ function restyleForClassChanges(
 	}
 	const current = new Map<Element, ReadonlySet<string>>();
 	const batchChanged = new Set<string>();
+	let idsChanged = false;
+	for (const values of earlierValues.values()) {
+		idsChanged ||= values.has("id");
+	}
 	for (const [element, before] of earlier) {
 		const after = getClassTokens(element);
 		current.set(element, after);
@@ -12989,6 +13034,29 @@ function restyleForClassChanges(
 	// size for every answer asked, quadratic over a batch.
 	const asBefore = <T>(read: () => T): T => readingClassesBefore(earlier, () =>
 		readingAttributesBefore(earlierValues, read));
+	const foldedChanged = new Set(
+		[...batchChanged].map((token) => toASCIILowercase(token)),
+	);
+	// A rule that reads classes some way not followed here, as
+	// `:nth-child(2 of [class])` does, may match anything it could reach:
+	// an element with what the rule requires above it, now or, where the
+	// batch changed one of those, before. A page with ten such rules under
+	// a class nothing had restyled wholly at each class change on <body>.
+	const couldReach = (candidate: Element, rule: ParsedCSSRule): boolean => {
+		const requirement = getAncestorRequirement(rule);
+		if (requirement.bits === undefined || (requirement.ids && idsChanged)) {
+			return true;
+		}
+		for (const name of requirement.classes) {
+			if (foldedChanged.has(name)) {
+				return true;
+			}
+		}
+		return hasAncestorBits(
+			getAncestorFilter(cascade, candidate),
+			requirement.bits,
+		);
+	};
 	for (const [element, notifyLayout] of batch.classWalks) {
 		if (
 			!element.isConnected ||
@@ -13033,7 +13101,7 @@ function restyleForClassChanges(
 				// attribute as it was.
 				matches: (candidate, rule, select) => {
 					const tests = getClassTests(rule);
-					return tests.opaque ||
+					return (tests.opaque && couldReach(candidate, rule)) ||
 						[...tests.kept].some((token) => batchChanged.has(token)) ||
 						select(candidate, rule) ||
 						asBefore(() => select(candidate, rule));
