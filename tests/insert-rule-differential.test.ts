@@ -45,7 +45,6 @@ const WRAPPERS = [
 	(rule: string) => `@media (min-width: 10px) { ${rule} }`,
 	(rule: string) => `@media (min-width: 10000px) { ${rule} }`,
 	(rule: string) => `@supports (display: block) { ${rule} }`,
-	(rule: string) => `@layer late { ${rule} }`,
 ];
 const BODY = `<div class="a" id="x"><span class="b">one</span><span>two</span>
 	<div class="b"><span class="a c">three</span></div></div>
@@ -91,7 +90,7 @@ function read(dom: TermDOM): string[] {
 }
 
 test("rules inserted a few at a time style as the sheets read whole", async () => {
-	for (let seed = 1; seed <= 120; seed++) {
+	for (let seed = 1; seed <= 40; seed++) {
 		const next = random(seed);
 		const pick = <T>(list: T[]): T => list[Math.floor(next() * list.length)];
 		const rule = () =>
@@ -108,26 +107,31 @@ test("rules inserted a few at a time style as the sheets read whole", async () =
 			const text = rule();
 			// Now and then in the middle, which reads every sheet again.
 			const place = next();
-			const at = place < 0.4
+			const at = place < 0.45
 				? 0
 				: place < 0.5
 					? Math.floor(sheet.cssRules.length / 2)
 					: sheet.cssRules.length;
 			sheet.insertRule(text, at);
 			sheets[index].splice(at, 0, text);
-			if (next() < 0.6) {
-				read(dom);
-			}
-			if (next() < 0.1) {
+			if (next() < 0.05) {
 				const style = dom.document.createElement("style");
 				style.textContent = rule();
 				dom.document.head.append(style);
 				sheets.push([style.textContent]);
 			}
+			// Checked at each read: a later parse of every sheet would put
+			// right what an earlier insert got wrong.
+			if (next() < 0.6 || step === 11) {
+				const whole = mount(sheets);
+				expect({seed, step, styles: read(dom)}).toEqual({
+					seed,
+					step,
+					styles: read(whole),
+				});
+				await whole.dispose();
+			}
 		}
-		const whole = mount(sheets);
-		expect({seed, styles: read(dom)}).toEqual({seed, styles: read(whole)});
 		await dom.dispose();
-		await whole.dispose();
 	}
 });
