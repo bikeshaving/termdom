@@ -53,6 +53,7 @@ test("Ctrl+Z hands the terminal back, suspends, and takes it again", async () =>
 	expect(document.visibilityState).toBe("hidden");
 	const handedBack = written().slice(before);
 	expect(handedBack).toContain(PASTE_OFF);
+	expect(handedBack).toContain("\x1b[?7h");
 	expect(handedBack).toContain("work in progress");
 	const resumedAt = written().length;
 
@@ -60,6 +61,7 @@ test("Ctrl+Z hands the terminal back, suspends, and takes it again", async () =>
 	await until(() => document.visibilityState === "visible");
 	await until(() => written().slice(resumedAt).includes("work in progress"));
 	expect(written().slice(resumedAt)).toContain(PASTE_ON);
+	expect(written().slice(resumedAt)).toContain("\x1b[?7l");
 	expect(states).toEqual(["hidden", "visible"]);
 	await dom.dispose();
 });
@@ -265,4 +267,41 @@ test("resuming survives a terminal that does not report the cursor", async () =>
 	} finally {
 		process.removeListener("unhandledRejection", onRejection);
 	}
+});
+
+test("a program resumed in fullscreen turns autowrap off after the screen switch", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 8});
+	const written = captureRawOutput(terminal);
+	let resume!: () => void;
+	let suspends = 0;
+	const transport = {
+		...terminal.transport,
+		cols: terminal.transport.cols,
+		rows: terminal.transport.rows,
+		suspend: () => {
+			suspends++;
+			return new Promise<void>((resolve) => {
+				resume = resolve;
+			});
+		},
+	};
+	const dom = new TermDOM({transport});
+	const {document} = dom;
+	document.body.innerHTML = "<p>work in progress</p>";
+	await dom.attach();
+	await document.documentElement.requestFullscreen();
+	await nextFrame(dom);
+
+	terminal.stdin.simulateResponse(CTRL_Z);
+	await until(() => suspends === 1);
+	const resumedAt = written().length;
+	resume();
+	await until(() => document.visibilityState === "visible");
+	await until(() => written().slice(resumedAt).includes("work in progress"));
+	const resumed = written().slice(resumedAt);
+	const entered = resumed.lastIndexOf("\x1b[?1049h");
+	expect(entered).not.toBe(-1);
+	expect(resumed.indexOf("\x1b[?7l", entered)).not.toBe(-1);
+	expect(resumed).not.toContain("\x1b[?7h");
+	await dom.dispose();
 });

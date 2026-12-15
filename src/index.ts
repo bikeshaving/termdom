@@ -84,6 +84,7 @@ import {
 	negotiateKittyGraphics,
 	negotiateKittyGraphicsInTmux,
 	negotiateOverline,
+	ownAutowrap,
 	queryCellPixels,
 	queryDeviceAttributes,
 	reclaimModes,
@@ -1312,6 +1313,7 @@ function startSession(term: TermDOM): void {
 	if (slots.transport.interactive) {
 		setDisplayType(slots.exchange, "bracketedPaste", true);
 		setDisplayType(slots.exchange, "focusReporting", true);
+		ownAutowrap(slots.exchange);
 		// So dispose can restore the title.
 		setDisplayType(slots.exchange, "titleStack", true);
 		if (term.document.title) {

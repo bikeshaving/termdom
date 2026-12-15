@@ -192,6 +192,85 @@ test("dispose() restores shell-critical modes synchronously", async () => {
 	expect(restored()).toContain("\x1b[?2004l");
 });
 
+test("autowrap is off while attached, and back on after the alternate screen is left", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 8});
+	const written = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = "<p>page</p>";
+	void dom.attach();
+	await nextFrame(dom);
+	// Asked before it is reset, or the answer would be our own.
+	const asked = written().indexOf("\x1b[?7$p");
+	expect(asked).not.toBe(-1);
+	expect(written().indexOf("\x1b[?7l")).toBeGreaterThan(asked);
+	expect(written()).not.toContain("\x1b[?7h");
+	await dom.document.documentElement.requestFullscreen();
+	await nextFrame(dom);
+	const before = written().length;
+	await dom.dispose();
+	const restored = written().slice(before);
+	const left = restored.lastIndexOf("\x1b[?1049l");
+	expect(left).not.toBe(-1);
+	expect(restored.indexOf("\x1b[?7h", left)).not.toBe(-1);
+});
+
+// In kitty, Konsole and Terminal.app a screen switch turns it back on.
+test("autowrap goes off again after each screen switch", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 8});
+	const written = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = "<p>page</p>";
+	void dom.attach();
+	await nextFrame(dom);
+	await dom.document.documentElement.requestFullscreen();
+	await nextFrame(dom);
+	const entered = written().lastIndexOf("\x1b[?1049h");
+	expect(written().indexOf("\x1b[?7l", entered)).toBeLessThan(
+		written().indexOf("page", entered),
+	);
+	expect(written().indexOf("\x1b[?7l", entered)).not.toBe(-1);
+	await dom.document.exitFullscreen();
+	await nextFrame(dom);
+	const left = written().lastIndexOf("\x1b[?1049l");
+	expect(written().indexOf("\x1b[?7l", left)).not.toBe(-1);
+	expect(written().slice(left)).not.toContain("\x1b[?7h");
+	await dom.dispose();
+});
+
+for (const fullscreen of [false, true]) {
+	const where = fullscreen ? "fullscreen" : "flow";
+	test(`autowrap stays off after ${where} on a terminal that had it off`, async () => {
+		const terminal = new MockProcess({cols: 40, rows: 8});
+		scriptReplies(terminal, [{ask: "\x1b[?7$p", reply: "\x1b[?7;2$y"}]);
+		const written = captureRawOutput(terminal);
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML = "<p>page</p>";
+		void dom.attach();
+		await nextFrame(dom);
+		if (fullscreen) {
+			await dom.document.documentElement.requestFullscreen();
+			await nextFrame(dom);
+		}
+		await dom.dispose();
+		expect(written()).toContain("\x1b[?7l");
+		expect(written()).not.toContain("\x1b[?7h");
+	});
+}
+
+test("autowrap goes back on for a terminal that does not say what it was", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 8});
+	scriptReplies(terminal, [{ask: "\x1b[?7$p", reply: null}]);
+	const written = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = "<p>page</p>";
+	void dom.attach();
+	await nextFrame(dom);
+	await dom.dispose();
+	expect(written().indexOf("\x1b[?7h")).toBeGreaterThan(
+		written().indexOf("\x1b[?7l"),
+	);
+});
+
 test("awaiting dispose() means the final flush has landed", async () => {
 	// A CLI that prints a result after teardown (the fuzzy finder's picked
 	// line) needs its output BELOW the paid-out document, not raced into it.
@@ -694,6 +773,28 @@ test("a signal ends the process with 128 plus its number", async () => {
 		terminal.emit(signal);
 		await until(() => codes.length > 0);
 		expect(codes[0]).toBe(status);
+		await dom.dispose();
+	}
+});
+
+test("a signal's restore leaves autowrap as the terminal said it was", async () => {
+	for (const [
+		reply,
+		on,
+	] of [["\x1b[?7;2$y", false], ["\x1b[?7;1$y", true]] as const) {
+		const terminal = new MockProcess({cols: 40, rows: 10});
+		scriptReplies(terminal, [{ask: "\x1b[?7$p", reply}]);
+		const written = captureRawOutput(terminal);
+		const codes: number[] = [];
+		terminal.exit = ((code?: number) => {
+			codes.push(code ?? 0);
+		}) as never;
+		const dom = new TermDOM({transport: terminal.transport});
+		await dom.attach();
+		await nextFrame(dom);
+		terminal.emit("SIGTERM");
+		await until(() => codes.length > 0);
+		expect(written().includes("\x1b[?7h")).toBe(on);
 		await dom.dispose();
 	}
 });
