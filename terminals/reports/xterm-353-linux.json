@@ -2,7 +2,7 @@
 	"terminal": "xterm",
 	"version": "353",
 	"how": "In xterm 353, from the distribution's package, under Xvfb, in a ubuntu:20.04 container (GitHub Actions)",
-	"date": "2026-12-11",
+	"date": "2026-12-14",
 	"answers": {
 		"da1": "\u001b[?64;1;2;6;9;15;16;17;18;21;22;28c",
 		"cpr": "\u001b[1;1R",
@@ -16,6 +16,7 @@
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
 		"overline": "\u001bP1$r0m\u001b\\",
+		"cursorStyle": "\u001bP1$r4 q\u001b\\",
 		"standardMode8": "\u001b[8;0$y",
 		"mode1002": "\u001b[?1002;2$y",
 		"mode1003": "\u001b[?1003;2$y",
@@ -32,5 +33,5 @@
 		"modifyOtherKeys": true
 	},
 	"row": "xterm-353-ubuntu-20.04",
-	"asked": "d27f6788fd9f"
+	"asked": "cb9ee134f687"
 }

@@ -2,7 +2,7 @@
 	"terminal": "Alacritty",
 	"version": "0.17.0",
 	"how": "In Alacritty 0.17.0, from the distribution's package, under Xvfb, in a archlinux:latest container (GitHub Actions)",
-	"date": "2026-12-11",
+	"date": "2026-12-14",
 	"answers": {
 		"da1": "\u001b[?6c",
 		"cpr": "\u001b[1;1R",
@@ -16,6 +16,7 @@
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
 		"overline": "",
+		"cursorStyle": "",
 		"standardMode8": "\u001b[8;0$y",
 		"mode1002": "\u001b[?1002;2$y",
 		"mode1003": "\u001b[?1003;2$y",
@@ -32,5 +33,5 @@
 		"modifyOtherKeys": false
 	},
 	"row": "alacritty-0.17.0-archlinux-latest",
-	"asked": "d27f6788fd9f"
+	"asked": "cb9ee134f687"
 }

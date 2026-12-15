@@ -2,7 +2,7 @@
 	"terminal": "Konsole",
 	"version": "21.12.3",
 	"how": "In Konsole 21.12.3, from the distribution's package, under Xvfb, in a ubuntu:22.04 container (GitHub Actions)",
-	"date": "2026-12-11",
+	"date": "2026-12-14",
 	"answers": {
 		"da1": "\u001b[?1;2c",
 		"cpr": "\u001b[1;1R",
@@ -16,6 +16,7 @@
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
 		"overline": "",
+		"cursorStyle": "",
 		"standardMode8": "",
 		"mode1002": "",
 		"mode1003": "",
@@ -32,5 +33,5 @@
 		"modifyOtherKeys": false
 	},
 	"row": "konsole-21.12.3-ubuntu-22.04",
-	"asked": "d27f6788fd9f"
+	"asked": "cb9ee134f687"
 }

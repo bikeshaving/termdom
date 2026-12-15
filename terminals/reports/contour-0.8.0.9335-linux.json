@@ -2,7 +2,7 @@
 	"terminal": "Contour",
 	"version": "0.8.0.9335",
 	"how": "In Contour 0.8.0.9335, from its release binary, under Xvfb, in a ubuntu:26.04 container (GitHub Actions)",
-	"date": "2026-12-11",
+	"date": "2026-12-14",
 	"answers": {
 		"da1": "\u001b[?65;1;3;4;7;9;18;21;22;29;52;314c",
 		"cpr": "\u001b[1;1R",
@@ -16,6 +16,7 @@
 		"kittyGraphics": "\u001b_Gi=31;OK\u001b\\",
 		"kittyPlaceholders": "\u001b_Gi=32;EINVAL:missing image dimensions\u001b\\",
 		"overline": "\u001bP1$r0;53m\u001b\\",
+		"cursorStyle": "\u001bP1$r4 q\u001b\\",
 		"standardMode8": "\u001b[8;0$y",
 		"mode1002": "\u001b[?1002;2$y",
 		"mode1003": "\u001b[?1003;2$y",
@@ -32,5 +33,5 @@
 		"modifyOtherKeys": false
 	},
 	"row": "contour-0.8.0.9335-ubuntu-26.04",
-	"asked": "d27f6788fd9f"
+	"asked": "cb9ee134f687"
 }

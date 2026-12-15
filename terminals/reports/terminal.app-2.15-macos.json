@@ -1,8 +1,8 @@
 {
 	"terminal": "Terminal.app",
 	"version": "2.15",
-	"how": "In Terminal.app 2.15, on macOS 26.7.2 (GitHub Actions)",
-	"date": "2026-12-11",
+	"how": "In Terminal.app 2.15, on macOS 26.7.3 (GitHub Actions)",
+	"date": "2026-12-15",
 	"answers": {
 		"da1": "\u001b[?1;2c",
 		"cpr": "\u001b[1;1R",
@@ -16,6 +16,7 @@
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
 		"overline": "",
+		"cursorStyle": "",
 		"standardMode8": "",
 		"mode1002": "",
 		"mode1003": "",
@@ -32,5 +33,5 @@
 		"modifyOtherKeys": false
 	},
 	"row": "terminal-app-macos-26-macos-26",
-	"asked": "d27f6788fd9f"
+	"asked": "cb9ee134f687"
 }
