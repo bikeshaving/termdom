@@ -25,10 +25,13 @@ import {join} from "node:path";
 import xtermPkg from "@xterm/headless";
 
 import {
+	advanceBytes,
+	ADVANCES,
 	type Observation,
 	OBSERVATIONS,
 	QUERIES,
 	type Report,
+	SPECIMEN,
 } from "../terminals/queries.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -73,6 +76,15 @@ async function reportXterm(): Promise<Report> {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		answers[query.id] = reply;
 	}
+	const advances: Record<string, string> = {};
+	for (const advance of ADVANCES) {
+		reply = "";
+		await new Promise<void>((resolve) =>
+			terminal.write(advanceBytes(advance), resolve),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		advances[advance.id] = reply;
+	}
 
 	terminal.dispose();
 	return {
@@ -81,6 +93,7 @@ async function reportXterm(): Promise<Report> {
 		how: "Headless, in process",
 		date: today,
 		answers,
+		advances,
 	};
 }
 
@@ -215,10 +228,24 @@ async function reportThisTerminal(
 	process.stdin.resume();
 	process.stdout.write("\x1b[?1049h");
 	const answers: Record<string, string> = {};
+	const advances: Record<string, string> = {};
+	const advancesClustered: Record<string, string> = {};
 	const observed: Record<string, boolean> = {};
 	try {
 		for (const query of QUERIES) {
 			answers[query.id] = await ask(query.bytes);
+		}
+		for (const advance of ADVANCES) {
+			advances[advance.id] = await ask(advanceBytes(advance));
+		}
+		process.stdout.write("\x1b[?2027h");
+		for (const advance of ADVANCES) {
+			advancesClustered[advance.id] = await ask(advanceBytes(advance));
+		}
+		process.stdout.write("\x1b[?2027l");
+		if (observer !== undefined) {
+			process.stdout.write(`\x1b[2J\x1b[H${SPECIMEN}`);
+			await runObserver(observer, "specimen");
 		}
 		process.stdout.write("\x1b[?1049l");
 		if (observer !== undefined) {
@@ -251,6 +278,8 @@ async function reportThisTerminal(
 		how: `In the terminal, on ${process.platform}`,
 		date: today,
 		answers,
+		advances,
+		advancesClustered,
 		...((watch || observer !== undefined) && {observed}),
 	};
 }

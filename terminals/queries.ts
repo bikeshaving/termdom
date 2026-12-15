@@ -108,6 +108,112 @@ export const OBSERVATIONS: Observation[] = [
 	},
 ];
 
+/**
+ * Text written at the first column of a row, with the cursor's position
+ * asked for after it. The answer is how far the terminal moved for it,
+ * which no query says. Escapes, not literals: most of these are
+ * invisible in an editor.
+ */
+export interface Advance {
+	id: string;
+	name: string;
+	text: string;
+}
+
+// The row an advance is written on, and the columns cleared around it.
+export const ADVANCE_ROW = 5;
+
+export const ADVANCES: Advance[] = [
+	{id: "latin", name: "Two letters", text: "ab"},
+	{
+		id: "lineSeparator",
+		name: "U+2028 between letters",
+		text: "a b",
+	},
+	{
+		id: "paragraphSeparator",
+		name: "U+2029 between letters",
+		text: "a b",
+	},
+	{
+		id: "lineSeparatorAlone",
+		name: "U+2028 alone",
+		text: " ",
+	},
+	{
+		id: "paragraphSeparatorAlone",
+		name: "U+2029 alone",
+		text: " ",
+	},
+	{id: "nextLine", name: "U+0085 between letters", text: "a\u0085b"},
+	{id: "zwj", name: "U+200D between letters", text: "a‍b"},
+	{id: "zwnj", name: "U+200C between letters", text: "a‌b"},
+	{id: "cgj", name: "U+034F between letters", text: "a͏b"},
+	{id: "softHyphen", name: "U+00AD between letters", text: "a­b"},
+	{id: "zwsp", name: "U+200B between letters", text: "a​b"},
+	{id: "wordJoiner", name: "U+2060 between letters", text: "a⁠b"},
+	{id: "bom", name: "U+FEFF between letters", text: "a﻿b"},
+	{id: "lrm", name: "U+200E between letters", text: "a‎b"},
+	{id: "rlo", name: "U+202E, a letter, U+202C", text: "a‮b‬"},
+	{id: "lri", name: "U+2066, a letter, U+2069", text: "a⁦b⁩"},
+	{id: "tag", name: "U+E0041 between letters", text: "a\u{E0041}b"},
+	{id: "sinhalaLetter", name: "Sinhala sha", text: "ශ"},
+	{id: "sinhalaJoined", name: "Sinhala sri, with U+200D", text: "ශ්‍රී"},
+	{id: "sinhalaBare", name: "Sinhala sri, without U+200D", text: "ශ්රී"},
+	{id: "devanagariLetter", name: "Devanagari ka", text: "क"},
+	{
+		id: "devanagariJoined",
+		name: "Devanagari ka, virama, U+200D, ssa",
+		text: "क्‍ष",
+	},
+	{
+		id: "devanagariUnjoined",
+		name: "Devanagari ka, virama, U+200C, ssa",
+		text: "क्‌ष",
+	},
+	{id: "devanagariBare", name: "Devanagari ka, virama, ssa", text: "क्ष"},
+	{id: "malayalamJoined", name: "Malayalam na, virama, U+200D", text: "ന്‍"},
+	{id: "malayalamBare", name: "Malayalam na, virama", text: "ന്"},
+	{id: "bengaliJoined", name: "Bengali ra, U+200D, virama, ya", text: "র‍্য"},
+	{id: "bengaliBare", name: "Bengali ra, virama, ya", text: "র্য"},
+	{id: "persianUnjoined", name: "Persian mi, U+200C, khaham", text: "می‌خواهم"},
+	{id: "persianBare", name: "Persian mi, khaham", text: "میخواهم"},
+	{id: "khmerInherent", name: "Khmer ka, U+17B4, kha", text: "ក឴ខ"},
+	{id: "khmerBare", name: "Khmer ka, kha", text: "កខ"},
+	{
+		id: "emojiFamily",
+		name: "Man, U+200D, woman, U+200D, girl",
+		text: "\u{1F468}‍\u{1F469}‍\u{1F467}",
+	},
+	{
+		id: "emojiProfession",
+		name: "Woman, U+200D, laptop",
+		text: "\u{1F469}‍\u{1F4BB}",
+	},
+	{id: "blackFlag", name: "Black flag", text: "\u{1F3F4}"},
+	{
+		id: "tagFlag",
+		name: "Black flag and the tags for England",
+		text: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+	},
+];
+
+/** What writes one advance and asks where the cursor went. */
+export function advanceBytes(advance: Advance): string {
+	const clear = `\x1b[${ADVANCE_ROW};1H\x1b[J`;
+	return `${clear}${advance.text}\x1b[6n${clear}`;
+}
+
+// What is drawn for a picture of how a terminal shapes: each joined
+// cluster beside the same letters without the joiner.
+export const SPECIMEN = [
+	"TermDOM specimen",
+	"",
+	...ADVANCES.filter((advance) =>
+		/^(sinhala|devanagari|malayalam|bengali|persian)/.test(advance.id),
+	).map((advance) => `${advance.id.padEnd(20)} ${advance.text}`),
+].join("\r\n");
+
 export interface Report {
 	terminal: string;
 	version: string;
@@ -116,6 +222,10 @@ export interface Report {
 	answers: Record<string, string>;
 	// What the person running it saw, by observation.
 	observed?: Record<string, boolean>;
+	// Where the cursor was after each of ADVANCES, as the terminal said
+	// it, and the same with mode 2027 set.
+	advances?: Record<string, string>;
+	advancesClustered?: Record<string, string>;
 	// The lab's row that made it, and the questions it was asked.
 	row?: string;
 	asked?: string;

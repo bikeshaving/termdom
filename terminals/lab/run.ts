@@ -499,6 +499,13 @@ async function main(args: string[]): Promise<void> {
 	mkdirSync(out, {recursive: true});
 	const path = join(out, name.replace(/\.json$/, `-${OS_NAME}.json`));
 	writeFileSync(path, `${JSON.stringify(data, null, "\t")}\n`);
+	// The picture observe.ts took of the specimen, kept beside the report.
+	for (const extension of ["png", "txt"]) {
+		const picture = join(dir, `specimen.${extension}`);
+		if (existsSync(picture)) {
+			copyFileSync(picture, path.replace(/\.json$/, `.specimen.${extension}`));
+		}
+	}
 	process.stdout.write(`${path}\n`);
 }
 

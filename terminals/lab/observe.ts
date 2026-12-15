@@ -9,7 +9,8 @@
  * saw goes to the log.
  */
 import {spawnSync} from "node:child_process";
-import {appendFileSync} from "node:fs";
+import {appendFileSync, writeFileSync} from "node:fs";
+import {dirname, join} from "node:path";
 
 type Kind = "x11" | "wayland" | "macos" | "tmux";
 
@@ -157,12 +158,40 @@ function shiftEnter(kind: Kind): number {
 	}
 }
 
+/**
+ * Keeps a picture of the screen beside the log: a PNG where there is a
+ * display, and tmux's own text where there is none. Never an answer.
+ */
+async function specimen(kind: Kind, dir: string): Promise<number> {
+	// Time for the terminal to draw what was just written.
+	await sleep(1500);
+	const png = join(dir, "specimen.png");
+	if (kind === "x11") {
+		run("sh", [
+			"-c",
+			`xwd -root -silent | xwdtopnm 2>/dev/null | pnmtopng > "${png}"`,
+		]);
+	} else if (kind === "wayland") {
+		run("grim", [png]);
+	} else if (kind === "macos") {
+		run("screencapture", ["-x", png]);
+	} else {
+		writeFileSync(
+			join(dir, "specimen.txt"),
+			run("tmux", [...TMUX, "capture-pane", "-p"]).out,
+		);
+	}
+	return CANNOT;
+}
+
 const [kind, log, observation] = process.argv.slice(2) as [
 	Kind,
 	string,
 	string,
 ];
-const status = observation === "title"
+const status = observation === "specimen"
+	? await specimen(kind, dirname(log))
+	: observation === "title"
 	? await title(kind)
 	: observation === "clipboard"
 			? await clipboard(kind)

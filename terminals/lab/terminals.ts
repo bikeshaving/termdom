@@ -90,7 +90,9 @@ export const TERMINALS: Terminal[] = [
 		id: "wezterm",
 		name: "WezTerm",
 		install: {
-			release: "pkg libegl1 libwayland-client0 && appimage $URL wezterm",
+			release:
+				"pkg libegl1 libwayland-client0 && appimage $URL wezterm && " +
+				"ln -sf $LAB/bin/wezterm /usr/local/bin/wezterm",
 		},
 		version: "wezterm --version | cut -d' ' -f2",
 		launch: 'wezterm start -- sh -c "$REPORT"',
@@ -241,7 +243,8 @@ export const TERMINALS: Terminal[] = [
 		display: "desktop",
 		install: {
 			release:
-				"fetch $URL $LAB/wt.zip && unzip -q $LAB/wt.zip -d $LAB/wt && " +
+				"fetch $URL $LAB/wt.zip && mkdir -p $LAB/wt && " +
+				'/c/Windows/System32/tar.exe -xf "$(cygpath -w $LAB/wt.zip)" -C "$(cygpath -w $LAB/wt)" && ' +
 				'mv "$(dirname "$(find $LAB/wt -name WindowsTerminal.exe | head -n 1)")" $LAB/wt-app && touch $LAB/wt-app/.portable',
 		},
 		version: "echo $VERSION",

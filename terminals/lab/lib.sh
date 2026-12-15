@@ -32,10 +32,13 @@ fetch() {
 display_x11() {
 	if command -v apt-get >/dev/null; then
 		pkg xvfb xauth xdotool xclip x11-utils netpbm dbus dbus-x11 \
-			libgl1-mesa-dri libegl1 libxkbcommon-x11-0 fonts-dejavu-core
+			libgl1-mesa-dri libegl1 libxkbcommon-x11-0 fonts-dejavu-core \
+			libxcursor1 libxi6 libxrandr2 libxinerama1
+		pkg fonts-noto-core || true
 	else
-		pkg xorg-server-xvfb xdotool xclip xorg-xprop netpbm dbus mesa \
-			libxkbcommon-x11 ttf-dejavu
+		pkg xorg-server-xvfb xdotool xclip xorg-xprop xorg-xwd netpbm dbus mesa \
+			libxkbcommon-x11 ttf-dejavu libxcursor libxi libxrandr libxinerama
+		pkg noto-fonts || true
 	fi
 }
 
@@ -44,8 +47,10 @@ display_wayland() {
 		pkg_first cage weston
 		pkg wl-clipboard dbus fonts-dejavu-core
 		pkg wtype grim || true
+		pkg fonts-noto-core || true
 	else
 		pkg cage wtype wl-clipboard grim dbus ttf-dejavu
+		pkg noto-fonts || true
 	fi
 }
 
