@@ -9460,6 +9460,7 @@ function handleAttributeMutation(
 	// styles know nothing of this change.
 	if (
 		changeReachesLaterSiblings(
+			cascade,
 			getSiblingRuleIndex(cascade, element),
 			element,
 			mutation.attributeName!,
@@ -13603,6 +13604,10 @@ interface SiblingRuleIndex {
 	anchorKeys: Set<string>;
 	anchorsUniversal: boolean;
 	anchorStates: boolean;
+	// For each rule that counts siblings `of S`, what it requires above the
+	// siblings counted: any attribute may be one S reads, but only on an
+	// element with those above it.
+	anchorsUnder: Uint32Array[];
 	// What a compound testing :empty could name, the one test of an
 	// element its children coming or going can change.
 	empty: SiblingKeys;
@@ -13646,6 +13651,7 @@ function copySiblingRuleIndex(
 		anchorKeys: new Set(index?.anchorKeys),
 		anchorsUniversal: index?.anchorsUniversal ?? false,
 		anchorStates: index?.anchorStates ?? false,
+		anchorsUnder: [...index?.anchorsUnder ?? []],
 		empty: copySiblingKeys(index?.empty),
 	};
 }
@@ -13707,6 +13713,7 @@ function copySiblingKeys(keys: SiblingKeys | undefined): SiblingKeys {
 // Only a class, id or attribute such a compound names can: `.on ~ .light`
 // cares about `on`, and `summary:first-of-type` about no attribute at all.
 function changeReachesLaterSiblings(
+	cascade: Cascade,
 	index: SiblingRuleIndex | undefined,
 	element: Element,
 	attributeName: string,
@@ -13721,8 +13728,18 @@ function changeReachesLaterSiblings(
 	) {
 		return true;
 	}
+	if (index.anchorsUnder.length > 0) {
+		const filter = getAncestorFilter(cascade, element);
+		if (index.anchorsUnder.some((bits) => hasAncestorBits(filter, bits))) {
+			return true;
+		}
+	}
 	const keys = index.anchorKeys;
 	if (attributeName === "class") {
+		// `[class*="on"] ~ p` reads every class.
+		if (keys.has("[class]")) {
+			return true;
+		}
 		const before = getValueTokens(oldValue ?? "");
 		const after = getClassTokens(element);
 		for (const token of before) {
@@ -15907,7 +15924,13 @@ function fileAnchorPseudoClasses(
 		if (STATE_PSEUDO_CLASSES.has(name)) {
 			index.anchorStates = true;
 		} else if (
-			!KEYED_PSEUDO_CLASSES.has(name) && !STRUCTURAL_PSEUDO_CLASS.test(name)
+			// A :has() asks about what is under its element or after it, and
+			// what its arguments read is filed with them, name by name. A page
+			// with hundreds of `.a:has(.b) + .c` rules restyled every later
+			// sibling, and what is under it, at each attribute change.
+			name !== "has" &&
+			!KEYED_PSEUDO_CLASSES.has(name) &&
+			!STRUCTURAL_PSEUDO_CLASS.test(name)
 		) {
 			index.anchorsUniversal = true;
 		}
@@ -16004,10 +16027,40 @@ function indexReachingKeys(
 	if (testsAnySiblings) {
 		const index = getOrCreateSiblingRuleIndex(cascade, scope);
 		index.reachesSiblings = true;
-		if (written.some((compound) =>
+		const countsOf = (compound: CompiledCompound): boolean =>
 			compound.pseudoClasses.some((pseudoClass) =>
-				pseudoClass.name.startsWith("nth-") && pseudoClass.args.length > 0))) {
-			index.anchorsUniversal = true;
+				pseudoClass.name.startsWith("nth-") && pseudoClass.args.length > 0);
+		if (written.some(countsOf)) {
+			// The siblings counted have the ancestors of the first compound
+			// that counts them, which the compounds before it name.
+			const first = compounds.findIndex((nested) => nested.some(countsOf));
+			const above = first === -1 || complex.host
+				? undefined
+				: getAncestorBits({
+					...complex,
+					compounds: complex.compounds.slice(0, first + 1),
+					combinators: complex.combinators.slice(0, first),
+				});
+			if (above !== undefined) {
+				index.anchorsUnder.push(above);
+			} else {
+				// With nothing required above, an element's change counts where
+				// it changes one of the names or states `S` reads.
+				for (const compound of written) {
+					for (const {name, args} of compound.pseudoClasses) {
+						if (!name.startsWith("nth-")) {
+							continue;
+						}
+						for (const argument of args) {
+							const counted = argument.compounds.flatMap(getNestedCompounds);
+							fileAnchorPseudoClasses(index, counted);
+							for (const key of getNamedKeys(counted)) {
+								index.anchorKeys.add(key);
+							}
+						}
+					}
+				}
+			}
 		}
 		// The anchor of a sibling combinator inside :not() or :is(), the
 		// `.b` of `:not(.b ~ *)`, sits before no combinator of the rule's own.
