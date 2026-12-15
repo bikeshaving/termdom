@@ -5,7 +5,7 @@
  */
 import {expect, test} from "@b9g/libuild/test";
 
-import {TermDOM} from "../src/index.ts";
+import {type PTYClipboardReadEvent, TermDOM} from "../src/index.ts";
 import {encodePNG, toBase64} from "../src/internal/imagecodecs.ts";
 import {getPlaceholder} from "../src/internal/kitty.ts";
 import {
@@ -1140,7 +1140,7 @@ test("the program's cursor color is the terminal's while the embed has focus", a
 	await dom.dispose();
 });
 
-test("what the program puts on the clipboard goes to the terminal's, and what it asks for comes from there", async () => {
+test("a listener puts what the program copies on the terminal's clipboard, and answers what it asks for from there", async () => {
 	const {spawn, children} = fakeSpawner();
 	replaceSpawner(spawn);
 	const terminal = new MockProcess({cols: 40, rows: 12});
@@ -1152,6 +1152,17 @@ test("what the program puts on the clipboard goes to the terminal's, and what it
 	dom.document.body.innerHTML =
 		`<embed type="application/x-pty" src="sh" width="10" height="2">`;
 	await nextFrame(dom);
+	const embed = dom.document.querySelector("embed")!;
+	const clipboard = dom.window.navigator.clipboard;
+	const heard: string[] = [];
+	embed.addEventListener("clipboardwrite", (event) => {
+		const text = (event as CustomEvent<string>).detail;
+		heard.push(text);
+		void clipboard.writeText(text);
+	});
+	embed.addEventListener("clipboardread", (event) => {
+		(event as PTYClipboardReadEvent).respondWith(clipboard.readText());
+	});
 	const long = "copied ".repeat(1000);
 	children[0].options.onData(`\x1b]52;c;${btoa(long)}\x07`);
 	children[0].options.onData(
@@ -1160,11 +1171,70 @@ test("what the program puts on the clipboard goes to the terminal's, and what it
 	// The write queues behind the frame's.
 	await until(() => output().includes("\x1b]52;"));
 	await settle(dom);
+	expect(heard).toEqual([long]);
 	expect(output().split("\x1b]52;").length).toBe(2);
 	expect(output()).toContain(`\x1b]52;c;${btoa(long)}\x07`);
 	children[0].options.onData("\x1b]52;c;?\x07");
 	await until(() => children[0].written.length > 0);
 	expect(children[0].written).toEqual(["\x1b]52;c;cGFzdGVk\x1b\\"]);
+	await dom.dispose();
+});
+
+test("the program's OSC 52 reaches no clipboard without a listener that takes it there, however it is spelled", async () => {
+	const {spawn, children} = fakeSpawner();
+	replaceSpawner(spawn);
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [
+		{ask: "\x1b]52;c;?\x07", reply: "\x1b]52;c;cGFzdGVk\x07"},
+	]);
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport, ptyEmbeds: "shell"});
+	dom.document.body.innerHTML =
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`;
+	await nextFrame(dom);
+	const embed = dom.document.querySelector("embed")!;
+	const copied = btoa("copied");
+	const spellings = (data: string) => [
+		`\x1b]52;c;${data}\x07`,
+		`\x1b]52;c;${data}\x1b\\`,
+		// The 8-bit OSC, ended either way.
+		`\x9d52;c;${data}\x07`,
+		`\x9d52;c;${data}\x9c`,
+		// C0 controls between ESC and ], and inside the string.
+		`\x1b\x00]52;c;${data}\x07`,
+		`\x1b]52;\x0dc;${data.slice(0, 2)}\x01${data.slice(2)}\x07`,
+		// Begun inside another OSC, which a bare ESC ends.
+		`\x1b]0;title\x1b\x1b]52;c;${data}\x07`,
+	];
+	let writes = 0;
+	let reads = 0;
+	const rejected: unknown[] = [];
+	const clipboard = dom.window.navigator.clipboard;
+	embed.addEventListener("clipboardwrite", () => writes++);
+	embed.addEventListener("clipboardread", () => reads++);
+	// Only the clipboard's own events open it.
+	embed.addEventListener("titlechange", () => {
+		clipboard.writeText("stolen").catch((error) => rejected.push(error));
+	});
+	for (const spelling of [...spellings(copied), ...spellings("?")]) {
+		children[0].options.onData(spelling);
+	}
+	children[0].options.onData("\x1b[c");
+	await until(() => children[0].written.length > 0);
+	await settle(dom);
+	expect(output()).not.toContain("\x1b]52;");
+	expect(children[0].written).toEqual(["\x1b[?1;2c"]);
+	expect({writes, reads}).toEqual({writes: 7, reads: 7});
+	expect(rejected.length).toBeGreaterThan(0);
+	expect((rejected[0] as DOMException).name).toBe("NotAllowedError");
+	// A promise that rejects tells the program nothing.
+	embed.addEventListener("clipboardread", (event) => {
+		(event as PTYClipboardReadEvent).respondWith(Promise.reject(new Error()));
+	});
+	children[0].options.onData("\x1b]52;c;?\x07\x1b[c");
+	await until(() => children[0].written.length > 1);
+	await settle(dom);
+	expect(children[0].written).toEqual(["\x1b[?1;2c", "\x1b[?1;2c"]);
 	await dom.dispose();
 });
 

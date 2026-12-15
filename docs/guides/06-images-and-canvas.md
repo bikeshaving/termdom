@@ -558,6 +558,30 @@ embed.postMessage({type: "keydown", key: "c", ctrlKey: true});
 A pasted ESC reaches the program as a space, as in xterm, so pasted
 text can't end a bracketed paste and go on as typed keys.
 
+### Clipboard
+
+A program's OSC 52 reaches no clipboard by itself. A copy fires
+`clipboardwrite` at the embed with the text, and a query fires
+`clipboardread`, which a listener answers with `respondWith()`. Both
+count as user events, so a listener may use `navigator.clipboard` in
+them, as in a key or a click. This lets the program copy:
+
+```ts
+embed.addEventListener("clipboardwrite", (event) => {
+	void navigator.clipboard.writeText(event.detail);
+});
+```
+
+And this lets it read what was copied:
+
+```ts
+embed.addEventListener("clipboardread", (event) => {
+	event.respondWith(navigator.clipboard.readText());
+});
+```
+
+With no listener a copy is dropped and a query gets no answer.
+
 ### Events
 
 - `load`: the program started.
@@ -569,6 +593,12 @@ text can't end a bracketed paste and go on as typed keys.
   last screen stays.
 - `titlechange`: a `CustomEvent` with the new title in `detail`.
 - `bell`: the program rang the bell.
+- `clipboardwrite`: the program copied. A `CustomEvent` with the text
+  in `detail`.
+- `clipboardread`: the program asked for the clipboard. A
+  `PTYClipboardReadEvent`, whose `respondWith()` takes the text or a
+  promise for it. Unanswered, or answered with a promise that rejects,
+  the program is told nothing.
 
 ### Limits
 
