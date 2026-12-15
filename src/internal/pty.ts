@@ -789,6 +789,8 @@ export interface PTYSessionListeners {
 	// which resolves to null where the terminal does not say.
 	writeClipboard(text: string): void;
 	readClipboard(): Promise<string | null>;
+	// What a framed TermDOM wrote for the window its iframe is in.
+	frameMessage?(text: string): void;
 }
 
 // A screen's columns or rows, at most a thousand, so that a size the
@@ -855,6 +857,7 @@ export class PTYSession {
 		this.terminal.cellPixels = listeners.cellPixels;
 		this.terminal.clipboard = (selection, data) =>
 			this.clipboard(selection, data);
+		this.terminal.frameMessage = (text) => listeners.frameMessage?.(text);
 		this.images = new ProgramImages(
 			(data) => this.write(data),
 			() => this.show(),
