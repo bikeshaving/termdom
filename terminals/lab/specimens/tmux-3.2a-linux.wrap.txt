@@ -1,0 +1,24 @@
+TermDOM autowrap specimen
+
+long  7890123456789012345678901234567890123456789012345678901234567890123456789K
+
+wide at the last column                                                     <<<
+
+two wide at the last two                                                    <<一
+
+emoji at the last column                                                    <<<
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+last  7890123456789012345678901234567890123456789012345678901234567890123456789K
