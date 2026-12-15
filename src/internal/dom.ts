@@ -29336,8 +29336,8 @@ class IntersectionObserver {
 		const rootBox = toPixelRect(target, rootCells);
 		const rootBounds = applyRootMargin(rootBox, getOwner(this).rootMargin);
 
-		const {ratio, rect} = getIntersectionRatio(box, rootBounds);
-		const index = getThresholdIndex(getOwner(this), ratio);
+		const {ratio, rect, touching} = getIntersectionRatio(box, rootBounds);
+		const index = touching ? getThresholdIndex(getOwner(this), ratio) : 0;
 		if (last === index) {
 			return null;
 		}
@@ -29359,11 +29359,12 @@ class IntersectionObserver {
 
 declareSealedRoot(IntersectionObserver);
 
-// From 0 (disjoint) to 1 (contained).
+// From 0 (disjoint) to 1 (contained). Boxes that overlap or share an
+// edge are touching, and a box of no area that touches is contained.
 function getIntersectionRatio(
 	box: globalThis.DOMRect,
 	clip: globalThis.DOMRect,
-): {ratio: number; rect: globalThis.DOMRect} {
+): {ratio: number; rect: globalThis.DOMRect; touching: boolean} {
 	const left = Math.max(box.left, clip.left);
 	const top = Math.max(box.top, clip.top);
 	const right = Math.min(box.left + box.width, clip.left + clip.width);
@@ -29372,10 +29373,12 @@ function getIntersectionRatio(
 	const width = Math.max(0, right - left);
 	const height = Math.max(0, bottom - top);
 	const area = box.width * box.height;
+	const touching = right >= left && bottom >= top;
 
 	return {
-		ratio: area > 0 ? (width * height) / area : width > 0 && height > 0 ? 1 : 0,
+		ratio: area > 0 ? (width * height) / area : touching ? 1 : 0,
 		rect: new DOMRect(left, top, width, height),
+		touching,
 	};
 }
 
@@ -29409,7 +29412,9 @@ function applyRootMargin(
 
 // This is what the spec actually watches. An observation fires when
 // this CHANGES, so a target scrolling through `[0, 0.5, 1]` reports at
-// each step, not once when it starts to intersect.
+// each step, not once when it starts to intersect. For a target that
+// touches its root: one that only shares an edge has a ratio of zero,
+// which reaches a zero threshold.
 function getThresholdIndex(
 	observer: IntersectionObserver,
 	ratio: number,
@@ -29418,11 +29423,6 @@ function getThresholdIndex(
 	while (
 		index < observer.thresholds.length && ratio >= observer.thresholds[index]
 	) {
-		// A zero threshold means "any overlap at all", so a ratio of exactly
-		// zero has not reached it.
-		if (observer.thresholds[index] === 0 && ratio === 0) {
-			break;
-		}
 		index++;
 	}
 	return index;
