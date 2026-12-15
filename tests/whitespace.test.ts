@@ -14,7 +14,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {MockProcess, nextFrame} from "./test-utils";
+import {captureRawOutput, MockProcess, nextFrame} from "./test-utils";
 
 // ===== NOWRAP TESTS =====
 
@@ -836,4 +836,141 @@ test("a <br> breaks the line under white-space: nowrap, which stops only soft wr
 	expect(render("<div style=\"white-space:nowrap\">end<br></div>")).toBe(
 		"end\n",
 	);
+});
+
+// ===== SEPARATORS =====
+
+const LS = "\u2028";
+const PS = "\u2029";
+const NEL = "\u0085";
+
+async function drawn(html: string): Promise<{rows: string[]; wire: string}> {
+	const terminal = new MockProcess({cols: 30, rows: 8});
+	const wire = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = html;
+	await dom.attach();
+	await nextFrame(dom);
+	const rows = terminal
+		.getPlainText()
+		.split("\n")
+		.map((line) => line.trimEnd());
+	while (rows.length > 0 && rows[rows.length - 1] === "") {
+		rows.pop();
+	}
+	await dom.dispose();
+	return {rows, wire: wire()};
+}
+
+for (const whiteSpace of ["normal", "nowrap", "pre", "pre-wrap", "pre-line"]) {
+	test(`a line or paragraph separator or NEL breaks the line under white-space: ${whiteSpace}`, async () => {
+		const {rows, wire} = await drawn(
+			`<p style="white-space: ${whiteSpace}">a b${LS}c d${PS}e${NEL}f</p>`,
+		);
+		expect(rows).toEqual(["a b", "c d", "e", "f"]);
+		for (const separator of [LS, PS, NEL]) {
+			expect(wire.includes(separator)).toBe(false);
+		}
+	});
+}
+
+test("collapsible spaces beside a separator are removed, and preserved ones kept", async () => {
+	expect((await drawn(`<p>a ${LS} b</p>`)).rows).toEqual(["a", "b"]);
+	expect((await drawn(`<p>a <b>${LS}</b> b</p>`)).rows).toEqual(["a", "b"]);
+	expect(
+		(await drawn(`<p style="white-space: pre-line">a ${LS} b \n c</p>`)).rows,
+	).toEqual(["a", "b", "c"]);
+	expect((await drawn(`<pre>a ${LS} b</pre>`)).rows).toEqual(["a", " b"]);
+	// The line a separator ends is aligned without the space before it.
+	expect(
+		(await drawn(`<p style="text-align: right; width: 6ch">ab ${LS} c</p>`))
+			.rows,
+	).toEqual(["    ab", "     c"]);
+});
+
+test("a separator breaks inside an inline box, a clipped line and a shrunk box", async () => {
+	expect((await drawn(`<pre>x <b>bold${LS}more</b> y</pre>`)).rows).toEqual([
+		"x bold",
+		"more y",
+	]);
+	expect(
+		(
+			await drawn(
+				`<p style="white-space: nowrap; overflow: hidden; ` +
+					`text-overflow: ellipsis; width: 6ch">abcdefghij${LS}klmnopqrst</p>`,
+			)
+		).rows,
+	).toEqual(["abcde…", "klmno…"]);
+	expect(
+		(
+			await drawn(
+				`<pre style="display: inline-block; border: 1px solid">ab${LS}cdef</pre>`,
+			)
+		).rows,
+	).toEqual(["┌────┐", "│ab  │", "│cdef│", "└────┘"]);
+	// A tab after one counts its stops from the new line.
+	expect((await drawn(`<pre>ab${LS}c\td</pre>`)).rows).toEqual([
+		"ab",
+		"c       d",
+	]);
+});
+
+test("an input stays one line and a textarea breaks at a separator", async () => {
+	const input = await drawn(`<input value="a${LS}b${PS}c">`);
+	expect(input.rows).toEqual(["abc"]);
+	expect(input.wire.includes(LS)).toBe(false);
+	const terminal = new MockProcess({cols: 30, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = "<textarea rows=3 cols=10></textarea>";
+	const textarea = dom.document.querySelector("textarea")!;
+	textarea.value = `ab${LS}wxyz`;
+	await dom.attach();
+	textarea.focus();
+	textarea.setSelectionRange(7, 7);
+	await nextFrame(dom);
+	const buffer = (terminal as any).terminal.buffer.active;
+	expect([buffer.cursorX, buffer.cursorY]).toEqual([6, 2]);
+	const press = async (key: string) => {
+		(terminal.stdin as any).simulateResponse(key);
+		await nextFrame(dom);
+		await nextFrame(dom);
+		return [textarea.selectionStart, buffer.cursorX, buffer.cursorY];
+	};
+	// Up clamps to the end of "ab", before the separator, on its own row.
+	expect(await press("\x1b[A")).toEqual([2, 4, 1]);
+	expect(await press("\x1b[B")).toEqual([7, 6, 2]);
+	expect(await press("\x1b[H")).toEqual([3, 2, 2]);
+	expect(await press("\x1b[D")).toEqual([2, 4, 1]);
+	expect(await press("\x1b[F")).toEqual([2, 4, 1]);
+	expect(await press("\x1b[C")).toEqual([3, 2, 2]);
+	expect(textarea.value).toBe(`ab${LS}wxyz`);
+	await dom.dispose();
+});
+
+test("selection and caret movement cross a separator as they cross a newline", async () => {
+	for (const tag of ["p", "pre"]) {
+		const terminal = new MockProcess({cols: 30, rows: 8});
+		const dom = new TermDOM({transport: terminal.transport});
+		const {document} = dom;
+		document.body.innerHTML = `<${tag} contenteditable>abc${LS}def</${tag}>`;
+		await dom.attach();
+		await nextFrame(dom);
+		const element = document.body.firstElementChild as HTMLElement;
+		const text = element.firstChild!;
+		const selection = document.getSelection()!;
+		selection.selectAllChildren(element);
+		expect(selection.toString()).toBe(`abc${LS}def`);
+		expect(element.innerText).toBe(`abc${LS}def`);
+		selection.setBaseAndExtent(text, 1, text, 1);
+		selection.modify("move", "forward", "line");
+		expect(selection.focusOffset).toBe(5);
+		selection.modify("move", "backward", "line");
+		expect(selection.focusOffset).toBe(1);
+		selection.modify("move", "forward", "lineboundary");
+		expect(selection.focusOffset).toBe(3);
+		selection.modify("move", "forward", "character");
+		selection.modify("extend", "forward", "lineboundary");
+		expect(selection.toString()).toBe("def");
+		await dom.dispose();
+	}
 });
