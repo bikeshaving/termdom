@@ -167,10 +167,13 @@ async function specimen(kind: Kind, dir: string): Promise<number> {
 	await sleep(1500);
 	const png = join(dir, "specimen.png");
 	if (kind === "x11") {
-		run("sh", [
-			"-c",
-			`xwd -root -silent | xwdtopnm 2>/dev/null | pnmtopng > "${png}"`,
-		]);
+		// A PPM where this netpbm has no pnmtopng that works.
+		const ppm = screenshot(kind);
+		if (ppm !== undefined && ppm.length > 0) {
+			const kept = join(dir, "specimen.ppm");
+			writeFileSync(kept, ppm);
+			run("sh", ["-c", `pnmtopng "${kept}" > "${png}"`]);
+		}
 	} else if (kind === "wayland") {
 		run("grim", [png]);
 	} else if (kind === "macos") {

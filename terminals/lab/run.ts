@@ -20,6 +20,7 @@ import {
 	openSync,
 	readdirSync,
 	readFileSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -500,11 +501,12 @@ async function main(args: string[]): Promise<void> {
 	const path = join(out, name.replace(/\.json$/, `-${OS_NAME}.json`));
 	writeFileSync(path, `${JSON.stringify(data, null, "\t")}\n`);
 	// The picture observe.ts took of the specimen, kept beside the report.
-	for (const extension of ["png", "txt"]) {
-		const picture = join(dir, `specimen.${extension}`);
-		if (existsSync(picture)) {
-			copyFileSync(picture, path.replace(/\.json$/, `.specimen.${extension}`));
-		}
+	const pictures = ["png", "ppm", "txt"]
+		.map((extension) => [extension, join(dir, `specimen.${extension}`)])
+		.filter(([, picture]) => existsSync(picture) && statSync(picture).size > 0);
+	// One picture: the PNG where it was made, else the PPM it came from.
+	for (const [extension, picture] of pictures.slice(0, 1)) {
+		copyFileSync(picture, path.replace(/\.json$/, `.specimen.${extension}`));
 	}
 	process.stdout.write(`${path}\n`);
 }
