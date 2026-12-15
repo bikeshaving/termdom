@@ -512,3 +512,57 @@ test("observing after the page has settled still delivers the first size", async
 	expect(seen.sort()).toEqual(["intersect true", "resize 20"]);
 	dom.dispose();
 });
+
+async function observeOnce(
+	html: string,
+	options?: IntersectionObserverInit,
+): Promise<Array<{isIntersecting: boolean; intersectionRatio: number}>> {
+	const {dom, document, window} = make(10, 40) as any;
+	document.body.innerHTML = html;
+	const seen: Array<{isIntersecting: boolean; intersectionRatio: number}> = [];
+	const io = new window.IntersectionObserver((entries: any[]) => {
+		for (const entry of entries) {
+			seen.push({
+				isIntersecting: entry.isIntersecting,
+				intersectionRatio: entry.intersectionRatio,
+			});
+		}
+	}, options);
+	io.observe(document.getElementById("target"));
+	await nextFrame(dom);
+	dom.dispose();
+	return seen;
+}
+
+// GitHub's code view shows a sticky header while a zero-height sentinel
+// is not intersecting, and the header shown made it so again.
+test("IntersectionObserver takes a box of no area in the viewport as intersecting", async () => {
+	const html = '<p>above</p><div id="target" style="height:0"></div><p>below</p>';
+	const whole = [{isIntersecting: true, intersectionRatio: 1}];
+	expect(await observeOnce(html)).toEqual(whole);
+	expect(await observeOnce(html, {threshold: [0, 1]})).toEqual(whole);
+	expect(await observeOnce(html, {rootMargin: "2px"})).toEqual(whole);
+});
+
+test("IntersectionObserver takes a box of no area off the screen as not intersecting", async () => {
+	const rows = Array.from({length: 20}, (_, i) => `<div>row ${i}</div>`)
+		.join("");
+	expect(
+		await observeOnce(`${rows}<div id="target" style="height:0"></div>`),
+	).toEqual(
+		[{isIntersecting: false, intersectionRatio: 0}],
+	);
+});
+
+test("IntersectionObserver takes a box that only touches the viewport's edge as intersecting", async () => {
+	const rows = Array.from({length: 10}, (_, i) => `<div>row ${i}</div>`)
+		.join("");
+	const html = `${rows}<div id="target">just below</div>`;
+	expect(await observeOnce(html)).toEqual([
+		{isIntersecting: true, intersectionRatio: 0},
+	]);
+	// A threshold above zero is not reached by touching.
+	expect(await observeOnce(html, {threshold: 0.5})).toEqual([
+		{isIntersecting: false, intersectionRatio: 0},
+	]);
+});
