@@ -297,6 +297,49 @@ withRealms(
 	},
 );
 
+withRealms(
+	"what a sandboxed frame reaches on its parent is of the frame's own realm",
+	() => {
+		const dom = new TermDOM({
+			transport: new MockProcess().transport,
+			url: "https://example.com/inbox",
+		});
+		const iframe = dom.document.createElement("iframe");
+		iframe.setAttribute("sandbox", "allow-scripts");
+		dom.document.body.append(iframe);
+		void iframe.contentWindow;
+		const frame = (getDrawnFrameDocument(iframe as any) as any).defaultView;
+		(globalThis as any).engineSecret = "secret";
+		try {
+			for (const member of [
+				"parent.postMessage",
+				"parent.close",
+				"parent.focus",
+				"parent.blur",
+				"parent.location.replace",
+				"Object.getOwnPropertyDescriptor(parent.location, 'href').set",
+			]) {
+				expect(frame.eval(`${member}.constructor === Function`)).toBe(true);
+				expect(
+					frame.eval(`${member}.constructor("return typeof engineSecret")()`),
+				).toBe("undefined");
+			}
+			frame.eval("parent.postMessage.__proto__.__proto__.reached = 1");
+			expect(({} as any).reached).toBe(undefined);
+			expect(
+				frame.eval(
+					"try { parent.postMessage() } catch (error) {" +
+						" [error instanceof TypeError, error.constructor === TypeError] }",
+				),
+			).toEqual([true, true]);
+		} finally {
+			delete (globalThis as any).engineSecret;
+			delete (Object.prototype as any).reached;
+		}
+		dom.dispose();
+	},
+);
+
 withRealms("a message for another origin does not land", async () => {
 	const {dom, frame} = setup();
 	let heard = false;

@@ -19834,15 +19834,45 @@ function crossOriginReplace(
 	navigateWindow(record.viewer, record.target, String(args[0]), "replace");
 }
 
+// An error the engine made, as one of `realm`: a native error is made
+// again from the realm's own constructor. A DOMException is the
+// platform's in every realm.
+function homeError(realm: Realm, error: unknown): unknown {
+	if (!(error instanceof Error) || error instanceof DOMException) {
+		return error;
+	}
+	const native = (globalThis as Record<string, unknown>)[error.name];
+	const own = realm.intrinsics[error.name] as ErrorConstructor | undefined;
+	return typeof native === "function" &&
+		Object.getPrototypeOf(error) === native.prototype &&
+		own !== undefined
+		? new own(error.message)
+		: error;
+}
+
 // A cross-origin function has its own identity for each viewer, and the
-// name of the member it stands for.
+// name of the member it stands for. It is a function of the viewer's
+// realm, as are the errors it throws, so the viewer reaches no other
+// realm's Function or Object.prototype through it.
 function bindCrossOrigin<T extends CrossOriginRecord>(
 	implementation: (record: T, ...args: unknown[]) => void,
 	record: T,
 	name: string,
 ): (...args: unknown[]) => void {
-	const bound = implementation.bind(null, record);
+	const realm = _(record.viewer).realm;
+	const bound = realm === null
+		? (...args: unknown[]): void => implementation(record, ...args)
+		: (...args: unknown[]): void => {
+			try {
+				implementation(record, ...args);
+			} catch (error) {
+				throw homeError(realm, error);
+			}
+		};
 	Object.defineProperty(bound, "name", {value: name});
+	if (realm !== null) {
+		Object.setPrototypeOf(bound, realm.functionPrototype);
+	}
 	return bound;
 }
 
