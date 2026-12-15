@@ -19555,9 +19555,9 @@ function getFrameSandbox(
 
 /**
  * HTML's "allowed by sandboxing to navigate": a sandboxed window
- * navigates itself and the frames inside it, and its top window where
- * allow-top-navigation lets it, or allow-top-navigation-by-user-activation
- * and the user's action.
+ * navigates itself, the frames inside it and the frames it is inside,
+ * and its top window where allow-top-navigation lets it, or
+ * allow-top-navigation-by-user-activation and the user's action.
  */
 function isAllowedToNavigate(source: Window, target: Window): boolean {
 	const sandbox = _(source).sandbox;
@@ -19565,7 +19565,8 @@ function isAllowedToNavigate(source: Window, target: Window): boolean {
 		return true;
 	}
 	if (target !== getTopWindow(source)) {
-		return false;
+		// An ancestor that is no top window is the frame's to navigate.
+		return isWindowWithin(source, target);
 	}
 	return sandbox.has("allow-top-navigation") ||
 		(sandbox.has("allow-top-navigation-by-user-activation") &&

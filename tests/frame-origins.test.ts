@@ -277,6 +277,28 @@ test("a sandbox lets a frame navigate its top window only where it says so", () 
 	dom.dispose();
 });
 
+test("a sandboxed frame navigates a frame it is inside that is no top window", () => {
+	const dom = created();
+	const middle = addFrame(dom).contentWindow as any;
+	const destinations: string[] = [];
+	middle.navigation.addEventListener("navigate", (event: NavigateEvent) => {
+		destinations.push(event.destination.url);
+		event.preventDefault();
+	});
+	const iframe = middle.document.createElement("iframe");
+	iframe.setAttribute("sandbox", "allow-scripts");
+	middle.document.body.append(iframe);
+	const inner = inside(iframe);
+	inner.parent.location.href = "https://example.org/middle";
+	expect(destinations).toEqual(["https://example.org/middle"]);
+	expect(
+		errorName(() => {
+			inner.top.location.href = "https://example.org/top";
+		}),
+	).toBe("SecurityError");
+	dom.dispose();
+});
+
 const bun = (globalThis as {Bun?: unknown}).Bun === undefined
 	? null
 	: process.execPath;
