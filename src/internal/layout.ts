@@ -476,18 +476,37 @@ function isSpacePreserving(whiteSpace: string): boolean {
 // css-text-3 §4.1.1 names the characters that collapse. A no-break
 // space and the fixed-width spaces are content, whatever white-space
 // says.
-const COLLAPSIBLE_RUN = /[ \t\n\r\f]+/g;
-const PRE_LINE_RUN = /[ \t\r\f]+/g;
+// U+2028, U+2029 and U+0085 force a line break under every white-space
+// (css-text-3 §5.1), and a newline does under pre-line. The collapsible
+// spaces on either side of one are removed, as §4.1.1 has it for a
+// segment break, so a run that holds one renders as the break alone.
+const COLLAPSIBLE_RUN =
+	/[ \t\n\r\f]*[\u2028\u2029\u0085][ \t\n\r\f]*|[ \t\n\r\f]+/g;
+const PRE_LINE_RUN =
+	/[ \t\r\f]*[\n\u2028\u2029\u0085][ \t\r\f]*|[ \t\r\f]+/g;
 const COLLAPSIBLE_ONLY = /^[ \t\n\r\f]*$/;
+const SEPARATOR = /[\u2028\u2029\u0085]/;
+const FORCED_BREAK = /[\n\u2028\u2029\u0085]/;
+const TRAILING_BREAKS = /[\n\u2028\u2029\u0085]+$/;
+const NOT_SEPARATORS = /[^\u2028\u2029\u0085]/g;
+const NOT_FORCED_BREAKS = /[^\n\u2028\u2029\u0085]/g;
 
 // Whether rendering would change anything: two collapsible characters
-// in a row, or one that is not already the space it collapses to.
-const COLLAPSES = /[ \t\n\r\f][ \t\n\r\f]|[\t\n\r\f]/;
-const PRE_LINE_COLLAPSES = /[ \t\r\f][ \t\r\f]|[\t\r\f]/;
+// in a row, one that is not already the space it collapses to, or one
+// beside a forced break.
+const COLLAPSES =
+	/[ \t\n\r\f][ \t\n\r\f\u2028\u2029\u0085]|[\u2028\u2029\u0085][ \t\n\r\f]|[\t\n\r\f]/;
+const PRE_LINE_COLLAPSES =
+	/[ \t\r\f][ \t\r\f\n\u2028\u2029\u0085]|[\n\u2028\u2029\u0085][ \t\r\f]|[\t\r\f]/;
 
 // Stateful (`g`). Reset lastIndex before scanning.
 function getCollapsiblePattern(whiteSpace: string): RegExp {
 	return whiteSpace === "pre-line" ? PRE_LINE_RUN : COLLAPSIBLE_RUN;
+}
+
+// What a collapsible run keeps: its forced break, or else one space.
+function getForcedBreak(whiteSpace: string): RegExp {
+	return whiteSpace === "pre-line" ? FORCED_BREAK : SEPARATOR;
 }
 
 // The one definition of white-space rendering. The breaker records data
@@ -505,7 +524,11 @@ function renderWhiteSpace(data: string, whiteSpace: string): string {
 	if (!collapses.test(data)) {
 		return data;
 	}
-	return data.replace(getCollapsiblePattern(whiteSpace), " ");
+	const kept = getForcedBreak(whiteSpace);
+	return data.replace(
+		getCollapsiblePattern(whiteSpace),
+		(run) => run[run.search(kept)] ?? " ",
+	);
 }
 
 // offsets[i] is the data offset rendered code unit i came from. Null
@@ -523,6 +546,7 @@ function renderWhiteSpaceOffsets(
 		return {text: data, offsets: null};
 	}
 	const pattern = getCollapsiblePattern(whiteSpace);
+	const kept = getForcedBreak(whiteSpace);
 	pattern.lastIndex = 0;
 	let text = "";
 	const offsets: number[] = [];
@@ -533,9 +557,11 @@ function renderWhiteSpaceOffsets(
 			text += data[i];
 			offsets.push(i);
 		}
-		// Each run's one space maps to the run's first character.
-		text += " ";
-		offsets.push(match.index);
+		// Each run's one space maps to the run's first character, and a
+		// forced break to itself.
+		const forced = match[0].search(kept);
+		text += forced === -1 ? " " : match[0][forced];
+		offsets.push(match.index + Math.max(forced, 0));
 		last = match.index + match[0].length;
 	}
 	for (let i = last; i < data.length; i++) {
@@ -4227,8 +4253,12 @@ function endsInForcedBreak(line: LineResult): boolean {
 		return false;
 	}
 	const {whiteSpace} = getTextStyle(parent);
+	const rest = text.data.slice(segment.dataEnd);
+	if (SEPARATOR.test(rest)) {
+		return true;
+	}
 	return (isSpacePreserving(whiteSpace) || whiteSpace === "pre-line") &&
-		text.data.slice(segment.dataEnd).includes("\n");
+		rest.includes("\n");
 }
 
 function followsFloat(float: Node, leaf: Leaf): boolean {
@@ -5001,10 +5031,17 @@ function readSplitRun(
 	// folds text a browser lets overflow.
 	const preservesLines = whiteSpace === "pre";
 	const nowrap = preservesLines || (whiteSpace || "normal") === "nowrap";
-	const breaks = withoutBreaksInsideNowrap(
+	let breaks = withoutBreaksInsideNowrap(
 		processedContent,
 		findBreakPoints(processedContent, whiteSpace || "normal", nowrap),
 	);
+	// An <input> is one line, whatever its value holds.
+	if (SEPARATOR.test(processedContent.text) && isInInput(styleElement)) {
+		const {text} = processedContent;
+		breaks = breaks.filter(({position}) =>
+			position >= text.length || !SEPARATOR.test(text[position - 1]),
+		);
+	}
 	return {
 		leafNodes,
 		styleElement,
@@ -5118,7 +5155,7 @@ function expandTabRun(
 			column += count;
 			lineStart = expanded.length;
 		} else {
-			if (char === "\n") {
+			if (FORCED_BREAK.test(char)) {
 				column = 0;
 				lineStart = expanded.length + 1;
 			}
@@ -5160,7 +5197,10 @@ function expandTabs(items: ProcessedContent["items"]): string {
 			item.end = text.length;
 			continue;
 		}
-		const newline = content.lastIndexOf("\n");
+		let newline = content.length - 1;
+		while (newline >= 0 && !FORCED_BREAK.test(content[newline])) {
+			newline--;
+		}
 		column = newline === -1
 			? column + getStringWidth(content)
 			: getStringWidth(content.slice(newline + 1));
@@ -5234,8 +5274,12 @@ function processWhitespace(
 					}
 				}
 				if (prevItem && prevItem.leafNode.type === "text") {
+					// A space after a forced break opens its line, like one
+					// after a space.
 					const prevEndsWithSpace =
-						prevItem.end > prevItem.start && text[prevItem.end - 1] === " ";
+						prevItem.end > prevItem.start &&
+						(text[prevItem.end - 1] === " " ||
+							SEPARATOR.test(text[prevItem.end - 1]));
 					const thisStartsWithSpace = processed[0] === " ";
 
 					if (prevEndsWithSpace && thisStartsWithSpace) {
@@ -5403,6 +5447,19 @@ function withoutBreaksInsideNowrap(
 	);
 }
 
+function isInInput(element: Element): boolean {
+	for (
+		let current: Element | null = element;
+		current !== null;
+		current = flatParentElement(current)
+	) {
+		if (getHTMLLocalName(current) === "input") {
+			return true;
+		}
+	}
+	return false;
+}
+
 function findBreakPoints(
 	content: ProcessedContent,
 	whiteSpace: string,
@@ -5417,6 +5474,13 @@ function findBreakPoints(
 			for (let i = content.text.indexOf("\n"); i !== -1;) {
 				forced.add(i + 1);
 				i = content.text.indexOf("\n", i + 1);
+			}
+		}
+		// U+2028, U+2029 and U+0085 force a break under every white-space.
+		for (let i = 0; i < content.text.length; i++) {
+			const code = content.text.charCodeAt(i);
+			if (code === 0x2028 || code === 0x2029 || code === 0x85) {
+				forced.add(i + 1);
 			}
 		}
 		for (const item of content.items) {
@@ -5691,7 +5755,8 @@ function buildLines(
 		}
 
 		if (
-			bestBreak < content.text.length && content.text[bestBreak - 1] !== "\n"
+			bestBreak < content.text.length &&
+			!FORCED_BREAK.test(content.text[bestBreak - 1])
 		) {
 			wrapped = true;
 		}
@@ -6924,12 +6989,12 @@ function getNodesInRange(
 			if (item.leafNode.type === "text" && item.processedContent) {
 				const relativeStart = itemStart - item.start;
 				const relativeEnd = itemEnd - item.start;
-				// A preserved newline is a break, never a glyph. A literal \n
+				// A forced break is a break, never a glyph. A literal \n
 				// reaching the painter would feed the terminal a raw line feed,
 				// shifting every later cell of the frame.
 				const portion = item.processedContent
 					.slice(relativeStart, relativeEnd)
-					.replace(/\n+$/, "");
+					.replace(TRAILING_BREAKS, "");
 				width = getStringWidth(portion);
 
 				// The data range that renders back to `portion`. An empty
@@ -7900,9 +7965,12 @@ export class Layout {
 		for (const fragment of this.lineFragments(textNode)) {
 			if (previous !== null) {
 				const gap = data.slice(previous, fragment.startOffset);
-				const breaks = keepsBreaks ? gap.split("\n").length - 1 : 0;
-				if (breaks > 0) {
-					text += "\n".repeat(breaks);
+				const breaks = gap.replace(
+					keepsBreaks ? NOT_FORCED_BREAKS : NOT_SEPARATORS,
+					"",
+				);
+				if (breaks.length > 0) {
+					text += breaks;
 				} else if (gap.length > 0 && !text.endsWith(" ")) {
 					text += " ";
 				}
@@ -7929,7 +7997,7 @@ export class Layout {
 		const lines: LineFragment[] = getRectTexts(this, textNode);
 		// The caret's row after a final Enter: one line below the last, at the
 		// same left edge.
-		if (lines.length > 0 && data.endsWith("\n")) {
+		if (lines.length > 0 && FORCED_BREAK.test(data.charAt(data.length - 1))) {
 			const last = lines[lines.length - 1].rect;
 			lines.push({
 				rect: new this.domRect(last.x, last.y + last.height, 0, last.height),
@@ -10122,7 +10190,11 @@ function addCaretCandidates(
 
 function isBlankLine(text: Text, fragment: LineFragment): boolean {
 	const whiteSpace = getWhiteSpace(text);
-	return text.data[fragment.startOffset - 1] === "\n" &&
+	const before = text.data.charAt(fragment.startOffset - 1);
+	if (SEPARATOR.test(before)) {
+		return true;
+	}
+	return before === "\n" &&
 		(isSpacePreserving(whiteSpace) || whiteSpace === "pre-line");
 }
 
