@@ -112,6 +112,14 @@ test("combining marks take the grapheme-aware path, not Bun's", () => {
 	expect(getStringWidth("中文")).toBe(4);
 });
 
+test("Thai and Lao SARA AM add a cell to their cluster on both paths", () => {
+	expect(getStringWidth("\u0e01\u0e33")).toBe(2);
+	expect(getStringWidth("\u0e81\u0eb3")).toBe(2);
+	// The mark sends the whole string down the grapheme-aware path.
+	expect(getStringWidth("\u0e01\u0e33e\u0301")).toBe(3);
+	expect(getStringWidth("\u0e81\u0eb3e\u0301")).toBe(3);
+});
+
 test("ASCII lowercase folds A to Z and leaves other letters", () => {
 	expect(toASCIILowercase("Box-Row_A9")).toBe("box-row_a9");
 	expect(toASCIILowercase("already-lower")).toBe("already-lower");

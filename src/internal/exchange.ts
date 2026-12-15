@@ -1002,6 +1002,8 @@ export class Exchange extends EventTarget {
 	terminalBackground: number | null;
 	// The BDSM state the terminal reported before we touched it.
 	priorBidiMode: number | null;
+	// The terminal said DECAWM was reset before we reset it.
+	autowrapWasOff: boolean;
 	graphemeClustersNegotiated: boolean;
 	overlineNegotiated: boolean;
 	// A terminal replies to DSR in ask order, so Exchange keeps cursor
@@ -1046,6 +1048,7 @@ export class Exchange extends EventTarget {
 		this.interrupted = false;
 		this.terminalBackground = null;
 		this.priorBidiMode = null;
+		this.autowrapWasOff = false;
 		this.graphemeClustersNegotiated = false;
 		this.overlineNegotiated = false;
 		this.dsrSequence = 0;
@@ -1332,6 +1335,16 @@ const MODE_SPELLINGS = {
 	// restores a saved cursor even when the alternate screen is not active
 	// (tmux and xterm both), which would teleport the queued output.
 	altScreen: {set: "\x1b[?1049h", reset: "\x1b[?1049l", panic: "\x1b[?1047l"},
+	// DECAWM off, so a row the terminal draws wider than it was measured
+	// stops at the right edge. Wrapped, the last row scrolls the screen
+	// under a frame that still describes it. After the alternate screen,
+	// whose reset restores the wrap flag kitty saved with the cursor.
+	// The reset puts back what the terminal said it had: see ownAutowrap.
+	noAutowrap: {
+		set: "\x1b[?7l",
+		reset: (exchange) => (exchange.autowrapWasOff ? "" : "\x1b[?7h"),
+		panic: false,
+	},
 	// Negotiated. A terminal that ignored the offer must not see the reset.
 	clusterWidths: {set: "\x1b[?2027h", reset: "\x1b[?2027l", panic: false},
 	// Negotiated. xterm's modifyOtherKeys at level 1, which tmux forwards
@@ -1472,7 +1485,9 @@ function spell(exchange: Exchange, name: ModeName, on: boolean): string {
 /**
  * A mode's spelling as it is written. The alternate screen keeps kitty
  * flags of its own, so entering it sets them there, and leaving it
- * resets them there and on the screen switched back to.
+ * resets them there and on the screen switched back to. Either switch
+ * can turn autowrap back on (kitty, Konsole, Terminal.app), so it goes
+ * off again after each.
  */
 function getModeEscape(
 	exchange: Exchange,
@@ -1480,11 +1495,17 @@ function getModeEscape(
 	on: boolean,
 ): string {
 	const spelling = spell(exchange, name, on);
-	if (name !== "altScreen" || exchange.keyFlags === null) {
+	if (name !== "altScreen") {
 		return spelling;
 	}
+	const autowrap = exchange.engagedModes.has("noAutowrap")
+		? spell(exchange, "noAutowrap", true)
+		: "";
+	if (exchange.keyFlags === null) {
+		return spelling + autowrap;
+	}
 	const kitty = spell(exchange, "kittyKeys", on);
-	return on ? spelling + kitty : kitty + spelling + kitty;
+	return (on ? spelling + kitty : kitty + spelling + kitty) + autowrap;
 }
 
 /** Draws the cursor as the caret asks, writing only what changed. */
@@ -1559,6 +1580,7 @@ export function restoreEngagedModes(exchange: Exchange): void {
 	exchange.keyFlags = null;
 	exchange.cursorShape = 0;
 	exchange.cursorColor = null;
+	exchange.autowrapWasOff = false;
 }
 
 export function flushExchange(exchange: Exchange): Promise<void> {
@@ -2004,6 +2026,28 @@ export function scrubProbeEcho(exchange: Exchange): void {
 		return;
 	}
 	void exchange.write("\r" + LINE_ERASE);
+}
+
+/**
+ * Turns autowrap off, asking first what it was. The answer may land after
+ * the first frame. Silence leaves the reset as autowrap on, the default.
+ */
+export function ownAutowrap(exchange: Exchange): void {
+	if (!exchange.interactive) {
+		return;
+	}
+	const answer = queryMode(exchange, "?7", "");
+	setDisplayType(exchange, "noAutowrap", true);
+	void answer.then((state) => {
+		if (state !== 2 && state !== 4) {
+			return;
+		}
+		exchange.autowrapWasOff = true;
+		const owed = getPanicState(exchange)?.owed;
+		if (owed?.has("noAutowrap")) {
+			owed.set("noAutowrap", {reset: ""});
+		}
+	});
 }
 
 /**

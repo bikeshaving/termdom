@@ -247,8 +247,9 @@ function getStringWidthFallback(str: string): number {
 	return width;
 }
 
-// Mc marks advance, unlike Mn and Me: Devanagari's vowel signs.
-const SPACING_MARK = /\p{Mc}/gu;
+// Mc marks advance, unlike Mn and Me: Devanagari's vowel signs. So do
+// Thai and Lao SARA AM, which are letters that join the cluster before.
+const SPACING_MARK = /[\p{Mc}\u0e33\u0eb3]/gu;
 
 function getGraphemeWidth(cluster: string): number {
 	if (clusterAdvances.size !== 0) {
