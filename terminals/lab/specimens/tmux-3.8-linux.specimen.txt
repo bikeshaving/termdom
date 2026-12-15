@@ -1,0 +1,24 @@
+TermDOM specimen
+
+sinhalaLetter        ශ
+sinhalaJoined        ශ්‍රී
+sinhalaBare          ශ්රී
+devanagariLetter     क
+devanagariJoined     क्‍ष
+devanagariUnjoined   क्‌ष
+devanagariBare       क्ष
+malayalamJoined      ന്‍
+malayalamBare        ന്
+bengaliJoined        র‍্য
+bengaliBare          র্য
+persianUnjoined      می‌خواهم
+persianBare          میخواهم
+
+
+
+
+
+
+
+
+
