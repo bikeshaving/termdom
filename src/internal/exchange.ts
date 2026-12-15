@@ -28,7 +28,7 @@ import {
 	type Layout,
 } from "./layout.ts";
 import {CSI_KEYS, PASTE_END, SS3_KEYS, TILDE_KEYS} from "./pty.ts";
-import {isControlByte, recordClusterAdvance} from "./text.ts";
+import {isUnwritable, recordClusterAdvance} from "./text.ts";
 import {
 	clearInterval,
 	clearTimeout,
@@ -2261,7 +2261,7 @@ function getRowStart(row: number): string {
 function createTitleEscape(text: string): string {
 	let safe = "";
 	for (const char of text) {
-		if (isControlByte(char.codePointAt(0)!)) {
+		if (isUnwritable(char.codePointAt(0)!)) {
 			continue;
 		}
 		safe += char;

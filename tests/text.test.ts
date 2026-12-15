@@ -128,3 +128,8 @@ test("ASCII lowercase folds A to Z and leaves other letters", () => {
 	expect(toASCIILowercase("XİSTANBUL")).toBe("xİstanbul");
 	expect(toASCIILowercase("café")).toBe("café");
 });
+
+test("a line or paragraph separator takes no column", () => {
+	expect(getStringWidth("\u2028")).toBe(0);
+	expect(getStringWidth("a\u2028b\u2029c")).toBe(3);
+});

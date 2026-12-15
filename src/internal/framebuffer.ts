@@ -9,7 +9,7 @@ import {
 import {
 	getGraphemes,
 	getStringWidth,
-	isControlByte,
+	isUnwritable,
 	isWidthUncertain,
 	PRINTABLE_ASCII,
 } from "./text.ts";
@@ -248,7 +248,7 @@ class FrameWriter {
 		// sequence around it and hand the rest of the string to the terminal as
 		// commands.
 		for (const char of glyphs) {
-			if (isControlByte(char.codePointAt(0)!)) {
+			if (isUnwritable(char.codePointAt(0)!)) {
 				continue;
 			}
 			safe += char;
@@ -1207,6 +1207,14 @@ function getGraphemeColumns(grapheme: string): number {
 // stays where it joins emoji.
 const INVISIBLE_IN_CLUSTER =
 	/\u034F|\u200C|\u17B4|\u17B5|\u200D(?!\p{Extended_Pictographic})/gu;
+// Tag characters spell a flag after U+1F3F4 and nothing after anything
+// else.
+const TAGS = /[\u{E0000}-\u{E007F}]/gu;
+
+function getCellText(cluster: string): string {
+	const text = cluster.replace(INVISIBLE_IN_CLUSTER, "");
+	return text.codePointAt(0) === 0x1f3f4 ? text : text.replace(TAGS, "");
+}
 
 export class CellContext {
 	grid: CellGrid;
@@ -1426,7 +1434,7 @@ export function drawText(
 		// control byte must be rejected before it takes one, or it survives
 		// to the output as a raw escape byte (injection from untrusted
 		// text).
-		if (isControlByte(char.codePointAt(0)!)) {
+		if (isUnwritable(char.codePointAt(0)!)) {
 			continue;
 		}
 
@@ -1446,7 +1454,7 @@ export function drawText(
 			context,
 			y,
 			currentX,
-			char.length > 1 ? char.replace(INVISIBLE_IN_CLUSTER, "") : char,
+			char.length > 1 ? getCellText(char) : char,
 			style,
 		);
 		currentX += width;

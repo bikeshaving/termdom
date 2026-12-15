@@ -15,6 +15,12 @@ export function isControlByte(code: number): boolean {
 	return code < 0x20 || (code >= 0x7f && code < 0xa0);
 }
 
+// What no cell or title holds: a control byte, or the line or paragraph
+// separator, which some terminals take as a line feed.
+export function isUnwritable(code: number): boolean {
+	return isControlByte(code) || code === 0x2028 || code === 0x2029;
+}
+
 // Text with each control byte but tab and line feed written as its code,
 // such as \x1b, so that printing it doesn't make the terminal act.
 export function showControlBytes(text: string): string {
@@ -63,8 +69,9 @@ export function toASCIILowercase(value: string): string {
 export const graphemeSegmenter =
 	new Intl.Segmenter("en", {granularity: "grapheme"});
 
-// Marks and format characters are what Bun.stringWidth gets wrong.
-const COMBINING = /[\p{M}\p{Cf}]/u;
+// Marks, format characters and the line separators are what
+// Bun.stringWidth gets wrong.
+const COMBINING = /[\p{M}\p{Cf}\u2028\u2029]/u;
 
 // Two generations. A hit in the young one moves nothing. When it fills
 // it becomes the old one and the previous old generation is dropped. At
@@ -261,7 +268,7 @@ function getGraphemeWidth(cluster: string): number {
 
 	const code = cluster.codePointAt(0)!;
 
-	if (isControlByte(code)) {
+	if (isUnwritable(code)) {
 		return 0;
 	}
 

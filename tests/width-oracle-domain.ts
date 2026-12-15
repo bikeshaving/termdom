@@ -33,8 +33,9 @@ export const ORACLE_CASES: Array<[string, string]> = [
 /**
  * One codepoint of the planes sweep: the oracle's width, or -1 for the
  * codepoints the models differ on by design -- surrogates, marks, format
- * and unassigned characters, conjoining jamo, runtime-probed uncertain
- * widths, and the spacing signs Bun zero-rates although they take a cell.
+ * and unassigned characters, the line and paragraph separators,
+ * conjoining jamo, runtime-probed uncertain widths, and the spacing signs
+ * Bun zero-rates although they take a cell.
  */
 export function oracleSweepWidth(
 	code: number,
@@ -45,7 +46,7 @@ export function oracleSweepWidth(
 		return -1;
 	}
 	const char = String.fromCodePoint(code);
-	if (/^[\p{M}\p{Cf}\p{Cn}\p{Co}]$/u.test(char)) {
+	if (/^[\p{M}\p{Cf}\p{Cn}\p{Co}\p{Zl}\p{Zp}]$/u.test(char)) {
 		return -1;
 	}
 	if (
