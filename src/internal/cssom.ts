@@ -8693,6 +8693,8 @@ interface MutationBatch {
 	// Elements whose class change can restyle what is under them, with
 	// whether layout is told, walked once the batch's records are read.
 	classWalks: Map<Element, boolean>;
+	// The siblings restyled for a change to one before them.
+	laterSiblings: Set<Element>;
 	// Whether a slot came or went, and the shadow trees whose nodes did:
 	// what each host holds is assigned again.
 	slotMoved: boolean;
@@ -8710,6 +8712,7 @@ function createMutationBatch(): MutationBatch {
 		invalidated: new Map(),
 		reattached: new Map(),
 		classWalks: new Map(),
+		laterSiblings: new Set(),
 		slotMoved: false,
 		rootsChanged: new Set(),
 	};
@@ -9467,11 +9470,15 @@ function handleAttributeMutation(
 			mutation.oldValue,
 		)
 	) {
+		// Each walk runs to the last sibling, so one that meets a sibling an
+		// earlier walk of the batch reached stops there: a batch that changed
+		// every child of a parent walked them n squared times.
 		for (
 			let sibling = element.nextElementSibling;
-			sibling;
+			sibling && !batch.laterSiblings.has(sibling);
 			sibling = sibling.nextElementSibling
 		) {
+			batch.laterSiblings.add(sibling);
 			invalidateSibling(cascade, sibling);
 		}
 	}
