@@ -555,6 +555,9 @@ embed.postMessage("make\r");
 embed.postMessage({type: "keydown", key: "c", ctrlKey: true});
 ```
 
+A pasted ESC reaches the program as a space, as in xterm, so pasted
+text can't end a bracketed paste and go on as typed keys.
+
 ### Events
 
 - `load`: the program started.
