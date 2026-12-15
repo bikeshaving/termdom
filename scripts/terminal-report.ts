@@ -32,6 +32,9 @@ import {
 	QUERIES,
 	type Report,
 	SPECIMEN,
+	WRAPS,
+	wrapSize,
+	wrapSpecimen,
 } from "../terminals/queries.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -86,6 +89,17 @@ async function reportXterm(): Promise<Report> {
 		advances[advance.id] = reply;
 	}
 
+	const wraps: Record<string, string> = {};
+	for (const wrap of WRAPS) {
+		reply = "";
+		const [rows, cols] = wrapSize(wraps.size ?? "");
+		await new Promise<void>((resolve) =>
+			terminal.write(wrap.bytes(rows, cols), resolve),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		wraps[wrap.id] = reply;
+	}
+
 	terminal.dispose();
 	return {
 		terminal: "xterm.js",
@@ -94,6 +108,7 @@ async function reportXterm(): Promise<Report> {
 		date: today,
 		answers,
 		advances,
+		wraps,
 	};
 }
 
@@ -230,6 +245,7 @@ async function reportThisTerminal(
 	const answers: Record<string, string> = {};
 	const advances: Record<string, string> = {};
 	const advancesClustered: Record<string, string> = {};
+	const wraps: Record<string, string> = {};
 	const observed: Record<string, boolean> = {};
 	try {
 		for (const query of QUERIES) {
@@ -247,7 +263,21 @@ async function reportThisTerminal(
 			process.stdout.write(`\x1b[2J\x1b[H${SPECIMEN}`);
 			await runObserver(observer, "specimen");
 		}
+		process.stdout.write("\x1b[2J\x1b[H");
+		wraps.size = await ask(WRAPS[0].bytes(0, 0));
+		const [rows, cols] = wrapSize(wraps.size);
+		for (const wrap of WRAPS.slice(1).filter((each) => !each.main)) {
+			wraps[wrap.id] = await ask(wrap.bytes(rows, cols));
+		}
+		if (observer !== undefined) {
+			process.stdout.write(wrapSpecimen(rows, cols));
+			await runObserver(observer, "wrap");
+			process.stdout.write("\x1b[?7h\x1b[2J\x1b[H");
+		}
 		process.stdout.write("\x1b[?1049l");
+		for (const wrap of WRAPS.filter((each) => each.main)) {
+			wraps[wrap.id] = await ask(wrap.bytes(rows, cols));
+		}
 		if (observer !== undefined) {
 			for (const observation of OBSERVATIONS) {
 				const saw = await observeWith(observer, observation);
@@ -267,7 +297,7 @@ async function reportThisTerminal(
 			}
 		}
 	} finally {
-		process.stdout.write("\x1b[?1049l");
+		process.stdout.write("\x1b[?7h\x1b[?1049l");
 		process.stdin.setRawMode(false);
 		process.stdin.pause();
 	}
@@ -280,6 +310,7 @@ async function reportThisTerminal(
 		answers,
 		advances,
 		advancesClustered,
+		wraps,
 		...((watch || observer !== undefined) && {observed}),
 	};
 }

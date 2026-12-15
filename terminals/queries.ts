@@ -214,6 +214,171 @@ export const SPECIMEN = [
 	).map((advance) => `${advance.id.padEnd(20)} ${advance.text}`),
 ].join("\r\n");
 
+/**
+ * What autowrap (DECAWM, mode 7) does at the right edge. Each is written
+ * with the screen's size known, and the terminal's replies are kept as
+ * they came: mode reports (`CSI ? 7 ; Ps $ y`) and cursor positions.
+ * Each leaves autowrap set.
+ */
+export interface Wrap {
+	id: string;
+	name: string;
+	// Asked on the main screen, as it switches screens itself.
+	main?: boolean;
+	bytes(rows: number, cols: number): string;
+}
+
+const WRAP_ROW = 5;
+const OFF = "\x1b[?7l";
+const ON = "\x1b[?7h";
+const CPR = "\x1b[6n";
+
+// The mode as the terminal reports it, then as it acts: two letters from
+// the last column end on the next row only where autowrap is set.
+function wrapState(cols: number): string {
+	return (
+		`\x1b[?7$p\x1b[${WRAP_ROW};${cols}Hab${CPR}` +
+		`\x1b[${WRAP_ROW + 1};1H \x1b[${WRAP_ROW};${cols}H \x1b[${WRAP_ROW};1H`
+	);
+}
+
+function clearRows(from: number, count: number): string {
+	let bytes = "";
+	for (let row = from; row < from + count; row++) {
+		bytes += `\x1b[${row};1H\x1b[2K`;
+	}
+	return bytes;
+}
+
+const over = (cols: number) => "x".repeat(cols + 10);
+
+export const WRAPS: Wrap[] = [
+	{id: "size", name: "The screen's size", bytes: () => `\x1b[999;999H${CPR}`},
+	{id: "found", name: "Autowrap as found", bytes: (_, cols) => wrapState(cols)},
+	{
+		id: "reset",
+		name: "Autowrap after CSI ? 7 l",
+		bytes: (_, cols) => `${OFF}${wrapState(cols)}${ON}`,
+	},
+	{
+		id: "set",
+		name: "Autowrap after CSI ? 7 h",
+		bytes: (_, cols) => `${ON}${wrapState(cols)}`,
+	},
+	{
+		id: "overLastRowOff",
+		name: "A line ten columns too long on the last row, autowrap off",
+		bytes: (rows, cols) =>
+			`${OFF}\x1b[${rows};1H${over(cols)}${CPR}${ON}\x1b[${rows};1H\x1b[2K`,
+	},
+	{
+		id: "overLastRowOn",
+		name: "A line ten columns too long on the last row, autowrap on",
+		bytes: (rows, cols) =>
+			`${ON}\x1b[${rows};1H${over(cols)}${CPR}` + clearRows(rows - 1, 2),
+	},
+	{
+		id: "overRowOff",
+		name: "A line ten columns too long, autowrap off",
+		bytes: (_, cols) =>
+			`${OFF}\x1b[${WRAP_ROW};1H${over(cols)}${CPR}${ON}` +
+			clearRows(WRAP_ROW, 2),
+	},
+	{
+		id: "wideAtEdgeOff",
+		name: "U+4E00 with one column left, then a letter, autowrap off",
+		bytes: (_, cols) =>
+			`${OFF}\x1b[${WRAP_ROW};${cols}H\u4e00${CPR}z${CPR}${ON}` +
+			clearRows(WRAP_ROW, 2),
+	},
+	{
+		id: "wideAtEdgeOn",
+		name: "U+4E00 with one column left, autowrap on",
+		bytes: (_, cols) =>
+			`${ON}\x1b[${WRAP_ROW};${cols}H\u4e00${CPR}` + clearRows(WRAP_ROW, 2),
+	},
+	{
+		id: "emojiAtEdgeOff",
+		name: "U+1F600 with one column left, then a letter, autowrap off",
+		bytes: (_, cols) =>
+			`${OFF}\x1b[${WRAP_ROW};${cols}H\u{1F600}${CPR}z${CPR}${ON}` +
+			clearRows(WRAP_ROW, 2),
+	},
+	{
+		id: "wideOverEdgeOff",
+		name: "A letter and U+4E00 with two columns left, then U+4E00, autowrap off",
+		bytes: (_, cols) =>
+			`${OFF}\x1b[${WRAP_ROW};${cols - 1}Hx${CPR}\u4e00${CPR}\u4e00${CPR}${ON}` +
+			clearRows(WRAP_ROW, 2),
+	},
+	{
+		id: "fullRowThenLineOff",
+		name: "A full row, CR LF and two letters, autowrap off",
+		bytes: (_, cols) =>
+			`${OFF}\x1b[${WRAP_ROW};1H${"x".repeat(cols)}${CPR}\r\nab${CPR}${ON}` +
+			clearRows(WRAP_ROW, 3),
+	},
+	{
+		id: "fullRowThenLineOn",
+		name: "A full row, CR LF and two letters, autowrap on",
+		bytes: (_, cols) =>
+			`${ON}\x1b[${WRAP_ROW};1H${"x".repeat(cols)}${CPR}\r\nab${CPR}` +
+			clearRows(WRAP_ROW, 3),
+	},
+	{
+		id: "fullRowThenBackOff",
+		name: "A full row, then a cursor move and a letter, autowrap off",
+		bytes: (_, cols) =>
+			`${OFF}\x1b[${WRAP_ROW};1H${"x".repeat(cols)}\x1b[${WRAP_ROW + 1};3Hy${CPR}${ON}` +
+			clearRows(WRAP_ROW, 3),
+	},
+	{
+		id: "restoredCursorAfterOff",
+		name: "Autowrap after DECSC, CSI ? 7 l, DECRC",
+		bytes: (_, cols) => `${ON}\x1b7${OFF}\x1b8${wrapState(cols)}${ON}`,
+	},
+	{
+		id: "restoredCursorAfterOn",
+		name: "Autowrap after CSI ? 7 l, DECSC, CSI ? 7 h, DECRC",
+		bytes: (_, cols) => `${OFF}\x1b7${ON}\x1b8${wrapState(cols)}${ON}`,
+	},
+	{
+		id: "alternateOff",
+		name: "Autowrap in the alternate screen after CSI ? 7 l there, and after leaving",
+		main: true,
+		bytes: (_, cols) =>
+			`${ON}\x1b[?1049h${OFF}${wrapState(cols)}\x1b[?1049l${wrapState(cols)}${ON}`,
+	},
+	{
+		id: "alternateOn",
+		name: "Autowrap after CSI ? 7 l, the alternate screen, CSI ? 7 h there, and leaving",
+		main: true,
+		bytes: (_, cols) =>
+			`${OFF}\x1b[?1049h${ON}\x1b[?1049l${wrapState(cols)}${ON}`,
+	},
+];
+
+/** The size a `size` reply gives, or 24 by 80 where there is none. */
+export function wrapSize(reply: string): [rows: number, cols: number] {
+	const match = /\x1b\[(\d+);(\d+)R/.exec(reply);
+	return match === null ? [24, 80] : [Number(match[1]), Number(match[2])];
+}
+
+// A picture of the edge with autowrap off, for what no reply says: which
+// character the last column keeps.
+export function wrapSpecimen(rows: number, cols: number): string {
+	const digits = "1234567890".repeat(cols).slice(0, cols - 1);
+	return (
+		`\x1b[2J\x1b[HTermDOM autowrap specimen${OFF}` +
+		`\x1b[3;1Hlong  ${digits.slice(6)}ABCDEFGHIJK` +
+		`\x1b[5;1Hwide at the last column\x1b[5;${cols - 3}H<<<\u4e00` +
+		`\x1b[7;1Htwo wide at the last two\x1b[7;${cols - 3}H<<\u4e00\u4e8c` +
+		`\x1b[9;1Hemoji at the last column\x1b[9;${cols - 3}H<<<\u{1F600}` +
+		`\x1b[${rows};1Hlast  ${digits.slice(6)}ABCDEFGHIJK` +
+		"\x1b[11;1H"
+	);
+}
+
 export interface Report {
 	terminal: string;
 	version: string;
@@ -226,6 +391,8 @@ export interface Report {
 	// it, and the same with mode 2027 set.
 	advances?: Record<string, string>;
 	advancesClustered?: Record<string, string>;
+	// The replies to each of WRAPS.
+	wraps?: Record<string, string>;
 	// The lab's row that made it, and the questions it was asked.
 	row?: string;
 	asked?: string;

@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 
-import {ADVANCES, OBSERVATIONS, QUERIES} from "../queries.ts";
+import {ADVANCES, OBSERVATIONS, QUERIES, WRAPS} from "../queries.ts";
 
 /**
  * Names the questions a report answers. A report made before the
@@ -12,6 +12,7 @@ export const ASKED = createHash("sha256")
 			QUERIES,
 			OBSERVATIONS.map((observation) => [observation.id, observation.does]),
 			ADVANCES,
+			WRAPS.map((wrap) => [wrap.id, wrap.bytes(24, 80)]),
 		]),
 	)
 	.digest("hex")

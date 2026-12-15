@@ -162,15 +162,19 @@ function shiftEnter(kind: Kind): number {
  * Keeps a picture of the screen beside the log: a PNG where there is a
  * display, and tmux's own text where there is none. Never an answer.
  */
-async function specimen(kind: Kind, dir: string): Promise<number> {
+async function specimen(
+	kind: Kind,
+	dir: string,
+	name = "specimen",
+): Promise<number> {
 	// Time for the terminal to draw what was just written.
 	await sleep(1500);
-	const png = join(dir, "specimen.png");
+	const png = join(dir, `${name}.png`);
 	if (kind === "x11") {
 		// A PPM where this netpbm has no pnmtopng that works.
 		const ppm = screenshot(kind);
 		if (ppm !== undefined && ppm.length > 0) {
-			const kept = join(dir, "specimen.ppm");
+			const kept = join(dir, `${name}.ppm`);
 			writeFileSync(kept, ppm);
 			run("sh", ["-c", `pnmtopng "${kept}" > "${png}"`]);
 		}
@@ -180,7 +184,7 @@ async function specimen(kind: Kind, dir: string): Promise<number> {
 		run("screencapture", ["-x", png]);
 	} else {
 		writeFileSync(
-			join(dir, "specimen.txt"),
+			join(dir, `${name}.txt`),
 			run("tmux", [...TMUX, "capture-pane", "-p"]).out,
 		);
 	}
@@ -194,6 +198,8 @@ const [kind, log, observation] = process.argv.slice(2) as [
 ];
 const status = observation === "specimen"
 	? await specimen(kind, dirname(log))
+	: observation === "wrap"
+	? await specimen(kind, dirname(log), "wrap")
 	: observation === "title"
 	? await title(kind)
 	: observation === "clipboard"

@@ -118,6 +118,9 @@ function normal(report: Report): Record<string, string> {
 	for (const [id, answer] of Object.entries(report.advancesClustered ?? {})) {
 		answers[`clustered advance ${id}`] = answer;
 	}
+	for (const [id, answer] of Object.entries(report.wraps ?? {})) {
+		answers[`wrap ${id}`] = answer;
+	}
 	return answers;
 }
 
