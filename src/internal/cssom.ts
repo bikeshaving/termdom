@@ -2095,8 +2095,10 @@ function domException(
 // Registered per sheet rather than exposed on it, so a rule can reach
 // its sheet's consumer without the sheet exposing a method authors
 // should not see.
-const sheetNotifiers =
-	new WeakMap<CSSStyleSheet, (appended?: CSSRule) => void>();
+const sheetNotifiers = new WeakMap<
+	CSSStyleSheet,
+	(added?: CSSRule, first?: boolean) => void
+>();
 
 // A rule tells its sheet when it changes, and a rule being built changes
 // as it is filled in. Those changes are the sheet's own construction, so
@@ -2105,14 +2107,15 @@ const sheetNotifiers =
 // had started.
 const sheetsBeingBuilt = new WeakSet<CSSStyleSheet>();
 
-// `appended` is the rule the change put after the sheet's others, when
-// that is all the change was.
+// `added` is the rule the change put after the sheet's others, or
+// before them when `first`, when that is all the change was.
 function sheetChanged(
 	sheet: CSSStyleSheet | null | undefined,
-	appended?: CSSRule,
+	added?: CSSRule,
+	first?: boolean,
 ): void {
 	if (sheet && !sheetsBeingBuilt.has(sheet)) {
-		sheetNotifiers.get(sheet)?.(appended);
+		sheetNotifiers.get(sheet)?.(added, first);
 	}
 }
 
@@ -3819,14 +3822,16 @@ class CSSStyleSheet {
 		checkRuleOrder(this, inserted, index);
 		slots.rules.splice(index, 0, inserted);
 		syncIndexed(slots.ruleList);
+		const last = index === slots.rules.length - 1;
 		sheetChanged(
 			this,
-			index === slots.rules.length - 1 &&
+			(last || index === 0) &&
 				(implementsInterface(inserted, CSSStyleRule) ||
 					implementsInterface(inserted, CSSMediaRule) ||
 					implementsInterface(inserted, CSSSupportsRule))
 				? inserted
 				: undefined,
+			!last,
 		);
 		return index;
 	}
@@ -4528,7 +4533,7 @@ function getSheet(element: Element): CSSStyleSheet {
 	let sheet = elementSheets.get(element);
 	if (!sheet) {
 		sheet = new CSSStyleSheet({}, element);
-		sheetNotifiers.set(sheet, (appended) => {
+		sheetNotifiers.set(sheet, (added, first) => {
 			const cascade = getTreeCascade(element);
 			if (!cascade) {
 				return;
@@ -4539,7 +4544,7 @@ function getSheet(element: Element): CSSStyleSheet {
 			if (isShadowRoot(root)) {
 				syncShadowRoot(cascade, root);
 			} else if (
-				appended === undefined || !cascade.ruleAppended(sheet!, appended)
+				added === undefined || !cascade.ruleAdded(sheet!, added, first === true)
 			) {
 				cascade.stylesheetEdited();
 			}
@@ -7620,6 +7625,8 @@ interface ParsedCSSRule {
 	// The document's sheet that holds this rule, itself or through an
 	// @import. Document rules that tie in the cascade rank by it.
 	documentSheet?: CSSStyleSheet;
+	// Where the rule is among its sheet's: greater for a later one.
+	order?: number;
 
 	// Dot-joined through every enclosing @layer. Null for a rule in no
 	// layer.
@@ -8060,7 +8067,11 @@ export class Cascade {
 	sheetsEdited: boolean;
 	// Rules put after their sheets' others since the last parse, which
 	// read them alone.
-	appendedRules: CSSRule[];
+	// With `first`, the rule went before its sheet's others.
+	appendedRules: Array<{rule: CSSRule; first: boolean}>;
+	// The greatest and least of the numbers that order a sheet's rules.
+	lastOrder: number;
+	firstOrder: number;
 	// Every element holding a pseudo-element node, so a sheet change
 	// reconsiders them without walking the document.
 	pseudoHosts: Set<Element>;
@@ -8237,6 +8248,8 @@ export class Cascade {
 		this.boxesPredateParse = false;
 		this.sheetsEdited = false;
 		this.appendedRules = [];
+		this.lastOrder = 0;
+		this.firstOrder = 0;
 		this.parsing = false;
 		this.pseudoHosts = new Set();
 		this.pseudoElementsPending = false;
@@ -8620,7 +8633,7 @@ export class Cascade {
 	// row: the sheets parse at the next read, and the boxes are rebuilt
 	// once, before the next layout.
 	// False where the rule cannot be read alone, and the sheets parse again.
-	ruleAppended(sheet: CSSStyleSheet, rule: CSSRule): boolean {
+	ruleAdded(sheet: CSSStyleSheet, rule: CSSRule, first: boolean): boolean {
 		if (this.parsing) {
 			return true;
 		}
@@ -8631,7 +8644,7 @@ export class Cascade {
 		) {
 			return false;
 		}
-		this.appendedRules.push(rule);
+		this.appendedRules.push({rule, first});
 		return true;
 	}
 
@@ -10341,6 +10354,10 @@ function flushCascadeStyle(cascade: Cascade): void {
  * otherwise throws, naming it.
  */
 export function checkStylesFromScratch(cascade: Cascade): void {
+	// As layout does before it reads a style.
+	if (cascade.appendedRules.length > 0) {
+		parseStylesheetsIfStale(cascade);
+	}
 	// What layout reads: a control whose appearance changed restyles its
 	// parts as layout begins.
 	settleAppearances(cascade);
@@ -12265,6 +12282,7 @@ function parseDocumentSheet(cascade: Cascade, sheet: CSSStyleSheet): void {
 	const rules = cascade.parsedRules;
 	for (let index = start; index < rules.length; index++) {
 		rules[index].documentSheet = sheet;
+		rules[index].order = ++cascade.lastOrder;
 	}
 }
 
@@ -12320,8 +12338,8 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	return true;
 }
 
-// Rules a page inserts after a sheet's others, as a library that writes
-// its styles a rule at a time does, are read alone and filed among the
+// Rules a page inserts after a sheet's others or before them, as a
+// library that writes its styles a rule at a time does, are read alone and filed among the
 // rest as an added sheet's are. Each read between two inserts parsed
 // every sheet again.
 function readAppendedRules(cascade: Cascade): boolean {
@@ -12331,7 +12349,7 @@ function readAppendedRules(cascade: Cascade): boolean {
 	const layers = cascade.layerPaths.length;
 	const anonymousLayers = cascade.anonymousLayers;
 	const before = cascade.parsedRules.length;
-	for (const rule of appended) {
+	for (const {rule, first} of appended) {
 		const sheet = rule.parentStyleSheet;
 		if (sheet === null || !sheets.has(sheet)) {
 			return false;
@@ -12342,8 +12360,14 @@ function readAppendedRules(cascade: Cascade): boolean {
 		const start = cascade.parsedRules.length;
 		parseRule(cascade, rule, undefined, undefined, UNCONDITIONAL);
 		const rules = cascade.parsedRules;
+		if (first) {
+			cascade.firstOrder -= rules.length - start;
+		}
 		for (let index = start; index < rules.length; index++) {
 			rules[index].documentSheet = sheet;
+			rules[index].order = first
+				? cascade.firstOrder + index - start
+				: ++cascade.lastOrder;
 		}
 	}
 	if (
@@ -12368,7 +12392,8 @@ function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 	const compare = (a: ParsedCSSRule, b: ParsedCSSRule): number =>
 		compareRules(a, b) ||
 		(a.documentSheet && b.documentSheet
-			? positions.get(a.documentSheet)! - positions.get(b.documentSheet)!
+			? positions.get(a.documentSheet)! - positions.get(b.documentSheet)! ||
+				a.order! - b.order!
 			: 0);
 	if (rankRules(cascade, before)) {
 		cascade.parsedRules.sort(compare);
@@ -14149,6 +14174,8 @@ function parseAllStylesheets(cascade: Cascade): void {
 	cascade.hasAnswers = new WeakMap();
 	cascade.stylesheetsDirty = false;
 	cascade.appendedRules = [];
+	cascade.lastOrder = 0;
+	cascade.firstOrder = 0;
 	cascade.layerPaths = [];
 	cascade.anonymousLayers = 0;
 	takeStyleTrees(document as unknown as DOMDocument);
