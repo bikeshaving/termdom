@@ -120,6 +120,7 @@
 		"fullRowThenBackOff": "\u001b[6;4R",
 		"restoredCursorAfterOff": "\u001b[?7;2$y\u001b[5;80R",
 		"restoredCursorAfterOn": "\u001b[?7;1$y\u001b[6;2R",
+		"alternateKeeps": "\u001b[?7;2$y\u001b[5;80R\u001b[?7;2$y\u001b[5;80R",
 		"alternateOff": "\u001b[?7;2$y\u001b[5;80R\u001b[?7;2$y\u001b[5;80R",
 		"alternateOn": "\u001b[?7;1$y\u001b[6;2R"
 	},
@@ -128,5 +129,5 @@
 		"clipboard": false,
 		"modifyOtherKeys": false
 	},
-	"asked": "e9324fa54c33"
+	"asked": "e57d20e5460a"
 }

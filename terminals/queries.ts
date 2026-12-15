@@ -343,6 +343,13 @@ export const WRAPS: Wrap[] = [
 		bytes: (_, cols) => `${OFF}\x1b7${ON}\x1b8${wrapState(cols)}${ON}`,
 	},
 	{
+		id: "alternateKeeps",
+		name: "Autowrap in the alternate screen after CSI ? 7 l before it, and after leaving",
+		main: true,
+		bytes: (_, cols) =>
+			`${OFF}\x1b[?1049h${wrapState(cols)}\x1b[?1049l${wrapState(cols)}${ON}`,
+	},
+	{
 		id: "alternateOff",
 		name: "Autowrap in the alternate screen after CSI ? 7 l there, and after leaving",
 		main: true,

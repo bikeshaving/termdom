@@ -82,6 +82,7 @@
 		"fullRowThenBackOff": "\u001b[6;4R",
 		"restoredCursorAfterOff": "\u001b[?7;2$y\u001b[5;81R",
 		"restoredCursorAfterOn": "\u001b[?7;1$y\u001b[6;2R",
+		"alternateKeeps": "\u001b[?7;2$y\u001b[5;81R\u001b[?7;2$y\u001b[5;81R",
 		"alternateOff": "\u001b[?7;2$y\u001b[5;81R\u001b[?7;2$y\u001b[5;81R",
 		"alternateOn": "\u001b[?7;1$y\u001b[6;2R"
 	}
