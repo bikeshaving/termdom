@@ -45,6 +45,11 @@ const simple = fc.oneof(
 		":has(:checked)",
 		":has(:focus)",
 		":has(:hover)",
+		":nth-child(1 of [class])",
+		":nth-last-child(1 of [class~=\"b\"])",
+		":is(div [class~=\"b\"])",
+		":is([class~=\"c\"] *, .a [class])",
+		":not(p [class~=\"a\"])",
 	),
 );
 
