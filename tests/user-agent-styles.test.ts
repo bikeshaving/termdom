@@ -339,3 +339,23 @@ test("a list item the user-agent sheet makes of another element draws its marker
 	expect(rows(terminal, 1)[0]).toBe("• one");
 	dom.dispose();
 });
+
+test("rules inserted into the user agent sheet are read once, at the next read", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	dom.document.head.innerHTML = `<style>${
+		Array.from({length: 2000}, (_, index) => `.c${index} .d { margin: 1px }`).join("\n")
+	}</style>`;
+	dom.document.body.innerHTML = "<p class=\"late\">text</p>";
+	const paragraph = dom.document.querySelector("p")!;
+	expect(dom.window.getComputedStyle(paragraph).color).not.toBe("rgb(1, 2, 3)");
+	const sheet = dom.userAgentStyleSheet;
+	const started = performance.now();
+	for (let index = 0; index < 200; index++) {
+		sheet.insertRule(`.u${index} { color: blue }`, sheet.cssRules.length);
+	}
+	sheet.insertRule(".late { color: rgb(1, 2, 3) }", sheet.cssRules.length);
+	expect(dom.window.getComputedStyle(paragraph).color).toBe("rgb(1, 2, 3)");
+	// A parse for each insert took over ten seconds.
+	expect(performance.now() - started).toBeLessThan(3000);
+	await dom.dispose();
+});
