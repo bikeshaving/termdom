@@ -328,3 +328,46 @@ test("an rtl block lays inline-blocks out right to left", () => {
 	expect(span("second")).toEqual([0, 60]);
 	dom.dispose();
 });
+
+test("a line or paragraph separator breaks the line and is never written", async () => {
+	const LS = "\u2028";
+	const PS = "\u2029";
+	const RLO = "\u202e";
+	const LRI = "\u2066";
+	const terminal = new MockProcess({cols: 40, rows: 6});
+	const wire = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport});
+	const p = dom.document.createElement("p");
+	p.textContent = `left${RLO}RIGHT${LS}next${LRI}iso end${PS}last`;
+	const pre = dom.document.createElement("pre");
+	pre.textContent = `a${LS}b${PS}c`;
+	dom.document.body.append(p, pre);
+	dom.document.title = `one${LS}two${PS}three`;
+	await dom.attach();
+	await nextFrame(dom);
+	const lines = terminal
+		.getPlainText()
+		.split("\n")
+		.map((line) => line.trimEnd());
+	expect(lines.slice(0, 3)).toEqual(["leftTHGIR", "nextiso end", "last"]);
+	expect(wire()).toContain("\x1b]2;onetwothree\x07");
+	for (const unwritten of [LS, PS, RLO, LRI]) {
+		expect(wire().includes(unwritten)).toBe(false);
+	}
+	await dom.dispose();
+});
+
+test("tag characters reach the terminal only in a flag", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 4});
+	const wire = captureRawOutput(terminal);
+	const dom = new TermDOM({transport: terminal.transport});
+	const flag = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
+	dom.document.body.textContent = `a\u{E0041}\u{E0042}b ${flag}`;
+	await dom.attach();
+	await nextFrame(dom);
+	expect(wire()).toContain(flag);
+	const tags = new RegExp("[\\u{E0000}-\\u{E007F}]", "u");
+	expect(tags.test(wire().replace(flag, ""))).toBe(false);
+	expect(wire()).toContain("ab");
+	await dom.dispose();
+});
