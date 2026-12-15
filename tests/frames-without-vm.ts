@@ -50,6 +50,11 @@ process.stdout.write(
 	JSON.stringify({
 		realms: canCreateRealms(),
 		postMessage: typeof frame.postMessage,
+		builtins:
+			frame.JSON === JSON &&
+			frame.Object === Object &&
+			frame.parseInt === parseInt &&
+			frame.globalThis === frame,
 		parent: frame.parent === dom.window,
 		top: frame.top === dom.window,
 		frameElement: frame.frameElement === iframe,

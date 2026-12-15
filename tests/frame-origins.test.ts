@@ -324,6 +324,7 @@ const bun = (globalThis as {Bun?: unknown}).Bun === undefined
 		expect(JSON.parse(output)).toEqual({
 			realms: false,
 			postMessage: "function",
+			builtins: true,
 			parent: true,
 			top: true,
 			frameElement: true,

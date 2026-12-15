@@ -62,6 +62,72 @@ export const WINDOW_CLASSES = {
 	Path2D,
 } as unknown as Readonly<Record<string, Constructor>>;
 
+// The properties ECMAScript gives a global object, but for globalThis.
+const ECMASCRIPT_GLOBALS = [
+	"Infinity",
+	"NaN",
+	"undefined",
+	"eval",
+	"isFinite",
+	"isNaN",
+	"parseFloat",
+	"parseInt",
+	"decodeURI",
+	"decodeURIComponent",
+	"encodeURI",
+	"encodeURIComponent",
+	"escape",
+	"unescape",
+	"AggregateError",
+	"Array",
+	"ArrayBuffer",
+	"BigInt",
+	"BigInt64Array",
+	"BigUint64Array",
+	"Boolean",
+	"DataView",
+	"Date",
+	"Error",
+	"EvalError",
+	"FinalizationRegistry",
+	"Float16Array",
+	"Float32Array",
+	"Float64Array",
+	"Function",
+	"Int8Array",
+	"Int16Array",
+	"Int32Array",
+	"Iterator",
+	"Map",
+	"Number",
+	"Object",
+	"Promise",
+	"Proxy",
+	"RangeError",
+	"ReferenceError",
+	"RegExp",
+	"Set",
+	"SharedArrayBuffer",
+	"String",
+	"Symbol",
+	"SyntaxError",
+	"TypeError",
+	"Uint8Array",
+	"Uint8ClampedArray",
+	"Uint16Array",
+	"Uint32Array",
+	"URIError",
+	"WeakMap",
+	"WeakRef",
+	"WeakSet",
+	"Atomics",
+	"JSON",
+	"Math",
+	"Reflect",
+	"Intl",
+	"WebAssembly",
+];
+
 // A window starts with its interfaces and the timers any script expects
 // to find. The display fills in the rest (sizing, scrolling, animation
 // frames, the clipboard) as it mounts the document. A frame's window in a
@@ -237,6 +303,30 @@ export function buildWindow(
 				name,
 				value as (...args: never[]) => unknown,
 			);
+		}
+	}
+	// A frame's window with no realm of its own has this realm's built-ins,
+	// as a global object has: a page takes JSON from a new frame to have
+	// one nothing has patched.
+	if (realm === null && frame !== null) {
+		const engine = globalThis as Record<string, unknown>;
+		for (const name of ECMASCRIPT_GLOBALS) {
+			if (name in engine && !(name in window)) {
+				Object.defineProperty(window, name, {
+					value: engine[name],
+					writable: true,
+					enumerable: false,
+					configurable: true,
+				});
+			}
+		}
+		if (!("globalThis" in window)) {
+			Object.defineProperty(window, "globalThis", {
+				value: window,
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
 		}
 	}
 	prepareClasses(Object.values(WINDOW_CLASSES));
