@@ -2104,6 +2104,21 @@ const sheetNotifiers = new WeakMap<CSSStyleSheet, (added?: CSSRule) => void>();
 // had started.
 const sheetsBeingBuilt = new WeakSet<CSSStyleSheet>();
 
+// The rules no style is read from: a page that adds its @keyframes one
+// at a time had every sheet parsed again, and the document restyled,
+// for each.
+function stylesNothing(rule: CSSRule): boolean {
+	return (
+		implementsInterface(rule, CSSKeyframesRule) ||
+		implementsInterface(rule, CSSFontFaceRule) ||
+		implementsInterface(rule, CSSPageRule) ||
+		implementsInterface(rule, CSSCounterStyleRule) ||
+		implementsInterface(rule, CSSPropertyRule) ||
+		implementsInterface(rule, CSSFontPaletteValuesRule) ||
+		implementsInterface(rule, CSSFontFeatureValuesRule)
+	);
+}
+
 // `added` is the rule the change put among the sheet's others, when
 // that is all the change was.
 function sheetChanged(
@@ -3818,6 +3833,9 @@ class CSSStyleSheet {
 		checkRuleOrder(this, inserted, index);
 		slots.rules.splice(index, 0, inserted);
 		syncIndexed(slots.ruleList);
+		if (stylesNothing(inserted)) {
+			return index;
+		}
 		sheetChanged(
 			this,
 			implementsInterface(inserted, CSSStyleRule) ||
@@ -3864,7 +3882,9 @@ class CSSStyleSheet {
 		detachRule(removed);
 		slots.rules.splice(index, 1);
 		syncIndexed(slots.ruleList);
-		sheetChanged(this);
+		if (!stylesNothing(removed)) {
+			sheetChanged(this);
+		}
 	}
 
 	// The legacy IE spellings, defined in terms of the modern pair.
