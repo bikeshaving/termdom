@@ -3993,15 +3993,17 @@ function checkRuleOrder(
 		implementsInterface(other, CSSImportRule) ||
 		implementsInterface(other, CSSNamespaceRule);
 	const sheetSlots = _(sheet);
-	const before = sheetSlots.rules.slice(0, index);
-	const after = sheetSlots.rules.slice(index);
+	const {rules} = sheetSlots;
 	if (implementsInterface(rule, CSSImportRule)) {
+		const before = rules.slice(0, index);
 		if (before.some((other) => !(implementsInterface(other, CSSImportRule)))) {
 			hierarchy();
 		}
 		return;
 	}
 	if (implementsInterface(rule, CSSNamespaceRule)) {
+		const before = rules.slice(0, index);
+		const after = rules.slice(index);
 		if (before.some((other) => !prelude(other))) {
 			hierarchy();
 		}
@@ -4017,8 +4019,17 @@ function checkRuleOrder(
 		}
 		return;
 	}
-	if (after.some(prelude)) {
-		hierarchy();
+	// An @import or @namespace stands only among a sheet's first rules,
+	// with nothing but @layer statements between them. Reading every rule
+	// after the index cost a sheet of thousands its length at each insert
+	// near its start.
+	for (let at = index; at < rules.length; at++) {
+		if (prelude(rules[at])) {
+			hierarchy();
+		}
+		if (!implementsInterface(rules[at], CSSLayerStatementRule)) {
+			return;
+		}
 	}
 }
 
@@ -12434,6 +12445,28 @@ function getOrderBetween(
 	return before < order && order < after ? order : null;
 }
 
+// Whole numbers again for a sheet's rules, in the order they have. Rules
+// inserted one after another at one place halve the room between two
+// numbers, and some fifty of them use it up: parsing every sheet again
+// then, and restyling the page, cost a sheet of thousands of rules a
+// second for every fifty inserted.
+function renumberRules(cascade: Cascade, sheet: CSSStyleSheet): void {
+	const renumbered = new Map<number, number>();
+	let next = 0;
+	for (const rule of _(sheet).rules) {
+		const order = cascade.ruleOrders.get(rule);
+		if (order !== undefined) {
+			renumbered.set(order, ++next);
+			cascade.ruleOrders.set(rule, next);
+		}
+	}
+	for (const rule of cascade.parsedRules) {
+		if (rule.documentSheet === sheet && rule.order !== undefined) {
+			rule.order = renumbered.get(rule.order) ?? rule.order;
+		}
+	}
+}
+
 // The sheets in `sheets` that `parsed` does not hold, or null when one of
 // `parsed` left or moved. A page that keeps a <style> in its body and
 // appends more to its head adds each one before that body style.
@@ -12505,7 +12538,11 @@ function readAppendedRules(cascade: Cascade): boolean {
 		if (sheet.disabled || !readMedia(cascade, sheet.media.mediaText)) {
 			continue;
 		}
-		const order = getOrderBetween(cascade, sheet, rule);
+		let order = getOrderBetween(cascade, sheet, rule);
+		if (order === null) {
+			renumberRules(cascade, sheet);
+			order = getOrderBetween(cascade, sheet, rule);
+		}
 		if (order === null) {
 			return false;
 		}
@@ -14533,10 +14570,6 @@ function fileFreshRules(
 		shiftRuleIndex(index, merged, fresh, at);
 	}
 	cascade.parsedRules = merged;
-	if (compare !== compareRules) {
-		fileRulesByPseudoElement(cascade);
-		return;
-	}
 	// Only the lists the fresh rules join are merged again.
 	const freshByType = new Map<string, ParsedCSSRule[]>();
 	for (const rule of fresh) {
