@@ -8938,7 +8938,8 @@ function getHasNames(cascade: Cascade): HasNames | null {
 // time answers as changed, so a class toggled on a leaf restyled every
 // ancestor a :has() could be tested on, and so the page.
 function changesHasAnswer(mutation: MutationRecord, named: HasNames): boolean {
-	const name = mutation.attributeName!;
+	// Folded as the names are: outside HTML an attribute keeps its case.
+	const name = toASCIILowercase(mutation.attributeName!);
 	if (mutation.attributeNamespace !== null || named.attributes.has(name)) {
 		return true;
 	}
@@ -13714,7 +13715,8 @@ function changeReachesLaterSiblings(
 			(id !== null && keys.has(`#${id}`)) ||
 			keys.has("[id]");
 	}
-	return keys.has(`[${attributeName.slice(attributeName.indexOf(":") + 1)}]`);
+	const local = attributeName.slice(attributeName.indexOf(":") + 1);
+	return keys.has(`[${local}]`) || keys.has(`[${toASCIILowercase(local)}]`);
 }
 
 // Whether a compound the keys describe could name the element.

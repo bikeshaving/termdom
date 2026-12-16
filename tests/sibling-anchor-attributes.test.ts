@@ -134,3 +134,24 @@ test("a class no rule reads restyles no later sibling, beside :has() and `of S` 
 	).toEqual(["t"]);
 	await dom.dispose();
 });
+
+test("an attribute that keeps its case outside HTML restyles what reads it", async () => {
+	const rules = ["svg:has([data-Foo]) rect", "[data-Foo] ~ rect"];
+	for (const selector of rules) {
+		const dom = await mount(
+			`${selector} { color: rgb(255, 0, 0) }`,
+			"<svg><g id=t></g><rect></rect></svg>",
+		);
+		const rect = dom.document.querySelector("rect")!;
+		const color = () => dom.window.getComputedStyle(rect).color;
+		const plain = color();
+		dom.document.getElementById("t")!.setAttribute("data-Foo", "1");
+		expect({selector, color: color()}).toEqual({
+			selector,
+			color: "rgb(255, 0, 0)",
+		});
+		dom.document.getElementById("t")!.removeAttribute("data-Foo");
+		expect({selector, color: color()}).toEqual({selector, color: plain});
+		await dom.dispose();
+	}
+});
