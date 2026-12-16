@@ -2397,8 +2397,13 @@ function hasMatch(
 			asked = new Map();
 			state.hasAsked.set(element, asked);
 		}
+		// The first answer stays until the anchor is asked again for a
+		// change, so one given between a change and that asking, to style
+		// the changed element, does not pass for the answer before it.
 		if (cacheable && !hostOfShadow) {
-			asked.set(inner, result);
+			if (!asked.has(inner)) {
+				asked.set(inner, result);
+			}
 		} else {
 			asked.set(HAS_NOT_KEPT, true);
 		}

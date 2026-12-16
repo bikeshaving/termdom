@@ -63,6 +63,18 @@ const CASES: Array<[string, string, string]> = [
 		"<div><b id=t><i class=z>t</i></b><p>x</p></div>",
 		"z",
 	],
+	// The sibling counted is above `.k`, not under it.
+	[
+		".k main :is(:nth-child(1 of .b) i) { color: rgb(255, 0, 0) }",
+		"<div><span id=t>t</span><section class=b><div class=k><main><i>x</i></main></div></section></div>",
+		"b",
+	],
+	// Counted from the end, the change is after the siblings it restyles.
+	[
+		"p:nth-last-child(1 of .k) { color: rgb(255, 0, 0) }",
+		"<div><p class=k>x</p><p class=k>y</p><b id=t>t</b></div>",
+		"k",
+	],
 ];
 
 function read(dom: TermDOM): string {

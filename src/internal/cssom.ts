@@ -8718,6 +8718,7 @@ interface MutationBatch {
 	classWalks: Map<Element, boolean>;
 	// The siblings restyled for a change to one before them.
 	laterSiblings: Set<Element>;
+	earlierSiblings: Set<Element>;
 	// Whether a slot came or went, and the shadow trees whose nodes did:
 	// what each host holds is assigned again.
 	slotMoved: boolean;
@@ -8736,6 +8737,7 @@ function createMutationBatch(): MutationBatch {
 		reattached: new Map(),
 		classWalks: new Map(),
 		laterSiblings: new Set(),
+		earlierSiblings: new Set(),
 		slotMoved: false,
 		rootsChanged: new Set(),
 	};
@@ -8876,7 +8878,7 @@ function invalidateHasAnchors(
 			start !== null &&
 			!walk.under(start)
 		) {
-			forgetHasAnswers(cascade);
+			forgetHasAnswersUnder(cascade, start);
 			invalidateOnce(cascade, batch, start);
 		}
 		if (start !== null) {
@@ -9417,15 +9419,27 @@ function handleAttributeMutation(
 	}
 	// `.on ~ .light` matches a FOLLOWING sibling whose cached
 	// styles know nothing of this change.
+	const siblingIndex = getSiblingRuleIndex(cascade, element);
 	if (
 		changeReachesLaterSiblings(
 			cascade,
-			getSiblingRuleIndex(cascade, element),
+			siblingIndex,
 			element,
 			mutation.attributeName!,
 			mutation.oldValue,
 		)
 	) {
+		// :nth-last-child(n of S) counts the siblings after its element.
+		for (
+			let sibling = siblingIndex!.anchorsFromEnd
+				? element.previousElementSibling
+				: null;
+			sibling && !batch.earlierSiblings.has(sibling);
+			sibling = sibling.previousElementSibling
+		) {
+			batch.earlierSiblings.add(sibling);
+			invalidateSibling(cascade, sibling);
+		}
 		// Each walk runs to the last sibling, so one that meets a sibling an
 		// earlier walk of the batch reached stops there: a batch that changed
 		// every child of a parent walked them n squared times.
@@ -9916,6 +9930,28 @@ function forgetHasAnswers(cascade: Cascade): void {
 	cascade.hasResults = null;
 }
 
+// The answers of a subtree that restyles whole, its shadow trees with it.
+// The rest of the document keeps its own, which nothing else would file
+// again.
+function forgetHasAnswersUnder(cascade: Cascade, top: Element): void {
+	cascade.hasResults = null;
+	for (
+		let node: Element | null = top;
+		node !== null;
+		node = nextElementUnder(node, top)
+	) {
+		cascade.hasAsked.delete(node as unknown as DOMElement);
+		const shadow = getShadowRoot(node);
+		for (
+			let child = shadow?.firstElementChild ?? null;
+			child !== null;
+			child = child.nextElementSibling
+		) {
+			forgetHasAnswersUnder(cascade, child as Element);
+		}
+	}
+}
+
 // Whether the element answers any :has() otherwise than it last did.
 function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
 	if (getReachingScopeRules(cascade, element).some((rules) =>
@@ -9947,7 +9983,9 @@ function forgetShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 	dropScopedRules(cascade, root);
 	cascade.summary.siblingRuleIndexes.delete(root);
 	cascade.summary.scopeRules.delete(root);
-	forgetHasAnswers(cascade);
+	// The answers given stay: no element outside the tree is styled again
+	// to file them.
+	cascade.hasResults = null;
 }
 
 // A tree's rules, wherever the cascade files them: the pseudo-element rules
@@ -10595,9 +10633,7 @@ function addClassSubjects(
 
 // A state that follows one element and its flat-tree ancestors, :hover or
 // :active, moved from one chain to another. Only the elements on one
-// chain and not the other changed. The :has() anchors the change can
-// reach say what they answer before `apply` moves the state, so one asked
-// for the first time compares with that, not with nothing.
+// chain and not the other changed.
 function chainStateChange(
 	cascade: Cascade,
 	previous: Element | null,
@@ -13522,6 +13558,9 @@ interface SiblingRuleIndex {
 	// siblings counted: any attribute may be one S reads, but only on an
 	// element with those above it.
 	anchorsUnder: Uint32Array[];
+	// Whether a rule counts `of S` from the end, so that a change to one
+	// sibling changes what those before it match too.
+	anchorsFromEnd: boolean;
 	// What a compound testing :empty could name, the one test of an
 	// element its children coming or going can change.
 	empty: SiblingKeys;
@@ -13566,6 +13605,7 @@ function copySiblingRuleIndex(
 		anchorsUniversal: index?.anchorsUniversal ?? false,
 		anchorStates: index?.anchorStates ?? false,
 		anchorsUnder: [...index?.anchorsUnder ?? []],
+		anchorsFromEnd: index?.anchorsFromEnd ?? false,
 		empty: copySiblingKeys(index?.empty),
 	};
 }
@@ -15945,10 +15985,20 @@ function indexReachingKeys(
 			compound.pseudoClasses.some((pseudoClass) =>
 				pseudoClass.name.startsWith("nth-") && pseudoClass.args.length > 0);
 		if (written.some(countsOf)) {
+			index.anchorsFromEnd ||= written.some((compound) =>
+				compound.pseudoClasses.some(
+					(pseudoClass) =>
+						pseudoClass.name.startsWith("nth-last-") &&
+					pseudoClass.args.length > 0,
+				));
 			// The siblings counted have the ancestors of the first compound
-			// that counts them, which the compounds before it name.
+			// that counts them, which the compounds before it name. One
+			// counted inside an argument, as in `:is(:nth-child(1 of .b) i)`,
+			// is above the rule's compounds, under none of them.
 			const first = compounds.findIndex((nested) => nested.some(countsOf));
-			const above = first === -1 || complex.host
+			const inArgument = written.some((compound) =>
+				countsOf(compound) && !complex.compounds.includes(compound));
+			const above = first === -1 || complex.host || inArgument
 				? undefined
 				: getAncestorBits({
 					...complex,
