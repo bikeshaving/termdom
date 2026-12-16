@@ -39,6 +39,21 @@ export const QUERIES: Query[] = [
 		name: "Kitty graphics placeholders",
 		bytes: "\x1b_Ga=q,i=32,e=T,U=1\x1b\\",
 	},
+	// What settles it where no feature query is answered, and what
+	// TermDOM asks: a transparent pixel placed for placeholders, three
+	// cells wide, between two cursor reports. A terminal that draws
+	// placeholders answers OK and leaves the cursor. One that does not
+	// know U=1 places the image at the cursor and moves past it, or
+	// refuses the placement. The image is freed and the cursor put back.
+	{
+		id: "kittyVirtualPlacement",
+		name: "Kitty graphics virtual placement",
+		bytes:
+			"\x1b7\r\x1b[6n" +
+			"\x1b_Gi=16777214,a=t,f=32,s=1,v=1,q=2;AAAAAA==\x1b\\" +
+			"\x1b_Gi=16777214,a=p,U=1,c=3,r=1\x1b\\" +
+			"\x1b[6n\x1b_Ga=d,d=I,i=16777214,q=2\x1b\\\x1b8",
+	},
 	{
 		id: "overline",
 		name: "The overline just set",

@@ -7,6 +7,9 @@ export type Detect =
 	{mode: number; standard?: true} |
 	{answers: string} |
 	{answerHas: [query: string, text: string]} |
+	// Kitty's Unicode placeholders: named in the feature query's answer,
+	// or a virtual placement answered OK with the cursor left in place.
+	{placeholders: true} |
 	{rgb: true} |
 	// Set, then asked back. A terminal that does not say it back may
 	// still have it, so that settles nothing.
@@ -510,7 +513,7 @@ printf '\033[>4m'`,
 			"Terminal graphics protocol, querying support for protocol features",
 			"https://sw.kovidgoyal.net/kitty/graphics-protocol/#graphics-query-features",
 		],
-		does: "Asks whether the terminal draws an image placed with Unicode placeholders (`U=1`), the placement TermDOM uses, which works inside tmux. A terminal that does names `U=1` in its reply. One that answers a plain `a=q` with `OK` may still draw no placeholders, so this is the question that settles it.",
+		does: "Asks whether the terminal draws an image placed with Unicode placeholders (`U=1`), the placement TermDOM uses, which works inside tmux. A terminal that does names `U=1` in its reply. One that answers a plain `a=q` with `OK` may still draw no placeholders, and few terminals answer feature queries yet, so where this one settles nothing TermDOM and the lab place a transparent pixel for placeholders between two cursor reports: a terminal that draws placeholders answers `OK` and leaves the cursor, and one that does not places the image at the cursor and moves past it, or refuses.",
 		syntax: [
 			[
 				"APC G a=q, i=id, e=T, U=1 ST",
@@ -535,7 +538,7 @@ printf '\033[>4m'`,
 			"`<img>` and `<canvas>` in pixels inside tmux",
 			"Drawn with character cells",
 		],
-		detect: {answerHas: ["kittyPlaceholders", "U=1"]},
+		detect: {placeholders: true},
 	},
 	{
 		slug: "sm-8",

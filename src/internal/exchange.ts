@@ -521,8 +521,26 @@ const KITTY_GRAPHICS_QUERY =
 const KITTY_GRAPHICS_REPORT = /^\x1b_G[^;\x1b]*;([^\x1b]*)\x1b\\/;
 
 // The terminals whose XTVERSION names one that draws the protocol's
-// Unicode placeholders, a TermDOM pty embed among them.
+// Unicode placeholders, a TermDOM pty embed among them. They are not
+// probed. Through tmux, where a probe's cursor reports would be tmux's
+// own, they are the only ones drawn in. A name goes here only once the
+// lab in terminals/ has measured that terminal drawing them.
 const PLACEHOLDER_TERMINALS = /^(?:kitty|ghostty|termdom)\b/i;
+
+// The probe for placeholders in a terminal of another name, as no query
+// asks for them: a transparent pixel placed for placeholders, three
+// cells wide, between two cursor reports. A terminal that draws
+// placeholders keeps the placement for them and leaves the cursor. One
+// that does not know the key places the image at the cursor and moves
+// past it. Asked from the first column, where the cursor has room to
+// move, and the image is freed and the cursor put back either way.
+const PLACEHOLDER_PROBE_ID = 0xfffffe;
+const PLACEHOLDER_PROBE_BEFORE = "\x1b7\r\x1b[6n";
+const PLACEHOLDER_PROBE_PLACE =
+	`\x1b_Gi=${PLACEHOLDER_PROBE_ID},a=t,f=32,s=1,v=1,q=2;AAAAAA==\x1b\\` +
+	`\x1b_Gi=${PLACEHOLDER_PROBE_ID},a=p,U=1,c=3,r=1\x1b\\`;
+const PLACEHOLDER_PROBE_AFTER =
+	`\x1b[6n\x1b_Ga=d,d=I,i=${PLACEHOLDER_PROBE_ID},q=2\x1b\\\x1b8`;
 
 /**
  * Decodes one chunk into what it meant. Keeps what a chunk boundary can
@@ -906,6 +924,8 @@ interface PendingReply {
 	clipboard?: boolean;
 	// The questions given up together, as the color depth's are.
 	group?: string;
+	// Graphics questions only: the name the terminal gave.
+	name?: string;
 }
 
 // Set on a process transport whose stdin is no terminal, so that what the
@@ -1805,14 +1825,26 @@ async function askKittyGraphics(
 		throughTmux,
 	});
 	noteTerminalName(exchange, name, throughTmux);
-	if (PLACEHOLDER_TERMINALS.test(name) && !exchange.disposed) {
-		await askGraphicsQuery(exchange, throughTmux);
+	if (asksGraphics(name, throughTmux) && !exchange.disposed) {
+		await askGraphicsQuery(exchange, throughTmux, name);
 	}
 }
 
+// A terminal that gives no name is sent no APC, which one that does not
+// know the string may print. tmux, asked as itself, reads one as a
+// title for the pane.
+function asksGraphics(name: string, throughTmux: boolean): boolean {
+	return throughTmux
+		? PLACEHOLDER_TERMINALS.test(name)
+		: name !== "" && !/^tmux\b/.test(name);
+}
+
+// Whether the terminal newly draws kitty graphics: it answers the query
+// and is known by name to draw placeholders, or the probe finds it does.
 function askGraphicsQuery(
 	exchange: Exchange,
 	throughTmux: boolean,
+	name: string,
 ): Promise<boolean> {
 	return askBeforeMarker(exchange, "kitty-graphics", {
 		ask: throughTmux ? wrapForTmux(KITTY_GRAPHICS_QUERY) : KITTY_GRAPHICS_QUERY,
@@ -1821,7 +1853,55 @@ function askGraphicsQuery(
 		read: (item) => item.ok,
 		late: true,
 		throughTmux,
-	}).then((ok) => ok && noteGraphicsDrawn(exchange, throughTmux));
+		name,
+	}).then((ok) => ok && notePlaceholders(exchange, throughTmux, name));
+}
+
+async function notePlaceholders(
+	exchange: Exchange,
+	throughTmux: boolean,
+	name: string,
+): Promise<boolean> {
+	return (
+		(PLACEHOLDER_TERMINALS.test(name) ||
+			(!throughTmux && (await probePlaceholders(exchange)))) &&
+		noteGraphicsDrawn(exchange, throughTmux)
+	);
+}
+
+async function probePlaceholders(exchange: Exchange): Promise<boolean> {
+	if (exchange.disposed) {
+		return false;
+	}
+	let ended!: () => void;
+	const until = new Promise<void>((resolve) => (ended = resolve));
+	const report = (ask: string) =>
+		nextReply<"cursor-report", string | null>(exchange, "cursor-report", {
+			ask,
+			timeoutMs: QUERY_TIMEOUT_MS,
+			absent: null,
+			sequence: exchange.dsrSequence++,
+			read: ({row, col}) => `${row};${col}`,
+			until,
+		});
+	// One write, so that no frame comes between the cursor's save and
+	// its return.
+	const before = report(
+		PLACEHOLDER_PROBE_BEFORE +
+		PLACEHOLDER_PROBE_PLACE +
+		PLACEHOLDER_PROBE_AFTER,
+	);
+	const placed = nextReply(exchange, "kitty-graphics", {
+		ask: "",
+		timeoutMs: QUERY_TIMEOUT_MS,
+		absent: false,
+		read: (item) => item.ok,
+		until,
+	});
+	const after = report("");
+	void askMarker(exchange, false).then(ended);
+	const [from, ok, to] = await Promise.all([before, placed, after]);
+	return ok && from !== null && from === to;
 }
 
 // Whether the name newly says the terminal is tmux.
@@ -1887,8 +1967,12 @@ function takeLateAnswer(
 			if (noteTerminalName(exchange, item.name, entry.throughTmux)) {
 				announceGraphics(exchange);
 			}
-			if (PLACEHOLDER_TERMINALS.test(item.name)) {
-				void askGraphicsQuery(exchange, entry.throughTmux ?? false).then(
+			if (asksGraphics(item.name, entry.throughTmux ?? false)) {
+				void askGraphicsQuery(
+					exchange,
+					entry.throughTmux ?? false,
+					item.name,
+				).then(
 					(drawn) => {
 						if (drawn) {
 							announceGraphics(exchange);
@@ -1898,8 +1982,16 @@ function takeLateAnswer(
 			}
 			return;
 		case "kitty-graphics":
-			if (item.ok && noteGraphicsDrawn(exchange, entry.throughTmux)) {
-				announceGraphics(exchange);
+			if (item.ok) {
+				void notePlaceholders(
+					exchange,
+					entry.throughTmux ?? false,
+					entry.name ?? "",
+				).then((drawn) => {
+					if (drawn) {
+						announceGraphics(exchange);
+					}
+				});
 			}
 			return;
 	}
@@ -2771,6 +2863,7 @@ interface ReplyOptions<K extends WireItem["kind"], T> {
 	sequence?: number;
 	clipboard?: boolean;
 	group?: string;
+	name?: string;
 }
 
 function nextReply<K extends WireItem["kind"], T>(
@@ -2793,6 +2886,7 @@ function nextReply<K extends WireItem["kind"], T>(
 			sequence: options.sequence,
 			clipboard: options.clipboard,
 			group: options.group,
+			name: options.name,
 			settle: (item) => {
 				clearTimeout(entry.timer);
 				if (options.clipboard) {

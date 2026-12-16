@@ -16,8 +16,8 @@ The `images` option controls `<img>`, and `canvas` controls the `"2d"`
 context:
 
 - `"auto"` (default) uses the best method the terminal supports: the
-  kitty graphics protocol in kitty and Ghostty, and cells everywhere
-  else.
+  kitty graphics protocol where the terminal draws its Unicode
+  placeholders, and cells everywhere else.
 - `"cells"` always draws cells.
 - `"kitty"` always uses the kitty graphics protocol, without asking
   whether the terminal supports it. TermDOM still asks whether it runs
@@ -39,9 +39,18 @@ and every image in a terminal without the protocol, are drawn in
 cells. Each frame a canvas draws is sent as a new image, and the
 last one is deleted once the screen no longer shows it.
 
+`"auto"` asks the terminal. kitty and Ghostty are known by the name
+they give. Any other terminal that names itself and answers the
+protocol's query is tested: TermDOM places a transparent pixel for
+placeholders and reads the cursor's position on both sides. A terminal
+that draws placeholders leaves the cursor where it was. One that
+places the image at the cursor, as some that speak the protocol do,
+moves it, and gets cells.
+
 Inside tmux, `"auto"` draws the first frame in cells, then asks the
-terminal tmux runs in, through tmux. If that terminal supports the
-protocol and `allow-passthrough` is on, images switch to it.
+terminal tmux runs in, through tmux. If that terminal is one known by
+name and `allow-passthrough` is on, images switch to the protocol.
+The test above isn't made through tmux, where the cursor is tmux's own.
 
 Pages written for a browser often read better with `"none"`: half
 blocks blur logos and detail, and alt text says what they show.

@@ -26,6 +26,11 @@ export function observationFor(feature: Feature): Observation | undefined {
 		: undefined;
 }
 
+// The virtual placement's answer from a terminal that draws
+// placeholders: OK, between two reports of one cursor position.
+const VIRTUAL_PLACEMENT_KEPT =
+	/^\x1b\[(\d+;\d+)R\x1b_G[^;\x1b]*;OK\x1b\\\x1b\[\1R$/;
+
 /** The queries whose answers settle a feature. */
 export function queriesFor(feature: Feature): string[] {
 	const detect = feature.detect;
@@ -43,6 +48,9 @@ export function queriesFor(feature: Feature): string[] {
 	}
 	if ("answerHas" in detect) {
 		return [detect.answerHas[0]];
+	}
+	if ("placeholders" in detect) {
+		return ["kittyPlaceholders", "kittyVirtualPlacement"];
 	}
 	if ("kept" in detect) {
 		return [detect.kept[0]];
@@ -81,6 +89,12 @@ export function has(report: Report, feature: Feature): string {
 	if ("answerHas" in detect) {
 		const [query, text] = detect.answerHas;
 		return (report.answers[query] ?? "").includes(text) ? "yes" : "no";
+	}
+	if ("placeholders" in detect) {
+		return (report.answers.kittyPlaceholders ?? "").includes("U=1") ||
+			VIRTUAL_PLACEMENT_KEPT.test(report.answers.kittyVirtualPlacement ?? "")
+			? "yes"
+			: "no";
 	}
 	// The color comes back in the setting's answer, or terminfo has RGB.
 	const kept = ["111", "122", "133"].every((part) =>
