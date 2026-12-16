@@ -199,3 +199,65 @@ test("a change under anchors whose answers stay restyles none of them", async ()
 	).toEqual([]);
 	await dom.dispose();
 });
+
+test("answers are kept where rules go without the page restyling", async () => {
+	const css = `ul:has(.x) li { ${RED} }`;
+	const dom = await mount(
+		css,
+		"<div id=h></div><ul><li>a</li><li id=t>b</li></ul>",
+	);
+	const host = dom.document.getElementById("h")!;
+	host.attachShadow({mode: "open"}).innerHTML =
+		"<style>p { color: blue }</style><p>s</p>";
+	await nextFrame(dom);
+	read(dom);
+	host.remove();
+	await nextFrame(dom);
+	dom.document.getElementById("t")!.classList.add("x");
+	await expectAsWhole(dom, "after a shadow host is removed");
+	await dom.dispose();
+});
+
+test("an argument reaching above any anchor forgets only the answers under the change", async () => {
+	const dom = await mount(
+		`:has(:is(.dark .x)) > b { ${RED} } ul:has(.y) li { ${RED} }`,
+		"<ul><li>a</li><li id=t>b</li></ul>",
+	);
+	read(dom);
+	dom.document.getElementById("t")!.classList.add("y");
+	await expectAsWhole(dom, "a class on one item");
+	dom.document.getElementById("t")!.classList.remove("y");
+	await expectAsWhole(dom, "the class taken off");
+	await dom.dispose();
+});
+
+test("an answer given while a state change restyles its element is not the one before it", async () => {
+	const rules = [
+		`ul:has(li:focus) li { ${RED} } li { list-style-position: inside }`,
+		`ul:has(:checked) li { ${RED} } li { list-style-position: inside }`,
+	];
+	for (const css of rules) {
+		const dom = await mount(
+			css,
+			"<ul><li>a</li><li tabindex=0 id=t><input type=checkbox id=c></li><li>c</li></ul>",
+		);
+		const colors = () =>
+			[...dom.document.querySelectorAll("li")].map(
+				(item) => dom.window.getComputedStyle(item).color,
+			);
+		const target = dom.document.getElementById("t")!;
+		const box = dom.document.getElementById("c") as HTMLInputElement;
+		const plain = colors();
+		expect(new Set(plain).size).toBe(1);
+		target.focus();
+		box.checked = true;
+		await nextFrame(dom);
+		const red = colors();
+		expect({css, red}).toEqual({css, red: Array(3).fill("rgb(255, 0, 0)")});
+		target.blur();
+		box.checked = false;
+		await nextFrame(dom);
+		expect({css, colors: colors()}).toEqual({css, colors: plain});
+		await dom.dispose();
+	}
+});

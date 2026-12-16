@@ -1207,13 +1207,14 @@ function getGraphemeColumns(grapheme: string): number {
 // stays where it joins emoji.
 const INVISIBLE_IN_CLUSTER =
 	/\u034F|\u200C|\u17B4|\u17B5|\u200D(?!\p{Extended_Pictographic})/gu;
-// Tag characters spell a flag after U+1F3F4 and nothing after anything
-// else.
+// Tag characters spell a flag after U+1F3F4, ended by the cancel tag,
+// and nothing anywhere else.
 const TAGS = /[\u{E0000}-\u{E007F}]/gu;
+const TAG_FLAG = /^\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}$/u;
 
 function getCellText(cluster: string): string {
 	const text = cluster.replace(INVISIBLE_IN_CLUSTER, "");
-	return text.codePointAt(0) === 0x1f3f4 ? text : text.replace(TAGS, "");
+	return TAG_FLAG.test(text) ? text : text.replace(TAGS, "");
 }
 
 export class CellContext {

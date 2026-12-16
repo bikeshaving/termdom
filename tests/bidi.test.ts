@@ -362,7 +362,9 @@ test("tag characters reach the terminal only in a flag", async () => {
 	const wire = captureRawOutput(terminal);
 	const dom = new TermDOM({transport: terminal.transport});
 	const flag = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
-	dom.document.body.textContent = `a\u{E0041}\u{E0042}b ${flag}`;
+	// A flag with no cancel tag spells nothing.
+	dom.document.body.textContent =
+		`a\u{E0041}\u{E0042}b ${flag} \u{1F3F4}\u{E0068}\u{E0069}`;
 	await dom.attach();
 	await nextFrame(dom);
 	expect(wire()).toContain(flag);

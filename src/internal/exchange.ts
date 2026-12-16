@@ -1342,7 +1342,7 @@ const MODE_SPELLINGS = {
 	// The reset puts back what the terminal said it had: see ownAutowrap.
 	noAutowrap: {
 		set: "\x1b[?7l",
-		reset: (exchange) => (exchange.autowrapWasOff ? "" : "\x1b[?7h"),
+		reset: (exchange) => (exchange.autowrapWasOff ? "\x1b[?7l" : "\x1b[?7h"),
 		panic: false,
 	},
 	// Negotiated. A terminal that ignored the offer must not see the reset.
@@ -2045,7 +2045,7 @@ export function ownAutowrap(exchange: Exchange): void {
 		exchange.autowrapWasOff = true;
 		const owed = getPanicState(exchange)?.owed;
 		if (owed?.has("noAutowrap")) {
-			owed.set("noAutowrap", {reset: ""});
+			owed.set("noAutowrap", {reset: "\x1b[?7l"});
 		}
 	});
 }
