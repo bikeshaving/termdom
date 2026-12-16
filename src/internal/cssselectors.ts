@@ -2288,9 +2288,9 @@ function matchFrom(
 			const result = matchFrom(
 				complex,
 				index - 1,
-				step.element,
+				step,
 				state,
-				step.featureless,
+				getParentNode(subject) !== step,
 			);
 			return result === MATCHES || result === FAILS_ALL_ANCESTORS
 				? result
@@ -2316,17 +2316,18 @@ function matchFrom(
 			return FAILS_ALL_SIBLINGS;
 		}
 		default: {
+			let below = subject;
 			for (
 				let step = getParentStep(subject, state);
 				step !== null;
-				step = getParentStep(step.element, state)
+				below = step, step = getParentStep(step, state)
 			) {
 				const result = matchFrom(
 					complex,
 					index - 1,
-					step.element,
+					step,
 					state,
-					step.featureless,
+					getParentNode(below) !== step,
 				);
 				if (result === MATCHES || result === FAILS_ALL_ANCESTORS) {
 					return result;
@@ -2338,11 +2339,10 @@ function matchFrom(
 }
 
 // In a shadow tree the step up ends at the featureless host. Nothing above
-// the host is in the tree the selector was written for.
-function getParentStep(
-	element: Element,
-	state: MatchState,
-): {element: Element; featureless: boolean} | null {
+// the host is in the tree the selector was written for. The host is the
+// one step that is not the element's parent node. Returns no object, as a
+// page's rules take millions of steps to restyle it.
+function getParentStep(element: Element, state: MatchState): Element | null {
 	if (state.shadow !== null && getShadowHost(state.shadow) === element) {
 		return null;
 	}
@@ -2351,14 +2351,13 @@ function getParentStep(
 		return null;
 	}
 	if (isElement(parent)) {
-		return {element: parent, featureless: false};
+		return parent;
 	}
 	// A selector written in a shadow tree can reach the host above it, and
 	// the host is featureless. Only `:host` and its two functional forms can
 	// match it.
 	if (state.shadow !== null && parent === state.shadow) {
-		const host = getShadowHost(parent);
-		return host === null ? null : {element: host, featureless: true};
+		return getShadowHost(parent);
 	}
 	return null;
 }
