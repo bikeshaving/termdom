@@ -29318,8 +29318,24 @@ class IntersectionObserver {
 		frame: number,
 	): {state: number; entry: IntersectionObserverEntry} | null {
 		const boxCells = layout.getRect(target);
+		// A target with no box, hidden or removed, intersects nothing, and
+		// is reported so once.
 		if (!boxCells) {
-			return null;
+			const none = new DOMRect(0, 0, 0, 0);
+			return last === 0
+				? null
+				: {
+					state: 0,
+					entry: new IntersectionObserverEntry({
+						target,
+						isIntersecting: false,
+						intersectionRatio: 0,
+						boundingClientRect: none,
+						intersectionRect: none,
+						rootBounds: null,
+						time: frame,
+					}),
+				};
 		}
 		const box = toPixelRect(target, boxCells);
 
@@ -29336,7 +29352,35 @@ class IntersectionObserver {
 		const rootBox = toPixelRect(target, rootCells);
 		const rootBounds = applyRootMargin(rootBox, getOwner(this).rootMargin);
 
-		const {ratio, rect, touching} = getIntersectionRatio(box, rootBounds);
+		// What is left of the target once the scrollers between it and the
+		// root have clipped it. A list in a scroller of its own, watched
+		// against the viewport, otherwise has every row intersecting.
+		const clip = layout.getClipWithin(
+			target,
+			root && getNodeType(root) === ELEMENT_NODE
+				? (root as globalThis.Element)
+				: null,
+		);
+		let seen: globalThis.DOMRect | null = box;
+		if (clip !== null) {
+			const left = Math.max(boxCells.x, clip.left);
+			const top = Math.max(boxCells.y, clip.top);
+			const right = Math.min(boxCells.x + boxCells.width, clip.right);
+			const bottom = Math.min(boxCells.y + boxCells.height, clip.bottom);
+			seen = right < left || bottom < top
+				? null
+				: toPixelRect(
+					target,
+					new DOMRect(left, top, right - left, bottom - top),
+				);
+		}
+		const met = seen === null ? null : getIntersectionRatio(seen, rootBounds);
+		const touching = met !== null && met.touching;
+		const rect = met === null ? new DOMRect(0, 0, 0, 0) : met.rect;
+		const area = box.width * box.height;
+		const ratio = !touching
+			? 0
+			: area > 0 ? (rect.width * rect.height) / area : 1;
 		const index = touching ? getThresholdIndex(getOwner(this), ratio) : 0;
 		if (last === index) {
 			return null;

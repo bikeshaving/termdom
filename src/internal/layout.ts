@@ -7763,6 +7763,15 @@ export class Layout {
 		);
 	}
 
+	// What clips the element between it and `root`, or the viewport: the
+	// overflow of the boxes that contain it, and not the root's own.
+	getClipWithin(element: Element, root: Element | null): ClipRect | null {
+		const top = root ?? element.ownerDocument.documentElement;
+		return top === null
+			? null
+			: getPositionedClip(this, element, top, null, root !== null);
+	}
+
 	getRect(element: Element): DOMRect | null {
 		const display = getLayoutDisplay(element);
 
@@ -11165,6 +11174,7 @@ export function getPositionedClip(
 	element: Element,
 	contextRoot: Element,
 	contextClip: ClipRect | null,
+	insideRoot = false,
 ): ClipRect | null {
 	let clip = getClipPropertyRect(layout, element);
 	let position = getComputedValue(element, "position");
@@ -11187,6 +11197,9 @@ export function getPositionedClip(
 				topLayer = renderedTopLayer(element.ownerDocument) as Element[];
 			}
 			continue;
+		}
+		if (insideRoot && ancestor === contextRoot) {
+			return clip;
 		}
 		position = getComputedValue(ancestor, "position");
 		const overflowX = getUsedOverflow(ancestor, "x");

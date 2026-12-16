@@ -566,3 +566,84 @@ test("IntersectionObserver takes a box that only touches the viewport's edge as 
 		{isIntersecting: false, intersectionRatio: 0},
 	]);
 });
+
+const ROWS = (count: number): string =>
+	Array.from({length: count}, (_, i) => `<div>row ${i}</div>`).join("");
+
+function watchIntersections(
+	window: any,
+	target: Element,
+	options?: object,
+): string[] {
+	const states: string[] = [];
+	new window.IntersectionObserver((entries: any[]) => {
+		for (const entry of entries) {
+			states.push(`${entry.isIntersecting} ${entry.intersectionRatio}`);
+		}
+	}, options).observe(target);
+	return states;
+}
+
+test("IntersectionObserver takes a target a scroller clips as not intersecting the viewport", async () => {
+	const {dom, document, window} = make(10, 40) as any;
+	document.body.innerHTML =
+		`<div id="s" style="height: 4px; overflow: auto">${ROWS(8)}` +
+		`<div id="t" style="height: 2px">t</div>${ROWS(4)}</div>`;
+	await dom.attach();
+	// Row 8 of the scroller is on the screen's rows, and under its clip.
+	const states = watchIntersections(window, document.getElementById("t"), {
+		threshold: [0, 1],
+	});
+	await nextFrame(dom);
+	expect(states).toEqual(["false 0"]);
+	document.getElementById("s").scrollTop = 5;
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(states).toEqual(["false 0", "true 0.5"]);
+	document.getElementById("s").scrollTop = 6;
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(states).toEqual(["false 0", "true 0.5", "true 1"]);
+	dom.dispose();
+});
+
+test("IntersectionObserver leaves a root's own clip to its margin", async () => {
+	const {dom, document, window} = make(12, 40) as any;
+	document.body.innerHTML =
+		`<div id="s" style="height: 4px; overflow: auto">${ROWS(5)}` +
+		`<div id="t">t</div>${ROWS(4)}</div>`;
+	await dom.attach();
+	const root = document.getElementById("s");
+	const target = document.getElementById("t");
+	const plain = watchIntersections(window, target, {root});
+	const grown = watchIntersections(window, target, {root, rootMargin: "2px"});
+	await nextFrame(dom);
+	expect({plain, grown}).toEqual({plain: ["false 0"], grown: ["true 1"]});
+	dom.dispose();
+});
+
+test("IntersectionObserver reports a target with no box, hidden or removed, once", async () => {
+	const {dom, document, window} = make(10, 40) as any;
+	document.body.innerHTML =
+		"<div id=\"t\" style=\"display: none\">t</div><div id=\"u\">u</div>";
+	await dom.attach();
+	const hidden = document.getElementById("t");
+	const removed = document.getElementById("u");
+	const first = watchIntersections(window, hidden);
+	const second = watchIntersections(window, removed);
+	await nextFrame(dom);
+	expect({first, second}).toEqual({first: ["false 0"], second: ["true 1"]});
+	hidden.style.display = "block";
+	await nextFrame(dom);
+	await nextFrame(dom);
+	hidden.style.display = "none";
+	removed.remove();
+	await nextFrame(dom);
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect({first, second}).toEqual({
+		first: ["false 0", "true 1", "false 0"],
+		second: ["true 1", "false 0"],
+	});
+	dom.dispose();
+});
