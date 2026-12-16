@@ -13,6 +13,8 @@ import {
 	compileSelector,
 	compileSelectors,
 	type FilteredSiblingIndexes,
+	HAS_NOT_KEPT,
+	hasArgumentMatches,
 	type HasResults,
 	isBlankButton,
 	matchesCompiled,
@@ -7776,6 +7778,7 @@ function isSelectedBy(
 		hasResults: cascade === undefined
 			? null
 			: (cascade.hasResults ??= new WeakMap()),
+		hasAsked: cascade === undefined ? null : cascade.hasAsked,
 		siblings: cascade === undefined
 			? null
 			: (cascade.siblingIndexesForMatching ??= new WeakMap()),
@@ -8197,7 +8200,7 @@ export class Cascade {
 	// What each anchor answered the :has() compounds last, as a string of
 	// 0s and 1s in their order, so a change under an anchor that leaves
 	// every answer the same restyles nothing.
-	hasAnswers: WeakMap<Element, WeakMap<ScopeRules, string>>;
+	hasAsked: HasResults;
 
 	// Set by the layout engine when geometry changed under the used values.
 	usedStale: boolean;
@@ -8279,7 +8282,7 @@ export class Cascade {
 		this.uncheckedCounters = new Set();
 		this.flatTree = null;
 		this.listNumberings = new WeakMap();
-		this.hasAnswers = new WeakMap();
+		this.hasAsked = new WeakMap();
 		this.documentSheets = null;
 		this.flushing = false;
 		this.usedValues = new WeakMap();
@@ -8846,12 +8849,7 @@ function invalidateHasAnchors(
 	batch: MutationBatch,
 	mutations: MutationRecord[],
 ): void {
-	const walk = createHasAnchorWalk(
-		cascade,
-		batch,
-		false,
-		getReadBefore(mutations),
-	);
+	const walk = createHasAnchorWalk(cascade, batch);
 	if (walk === null) {
 		return;
 	}
@@ -8878,7 +8876,7 @@ function invalidateHasAnchors(
 			start !== null &&
 			!walk.under(start)
 		) {
-			cascade.hasAnswers = new WeakMap();
+			forgetHasAnswers(cascade);
 			invalidateOnce(cascade, batch, start);
 		}
 		if (start !== null) {
@@ -8975,67 +8973,9 @@ interface HasAnchorWalk {
 	under(root: Element): boolean;
 }
 
-interface ReadBefore {
-	read<T>(read: () => T): T;
-	// The elements whose classes the batch changed.
-	classTargets: ReadonlySet<Element>;
-}
-
-// The attributes no pseudo-class reads, which a selector asked as before
-// a batch sees as they were.
-function isReadAsBefore(name: string): boolean {
-	return name === "class" ||
-		name === "style" ||
-		name === "role" ||
-		name === "title" ||
-		name.startsWith("data-") ||
-		name.startsWith("aria-");
-}
-
-// Asks a selector as it was before a batch, when all the batch did was
-// change attributes that can be read as they were. Null otherwise.
-function getReadBefore(
-	mutations: readonly MutationRecord[],
-): ReadBefore | null {
-	const classes = new Map<Element, ReadonlySet<string>>();
-	const values = new Map<Element, Map<string, string | null>>();
-	for (const mutation of mutations) {
-		if (
-			mutation.type !== "attributes" ||
-			mutation.attributeNamespace !== null ||
-			!isReadAsBefore(mutation.attributeName!)
-		) {
-			return null;
-		}
-		const target = mutation.target as Element;
-		const name = mutation.attributeName!;
-		let earlier = values.get(target);
-		if (earlier === undefined) {
-			earlier = new Map();
-			values.set(target, earlier);
-		}
-		if (!earlier.has(name)) {
-			earlier.set(name, mutation.oldValue);
-			if (name === "class") {
-				classes.set(target, getValueTokens(mutation.oldValue ?? ""));
-			}
-		}
-	}
-	return {
-		read: (read) => readingClassesBefore(classes, () =>
-			readingAttributesBefore(values, read)),
-		classTargets: new Set(classes.keys()),
-	};
-}
-
-// With `recordOnly`, each anchor only notes what it answers. With
-// `before`, an anchor asked for the first time is asked as before the
-// batch too, and answers as changed only when it is.
 function createHasAnchorWalk(
 	cascade: Cascade,
 	batch: MutationBatch,
-	recordOnly = false,
-	before: ReadBefore | null = null,
 ): HasAnchorWalk | null {
 	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
 		return null;
@@ -9059,11 +8999,7 @@ function createHasAnchorWalk(
 			return;
 		}
 		anchors.add(element);
-		if (recordOnly) {
-			hasAnswersChanged(cascade, element);
-			return;
-		}
-		if (hasAnswersChanged(cascade, element, before)) {
+		if (hasAnswersChanged(cascade, element)) {
 			invalidateOnce(cascade, batch, element);
 			// What a slot's ::slotted() styles is what it was given.
 			if (getHTMLLocalName(element) === "slot") {
@@ -9880,16 +9816,6 @@ interface HasCompoundGate {
 	bits: Uint32Array | null;
 }
 
-function hasKey(element: Element, key: string): boolean {
-	if (key.startsWith("#")) {
-		return getAttributeValue(element, "id") === key.slice(1);
-	}
-	if (key.startsWith(".")) {
-		return getClassTokens(element).has(key.slice(1));
-	}
-	return toASCIILowercase(getLocalName(element)) === key;
-}
-
 function getAnchorKey(compound: CompiledCompound): string {
 	const required = getRequiredKeys(compound);
 	return required.ids.length > 0
@@ -9978,73 +9904,36 @@ function couldAnchorHas(
 	});
 }
 
-// Whether the element answers any :has() compound otherwise than it did
-// when last asked. A first ask counts as that, unless `before` asks as
-// things were: a class toggled on a leaf had each ancestor a :has()
-// could be tested on, and so the page, restyle for an answer it had
-// never been asked.
-function hasAnswersChanged(
-	cascade: Cascade,
-	element: Element,
-	before: ReadBefore | null = null,
-): boolean {
-	const reaching = getReachingScopeRules(cascade, element);
-	if (reaching.some((rules) => rules.hasUntestable)) {
+// Each :has() answer the cascade has given is asked again where the
+// document changes, and what the answer styled restyles where it is
+// another. These are the answers given, so an anchor never asked styled
+// nothing by one: asking every anchor above a change every :has() of the
+// page, and restyling for each first answer, was half of a large page's
+// load.
+function forgetHasAnswers(cascade: Cascade): void {
+	cascade.hasAsked = new WeakMap();
+	// An answer kept here is given again without being filed there.
+	cascade.hasResults = null;
+}
+
+// Whether the element answers any :has() otherwise than it last did.
+function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
+	if (getReachingScopeRules(cascade, element).some((rules) =>
+		rules.hasUntestable)) {
 		return true;
 	}
-	// The ancestors' keys are kept as they are now, so they gate an answer
-	// asked as before only when no ancestor's classes changed.
-	const ask = (rules: ScopeRules, above: boolean): string => {
-		let answers = `${rules.hasVersion}:`;
-		for (const [compound, {key, bits}] of rules.hasCompounds) {
-			const could =
-				(key === "*" || hasKey(element, key)) &&
-				(!above ||
-					bits === null ||
-					hasAncestorBits(getAncestorFilter(cascade, element), bits));
-			// An answer not asked is kept apart from a no, so that one asked
-			// once the anchor could be matched counts as changed.
-			answers += !could
-				? "-"
-				: matchesCompound(element as unknown as DOMElement, compound, {
-					hasResults: null,
-				})
-				? "1"
-				: "0";
-		}
-		return answers;
-	};
-	let known = cascade.hasAnswers.get(element);
-	if (known === undefined) {
-		known = new WeakMap();
-		cascade.hasAnswers.set(element, known);
-		if (before !== null) {
-			const asked = known;
-			let above = true;
-			for (
-				let ancestor = getFilterParent(element);
-				ancestor !== null && above;
-				ancestor = getFilterParent(ancestor)
-			) {
-				above = !before.classTargets.has(ancestor);
-			}
-			before.read(() => {
-				for (const rules of reaching) {
-					if (rules.hasCompounds.size > 0) {
-						asked.set(rules, ask(rules, above));
-					}
-				}
-			});
-		}
+	const asked = cascade.hasAsked.get(element as unknown as DOMElement);
+	if (asked === undefined) {
+		return false;
 	}
 	let changed = false;
-	for (const rules of reaching) {
-		if (rules.hasCompounds.size === 0) {
-			continue;
-		}
-		const answers = ask(rules, true);
-		if (known.get(rules) !== answers) {
-			known.set(rules, answers);
+	for (const [inner, answer] of asked) {
+		if (inner === HAS_NOT_KEPT) {
+			changed = true;
+		} else if (
+			hasArgumentMatches(inner, element as unknown as DOMElement) !== answer
+		) {
+			asked.set(inner, !answer);
 			changed = true;
 		}
 	}
@@ -10058,7 +9947,7 @@ function forgetShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 	dropScopedRules(cascade, root);
 	cascade.summary.siblingRuleIndexes.delete(root);
 	cascade.summary.scopeRules.delete(root);
-	cascade.hasAnswers = new WeakMap();
+	forgetHasAnswers(cascade);
 }
 
 // A tree's rules, wherever the cascade files them: the pseudo-element rules
@@ -10124,7 +10013,7 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 // Everything restyles, as it does when a stylesheet changes.
 function restyleAll(cascade: Cascade): void {
 	dropCache(cascade);
-	cascade.hasAnswers = new WeakMap();
+	forgetHasAnswers(cascade);
 	const root = cascade.document.documentElement;
 	if (root) {
 		cascade.layout.invalidate(root);
@@ -10565,6 +10454,7 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		computedStyleCache: cascade.computedStyleCache,
 		droppedStyles: cascade.droppedStyles,
 		hasResults: cascade.hasResults,
+		hasAsked: cascade.hasAsked,
 		pseudoElementStyleCache: cascade.pseudoElementStyleCache,
 		counterSets: cascade.counterSets,
 		counterEnds: cascade.counterEnds,
@@ -10582,6 +10472,8 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 	cascade.droppedStyles = [];
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
+	// The answers this styling is given are not ones the page's was.
+	cascade.hasAsked = new WeakMap();
 	const differences: string[] = [];
 	for (const [element, values] of before) {
 		for (const [property, value] of values) {
@@ -10736,12 +10628,6 @@ function chainStateChange(
 		}
 	}
 	const hasRules = hasStateRules(cascade, state);
-	if (hasRules) {
-		const walk = createHasAnchorWalk(cascade, createMutationBatch(), true);
-		for (const node of changed) {
-			walk?.from(node);
-		}
-	}
 	apply();
 	for (const node of changed) {
 		invalidateForState(cascade, node, [state]);
@@ -12678,7 +12564,7 @@ function restyleForFreshRules(
 	// Every element waits to be restyled and given its pseudo-elements.
 	if (cascade.pseudoElementsPending) {
 		dropCache(cascade);
-		cascade.hasAnswers = new WeakMap();
+		forgetHasAnswers(cascade);
 		cascade.layout.invalidate();
 		return;
 	}
@@ -13264,6 +13150,7 @@ function restyleForClassChanges(
 				const match = (): boolean =>
 					matchesCompound(element as unknown as DOMElement, compound, {
 						hasResults: null,
+						hasAsked: cascade.hasAsked,
 					});
 				otherwise = match() !== asBefore(match);
 				answers.set(compound, otherwise);
@@ -14473,7 +14360,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 	cascade.passedTokens = new Map();
 	cascade.pseudoRulesByType = new Map();
 	cascade.pseudoSubjectTags = undefined;
-	cascade.hasAnswers = new WeakMap();
+	forgetHasAnswers(cascade);
 	cascade.stylesheetsDirty = false;
 	cascade.appendedRules = [];
 	cascade.ruleOrders = new WeakMap();
@@ -17370,9 +17257,15 @@ function selectForRule(root: Node, rule: ParsedCSSRule): Element[] {
 	if (opensWithCombinator(getComplex(rule))) {
 		return [];
 	}
+	// Asked this way, an element the rule passes over for its :has() has
+	// that answer kept, as one styled by the rule has.
+	const document = getNodeType(root) === root.DOCUMENT_NODE
+		? root
+		: getOwnerDocument(root as unknown as Element);
 	return selectAllCompiled(root as unknown as DOMNode, rule.selector, {
 		scope: root as unknown as DOMNode,
 		shadow: ruleShadow(rule) as DOMNode | null,
+		hasAsked: documentCascades.get(document as object)?.hasAsked ?? null,
 	}) as unknown as Element[];
 }
 

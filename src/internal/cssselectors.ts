@@ -480,7 +480,14 @@ interface MatchState {
 
 	// The caller's store of `:has()` answers, by anchor and argument.
 	hasResults: HasResults | null;
+
+	// Every answer given, kept by a caller that asks each again when the
+	// document changes to learn whether it changed.
+	hasAsked: HasResults | null;
 }
+
+/** Filed in `hasAsked` for an anchor given an answer that cannot be asked again alone. */
+export const HAS_NOT_KEPT: object = {};
 
 /** `:has()` answers, kept by a caller that knows when they go stale. */
 export type HasResults = WeakMap<Element, Map<object, boolean>>;
@@ -2383,6 +2390,19 @@ function hasMatch(
 		return known;
 	}
 	const result = findHasMatch(inner, element, state);
+	// An answer about the document as it was is not one it gives now.
+	if (state.hasAsked !== null && attributesBefore === null) {
+		let asked = state.hasAsked.get(element);
+		if (asked === undefined) {
+			asked = new Map();
+			state.hasAsked.set(element, asked);
+		}
+		if (cacheable && !hostOfShadow) {
+			asked.set(inner, result);
+		} else {
+			asked.set(HAS_NOT_KEPT, true);
+		}
+	}
 	if (store) {
 		if (answers === undefined) {
 			answers = new Map();
@@ -2391,6 +2411,15 @@ function hasMatch(
 		answers.set(inner, result);
 	}
 	return result;
+}
+
+/** Asks a kept `:has()` argument of its anchor again. */
+export function hasArgumentMatches(inner: object, element: Element): boolean {
+	return findHasMatch(
+		inner as CompiledComplex[],
+		element,
+		createMatchState({}),
+	);
 }
 
 function findHasMatch(
@@ -2613,6 +2642,9 @@ export interface MatchOptions {
 	// drops them whenever the document changes.
 	hasResults?: HasResults | null;
 
+	// Where every `:has()` answer given is kept.
+	hasAsked?: HasResults | null;
+
 	// Where each parent's children are kept between matches, by a caller
 	// that drops them whenever the tree changes.
 	siblings?: SiblingIndexes | null;
@@ -2634,6 +2666,7 @@ function createMatchState(options: MatchOptions): MatchState {
 		siblings: options.siblings ?? new WeakMap(),
 		filteredSiblings: options.filteredSiblings ?? new WeakMap(),
 		hasResults: options.hasResults ?? null,
+		hasAsked: options.hasAsked ?? null,
 	};
 }
 
