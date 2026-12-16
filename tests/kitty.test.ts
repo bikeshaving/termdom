@@ -24,6 +24,7 @@ import {
 } from "../src/internal/kitty.ts";
 import {canCreateRealms} from "../src/internal/realms.ts";
 import {_} from "../src/internal/slots.ts";
+import {QUERIES} from "../terminals/queries.ts";
 import {
 	captureRawOutput,
 	MockProcess,
@@ -1210,5 +1211,115 @@ test("a box whose image would hold more than 64 MB of pixels draws in cells", as
 	await loaded(dom);
 	expect(readUploads(output())).toEqual([]);
 	expect(cell(terminal, 0, 0).char).not.toBe(getPlaceholder(0, 0));
+	dom.dispose();
+});
+
+// A terminal not known by name is probed for placeholders: a virtual
+// placement between two cursor reports. These answers are what a
+// terminal that draws placeholders gives, and what one that places the
+// image at the cursor instead, or refuses it, would. The lab asks the
+// same bytes of real terminals as `kittyVirtualPlacement`.
+const PROBE_ID = 0xfffffe;
+const PLACEHOLDER_PROBE =
+	"\x1b7\r\x1b[6n" +
+	`\x1b_Gi=${PROBE_ID},a=t,f=32,s=1,v=1,q=2;AAAAAA==\x1b\\` +
+	`\x1b_Gi=${PROBE_ID},a=p,U=1,c=3,r=1\x1b\\` +
+	`\x1b[6n\x1b_Ga=d,d=I,i=${PROBE_ID},q=2\x1b\\\x1b8`;
+test("the lab asks real terminals the probe TermDOM writes", () => {
+	expect(
+		QUERIES.find((query) => query.id === "kittyVirtualPlacement")?.bytes,
+	).toBe(PLACEHOLDER_PROBE);
+});
+
+const PROBE_OK = `\x1b_Gi=${PROBE_ID};OK\x1b\\`;
+const OTHER_NAME = "\x1bP>|another 1.0\x1b\\";
+
+test("\"auto\" draws in pixels in a terminal of another name whose cursor a virtual placement leaves", async () => {
+	const {dom, terminal, output} = await mount(`<img src="${BANDS}">`, {
+		images: "auto",
+		replies: [
+			{ask: PLACEHOLDER_PROBE, reply: `\x1b[3;1R${PROBE_OK}\x1b[3;1R`},
+			{ask: KITTY_QUERY, reply: KITTY_OK},
+			{ask: VERSION_QUERY, reply: OTHER_NAME},
+		],
+	});
+	await loaded(dom);
+	await until(() => readUploads(output()).length > 0);
+	const [upload] = readUploads(output());
+	await until(() => cell(terminal, 0, 0).fg === Number(upload.control.i));
+	expect(cell(terminal, 0, 0).char).toBe(getPlaceholder(0, 0));
+	dom.dispose();
+});
+
+test("\"auto\" draws in cells where the probe's placement moves the cursor, is refused, or is not answered", async () => {
+	for (const reply of [
+		`\x1b[3;1R${PROBE_OK}\x1b[3;4R`,
+		`\x1b[3;1R\x1b_Gi=${PROBE_ID};EINVAL:unknown key\x1b\\\x1b[3;1R`,
+		"\x1b[3;1R\x1b[3;1R",
+		`${PROBE_OK}`,
+	]) {
+		const {dom, terminal, output} = await mount(`<img src="${BANDS}">`, {
+			images: "auto",
+			replies: [
+				{ask: PLACEHOLDER_PROBE, reply},
+				{ask: KITTY_QUERY, reply: KITTY_OK},
+				{ask: VERSION_QUERY, reply: OTHER_NAME},
+			],
+		});
+		await loaded(dom);
+		await until(() => _(dom).exchange.pendingReplies.length === 0);
+		dom.document.body.append("x");
+		await nextFrame(dom);
+		expect({reply, uploads: readUploads(output())}).toEqual({
+			reply,
+			uploads: [],
+		});
+		expect(cell(terminal, 0, 0).char).toBe("▄");
+		dom.dispose();
+	}
+});
+
+test("a terminal that answers no to the graphics query is not probed, and one known by name is not either", async () => {
+	for (const [name, answer] of [
+		[OTHER_NAME, "\x1b_Gi=31;ENOTSUPPORTED\x1b\\"],
+		["\x1bP>|kitty(0.35.2)\x1b\\", KITTY_OK],
+		["\x1bP>|ghostty 1.4.0\x1b\\", KITTY_OK],
+	]) {
+		const {dom, output} = await mount(`<img src="${BANDS}">`, {
+			images: "auto",
+			replies: [
+				{ask: KITTY_QUERY, reply: answer},
+				{ask: VERSION_QUERY, reply: name},
+			],
+		});
+		await loaded(dom);
+		await until(() => _(dom).exchange.pendingReplies.length === 0);
+		expect(output()).toContain(KITTY_QUERY);
+		expect(output()).not.toContain(`i=${PROBE_ID}`);
+		dom.dispose();
+	}
+});
+
+test("a terminal of another name that answers a second and a half late is probed then, and draws in pixels", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [
+		{ask: "\x1b[16t", reply: "\x1b[6;16;8t"},
+		{ask: PLACEHOLDER_PROBE, reply: `\x1b[3;1R${PROBE_OK}\x1b[3;1R`},
+		{ask: KITTY_QUERY, reply: KITTY_OK},
+		{ask: VERSION_QUERY, reply: OTHER_NAME},
+	]);
+	delayAnswers(terminal, 1500);
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		csp: "img-src data:",
+		colorDepth: "rgb",
+		images: "auto",
+	});
+	dom.document.body.innerHTML = `<img src="${BANDS}">`;
+	await nextFrame(dom);
+	await loaded(dom);
+	await until(() => readUploads(output()).length > 0);
+	expect(output()).toContain(PLACEHOLDER_PROBE);
 	dom.dispose();
 });
