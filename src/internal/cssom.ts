@@ -12794,6 +12794,10 @@ function dropDocumentSheets(
 	cascade.passedTokens = new Map();
 	cascade.pseudoSubjectTags = undefined;
 	cascade.hasResults = null;
+	// Whether hover is tracked at all follows the rules left. The other
+	// flags a dropped rule set only cost a little until the next parse.
+	getScopeRules(cascade, undefined).hover = cascade.parsedRules.some((rule) =>
+		rule.scope === undefined && namesHover(rule));
 	if (found === null) {
 		dropCache(cascade);
 		forgetHasAnswers(cascade);
@@ -12811,6 +12815,15 @@ function dropDocumentSheets(
 	if (found.length > 0) {
 		cascade.layout.invalidateFrame(false);
 	}
+}
+
+function namesHover(rule: ParsedCSSRule): boolean {
+	const complex = getComplex(rule);
+	const written: CompiledCompound[] = [];
+	for (let index = 0; index < complex.compounds.length; index++) {
+		written.push(...getWrittenCompounds(complex, index));
+	}
+	return getPseudoClassNames(written).includes("hover");
 }
 
 // What the rules match, as restyleForFreshRules finds it, or null for
