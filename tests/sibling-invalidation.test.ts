@@ -188,7 +188,9 @@ test("a sibling-tested subject restyles below it only when its rule sets an inhe
 		b.className = "b";
 		bs.prepend(b);
 	});
-	expect(changed.map((element) => element.localName)).toEqual(["p", "p"]);
+	// The one that was first has a sibling before it now. The one after it
+	// had one already, and keeps its style.
+	expect(changed.map((element) => element.localName)).toEqual(["p"]);
 	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
 	termdom.dispose();
 });
@@ -305,10 +307,9 @@ test("a :has(+ x) subject keys the children a child insert or remove restyles", 
 	copy.className = "copy";
 	const changed = await restyled(termdom, day, () =>
 		document.getElementById("e1")!.after(copy));
+	// The second event is asked again and matches as it did.
 	expect(changed.map((element) => element.id || element.localName)).toEqual([
 		"e1",
-		"b",
-		"e2",
 		"b",
 	]);
 	expect(terminal.getScreenContents()).toBe(await freshScreen(document));

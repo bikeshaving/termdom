@@ -5343,6 +5343,11 @@ class ResolvedValues {
 	custom: Map<string, string> | null;
 	size: number;
 	groups: object[] | null;
+	// For shared values, what they were filed by: the element's name, rules
+	// and keyed attributes, under what its parent passes down or, for an
+	// element that reads more of its parent, the parent's values.
+	key: string | null;
+	under: PassedToken | ResolvedValues | null;
 
 	// Sized for the properties placed so far, which most tables read.
 	constructor(sized = false) {
@@ -5350,6 +5355,8 @@ class ResolvedValues {
 		this.custom = null;
 		this.size = 0;
 		this.groups = null;
+		this.key = null;
+		this.under = null;
 	}
 
 	getGroup<T extends object>(
@@ -5414,9 +5421,54 @@ const passedTokens = new WeakMap<ResolvedValues, PassedToken>();
 
 interface PassedToken {
 	readonly id: number;
+	// The inherited values the element's own declarations set, over what
+	// `base` passes, or null for an element that passes down more than
+	// those.
+	readonly signature: string | null;
+	readonly base: PassedToken | null;
 }
 
 let nextPassedId = 0;
+
+// What the root's values are filed under.
+const ROOT_TOKEN: PassedToken = {id: 0, signature: null, base: null};
+
+// Whether two tokens stand for the same values. A token made after the
+// tokens were dropped is another object than the one before it.
+function passesSame(a: PassedToken, b: PassedToken): boolean {
+	for (;;) {
+		if (a === b) {
+			return true;
+		}
+		if (
+			a.signature === null ||
+			a.signature !== b.signature ||
+			a.base === null ||
+			b.base === null
+		) {
+			return false;
+		}
+		a = a.base;
+		b = b.base;
+	}
+}
+
+// Whether two shared tables hold the same values: one table, or two filed
+// by the same key under tokens that pass the same.
+function sharesValues(a: ResolvedValues, b: ResolvedValues): boolean {
+	if (a === b) {
+		return true;
+	}
+	if (
+		a.key === null || a.key !== b.key || a.under === null || b.under === null
+	) {
+		return false;
+	}
+	return a.under === b.under ||
+		(!(a.under instanceof ResolvedValues) &&
+			!(b.under instanceof ResolvedValues) &&
+			passesSame(a.under, b.under));
+}
 
 function getPassedValues(
 	cascade: Cascade,
@@ -5440,20 +5492,23 @@ function getPassedValues(
 	// The top of a shadow tree takes a token of its own, so the tables
 	// under it go with the tree's and not with the host's.
 	const scope = element.parentNode;
-	if (!isShareable(element) || (scope !== null && isShadowRoot(scope))) {
-		token = {id: ++nextPassedId};
+	if (!isShareable(element)) {
+		token = {id: ++nextPassedId, signature: null, base};
 	} else {
 		const names = getDeclaredInheritedNames(slots);
-		if (names.length === 0 && base !== null) {
+		let declared = "";
+		for (const name of names) {
+			declared += `\0${name}=${slots._baseValue(name)}`;
+		}
+		if (scope !== null && isShadowRoot(scope)) {
+			token = {id: ++nextPassedId, signature: declared, base};
+		} else if (names.length === 0 && base !== null) {
 			token = base;
 		} else {
-			let signature = base === null ? "" : `${base.id}`;
-			for (const name of names) {
-				signature += `\0${name}=${slots._baseValue(name)}`;
-			}
+			const signature = (base === null ? "" : `${base.id}`) + declared;
 			token = cascade.passedTokens.get(signature);
 			if (token === undefined) {
-				token = {id: ++nextPassedId};
+				token = {id: ++nextPassedId, signature: declared, base};
 				if (cascade.passedTokens.size > 4096) {
 					cascade.passedTokens.clear();
 				}
@@ -5585,6 +5640,7 @@ function getSharedResolved(
 	}
 	const parent = flatParentElement(element);
 	let table: Map<string, ResolvedValues>;
+	let under: PassedToken | ResolvedValues = ROOT_TOKEN;
 	if (parent === null) {
 		table = cascade.sharedRoot;
 		if (table.size > 256) {
@@ -5604,6 +5660,7 @@ function getSharedResolved(
 		if (passed === null) {
 			return new ResolvedValues(true);
 		}
+		under = passed;
 		// The top of a shadow tree keeps its tables on the tree, so they go
 		// with it. The host's values outlive the tree.
 		const scope = element.parentNode;
@@ -5628,6 +5685,8 @@ function getSharedResolved(
 	let shared = table.get(key);
 	if (shared === undefined) {
 		shared = new ResolvedValues(true);
+		shared.key = key;
+		shared.under = under;
 		table.set(key, shared);
 	}
 	return shared;
@@ -9549,13 +9608,33 @@ function buildComputedSlots(
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
 	parseStylesheetsIfStale(cascade);
-	const rules = getCascadeRules(cascade, element);
-	const fresh = _(
+	const fresh = createComputedSlots(
+		cascade,
+		element,
+		getCascadeRules(cascade, element),
+	);
+	installComputedSlots(cascade, element, fresh);
+	return fresh;
+}
+
+function createComputedSlots(
+	cascade: Cascade,
+	element: Element,
+	rules: CascadedRule[],
+): Slots<ComputedStyleDeclaration> {
+	return _(
 		isInRealm(null)
 			? new ComputedStyleDeclaration(element, rules, cascade)
 			: runInRealm(null, () =>
 				new ComputedStyleDeclaration(element, rules, cascade)),
 	);
+}
+
+function installComputedSlots(
+	cascade: Cascade,
+	element: Element,
+	fresh: Slots<ComputedStyleDeclaration>,
+): void {
 	cascade.computedStyleCache.set(element, fresh);
 	for (let index = 0; index < cascade.droppedStyles.length; index++) {
 		const {styles} = cascade.droppedStyles[index];
@@ -9577,7 +9656,6 @@ function buildComputedSlots(
 	// Building a fresh declaration is the other form of the style change
 	// event _syncResolved sees.
 	processTransitionStyle(cascade, element, fresh, "");
-	return fresh;
 }
 
 /**
@@ -13270,6 +13348,11 @@ function restyleWhereRulesMatch(
 		[top, topHost, null],
 	];
 	let restyled = false;
+	// The elements whose restyle reaches what is under them through what
+	// they pass down, walked once every element has been judged: an
+	// element under one keeps the rules it matched unless it was restyled
+	// for itself.
+	const passing: Element[] = [];
 	const pushChildren = (
 		parent: ParentNode,
 		host: Element | null,
@@ -13306,7 +13389,12 @@ function restyleWhereRulesMatch(
 			return null;
 		}
 		if (found === undefined && verdict === RESTYLED_UNDER) {
-			invalidateSubtree(cascade, element, notifyLayout);
+			passing.push(element);
+			pushChildren(element, host, null);
+			const shadow = getShadowRoot(element);
+			if (shadow !== null) {
+				pushChildren(shadow, element, null);
+			}
 			continue;
 		}
 		if (found === undefined && verdict !== UNTOUCHED) {
@@ -13329,6 +13417,9 @@ function restyleWhereRulesMatch(
 		if (shadow !== null) {
 			pushChildren(shadow, element, passed);
 		}
+	}
+	for (const element of passing) {
+		restyleInherited(cascade, element, notifyLayout);
 	}
 	return restyled;
 }
@@ -13728,6 +13819,279 @@ function invalidateSubtree(
 	}
 }
 
+// The element's style resolved again under `rules`, or null when that is
+// the style it holds: the same shared values, and the same values of its
+// own among those something read.
+function resolveAgain(
+	cascade: Cascade,
+	element: Element,
+	before: Slots<ComputedStyleDeclaration>,
+	rules: CascadedRule[],
+): Slots<ComputedStyleDeclaration> | null {
+	const fresh = createComputedSlots(cascade, element, rules);
+	if (
+		!cascade.currentDeclarations.has(before) ||
+		!sharesValues(before.resolved, fresh.resolved) ||
+		isTransitioning(cascade, element)
+	) {
+		return fresh;
+	}
+	// Its own values read the cache for the element, so the fresh style
+	// stands in it while they resolve.
+	const cache = cascade.computedStyleCache;
+	let same = true;
+	cache.set(element, fresh);
+	forgetLastRead(element);
+	for (const property of OWN_LONGHANDS) {
+		const was = before.own.get(property);
+		if (was !== undefined && fresh._baseValue(property) !== was) {
+			same = false;
+			break;
+		}
+	}
+	forgetLastRead(element);
+	if (cascade.computedStyleCache !== cache) {
+		return fresh;
+	}
+	cache.set(element, before);
+	return same ? null : fresh;
+}
+
+// Whether the style passes other values down than the one before it, or
+// makes other boxes of its children.
+function passesOtherwise(
+	before: Slots<ComputedStyleDeclaration>,
+	fresh: Slots<ComputedStyleDeclaration>,
+): boolean {
+	return fresh.resolved !== before.resolved || hasOtherDisplay(before, fresh);
+}
+
+function hasOtherDisplay(
+	before: Slots<ComputedStyleDeclaration>,
+	fresh: Slots<ComputedStyleDeclaration>,
+): boolean {
+	const was = before.own.get("display");
+	return was !== undefined && fresh._baseValue("display") !== was;
+}
+
+// The elements that inherit from the element: its children, but those a
+// slot took, the top of its shadow tree, and what a slot was given.
+function forEachInheritor(
+	element: Element,
+	visit: (child: Element) => void,
+): void {
+	for (
+		let child = element.firstElementChild;
+		child !== null;
+		child = child.nextElementSibling
+	) {
+		if (flatParentElement(child) === element) {
+			visit(child as Element);
+		}
+	}
+	const root = getShadowRoot(element);
+	for (
+		let child = root?.firstElementChild ?? null;
+		child !== null;
+		child = child.nextElementSibling
+	) {
+		visit(child as Element);
+	}
+	if (getHTMLLocalName(element) === "slot") {
+		for (const child of flatChildren(element)) {
+			if (
+				getNodeType(child as unknown as Node) === ELEMENT_NODE &&
+				child.parentNode !== (element as unknown as typeof child.parentNode) &&
+				flatParentElement(child) === element
+			) {
+				visit(child as unknown as Element);
+			}
+		}
+	}
+}
+
+interface InheritedRestyle {
+	notifyLayout: boolean;
+	reattach: boolean;
+	// The elements restyled, kept while some element's content reads a
+	// counter.
+	restyled: Set<Element> | null;
+}
+
+// The element restyles for a change of its own that reaches what is under
+// it only through what it passes down: a value they inherit, or a display
+// that makes other boxes of its children. Each element under it keeps the
+// rules it matched, and one whose style comes to what it was keeps that
+// style, with everything under it. With `soft`, the element itself is
+// matched again and kept when nothing came of it.
+function restyleInherited(
+	cascade: Cascade,
+	element: Element,
+	notifyLayout = true,
+	reattach = true,
+	soft = false,
+	under = true,
+): void {
+	parseStylesheetsIfStale(cascade);
+	// As dropping a style does, before anything is matched.
+	cascade.hasResults = null;
+	const before = cascade.computedStyleCache.get(element);
+	let fresh: Slots<ComputedStyleDeclaration> | null = null;
+	if (soft && before !== undefined) {
+		fresh = resolveAgain(
+			cascade,
+			element,
+			before,
+			getCascadeRules(cascade, element),
+		);
+		if (fresh === null && !pseudoRulesTestSiblings(cascade, element)) {
+			return;
+		}
+	}
+	const cache = cascade.computedStyleCache;
+	invalidateElementCaches(cascade, element, notifyLayout);
+	if (
+		fresh !== null &&
+		cascade.computedStyleCache === cache &&
+		!cache.has(element)
+	) {
+		installComputedSlots(cascade, element, fresh);
+	}
+	if (notifyLayout) {
+		attachPseudoElementsToElement(cascade, element);
+	}
+	if (!under) {
+		return;
+	}
+	const restyle: InheritedRestyle = {
+		notifyLayout,
+		reattach,
+		restyled: notifyLayout && cascade.counterUsers.size > 0 ? new Set() : null,
+	};
+	let display = true;
+	if (before !== undefined && cascade.computedStyleCache === cache) {
+		const after = computedSlotsFor(cascade, element);
+		if (!passesOtherwise(before, after)) {
+			return;
+		}
+		display = hasOtherDisplay(before, after);
+	}
+	forEachInheritor(element, (child) => {
+		restyleInheritor(cascade, child, display, restyle);
+	});
+	// A counter the element changed renumbers the content of those under
+	// it that read one, whatever their styles came to.
+	if (restyle.restyled !== null) {
+		for (const user of [...cascade.counterUsers.keys()]) {
+			if (!restyle.restyled.has(user) && isFlatDescendant(user, element)) {
+				attachPseudoElementsToElement(cascade, user);
+			}
+		}
+	}
+}
+
+function isFlatDescendant(element: Element, ancestor: Element): boolean {
+	for (
+		let node = flatParentElement(element);
+		node !== null;
+		node = flatParentElement(node)
+	) {
+		if (node === ancestor) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// `display` says whether the boxes the parent makes of its children may
+// have changed, which passes through an element whose display is contents.
+function restyleInheritor(
+	cascade: Cascade,
+	element: Element,
+	display: boolean,
+	restyle: InheritedRestyle,
+): void {
+	const before = cascade.computedStyleCache.get(element);
+	let passesDisplay = true;
+	// A style the cascade no longer vouches for matched its rules before
+	// they changed.
+	if (before !== undefined && cascade.currentDeclarations.has(before)) {
+		const fresh = resolveAgain(cascade, element, before, before.cssRules);
+		if (fresh === null) {
+			if (
+				!display ||
+				computedSlotsFor(cascade, element)._baseValue("display") !== "contents"
+			) {
+				return;
+			}
+		} else {
+			const cache = cascade.computedStyleCache;
+			invalidateElementCaches(cascade, element, restyle.notifyLayout);
+			if (cascade.computedStyleCache === cache && !cache.has(element)) {
+				installComputedSlots(cascade, element, fresh);
+				passesDisplay =
+					hasOtherDisplay(before, fresh) ||
+					(display && fresh._baseValue("display") === "contents");
+			}
+			reattachInheritor(cascade, element, restyle);
+		}
+	} else {
+		invalidateElementCaches(cascade, element, restyle.notifyLayout);
+		reattachInheritor(cascade, element, restyle);
+	}
+	forEachInheritor(element, (child) => {
+		restyleInheritor(cascade, child, passesDisplay, restyle);
+	});
+}
+
+function reattachInheritor(
+	cascade: Cascade,
+	element: Element,
+	restyle: InheritedRestyle,
+): void {
+	restyle.restyled?.add(element);
+	if (!restyle.notifyLayout) {
+		return;
+	}
+	if (restyle.reattach || cascade.counterUsers.has(element)) {
+		attachPseudoElementsToElement(cascade, element);
+	} else {
+		attachMarkerToElement(cascade, element);
+	}
+}
+
+// Whether a rule for one of the element's pseudo-elements reads its
+// siblings or children, so that it may match otherwise while the
+// element's own names stay as they are.
+const siblingPseudoLists = new WeakMap<readonly ParsedCSSRule[], boolean>();
+
+function pseudoRulesTestSiblings(cascade: Cascade, element: Element): boolean {
+	if (cascade.pseudoRulesByType.size === 0) {
+		return false;
+	}
+	// A rule through a part reaches only an element that is one.
+	if (hasAttributeByName(element, "part")) {
+		return true;
+	}
+	const candidates = getPseudoCandidates(cascade, element).get("")!;
+	let tests = siblingPseudoLists.get(candidates);
+	if (tests === undefined) {
+		tests = candidates.some((rule) => {
+			const complex = getComplex(rule);
+			if (isOfPart(rule)) {
+				return false;
+			}
+			return complex.host ||
+				rule.scopes !== undefined ||
+				isOfSlotted(rule) ||
+				complex.compounds.some((_compound, index) =>
+					testsSiblings(complex, index, getWrittenCompounds(complex, index)));
+		});
+		siblingPseudoLists.set(candidates, tests);
+	}
+	return tests;
+}
+
 // The last element in tree order under `node`, or `node` itself.
 function lastElementUnder(node: Element): Element {
 	let last = node;
@@ -13890,12 +14254,12 @@ function invalidateChildren(
 			}
 		}
 		const restyle = (element: Element): void => {
-			if (namesSibling(index.fromEndDescendants, element)) {
-				invalidateSubtree(cascade, element);
-			} else {
-				invalidateElementCaches(cascade, element);
-				attachPseudoElementsToElement(cascade, element);
-			}
+			restyleSibling(
+				cascade,
+				index,
+				element,
+				namesSibling(index.fromEndDescendants, element),
+			);
 		};
 		if (before !== null && namesSibling(index.lastChild, before as Element)) {
 			restyle(before as Element);
@@ -13922,12 +14286,12 @@ function invalidateChildren(
 			if (after.has(child as Element)) {
 				invalidateSibling(cascade, child as Element);
 			} else if (namesSibling(index.structural, child as Element)) {
-				if (namesSibling(index.structuralDescendants, child as Element)) {
-					invalidateSubtree(cascade, child as Element);
-				} else {
-					invalidateElementCaches(cascade, child as Element);
-					attachPseudoElementsToElement(cascade, child as Element);
-				}
+				restyleSibling(
+					cascade,
+					index,
+					child as Element,
+					namesSibling(index.structuralDescendants, child as Element),
+				);
 			}
 		}
 		return;
@@ -14066,12 +14430,30 @@ function invalidateSibling(cascade: Cascade, element: Element): void {
 	if (index === undefined || !namesSibling(index.tested, element)) {
 		return;
 	}
-	if (namesSibling(index.descendants, element)) {
+	restyleSibling(
+		cascade,
+		index,
+		element,
+		namesSibling(index.descendants, element),
+	);
+}
+
+// A sibling-tested compound could name the element, whose own names are
+// as they were: it is matched again, and restyles when that comes to
+// another style. With `under`, a rule of such a compound reaches what is
+// under the element, by selecting there or through what the element
+// passes down.
+function restyleSibling(
+	cascade: Cascade,
+	index: SiblingRuleIndex,
+	element: Element,
+	under: boolean,
+): void {
+	if (under && namesSibling(index.selectsUnder, element)) {
 		invalidateSubtree(cascade, element);
-		return;
+	} else {
+		restyleInherited(cascade, element, true, true, true, under);
 	}
-	invalidateElementCaches(cascade, element);
-	attachPseudoElementsToElement(cascade, element);
 }
 
 interface SiblingRuleIndex {
@@ -14088,6 +14470,9 @@ interface SiblingRuleIndex {
 	// or goes.
 	tested: SiblingKeys;
 	descendants: SiblingKeys;
+	// Of those, the ones a rule selects under, where the rest only pass
+	// down what the rule declares.
+	selectsUnder: SiblingKeys;
 	fromEnd: SiblingKeys;
 	// Compounds testing only whether nothing follows them, :last-child and
 	// :only-child: of the children before a change, only the one right
@@ -14161,6 +14546,7 @@ function copySiblingRuleIndex(
 		reachesSiblings: index?.reachesSiblings ?? false,
 		tested: copySiblingKeys(index?.tested),
 		descendants: copySiblingKeys(index?.descendants),
+		selectsUnder: copySiblingKeys(index?.selectsUnder),
 		fromEnd: copySiblingKeys(index?.fromEnd),
 		lastChild: copySiblingKeys(index?.lastChild),
 		fromEndDescendants: copySiblingKeys(index?.fromEndDescendants),
@@ -16734,10 +17120,13 @@ function indexReachingKeys(
 			if (getPseudoClassNames(nested).includes("empty")) {
 				addSiblingKeys(index.empty, complex, nested, i);
 			}
-			const reachesUnder =
-				i < count - 1 || inherits || writesCombinatorOutsideHas(nested);
+			const selectsUnder = i < count - 1 || writesCombinatorOutsideHas(nested);
+			const reachesUnder = selectsUnder || inherits;
 			if (reachesUnder) {
 				addSiblingKeys(index.descendants, complex, nested, i);
+			}
+			if (selectsUnder) {
+				addSiblingKeys(index.selectsUnder, complex, nested, i);
 			}
 			// After a compound that tests where it stands, or one that itself
 			// follows a sibling combinator, the anchor can change its match
