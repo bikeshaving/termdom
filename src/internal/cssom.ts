@@ -5726,10 +5726,6 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	// for the paint style to be derived again.
 	own: ResolvedValues;
 	custom: string[] | null;
-	// Whether the element is to be matched again before this is read:
-	// SETTLED, or UNSETTLED, or UNSETTLED_UNDER when a rule that may match
-	// it otherwise reaches what is under it.
-	unsettled: number;
 	_usedValue: Step<ComputedStyleDeclaration["_usedValue"]>;
 	_baseValue: Step<ComputedStyleDeclaration["_baseValue"]>;
 	_syncResolved: Step<ComputedStyleDeclaration["_syncResolved"]>;
@@ -5745,9 +5741,14 @@ const UNRESOLVED = new ResolvedValues();
 // chain may be short enough.
 let substitutionCuts = 0;
 
-const SETTLED = 0;
-const UNSETTLED = 1;
-const UNSETTLED_UNDER = 2;
+// An element to be matched again before its style is read. `style` is
+// the one it held when it was left, and one it holds in its place says
+// nothing of what is under it. `under` when a rule that may match it
+// otherwise reaches what is under it.
+interface UnsettledStyle {
+	style: Slots<ComputedStyleDeclaration>;
+	under: boolean;
+}
 
 interface ComputedStyleDeclaration {
 	readonly [internals]: ComputedStyleDeclarationSlots;
@@ -5768,7 +5769,6 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.element = element;
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
-		slots.unsettled = SETTLED;
 		if (cascade) {
 			slots.cascade = cascade;
 			cascade.currentDeclarations.add(slots);
@@ -8207,8 +8207,11 @@ export class Cascade {
 	// share what is asked again.
 	batching: boolean;
 	answersCurrent: boolean;
-	// The elements whose styles may be marked unsettled.
-	unsettled: Set<Element>;
+	unsettled: Map<Element, UnsettledStyle>;
+	// The elements whose style, class or id was written since the last
+	// batch. The write dropped the style, so one such an element holds was
+	// made after its change.
+	written: Set<Element>;
 	// Where each rule of a document sheet is among the sheet's: greater
 	// for a later one.
 	ruleOrders: WeakMap<CSSRule, number>;
@@ -8392,7 +8395,8 @@ export class Cascade {
 		this.rootsPending = null;
 		this.batching = false;
 		this.answersCurrent = false;
-		this.unsettled = new Set();
+		this.unsettled = new Map();
+		this.written = new Set();
 		this.rulesAppended = false;
 		this.ruleOrders = new WeakMap();
 		this.lastOrder = 0;
@@ -8561,125 +8565,129 @@ export class Cascade {
 	handleMutations(mutations: MutationRecord[]): void {
 		this.batching = true;
 		this.answersCurrent = false;
-		this.listNumberings = new WeakMap();
-		this.flatTree = null;
-		this.steadyElements = new WeakMap();
-		// Siblings keep their order through an attribute change, which can
-		// change only which of them an `of S` list keeps. Nor does one move an
-		// element under other ancestors, so only a class or id changes the
-		// filters, and only those it is in.
-		if (mutations.some((mutation) => mutation.type === "childList")) {
-			this.siblingIndexesForMatching = null;
-			this.ancestorFilters = new WeakMap();
-		} else {
-			for (let index = 0; index < mutations.length; index++) {
-				const {attributeName, target} = mutations[index];
-				if (attributeName === "class" || attributeName === "id") {
-					dropFiltersUnder(this, target as Element);
+		try {
+			this.listNumberings = new WeakMap();
+			this.flatTree = null;
+			this.steadyElements = new WeakMap();
+			// Siblings keep their order through an attribute change, which can
+			// change only which of them an `of S` list keeps. Nor does one move an
+			// element under other ancestors, so only a class or id changes the
+			// filters, and only those it is in.
+			if (mutations.some((mutation) => mutation.type === "childList")) {
+				this.siblingIndexesForMatching = null;
+				this.ancestorFilters = new WeakMap();
+			} else {
+				for (let index = 0; index < mutations.length; index++) {
+					const {attributeName, target} = mutations[index];
+					if (attributeName === "class" || attributeName === "id") {
+						dropFiltersUnder(this, target as Element);
+					}
 				}
 			}
-		}
-		this.filteredSiblingsForMatching = null;
-		// Attaching pseudo-elements below takes candidate rules and then reads
-		// styles, which would parse a sheet that left out from under them. A
-		// sheet only added is left to restyle what its rules match.
-		const sheets = this.documentSheets;
-		if (
-			sheets !== null &&
-			hasStyleTrees(this.document as unknown as DOMDocument) &&
-			findAddedSheets(sheets, getDocumentStyleSheets(this.document)) === null
-		) {
-			parseStylesheetsIfStale(this);
-		}
-		const batch = createMutationBatch();
-		invalidateHasAnchors(this, batch, mutations);
-		for (const mutation of mutations) {
-			if (mutation.type === "childList") {
-				handleChildListMutation(this, batch, mutation);
-			} else if (mutation.type === "attributes") {
-				handleAttributeMutation(this, batch, mutation);
-			} else if (mutation.type === "characterData") {
-				const owner = mutation.target.parentElement;
-				if (owner !== null && getHTMLLocalName(owner) === "style") {
-					noteStyleText(batch, owner);
+			this.filteredSiblingsForMatching = null;
+			// Attaching pseudo-elements below takes candidate rules and then reads
+			// styles, which would parse a sheet that left out from under them. A
+			// sheet only added is left to restyle what its rules match.
+			const sheets = this.documentSheets;
+			if (
+				sheets !== null &&
+				hasStyleTrees(this.document as unknown as DOMDocument) &&
+				findAddedSheets(sheets, getDocumentStyleSheets(this.document)) === null
+			) {
+				parseStylesheetsIfStale(this);
+			}
+			const batch = createMutationBatch();
+			invalidateHasAnchors(this, batch, mutations);
+			for (const mutation of mutations) {
+				if (mutation.type === "childList") {
+					handleChildListMutation(this, batch, mutation);
+				} else if (mutation.type === "attributes") {
+					handleAttributeMutation(this, batch, mutation);
+				} else if (mutation.type === "characterData") {
+					const owner = mutation.target.parentElement;
+					if (owner !== null && getHTMLLocalName(owner) === "style") {
+						noteStyleText(batch, owner);
+					}
+					if (owner !== null) {
+						noteButtonChildren(this, batch, owner);
+					}
 				}
-				if (owner !== null) {
-					noteButtonChildren(this, batch, owner);
+			}
+			for (const button of batch.buttons) {
+				if (isBlankButton(button) !== blankAppearances.has(button)) {
+					invalidateElementCaches(this, button);
 				}
 			}
-		}
-		for (const button of batch.buttons) {
-			if (isBlankButton(button) !== blankAppearances.has(button)) {
-				invalidateElementCaches(this, button);
+			if (batch.classWalks.size > 0) {
+				restyleForClassChanges(this, batch, mutations);
 			}
-		}
-		if (batch.classWalks.size > 0) {
-			restyleForClassChanges(this, batch, mutations);
-		}
-		if (batch.slotMoved) {
-			for (const root of batch.rootsChanged) {
-				invalidateAssigned(this, root.host as Element);
+			if (batch.slotMoved) {
+				for (const root of batch.rootsChanged) {
+					invalidateAssigned(this, root.host as Element);
+				}
 			}
-		}
-		for (const root of batch.rootsToSync) {
-			syncShadowRoot(this, root);
-		}
-		syncPendingRoots(this);
+			for (const root of batch.rootsToSync) {
+				syncShadowRoot(this, root);
+			}
+			syncPendingRoots(this);
 
-		for (const [parent, from] of batch.changedParents) {
-			invalidateChildren(
-				this,
-				parent,
-				from,
-				batch.changedChildren.get(parent)!,
-			);
+			for (const [parent, from] of batch.changedParents) {
+				invalidateChildren(
+					this,
+					parent,
+					from,
+					batch.changedChildren.get(parent)!,
+				);
+			}
+			// What left the document is let go: elements given a pseudo-element,
+			// and shadow roots with their rules. A host connected again registers
+			// its root on the way in.
+			if (batch.removedElements) {
+				for (const element of this.unsettled.keys()) {
+					if (!element.isConnected) {
+						settle(this, element);
+					}
+				}
+				for (const host of this.pseudoHosts) {
+					if (!host.isConnected) {
+						this.pseudoHosts.delete(host);
+					}
+				}
+				for (const user of this.counterUsers.keys()) {
+					if (!user.isConnected) {
+						this.counterUsers.delete(user);
+					}
+				}
+				const gone = new Set<ShadowRoot>();
+				for (const root of this.shadowRoots) {
+					if (!root.host.isConnected) {
+						this.shadowRoots.delete(root);
+						gone.add(root);
+					}
+				}
+				forgetShadowRoots(this, gone);
+				releaseRemovedNodes(this.document);
+			}
+			if (batch.sheetTextChanged) {
+				this.syncStylesheets();
+			} else if (batch.sheetsMoved) {
+				parseStylesheetsIfStale(this);
+				// A sheet that left or moved was parsed with all the others, here
+				// or by a read before the batch, and the boxes are built again as
+				// syncStylesheets() builds them. Appended sheets restyle what
+				// their rules match.
+				const body = this.document.body;
+				if (this.boxesPredateParse && body) {
+					this.boxesPredateParse = false;
+					this.layout.invalidate(body);
+				}
+			}
+			deliveredBatches++;
+		} finally {
+			this.batching = false;
+			this.answersCurrent = false;
+			this.written.clear();
 		}
-		// What left the document is let go: elements given a pseudo-element,
-		// and shadow roots with their rules. A host connected again registers
-		// its root on the way in.
-		if (batch.removedElements) {
-			for (const element of this.unsettled) {
-				if (!element.isConnected) {
-					settle(this, element);
-				}
-			}
-			for (const host of this.pseudoHosts) {
-				if (!host.isConnected) {
-					this.pseudoHosts.delete(host);
-				}
-			}
-			for (const user of this.counterUsers.keys()) {
-				if (!user.isConnected) {
-					this.counterUsers.delete(user);
-				}
-			}
-			const gone = new Set<ShadowRoot>();
-			for (const root of this.shadowRoots) {
-				if (!root.host.isConnected) {
-					this.shadowRoots.delete(root);
-					gone.add(root);
-				}
-			}
-			forgetShadowRoots(this, gone);
-			releaseRemovedNodes(this.document);
-		}
-		if (batch.sheetTextChanged) {
-			this.syncStylesheets();
-		} else if (batch.sheetsMoved) {
-			parseStylesheetsIfStale(this);
-			// A sheet that left or moved was parsed with all the others, here
-			// or by a read before the batch, and the boxes are built again as
-			// syncStylesheets() builds them. Appended sheets restyle what
-			// their rules match.
-			const body = this.document.body;
-			if (this.boxesPredateParse && body) {
-				this.boxesPredateParse = false;
-				this.layout.invalidate(body);
-			}
-		}
-		deliveredBatches++;
-		this.batching = false;
-		this.answersCurrent = false;
 	}
 
 	// Public because window.matchMedia uses the SAME evaluator @media
@@ -8715,6 +8723,7 @@ export class Cascade {
 	// className and the parser invalidate the same way setAttribute does.
 	attributeChanged(element: Element, localName: string): void {
 		if (localName === "style" || localName === "class" || localName === "id") {
+			this.written.add(element);
 			invalidateElement(this, element);
 		}
 	}
@@ -9684,7 +9693,7 @@ function settleAbove(cascade: Cascade, element: Element): void {
 	for (
 		let at: Element | null = element; at !== null; at = flatParentElement(at)
 	) {
-		if (cascade.computedStyleCache.get(at)?.unsettled) {
+		if (cascade.unsettled.has(at)) {
 			(unsettled ??= []).push(at);
 		}
 	}
@@ -9696,26 +9705,28 @@ function settleAbove(cascade: Cascade, element: Element): void {
 }
 
 function settle(cascade: Cascade, element: Element): void {
-	cascade.unsettled.delete(element);
-	const slots = cascade.computedStyleCache.get(element);
-	if (slots === undefined || slots.unsettled === SETTLED) {
+	const waiting = cascade.unsettled.get(element);
+	if (waiting === undefined) {
 		return;
 	}
-	const under = slots.unsettled === UNSETTLED_UNDER;
-	slots.unsettled = SETTLED;
 	// One that left is styled again if it comes back.
 	if (!element.isConnected) {
+		cascade.unsettled.delete(element);
 		invalidateElementCaches(cascade, element, false);
 		return;
 	}
-	restyleInherited(cascade, element, {soft: true, under, settling: true});
+	restyleInherited(cascade, element, {
+		soft: true,
+		under: waiting.under,
+		settling: true,
+	});
 }
 
 // Before what reads styles other than through the elements a style
 // inherits from: layout, and a list's numbers. Counts are checked again
 // for each element as it restyles.
 function settleAll(cascade: Cascade): void {
-	for (const element of cascade.unsettled) {
+	for (const element of cascade.unsettled.keys()) {
 		settleAbove(cascade, element);
 		settle(cascade, element);
 	}
@@ -9833,6 +9844,7 @@ export function dispose(cascade: Cascade): void {
 	}
 	cascade.computedStyleCache = new WeakMap();
 	cascade.unsettled.clear();
+	cascade.written.clear();
 	cascade.droppedStyles = [];
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
@@ -14075,7 +14087,11 @@ function hasOtherDisplay(
 	fresh: Slots<ComputedStyleDeclaration>,
 ): boolean {
 	const was = before.own.get("display");
-	return was !== undefined && fresh._baseValue("display") !== was;
+	// One never read of this style may have been read of the one before
+	// it, and boxes made by it.
+	return was === undefined
+		? !sharesValues(before.resolved, fresh.resolved)
+		: fresh._baseValue("display") !== was;
 }
 
 // The elements that inherit from the element: its children, but those a
@@ -14163,21 +14179,32 @@ function restyleInherited(
 		cascade.hasResults = null;
 		cascade.answersCurrent = cascade.batching;
 	}
-	const before = cascade.computedStyleCache.get(element);
+	let before = cascade.computedStyleCache.get(element);
+	const waiting = cascade.unsettled.get(element);
+	// A style made since the change it is compared across says nothing of
+	// what is under the element, which is walked as under one never read.
+	if (
+		cascade.written.has(element) ||
+		(waiting !== undefined && waiting.style !== before)
+	) {
+		before = undefined;
+	}
 	let fresh: Slots<ComputedStyleDeclaration> | null = null;
-	if (soft && before !== undefined) {
-		// Layout has read the styles of the pass it is in.
-		if (!settling && !cascade.layout.inPass) {
-			before.unsettled = Math.max(
-				before.unsettled,
-				under ? UNSETTLED_UNDER : UNSETTLED,
-			);
-			cascade.unsettled.add(element);
-			clearLastRead();
-			return;
+	// Layout has read the styles of the pass it is in.
+	if (soft && before !== undefined && !settling && !cascade.layout.inPass) {
+		if (waiting === undefined) {
+			cascade.unsettled.set(element, {style: before, under});
+		} else {
+			waiting.under ||= under;
 		}
-		under ||= before.unsettled === UNSETTLED_UNDER;
-		before.unsettled = SETTLED;
+		clearLastRead();
+		return;
+	}
+	if (waiting !== undefined) {
+		cascade.unsettled.delete(element);
+		under ||= waiting.under;
+	}
+	if (soft && before !== undefined) {
 		fresh = resolveAgain(
 			cascade,
 			element,
@@ -14269,7 +14296,10 @@ function restyleInheritor(
 			invalidateElementCaches(cascade, element, restyle.notifyLayout);
 			if (cascade.computedStyleCache === cache && !cache.has(element)) {
 				// Resolved under the rules it had, it is still to be matched.
-				fresh.unsettled = before.unsettled;
+				const waiting = cascade.unsettled.get(element);
+				if (waiting !== undefined && waiting.style === before) {
+					waiting.style = fresh;
+				}
 				installComputedSlots(cascade, element, fresh);
 				passesDisplay =
 					hasOtherDisplay(before, fresh) ||
