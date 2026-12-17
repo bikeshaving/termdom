@@ -5,6 +5,9 @@
  * With "enabled", it holds text and shows nothing. A policy that lets no script run turns it
  * off whatever the option says.
  */
+// For the hook that fails a test the engine broke in.
+import "./test-utils.js";
+
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";

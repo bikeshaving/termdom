@@ -2,6 +2,9 @@
  * UIEventInit.view is a `Window?` (UI Events §3.1): null, or a Window,
  * which the event's view then returns.
  */
+// For the hook that fails a test the engine broke in.
+import "./test-utils.js";
+
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
