@@ -8530,12 +8530,6 @@ export class Cascade {
 		syncPendingRoots(this);
 
 		for (const [parent, from] of batch.changedParents) {
-			// A node changed after it left has keys now that are not the ones
-			// it had as a child.
-			const changed = batch.changedChildren.get(parent);
-			if (changed !== undefined && changed.nodes.some(hasChangedSinceRemoval)) {
-				changed.after = null;
-			}
 			invalidateChildren(this, parent, from, batch.changedChildren.get(parent));
 		}
 		// What left the document is let go: elements given a pseudo-element,
@@ -8751,7 +8745,9 @@ interface MutationBatch {
 	changedParents: Map<Element, Element | null | undefined>;
 	// For each parent, the element children that came or went, and the
 	// child after each change, null when one can't be told.
-	changedChildren: Map<Element, {nodes: Element[]; after: Element[] | null}>;
+	// For each parent, the records of children that came or went, read
+	// only when a sibling rule asks.
+	changedChildren: Map<Element, MutationRecord[]>;
 
 	// Every record describes the tree as the batch left it, so a subtree
 	// invalidated once is not walked again for a later record, as a page
@@ -9319,29 +9315,11 @@ function handleChildListMutation(
 				? earlierChild(batch.changedParents.get(parent), from)
 				: from,
 		);
-		let changed = batch.changedChildren.get(parent);
-		if (changed === undefined) {
-			changed = {nodes: [], after: []};
-			batch.changedChildren.set(parent, changed);
-		}
-		for (const list of [mutation.addedNodes, mutation.removedNodes]) {
-			for (const node of list) {
-				if (getNodeType(node) === ELEMENT_NODE) {
-					changed.nodes.push(node as Element);
-				}
-			}
-		}
-		// The child after what was added or removed, whose sibling before it
-		// is now another, and the first added.
-		const next = getFirstChildAtOrAfter(mutation.nextSibling, parent);
-		if (next === null) {
-			changed.after = null;
+		const records = batch.changedChildren.get(parent);
+		if (records === undefined) {
+			batch.changedChildren.set(parent, [mutation]);
 		} else {
-			for (const child of [from, next]) {
-				if (child) {
-					changed.after?.push(child);
-				}
-			}
+			records.push(mutation);
 		}
 	}
 }
@@ -13877,7 +13855,7 @@ function invalidateChildren(
 	cascade: Cascade,
 	element: Element,
 	from: Element | null | undefined,
-	changed?: {nodes: Element[]; after: Element[] | null},
+	records?: readonly MutationRecord[],
 ): void {
 	const index = getSiblingRuleIndex(cascade, element);
 	if (index !== undefined && namesSibling(index.empty, element)) {
@@ -13894,12 +13872,20 @@ function invalidateChildren(
 			namesUnder(fromEnd, element);
 		// The child before the earliest change, past what it added, is the
 		// only one before it whose following siblings changed.
-		const added = new Set(changed?.nodes);
-		let before = from === undefined
-			? element.lastElementChild
-			: from.previousElementSibling;
-		while (before !== null && added.has(before as Element)) {
-			before = before.previousElementSibling;
+		let before: Element | null = null;
+		if (hasAnyKey(index.lastChild)) {
+			const added = new Set<Node>();
+			for (const record of records ?? []) {
+				for (const node of getAddedNodes(record)) {
+					added.add(node);
+				}
+			}
+			before = from === undefined
+				? element.lastElementChild
+				: from.previousElementSibling;
+			while (before !== null && added.has(before)) {
+				before = before.previousElementSibling;
+			}
 		}
 		const restyle = (element: Element): void => {
 			if (namesSibling(index.fromEndDescendants, element)) {
@@ -13926,13 +13912,10 @@ function invalidateChildren(
 	// one right after the change, which has another sibling before it.
 	// Reddit's feed restyled every post, with its subtree, for each post
 	// it dropped, under `:not([hidden]) ~ :not([hidden])` and the like.
-	if (
-		index !== undefined &&
-		changed !== undefined &&
-		changed.after !== null &&
-		!changed.nodes.some((node) => namesSiblingOf(index.anchors, node, element))
-	) {
-		const after = new Set(changed.after);
+	const after = index !== undefined && records !== undefined
+		? getChildrenAfterChanges(index, element, records)
+		: null;
+	if (index !== undefined && after !== null) {
 		for (; child; child = child.nextElementSibling) {
 			if (after.has(child as Element)) {
 				invalidateSibling(cascade, child as Element);
@@ -13950,6 +13933,52 @@ function invalidateChildren(
 	for (; child; child = child.nextElementSibling) {
 		invalidateSibling(cascade, child as Element);
 	}
+}
+
+// Whether the keys name anything.
+function hasAnyKey(keys: SiblingKeys): boolean {
+	return keys.universal ||
+		keys.keys.size > 0 ||
+		keys.parentKeys.size > 0 ||
+		keys.ancestorKeys.size > 0;
+}
+
+// The children right after each change, whose sibling before them is now
+// another, when no child that came or went could be the compound before a
+// sibling combinator. Null when one could, when one changed after it left
+// (so its keys now are not the ones it had), or when where a change fell
+// can't be told.
+function getChildrenAfterChanges(
+	index: SiblingRuleIndex,
+	parent: Element,
+	records: readonly MutationRecord[],
+): Set<Element> | null {
+	const after = new Set<Element>();
+	for (const record of records) {
+		for (const list of [getAddedNodes(record), getRemovedNodes(record)]) {
+			for (const node of list) {
+				if (
+					getNodeType(node) === ELEMENT_NODE && (
+						hasChangedSinceRemoval(node as Element) ||
+						namesSiblingOf(index.anchors, node as Element, parent)
+					)
+				) {
+					return null;
+				}
+			}
+		}
+		const from = getFirstChildAfterChange(record);
+		const next = getFirstChildAtOrAfter(record.nextSibling, parent);
+		if (from === null || next === null) {
+			return null;
+		}
+		for (const child of [from, next]) {
+			if (child) {
+				after.add(child);
+			}
+		}
+	}
+	return after;
 }
 
 // Whether a compound the keys describe could name the element as a child
