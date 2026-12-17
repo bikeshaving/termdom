@@ -195,3 +195,72 @@ test("a removed sheet's rules stop applying, through pseudo-elements, siblings a
 		await fresh.dispose();
 	}
 });
+
+test("components that adopt the same sheets style as each would alone, through edits to one", async () => {
+	const terminal = new MockProcess({cols: 50, rows: 30});
+	const dom = new TermDOM({transport: terminal.transport});
+	const window = dom.window as any;
+	const sheet = (text: string): CSSStyleSheet => {
+		const made = new window.CSSStyleSheet();
+		made.replaceSync(text);
+		return made;
+	};
+	const shared = sheet(
+		":host([on]) .t { color: rgb(200, 0, 0) } .t:has(+ .u.k) { font-weight: bold } " +
+			".u { margin-left: 1px } .t::before { content: \"- \" }",
+	);
+	const other = sheet(".t { color: rgb(0, 0, 200) }");
+	const layered =
+		sheet("@layer { .u { color: rgb(0, 90, 0) } } .u { font-style: italic }");
+	const hosts: HTMLElement[] = [];
+	for (let index = 0; index < 8; index++) {
+		const host = dom.document.createElement("x-card");
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = index % 3 === 2 ? [shared, layered] : [shared];
+		root.innerHTML = "<span class=t>t</span><span class=u>u</span>";
+		dom.document.body.append(host);
+		hosts.push(host as HTMLElement);
+	}
+	await dom.attach();
+	await nextFrame(dom);
+	const read = (): string => hosts.map((host) => {
+		const parts = [...host.shadowRoot!.children].map((element) => {
+			const style = window.getComputedStyle(element);
+			const before = window.getComputedStyle(element, "::before");
+			return `${style.color} ${style.fontWeight} ${style.marginLeft} ${style.fontStyle} ${before.content}`;
+		});
+		return `${host.hasAttribute("on")} ${parts.join(" / ")}`;
+	}).join("\n");
+	// What each host's tree comes to, worked out from its own sheets.
+	const expected = (): string => hosts.map((host) => {
+		const root = host.shadowRoot!;
+		const sheets = root.adoptedStyleSheets;
+		const u = root.querySelector(".u")!;
+		const on = host.hasAttribute("on");
+		const blue = sheets.includes(other);
+		const italic = sheets.includes(layered);
+		const t =
+			`${on ? "rgb(200, 0, 0)" : blue ? "rgb(0, 0, 200)" : "rgb(0, 0, 0)"} ` +
+			`${u.classList.contains("k") ? "700" : "400"} 0px normal "- "`;
+		const uStyle =
+			`${italic ? "rgb(0, 90, 0)" : "rgb(0, 0, 0)"} 400 1px ` +
+			`${italic ? "italic" : "normal"} normal`;
+		return `${on} ${t} / ${uStyle}`;
+	}).join("\n");
+	const steps: Array<() => void> = [
+		() => hosts[1].setAttribute("on", ""),
+		() => hosts[4].shadowRoot!.querySelector(".u")!.classList.add("k"),
+		() => {
+			hosts[3].shadowRoot!.adoptedStyleSheets = [shared, other];
+		},
+		() => hosts[5].setAttribute("on", ""),
+		() => hosts[3].setAttribute("on", ""),
+	];
+	expect(read()).toEqual(expected());
+	for (const [index, step] of steps.entries()) {
+		step();
+		await nextFrame(dom);
+		expect({index, styles: read()}).toEqual({index, styles: expected()});
+	}
+	await dom.dispose();
+});
