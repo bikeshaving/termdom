@@ -1,0 +1,167 @@
+/**
+ * A child that comes or goes restyles the siblings after it that a rule
+ * tests by where they stand, and, under a sibling combinator, only when
+ * it could be the compound before the combinator, or comes right before
+ * the child. Seeded streams of inserts, removals and moves must leave
+ * each page styled as one built with the children it has.
+ */
+import {expect, test} from "@b9g/libuild/test";
+
+import {TermDOM} from "../src/index.ts";
+import {MockProcess, nextFrame} from "./test-utils.js";
+
+const RULES = [
+	".a + .b { color: rgb(1, 0, 0) }",
+	".a ~ i { color: rgb(2, 0, 0) }",
+	"u + * { font-weight: bold }",
+	".list > :not([hidden]) ~ :not([hidden]) { margin-left: 1px }",
+	"s:empty ~ * { text-decoration: underline }",
+	"span:first-child { color: rgb(3, 0, 0) }",
+	"b:nth-child(2n) { color: rgb(4, 0, 0) }",
+	".c:last-child { font-style: italic }",
+	"i:first-of-type { color: rgb(5, 0, 0) }",
+	".a ~ .group em { color: rgb(8, 0, 0) }",
+];
+// Rules whose arguments read siblings, which test any child where it
+// stands, and so restyle every child after a change.
+const ARGUMENT_RULES = [
+	":is(.a + .c) { color: rgb(6, 0, 0) }",
+	":not(.a ~ *) > em { color: rgb(7, 0, 0) }",
+	"b:has(+ .c) { color: rgb(9, 0, 0) }",
+];
+// Mostly children that could be no compound before a combinator.
+const TAGS = ["b", "i", "u", "s", "span", "span", "b", "i"];
+const CLASSES = ["", "a", "b", "c", "group", "a c", "", "", "", "c", "group"];
+
+function *random(seed: number): Generator<number> {
+	let state = seed;
+	for (;;) {
+		state = (state * 1103515245 + 12345) & 0x7fffffff;
+		yield state;
+	}
+}
+
+function child(document: Document, pick: () => number): Element {
+	const element = document.createElement(TAGS[pick() % TAGS.length]);
+	const name = CLASSES[pick() % CLASSES.length];
+	if (name) {
+		element.className = name;
+	}
+	if (pick() % 4 === 0) {
+		element.setAttribute("hidden", "");
+	}
+	if (element.localName !== "s" || pick() % 2) {
+		element.innerHTML = "x<em>e</em>";
+	}
+	return element;
+}
+
+function read(dom: TermDOM): string {
+	return [...dom.document.body.querySelectorAll("*")].map((element) => {
+		const style = dom.window.getComputedStyle(element);
+		return `${element.localName}.${element.className} ${style.color} ${style.fontWeight} ` +
+			`${style.marginLeft} ${style.textDecorationLine} ${style.fontStyle}`;
+	}).join("\n");
+}
+
+for (const seed of [1, 2, 3, 4, 5, 6]) {
+	test(`children that come, go and move restyle their siblings as a page built with them, seed ${seed}`, async () => {
+		const generator = random(seed);
+		const pick = (): number => generator.next().value!;
+		const dom = new TermDOM({transport: new MockProcess().transport});
+		const rules = seed > 3 ? [...RULES, ...ARGUMENT_RULES] : RULES;
+		dom.document.head.innerHTML = `<style>${rules.join("\n")}</style>`;
+		dom.document.body.innerHTML = "<div class=list></div><div></div>";
+		const lists = [...dom.document.body.children];
+		for (const list of lists) {
+			for (let count = 0; count < 8; count++) {
+				list.append(child(dom.document, pick));
+			}
+		}
+		await dom.attach();
+		await nextFrame(dom);
+		read(dom);
+		for (let round = 0; round < 25; round++) {
+			for (let change = 0; change < 1 + (pick() % 3); change++) {
+				const list = lists[pick() % lists.length];
+				const children = [...list.children];
+				const at = children[pick() % Math.max(1, children.length)] ?? null;
+				const kind = pick() % 4;
+				if (kind === 0 && at !== null) {
+					at.remove();
+				} else if (kind === 1 && at !== null) {
+					const other = lists[pick() % lists.length];
+					const spot =
+						other.children[pick() % Math.max(1, other.children.length)] ?? null;
+					other.insertBefore(at, spot);
+				} else {
+					list.insertBefore(child(dom.document, pick), kind === 2 ? at : null);
+				}
+			}
+			if (round % 2) {
+				await nextFrame(dom);
+			}
+			const whole = new TermDOM({transport: new MockProcess().transport});
+			whole.document.head.innerHTML = dom.document.head.innerHTML;
+			whole.document.body.innerHTML = dom.document.body.innerHTML;
+			await whole.attach();
+			expect({seed, round, styles: read(dom)}).toEqual({
+				seed,
+				round,
+				styles: read(whole),
+			});
+			await whole.dispose();
+		}
+		await dom.dispose();
+	});
+}
+
+test("each way a child that comes or goes changes a later sibling restyles it", async () => {
+	const RED = "rgb(255, 0, 0)";
+	const cases: Array<[string, string, string, (list: Element) => void]> = [
+		// The anchor goes, two children before the one it styled.
+		[
+			".a ~ * { color: red }",
+			"<b>0</b><b class=a>a</b><b>1</b><b>2</b><u id=t>t</u>",
+			"",
+			(list) => list.querySelector(".a")!.remove(),
+		],
+		// A child that is no anchor comes between the anchor and the child.
+		[
+			".a + u { color: red }",
+			"<b class=a>a</b><u id=t>t</u>",
+			"",
+			(list) =>
+				list.querySelector("#t")!.before(list.ownerDocument.createElement("i")),
+		],
+		// The child between them goes.
+		[
+			".a + u { color: red }",
+			"<b class=a>a</b><i>i</i><u id=t>t</u>",
+			RED,
+			(list) => list.querySelector("i")!.remove(),
+		],
+		// Counted from the start, every child after the change moves.
+		[
+			"u:nth-child(3) { color: red }",
+			"<b>0</b><b>1</b><i>2</i><u id=t>t</u>",
+			RED,
+			(list) => list.firstElementChild!.remove(),
+		],
+	];
+	for (const [css, body, expected, change] of cases) {
+		const dom = new TermDOM({transport: new MockProcess().transport});
+		dom.document.head.innerHTML = `<style>${css}</style>`;
+		dom.document.body.innerHTML = `<div>${body}</div>`;
+		await dom.attach();
+		await nextFrame(dom);
+		const target = dom.document.getElementById("t")!;
+		const before = dom.window.getComputedStyle(target).color;
+		change(dom.document.body.firstElementChild!);
+		await nextFrame(dom);
+		const after = dom.window.getComputedStyle(target).color;
+		expect({css, changed: before !== after, red: after === RED})
+			.toEqual({css, changed: true, red: expected === RED});
+		await dom.dispose();
+	}
+});

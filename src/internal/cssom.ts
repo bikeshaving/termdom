@@ -8520,7 +8520,7 @@ export class Cascade {
 		syncPendingRoots(this);
 
 		for (const [parent, from] of batch.changedParents) {
-			invalidateChildren(this, parent, from);
+			invalidateChildren(this, parent, from, batch.changedChildren.get(parent));
 		}
 		// What left the document is let go: elements given a pseudo-element,
 		// and shadow roots with their rules. A host connected again registers
@@ -8733,6 +8733,9 @@ interface MutationBatch {
 	// forward sibling test could see differently: the one after the
 	// change, null for every child, or undefined for none.
 	changedParents: Map<Element, Element | null | undefined>;
+	// For each parent, the element children that came or went, and the
+	// child after each change, null when one can't be told.
+	changedChildren: Map<Element, {nodes: Element[]; after: Element[] | null}>;
 
 	// Every record describes the tree as the batch left it, so a subtree
 	// invalidated once is not walked again for a later record, as a page
@@ -8762,6 +8765,7 @@ function createMutationBatch(): MutationBatch {
 		sheetsMoved: false,
 		removedElements: false,
 		changedParents: new Map(),
+		changedChildren: new Map(),
 		invalidated: new Map(),
 		reattached: new Map(),
 		classWalks: new Map(),
@@ -9299,6 +9303,30 @@ function handleChildListMutation(
 				? earlierChild(batch.changedParents.get(parent), from)
 				: from,
 		);
+		let changed = batch.changedChildren.get(parent);
+		if (changed === undefined) {
+			changed = {nodes: [], after: []};
+			batch.changedChildren.set(parent, changed);
+		}
+		for (const list of [mutation.addedNodes, mutation.removedNodes]) {
+			for (const node of list) {
+				if (getNodeType(node) === ELEMENT_NODE) {
+					changed.nodes.push(node as Element);
+				}
+			}
+		}
+		// The child after what was added or removed, whose sibling before it
+		// is now another, and the first added.
+		const next = getFirstChildAtOrAfter(mutation.nextSibling, parent);
+		if (next === null) {
+			changed.after = null;
+		} else {
+			for (const child of [from, next]) {
+				if (child) {
+					changed.after?.push(child);
+				}
+			}
+		}
 	}
 }
 
@@ -13820,6 +13848,7 @@ function invalidateChildren(
 	cascade: Cascade,
 	element: Element,
 	from: Element | null | undefined,
+	changed?: {nodes: Element[]; after: Element[] | null},
 ): void {
 	const index = getSiblingRuleIndex(cascade, element);
 	if (index !== undefined && namesSibling(index.empty, element)) {
@@ -13844,9 +13873,47 @@ function invalidateChildren(
 			}
 		}
 	}
+	// A child that could be no compound before a sibling combinator came or
+	// went: the children after it test only where they stand, but for the
+	// one right after the change, which has another sibling before it.
+	// Reddit's feed restyled every post, with its subtree, for each post
+	// it dropped, under `:not([hidden]) ~ :not([hidden])` and the like.
+	if (
+		index !== undefined &&
+		changed !== undefined &&
+		changed.after !== null &&
+		!changed.nodes.some((node) => namesSiblingOf(index.anchors, node, element))
+	) {
+		const after = new Set(changed.after);
+		for (; child; child = child.nextElementSibling) {
+			if (after.has(child as Element)) {
+				invalidateSibling(cascade, child as Element);
+			} else if (namesSibling(index.structural, child as Element)) {
+				if (namesSibling(index.structuralDescendants, child as Element)) {
+					invalidateSubtree(cascade, child as Element);
+				} else {
+					invalidateElementCaches(cascade, child as Element);
+					attachPseudoElementsToElement(cascade, child as Element);
+				}
+			}
+		}
+		return;
+	}
 	for (; child; child = child.nextElementSibling) {
 		invalidateSibling(cascade, child as Element);
 	}
+}
+
+// Whether a compound the keys describe could name the element as a child
+// of `parent`, which a removed child no longer has.
+function namesSiblingOf(
+	keys: SiblingKeys,
+	element: Element,
+	parent: Element,
+): boolean {
+	return keys.universal ||
+		hasSiblingKey(keys.keys, element) ||
+		(keys.parentKeys.size > 0 && hasSiblingKey(keys.parentKeys, parent));
 }
 
 // The first element child after a childList record's change, read from
@@ -13861,6 +13928,23 @@ function getFirstChildAfterChange(
 	for (let node = before.nextSibling; node; node = node.nextSibling) {
 		if (getNodeType(node) === ELEMENT_NODE) {
 			return node as Element;
+		}
+	}
+	return undefined;
+}
+
+// The first element child at or after `node`, undefined when there is
+// none, and null when `node` is no longer the parent's.
+function getFirstChildAtOrAfter(
+	node: Node | null,
+	parent: Element,
+): Element | null | undefined {
+	if (node !== null && node.parentNode !== parent) {
+		return null;
+	}
+	for (let at = node; at !== null; at = at.nextSibling) {
+		if (getNodeType(at) === ELEMENT_NODE) {
+			return at as Element;
 		}
 	}
 	return undefined;
@@ -13932,6 +14016,16 @@ interface SiblingRuleIndex {
 	tested: SiblingKeys;
 	descendants: SiblingKeys;
 	fromEnd: SiblingKeys;
+	// Of those, the ones tested by where they stand among their siblings,
+	// as :first-child and :nth-child() test, or by an argument reading
+	// them, and the ones of those whose subtree restyles with them. Every
+	// other compound is tested through a sibling combinator, and a child
+	// that comes or goes changes it only if it could be the compound
+	// before that combinator, which `anchors` describes, or if it comes
+	// right after the change.
+	structural: SiblingKeys;
+	structuralDescendants: SiblingKeys;
+	anchors: SiblingKeys;
 	// The class, id and attribute keys of every compound before a sibling
 	// combinator, the `.on` of `.on ~ .light`, whose change on one element
 	// changes what its later siblings match. Universal when that can't be
@@ -13988,6 +14082,9 @@ function copySiblingRuleIndex(
 		tested: copySiblingKeys(index?.tested),
 		descendants: copySiblingKeys(index?.descendants),
 		fromEnd: copySiblingKeys(index?.fromEnd),
+		structural: copySiblingKeys(index?.structural),
+		structuralDescendants: copySiblingKeys(index?.structuralDescendants),
+		anchors: copySiblingKeys(index?.anchors),
 		anchorKeys: new Set(index?.anchorKeys),
 		anchorsUniversal: index?.anchorsUniversal ?? false,
 		anchorStates: index?.anchorStates ?? false,
@@ -16053,9 +16150,13 @@ function testsSiblings(
 	index: number,
 	nested: CompiledCompound[],
 ): boolean {
-	if (isSiblingCombinator(complex.combinators[index - 1])) {
-		return true;
-	}
+	return isSiblingCombinator(complex.combinators[index - 1]) ||
+		testsSiblingsWhereItStands(nested);
+}
+
+// Whether a compound tests its siblings itself, by a pseudo-class or an
+// argument, rather than through the combinator before it.
+function testsSiblingsWhereItStands(nested: CompiledCompound[]): boolean {
 	for (const compound of nested) {
 		for (const pseudoClass of compound.pseudoClasses) {
 			if (STRUCTURAL_PSEUDO_CLASS.test(pseudoClass.name)) {
@@ -16440,6 +16541,7 @@ function indexReachingKeys(
 				continue;
 			}
 			const nested = compounds[i];
+			addSiblingKeys(index.anchors, complex, nested, i);
 			fileAnchorPseudoClasses(index, nested);
 			for (const key of getNamedKeys(nested)) {
 				index.anchorKeys.add(key);
@@ -16465,8 +16567,16 @@ function indexReachingKeys(
 			if (getPseudoClassNames(nested).includes("empty")) {
 				addSiblingKeys(index.empty, complex, nested, i);
 			}
-			if (i < count - 1 || inherits || writesCombinatorOutsideHas(nested)) {
+			const reachesUnder =
+				i < count - 1 || inherits || writesCombinatorOutsideHas(nested);
+			if (reachesUnder) {
 				addSiblingKeys(index.descendants, complex, nested, i);
+			}
+			if (testsSiblingsWhereItStands(nested)) {
+				addSiblingKeys(index.structural, complex, nested, i);
+				if (reachesUnder) {
+					addSiblingKeys(index.structuralDescendants, complex, nested, i);
+				}
 			}
 			if (countsFromEnd) {
 				addSiblingKeys(index.fromEnd, complex, nested, i);
