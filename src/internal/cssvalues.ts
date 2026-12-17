@@ -5104,6 +5104,7 @@ const LEGACY_PROPERTY_ALIASES = new Map([
 	["-webkit-appearance", "appearance"],
 	["-moz-appearance", "appearance"],
 	["-webkit-line-clamp", "line-clamp"],
+	["-webkit-background-clip", "background-clip"],
 	["-moz-tab-size", "tab-size"],
 ]);
 

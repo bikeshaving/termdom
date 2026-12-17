@@ -15,9 +15,9 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {MockProcess, nextFrame} from "../tests/test-utils.js";
 
 const DEEP = Boolean(process.env.DEEP);
-import {MockProcess, nextFrame} from "../tests/test-utils.js";
 
 // What rules name, and the wider set elements draw from, so most children
 // are ones no rule names, as on a real page.

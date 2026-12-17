@@ -8248,9 +8248,6 @@ function removeNode(node: Node, suppressObservers = false): void {
 	const oldPreviousSibling = getObject(nodeSlots.previous);
 	const oldNextSibling = getObject(nodeSlots.next);
 	unlinkChild(node);
-	if (getNodeType(node) === ELEMENT_NODE) {
-		_(node as Element).removal = "removed";
-	}
 	for (
 		let removed: Node | null = node;
 		removed !== null;
@@ -9866,11 +9863,6 @@ export function getFormerSlot(
 		: null;
 }
 
-// Whether an attribute changed while the element had no parent.
-export function hasChangedSinceRemoval(target: globalThis.Element): boolean {
-	return _(target as Element).removal === "changed";
-}
-
 export function getClassTokens(
 	target: globalThis.Element,
 ): ReadonlySet<string> {
@@ -10939,12 +10931,6 @@ function queueAttributeMutationRecord(
 	attribute: Attr,
 	oldValue: string | null,
 ): void {
-	// No observer of the document hears of a change to an element that
-	// left it, whose keys are then not the ones it had as a child.
-	const slots = _(element);
-	if (slots.parent === null && slots.removal === "removed") {
-		slots.removal = "changed";
-	}
 	const attributeSlots = _(attribute);
 	queueMutationRecord(
 		"attributes",
@@ -11284,9 +11270,6 @@ export interface ElementSlots extends NodeSlots {
 	slottableName: string;
 	assignedSlot: HTMLSlotElement | null;
 	manualSlot: HTMLSlotElement | null;
-	// Whether the element was taken from its parent, and changed since.
-	// Kept only on one that was, as a new one is changed before it has one.
-	removal: "none" | "removed" | "changed";
 	// The slot that last let the node go, whose boxes held it.
 	formerSlot: HTMLSlotElement | null;
 	reactionQueue: Reaction[] | null;
@@ -12277,7 +12260,6 @@ const RARE_FIELDS: ReadonlyArray<readonly [string, unknown]> = [
 	["scrollOffsets", null],
 	["liveRanges", null],
 	["nodeIterators", null],
-	["removal", "none"],
 	["formerSlot", null],
 ];
 
@@ -15749,7 +15731,9 @@ function assignSlottables(slot: HTMLSlotElement): void {
 	}
 	slotSlots.extra.assignedNodes = slottables;
 	for (const slottable of slottables) {
-		_(slottable).assignedSlot = slot;
+		const slottableSlots = _(slottable);
+		slottableSlots.assignedSlot = slot;
+		slottableSlots.formerSlot = null;
 	}
 }
 

@@ -68,7 +68,6 @@ import {
 	getSlotOf,
 	getTopLayer,
 	getValueTokens,
-	hasChangedSinceRemoval,
 	hasStyleTrees,
 	isButtonInput,
 	isConnectedNode,
@@ -2122,12 +2121,12 @@ function stylesNothing(rule: CSSRule): boolean {
 	);
 }
 
-// `added` is the rule the change put among the sheet's others, when
-// that is all the change was.
 // Counts every change to any sheet's rules, so what was read of a sheet
 // is known to be what it holds.
 let sheetVersion = 0;
 
+// `added` is the rule the change put among the sheet's others, when
+// that is all the change was.
 function sheetChanged(
 	sheet: CSSStyleSheet | null | undefined,
 	added?: CSSRule,
@@ -8530,7 +8529,12 @@ export class Cascade {
 		syncPendingRoots(this);
 
 		for (const [parent, from] of batch.changedParents) {
-			invalidateChildren(this, parent, from, batch.changedChildren.get(parent));
+			invalidateChildren(
+				this,
+				parent,
+				from,
+				batch.changedChildren.get(parent)!,
+			);
 		}
 		// What left the document is let go: elements given a pseudo-element,
 		// and shadow roots with their rules. A host connected again registers
@@ -8743,8 +8747,6 @@ interface MutationBatch {
 	// forward sibling test could see differently: the one after the
 	// change, null for every child, or undefined for none.
 	changedParents: Map<Element, Element | null | undefined>;
-	// For each parent, the element children that came or went, and the
-	// child after each change, null when one can't be told.
 	// For each parent, the records of children that came or went, read
 	// only when a sibling rule asks.
 	changedChildren: Map<Element, MutationRecord[]>;
@@ -10058,12 +10060,11 @@ function dropScopedRules(
 	cascade: Cascade,
 	roots: ReadonlySet<ShadowRoot>,
 ): void {
-	const kept = (rule: ParsedCSSRule): boolean =>
+	const keeps = (rule: ParsedCSSRule): boolean =>
 		rule.scope === undefined || !roots.has(rule.scope as ShadowRoot);
-	cascade.parsedRules = cascade.parsedRules.filter(kept);
+	cascade.parsedRules = cascade.parsedRules.filter(keeps);
 	for (const [type, rules] of cascade.pseudoRulesByType) {
-		const kept = rules.filter((rule) =>
-			rule.scope === undefined || !roots.has(rule.scope as ShadowRoot));
+		const kept = rules.filter(keeps);
 		if (kept.length === 0) {
 			cascade.pseudoRulesByType.delete(type);
 		} else if (kept.length !== rules.length) {
@@ -10097,12 +10098,16 @@ interface RootRules {
 // components arrive a few at a time.
 function parseRootSheets(cascade: Cascade, root: ShadowRoot): void {
 	const sheets = getShadowStyleSheets(root);
-	const key = isUAShadowTree(root) || !sheets.every(sharesAcrossRoots)
-		? null
-		: sheets
-			.map((sheet) =>
-				`${_(sheet).serial}${sheet.disabled ? "!" : ""}@${sheet.media.mediaText}`,
-			).join(" ");
+	// A root's own <style> is no other root's, so a key holding one would
+	// file rules nothing reads.
+	const key =
+		isUAShadowTree(root) || !sheets.every((sheet) =>
+			_(sheet).ownerNode === null && sharesAcrossRoots(sheet))
+			? null
+			: sheets
+				.map((sheet) =>
+					`${_(sheet).serial}${sheet.disabled ? "!" : ""}@${sheet.media.mediaText}`,
+				).join(" ");
 	const {summary} = cascade;
 	let kept = summary.rootRules;
 	if (kept.version !== sheetVersion) {
@@ -12701,10 +12706,9 @@ function findAddedSheets(
 	return next === parsed.length ? added : null;
 }
 
-// The sheets the last parse read that have left, when the rest kept their
-// order and none of those that left can have ranked the others' rules:
-// a layer, or an @import, which may hold one. Null where the whole parse
-// is needed.
+// The sheets the last parse read that have left, when none of them can
+// have ranked the others' rules, as a layer or an @import, which may hold
+// one, can. Null where the whole parse is needed.
 function findRemovedSheets(
 	parsed: CSSStyleSheet[],
 	sheets: CSSStyleSheet[],
@@ -12728,20 +12732,17 @@ function holdsOnlyStyleRules(
 	container: CSSStyleSheet | CSSGroupingRule,
 ): boolean {
 	for (const rule of container.cssRules) {
-		if (
+		// A style rule's nested rules may declare a layer too.
+		const grouping =
+			implementsInterface(rule, CSSStyleRule) ||
 			implementsInterface(rule, CSSMediaRule) ||
 			implementsInterface(rule, CSSSupportsRule) ||
-			implementsInterface(rule, CSSContainerRule)
-		) {
-			if (!holdsOnlyStyleRules(rule)) {
+			implementsInterface(rule, CSSContainerRule);
+		if (grouping) {
+			if (!holdsOnlyStyleRules(rule as CSSGroupingRule)) {
 				return false;
 			}
-		} else if (implementsInterface(rule, CSSStyleRule)) {
-			// A style rule's nested rules may declare a layer.
-			if (!holdsOnlyStyleRules(rule)) {
-				return false;
-			}
-		} else if (!(rule instanceof CSSNestedDeclarations)) {
+		} else if (!implementsInterface(rule, CSSNestedDeclarations)) {
 			return false;
 		}
 	}
@@ -12939,6 +12940,7 @@ function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 			: 0);
 	if (rankRules(cascade, before)) {
 		cascade.parsedRules.sort(compare);
+		cascade.rulesAppended = false;
 		fileRulesByPseudoElement(cascade);
 	} else {
 		fileFreshRules(cascade, before, compare);
@@ -13855,7 +13857,7 @@ function invalidateChildren(
 	cascade: Cascade,
 	element: Element,
 	from: Element | null | undefined,
-	records?: readonly MutationRecord[],
+	records: readonly MutationRecord[],
 ): void {
 	const index = getSiblingRuleIndex(cascade, element);
 	if (index !== undefined && namesSibling(index.empty, element)) {
@@ -13875,7 +13877,7 @@ function invalidateChildren(
 		let before: Element | null = null;
 		if (hasAnyKey(index.lastChild)) {
 			const added = new Set<Node>();
-			for (const record of records ?? []) {
+			for (const record of records) {
 				for (const node of getAddedNodes(record)) {
 					added.add(node);
 				}
@@ -13912,7 +13914,7 @@ function invalidateChildren(
 	// one right after the change, which has another sibling before it.
 	// Reddit's feed restyled every post, with its subtree, for each post
 	// it dropped, under `:not([hidden]) ~ :not([hidden])` and the like.
-	const after = index !== undefined && records !== undefined
+	const after = index !== undefined
 		? getChildrenAfterChanges(index, element, records)
 		: null;
 	if (index !== undefined && after !== null) {
@@ -13945,9 +13947,10 @@ function hasAnyKey(keys: SiblingKeys): boolean {
 
 // The children right after each change, whose sibling before them is now
 // another, when no child that came or went could be the compound before a
-// sibling combinator. Null when one could, when one changed after it left
-// (so its keys now are not the ones it had), or when where a change fell
-// can't be told.
+// sibling combinator. Null when one could, or when where a change fell
+// can't be told. A child that left may have changed since, or just before,
+// so its own keys say nothing of what it was: only the parent's can rule
+// it out.
 function getChildrenAfterChanges(
 	index: SiblingRuleIndex,
 	parent: Element,
@@ -13955,17 +13958,22 @@ function getChildrenAfterChanges(
 ): Set<Element> | null {
 	const after = new Set<Element>();
 	for (const record of records) {
-		for (const list of [getAddedNodes(record), getRemovedNodes(record)]) {
-			for (const node of list) {
-				if (
-					getNodeType(node) === ELEMENT_NODE && (
-						hasChangedSinceRemoval(node as Element) ||
-						namesSiblingOf(index.anchors, node as Element, parent)
-					)
-				) {
-					return null;
-				}
+		for (const node of getAddedNodes(record)) {
+			if (
+				getNodeType(node) === ELEMENT_NODE &&
+				namesSibling(index.anchors, node as Element, parent)
+			) {
+				return null;
 			}
+		}
+		const anchors = index.anchors;
+		if (
+			(anchors.universal ||
+				anchors.keys.size > 0 ||
+				namesUnder(anchors, parent)) &&
+			getRemovedNodes(record).some((node) => getNodeType(node) === ELEMENT_NODE)
+		) {
+			return null;
 		}
 		const from = getFirstChildAfterChange(record);
 		const next = getFirstChildAtOrAfter(record.nextSibling, parent);
@@ -13979,18 +13987,6 @@ function getChildrenAfterChanges(
 		}
 	}
 	return after;
-}
-
-// Whether a compound the keys describe could name the element as a child
-// of `parent`, which a removed child no longer has.
-function namesSiblingOf(
-	keys: SiblingKeys,
-	element: Element,
-	parent: Element,
-): boolean {
-	return keys.universal ||
-		hasSiblingKey(keys.keys, element) ||
-		namesUnder(keys, parent);
 }
 
 // The first element child after a childList record's change, read from
@@ -14293,11 +14289,15 @@ function changeReachesLaterSiblings(
 }
 
 // Whether a compound the keys describe could name the element.
-function namesSibling(keys: SiblingKeys, element: Element): boolean {
+// As a child of `parent`, the element's own unless a batch moved it on.
+function namesSibling(
+	keys: SiblingKeys,
+	element: Element,
+	parent: Element | null = element.parentElement,
+): boolean {
 	if (keys.universal || hasSiblingKey(keys.keys, element)) {
 		return true;
 	}
-	const parent = element.parentElement;
 	return parent !== null && namesUnder(keys, parent);
 }
 
@@ -16425,6 +16425,38 @@ function addSiblingKeys(
 	target.universal = true;
 }
 
+// The compound before a sibling combinator, by what it requires of its
+// own element, or failing that by its parent's or an ancestor's: never by
+// keys inside an argument, as `:has(.x)` names a descendant and `:is(.a,
+// :lang(en))` an alternative that needs none.
+function addAnchorKeys(
+	target: SiblingKeys,
+	complex: CompiledComplex,
+	index: number,
+): void {
+	const own = getSiblingRequiredKeys(complex.compounds[index]);
+	if (own.length > 0) {
+		for (const key of own) {
+			addKey(target.keys, key);
+		}
+		return;
+	}
+	let above = index;
+	while (above > 0 && isSiblingCombinator(complex.combinators[above - 1])) {
+		above--;
+	}
+	const relation = above > 0 ? complex.combinators[above - 1] : undefined;
+	const scope = relation === ">" || relation === " "
+		? getSiblingRequiredKeys(complex.compounds[above - 1])
+		: [];
+	for (const key of scope) {
+		addKey(relation === ">" ? target.parentKeys : target.ancestorKeys, key);
+	}
+	if (scope.length === 0) {
+		target.universal = true;
+	}
+}
+
 // The keys of each element whose siblings compound `index` reads through
 // its arguments, as `:is(td:first-child, .x)` reads only a td's. False
 // when one of them has none, or the compound itself follows a sibling
@@ -16668,7 +16700,7 @@ function indexReachingKeys(
 				continue;
 			}
 			const nested = compounds[i];
-			addSiblingKeys(index.anchors, complex, nested, i);
+			addAnchorKeys(index.anchors, complex, i);
 			fileAnchorPseudoClasses(index, nested);
 			for (const key of getNamedKeys(nested)) {
 				index.anchorKeys.add(key);
@@ -17574,7 +17606,7 @@ function getCandidateRules(
 	const sorted = Int32Array.from(positions).sort();
 	// A tree's rules may stand after rules they go before: see
 	// appendScopedRules.
-	if (filed.length > 1) {
+	if (filed.length > 1 && cascade.rulesAppended) {
 		const order = Array.from(sorted).sort((a, b) =>
 			compareRules(index.rules[a], index.rules[b]) || a - b);
 		sorted.set(order);
