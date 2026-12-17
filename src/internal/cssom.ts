@@ -8094,6 +8094,11 @@ export class Cascade {
 	// Rules put among their sheets' others since the last parse, which
 	// are read alone.
 	appendedRules: CSSRule[];
+	// The shadow roots registered or changed since styles were last read,
+	// read together at the next read: each read alone merged its rules
+	// into every other root's, and a feed adding posts of a hundred
+	// components each did that a hundred times.
+	rootsPending: Set<ShadowRoot> | null;
 	// Where each rule of a document sheet is among the sheet's: greater
 	// for a later one.
 	ruleOrders: WeakMap<CSSRule, number>;
@@ -8274,6 +8279,7 @@ export class Cascade {
 		this.boxesPredateParse = false;
 		this.sheetsEdited = false;
 		this.appendedRules = [];
+		this.rootsPending = null;
 		this.ruleOrders = new WeakMap();
 		this.lastOrder = 0;
 		this.parsing = false;
@@ -8502,6 +8508,7 @@ export class Cascade {
 		for (const root of batch.rootsToSync) {
 			syncShadowRoot(this, root);
 		}
+		syncPendingRoots(this);
 
 		for (const [parent, from] of batch.changedParents) {
 			invalidateChildren(this, parent, from);
@@ -8520,12 +8527,14 @@ export class Cascade {
 					this.counterUsers.delete(user);
 				}
 			}
+			const gone = new Set<ShadowRoot>();
 			for (const root of this.shadowRoots) {
 				if (!root.host.isConnected) {
 					this.shadowRoots.delete(root);
-					forgetShadowRoot(this, root);
+					gone.add(root);
 				}
 			}
+			forgetShadowRoots(this, gone);
 			releaseRemovedNodes(this.document);
 		}
 		if (batch.sheetTextChanged) {
@@ -9991,23 +10000,39 @@ function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
 // In place rather than by a full parse, which renews every rule's id and
 // leaves no shared table reusable. The root's rules go, and so does what
 // they asked for.
-function forgetShadowRoot(cascade: Cascade, root: ShadowRoot): void {
-	dropScopedRules(cascade, root);
-	cascade.summary.siblingRuleIndexes.delete(root);
-	cascade.summary.scopeRules.delete(root);
+// The roots left the document together, and their rules go in one pass:
+// one pass each cost a feed that drops posts of a hundred components
+// each the cascade's whole length a hundred times.
+function forgetShadowRoots(
+	cascade: Cascade,
+	roots: ReadonlySet<ShadowRoot>,
+): void {
+	if (roots.size === 0) {
+		return;
+	}
+	for (const root of roots) {
+		cascade.rootsPending?.delete(root);
+		cascade.summary.siblingRuleIndexes.delete(root);
+		cascade.summary.scopeRules.delete(root);
+	}
+	dropScopedRules(cascade, roots);
 	// The answers given stay: no element outside the tree is styled again
 	// to file them.
 	cascade.hasResults = null;
 }
 
-// A tree's rules, wherever the cascade files them: the pseudo-element rules
-// are filed twice.
-function dropScopedRules(cascade: Cascade, root: ShadowRoot): void {
-	cascade.parsedRules = cascade.parsedRules.filter(
-		(rule) => rule.scope !== root,
-	);
+// The trees' rules, wherever the cascade files them: the pseudo-element
+// rules are filed twice.
+function dropScopedRules(
+	cascade: Cascade,
+	roots: ReadonlySet<ShadowRoot>,
+): void {
+	const kept = (rule: ParsedCSSRule): boolean =>
+		rule.scope === undefined || !roots.has(rule.scope as ShadowRoot);
+	cascade.parsedRules = cascade.parsedRules.filter(kept);
 	for (const [type, rules] of cascade.pseudoRulesByType) {
-		const kept = rules.filter((rule) => rule.scope !== root);
+		const kept = rules.filter((rule) =>
+			rule.scope === undefined || !roots.has(rule.scope as ShadowRoot));
 		if (kept.length === 0) {
 			cascade.pseudoRulesByType.delete(type);
 		} else if (kept.length !== rules.length) {
@@ -10018,44 +10043,76 @@ function dropScopedRules(cascade: Cascade, root: ShadowRoot): void {
 	ruleIndexes.delete(cascade);
 }
 
+// The root's sheets are read at the next read of a style, as an inserted
+// rule is, with every root that changed since.
 function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
+	(cascade.rootsPending ??= new Set()).add(root);
+}
+
+// The roots a mutation batch gathered, read in one pass.
+function syncPendingRoots(cascade: Cascade): void {
+	const roots = cascade.rootsPending;
+	cascade.rootsPending = null;
+	if (roots !== null && roots.size > 0) {
+		syncShadowRoots(cascade, roots);
+	}
+}
+
+// The roots' sheets are read again, and their rules filed among the rest
+// in one merge.
+function syncShadowRoots(
+	cascade: Cascade,
+	roots: ReadonlySet<ShadowRoot>,
+): void {
 	if (cascade.stylesheetsDirty || cascade.documentSheets === null) {
 		cascade.stylesheetsDirty = true;
 		return;
 	}
 	// A root's first sheets, as a component adopts them, drop nothing, so
 	// what the other rules filled is kept.
-	const dropped = cascade.scopedTrees.delete(root);
-	if (dropped) {
-		dropScopedRules(cascade, root);
+	const dropped = new Set<ShadowRoot>();
+	for (const root of roots) {
+		if (cascade.scopedTrees.delete(root)) {
+			dropped.add(root);
+		}
+		treeTables.delete(root);
+		cascade.summary.siblingRuleIndexes.delete(root);
+		cascade.summary.scopeRules.delete(root);
+	}
+	if (dropped.size > 0) {
+		dropScopedRules(cascade, dropped);
 		// The shared tables' keys hold the ids of the rules dropped above,
 		// and tables a token reaches outlive the elements that filled them.
 		cascade.passedTokens = new Map();
 	}
-	treeTables.delete(root);
-	cascade.summary.siblingRuleIndexes.delete(root);
-	cascade.summary.scopeRules.delete(root);
 	const before = cascade.parsedRules.length;
-	for (const sheet of getShadowStyleSheets(root)) {
-		parseStyleSheet(cascade, sheet, root);
-	}
-	if (cascade.parsedRules.length === before) {
-		if (!dropped) {
-			return;
+	const read: ShadowRoot[] = [];
+	for (const root of roots) {
+		const start = cascade.parsedRules.length;
+		for (const sheet of getShadowStyleSheets(root)) {
+			parseStyleSheet(cascade, sheet, root);
 		}
-	} else if (rankRules(cascade, before)) {
-		sortRulesForCascade(cascade);
-	} else {
-		fileFreshRules(cascade, before);
+		if (cascade.parsedRules.length !== start || dropped.has(root)) {
+			read.push(root);
+		}
 	}
-	// The tree's rules reach its own elements, its host and what the host
+	if (cascade.parsedRules.length !== before) {
+		if (rankRules(cascade, before)) {
+			sortRulesForCascade(cascade);
+		} else {
+			fileFreshRules(cascade, before);
+		}
+	}
+	// A tree's rules reach its own elements, its host and what the host
 	// holds, and each is given its pseudo-elements as it is restyled.
-	const host = root.host as Element | null;
-	if (host) {
-		invalidateSubtree(cascade, host);
-	} else {
-		for (const child of root.children) {
-			invalidateSubtree(cascade, child);
+	for (const root of read) {
+		const host = root.host as Element | null;
+		if (host) {
+			invalidateSubtree(cascade, host);
+		} else {
+			for (const child of root.children) {
+				invalidateSubtree(cascade, child);
+			}
 		}
 	}
 }
@@ -10471,7 +10528,7 @@ function flushCascadeStyle(cascade: Cascade): void {
  */
 export function checkStylesFromScratch(cascade: Cascade): void {
 	// As layout does before it reads a style.
-	if (cascade.appendedRules.length > 0) {
+	if (cascade.appendedRules.length > 0 || cascade.rootsPending !== null) {
 		parseStylesheetsIfStale(cascade);
 	}
 	// What layout reads: a control whose appearance changed restyles its
@@ -12360,6 +12417,7 @@ const UNCONDITIONAL: CSSValues.RuleContext = {layer: null, scopes: []};
 // cheap enough to poll on every computed-style read. That catches a sheet
 // appended in the same tick, before the mutation observer delivers.
 function parseStylesheetsIfStale(cascade: Cascade): void {
+	syncPendingRoots(cascade);
 	if (cascade.stylesheetsDirty || cascade.documentSheets === null) {
 		parseStylesheets(cascade);
 		return;
@@ -12489,12 +12547,146 @@ function findAddedSheets(
 	return next === parsed.length ? added : null;
 }
 
+// The sheets the last parse read that have left, when the rest kept their
+// order and none of those that left can have ranked the others' rules:
+// a layer, or an @import, which may hold one. Null where the whole parse
+// is needed.
+function findRemovedSheets(
+	parsed: CSSStyleSheet[],
+	sheets: CSSStyleSheet[],
+): Set<CSSStyleSheet> | null {
+	const now = new Set(sheets);
+	const removed = new Set<CSSStyleSheet>();
+	for (const sheet of parsed) {
+		if (!now.has(sheet)) {
+			if (!holdsOnlyStyleRules(sheet)) {
+				return null;
+			}
+			removed.add(sheet);
+		}
+	}
+	return removed;
+}
+
+// Whether the rules hold nothing but style rules and the conditions
+// around them, which rank nothing but themselves.
+function holdsOnlyStyleRules(
+	container: CSSStyleSheet | CSSGroupingRule,
+): boolean {
+	for (const rule of container.cssRules) {
+		if (
+			implementsInterface(rule, CSSMediaRule) ||
+			implementsInterface(rule, CSSSupportsRule) ||
+			implementsInterface(rule, CSSContainerRule)
+		) {
+			if (!holdsOnlyStyleRules(rule)) {
+				return false;
+			}
+		} else if (!implementsInterface(rule, CSSStyleRule)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The rules of sheets that left the document go, and what they matched
+// restyles, found while they are still filed. A virtual list whose rows
+// each bring a <style> parsed every sheet again for each row it dropped.
+function dropDocumentSheets(
+	cascade: Cascade,
+	removed: ReadonlySet<CSSStyleSheet>,
+): void {
+	const from = (rule: ParsedCSSRule): boolean =>
+		rule.documentSheet !== undefined && removed.has(rule.documentSheet);
+	const dropped = cascade.parsedRules.filter(from);
+	if (dropped.length === 0) {
+		return;
+	}
+	// Found while the rules are filed, and restyled once they are gone:
+	// giving an element its pseudo-elements reads its style.
+	const found = findWhereRulesMatch(cascade, dropped);
+	cascade.parsedRules = cascade.parsedRules.filter((rule) => !from(rule));
+	for (const [type, rules] of cascade.pseudoRulesByType) {
+		const kept = rules.filter((rule) => !from(rule));
+		if (kept.length === 0) {
+			cascade.pseudoRulesByType.delete(type);
+		} else if (kept.length !== rules.length) {
+			cascade.pseudoRulesByType.set(type, kept);
+		}
+	}
+	ruleIndexes.delete(cascade);
+	cascade.sharedRoot = new Map();
+	cascade.passedTokens = new Map();
+	cascade.pseudoSubjectTags = undefined;
+	cascade.hasResults = null;
+	if (found === null) {
+		dropCache(cascade);
+		forgetHasAnswers(cascade);
+		cascade.layout.invalidate();
+		return;
+	}
+	for (const [element, under] of found) {
+		if (under) {
+			invalidateSubtree(cascade, element);
+		} else {
+			invalidateElementCaches(cascade, element);
+			attachPseudoElementsToElement(cascade, element);
+		}
+	}
+	if (found.length > 0) {
+		cascade.layout.invalidateFrame(false);
+	}
+}
+
+// What the rules match, as restyleForFreshRules finds it, or null for
+// every element.
+function findWhereRulesMatch(
+	cascade: Cascade,
+	rules: readonly ParsedCSSRule[],
+): Array<[Element, boolean]> | null {
+	const top = cascade.document.documentElement;
+	if (top === null) {
+		return [];
+	}
+	if (cascade.pseudoElementsPending) {
+		return null;
+	}
+	const joined = new Set(rules);
+	const holds = getKeyHolderTest(cascade, rules);
+	const found: Array<[Element, boolean]> = [];
+	restyleWhereRulesMatch(
+		cascade,
+		top,
+		null,
+		{
+			among: (candidates) => candidates.filter((rule) => joined.has(rule)),
+			matches: (element, rule, select) => select(element, rule),
+			earlier: () => null,
+			couldMatch: holds === null
+				? undefined
+				: (element, host) => holds(element) || (host !== null && holds(host)),
+		},
+		true,
+		found,
+	);
+	return found;
+}
+
 // Sheets added among the ones the last parse read are read alone, and
 // their rules ranked among the others by where their sheets are. A sheet
 // that left or moved, or one that declares a layer the others may have
 // ranked, needs the whole parse.
 function appendDocumentSheets(cascade: Cascade): boolean {
 	const sheets = getDocumentStyleSheets(cascade.document);
+	const removed = findRemovedSheets(cascade.documentSheets!, sheets);
+	if (removed === null) {
+		return false;
+	}
+	if (removed.size > 0) {
+		dropDocumentSheets(cascade, removed);
+		cascade.documentSheets = cascade.documentSheets!.filter((sheet) =>
+			!removed.has(sheet));
+	}
 	const added = findAddedSheets(cascade.documentSheets!, sheets);
 	if (added === null) {
 		return false;
@@ -12740,13 +12932,15 @@ function getKeyHolderTest(
 }
 
 // Restyles what under `top` the change's rules match. Null when that was
-// everything.
+// everything. Given `found`, it restyles nothing and lists what it would,
+// with whether what is under each goes too.
 function restyleWhereRulesMatch(
 	cascade: Cascade,
 	top: Element,
 	topHost: Element | null,
 	change: RuleChange,
 	notifyLayout: boolean,
+	found?: Array<[Element, boolean]>,
 ): boolean | null {
 	const amongByList = new Map<
 		readonly ParsedCSSRule[],
@@ -12920,8 +13114,16 @@ function restyleWhereRulesMatch(
 		const changed = new Set<string>();
 		const verdict = judge(element, host, parentChanged, changed);
 		restyled ||= verdict !== UNTOUCHED;
-		// Everything restyles, as cheaply as a full parse leaves it.
-		if (
+		if (found !== undefined) {
+			if (verdict === RESTYLED_UNDER) {
+				found.push([element, true]);
+				continue;
+			}
+			if (verdict !== UNTOUCHED) {
+				found.push([element, false]);
+			}
+		} else if (
+			// Everything restyles, as cheaply as a full parse leaves it.
 			element === cascade.document.documentElement && verdict === RESTYLED_UNDER
 		) {
 			dropCache(cascade);
@@ -12929,11 +13131,11 @@ function restyleWhereRulesMatch(
 			attachPseudoElements(cascade);
 			return null;
 		}
-		if (verdict === RESTYLED_UNDER) {
+		if (found === undefined && verdict === RESTYLED_UNDER) {
 			invalidateSubtree(cascade, element, notifyLayout);
 			continue;
 		}
-		if (verdict !== UNTOUCHED) {
+		if (found === undefined && verdict !== UNTOUCHED) {
 			invalidateElementCaches(cascade, element, notifyLayout);
 			if (notifyLayout) {
 				attachPseudoElementsToElement(cascade, element);
@@ -14476,6 +14678,8 @@ function parseAllStylesheets(cascade: Cascade): void {
 	for (const sheet of cascade.documentSheets) {
 		parseDocumentSheet(cascade, sheet);
 	}
+	// Every root's sheets are read below.
+	cascade.rootsPending = null;
 
 	// Disconnected roots parse too. attach-populate-connect is the standard
 	// order, and a scope-gated rule matches nothing until its tree renders.
@@ -17631,7 +17835,7 @@ export function settleBeforeLayout(document: Document): void {
 	if (cascade === undefined) {
 		return;
 	}
-	if (cascade.appendedRules.length > 0) {
+	if (cascade.appendedRules.length > 0 || cascade.rootsPending !== null) {
 		parseStylesheetsIfStale(cascade);
 	}
 	if (cascade.sheetsEdited) {
