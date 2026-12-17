@@ -322,3 +322,79 @@ test("a rule through a part restyles the part when a sibling of its host comes o
 	expect(window.getComputedStyle(title).color).not.toBe(RED);
 	termdom.dispose();
 });
+
+test("a host kept through a sibling change still restyles the pseudo-elements its tree styles by its place", async () => {
+	const terminal = new MockProcess({cols: 60, rows: 16});
+	const termdom = new TermDOM({transport: terminal.transport});
+	const document = termdom.document as unknown as Document;
+	// The document's rules ask the host again and come to the style it had.
+	document.head.innerHTML =
+		"<style>x-card:nth-child(n) { padding: 0 }" +
+		" x-card:nth-last-child(n) { margin: 0 }</style>";
+	document.body.innerHTML = "<div id=list><x-card id=host>card</x-card></div>";
+	const list = document.getElementById("list")!;
+	const root = document.getElementById("host")!.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<style>:host(:first-child)::before { content: 'F' }" +
+		" :host(:last-child)::after { content: 'L' }</style><slot></slot>";
+	await nextFrame(termdom);
+	expect(terminal.getPlainText()).toContain("FcardL");
+	const before = document.createElement("p");
+	list.prepend(before);
+	await nextFrame(termdom);
+	expect(terminal.getPlainText()).toContain("cardL");
+	expect(terminal.getPlainText()).not.toContain("F");
+	const after = document.createElement("p");
+	list.append(after);
+	await nextFrame(termdom);
+	expect(terminal.getPlainText()).not.toContain("L");
+	before.remove();
+	after.remove();
+	await nextFrame(termdom);
+	expect(terminal.getPlainText()).toContain("FcardL");
+	termdom.dispose();
+});
+
+test("a class that sets a display blockifies through a child whose display is contents, and back", async () => {
+	const {termdom, terminal, document} = await mount(
+		".flex { display: flex } .through { display: contents }",
+		"<div id=box><div class=through id=through>" +
+			"<span id=s1>a</span><span id=s2>b</span></div></div>",
+	);
+	const {window} = termdom;
+	const box = document.getElementById("box")!;
+	const s1 = document.getElementById("s1")!;
+	expect(window.getComputedStyle(s1).display).toBe("inline");
+	// The child between keeps its style, and the boxes under it follow the
+	// display above it.
+	box.className = "flex";
+	await nextFrame(termdom);
+	expect(window.getComputedStyle(s1).display).toBe("block");
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	box.className = "";
+	await nextFrame(termdom);
+	expect(window.getComputedStyle(s1).display).toBe("inline");
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	termdom.dispose();
+});
+
+test("a sibling rule that sets a display blockifies through a child whose display is contents, and back", async () => {
+	const {termdom, terminal, document} = await mount(
+		"p + .row { display: flex } .through { display: contents }",
+		"<div id=list><div class=row id=row><div class=through id=through>" +
+			"<span id=s1>a</span><span id=s2>b</span></div></div></div>",
+	);
+	const {window} = termdom;
+	const s1 = document.getElementById("s1")!;
+	expect(window.getComputedStyle(s1).display).toBe("inline");
+	const before = document.createElement("p");
+	document.getElementById("list")!.prepend(before);
+	await nextFrame(termdom);
+	expect(window.getComputedStyle(s1).display).toBe("block");
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	before.remove();
+	await nextFrame(termdom);
+	expect(window.getComputedStyle(s1).display).toBe("inline");
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	termdom.dispose();
+});
