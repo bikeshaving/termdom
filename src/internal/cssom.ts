@@ -966,6 +966,9 @@ interface ListNumbering {
 // and a `<li value>` resets the counter mid-list and carries forward.
 function getListNumbering(listParent: Element): ListNumbering {
 	const cascade = documentCascades.get(listParent.ownerDocument);
+	if (cascade !== undefined) {
+		settleAll(cascade);
+	}
 	const kept = cascade?.listNumberings.get(listParent);
 	if (kept) {
 		return kept;
@@ -5723,6 +5726,10 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	// for the paint style to be derived again.
 	own: ResolvedValues;
 	custom: string[] | null;
+	// Whether the element is to be matched again before this is read:
+	// SETTLED, or UNSETTLED, or UNSETTLED_UNDER when a rule that may match
+	// it otherwise reaches what is under it.
+	unsettled: number;
 	_usedValue: Step<ComputedStyleDeclaration["_usedValue"]>;
 	_baseValue: Step<ComputedStyleDeclaration["_baseValue"]>;
 	_syncResolved: Step<ComputedStyleDeclaration["_syncResolved"]>;
@@ -5737,6 +5744,10 @@ const UNRESOLVED = new ResolvedValues();
 // resolved while this moved is not one to keep: read by itself, its own
 // chain may be short enough.
 let substitutionCuts = 0;
+
+const SETTLED = 0;
+const UNSETTLED = 1;
+const UNSETTLED_UNDER = 2;
 
 interface ComputedStyleDeclaration {
 	readonly [internals]: ComputedStyleDeclarationSlots;
@@ -5757,6 +5768,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.element = element;
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
+		slots.unsettled = SETTLED;
 		if (cascade) {
 			slots.cascade = cascade;
 			cascade.currentDeclarations.add(slots);
@@ -5794,6 +5806,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		const slots = _(this);
 		if (slots.cascade) {
 			flushCascadeStyle(slots.cascade);
+			settleAbove(slots.cascade, slots.element);
 		}
 		const current = slots.cascade?.currentDeclarations;
 		if (current !== undefined && !current.has(slots)) {
@@ -7167,6 +7180,9 @@ const NO_CUSTOM_NAMES: string[] = Object.freeze([]) as unknown as string[];
 // custom property inherits.
 function getCustomNames(computed: ComputedStyleDeclaration): string[] {
 	const computedSlots = _(computed);
+	if (computedSlots.cascade) {
+		settleAbove(computedSlots.cascade, computedSlots.element);
+	}
 	const current = computedSlots.cascade?.currentDeclarations;
 	if (current !== undefined && !current.has(computedSlots)) {
 		computedSlots._syncResolved();
@@ -7275,6 +7291,9 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		const slots = _(this);
 		if (slots.cascade) {
 			flushCascadeStyle(slots.cascade);
+			if (slots.element !== null) {
+				settleAbove(slots.cascade, slots.element);
+			}
 		}
 		const computed =
 			slots._computedValue(property) ||
@@ -8188,6 +8207,8 @@ export class Cascade {
 	// share what is asked again.
 	batching: boolean;
 	answersCurrent: boolean;
+	// The elements whose styles may be marked unsettled.
+	unsettled: Set<Element>;
 	// Where each rule of a document sheet is among the sheet's: greater
 	// for a later one.
 	ruleOrders: WeakMap<CSSRule, number>;
@@ -8371,6 +8392,7 @@ export class Cascade {
 		this.rootsPending = null;
 		this.batching = false;
 		this.answersCurrent = false;
+		this.unsettled = new Set();
 		this.rulesAppended = false;
 		this.ruleOrders = new WeakMap();
 		this.lastOrder = 0;
@@ -8616,6 +8638,11 @@ export class Cascade {
 		// and shadow roots with their rules. A host connected again registers
 		// its root on the way in.
 		if (batch.removedElements) {
+			for (const element of this.unsettled) {
+				if (!element.isConnected) {
+					settle(this, element);
+				}
+			}
 			for (const host of this.pseudoHosts) {
 				if (!host.isConnected) {
 					this.pseudoHosts.delete(host);
@@ -9639,8 +9666,61 @@ function computedSlotsFor(
 	cascade: Cascade,
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
+	if (cascade.unsettled.size > 0) {
+		settleAbove(cascade, element);
+	}
 	return cascade.computedStyleCache.get(element) ??
 		buildComputedSlots(cascade, element);
+}
+
+// The element and those it inherits from are matched again where a
+// change left that for the next read, the outermost first, as each
+// resolves from the one above it.
+function settleAbove(cascade: Cascade, element: Element): void {
+	if (cascade.unsettled.size === 0) {
+		return;
+	}
+	let unsettled: Element[] | null = null;
+	for (
+		let at: Element | null = element;
+		at !== null;
+		at = flatParentElement(at)
+	) {
+		if (cascade.computedStyleCache.get(at)?.unsettled) {
+			(unsettled ??= []).push(at);
+		}
+	}
+	if (unsettled !== null) {
+		for (let index = unsettled.length - 1; index >= 0; index--) {
+			settle(cascade, unsettled[index]);
+		}
+	}
+}
+
+function settle(cascade: Cascade, element: Element): void {
+	cascade.unsettled.delete(element);
+	const slots = cascade.computedStyleCache.get(element);
+	if (slots === undefined || slots.unsettled === SETTLED) {
+		return;
+	}
+	const under = slots.unsettled === UNSETTLED_UNDER;
+	slots.unsettled = SETTLED;
+	// One that left is styled again if it comes back.
+	if (!element.isConnected) {
+		invalidateElementCaches(cascade, element, false);
+		return;
+	}
+	restyleInherited(cascade, element, {soft: true, under, settling: true});
+}
+
+// Before what reads styles other than through the elements a style
+// inherits from: layout, and a list's numbers. Counts are checked again
+// for each element as it restyles.
+function settleAll(cascade: Cascade): void {
+	for (const element of cascade.unsettled) {
+		settleAbove(cascade, element);
+		settle(cascade, element);
+	}
 }
 
 // Apart from the lookup above, which runs for every value read: the
@@ -9754,6 +9834,7 @@ export function dispose(cascade: Cascade): void {
 		clearLastRead();
 	}
 	cascade.computedStyleCache = new WeakMap();
+	cascade.unsettled.clear();
 	cascade.droppedStyles = [];
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
@@ -10859,6 +10940,7 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 	if (cascade.appendedRules.length > 0 || cascade.rootsPending !== null) {
 		parseStylesheetsIfStale(cascade);
 	}
+	settleAll(cascade);
 	// What layout reads: a control whose appearance changed restyles its
 	// parts as layout begins.
 	settleAppearances(cascade);
@@ -10960,6 +11042,7 @@ function dropCache(cascade: Cascade): void {
 		),
 	];
 	cascade.computedStyleCache = new WeakMap();
+	cascade.unsettled.clear();
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
 	cascade.listNumberings = new WeakMap();
@@ -11190,6 +11273,7 @@ function getPseudoDeclaration(
 	element: Element,
 	pseudoElement: string,
 ): PseudoStyleDeclaration {
+	settleAbove(cascade, element);
 	const cached = cascade.pseudoElementStyleCache
 		.get(element)?.get(pseudoElement);
 	if (cached) {
@@ -14031,7 +14115,10 @@ interface InheritedRestyle {
 // that makes other boxes of its children. Each element under it keeps the
 // rules it matched, and one whose style comes to what it was keeps that
 // style, with everything under it. With `soft`, the element itself is
-// matched again and kept when nothing came of it.
+// matched again and kept when nothing came of it: when its style is next
+// read, and until then the style is marked unsettled. Marking it again
+// costs nothing, where a list matched every item again for each one
+// appended.
 function restyleInherited(
 	cascade: Cascade,
 	element: Element,
@@ -14041,6 +14128,7 @@ function restyleInherited(
 		soft = false,
 		under = true,
 		boxes = false,
+		settling = false,
 	}: {
 		notifyLayout?: boolean;
 		reattach?: boolean;
@@ -14051,18 +14139,33 @@ function restyleInherited(
 		// though its own style has not, as under a display above an element
 		// whose display is contents.
 		boxes?: boolean;
+		// Whether the soft restyle is the read it waited for.
+		settling?: boolean;
 	} = {},
 ): void {
 	parseStylesheetsIfStale(cascade);
 	// As dropping a style does, before anything is matched: once in a
 	// batch, whose changes are all made before any element is restyled.
-	if (!cascade.answersCurrent) {
+	// The answers a waiting element is given were asked since it was left.
+	if (!settling && !cascade.answersCurrent) {
 		cascade.hasResults = null;
 		cascade.answersCurrent = cascade.batching;
 	}
 	const before = cascade.computedStyleCache.get(element);
 	let fresh: Slots<ComputedStyleDeclaration> | null = null;
 	if (soft && before !== undefined) {
+		// Layout has read the styles of the pass it is in.
+		if (!settling && !cascade.layout.inPass) {
+			before.unsettled = Math.max(
+				before.unsettled,
+				under ? UNSETTLED_UNDER : UNSETTLED,
+			);
+			cascade.unsettled.add(element);
+			clearLastRead();
+			return;
+		}
+		under ||= before.unsettled === UNSETTLED_UNDER;
+		before.unsettled = SETTLED;
 		fresh = resolveAgain(
 			cascade,
 			element,
@@ -14153,6 +14256,8 @@ function restyleInheritor(
 			const cache = cascade.computedStyleCache;
 			invalidateElementCaches(cascade, element, restyle.notifyLayout);
 			if (cascade.computedStyleCache === cache && !cache.has(element)) {
+				// Resolved under the rules it had, it is still to be matched.
+				fresh.unsettled = before.unsettled;
 				installComputedSlots(cascade, element, fresh);
 				passesDisplay =
 					hasOtherDisplay(before, fresh) ||
@@ -18837,6 +18942,7 @@ export function settleBeforeLayout(document: Document): void {
 			cascade.layout.invalidate(body);
 		}
 	}
+	settleAll(cascade);
 	if (cascade.pseudoElementsPending) {
 		attachEveryPseudoElement(cascade);
 	}
