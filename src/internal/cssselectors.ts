@@ -1314,6 +1314,34 @@ let attributesBefore: ReadonlyMap<object, ReadonlyMap<string, string | null>> |
 // an `of S` list reads of its children.
 let matchReads: unknown[] | null = null;
 
+// Where a match read the document beyond the element matched: above it,
+// its earlier siblings, under it or its later siblings, as a :has()
+// does, and the siblings an `of S` list counts. READ_FILTERED is for the
+// classes and ids above it alone, which the ancestor filter read to
+// reject a rule, and READ_ELSEWHERE for an element at none of these.
+// Whatever a match within the match read counts too, so two places
+// together may stand for anywhere.
+export const READ_ABOVE = 1;
+export const READ_BEFORE = 2;
+export const READ_UNDER = 4;
+export const READ_AFTER = 8;
+export const READ_SIBLINGS = 16;
+export const READ_FILTERED = 32;
+export const READ_ELSEWHERE = 64;
+
+let placesRead = 0;
+
+/** The places read since the last call, which starts the count again. */
+export function takePlacesRead(): number {
+	const read = placesRead;
+	placesRead = 0;
+	return read;
+}
+
+export function addPlacesRead(places: number): void {
+	placesRead |= places;
+}
+
 /** Makes `reads` the list matches note their reads in, and returns the one it replaces. */
 export function beginMatchReads(reads: unknown[] | null): unknown[] | null {
 	const outer = matchReads;
@@ -2430,6 +2458,9 @@ function matchFrom(
 		return MATCHES;
 	}
 	const combinator = complex.combinators[index - 1];
+	placesRead |= combinator === "+" || combinator === "~"
+		? READ_BEFORE
+		: READ_ABOVE;
 	switch (combinator) {
 		case ">": {
 			const step = getParentStep(subject, state);
@@ -2540,6 +2571,10 @@ function hasMatch(
 			inner.filter((complex) => !reachesAcross(complex)),
 		);
 		noteArgumentReads(element, "after:", inner.filter(reachesAcross));
+	}
+	for (let index = 0; index < inner.length; index++) {
+		const first = inner[index].combinators[0];
+		placesRead |= first === "+" || first === "~" ? READ_AFTER : READ_UNDER;
 	}
 	const store = cacheable && !hostOfShadow ? state.hasResults : null;
 	let answers = store?.get(element);
@@ -2665,6 +2700,7 @@ function getFilteredSiblings(
 	state: MatchState,
 ): FilteredSiblings {
 	const siblings = getSiblingIndex(element, state);
+	placesRead |= READ_SIBLINGS;
 	if (import.meta.litest) {
 		noteArgumentReads(getParentNode(element) ?? element, "child:", filter);
 	}

@@ -6,6 +6,7 @@ import {
 	CSS_SHORTHANDS,
 } from "../generated/cssproperties.ts";
 import {
+	addPlacesRead,
 	beginMatchReads,
 	type Combinator,
 	type CompiledComplex,
@@ -26,6 +27,13 @@ import {
 	opensWithCombinator,
 	parsePseudoElementArgument,
 	parseSelectorList,
+	READ_ABOVE,
+	READ_AFTER,
+	READ_BEFORE,
+	READ_ELSEWHERE,
+	READ_FILTERED,
+	READ_SIBLINGS,
+	READ_UNDER,
 	readingAttributesBefore,
 	resolveNestedSelector,
 	selectAllCompiled,
@@ -35,6 +43,7 @@ import {
 	setUsedAppearanceReader,
 	type SiblingIndexes,
 	splitSelectorList,
+	takePlacesRead,
 	writesCombinator,
 } from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
@@ -5723,6 +5732,9 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	// The cascade's revision when the style was made: it describes the
 	// document as of every write before that one, and of none after.
 	madeAt: number;
+	// The places its rules were matched by reading, as READ_ABOVE and the
+	// others.
+	placesRead: number;
 	inlineBlock: CSSValues.DeclarationBlock | null;
 	// Computed strings, memoized once per property per resolution, ""
 	// results included. An inherited property re-resolved on every read
@@ -5784,6 +5796,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
 		slots.madeAt = 0;
+		slots.placesRead = 0;
 		if (cascade) {
 			slots.cascade = cascade;
 			slots.madeAt = cascade.revision;
@@ -5959,6 +5972,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.cascade.currentDeclarations.add(this);
 		slots.madeAt = slots.cascade.revision;
 		slots.cssRules = getCascadeRules(slots.cascade, slots.element);
+		slots.placesRead = slots.cascade.placesRead;
 		slots.inlineBlock = null;
 		slots.custom = null;
 		storeTransitionFallback(
@@ -8235,6 +8249,8 @@ export class Cascade {
 	// Whether a read is being checked against one from nothing, under
 	// test alone.
 	declare checkingRead: boolean;
+	// The places the last match of an element's rules read.
+	placesRead: number;
 	// Counts the writes to the document, each record carrying the count
 	// as of its write, and each style the count as of its making.
 	revision: number;
@@ -8430,6 +8446,7 @@ export class Cascade {
 			this.trace = createMatchTrace();
 			this.checkingRead = false;
 		}
+		this.placesRead = 0;
 		this.revision = 0;
 		this.changedSince = Infinity;
 		this.rulesAppended = false;
@@ -9814,11 +9831,10 @@ function buildComputedSlots(
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
 	parseStylesheetsIfStale(cascade);
-	const fresh = createComputedSlots(
-		cascade,
-		element,
-		getCascadeRules(cascade, element),
-	);
+	const rules = getCascadeRules(cascade, element);
+	const places = cascade.placesRead;
+	const fresh = createComputedSlots(cascade, element, rules);
+	fresh.placesRead = places;
 	installComputedSlots(cascade, element, fresh);
 	return fresh;
 }
@@ -10955,13 +10971,17 @@ function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 			outerReads = beginMatchReads((cascade.trace.reads = []));
 		}
 	}
+	const outerPlaces = takePlacesRead();
 	const rules = getMatchingRules(cascade, element);
+	cascade.placesRead = takePlacesRead();
+	addPlacesRead(outerPlaces);
 	if (import.meta.litest) {
 		if (cascade.trace !== null) {
 			const reads = cascade.trace.reads!;
 			cascade.trace.reads = outerReads;
 			endMatchReads(outerReads);
 			fileMatchReads(cascade.trace, element, reads);
+			checkReadsNamed(cascade.trace, element, reads, cascade.placesRead);
 		}
 	}
 	const hints = getHintRule(element);
@@ -14214,6 +14234,7 @@ function computeChangedStyle(
 	// under the element for whatever differs, so the one after is as good
 	// to compare a later restyle with.
 	fresh.madeAt = before.madeAt;
+	fresh.placesRead = before.placesRead;
 	if (
 		!cascade.currentDeclarations.has(before) ||
 		!holdSameValues(before.resolved, fresh.resolved) ||
@@ -14379,12 +14400,11 @@ function restyleInherited(
 		under ||= waiting.under;
 	}
 	if (soft && before !== undefined) {
-		fresh = computeChangedStyle(
-			cascade,
-			element,
-			before,
-			getCascadeRules(cascade, element),
-		);
+		const rules = getCascadeRules(cascade, element);
+		const places = cascade.placesRead;
+		fresh = computeChangedStyle(cascade, element, before, rules);
+		// The match is this one, whichever style stands for it.
+		(fresh ?? before).placesRead = places;
 		if (fresh === null && !pseudoRulesTestSiblings(cascade, element)) {
 			return;
 		}
@@ -15388,11 +15408,21 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 	}
 	parseStylesheetsIfStale(cascade);
 	cascade.resolvingAppearances.add(element);
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			cascade.trace.reads?.push(element, "appearance");
+		}
+	}
 	let rules: ParsedCSSRule[];
 	try {
 		rules = getMatchingRules(cascade, element);
 	} finally {
 		cascade.resolvingAppearances.delete(element);
+		if (import.meta.litest) {
+			if (cascade.trace !== null) {
+				cascade.trace.reads?.push(element, "appearance read");
+			}
+		}
 	}
 	const read = (): string => _(new ComputedStyleDeclaration(element, rules))
 		._computedValue("appearance");
@@ -18132,6 +18162,305 @@ interface RuleIndex extends RuleBuckets {
 interface CandidateRules {
 	rules: ParsedCSSRule[];
 	ancestorBits: Array<Uint32Array | undefined>;
+	// What matching against them can read, once asked.
+	reads?: CandidateReads;
+}
+
+// Where a node a match reads stands from the element matched: the element
+// itself, an ancestor or a host above it, a sibling before it, what is
+// under it or after it among its siblings, which only a :has() on it
+// reads, any sibling, which an `of S` list reads, and anywhere else.
+type ReadPlace =
+	"self" | "above" | "before" | "under" | "after" | "siblings" | "anywhere";
+
+// What matching an element against a list of candidate rules can read of
+// the document, by where the node read stands: `.name`, `#name` and
+// `@name` for a class, an id and an attribute, `:name` for a state, and
+// `kids:` and `empty` for where a node other than the element stands
+// among its siblings. `places` holds those the element's own place is
+// read by. Derived from the selectors alone, as matchFrom reads them, so
+// it holds whatever a match of any element with these candidates reads.
+interface CandidateReads {
+	above: Set<string>;
+	before: Set<string>;
+	under: Set<string>;
+	after: Set<string>;
+	siblings: Set<string>;
+	anywhere: Set<string>;
+	places: Set<string>;
+}
+
+const PLACE_READS: Readonly<Record<string, readonly string[]>> = {
+	"first-child": ["kids:prev"],
+	"last-child": ["kids:next"],
+	"only-child": ["kids:prev", "kids:next"],
+	"nth-child": ["kids:start"],
+	"nth-last-child": ["kids:end"],
+	"first-of-type": ["kids:start"],
+	"nth-of-type": ["kids:start"],
+	"last-of-type": ["kids:end"],
+	"nth-last-of-type": ["kids:end"],
+	"only-of-type": ["kids:start", "kids:end"],
+	empty: ["empty"],
+};
+
+function addRead(reads: CandidateReads, place: ReadPlace, read: string): void {
+	if (place === "self") {
+		if (read.startsWith("kids:") || read === "empty") {
+			reads.places.add(read);
+		}
+		return;
+	}
+	reads[place].add(read);
+	// What is above a node under the element, or after it, may be above
+	// the element too.
+	if (place === "under" || place === "after") {
+		reads.above.add(read);
+	}
+}
+
+function getPlaceBefore(place: ReadPlace): ReadPlace {
+	return place === "self" || place === "before"
+		? "before"
+		: place === "above" ? "anywhere" : place;
+}
+
+function getPlaceAbove(place: ReadPlace): ReadPlace {
+	return place === "self" || place === "before" || place === "siblings"
+		? "above"
+		: place;
+}
+
+// `relative` for a :has() argument, whose first compound is the anchor.
+function addComplexReads(
+	reads: CandidateReads,
+	complex: CompiledComplex,
+	place: ReadPlace,
+	relative = false,
+): void {
+	let left = false;
+	for (let index = complex.compounds.length - 1; index >= 0; index--) {
+		if (!relative || index > 0) {
+			addCompoundReads(reads, complex.compounds[index], place);
+		}
+		if (index === 0) {
+			break;
+		}
+		const combinator = complex.combinators[index - 1];
+		if (combinator === "+" || combinator === "~") {
+			addRead(reads, place, combinator === "+" ? "kids:prev" : "kids:start");
+			// A sibling of what is above a node under the element may be
+			// one of anything above the element.
+			place = left ? "anywhere" : getPlaceBefore(place);
+		} else {
+			left ||= place === "under" || place === "after";
+			place = getPlaceAbove(place);
+		}
+	}
+}
+
+function addCompoundReads(
+	reads: CandidateReads,
+	compound: CompiledCompound,
+	place: ReadPlace,
+): void {
+	for (const id of compound.ids) {
+		addRead(reads, place, `#${id}`);
+	}
+	for (const name of compound.classes) {
+		addRead(reads, place, `.${name}`);
+	}
+	for (const name of compound.attributes) {
+		addRead(reads, place, `@${name}`);
+	}
+	if (compound.originTests.length > 0) {
+		addRead(reads, place === "self" ? "anywhere" : place, "@*");
+	}
+	// It describes another element than the one it selects.
+	if (compound.origin !== null && place !== "anywhere") {
+		addCompoundReads(reads, compound, "anywhere");
+	}
+	const through = compound.pseudoElement;
+	if (through !== null && through.selects !== null) {
+		for (const each of through.selects.list) {
+			addComplexReads(reads, each, place);
+		}
+	}
+	if (through !== null && through.after !== null) {
+		addCompoundReads(reads, through.after, place);
+	}
+	for (const {name, args} of compound.pseudoClasses) {
+		const places = PLACE_READS[name];
+		if (places !== undefined) {
+			for (const each of places) {
+				addRead(reads, place, each);
+			}
+		}
+		switch (name) {
+			case "is":
+			case "where":
+			case "matches":
+			case "not":
+			case "host":
+				for (const argument of args) {
+					addComplexReads(reads, argument, place);
+				}
+				break;
+			case "host-context":
+				for (const argument of args) {
+					addComplexReads(reads, argument, place);
+					addComplexReads(reads, argument, "above");
+				}
+				break;
+			case "has":
+				for (const argument of args) {
+					const across =
+						argument.combinators[0] === "+" || argument.combinators[0] === "~";
+					addComplexReads(
+						reads,
+						argument,
+						place !== "self" ? "anywhere" : across ? "after" : "under",
+						true,
+					);
+				}
+				break;
+			case "nth-child":
+			case "nth-last-child":
+				for (const argument of args) {
+					addComplexReads(
+						reads,
+						argument,
+						place === "self" ? "siblings" : "anywhere",
+					);
+				}
+				break;
+			case "root":
+			case "scope":
+				break;
+			default:
+				if (places === undefined) {
+					addRead(reads, place, `:${name}`);
+				}
+		}
+	}
+}
+
+// What matching against the candidates can read, worked out once for
+// each list.
+function getCandidateReads(candidates: CandidateRules): CandidateReads {
+	if (candidates.reads !== undefined) {
+		return candidates.reads;
+	}
+	const reads: CandidateReads = {
+		above: new Set(),
+		before: new Set(),
+		under: new Set(),
+		after: new Set(),
+		siblings: new Set(),
+		anywhere: new Set(),
+		places: new Set(),
+	};
+	for (const rule of candidates.rules) {
+		const complex = getComplex(rule);
+		const pseudo = complex.pseudoElement;
+		// As getMatchingRules matches each: a ::slotted() rule against the
+		// slot, any other rule through a pseudo-element against the host.
+		const place = pseudo === null
+			? "self"
+			: pseudo.name === "slotted" ? "anywhere" : "above";
+		addComplexReads(reads, complex, place);
+		if (pseudo !== null && pseudo.selects !== null) {
+			for (const each of pseudo.selects.list) {
+				addComplexReads(reads, each, "self");
+			}
+		}
+		if (pseudo !== null && pseudo.after !== null) {
+			addCompoundReads(reads, pseudo.after, "self");
+		}
+		for (const condition of rule.scopes ?? []) {
+			for (const selector of [
+				...condition.roots ?? [],
+				...condition.rootsInOuter,
+				...condition.limits,
+			]) {
+				for (const each of selector.list) {
+					addComplexReads(reads, each, "above");
+					addComplexReads(reads, each, "anywhere");
+				}
+			}
+		}
+	}
+	candidates.reads = reads;
+	return reads;
+}
+
+/**
+ * How much the candidate lists the document has made read of it: the
+ * lists, the distinct sets of reads among them, the reads those hold and
+ * their length as text, and how many styles noted each place read.
+ */
+export function getCandidateReadCounts(
+	document: globalThis.Document,
+): Record<string, number> {
+	const cascade = documentCascades.get(document as unknown as Document)!;
+	const counts: Record<string, number> = {
+		lists: 0,
+		rules: 0,
+		distinct: 0,
+		reads: 0,
+		characters: 0,
+		largest: 0,
+	};
+	const distinct = new Set<string>();
+	for (const candidates of getRuleIndex(cascade, false).candidates.values()) {
+		const reads = getCandidateReads(candidates);
+		counts.lists++;
+		counts.rules += candidates.rules.length;
+		let text = "";
+		let size = 0;
+		for (const [place, names] of Object.entries(reads)) {
+			text += `${place}=${[...names as Set<string>].sort().join(" ")};`;
+			size += (names as Set<string>).size;
+			counts[place] = (counts[place] ?? 0) + (names.size > 0 ? 1 : 0);
+		}
+		if (!distinct.has(text)) {
+			distinct.add(text);
+			counts.reads += size;
+			counts.characters += text.length;
+			counts.largest = Math.max(counts.largest, size);
+		}
+	}
+	counts.distinct = distinct.size;
+	const elements = [...document.querySelectorAll("*")];
+	for (const root of cascade.shadowRoots) {
+		elements.push(...root.querySelectorAll("*"));
+	}
+	const names = [
+		"above",
+		"before",
+		"under",
+		"after",
+		"siblings",
+		"filtered",
+		"elsewhere",
+	];
+	for (const element of elements) {
+		const slots = cascade.computedStyleCache.get(element as unknown as Element);
+		if (slots === undefined) {
+			continue;
+		}
+		counts.styles = (counts.styles ?? 0) + 1;
+		if (slots.placesRead === 0) {
+			counts.readNoPlace = (counts.readNoPlace ?? 0) + 1;
+		}
+		for (let bit = 0; bit < names.length; bit++) {
+			if ((slots.placesRead & (1 << bit)) !== 0) {
+				const name = `read ${names[bit]}`;
+				counts[name] = (counts[name] ?? 0) + 1;
+			}
+		}
+	}
+	return counts;
 }
 
 // ":root" when the rightmost compound must be the root, or else the id or
@@ -18710,6 +19039,8 @@ interface MatchTrace {
 	asked: WeakMap<Element, number>;
 	// The styles already noted as missed.
 	missed: WeakSet<object>;
+	// The candidates of the match being traced.
+	candidates: CandidateRules | null;
 	// The changes of state not yet checked. A state can change while the
 	// records of other changes wait, so each is checked with the records
 	// handled next, or at the frame.
@@ -18744,6 +19075,7 @@ function createMatchTrace(): MatchTrace | null {
 		readers: new WeakMap(),
 		asked: new WeakMap(),
 		missed: new WeakSet(),
+		candidates: null,
 		unchecked: [],
 	};
 }
@@ -18761,6 +19093,9 @@ function fileMatchReads(
 		const read = reads[index + 1] as string;
 		if (read === "rule") {
 			rule = node as unknown as ParsedCSSRule;
+			continue;
+		}
+		if (read === "appearance" || read === "appearance read") {
 			continue;
 		}
 		let byRead = trace.readers.get(node);
@@ -18793,11 +19128,15 @@ function traceFilteredRule(
 	const kept = {hasAsked: cascade.hasAsked, hasResults: cascade.hasResults};
 	cascade.hasAsked = new WeakMap();
 	cascade.hasResults = null;
+	// What this match reads is no place the page's match read.
+	const places = takePlacesRead();
 	let matches: boolean;
 	try {
 		matches = isRuleMatch(element, rule, root);
 	} finally {
 		Object.assign(cascade, kept);
+		takePlacesRead();
+		addPlacesRead(places);
 	}
 	const read = reads.splice(from);
 	for (let index = 0; index < read.length; index += 2) {
@@ -19049,7 +19388,7 @@ function noteMiss(
 	kind: string,
 	rule: ParsedCSSRule | null,
 	read: string,
-	change: TracedChange,
+	text: string,
 	reader: Element,
 ): void {
 	const scope = globalThis as {
@@ -19070,8 +19409,8 @@ function noteMiss(
 		misses.set(key, (miss = {count: 0, examples: []}));
 	}
 	miss.count++;
-	if (kind === "live" && miss.examples.length < 4) {
-		miss.examples.push(`${change.text} -> ${describeElement(reader)}`);
+	if (kind !== "latent" && miss.examples.length < 4) {
+		miss.examples.push(`${text} -> ${describeElement(reader)}`);
 	}
 	if ((miss.count & (miss.count - 1)) !== 0) {
 		return;
@@ -19083,8 +19422,179 @@ function noteMiss(
 		JSON.stringify([...misses], null, "\t"),
 	);
 	if (kind === "live" && scope.process!.env!.TERMDOM_TRACE_THROW) {
-		throw new Error(`Not restyled: ${key} ${change.text}`);
+		throw new Error(`Not restyled: ${key} ${text}`);
 	}
+}
+
+const ARGUMENT_CLASSES = new Set([
+	"is",
+	"where",
+	"matches",
+	"not",
+	"has",
+	"host",
+	"host-context",
+	"root",
+	"scope",
+]);
+
+// A read as a list of candidates names it: a pseudo-class by what it
+// reads of the document.
+function getNamedReads(read: string): readonly string[] {
+	if (read[0] !== ":") {
+		return [read];
+	}
+	const name = read.slice(1);
+	if (name === "empty") {
+		return ["empty"];
+	}
+	return PLACE_READS[name] ?? (ARGUMENT_CLASSES.has(name) ? [] : [read]);
+}
+
+function countPlaces(places: number): number {
+	let count = 0;
+	for (let rest = places & ~READ_FILTERED; rest !== 0; rest &= rest - 1) {
+		count++;
+	}
+	return count;
+}
+
+// Every read a match made of the document, as traced, is one the
+// candidates' reads name at the place the node stands from the element,
+// and one of a place the match noted reading. A restyle that asks the two
+// what a change reaches is right only while this holds.
+function checkReadsNamed(
+	trace: MatchTrace,
+	element: Element,
+	reads: unknown[],
+	places: number,
+): void {
+	const named = trace.candidates === null
+		? null
+		: getCandidateReads(trace.candidates);
+	if (named === null) {
+		return;
+	}
+	const own = element as unknown as Node;
+	const parent = own.parentNode as Node | null;
+	let rule: ParsedCSSRule | null = null;
+	let depth = 0;
+	for (let index = 0; index < reads.length; index += 2) {
+		const node = reads[index] as Node;
+		let read = reads[index + 1] as string;
+		if (read === "rule") {
+			rule = node as unknown as ParsedCSSRule;
+			continue;
+		}
+		// An element's appearance is read as a whole, by matching every
+		// rule of its own, and what follows from it is restyled when it
+		// changes: its reads are no reads of this match's candidates.
+		if (read === "appearance" || read === "appearance read") {
+			depth += read === "appearance" ? 1 : -1;
+			continue;
+		}
+		if (depth > 0) {
+			continue;
+		}
+		// Where the node stands, the places whose reads may name it there,
+		// and the places a match that read it noted.
+		let stands: string;
+		let sets: Array<Set<string>>;
+		let noted: number;
+		const prefix = /^(under|after|child):/.exec(read);
+		const kids = read.startsWith("kids:");
+		if (prefix !== null) {
+			read = read.slice(prefix[0].length);
+			if (prefix[1] === "child") {
+				// With no parent, the list is filed on the element.
+				const beside = node === (parent ?? own);
+				stands = beside ? "siblings" : "anywhere";
+				// Filed as one list, whichever of it is read above a sibling.
+				sets = beside ? [named.siblings, named.above] : [];
+				noted = READ_SIBLINGS;
+			} else {
+				stands = node === own ? prefix[1] : "anywhere";
+				sets = node === own
+					? [prefix[1] === "under" ? named.under : named.after]
+					: [];
+				noted = prefix[1] === "under" ? READ_UNDER : READ_AFTER;
+			}
+		} else if (node === own) {
+			// With no parent, where it stands is filed on the element.
+			if (!kids || parent === null) {
+				continue;
+			}
+			stands = "under";
+			sets = [named.under];
+			noted = READ_UNDER;
+		} else if (kids && node === parent) {
+			stands = "places";
+			sets = [named.places, named.before, named.after, named.siblings];
+			noted = READ_BEFORE | READ_AFTER | READ_SIBLINGS;
+			// Where the element itself stands is read with no step taken.
+			if (named.places.has(read)) {
+				continue;
+			}
+		} else if (stepsFrom(own, node)) {
+			stands = "above";
+			sets = [named.above];
+			noted =
+				READ_ABOVE | (read[0] === "." || read[0] === "#" ? READ_FILTERED : 0);
+		} else if (stepsFrom(node, own)) {
+			stands = "under";
+			sets = [named.under];
+			noted = READ_UNDER;
+		} else if (node.parentNode === parent && parent !== null) {
+			const before =
+				(own.compareDocumentPosition(node) &
+					own.DOCUMENT_POSITION_PRECEDING) !==
+				0;
+			stands = before ? "before" : "after";
+			sets = [before ? named.before : named.after, named.siblings];
+			noted = (before ? READ_BEFORE : READ_AFTER) | READ_SIBLINGS;
+		} else if (parent !== null && stepsFrom(node, parent)) {
+			const before =
+				(own.compareDocumentPosition(node) &
+					own.DOCUMENT_POSITION_PRECEDING) !==
+				0;
+			stands = before ? "anywhere" : "after";
+			sets = before ? [] : [named.after];
+			noted = before ? 0 : READ_AFTER;
+		} else {
+			stands = "anywhere";
+			sets = [];
+			noted = 0;
+		}
+		sets.push(named.anywhere);
+		const text = `${describeElement(element)} of ${
+			(node as unknown as Element).localName ?? "#"
+		}`;
+		for (const each of read === "*" ? [] : getNamedReads(read)) {
+			if (!sets.some((reads) => reads.has(each))) {
+				noteMiss("unnamed", rule, `${stands}:${each}`, text, element);
+			}
+		}
+		if (
+			(places & noted) === 0 &&
+			(places & READ_ELSEWHERE) === 0 &&
+			countPlaces(places) < 2
+		) {
+			noteMiss("unnoted", rule, `${stands}:${read}`, text, element);
+		}
+	}
+}
+
+// Whether `above` is reached from `node` by steps to a parent or, from a
+// shadow root, to its host.
+function stepsFrom(node: Node, above: Node): boolean {
+	for (
+		let each = stepsAbove(node); each !== null; each = stepsAbove(each)
+	) {
+		if (each === above) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function getTracedChanges(mutations: MutationRecord[]): TracedChange[] {
@@ -19225,7 +19735,7 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 				differs === undefined ? "latent" : "live",
 				rule,
 				read,
-				change,
+				change.text,
 				reader,
 			);
 		});
@@ -19243,7 +19753,7 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 		const differs = holdsRules(slots, matchUntraced(cascade, element));
 		if (differs !== undefined && changes.length > 0) {
 			trace.missed.add(slots);
-			noteMiss("live", differs, "untraced", changes[0], element);
+			noteMiss("live", differs, "untraced", changes[0].text, element);
 		}
 	}
 }
@@ -19258,11 +19768,9 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	let partNames: string[] | null = null;
 	let crossing = false;
 	const filter = getAncestorFilter(cascade, element);
-	const {rules: candidates, ancestorBits} = getCandidateRules(
-		cascade,
-		element,
-		shadowHost,
-	);
+	const listed = getCandidateRules(cascade, element, shadowHost);
+	const {rules: candidates, ancestorBits} = listed;
+	let places = 0;
 	const matched: ParsedCSSRule[] = [];
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
@@ -19278,6 +19786,9 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			if (pseudo.name === "slotted") {
 				const slot = getSlotOf(element as unknown as DOMElement) as
 					Element | null;
+				if (slot !== null) {
+					places |= READ_ELSEWHERE;
+				}
 				if (
 					slot !== null &&
 					pseudo.after === null &&
@@ -19293,6 +19804,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			if (shadowHost === null) {
 				continue;
 			}
+			places |= READ_ABOVE;
 			// ::part(name) matches the shadow's HOST, and its declarations
 			// cascade onto the part element. This is the standard CSS Shadow
 			// Parts crossing. A built-in control's parts are the UA's, as in
@@ -19332,12 +19844,26 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 				traceFilteredRule(cascade, element, rule, rootNode);
 			}
 		}
-		if (
-			(bits === undefined || hasAncestorBits(filter, bits)) &&
-			isRuleMatch(element, rule, rootNode)
-		) {
+		if (bits !== undefined && !hasAncestorBits(filter, bits)) {
+			places |= READ_FILTERED;
+			continue;
+		}
+		// A scope's root is looked for up from the element.
+		if (rule.scopes) {
+			places |= READ_ABOVE;
+		}
+		if (isRuleMatch(element, rule, rootNode)) {
 			matched.push(rule);
 			crossing ||= isFromInnerTree(rule, rootNode);
+		}
+	}
+	if (places !== 0) {
+		addPlacesRead(places);
+	}
+	if (import.meta.litest) {
+		// Again, as a match within this one left its own.
+		if (cascade.trace !== null) {
+			cascade.trace.candidates = listed;
 		}
 	}
 	// Scope proximity sorts between specificity and order of appearance
