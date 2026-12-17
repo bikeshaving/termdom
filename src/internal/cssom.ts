@@ -13674,6 +13674,9 @@ function invalidateSubtree(
 	element: Element,
 	notifyLayout = true,
 	reattach = true,
+	// Whether the host's children were walked already, as they are when
+	// the walk came to a shadow tree through its host.
+	slottedWalked = false,
 ): void {
 	// A paint-only change cannot create or remove a pseudo-element, since
 	// `content` is not a paint property, so the attachment pass is skipped
@@ -13698,10 +13701,17 @@ function invalidateSubtree(
 			child !== null;
 			child = child.nextElementSibling
 		) {
-			invalidateSubtree(cascade, child as Element, notifyLayout, reattach);
+			invalidateSubtree(
+				cascade,
+				child as Element,
+				notifyLayout,
+				reattach,
+				true,
+			);
 		}
-		// And what a slot was given inherits through the slot.
-		if (getHTMLLocalName(node) === "slot") {
+		// And what a slot was given inherits through the slot. Walked again,
+		// slotted content was visited once for each shadow tree above it.
+		if (!slottedWalked && getHTMLLocalName(node) === "slot") {
 			for (const child of flatChildren(node)) {
 				if (
 					getNodeType(child as unknown as Node) === ELEMENT_NODE &&
@@ -13862,14 +13872,33 @@ function invalidateChildren(
 		const counts =
 			fromEnd.universal ||
 			fromEnd.keys.size > 0 ||
-			(fromEnd.parentKeys.size > 0 &&
-				hasSiblingKey(fromEnd.parentKeys, element));
+			namesUnder(fromEnd, element);
+		// The child before the earliest change, past what it added, is the
+		// only one before it whose following siblings changed.
+		const added = new Set(changed?.nodes);
+		let before = from === undefined
+			? element.lastElementChild
+			: from.previousElementSibling;
+		while (before !== null && added.has(before as Element)) {
+			before = before.previousElementSibling;
+		}
+		const restyle = (element: Element): void => {
+			if (namesSibling(index.fromEndDescendants, element)) {
+				invalidateSubtree(cascade, element);
+			} else {
+				invalidateElementCaches(cascade, element);
+				attachPseudoElementsToElement(cascade, element);
+			}
+		};
+		if (before !== null && namesSibling(index.lastChild, before as Element)) {
+			restyle(before as Element);
+		}
 		if (!counts) {
 			child = from ?? null;
 		}
 		for (; child && child !== from; child = child.nextElementSibling) {
 			if (namesSibling(fromEnd, child as Element)) {
-				invalidateSibling(cascade, child as Element);
+				restyle(child as Element);
 			}
 		}
 	}
@@ -13913,7 +13942,7 @@ function namesSiblingOf(
 ): boolean {
 	return keys.universal ||
 		hasSiblingKey(keys.keys, element) ||
-		(keys.parentKeys.size > 0 && hasSiblingKey(keys.parentKeys, parent));
+		namesUnder(keys, parent);
 }
 
 // The first element child after a childList record's change, read from
@@ -14016,6 +14045,13 @@ interface SiblingRuleIndex {
 	tested: SiblingKeys;
 	descendants: SiblingKeys;
 	fromEnd: SiblingKeys;
+	// Compounds testing only whether nothing follows them, :last-child and
+	// :only-child: of the children before a change, only the one right
+	// before it can change.
+	lastChild: SiblingKeys;
+	// Of the compounds counting from the end, those whose subtree restyles
+	// with them.
+	fromEndDescendants: SiblingKeys;
 	// Of those, the ones tested by where they stand among their siblings,
 	// as :first-child and :nth-child() test, or by an argument reading
 	// them, and the ones of those whose subtree restyles with them. Every
@@ -14082,6 +14118,8 @@ function copySiblingRuleIndex(
 		tested: copySiblingKeys(index?.tested),
 		descendants: copySiblingKeys(index?.descendants),
 		fromEnd: copySiblingKeys(index?.fromEnd),
+		lastChild: copySiblingKeys(index?.lastChild),
+		fromEndDescendants: copySiblingKeys(index?.fromEndDescendants),
 		structural: copySiblingKeys(index?.structural),
 		structuralDescendants: copySiblingKeys(index?.structuralDescendants),
 		anchors: copySiblingKeys(index?.anchors),
@@ -14102,6 +14140,9 @@ interface SiblingKeys {
 	keys: KeySet;
 	parentKeys: KeySet;
 	universal: boolean;
+	// Keys some ancestor of the parent has, for a compound whose nearest
+	// written relation above is a descendant combinator.
+	ancestorKeys: KeySet;
 }
 
 // Keys written `tag`, `.class`, `#id` and `[attribute]`, held by kind
@@ -14143,6 +14184,7 @@ function copySiblingKeys(keys: SiblingKeys | undefined): SiblingKeys {
 		keys: copyKeySet(keys?.keys),
 		parentKeys: copyKeySet(keys?.parentKeys),
 		universal: keys?.universal ?? false,
+		ancestorKeys: copyKeySet(keys?.ancestorKeys),
 	};
 }
 
@@ -14207,8 +14249,28 @@ function namesSibling(keys: SiblingKeys, element: Element): boolean {
 	if (keys.universal || hasSiblingKey(keys.keys, element)) {
 		return true;
 	}
-	const parent = keys.parentKeys.size > 0 ? element.parentElement : null;
-	return parent !== null && hasSiblingKey(keys.parentKeys, parent);
+	const parent = element.parentElement;
+	return parent !== null && namesUnder(keys, parent);
+}
+
+// Whether the keys could name a child of `parent` through the parent or
+// its ancestors.
+function namesUnder(keys: SiblingKeys, parent: Element): boolean {
+	if (keys.parentKeys.size > 0 && hasSiblingKey(keys.parentKeys, parent)) {
+		return true;
+	}
+	if (keys.ancestorKeys.size > 0) {
+		for (
+			let ancestor: Element | null = parent;
+			ancestor !== null;
+			ancestor = ancestor.parentElement
+		) {
+			if (hasSiblingKey(keys.ancestorKeys, ancestor)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 function hasSiblingKey(keys: KeySet, element: Element): boolean {
@@ -16284,8 +16346,15 @@ function addSiblingKeys(
 		}
 		return;
 	}
-	const parent = index > 0 && complex.combinators[index - 1] === ">"
-		? getSiblingRequiredKeys(complex.compounds[index - 1])
+	// Siblings share a parent, so the relation above is the one before
+	// the run of sibling combinators the compound ends.
+	let above = index;
+	while (above > 0 && isSiblingCombinator(complex.combinators[above - 1])) {
+		above--;
+	}
+	const relation = above > 0 ? complex.combinators[above - 1] : undefined;
+	const parent = relation === ">"
+		? getSiblingRequiredKeys(complex.compounds[above - 1])
 		: [];
 	if (parent.length > 0) {
 		for (const key of parent) {
@@ -16293,9 +16362,19 @@ function addSiblingKeys(
 		}
 		return;
 	}
-	if (!addArgumentSiblingKeys(target, complex, index)) {
-		target.universal = true;
+	if (addArgumentSiblingKeys(target, complex, index)) {
+		return;
 	}
+	const ancestor = relation === " "
+		? getSiblingRequiredKeys(complex.compounds[above - 1])
+		: [];
+	if (ancestor.length > 0) {
+		for (const key of ancestor) {
+			addKey(target.ancestorKeys, key);
+		}
+		return;
+	}
+	target.universal = true;
 }
 
 // The keys of each element whose siblings compound `index` reads through
@@ -16552,14 +16631,22 @@ function indexReachingKeys(
 		let countsFromEnd = false;
 		for (let i = 0; i < count; i++) {
 			const nested = compounds[i];
-			countsFromEnd =
-				(countsFromEnd && isSiblingCombinator(complex.combinators[i - 1])) ||
-				getPseudoClassNames(nested).some((name) =>
-					/^(?:last-|only-|nth-last-)/.test(name)) ||
-				nested.some((compound) =>
-					compound.pseudoClasses.some((pseudoClass) =>
-						pseudoClass.name === "has" && pseudoClass.args.some((argument) =>
-							argument.combinators.some(isSiblingCombinator))));
+			const carried: boolean =
+				countsFromEnd && isSiblingCombinator(complex.combinators[i - 1]);
+			const fromEndNames = getPseudoClassNames(nested).filter((name) =>
+				/^(?:last-|only-|nth-last-)/.test(name));
+			const hasSiblingArgument = nested.some((compound) =>
+				compound.pseudoClasses.some((pseudoClass) =>
+					pseudoClass.name === "has" && pseudoClass.args.some((argument) =>
+						argument.combinators.some(isSiblingCombinator))));
+			countsFromEnd = carried || fromEndNames.length > 0 || hasSiblingArgument;
+			const lastOnly =
+				!carried &&
+				!hasSiblingArgument &&
+				fromEndNames.length > 0 &&
+				fromEndNames.every(
+					(name) => name === "last-child" || name === "only-child",
+				);
 			if (!siblingTested[i]) {
 				continue;
 			}
@@ -16579,7 +16666,15 @@ function indexReachingKeys(
 				}
 			}
 			if (countsFromEnd) {
-				addSiblingKeys(index.fromEnd, complex, nested, i);
+				addSiblingKeys(
+					lastOnly ? index.lastChild : index.fromEnd,
+					complex,
+					nested,
+					i,
+				);
+				if (reachesUnder) {
+					addSiblingKeys(index.fromEndDescendants, complex, nested, i);
+				}
 			}
 		}
 	}

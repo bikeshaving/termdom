@@ -21,6 +21,15 @@ const RULES = [
 	".c:last-child { font-style: italic }",
 	"i:first-of-type { color: rgb(5, 0, 0) }",
 	".a ~ .group em { color: rgb(8, 0, 0) }",
+	// Reddit's: Tailwind's sibling utilities set inherited custom
+	// properties, and prose resets read the last child under a class.
+	".sy > :not([hidden]) ~ :not([hidden]) { --c: 90; margin-left: 2px }",
+	"em { color: rgb(var(--c, 0), 1, 1) }",
+	".md :last-child { font-style: italic }",
+	".md :only-child { font-weight: 300 }",
+	".t > * + * { text-decoration: line-through }",
+	"span:last-child > em { color: rgb(0, 2, 0) }",
+	"b:last-of-type { font-weight: 600 }",
 ];
 // Rules whose arguments read siblings, which test any child where it
 // stands, and so restyle every child after a change.
@@ -71,8 +80,9 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
 		const dom = new TermDOM({transport: new MockProcess().transport});
 		const rules = seed > 3 ? [...RULES, ...ARGUMENT_RULES] : RULES;
 		dom.document.head.innerHTML = `<style>${rules.join("\n")}</style>`;
-		dom.document.body.innerHTML = "<div class=list></div><div></div>";
-		const lists = [...dom.document.body.children];
+		dom.document.body.innerHTML =
+			"<div class=\"list t\"></div><div class=sy></div><section class=md><div></div></section>";
+		const lists = [...dom.document.body.querySelectorAll("div")];
 		for (const list of lists) {
 			for (let count = 0; count < 8; count++) {
 				list.append(child(dom.document, pick));
