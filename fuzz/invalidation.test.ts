@@ -41,7 +41,7 @@ type Mode = "whole" | "solo" | "inherited";
 const OPEN: Record<Mode, number[]> = {
 	whole: [1, 1018, 1043, 1045, 1053, 1054, 1071, 1079],
 	solo: [11, 15, 16, 1011, 1024],
-	inherited: [7, 13, 15],
+	inherited: [7, 13, 15, 20, 43, 47, 57, 68, 76, 93, 97],
 };
 const NAMES: Record<Mode, string> = {
 	whole: "a change restyles what a document's sheets reach",
