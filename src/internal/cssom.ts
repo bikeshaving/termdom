@@ -8183,6 +8183,11 @@ export class Cascade {
 	// into every other root's, and a feed adding posts of a hundred
 	// components each did that a hundred times.
 	rootsPending: Set<ShadowRoot> | null;
+	// Whether a batch of records is being handled, and whether the :has()
+	// answers were dropped since its changes, so the elements it restyles
+	// share what is asked again.
+	batching: boolean;
+	answersCurrent: boolean;
 	// Where each rule of a document sheet is among the sheet's: greater
 	// for a later one.
 	ruleOrders: WeakMap<CSSRule, number>;
@@ -8364,6 +8369,8 @@ export class Cascade {
 		this.sheetsEdited = false;
 		this.appendedRules = [];
 		this.rootsPending = null;
+		this.batching = false;
+		this.answersCurrent = false;
 		this.rulesAppended = false;
 		this.ruleOrders = new WeakMap();
 		this.lastOrder = 0;
@@ -8530,6 +8537,8 @@ export class Cascade {
 	}
 
 	handleMutations(mutations: MutationRecord[]): void {
+		this.batching = true;
+		this.answersCurrent = false;
 		this.listNumberings = new WeakMap();
 		this.flatTree = null;
 		this.steadyElements = new WeakMap();
@@ -8642,6 +8651,8 @@ export class Cascade {
 			}
 		}
 		deliveredBatches++;
+		this.batching = false;
+		this.answersCurrent = false;
 	}
 
 	// Public because window.matchMedia uses the SAME evaluator @media
@@ -14043,8 +14054,12 @@ function restyleInherited(
 	} = {},
 ): void {
 	parseStylesheetsIfStale(cascade);
-	// As dropping a style does, before anything is matched.
-	cascade.hasResults = null;
+	// As dropping a style does, before anything is matched: once in a
+	// batch, whose changes are all made before any element is restyled.
+	if (!cascade.answersCurrent) {
+		cascade.hasResults = null;
+		cascade.answersCurrent = cascade.batching;
+	}
 	const before = cascade.computedStyleCache.get(element);
 	let fresh: Slots<ComputedStyleDeclaration> | null = null;
 	if (soft && before !== undefined) {
