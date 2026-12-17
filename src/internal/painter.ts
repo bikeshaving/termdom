@@ -262,6 +262,7 @@ function readTextCell(element: Element, pseudo = ""): CellStyle {
 				? "double"
 				: undefined,
 		strikethrough: decoration.lineThrough,
+		invisible: CSSValues.parseColor(color)?.alpha === 0,
 	};
 }
 
