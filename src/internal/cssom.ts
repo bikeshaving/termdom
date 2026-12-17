@@ -5438,7 +5438,7 @@ const ROOT_TOKEN: PassedToken = {id: 0, signature: null, base: null};
 
 // Whether two tokens stand for the same values. A token made after the
 // tokens were dropped is another object than the one before it.
-function passesSame(a: PassedToken, b: PassedToken): boolean {
+function isSameToken(a: PassedToken, b: PassedToken): boolean {
 	for (;;) {
 		// The top of a shadow tree that declares nothing passes what is
 		// passed to it, as a slot does to what it was given.
@@ -5466,7 +5466,7 @@ function passesSame(a: PassedToken, b: PassedToken): boolean {
 
 // Whether two shared tables hold the same values: one table, or two filed
 // by the same key under tokens that pass the same.
-function sharesValues(a: ResolvedValues, b: ResolvedValues): boolean {
+function holdSameValues(a: ResolvedValues, b: ResolvedValues): boolean {
 	if (a === b) {
 		return true;
 	}
@@ -5478,7 +5478,7 @@ function sharesValues(a: ResolvedValues, b: ResolvedValues): boolean {
 	return a.under === b.under ||
 		(!(a.under instanceof ResolvedValues) &&
 			!(b.under instanceof ResolvedValues) &&
-			passesSame(a.under, b.under));
+			isSameToken(a.under, b.under));
 }
 
 function getPassedValues(
@@ -14038,7 +14038,7 @@ function invalidateSubtree(
 // The element's style resolved again under `rules`, or null when that is
 // the style it holds: the same shared values, and the same values of its
 // own among those something read.
-function resolveAgain(
+function computeChangedStyle(
 	cascade: Cascade,
 	element: Element,
 	before: Slots<ComputedStyleDeclaration>,
@@ -14047,7 +14047,7 @@ function resolveAgain(
 	const fresh = createComputedSlots(cascade, element, rules);
 	if (
 		!cascade.currentDeclarations.has(before) ||
-		!sharesValues(before.resolved, fresh.resolved) ||
+		!holdSameValues(before.resolved, fresh.resolved) ||
 		isTransitioning(cascade, element)
 	) {
 		return fresh;
@@ -14075,14 +14075,14 @@ function resolveAgain(
 
 // Whether the style passes other values down than the one before it, or
 // makes other boxes of its children.
-function passesOtherwise(
+function changesInheritance(
 	before: Slots<ComputedStyleDeclaration>,
 	fresh: Slots<ComputedStyleDeclaration>,
 ): boolean {
-	return fresh.resolved !== before.resolved || hasOtherDisplay(before, fresh);
+	return fresh.resolved !== before.resolved || changesDisplay(before, fresh);
 }
 
-function hasOtherDisplay(
+function changesDisplay(
 	before: Slots<ComputedStyleDeclaration>,
 	fresh: Slots<ComputedStyleDeclaration>,
 ): boolean {
@@ -14090,7 +14090,7 @@ function hasOtherDisplay(
 	// One never read of this style may have been read of the one before
 	// it, and boxes made by it.
 	return was === undefined
-		? !sharesValues(before.resolved, fresh.resolved)
+		? !holdSameValues(before.resolved, fresh.resolved)
 		: fresh._baseValue("display") !== was;
 }
 
@@ -14205,7 +14205,7 @@ function restyleInherited(
 		under ||= waiting.under;
 	}
 	if (soft && before !== undefined) {
-		fresh = resolveAgain(
+		fresh = computeChangedStyle(
 			cascade,
 			element,
 			before,
@@ -14238,10 +14238,10 @@ function restyleInherited(
 	let display = true;
 	if (before !== undefined && cascade.computedStyleCache === cache) {
 		const after = computedSlotsFor(cascade, element);
-		if (!boxes && !passesOtherwise(before, after)) {
+		if (!boxes && !changesInheritance(before, after)) {
 			return;
 		}
-		display = boxes || hasOtherDisplay(before, after);
+		display = boxes || changesDisplay(before, after);
 	}
 	forEachInheritor(element, (child) => {
 		restyleInheritor(cascade, child, display, restyle);
@@ -14283,7 +14283,12 @@ function restyleInheritor(
 	// A style the cascade no longer vouches for matched its rules before
 	// they changed.
 	if (before !== undefined && cascade.currentDeclarations.has(before)) {
-		const fresh = resolveAgain(cascade, element, before, before.cssRules);
+		const fresh = computeChangedStyle(
+			cascade,
+			element,
+			before,
+			before.cssRules,
+		);
 		if (fresh === null) {
 			if (
 				!display ||
@@ -14302,7 +14307,7 @@ function restyleInheritor(
 				}
 				installComputedSlots(cascade, element, fresh);
 				passesDisplay =
-					hasOtherDisplay(before, fresh) ||
+					changesDisplay(before, fresh) ||
 					(display && fresh._baseValue("display") === "contents");
 			}
 			reattachInheritor(cascade, element, restyle);
