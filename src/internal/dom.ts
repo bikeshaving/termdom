@@ -8065,6 +8065,15 @@ export function getUnslotCount(): number {
 	return unslots;
 }
 
+// The slot each node was last let go by, so what drew it can be found
+// once the node has left.
+const formerSlots = new WeakMap<Node, HTMLSlotElement>();
+
+export function getFormerSlot(node: object): Element | null {
+	return (formerSlots.get(node as Node) as unknown as Element | undefined) ??
+		null;
+}
+
 function unlinkChild(node: Node): void {
 	unlinks++;
 	const nodeSlots = getSlots(node);
@@ -15712,6 +15721,7 @@ function assignSlottables(slot: HTMLSlotElement): void {
 	for (const previous of assigned) {
 		if (_(previous).assignedSlot === slot && !slottables.includes(previous)) {
 			_(previous).assignedSlot = null;
+			formerSlots.set(previous as unknown as Node, slot);
 			unslots++;
 		}
 	}
