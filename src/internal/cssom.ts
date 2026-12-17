@@ -5774,9 +5774,13 @@ let substitutionCuts = 0;
 // the revision of the change it was left for: a style made at or after it
 // says nothing of what is under the element. `under` when a rule that may
 // match it otherwise reaches what is under it.
+// `stale` when its style is dropped whatever its rules come to, and
+// `notifyLayout` whether layout was told of that.
 interface UnsettledStyle {
 	since: number;
 	under: boolean;
+	stale: boolean;
+	notifyLayout: boolean;
 }
 
 interface ComputedStyleDeclaration {
@@ -8706,7 +8710,7 @@ export class Cascade {
 			}
 			for (const button of batch.buttons) {
 				if (isBlankButton(button) !== blankAppearances.has(button)) {
-					invalidateElementCaches(this, button);
+					markStale(this, button);
 				}
 			}
 			if (batch.classWalks.size > 0) {
@@ -9364,7 +9368,7 @@ function invalidateAssigned(cascade: Cascade, host: Element): void {
 function restyleSlotted(cascade: Cascade, element: Element): void {
 	if (getHTMLLocalName(element) === "slot") {
 		forEachAssigned(element, (assigned) => {
-			invalidateElementCaches(cascade, assigned);
+			markStale(cascade, assigned);
 		});
 	}
 	restyleInherited(cascade, element);
@@ -9495,7 +9499,7 @@ function handleChildListMutation(
 					if (each !== element && !inShadow.has(each) && isStyleElement(each)) {
 						noteSheetMoved(batch, each);
 					}
-					invalidateElementCaches(cascade, each);
+					markStale(cascade, each);
 					if (connected) {
 						attachPseudoElementsToElement(cascade, each);
 						registerConnectedShadowRoots(cascade, each);
@@ -9560,7 +9564,7 @@ function handleAttributeMutation(
 		return;
 	}
 	if (attributeReaders.get(element)?.has(mutation.attributeName!)) {
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 	}
 	if (
 		mutation.attributeName === "name" && getHTMLLocalName(element) === "slot"
@@ -9628,7 +9632,7 @@ function handleAttributeMutation(
 			),
 		);
 	} else if (subjects !== null) {
-		invalidateElementCaches(cascade, element, notifyLayout);
+		markStale(cascade, element, notifyLayout);
 		attachPseudoElementsToElement(cascade, element);
 		if (subjects.length > 0) {
 			// The flat tree, where a box's children are: a host's are
@@ -9651,7 +9655,7 @@ function handleAttributeMutation(
 						restyleInherited(cascade, descendant, {notifyLayout, boxes: true});
 						continue;
 					}
-					invalidateElementCaches(cascade, descendant, notifyLayout);
+					markStale(cascade, descendant, notifyLayout);
 					attachPseudoElementsToElement(cascade, descendant);
 				}
 			}
@@ -9668,7 +9672,7 @@ function handleAttributeMutation(
 			mutation.attributeName === "class" &&
 			getOwnerDocument(element)?.compatMode !== "BackCompat"
 		) {
-			invalidateElementCaches(cascade, element, notifyLayout);
+			markStale(cascade, element, notifyLayout);
 			attachPseudoElementsToElement(cascade, element);
 			batch.classWalks.set(
 				element,
@@ -9693,7 +9697,7 @@ function handleAttributeMutation(
 			);
 		}
 	} else {
-		invalidateElementCaches(cascade, element, notifyLayout);
+		markStale(cascade, element, notifyLayout);
 		attachPseudoElementsToElement(cascade, element);
 	}
 	// Each element restyled names its rows for the frame.
@@ -9806,8 +9810,12 @@ function settle(cascade: Cascade, element: Element): void {
 	}
 	// One that left is styled again if it comes back.
 	if (!element.isConnected) {
+		dropStyle(cascade, element, false);
 		cascade.unsettled.delete(element);
-		invalidateElementCaches(cascade, element, false);
+		return;
+	}
+	if (waiting.stale && !waiting.under) {
+		dropStyle(cascade, element, false);
 		return;
 	}
 	restyleInherited(cascade, element, {
@@ -10536,7 +10544,7 @@ function syncShadowRoots(
 			continue;
 		}
 		if (host !== null) {
-			invalidateElementCaches(cascade, host);
+			markStale(cascade, host);
 		}
 		for (const child of root.children) {
 			invalidateSubtree(cascade, child, true, true, true);
@@ -10860,7 +10868,7 @@ function restyleSubjectsUnder(
 				if (named.some((subject) => subject.subtree === true)) {
 					passing.push(node);
 				} else if (named.length > 0) {
-					invalidateElementCaches(cascade, node);
+					markStale(cascade, node);
 					attachPseudoElementsToElement(cascade, node);
 				}
 			}
@@ -11033,7 +11041,7 @@ function invalidateForState(
 		}
 		restyleInherited(cascade, element);
 	} else if (subjects !== null && subjects.length > 0) {
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 		attachPseudoElementsToElement(cascade, element);
 		restyleSubjectsUnder(cascade, element, subjects);
 	} else if (subjects === null) {
@@ -11041,11 +11049,11 @@ function invalidateForState(
 		const shadowRoot = getShadowRoot(element);
 		if (shadowRoot) {
 			for (const descendant of shadowRoot.querySelectorAll("*")) {
-				invalidateElementCaches(cascade, descendant);
+				markStale(cascade, descendant);
 			}
 		}
 	} else {
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 		attachPseudoElementsToElement(cascade, element);
 	}
 	const targets = getSiblingTargets(cascade, element, states);
@@ -12015,7 +12023,7 @@ function refreshCounters(cascade: Cascade): void {
 			}
 		}
 		if (changed) {
-			invalidateElementCaches(cascade, element);
+			markStale(cascade, element);
 			attachPseudoElementsToElement(cascade, element);
 		}
 	}
@@ -13021,10 +13029,10 @@ function tickTransitions(cascade: Cascade): void {
 		if (byPseudo.size === 0) {
 			cascade.activeTransitions.delete(element);
 		}
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 		if (inherited && !disconnected) {
 			for (const descendant of flatDescendants(element)) {
-				invalidateElementCaches(cascade, descendant, !paintOnly);
+				markStale(cascade, descendant, !paintOnly);
 			}
 		}
 	}
@@ -13264,7 +13272,7 @@ function dropDocumentSheets(
 		if (under) {
 			invalidateSubtree(cascade, element);
 		} else {
-			invalidateElementCaches(cascade, element);
+			markStale(cascade, element);
 			attachPseudoElementsToElement(cascade, element);
 		}
 	}
@@ -13806,7 +13814,7 @@ function restyleWhereRulesMatch(
 			continue;
 		}
 		if (found === undefined && verdict !== UNTOUCHED) {
-			invalidateElementCaches(cascade, element, notifyLayout);
+			markStale(cascade, element, notifyLayout);
 			if (notifyLayout) {
 				attachPseudoElementsToElement(cascade, element);
 			}
@@ -14186,7 +14194,7 @@ function invalidateSubtree(
 		node !== null;
 		node = nextElementUnder(node, element)
 	) {
-		invalidateElementCaches(cascade, node, notifyLayout);
+		markStale(cascade, node, notifyLayout);
 		if (notifyLayout) {
 			if (reattach || node === element || cascade.counterUsers.has(node)) {
 				attachPseudoElementsToElement(cascade, node);
@@ -14397,6 +14405,8 @@ function restyleInherited(
 			cascade.unsettled.set(element, {
 				since: cascade.batching ? cascade.changedSince : ++cascade.revision,
 				under,
+				stale: false,
+				notifyLayout: false,
 			});
 		} else {
 			waiting.under ||= under;
@@ -14409,11 +14419,13 @@ function restyleInherited(
 		clearLastRead();
 		return;
 	}
+	let stale = false;
 	if (waiting !== undefined) {
 		cascade.unsettled.delete(element);
 		under ||= waiting.under;
+		stale = waiting.stale;
 	}
-	if (soft && before !== undefined) {
+	if (soft && before !== undefined && !stale) {
 		const rules = getCascadeRules(cascade, element);
 		const places = cascade.placesRead;
 		fresh = computeChangedStyle(cascade, element, before, rules);
@@ -14424,7 +14436,7 @@ function restyleInherited(
 		}
 	}
 	const cache = cascade.computedStyleCache;
-	invalidateElementCaches(cascade, element, notifyLayout);
+	dropStyle(cascade, element, notifyLayout);
 	if (
 		fresh !== null &&
 		cascade.computedStyleCache === cache &&
@@ -14490,7 +14502,11 @@ function restyleInheritor(
 	let passesDisplay = true;
 	// A style the cascade no longer vouches for matched its rules before
 	// they changed.
-	if (before !== undefined && cascade.currentDeclarations.has(before)) {
+	if (
+		before !== undefined &&
+		cascade.currentDeclarations.has(before) &&
+		!(cascade.unsettled.size > 0 && cascade.unsettled.get(element)?.stale)
+	) {
 		const fresh = computeChangedStyle(
 			cascade,
 			element,
@@ -14506,7 +14522,7 @@ function restyleInheritor(
 			}
 		} else {
 			const cache = cascade.computedStyleCache;
-			invalidateElementCaches(cascade, element, restyle.notifyLayout);
+			dropStyle(cascade, element, restyle.notifyLayout);
 			if (cascade.computedStyleCache === cache && !cache.has(element)) {
 				installComputedSlots(cascade, element, fresh);
 				passesDisplay =
@@ -14516,7 +14532,7 @@ function restyleInheritor(
 			reattachInheritor(cascade, element, restyle);
 		}
 	} else {
-		invalidateElementCaches(cascade, element, restyle.notifyLayout);
+		dropStyle(cascade, element, restyle.notifyLayout);
 		reattachInheritor(cascade, element, restyle);
 	}
 	forEachInheritor(element, (child) => {
@@ -15412,6 +15428,7 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 	if (cascade === undefined) {
 		return null;
 	}
+	settleAbove(cascade, element);
 	let used = cascade.usedAppearances.get(element);
 	if (used !== undefined) {
 		return used;
@@ -15560,12 +15577,12 @@ function settleAppearances(cascade: Cascade): void {
 		if (!control.isConnected || getUsedAppearance(control) === was) {
 			continue;
 		}
-		invalidateElementCaches(cascade, control);
+		markStale(cascade, control);
 		attachPseudoElementsToElement(cascade, control);
 		const shadow = getShadowRoot(control);
 		if (shadow !== null) {
 			for (const part of shadow.querySelectorAll("*")) {
-				invalidateElementCaches(cascade, part);
+				markStale(cascade, part);
 				attachPseudoElementsToElement(cascade, part);
 			}
 		}
@@ -15573,15 +15590,76 @@ function settleAppearances(cascade: Cascade): void {
 	}
 }
 
-function invalidateElementCaches(
+// The element's style is dropped before it is next read, whatever its
+// rules come to. Layout, paint and the counters hear of it now.
+function markStale(
 	cascade: Cascade,
 	element: Element,
 	notifyLayout = true,
 ): void {
-	// The one place an element's computed style goes stale, so the one
-	// place layout, which measured it under the style being dropped, is
-	// notified, unless the caller knows nothing layout reads changed.
+	const style = cascade.computedStyleCache.get(element);
+	// Layout has read the styles of the pass it is in.
+	if (style === undefined || cascade.layout.inPass) {
+		dropStyle(cascade, element, notifyLayout);
+		return;
+	}
 	if (notifyLayout) {
+		cascade.layout.styleInvalidated(element);
+	}
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			cascade.trace.restyled.add(element);
+		}
+	}
+	recordRestyle(
+		cascade,
+		element,
+		style,
+		cascade.pseudoElementStyleCache.has(element),
+	);
+	const waiting = cascade.unsettled.get(element);
+	if (waiting === undefined) {
+		cascade.unsettled.set(element, {
+			since: cascade.batching ? cascade.changedSince : ++cascade.revision,
+			under: false,
+			stale: true,
+			notifyLayout,
+		});
+	} else {
+		waiting.stale = true;
+		waiting.notifyLayout ||= notifyLayout;
+	}
+	forgetLastRead(element);
+	cascade.hasResults = null;
+	cascade.counterSets.delete(element);
+	cascade.counterEnds.delete(element);
+	cascade.listNumberings.delete(element);
+	const parent = element.parentElement;
+	if (parent) {
+		cascade.listNumberings.delete(parent);
+	}
+	noteRestyledCounters(cascade, element);
+}
+
+function dropStyle(
+	cascade: Cascade,
+	element: Element,
+	notifyLayout = true,
+): void {
+	// Layout heard of a style left stale as it was left.
+	let notified = false;
+	const waiting = cascade.unsettled.get(element);
+	if (waiting !== undefined && waiting.stale) {
+		notified = waiting.notifyLayout;
+		if (waiting.under) {
+			waiting.stale = false;
+		} else {
+			cascade.unsettled.delete(element);
+		}
+	}
+	// Layout measured the element under the style being dropped, and is
+	// told unless the caller knows nothing layout reads changed.
+	if (notifyLayout && !notified) {
 		cascade.layout.styleInvalidated(element);
 	}
 	// A computed style an author still holds is the one this cache handed
@@ -15628,12 +15706,12 @@ function invalidateElementCaches(
 		// A list's gutter is as wide as its items' markers, which a restyle
 		// of an item can change where a rule styles them.
 		if (
-			notifyLayout &&
+			(notifyLayout || notified) &&
 			cascade.summary.markerRulesExist &&
 			isListElement(parent) &&
 			cascade.computedStyleCache.has(parent)
 		) {
-			invalidateElementCaches(cascade, parent);
+			dropStyle(cascade, parent);
 		}
 	}
 	noteRestyledCounters(cascade, element);
@@ -15789,10 +15867,10 @@ function invalidateEnclosingList(
 			return;
 		}
 
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 		cascade.layout.invalidate(element);
 		for (const item of Array.from(element.children)) {
-			invalidateElementCaches(cascade, item);
+			markStale(cascade, item);
 		}
 		return;
 	}
