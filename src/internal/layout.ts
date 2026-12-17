@@ -39,6 +39,7 @@ import {
 	flowNext,
 	getAddedNodes,
 	getDocumentRange,
+	getFormerSlot,
 	getPseudoHost,
 	getRemovedNodes,
 	getScrollOffset,
@@ -9922,12 +9923,16 @@ function invalidateForRecord(
 	if (getNodeType(target) === target.ELEMENT_NODE) {
 		invalidateChildDerivation(layout, target as Element);
 		// A host's child was in the box of the slot it was assigned to, which
-		// is not reachable from the removed node.
-		if (
-			getRemovedNodes(record).length > 0 &&
-			getShadowRoot(target as Element) !== null
-		) {
-			invalidateSubtreeDerivation(layout, target);
+		// is not reachable from the removed node. Each post Reddit's feed
+		// dropped derived the whole feed again.
+		const shadow = getShadowRoot(target as Element);
+		if (shadow !== null) {
+			for (const node of getRemovedNodes(record)) {
+				const slot = getFormerSlot(node);
+				if (slot !== null && slot.getRootNode() === shadow) {
+					invalidateChildDerivation(layout, slot);
+				}
+			}
 		}
 	}
 	// A member gaining or losing a descendant changes no box list (the
