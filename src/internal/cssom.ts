@@ -9682,9 +9682,7 @@ function settleAbove(cascade: Cascade, element: Element): void {
 	}
 	let unsettled: Element[] | null = null;
 	for (
-		let at: Element | null = element;
-		at !== null;
-		at = flatParentElement(at)
+		let at: Element | null = element; at !== null; at = flatParentElement(at)
 	) {
 		if (cascade.computedStyleCache.get(at)?.unsettled) {
 			(unsettled ??= []).push(at);
@@ -10424,7 +10422,7 @@ function syncShadowRoots(
 	const trees = new Set(read);
 	for (const root of read) {
 		const host = root.host as Element | null;
-		if (host !== null && isInTreeOf(host, trees)) {
+		if (host !== null && isUnderTrees(host, trees)) {
 			continue;
 		}
 		if (host !== null) {
@@ -10433,19 +10431,34 @@ function syncShadowRoots(
 		for (const child of root.children) {
 			invalidateSubtree(cascade, child, true, true, true);
 		}
+		// The tree was restyled above, which leaves what inherits through
+		// it or beside it: what its slots were given, and the children no
+		// slot took.
 		if (host !== null) {
+			attachPseudoElementsToElement(cascade, host);
 			for (const slot of root.querySelectorAll("slot")) {
 				forEachAssigned(slot, (assigned) => {
-					invalidateElementCaches(cascade, assigned);
+					restyleInherited(cascade, assigned);
 				});
 			}
-			restyleInherited(cascade, host);
+			for (
+				let child = host.firstElementChild;
+				child !== null;
+				child = child.nextElementSibling
+			) {
+				if (flatParentElement(child) === host) {
+					restyleInherited(cascade, child as Element);
+				}
+			}
 		}
 	}
 }
 
 // Whether the element is in one of the trees, or in a tree under one.
-function isInTreeOf(element: Element, trees: ReadonlySet<ShadowRoot>): boolean {
+function isUnderTrees(
+	element: Element,
+	trees: ReadonlySet<ShadowRoot>,
+): boolean {
 	for (
 		let root = element.getRootNode();
 		isShadowRoot(root);
@@ -10504,7 +10517,6 @@ function appendScopedRules(cascade: Cascade, start: number): void {
 	filePseudoRules(cascade, fresh, compareRules);
 }
 
-// Whether a flat-tree ancestor of the element is one of the hosts.
 // Everything restyles, as it does when a stylesheet changes.
 function restyleAll(cascade: Cascade): void {
 	dropCache(cascade);
@@ -14293,8 +14305,6 @@ function reattachInheritor(
 // Whether a rule for one of the element's pseudo-elements reads its
 // siblings or children, so that it may match otherwise while the
 // element's own names stay as they are.
-const siblingPseudoLists = new WeakMap<readonly ParsedCSSRule[], boolean>();
-
 function pseudoRulesTestSiblings(cascade: Cascade, element: Element): boolean {
 	if (cascade.pseudoRulesByType.size === 0) {
 		return false;
@@ -14304,19 +14314,15 @@ function pseudoRulesTestSiblings(cascade: Cascade, element: Element): boolean {
 		return true;
 	}
 	const candidates = getPseudoCandidates(cascade, element).get("")!;
-	let tests = siblingPseudoLists.get(candidates);
-	if (tests === undefined) {
-		tests = candidates.some((rule) => {
-			const complex = getComplex(rule);
-			return complex.host ||
-				rule.scopes !== undefined ||
-				isOfSlotted(rule) ||
-				complex.compounds.some((_compound, index) =>
-					testsSiblings(complex, index, getWrittenCompounds(complex, index)));
-		});
-		siblingPseudoLists.set(candidates, tests);
-	}
-	return tests;
+	// Filed with the names of the pseudo-elements, which "~" is not.
+	return narrowCandidates(candidates, "~", (rule) => {
+		const complex = getComplex(rule);
+		return complex.host ||
+			rule.scopes !== undefined ||
+			isOfSlotted(rule) ||
+			complex.compounds.some((_compound, index) =>
+				testsSiblings(complex, index, getWrittenCompounds(complex, index)));
+	}).length > 0;
 }
 
 // The last element in tree order under `node`, or `node` itself.
