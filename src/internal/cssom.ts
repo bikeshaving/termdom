@@ -105,6 +105,7 @@ import {
 	isScriptedDocument,
 } from "./hints.ts";
 import type {Layout} from "./layout.ts";
+import {createInvariantError} from "./litest.ts";
 import {
 	_,
 	_maybe,
@@ -5689,7 +5690,9 @@ function getSharedResolved(
 		if (import.meta.litest) {
 			// What it passes moves with time, and the table would outlive it.
 			if (isTransitioning(cascade, parent)) {
-				throw new Error("A style was shared under a parent in transition");
+				throw createInvariantError(
+					"A style was shared under a parent in transition",
+				);
 			}
 		}
 		// The top of a shadow tree keeps its tables on the tree, so they go
@@ -11122,7 +11125,7 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		}
 	});
 	if (differences.length > 0) {
-		throw new Error(
+		throw createInvariantError(
 			`A style differs from one from nothing at ${
 				differences.slice(0, 8).join("; ")
 			}`,
@@ -11203,7 +11206,7 @@ function checkReadFromScratch(
 		cascade.checkingRead = false;
 	}
 	if (now !== value) {
-		throw new Error(
+		throw createInvariantError(
 			`A style read differs from one from nothing at ${
 				element.localName
 			}${element.id ? `#${element.id}` : ""} ${property} ${
@@ -19156,7 +19159,9 @@ function traceFilteredRule(
 		}
 	}
 	if (matches) {
-		throw new Error("The ancestor filter rejected a rule that matches");
+		throw createInvariantError(
+			"The ancestor filter rejected a rule that matches",
+		);
 	}
 }
 
@@ -19422,7 +19427,7 @@ function noteMiss(
 		JSON.stringify([...misses], null, "\t"),
 	);
 	if (kind === "live" && scope.process!.env!.TERMDOM_TRACE_THROW) {
-		throw new Error(`Not restyled: ${key} ${text}`);
+		throw createInvariantError(`Not restyled: ${key} ${text}`);
 	}
 }
 

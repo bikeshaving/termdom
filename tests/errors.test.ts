@@ -7,6 +7,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {installGlobals, TermDOM} from "../src/index.ts";
+import {takeEngineErrors} from "../src/internal/litest.ts";
 import {_} from "../src/internal/slots.ts";
 import {inputDispatched, MockProcess, nextFrame, until} from "./test-utils.js";
 
@@ -150,6 +151,8 @@ test("the engine failing in a frame is told to a transport that logs, then ends 
 		(_(dom.document as never) as {extra: {render(): Promise<void>}})
 			.extra.render;
 	await expect(render()).rejects.toThrow("the engine broke");
+	// Broken on purpose, so the harness is not to fail the test for it.
+	expect(takeEngineErrors().length).toBe(1);
 	expect(logged.join("")).toContain("the engine broke");
 	await until(() => dom.window.closed);
 });
@@ -181,6 +184,8 @@ test("the engine failing in a frame closes the transport once, failing, after th
 		(_(dom.document as never) as {extra: {render(): Promise<void>}})
 			.extra.render;
 	await expect(render()).rejects.toThrow("the engine broke");
+	// Broken on purpose, so the harness is not to fail the test for it.
+	expect(takeEngineErrors().length).toBe(1);
 	await until(() => events.some((event) => event.startsWith("close")));
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	expect(events).toEqual(["log true", "close 1"]);

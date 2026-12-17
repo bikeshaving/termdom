@@ -135,6 +135,7 @@ import {
 	Layout,
 	takeDamageBands,
 } from "./internal/layout.ts";
+import {noteEngineError} from "./internal/litest.ts";
 import {
 	checkPartialFrame,
 	paint,
@@ -1881,6 +1882,9 @@ async function render(termDOM: TermDOM): Promise<void> {
 			// would otherwise see only a page gone blank. Then the terminal
 			// is handed back, so the crash reads as one: the last frame in
 			// the scrollback, the shell restored, the stack below.
+			if (import.meta.litest) {
+				noteEngineError(error);
+			}
 			termDOMSlots.transport.logError?.(formatError(error));
 			const live = !termDOMSlots.exchange.transportClosed;
 			try {
