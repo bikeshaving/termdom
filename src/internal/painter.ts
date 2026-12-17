@@ -262,7 +262,11 @@ function readTextCell(element: Element, pseudo = ""): CellStyle {
 				? "double"
 				: undefined,
 		strikethrough: decoration.lineThrough,
-		invisible: CSSValues.parseColor(color)?.alpha === 0,
+		// Text clipped to a gradient sets its color transparent, and with no
+		// gradient to show it keeps the default color instead.
+		invisible:
+			CSSValues.parseColor(color)?.alpha === 0 &&
+			!getComputedValue(element, "background-clip", pseudo).includes("text"),
 	};
 }
 
@@ -2999,6 +3003,7 @@ function foldHighlight(base: CellStyle, paint: HighlightPaint): CellStyle {
 		italic: paint.italic ?? base.italic,
 		underline: paint.underline || base.underline,
 		strikethrough: paint.strikethrough || base.strikethrough,
+		invisible: base.invisible && paint.fg === undefined,
 	};
 }
 
@@ -3181,7 +3186,19 @@ function drawHighlightSegment(
 	if (style === textStyle) {
 		return;
 	}
+	// Transparent text under a highlight with no color of its own shows
+	// the highlight's fill in its cells and no glyphs.
+	const blank =
+		style.invisible === true && (style.bg != null || style.inverse === true);
+	const shown = blank ? {...style, invisible: false} : style;
 	forEachSelectionSpan(from, to, prepared, (text, x, y) => {
-		drawText(ctx, applyTextTransform(text, textTransform), x, y, style);
+		const drawn = applyTextTransform(text, textTransform);
+		drawText(
+			ctx,
+			blank ? " ".repeat(getStringWidth(drawn)) : drawn,
+			x,
+			y,
+			shown,
+		);
 	});
 }

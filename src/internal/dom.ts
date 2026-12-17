@@ -10925,11 +10925,23 @@ function replaceAttribute(
 	notifyAttributeChange(element, newAttributeSlots.extra.localName);
 }
 
+// Elements whose attributes changed after they left their parent, whose
+// keys are no longer the ones they had as a child there. No observer of
+// the document hears of the change.
+const changedAfterLeaving = new WeakSet<Element>();
+
+export function changedSinceLeaving(element: object): boolean {
+	return changedAfterLeaving.has(element as Element);
+}
+
 function queueAttributeMutationRecord(
 	element: Element,
 	attribute: Attr,
 	oldValue: string | null,
 ): void {
+	if (_(element).parent === null) {
+		changedAfterLeaving.add(element);
+	}
 	const attributeSlots = _(attribute);
 	queueMutationRecord(
 		"attributes",
