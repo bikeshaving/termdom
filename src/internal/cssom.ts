@@ -10049,6 +10049,80 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 	(cascade.rootsPending ??= new Set()).add(root);
 }
 
+// The roots one pass read, by the sheets they hold, with where in the
+// cascade their rules went.
+type ParsedRoots = Map<string, {root: ShadowRoot; start: number; end: number}>;
+
+const sheetIds = new WeakMap<CSSStyleSheet, number>();
+let nextSheetId = 0;
+
+// A root's sheets. Roots that hold the same sheets, as every instance
+// of a component adopting them does, have the same rules and the same
+// summaries of them, so the first is parsed and the rest take copies of
+// its rules scoped to themselves. A feed of 845 components over 40
+// shared sheets parsed every sheet once for each component.
+function parseRootSheets(
+	cascade: Cascade,
+	root: ShadowRoot,
+	parsed: ParsedRoots,
+): void {
+	const sheets = getShadowStyleSheets(root);
+	const key = isUAShadowTree(root) || !sheets.every(sharesAcrossRoots)
+		? null
+		: sheets.map((sheet) => {
+			let id = sheetIds.get(sheet);
+			if (id === undefined) {
+				id = nextSheetId++;
+				sheetIds.set(sheet, id);
+			}
+			return id;
+		}).join(" ");
+	const first = key === null ? undefined : parsed.get(key);
+	if (first === undefined) {
+		const start = cascade.parsedRules.length;
+		for (const sheet of sheets) {
+			parseStyleSheet(cascade, sheet, root);
+		}
+		if (key !== null) {
+			parsed.set(key, {root, start, end: cascade.parsedRules.length});
+		}
+		return;
+	}
+	const {summary} = cascade;
+	const rules = summary.scopeRules.get(first.root);
+	if (rules !== undefined) {
+		summary.scopeRules.set(root, rules);
+	}
+	const index = summary.siblingRuleIndexes.get(first.root);
+	if (index !== undefined) {
+		summary.siblingRuleIndexes.set(root, index);
+	}
+	if (cascade.scopedTrees.has(first.root)) {
+		cascade.scopedTrees.add(root);
+	}
+	for (let at = first.start; at < first.end; at++) {
+		cascade.parsedRules.push({...cascade.parsedRules[at], scope: root});
+	}
+}
+
+// Whether a sheet's rules are the same in every root that holds it. An
+// unnamed layer is a layer of its own each time it is read.
+function sharesAcrossRoots(
+	container: CSSStyleSheet | CSSGroupingRule,
+): boolean {
+	for (const rule of container.cssRules) {
+		if (implementsInterface(rule, CSSLayerBlockRule) && !rule.name) {
+			return false;
+		}
+		if (
+			implementsInterface(rule, CSSGroupingRule) && !sharesAcrossRoots(rule)
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
 // The roots a mutation batch gathered, read in one pass.
 function syncPendingRoots(cascade: Cascade): void {
 	const roots = cascade.rootsPending;
@@ -10087,11 +10161,10 @@ function syncShadowRoots(
 	}
 	const before = cascade.parsedRules.length;
 	const read: ShadowRoot[] = [];
+	const parsed: ParsedRoots = new Map();
 	for (const root of roots) {
 		const start = cascade.parsedRules.length;
-		for (const sheet of getShadowStyleSheets(root)) {
-			parseStyleSheet(cascade, sheet, root);
-		}
+		parseRootSheets(cascade, root, parsed);
 		if (cascade.parsedRules.length !== start || dropped.has(root)) {
 			read.push(root);
 		}
@@ -14683,10 +14756,9 @@ function parseAllStylesheets(cascade: Cascade): void {
 
 	// Disconnected roots parse too. attach-populate-connect is the standard
 	// order, and a scope-gated rule matches nothing until its tree renders.
+	const parsed: ParsedRoots = new Map();
 	for (const root of cascade.shadowRoots) {
-		for (const sheet of getShadowStyleSheets(root)) {
-			parseStyleSheet(cascade, sheet, root);
-		}
+		parseRootSheets(cascade, root, parsed);
 	}
 
 	const layerRanks = rankLayers(cascade);
