@@ -9923,8 +9923,8 @@ function invalidateForRecord(
 	if (getNodeType(target) === target.ELEMENT_NODE) {
 		invalidateChildDerivation(layout, target as Element);
 		// A host's child was in the box of the slot it was assigned to, which
-		// is not reachable from the removed node. Each post Reddit's feed
-		// dropped derived the whole feed again.
+		// the removed node no longer reaches. Each post Reddit's feed dropped
+		// derived the whole feed again.
 		const shadow = getShadowRoot(target as Element);
 		if (shadow !== null) {
 			for (const node of getRemovedNodes(record)) {

@@ -8065,15 +8065,6 @@ export function getUnslotCount(): number {
 	return unslots;
 }
 
-// The slot each node was last let go by, so what drew it can be found
-// once the node has left.
-const formerSlots = new WeakMap<Node, HTMLSlotElement>();
-
-export function getFormerSlot(node: object): Element | null {
-	return (formerSlots.get(node as Node) as unknown as Element | undefined) ??
-		null;
-}
-
 function unlinkChild(node: Node): void {
 	unlinks++;
 	const nodeSlots = getSlots(node);
@@ -9863,6 +9854,20 @@ export function readingClassesBefore<T>(
 	}
 }
 
+// The slot that last let the node go, or null.
+export function getFormerSlot(
+	node: globalThis.Node,
+): globalThis.Element | null {
+	return isSlottable(node as Node)
+		? _((node as Slottable)).formerSlot as unknown as globalThis.Element | null
+		: null;
+}
+
+// Whether an attribute changed while the element had no parent.
+export function hasChangedSinceRemoval(target: globalThis.Element): boolean {
+	return _(target as Element).changedSinceRemoval;
+}
+
 export function getClassTokens(
 	target: globalThis.Element,
 ): ReadonlySet<string> {
@@ -10175,6 +10180,7 @@ interface CharacterDataSlots extends NodeSlots {
 	data: string;
 	assignedSlot: HTMLSlotElement | null;
 	manualSlot: HTMLSlotElement | null;
+	formerSlot: HTMLSlotElement | null;
 }
 
 interface CharacterData {
@@ -10925,22 +10931,16 @@ function replaceAttribute(
 	notifyAttributeChange(element, newAttributeSlots.extra.localName);
 }
 
-// Elements whose attributes changed after they left their parent, whose
-// keys are no longer the ones they had as a child there. No observer of
-// the document hears of the change.
-const changedAfterLeaving = new WeakSet<Element>();
-
-export function changedSinceLeaving(element: object): boolean {
-	return changedAfterLeaving.has(element as Element);
-}
-
 function queueAttributeMutationRecord(
 	element: Element,
 	attribute: Attr,
 	oldValue: string | null,
 ): void {
-	if (_(element).parent === null) {
-		changedAfterLeaving.add(element);
+	// No observer of the document hears of a change to an element that
+	// left it, whose keys are then not the ones it had as a child.
+	const slots = _(element);
+	if (slots.parent === null) {
+		slots.changedSinceRemoval = true;
 	}
 	const attributeSlots = _(attribute);
 	queueMutationRecord(
@@ -11281,6 +11281,9 @@ export interface ElementSlots extends NodeSlots {
 	slottableName: string;
 	assignedSlot: HTMLSlotElement | null;
 	manualSlot: HTMLSlotElement | null;
+	changedSinceRemoval: boolean;
+	// The slot that last let the node go, whose boxes held it.
+	formerSlot: HTMLSlotElement | null;
 	reactionQueue: Reaction[] | null;
 	pseudoElements: Map<string, Element> | null;
 	pseudoHost: Element | null;
@@ -12269,6 +12272,8 @@ const RARE_FIELDS: ReadonlyArray<readonly [string, unknown]> = [
 	["scrollOffsets", null],
 	["liveRanges", null],
 	["nodeIterators", null],
+	["changedSinceRemoval", false],
+	["formerSlot", null],
 ];
 
 function createRareData(): Record<string, unknown> {
@@ -15733,7 +15738,7 @@ function assignSlottables(slot: HTMLSlotElement): void {
 	for (const previous of assigned) {
 		if (_(previous).assignedSlot === slot && !slottables.includes(previous)) {
 			_(previous).assignedSlot = null;
-			formerSlots.set(previous as unknown as Node, slot);
+			_(previous).formerSlot = slot;
 			unslots++;
 		}
 	}

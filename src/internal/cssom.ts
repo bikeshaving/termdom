@@ -40,7 +40,6 @@ import * as CSSValues from "./cssvalues.ts";
 import {
 	appendChildNode,
 	beginReactions,
-	changedSinceLeaving,
 	constructInternal,
 	dispatchAsUserAgent,
 	Document as DOMDocument,
@@ -69,6 +68,7 @@ import {
 	getSlotOf,
 	getTopLayer,
 	getValueTokens,
+	hasChangedSinceRemoval,
 	hasStyleTrees,
 	isButtonInput,
 	isConnectedNode,
@@ -3714,11 +3714,15 @@ interface CSSStyleSheetSlots {
 	pendingText: string | null;
 	// How many batches of records had been delivered when it was parsed.
 	textReadAfter: number;
+	// Tells the sheet apart in the key of the roots that hold it.
+	serial: number;
 	_sync: Step<CSSStyleSheet["_sync"]>;
 }
 
 // The batches of mutation records delivered to any cascade.
 let deliveredBatches = 0;
+
+let sheetSerial = 0;
 
 interface CSSStyleSheet {
 	readonly [internals]: CSSStyleSheetSlots;
@@ -3740,6 +3744,7 @@ class CSSStyleSheet {
 		slots.text = null;
 		slots.pendingText = null;
 		slots.textReadAfter = -1;
+		slots.serial = sheetSerial++;
 		slots.ownerNode = ownerNode;
 		slots.constructed = ownerNode === null;
 		if (slots.constructed) {
@@ -7953,6 +7958,9 @@ interface RuleSummary {
 	// root restyles nothing in the document.
 	siblingRuleIndexes: Map<Node, SiblingRuleIndex>;
 	uaSiblingRuleIndex: SiblingRuleIndex | undefined;
+	// What roots' sheets came to, filed in this summary, until any sheet
+	// changes.
+	rootRules: {version: number; bySheets: Map<string, RootRules>};
 
 	// The keys whose change can affect an element's DESCENDANTS: those a
 	// selector tests left of a combinator (`.editing .view`), and those on
@@ -8026,6 +8034,7 @@ function createRuleSummary(): RuleSummary {
 	return {
 		siblingRuleIndexes: new Map(),
 		uaSiblingRuleIndex: undefined,
+		rootRules: {version: -1, bySheets: new Map()},
 		reachingClasses: new Set(),
 		classesBeyondPaint: new Set(),
 		idsBeyondPaint: new Set(),
@@ -8524,10 +8533,7 @@ export class Cascade {
 			// A node changed after it left has keys now that are not the ones
 			// it had as a child.
 			const changed = batch.changedChildren.get(parent);
-			if (
-				changed !== undefined &&
-				changed.nodes.some((node) => changedSinceLeaving(node))
-			) {
+			if (changed !== undefined && changed.nodes.some(hasChangedSinceRemoval)) {
 				changed.after = null;
 			}
 			invalidateChildren(this, parent, from, batch.changedChildren.get(parent));
@@ -10105,16 +10111,6 @@ interface RootRules {
 	scoped: boolean;
 }
 
-// Kept with the summary the rules were filed in, which a whole parse
-// makes again, and dropped when any sheet changes.
-const rootRulesBySummary = new WeakMap<
-	RuleSummary,
-	{version: number; bySheets: Map<string, RootRules>}
->();
-
-const sheetIds = new WeakMap<CSSStyleSheet, number>();
-let nextSheetId = 0;
-
 // A root's sheets. Roots that hold the same sheets, as every instance
 // of a component adopting them does, have the same rules and the same
 // summaries of them, so the first is parsed and the rest take copies of
@@ -10125,19 +10121,14 @@ function parseRootSheets(cascade: Cascade, root: ShadowRoot): void {
 	const sheets = getShadowStyleSheets(root);
 	const key = isUAShadowTree(root) || !sheets.every(sharesAcrossRoots)
 		? null
-		: sheets.map((sheet) => {
-			let id = sheetIds.get(sheet);
-			if (id === undefined) {
-				id = nextSheetId++;
-				sheetIds.set(sheet, id);
-			}
-			return `${id}${sheet.disabled ? "!" : ""}@${sheet.media.mediaText}`;
-		}).join(" ");
+		: sheets
+			.map((sheet) =>
+				`${_(sheet).serial}${sheet.disabled ? "!" : ""}@${sheet.media.mediaText}`,
+			).join(" ");
 	const {summary} = cascade;
-	let kept = rootRulesBySummary.get(summary);
-	if (kept === undefined || kept.version !== sheetVersion) {
-		kept = {version: sheetVersion, bySheets: new Map()};
-		rootRulesBySummary.set(summary, kept);
+	let kept = summary.rootRules;
+	if (kept.version !== sheetVersion) {
+		kept = summary.rootRules = {version: sheetVersion, bySheets: new Map()};
 	}
 	const known = key === null ? undefined : kept.bySheets.get(key);
 	if (known === undefined) {
