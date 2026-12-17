@@ -1746,6 +1746,8 @@ function compilePseudoClass(
 						matchComplex(complex, element, outer, false),
 					);
 				}
+				// Every element above the host is tried, with no step to show.
+				placesRead |= READ_ABOVE;
 				for (
 					let node: Element | null = element;
 					node !== null;

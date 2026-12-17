@@ -10985,6 +10985,12 @@ function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 			endMatchReads(outerReads);
 			fileMatchReads(cascade.trace, element, reads);
 			checkReadsNamed(cascade.trace, element, reads, cascade.placesRead);
+			if (cascade.trace.candidates !== null) {
+				cascade.trace.labels.set(
+					element,
+					getCandidateReads(cascade.trace.candidates, cascade.trace.readSets),
+				);
+			}
 		}
 	}
 	const hints = getHintRule(element);
@@ -14395,6 +14401,11 @@ function restyleInherited(
 		} else {
 			waiting.under ||= under;
 		}
+		if (import.meta.litest) {
+			if (cascade.trace !== null) {
+				cascade.trace.restyled.add(element);
+			}
+		}
 		clearLastRead();
 		return;
 	}
@@ -15576,6 +15587,11 @@ function invalidateElementCaches(
 	// A computed style an author still holds is the one this cache handed
 	// out, so it is told the cascade changed rather than merely dropped.
 	const dropped = cascade.computedStyleCache.get(element);
+	if (import.meta.litest) {
+		if (cascade.trace !== null && dropped !== undefined) {
+			cascade.trace.restyled.add(element);
+		}
+	}
 	recordRestyle(
 		cascade,
 		element,
@@ -18198,9 +18214,21 @@ interface CandidateRules {
 // Where a node a match reads stands from the element matched: the element
 // itself, an ancestor or a host above it, a sibling before it, what is
 // under it or after it among its siblings, which only a :has() on it
-// reads, any sibling, which an `of S` list reads, and anywhere else.
+// reads, any sibling, which an `of S` list reads, the slot it is assigned
+// to or what is above that, and anywhere else. `under-left` and
+// `after-left` are for a node reached by a step up from one under or
+// after the element, which may be under it still or above it.
 type ReadPlace =
-	"self" | "above" | "before" | "under" | "after" | "siblings" | "anywhere";
+	"self" |
+	"above" |
+	"before" |
+	"under" |
+	"after" |
+	"siblings" |
+	"slot" |
+	"anywhere" |
+	"under-left" |
+	"after-left";
 
 // What matching an element against a list of candidate rules can read of
 // the document, by where the node read stands: `.name`, `#name` and
@@ -18215,6 +18243,7 @@ interface CandidateReads {
 	under: Set<string>;
 	after: Set<string>;
 	siblings: Set<string>;
+	slot: Set<string>;
 	anywhere: Set<string>;
 	places: Set<string>;
 }
@@ -18240,24 +18269,48 @@ function addRead(reads: CandidateReads, place: ReadPlace, read: string): void {
 		}
 		return;
 	}
-	reads[place].add(read);
-	// What is above a node under the element, or after it, may be above
-	// the element too.
-	if (place === "under" || place === "after") {
+	if (place === "under-left" || place === "after-left") {
+		reads[place === "under-left" ? "under" : "after"].add(read);
 		reads.above.add(read);
+		return;
+	}
+	// A slot's tree ends at its host, which is above the element.
+	if (place === "slot") {
+		reads.above.add(read);
+	}
+	reads[place].add(read);
+}
+
+// `relative` while the steps are a :has() argument's own, which stay
+// under the element or after it.
+function getPlaceBefore(place: ReadPlace, relative: boolean): ReadPlace {
+	switch (place) {
+		case "self":
+		case "before":
+			return "before";
+		case "under":
+		case "siblings":
+			return place;
+		case "after":
+			return relative ? "after" : "anywhere";
+		default:
+			return "anywhere";
 	}
 }
 
-function getPlaceBefore(place: ReadPlace): ReadPlace {
-	return place === "self" || place === "before"
-		? "before"
-		: place === "above" ? "anywhere" : place;
-}
-
-function getPlaceAbove(place: ReadPlace): ReadPlace {
-	return place === "self" || place === "before" || place === "siblings"
-		? "above"
-		: place;
+function getPlaceAbove(place: ReadPlace, relative: boolean): ReadPlace {
+	switch (place) {
+		case "self":
+		case "before":
+		case "siblings":
+			return "above";
+		case "under":
+			return relative ? "under" : "under-left";
+		case "after":
+			return relative ? "after" : "after-left";
+		default:
+			return place;
+	}
 }
 
 // `relative` for a :has() argument, whose first compound is the anchor.
@@ -18267,7 +18320,6 @@ function addComplexReads(
 	place: ReadPlace,
 	relative = false,
 ): void {
-	let left = false;
 	for (let index = complex.compounds.length - 1; index >= 0; index--) {
 		if (!relative || index > 0) {
 			addCompoundReads(reads, complex.compounds[index], place);
@@ -18278,12 +18330,9 @@ function addComplexReads(
 		const combinator = complex.combinators[index - 1];
 		if (combinator === "+" || combinator === "~") {
 			addRead(reads, place, combinator === "+" ? "kids:prev" : "kids:start");
-			// A sibling of what is above a node under the element may be
-			// one of anything above the element.
-			place = left ? "anywhere" : getPlaceBefore(place);
+			place = getPlaceBefore(place, relative);
 		} else {
-			left ||= place === "under" || place === "after";
-			place = getPlaceAbove(place);
+			place = getPlaceAbove(place, relative);
 		}
 	}
 }
@@ -18304,10 +18353,6 @@ function addCompoundReads(
 	}
 	if (compound.originTests.length > 0) {
 		addRead(reads, place === "self" ? "anywhere" : place, "@*");
-	}
-	// It describes another element than the one it selects.
-	if (compound.origin !== null && place !== "anywhere") {
-		addCompoundReads(reads, compound, "anywhere");
 	}
 	const through = compound.pseudoElement;
 	if (through !== null && through.selects !== null) {
@@ -18345,12 +18390,12 @@ function addCompoundReads(
 				for (const argument of args) {
 					const across =
 						argument.combinators[0] === "+" || argument.combinators[0] === "~";
-					addComplexReads(
-						reads,
-						argument,
-						place !== "self" ? "anywhere" : across ? "after" : "under",
-						true,
-					);
+					const below = place !== "self"
+						? "anywhere"
+						: across ? "after" : "under";
+					// Whatever comes or goes there, named or not.
+					addRead(reads, below, "*");
+					addComplexReads(reads, argument, below, true);
 				}
 				break;
 			case "nth-child":
@@ -18375,17 +18420,21 @@ function addCompoundReads(
 }
 
 // What matching against the candidates can read, worked out once for
-// each list.
-function getCandidateReads(candidates: CandidateRules): CandidateReads {
+// each list. `held` keeps one for all the lists that read the same.
+function getCandidateReads(
+	candidates: CandidateRules,
+	held: Map<string, CandidateReads>,
+): CandidateReads {
 	if (candidates.reads !== undefined) {
 		return candidates.reads;
 	}
-	const reads: CandidateReads = {
+	let reads: CandidateReads = {
 		above: new Set(),
 		before: new Set(),
 		under: new Set(),
 		after: new Set(),
 		siblings: new Set(),
+		slot: new Set(),
 		anywhere: new Set(),
 		places: new Set(),
 	};
@@ -18396,7 +18445,7 @@ function getCandidateReads(candidates: CandidateRules): CandidateReads {
 		// slot, any other rule through a pseudo-element against the host.
 		const place = pseudo === null
 			? "self"
-			: pseudo.name === "slotted" ? "anywhere" : "above";
+			: pseudo.name === "slotted" ? "slot" : "above";
 		addComplexReads(reads, complex, place);
 		if (pseudo !== null && pseudo.selects !== null) {
 			for (const each of pseudo.selects.list) {
@@ -18414,13 +18463,27 @@ function getCandidateReads(candidates: CandidateRules): CandidateReads {
 			]) {
 				for (const each of selector.list) {
 					addComplexReads(reads, each, "above");
-					addComplexReads(reads, each, "anywhere");
 				}
 			}
 		}
 	}
+	const text = getReadsText(reads);
+	const same = held.get(text);
+	if (same === undefined) {
+		held.set(text, reads);
+	} else {
+		reads = same;
+	}
 	candidates.reads = reads;
 	return reads;
+}
+
+function getReadsText(reads: CandidateReads): string {
+	let text = "";
+	for (const [place, names] of Object.entries(reads)) {
+		text += `${place}=${[...names as Set<string>].sort().join(" ")};`;
+	}
+	return text;
 }
 
 /**
@@ -18440,24 +18503,23 @@ export function getCandidateReadCounts(
 		characters: 0,
 		largest: 0,
 	};
-	const distinct = new Set<string>();
+	const distinct = new Map<string, CandidateReads>();
 	for (const candidates of getRuleIndex(cascade, false).candidates.values()) {
-		const reads = getCandidateReads(candidates);
+		const reads = getCandidateReads(candidates, distinct);
 		counts.lists++;
 		counts.rules += candidates.rules.length;
-		let text = "";
-		let size = 0;
 		for (const [place, names] of Object.entries(reads)) {
-			text += `${place}=${[...names as Set<string>].sort().join(" ")};`;
-			size += (names as Set<string>).size;
 			counts[place] = (counts[place] ?? 0) + (names.size > 0 ? 1 : 0);
 		}
-		if (!distinct.has(text)) {
-			distinct.add(text);
-			counts.reads += size;
-			counts.characters += text.length;
-			counts.largest = Math.max(counts.largest, size);
+	}
+	for (const [text, reads] of distinct) {
+		let size = 0;
+		for (const names of Object.values(reads)) {
+			size += (names as Set<string>).size;
 		}
+		counts.reads += size;
+		counts.characters += text.length;
+		counts.largest = Math.max(counts.largest, size);
 	}
 	counts.distinct = distinct.size;
 	const elements = [...document.querySelectorAll("*")];
@@ -19068,8 +19130,17 @@ interface MatchTrace {
 	asked: WeakMap<Element, number>;
 	// The styles already noted as missed.
 	missed: WeakSet<object>;
+	// The readers noted as unmarked in the check running.
+	unmarked: WeakSet<Element>;
 	// The candidates of the match being traced.
 	candidates: CandidateRules | null;
+	// One set of reads for all the candidate lists that read the same.
+	readSets: Map<string, CandidateReads>;
+	// The reads each element's last match could make.
+	labels: WeakMap<Element, CandidateReads>;
+	// The elements whose style was dropped or left to be matched again
+	// since the last check.
+	restyled: Set<Element>;
 	// The changes of state not yet checked. A state can change while the
 	// records of other changes wait, so each is checked with the records
 	// handled next, or at the frame.
@@ -19104,7 +19175,11 @@ function createMatchTrace(): MatchTrace | null {
 		readers: new WeakMap(),
 		asked: new WeakMap(),
 		missed: new WeakSet(),
+		unmarked: new WeakSet(),
 		candidates: null,
+		readSets: new Map(),
+		labels: new WeakMap(),
+		restyled: new Set(),
 		unchecked: [],
 	};
 }
@@ -19395,7 +19470,13 @@ function forEachReader(
 	}
 	if (change.kind === "children") {
 		visitAt(node, "under:");
-		for (let child = node.firstChild; child; child = child.nextSibling) {
+		// Those before where the child came or went have it after them.
+		const next = change.record!.nextSibling;
+		for (
+			let child = node.firstChild;
+			child !== null && child !== next;
+			child = child.nextSibling
+		) {
 			visitAt(child as Node, "after:");
 		}
 	}
@@ -19502,12 +19583,18 @@ function checkReadsNamed(
 ): void {
 	const named = trace.candidates === null
 		? null
-		: getCandidateReads(trace.candidates);
+		: getCandidateReads(trace.candidates, trace.readSets);
 	if (named === null) {
+		return;
+	}
+	// One no longer in the document is styled for nobody to see.
+	if (!element.isConnected) {
 		return;
 	}
 	const own = element as unknown as Node;
 	const parent = own.parentNode as Node | null;
+	const slot = getSlotOf(element as unknown as DOMElement) as unknown as
+		Node | null;
 	let rule: ParsedCSSRule | null = null;
 	let depth = 0;
 	for (let index = 0; index < reads.length; index += 2) {
@@ -19583,6 +19670,10 @@ function checkReadsNamed(
 			stands = before ? "before" : "after";
 			sets = [before ? named.before : named.after, named.siblings];
 			noted = (before ? READ_BEFORE : READ_AFTER) | READ_SIBLINGS;
+		} else if (slot !== null && (node === slot || stepsFrom(slot, node))) {
+			stands = "slot";
+			sets = [named.slot];
+			noted = READ_ELSEWHERE;
 		} else if (parent !== null && stepsFrom(node, parent)) {
 			const before =
 				(own.compareDocumentPosition(node) &
@@ -19712,6 +19803,234 @@ function getTracedStateChanges(
 	}));
 }
 
+// Whether any of the sets names what the change changed.
+function namesChange(
+	sets: ReadonlyArray<Set<string>>,
+	change: TracedChange,
+): boolean {
+	for (const names of sets) {
+		if (names.size === 0) {
+			continue;
+		}
+		if (change.kind === "children") {
+			return true;
+		}
+		if (change.kind === "text") {
+			if (names.has("empty")) {
+				return true;
+			}
+			continue;
+		}
+		if (change.kind === "attribute" && names.has("@*")) {
+			return true;
+		}
+		for (const read of change.reads) {
+			if (names.has(read)) {
+				return true;
+			}
+		}
+		if (change.reads.has(":*")) {
+			for (const name of names) {
+				if (name[0] === ":" && !STATES_NO_ATTRIBUTE_SETS.has(name)) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+// Whether a change reaches an element's match, as the reads its
+// candidates name say: the marker to be, which asks nothing of how the
+// change is handled today. For a child that came or went, the change is
+// of whatever stands where the child does.
+function marksReader(
+	element: Element,
+	reads: CandidateReads,
+	change: TracedChange,
+): boolean {
+	const own = element as unknown as Node;
+	const node = change.node;
+	const parent = own.parentNode as Node | null;
+	const within = change.kind === "children" || change.kind === "text";
+	if (node === own) {
+		// What comes under the element comes under whatever above it
+		// reads there too.
+		return within
+			? reads.places.has("empty") ||
+				namesChange([reads.under, reads.anywhere], change)
+			: true;
+	}
+	const slot = getSlotOf(element as unknown as DOMElement) as unknown as
+		Node | null;
+	if (slot !== null && (node === slot || stepsFrom(slot, node))) {
+		if (namesChange([reads.slot], change)) {
+			return true;
+		}
+	}
+	if (stepsFrom(node, own)) {
+		return namesChange([reads.under, reads.anywhere], change);
+	}
+	if (stepsFrom(own, node)) {
+		if (!within) {
+			return namesChange([reads.above, reads.anywhere], change);
+		}
+		if (node !== parent) {
+			// A sibling of something above the element, or under one.
+			if (reads.anywhere.size > 0) {
+				return true;
+			}
+			if (change.kind === "text") {
+				return false;
+			}
+			let below = own;
+			while (below.parentNode !== node && stepsAbove(below) !== node) {
+				below = stepsAbove(below)!;
+			}
+			for (const read of reads.above) {
+				if (
+					read.startsWith("kids:") &&
+					standsWhereChanged(change.record!, read, below as unknown as Element)
+				) {
+					return true;
+				}
+			}
+			return false;
+		}
+		// A sibling of the element.
+		if (change.kind === "text") {
+			return false;
+		}
+		for (const read of reads.places) {
+			if (
+				read !== "empty" && standsWhereChanged(change.record!, read, element)
+			) {
+				return true;
+			}
+		}
+		const next = change.record!.nextSibling;
+		const before =
+			next !== null &&
+			next.parentNode === node &&
+			(next === own ||
+				(next.compareDocumentPosition(own) &
+					own.DOCUMENT_POSITION_FOLLOWING) !==
+					0);
+		// A sibling on the other side counts the children from the end the
+		// change is at.
+		const across = before
+			? reads.after.has("kids:start") || reads.after.has("kids:prev")
+			: reads.before.has("kids:end") || reads.before.has("kids:next");
+		return across ||
+			namesChange([
+				before ? reads.before : reads.after,
+				reads.siblings,
+				reads.anywhere,
+			], change);
+	}
+	if (parent !== null && node.parentNode === parent) {
+		const before =
+			(own.compareDocumentPosition(node) & own.DOCUMENT_POSITION_PRECEDING) !==
+			0;
+		if (within) {
+			return namesChange(
+				before ? [reads.anywhere] : [reads.after, reads.anywhere],
+				change,
+			);
+		}
+		return namesChange([
+			before ? reads.before : reads.after,
+			reads.siblings,
+			reads.anywhere,
+		], change);
+	}
+	if (
+		parent !== null &&
+		stepsFrom(node, parent) &&
+		(own.compareDocumentPosition(node) & own.DOCUMENT_POSITION_FOLLOWING) !== 0
+	) {
+		return namesChange([reads.after, reads.anywhere], change);
+	}
+	return namesChange([reads.anywhere], change);
+}
+
+// The elements the changes mark, among those with a style to match
+// again, and how many against how many were restyled for them, by the
+// kinds of change.
+function getMarkedReaders(
+	cascade: Cascade,
+	trace: MatchTrace,
+	changes: TracedChange[],
+	elements: Element[],
+): {marked: Set<Element>; styled: Set<Element>} {
+	const marked = new Set<Element>();
+	const styled = new Set<Element>();
+	let restyled = 0;
+	for (const element of elements) {
+		const reads = trace.labels.get(element);
+		const dropped = trace.restyled.has(element);
+		if (
+			reads === undefined ||
+			(!dropped && !cascade.computedStyleCache.has(element))
+		) {
+			continue;
+		}
+		styled.add(element);
+		if (dropped) {
+			restyled++;
+		}
+		for (const change of changes) {
+			if (marksReader(element, reads, change)) {
+				marked.add(element);
+				break;
+			}
+		}
+	}
+	trace.restyled.clear();
+	const scope = globalThis as {
+		process?: {
+			env?: Record<string, string | undefined>;
+			pid?: number;
+			getBuiltinModule?: (id: string) => unknown;
+			on?: (name: string, listener: () => void) => void;
+		};
+		termdomMarks?: Map<string, Record<string, number>>;
+	};
+	const marks = (scope.termdomMarks ??= new Map());
+	const kinds = [...new Set(changes.map((change) => change.kind))].sort();
+	const key = `${(globalThis as {termdomPhase?: string}).termdomPhase ?? ""} ${
+		kinds.join("+")
+	}`;
+	let counts = marks.get(key);
+	if (counts === undefined) {
+		marks.set(
+			key,
+			(counts = {checks: 0, changes: 0, styled: 0, marked: 0, restyled: 0}),
+		);
+	}
+	counts.checks++;
+	counts.changes += changes.length;
+	counts.styled += styled.size;
+	counts.marked += marked.size;
+	counts.restyled += restyled;
+	// Written as the process ends, and before in case it does not end well.
+	const write = (): void => {
+		const fs = scope.process!.getBuiltinModule?.("node:fs") as
+			{writeFileSync(path: string, text: string): void} | undefined;
+		fs?.writeFileSync(
+			`${scope.process!.env!.TERMDOM_TRACE}.${scope.process!.pid}.marks`,
+			JSON.stringify([...marks], null, "\t"),
+		);
+	};
+	if (marks.size === 1 && counts.checks === 1) {
+		scope.process!.on?.("exit", write);
+	}
+	if ((counts.checks & (counts.checks - 1)) === 0) {
+		write();
+	}
+	return {marked, styled};
+}
+
 // Every element whose match read what changed was restyled, matched
 // again or left to be, or it is noted as missed: live when it matches
 // other rules than its style holds, latent when the same. Then, for what
@@ -19741,11 +20060,29 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 	};
 	changes = [...trace.unchecked, ...changes];
 	trace.unchecked = [];
+	const elements: Element[] =
+		[...cascade.document.querySelectorAll("*")] as Element[];
+	for (const root of cascade.shadowRoots) {
+		elements.push(...root.querySelectorAll("*") as unknown as Element[]);
+	}
+	const {marked, styled} = getMarkedReaders(cascade, trace, changes, elements);
 	const noted = new Set<Element>();
 	for (const change of changes) {
 		forEachReader(trace, change, (reader, read, [at, rule], anchor) => {
 			if (trace.matched.get(reader) !== at || at > change.at) {
 				return;
+			}
+			// Every reader the trace knows of is one the reads mark. The
+			// trace files where a child stands on its parent, and cannot tell
+			// a reader under the parent which child that was.
+			if (
+				!marked.has(reader) &&
+				styled.has(reader) &&
+				!trace.unmarked.has(reader) &&
+				!(read.startsWith("kids:") && reader.parentNode !== change.node)
+			) {
+				trace.unmarked.add(reader);
+				noteMiss("unmarked", rule, read, change.text, reader);
 			}
 			if (anchor !== null && (trace.asked.get(anchor) ?? 0) > change.at) {
 				return;
@@ -19771,11 +20108,7 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 			);
 		});
 	}
-	const elements: Element[] =
-		[...cascade.document.querySelectorAll("*")] as Element[];
-	for (const root of cascade.shadowRoots) {
-		elements.push(...root.querySelectorAll("*") as unknown as Element[]);
-	}
+	trace.unmarked = new WeakSet();
 	for (const element of elements) {
 		const slots = standing(element);
 		if (slots === undefined || noted.has(element) || trace.missed.has(slots)) {
