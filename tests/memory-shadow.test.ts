@@ -75,3 +75,38 @@ import {nextFrame} from "./test-utils.js";
 		expect(grown).toBeLessThan(MB);
 	},
 );
+
+// A virtual list drops rows of components together, each root adopting
+// shared sheets: every root that left must take its rules with it.
+(collect === null ? test.skip : test)(
+	"rows of components dropped together do not grow the heap",
+	async () => {
+		const dom = create();
+		const window = dom.window as any;
+		const shared = new window.CSSStyleSheet();
+		shared.replaceSync(
+			Array.from({length: 200}, (_, n) => `.k${n} { padding: ${n % 3}px }`)
+				.join(" "),
+		);
+		const open = async () => {
+			const row = dom.document.createElement("article");
+			for (let n = 0; n < 20; n++) {
+				const host = dom.document.createElement("x-part");
+				const root = host.attachShadow({mode: "open"});
+				root.adoptedStyleSheets = [shared];
+				root.innerHTML = "<p class=k1>part</p>";
+				row.append(host);
+			}
+			dom.document.body.append(row);
+			await nextFrame(dom);
+			row.remove();
+			await nextFrame(dom);
+		};
+		for (let i = 0; i < WARM_UP; i++) {
+			await open();
+		}
+		const grown = await grownOver(heldHeap, open);
+		dom.dispose();
+		expect(grown).toBeLessThan(MB);
+	},
+);
