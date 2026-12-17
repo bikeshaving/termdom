@@ -5437,6 +5437,14 @@ const ROOT_TOKEN: PassedToken = {id: 0, signature: null, base: null};
 // tokens were dropped is another object than the one before it.
 function passesSame(a: PassedToken, b: PassedToken): boolean {
 	for (;;) {
+		// The top of a shadow tree that declares nothing passes what is
+		// passed to it, as a slot does to what it was given.
+		while (a.signature === "" && a.base !== null) {
+			a = a.base;
+		}
+		while (b.signature === "" && b.base !== null) {
+			b = b.base;
+		}
 		if (a === b) {
 			return true;
 		}
@@ -8579,7 +8587,7 @@ export class Cascade {
 		}
 		if (batch.slotMoved) {
 			for (const root of batch.rootsChanged) {
-				invalidateAssigned(this, batch, root.host as Element);
+				invalidateAssigned(this, root.host as Element);
 			}
 		}
 		for (const root of batch.rootsToSync) {
@@ -9199,18 +9207,29 @@ function noteButtonChildren(
 
 // A host's children, which its slots are given: a slot that came, went
 // or was renamed changes what each inherits from and which ::slotted()
-// rules reach it.
-function invalidateAssigned(
-	cascade: Cascade,
-	batch: MutationBatch,
-	host: Element,
-): void {
+// rules reach it, and through a child that is a slot, what that one was
+// given. What is under each only inherits.
+function invalidateAssigned(cascade: Cascade, host: Element): void {
 	for (
 		let child = host.firstElementChild;
 		child !== null;
 		child = child.nextElementSibling
 	) {
-		invalidateOnce(cascade, batch, child);
+		restyleSlotted(cascade, child);
+	}
+}
+
+function restyleSlotted(cascade: Cascade, element: Element): void {
+	if (getHTMLLocalName(element) === "slot") {
+		forEachAssigned(element, (assigned) => {
+			invalidateElementCaches(cascade, assigned);
+		});
+	}
+	restyleInherited(cascade, element);
+	if (getHTMLLocalName(element) === "slot") {
+		forEachAssigned(element, (assigned) => {
+			restyleInherited(cascade, assigned);
+		});
 	}
 }
 
@@ -9406,7 +9425,7 @@ function handleAttributeMutation(
 	) {
 		const root = element.getRootNode();
 		if (isShadowRoot(root)) {
-			invalidateAssigned(cascade, batch, root.host as Element);
+			invalidateAssigned(cascade, root.host as Element);
 		}
 	}
 	// A <style>'s media is its sheet's, and decides whether its rules
@@ -9485,6 +9504,11 @@ function handleAttributeMutation(
 								(parent === element || couldAnchor(parent, anchor))),
 					)
 				) {
+					if (getDeclaredDisplay(descendant) === "contents") {
+						// Its children are the boxes the display is over.
+						restyleInherited(cascade, descendant, {notifyLayout, boxes: true});
+						continue;
+					}
 					invalidateElementCaches(cascade, descendant, notifyLayout);
 					attachPseudoElementsToElement(cascade, descendant);
 				}
@@ -9508,6 +9532,10 @@ function handleAttributeMutation(
 				element,
 				(batch.classWalks.get(element) ?? false) || notifyLayout,
 			);
+		} else if (mutation.attributeName === "style") {
+			// No rule selects by what an inline style declares, which reaches
+			// below only through what the element passes down.
+			restyleInherited(cascade, element, {notifyLayout});
 		} else {
 			invalidateOnce(
 				cascade,
@@ -9578,8 +9606,11 @@ function invalidateSlotted(cascade: Cascade, element: Element): void {
 		return;
 	}
 	for (const child of flatChildren(element)) {
-		if (getNodeType(child as unknown as Node) === ELEMENT_NODE) {
-			invalidateSubtree(cascade, child as unknown as Element);
+		if (
+			getNodeType(child as unknown as Node) === ELEMENT_NODE &&
+			getPseudoHost(child as unknown as Element) === null
+		) {
+			restyleSlotted(cascade, child as unknown as Element);
 		}
 	}
 }
@@ -10292,26 +10323,67 @@ function syncShadowRoots(
 			appendScopedRules(cascade, before);
 		}
 	}
-	// A tree's rules reach its own elements, its host and what the host
-	// holds, and each is given its pseudo-elements as it is restyled. A
-	// host inside another host read here restyles with it: nested
-	// components restyled each level's subtree once per level above it.
-	const hosts = new Set<Element>();
-	for (const root of read) {
-		if (root.host) {
-			hosts.add(root.host as Element);
-		}
-	}
+	// A tree's rules select its own elements, the parts of the trees under
+	// them, its host and what its slots were given, and each is given its
+	// pseudo-elements as it is restyled. The rest of what the host holds
+	// only inherits. A tree inside another read here restyles with it:
+	// nested components restyled each level's subtree once per level above
+	// it.
+	const trees = new Set(read);
 	for (const root of read) {
 		const host = root.host as Element | null;
-		if (host) {
-			if (!hasHostAbove(host, hosts)) {
-				invalidateSubtree(cascade, host);
+		if (host !== null && isInTreeOf(host, trees)) {
+			continue;
+		}
+		if (host !== null) {
+			invalidateElementCaches(cascade, host);
+		}
+		for (const child of root.children) {
+			invalidateSubtree(cascade, child, true, true, true);
+		}
+		if (host !== null) {
+			for (const slot of root.querySelectorAll("slot")) {
+				forEachAssigned(slot, (assigned) => {
+					invalidateElementCaches(cascade, assigned);
+				});
 			}
-		} else {
-			for (const child of root.children) {
-				invalidateSubtree(cascade, child);
-			}
+			restyleInherited(cascade, host);
+		}
+	}
+}
+
+// Whether the element is in one of the trees, or in a tree under one.
+function isInTreeOf(element: Element, trees: ReadonlySet<ShadowRoot>): boolean {
+	for (
+		let root = element.getRootNode();
+		isShadowRoot(root);
+		root = root.host.getRootNode()
+	) {
+		if (trees.has(root)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The elements a slot was given, and through one that is a slot itself,
+// the elements that one was given.
+function forEachAssigned(
+	slot: Element,
+	visit: (assigned: Element) => void,
+): void {
+	for (const child of flatChildren(slot)) {
+		if (
+			getNodeType(child as unknown as Node) !== ELEMENT_NODE ||
+			child.parentNode === (slot as unknown as typeof child.parentNode) ||
+			flatParentElement(child) !== slot
+		) {
+			continue;
+		}
+		const assigned = child as unknown as Element;
+		visit(assigned);
+		if (getHTMLLocalName(assigned) === "slot") {
+			forEachAssigned(assigned, visit);
 		}
 	}
 }
@@ -10341,19 +10413,6 @@ function appendScopedRules(cascade: Cascade, start: number): void {
 }
 
 // Whether a flat-tree ancestor of the element is one of the hosts.
-function hasHostAbove(element: Element, hosts: ReadonlySet<Element>): boolean {
-	for (
-		let node = flatParentElement(element);
-		node !== null;
-		node = flatParentElement(node)
-	) {
-		if (hosts.has(node)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 // Everything restyles, as it does when a stylesheet changes.
 function restyleAll(cascade: Cascade): void {
 	dropCache(cascade);
@@ -10525,9 +10584,10 @@ function getStateSubjects(
 	cascade: Cascade,
 	element: Element,
 	states: readonly string[],
-): StateAnchor[] | null {
+): {subjects: StateAnchor[]; passes: boolean} | null {
 	parseStylesheetsIfStale(cascade);
 	const subjects: StateAnchor[] = [];
+	let passes = false;
 	for (const state of states) {
 		for (const anchor of cascade.summary.descendantPseudoClasses.get(state) ??
 			[]) {
@@ -10539,14 +10599,17 @@ function getStateSubjects(
 						anchor.ancestorBits,
 					))
 			) {
-				if (anchor.reach == null) {
+				if (anchor.passes) {
+					passes = true;
+				} else if (anchor.reach == null) {
 					return null;
+				} else {
+					subjects.push(anchor.reach);
 				}
-				subjects.push(anchor.reach);
 			}
 		}
 	}
-	return subjects;
+	return {subjects, passes};
 }
 
 // Each element under `root`, its shadow trees' included, that a subject
@@ -10556,6 +10619,9 @@ function restyleSubjectsUnder(
 	root: Element,
 	subjects: readonly StateAnchor[],
 ): void {
+	// The subjects that pass down what their rule sets, walked once every
+	// subject under the root has been restyled for itself.
+	const passing: Element[] = [];
 	const visit = (top: Element, self: boolean): void => {
 		for (
 			let node: Element | null = top;
@@ -10571,12 +10637,15 @@ function restyleSubjectsUnder(
 						parent !== null &&
 						(parent === root || couldAnchor(parent, subject))),
 				);
-				if (named.some((subject) => subject.subtree === true)) {
+				if (named.some((subject) =>
+					subject.subtree === true && subject.selects === true)) {
 					invalidateSubtree(cascade, node);
 					node = lastElementUnder(node);
 					continue;
 				}
-				if (named.length > 0) {
+				if (named.some((subject) => subject.subtree === true)) {
+					passing.push(node);
+				} else if (named.length > 0) {
 					invalidateElementCaches(cascade, node);
 					attachPseudoElementsToElement(cascade, node);
 				}
@@ -10592,6 +10661,9 @@ function restyleSubjectsUnder(
 		}
 	};
 	visit(root, true);
+	for (const node of passing) {
+		restyleInherited(cascade, node);
+	}
 }
 
 // The keys a later sibling needs to be styled through a state the element
@@ -10713,8 +10785,16 @@ function invalidateForState(
 	element: Element,
 	states: readonly string[],
 ): void {
-	const subjects = getStateSubjects(cascade, element, states);
-	if (subjects !== null && subjects.length > 0) {
+	const reach = getStateSubjects(cascade, element, states);
+	const subjects = reach === null ? null : reach.subjects;
+	if (reach !== null && reach.passes) {
+		// The subjects first, as each matches other rules than its style
+		// holds.
+		if (reach.subjects.length > 0) {
+			restyleSubjectsUnder(cascade, element, reach.subjects);
+		}
+		restyleInherited(cascade, element);
+	} else if (subjects !== null && subjects.length > 0) {
 		invalidateElementCaches(cascade, element);
 		attachPseudoElementsToElement(cascade, element);
 		restyleSubjectsUnder(cascade, element, subjects);
@@ -13034,6 +13114,14 @@ const UNTOUCHED = 0;
 const RESTYLED_PSEUDO = 1;
 const RESTYLED = 2;
 const RESTYLED_UNDER = 3;
+// With everything under it matched again: a rule through a pseudo-element
+// may style another element there, a part or what a slot was given.
+const RESTYLED_THROUGH = 4;
+
+function styledThroughPseudo(complex: CompiledComplex): boolean {
+	return complex.pseudoElement !== null ||
+		complex.compounds.some((compound) => compound.pseudoElement !== null);
+}
 
 // Which rules a walk asks about, and how it learns whether one matches.
 interface RuleChange {
@@ -13269,15 +13357,15 @@ function restyleWhereRulesMatch(
 			parentChanged !== null &&
 			inheritsChanged(element, lists.own, parentChanged)
 		) {
-			return RESTYLED_UNDER;
-		}
-		if (parentChanged?.has("display")) {
+			verdict = RESTYLED_UNDER;
+		} else if (parentChanged?.has("display")) {
 			verdict = RESTYLED;
 			if (getDeclaredDisplay(element) === "contents") {
 				if (isSlot(element)) {
-					return RESTYLED_UNDER;
+					verdict = RESTYLED_UNDER;
+				} else {
+					changed.add("display");
 				}
-				changed.add("display");
 			}
 		}
 		for (const rule of among(lists.own)) {
@@ -13285,10 +13373,13 @@ function restyleWhereRulesMatch(
 				getComplex(rule).pseudoElement !== null ||
 				change.matches(element, rule, isRuleMatch)
 			) {
-				verdict = Math.max(verdict, reach(rule));
-				if (verdict === RESTYLED_UNDER) {
-					return verdict;
+				const reached = reach(rule);
+				if (
+					reached === RESTYLED_UNDER && styledThroughPseudo(getComplex(rule))
+				) {
+					return RESTYLED_THROUGH;
 				}
+				verdict = Math.max(verdict, reached);
 				if (getComplex(rule).pseudoElement === null) {
 					for (const property in rule.block.declarations) {
 						for (const name of getLonghandNames(property)) {
@@ -13296,7 +13387,7 @@ function restyleWhereRulesMatch(
 						}
 					}
 					if ("display" in rule.block.declarations && isSlot(element)) {
-						return RESTYLED_UNDER;
+						verdict = RESTYLED_UNDER;
 					}
 				}
 			}
@@ -13334,7 +13425,7 @@ function restyleWhereRulesMatch(
 			parentChanged,
 			changed,
 		);
-		const earlier = verdict === RESTYLED_UNDER
+		const earlier = verdict === RESTYLED_THROUGH
 			? null
 			: change.earlier(element, host);
 		const before = earlier === null
@@ -13372,7 +13463,7 @@ function restyleWhereRulesMatch(
 		const verdict = judge(element, host, parentChanged, changed);
 		restyled ||= verdict !== UNTOUCHED;
 		if (found !== undefined) {
-			if (verdict === RESTYLED_UNDER) {
+			if (verdict >= RESTYLED_UNDER) {
 				found.push([element, true]);
 				continue;
 			}
@@ -13381,12 +13472,16 @@ function restyleWhereRulesMatch(
 			}
 		} else if (
 			// Everything restyles, as cheaply as a full parse leaves it.
-			element === cascade.document.documentElement && verdict === RESTYLED_UNDER
+			element === cascade.document.documentElement && verdict >= RESTYLED_UNDER
 		) {
 			dropCache(cascade);
 			cascade.layout.invalidate(element);
 			attachPseudoElements(cascade);
 			return null;
+		}
+		if (found === undefined && verdict === RESTYLED_THROUGH) {
+			invalidateSubtree(cascade, element, notifyLayout);
+			continue;
 		}
 		if (found === undefined && verdict === RESTYLED_UNDER) {
 			passing.push(element);
@@ -13418,8 +13513,10 @@ function restyleWhereRulesMatch(
 			pushChildren(shadow, element, passed);
 		}
 	}
+	// A slot's display is contents, so the boxes made of what it was given
+	// follow the display above it.
 	for (const element of passing) {
-		restyleInherited(cascade, element, notifyLayout);
+		restyleInherited(cascade, element, {notifyLayout, boxes: isSlot(element)});
 	}
 	return restyled;
 }
@@ -13927,10 +14024,23 @@ interface InheritedRestyle {
 function restyleInherited(
 	cascade: Cascade,
 	element: Element,
-	notifyLayout = true,
-	reattach = true,
-	soft = false,
-	under = true,
+	{
+		notifyLayout = true,
+		reattach = true,
+		soft = false,
+		under = true,
+		boxes = false,
+	}: {
+		notifyLayout?: boolean;
+		reattach?: boolean;
+		soft?: boolean;
+		// Whether anything under the element is reached at all.
+		under?: boolean;
+		// Whether the boxes made of the element's children may have changed
+		// though its own style has not, as under a display above an element
+		// whose display is contents.
+		boxes?: boolean;
+	} = {},
 ): void {
 	parseStylesheetsIfStale(cascade);
 	// As dropping a style does, before anything is matched.
@@ -13971,10 +14081,10 @@ function restyleInherited(
 	let display = true;
 	if (before !== undefined && cascade.computedStyleCache === cache) {
 		const after = computedSlotsFor(cascade, element);
-		if (!passesOtherwise(before, after)) {
+		if (!boxes && !passesOtherwise(before, after)) {
 			return;
 		}
-		display = hasOtherDisplay(before, after);
+		display = boxes || hasOtherDisplay(before, after);
 	}
 	forEachInheritor(element, (child) => {
 		restyleInheritor(cascade, child, display, restyle);
@@ -14078,9 +14188,6 @@ function pseudoRulesTestSiblings(cascade: Cascade, element: Element): boolean {
 	if (tests === undefined) {
 		tests = candidates.some((rule) => {
 			const complex = getComplex(rule);
-			if (isOfPart(rule)) {
-				return false;
-			}
 			return complex.host ||
 				rule.scopes !== undefined ||
 				isOfSlotted(rule) ||
@@ -14452,7 +14559,7 @@ function restyleSibling(
 	if (under && namesSibling(index.selectsUnder, element)) {
 		invalidateSubtree(cascade, element);
 	} else {
-		restyleInherited(cascade, element, true, true, true, under);
+		restyleInherited(cascade, element, {soft: true, under});
 	}
 }
 
@@ -16369,8 +16476,13 @@ interface StateAnchor {
 	// restyle, or null for any.
 	reach?: StateAnchor | null;
 	// Whether the element's descendants restyle with it, as what it
-	// inherits.
+	// inherits, and whether its rule may style another element under it,
+	// as one through a part does.
 	subtree?: boolean;
+	selects?: boolean;
+	// For a state tested on a rule's subject: the rule reaches below it
+	// only through what the subject passes down.
+	passes?: boolean;
 	tag: string | null;
 	classes: string[];
 	ids: string[];
@@ -17021,6 +17133,7 @@ function indexReachingKeys(
 	const subjectInherits = inherits;
 	inherits ||= blockifies;
 	const count = compounds.length;
+	const throughPseudo = styledThroughPseudo(complex);
 	const siblingTested: boolean[] = [];
 	let testsAnySiblings = false;
 	for (let i = 0; i < count; i++) {
@@ -17120,7 +17233,8 @@ function indexReachingKeys(
 			if (getPseudoClassNames(nested).includes("empty")) {
 				addSiblingKeys(index.empty, complex, nested, i);
 			}
-			const selectsUnder = i < count - 1 || writesCombinatorOutsideHas(nested);
+			const selectsUnder =
+				i < count - 1 || throughPseudo || writesCombinatorOutsideHas(nested);
 			const reachesUnder = selectsUnder || inherits;
 			if (reachesUnder) {
 				addSiblingKeys(index.descendants, complex, nested, i);
@@ -17180,7 +17294,12 @@ function indexReachingKeys(
 		subject.anyElement ||
 		getSiblingRequiredKeys(subjectCompound).length === 0
 			? null
-			: {...subject, children: blockifies, subtree: subjectInherits};
+			: {
+				...subject,
+				children: blockifies,
+				subtree: subjectInherits,
+				selects: throughPseudo,
+			};
 	for (let i = 0; i < count; i++) {
 		const nested = compounds[i];
 		const nestedNames = names.length === 0
@@ -17225,6 +17344,7 @@ function indexReachingKeys(
 					...named,
 					ancestorBits: ancestorBits ?? undefined,
 					reach: i < count - 1 && !reachesAny ? stateReach : null,
+					passes: i === count - 1 && !reachesAny && !throughPseudo,
 				});
 			}
 			if (isSiblingCombinator(complex.combinators[i]) || reachesAny) {
