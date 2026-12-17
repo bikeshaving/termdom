@@ -40,7 +40,7 @@ async function build(
 	return {dom, terminal};
 }
 
-const screenOf = (terminal: MockProcess): string =>
+const readScreen = (terminal: MockProcess): string =>
 	terminal
 		.getPlainText()
 		.split("\n")
@@ -86,10 +86,10 @@ for (const seed of [1, 2, 3, 4]) {
 			}
 			await nextFrame(page.dom);
 			const whole = await build(page.dom.document.body.innerHTML);
-			expect({seed, round, screen: screenOf(page.terminal)}).toEqual({
+			expect({seed, round, screen: readScreen(page.terminal)}).toEqual({
 				seed,
 				round,
-				screen: screenOf(whole.terminal),
+				screen: readScreen(whole.terminal),
 			});
 			await whole.dom.dispose();
 		}

@@ -262,12 +262,33 @@ function readTextCell(element: Element, pseudo = ""): CellStyle {
 				? "double"
 				: undefined,
 		strikethrough: decoration.lineThrough,
-		// Text clipped to a gradient sets its color transparent, and with no
-		// gradient to show it keeps the default color instead.
 		invisible:
 			CSSValues.parseColor(color)?.alpha === 0 &&
-			!getComputedValue(element, "background-clip", pseudo).includes("text"),
+			!showsTransparentText(element, pseudo),
 	};
+}
+
+// Transparent text that is drawn some other way: clipped to its own or a
+// transparent ancestor's background, which here has no gradient to show,
+// so it keeps the default color; or through a shadow, drawn as the text.
+function showsTransparentText(element: Element, pseudo: string): boolean {
+	if (getComputedValue(element, "text-shadow", pseudo) !== "none") {
+		return true;
+	}
+	for (
+		let node: Element | null = element, own = pseudo;
+		node !== null;
+		node = flatParentElement(node), own = ""
+	) {
+		if (getComputedValue(node, "background-clip", own).includes("text")) {
+			return true;
+		}
+		const color = CSSValues.parseColor(getComputedValue(node, "color", own));
+		if (color === null || color.alpha !== 0) {
+			return false;
+		}
+	}
+	return false;
 }
 
 function readPaintStyle(element: Element): PaintStyle {
@@ -2503,12 +2524,17 @@ function paintText(
 			continue;
 		}
 		painted = true;
+		const drawn = applyTextTransform(text, style.textTransform);
+		// Transparent text keeps its lines.
+		const lined =
+			cell.invisible === true &&
+			(cell.underline === true || cell.strikethrough === true);
 		drawText(
 			ctx,
-			applyTextTransform(text, style.textTransform),
+			lined ? " ".repeat(getStringWidth(drawn)) : drawn,
 			Math.round(fragment.rect.left),
 			Math.round(fragment.rect.top),
-			cell,
+			lined ? {...cell, invisible: false} : cell,
 		);
 	}
 	if (painted) {

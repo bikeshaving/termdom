@@ -3,7 +3,7 @@ import {expect, test} from "@b9g/libuild/test";
 import {TermDOM} from "../src/index.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
-const screenOf = (terminal: MockProcess): string =>
+const readScreen = (terminal: MockProcess): string =>
 	terminal
 		.getPlainText()
 		.split("\n")
@@ -127,9 +127,9 @@ for (const [name, head, body] of DROPS) {
 		whole.document.body.innerHTML = dom.document.body.innerHTML;
 		await whole.attach();
 		await nextFrame(whole);
-		expect({styles: styles(dom), screen: screenOf(terminal)}).toEqual({
+		expect({styles: styles(dom), screen: readScreen(terminal)}).toEqual({
 			styles: styles(whole),
-			screen: screenOf(t2),
+			screen: readScreen(t2),
 		});
 		await dom.dispose();
 		await whole.dispose();
@@ -153,7 +153,7 @@ test("a host child moved to another host and removed in one batch leaves its fir
 	b.append(moved);
 	moved.remove();
 	await nextFrame(dom);
-	expect(screenOf(terminal)).toBe("[two]\n[three]");
+	expect(readScreen(terminal)).toBe("[two]\n[three]");
 	await dom.dispose();
 });
 
@@ -163,7 +163,7 @@ test("gradient text: transparent color with background-clip: text", async () => 
 	dom.document.body.innerHTML = "<h1 style='background: linear-gradient(red, blue); -webkit-background-clip: text; background-clip: text; color: transparent'>HEADLINE</h1>";
 	await dom.attach();
 	await nextFrame(dom);
-	expect(screenOf(terminal)).toContain("HEADLINE");
+	expect(readScreen(terminal)).toContain("HEADLINE");
 	await dom.dispose();
 });
 
@@ -188,7 +188,7 @@ test("selected transparent text shows its selection", async () => {
 	}
 	// Both rows show the selection's fill; only the first shows its text.
 	expect(rows.slice(0, 2)).toEqual(["####..", "####.."]);
-	expect(screenOf(terminal)).not.toContain("BBBB");
+	expect(readScreen(terminal)).not.toContain("BBBB");
 	await dom.dispose();
 });
 
@@ -201,10 +201,10 @@ test("text turning transparent and back repaints", async () => {
 	const s = dom.document.getElementById("s")!;
 	s.style.color = "transparent";
 	await nextFrame(dom);
-	const hidden = screenOf(terminal);
+	const hidden = readScreen(terminal);
 	s.style.color = "";
 	await nextFrame(dom);
-	expect({hidden, shown: screenOf(terminal)}).toEqual({
+	expect({hidden, shown: readScreen(terminal)}).toEqual({
 		hidden: "a      UNDER z",
 		shown: "a WORD UNDER z",
 	});
