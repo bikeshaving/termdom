@@ -114,7 +114,8 @@ test("a sibling test keyed by a tag, an id or an attribute restyles the children
 	const changed = await restyled(termdom, row, () =>
 		document.getElementById("x")!.remove(),
 	);
-	expect(changed.map((element) => element.id)).toEqual(["e", "mid", "d"]);
+	// Only the child left last can change, and no rule names it.
+	expect(changed.map((element) => element.id)).toEqual([]);
 	document.getElementById("n")!.remove();
 	await nextFrame(termdom);
 	expect(window.getComputedStyle(document.getElementById("d")!).color)
@@ -412,5 +413,38 @@ test("a class that a sibling combinator inside :not() tests restyles the later s
 	document.getElementById("b")!.className = "b";
 	expect(window.getComputedStyle(c).color).toBe(RED);
 	expect(window.getComputedStyle(d).color).toBe(RED);
+	termdom.dispose();
+});
+
+test("a sibling test under an ancestor's class restyles the child that becomes last there", async () => {
+	const {termdom, terminal, document} = await mount(
+		".md :last-child { background-color: rgb(0, 0, 255); }",
+		"<section class=md><div id=row><b id=a>a</b><b id=b>b</b></div></section>",
+	);
+	const {window} = termdom;
+	const a = document.getElementById("a")!;
+	expect(window.getComputedStyle(a).backgroundColor).not.toBe(BLUE);
+	document.getElementById("b")!.remove();
+	await nextFrame(termdom);
+	expect(window.getComputedStyle(a).backgroundColor).toBe(BLUE);
+	document.getElementById("row")!.append(document.createElement("i"));
+	await nextFrame(termdom);
+	expect(window.getComputedStyle(a).backgroundColor).not.toBe(BLUE);
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	termdom.dispose();
+});
+
+test("a keyless sibling subject is scoped by the parent before its run of sibling combinators", async () => {
+	const {termdom, document} = await mount(
+		".p > .a + .b ~ :not([hidden]) { color: rgb(255, 0, 0); }",
+		"<div id=row><u id=x>x</u><i id=i>i<em id=deep>e</em></i></div>",
+	);
+	const row = document.getElementById("row")!;
+	const changed = await restyled(termdom, row, () =>
+		document.getElementById("x")!.remove(),
+	);
+	// The rule can name no child of a parent without .p, so nothing under
+	// the child after the change restyles for it.
+	expect(changed.map((element) => element.id)).not.toContain("deep");
 	termdom.dispose();
 });
