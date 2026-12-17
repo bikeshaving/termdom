@@ -61,6 +61,7 @@ import {
 	flushStyle,
 	getAddedNodes,
 	getClassTokens,
+	getEarliestRevision,
 	getFullscreenElement,
 	getHighlightRegistry,
 	getPseudoHost,
@@ -5620,10 +5621,12 @@ function getResolvedValues(
 	cascade: Cascade,
 	element: Element,
 ): ResolvedValues | null {
-	if (cascade.getStyleKey(element) === null) {
-		return null;
-	}
-	return computedSlotsFor(cascade, element).resolved;
+	// Making the style can start a transition, so whether one is moving
+	// the element is asked after: a child's values filed under what the
+	// parent will pass once the transition ends held the color it started
+	// from, for every child to read when it ended.
+	const values = computedSlotsFor(cascade, element).resolved;
+	return cascade.getStyleKey(element) === null ? null : values;
 }
 
 function getSharedResolved(
@@ -5674,6 +5677,12 @@ function getSharedResolved(
 			return new ResolvedValues(true);
 		}
 		under = passed;
+		if (import.meta.litest) {
+			// What it passes moves with time, and the table would outlive it.
+			if (isTransitioning(cascade, parent)) {
+				throw new Error("A style was shared under a parent in transition");
+			}
+		}
 		// The top of a shadow tree keeps its tables on the tree, so they go
 		// with it. The host's values outlive the tree.
 		const scope = element.parentNode;
@@ -5711,6 +5720,9 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	element: Element;
 	cssRules: CascadedRule[];
 	cascade: Cascade | null;
+	// The cascade's revision when the style was made: it describes the
+	// document as of every write before that one, and of none after.
+	madeAt: number;
 	inlineBlock: CSSValues.DeclarationBlock | null;
 	// Computed strings, memoized once per property per resolution, ""
 	// results included. An inherited property re-resolved on every read
@@ -5743,12 +5755,12 @@ const UNRESOLVED = new ResolvedValues();
 // chain may be short enough.
 let substitutionCuts = 0;
 
-// An element to be matched again before its style is read. `style` is
-// the one it held when it was left, and one it holds in its place says
-// nothing of what is under it. `under` when a rule that may match it
-// otherwise reaches what is under it.
+// An element to be matched again before its style is read. `since` is
+// the revision of the change it was left for: a style made at or after it
+// says nothing of what is under the element. `under` when a rule that may
+// match it otherwise reaches what is under it.
 interface UnsettledStyle {
-	style: Slots<ComputedStyleDeclaration>;
+	since: number;
 	under: boolean;
 }
 
@@ -5771,8 +5783,10 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.element = element;
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
+		slots.madeAt = 0;
 		if (cascade) {
 			slots.cascade = cascade;
+			slots.madeAt = cascade.revision;
 			cascade.currentDeclarations.add(slots);
 			slots.resolved = getSharedResolved(cascade, element, cssRules);
 		}
@@ -5842,6 +5856,11 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 			);
 		}
 		let computed = slots._computedValue(property);
+		if (import.meta.litest) {
+			if (slots.cascade) {
+				checkReadFromScratch(slots.cascade, slots.element, property, computed);
+			}
+		}
 		if (AUTO_COLOR_PROPERTIES.has(property) && computed === "auto") {
 			computed = slots._computedValue("color");
 		}
@@ -5938,6 +5957,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		// Before the work, because resolving below reads back through this
 		// declaration.
 		slots.cascade.currentDeclarations.add(this);
+		slots.madeAt = slots.cascade.revision;
 		slots.cssRules = getCascadeRules(slots.cascade, slots.element);
 		slots.inlineBlock = null;
 		slots.custom = null;
@@ -8212,10 +8232,16 @@ export class Cascade {
 	unsettled: Map<Element, UnsettledStyle>;
 	// What tests trace of matching, or null. Set and read under test alone.
 	declare trace: MatchTrace | null;
-	// The elements whose style, class or id was written since the last
-	// batch. The write dropped the style, so one such an element holds was
-	// made after its change.
-	written: Set<Element>;
+	// Whether a read is being checked against one from nothing, under
+	// test alone.
+	declare checkingRead: boolean;
+	// Counts the writes to the document, each record carrying the count
+	// as of its write, and each style the count as of its making.
+	revision: number;
+	// The revision of the earliest write among the records being handled,
+	// and Infinity outside a batch. A style made at or after it may be of
+	// the document as changed, and is no style from before the change.
+	changedSince: number;
 	// Where each rule of a document sheet is among the sheet's: greater
 	// for a later one.
 	ruleOrders: WeakMap<CSSRule, number>;
@@ -8402,8 +8428,10 @@ export class Cascade {
 		this.unsettled = new Map();
 		if (import.meta.litest) {
 			this.trace = createMatchTrace();
+			this.checkingRead = false;
 		}
-		this.written = new Set();
+		this.revision = 0;
+		this.changedSince = Infinity;
 		this.rulesAppended = false;
 		this.ruleOrders = new WeakMap();
 		this.lastOrder = 0;
@@ -8608,6 +8636,7 @@ export class Cascade {
 		this.batching = true;
 		this.answersCurrent = false;
 		try {
+			this.changedSince = getEarliestRevision(mutations);
 			this.listNumberings = new WeakMap();
 			this.flatTree = null;
 			this.steadyElements = new WeakMap();
@@ -8728,7 +8757,7 @@ export class Cascade {
 		} finally {
 			this.batching = false;
 			this.answersCurrent = false;
-			this.written.clear();
+			this.changedSince = Infinity;
 		}
 		if (import.meta.litest) {
 			if (this.trace !== null) {
@@ -8770,7 +8799,6 @@ export class Cascade {
 	// className and the parser invalidate the same way setAttribute does.
 	attributeChanged(element: Element, localName: string): void {
 		if (localName === "style" || localName === "class" || localName === "id") {
-			this.written.add(element);
 			invalidateElement(this, element);
 		}
 	}
@@ -9891,7 +9919,6 @@ export function dispose(cascade: Cascade): void {
 	}
 	cascade.computedStyleCache = new WeakMap();
 	cascade.unsettled.clear();
-	cascade.written.clear();
 	cascade.droppedStyles = [];
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
@@ -11058,16 +11085,44 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		}
 		before.set(element, values);
 	}
-	// The caches are put back after, so the check observes and changes
-	// nothing a page could see.
+	const differences: string[] = [];
+	styleFromNothing(cascade, () => {
+		for (const [element, values] of before) {
+			for (const [property, value] of values) {
+				const now = getComputedValue(element, property);
+				if (now !== value) {
+					differences.push(
+						`${element.localName}${element.id ? `#${element.id}` : ""} ` +
+							`${property} ${JSON.stringify(value)}, from nothing ${
+								JSON.stringify(now)
+							}`,
+					);
+				}
+			}
+		}
+	});
+	if (differences.length > 0) {
+		throw new Error(
+			`A style differs from one from nothing at ${
+				differences.slice(0, 8).join("; ")
+			}`,
+		);
+	}
+}
+
+// Runs `read` with every cache of styles empty, and puts the caches back
+// after, so a check observes and changes nothing a page could see.
+function styleFromNothing(cascade: Cascade, read: () => void): void {
 	const kept = {
 		currentDeclarations: cascade.currentDeclarations,
 		usedValues: cascade.usedValues,
 		computedStyleCache: cascade.computedStyleCache,
 		droppedStyles: cascade.droppedStyles,
+		unsettled: cascade.unsettled,
 		hasResults: cascade.hasResults,
 		hasAsked: cascade.hasAsked,
 		pseudoElementStyleCache: cascade.pseudoElementStyleCache,
+		listNumberings: cascade.listNumberings,
 		counterSets: cascade.counterSets,
 		counterEnds: cascade.counterEnds,
 		counterKeys: cascade.counterKeys,
@@ -11080,32 +11135,60 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		usedAppearances: cascade.usedAppearances,
 		appearancesBefore: cascade.appearancesBefore,
 	};
+	// Emptied by the drop, where the others are replaced.
+	cascade.unsettled = new Map();
 	dropCache(cascade);
 	cascade.droppedStyles = [];
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
 	// The answers this styling is given are not ones the page's was.
 	cascade.hasAsked = new WeakMap();
-	const differences: string[] = [];
-	for (const [element, values] of before) {
-		for (const [property, value] of values) {
-			const now = getComputedValue(element, property);
-			if (now !== value) {
-				differences.push(
-					`${element.localName}${element.id ? `#${element.id}` : ""} ` +
-						`${property} ${JSON.stringify(value)}, from nothing ${
-							JSON.stringify(now)
-						}`,
-				);
-			}
-		}
+	clearLastRead();
+	try {
+		read();
+	} finally {
+		Object.assign(cascade, kept);
+		clearLastRead();
 	}
-	Object.assign(cascade, kept);
-	if (differences.length > 0) {
+}
+
+// A style read by the page is what styling from nothing comes to then,
+// whatever was written and read before it. The frame's check sees only
+// the styles standing at a frame, and only as of the frame's time.
+function checkReadFromScratch(
+	cascade: Cascade,
+	element: Element,
+	property: string,
+	value: string,
+): void {
+	if (
+		cascade.checkingRead ||
+		cascade.batching ||
+		cascade.layout.inPass ||
+		cascade.appendedRules.length > 0 ||
+		cascade.rootsPending !== null ||
+		getPseudoHost(element) !== null ||
+		!element.isConnected ||
+		isTransitioning(cascade, element)
+	) {
+		return;
+	}
+	cascade.checkingRead = true;
+	let now = value;
+	try {
+		styleFromNothing(cascade, () => {
+			now = getComputedValue(element, property);
+		});
+	} finally {
+		cascade.checkingRead = false;
+	}
+	if (now !== value) {
 		throw new Error(
-			`A style differs from one from nothing at ${
-				differences.slice(0, 8).join("; ")
-			}`,
+			`A style read differs from one from nothing at ${
+				element.localName
+			}${element.id ? `#${element.id}` : ""} ${property} ${
+				JSON.stringify(value)
+			}, from nothing ${JSON.stringify(now)}`,
 		);
 	}
 }
@@ -14127,6 +14210,10 @@ function computeChangedStyle(
 	rules: CascadedRule[],
 ): Slots<ComputedStyleDeclaration> | null {
 	const fresh = createComputedSlots(cascade, element, rules);
+	// It stands where the style before it stood: the caller walks what is
+	// under the element for whatever differs, so the one after is as good
+	// to compare a later restyle with.
+	fresh.madeAt = before.madeAt;
 	if (
 		!cascade.currentDeclarations.has(before) ||
 		!holdSameValues(before.resolved, fresh.resolved) ||
@@ -14266,8 +14353,8 @@ function restyleInherited(
 	// A style made since the change it is compared across says nothing of
 	// what is under the element, which is walked as under one never read.
 	if (
-		cascade.written.has(element) ||
-		(waiting !== undefined && waiting.style !== before)
+		before !== undefined &&
+		before.madeAt >= Math.min(cascade.changedSince, waiting?.since ?? Infinity)
 	) {
 		before = undefined;
 	}
@@ -14275,7 +14362,12 @@ function restyleInherited(
 	// Layout has read the styles of the pass it is in.
 	if (soft && before !== undefined && !settling && !cascade.layout.inPass) {
 		if (waiting === undefined) {
-			cascade.unsettled.set(element, {style: before, under});
+			// Outside a batch the change is the one being heard of now, and
+			// every style made from here on is of the document after it.
+			cascade.unsettled.set(element, {
+				since: cascade.batching ? cascade.changedSince : ++cascade.revision,
+				under,
+			});
 		} else {
 			waiting.under ||= under;
 		}
@@ -14382,11 +14474,6 @@ function restyleInheritor(
 			const cache = cascade.computedStyleCache;
 			invalidateElementCaches(cascade, element, restyle.notifyLayout);
 			if (cascade.computedStyleCache === cache && !cache.has(element)) {
-				// Resolved under the rules it had, it is still to be matched.
-				const waiting = cascade.unsettled.get(element);
-				if (waiting !== undefined && waiting.style === before) {
-					waiting.style = fresh;
-				}
 				installComputedSlots(cascade, element, fresh);
 				passesDisplay =
 					changesDisplay(before, fresh) ||

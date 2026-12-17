@@ -8597,6 +8597,9 @@ interface MutationRecordSlots {
 	attributeName: string | null;
 	attributeNamespace: string | null;
 	oldValue: string | null;
+	// The cascade's revision as of the write, or 0 with no cascade to
+	// count it.
+	revision: number;
 	// When, by the clock of a cascade tracing matches under test.
 	tracedAt?: number;
 }
@@ -8630,6 +8633,7 @@ class MutationRecord implements globalThis.MutationRecord {
 		slots.removedNodeList = null;
 		slots.previousSibling = previousSibling;
 		slots.nextSibling = nextSibling;
+		slots.revision = 0;
 	}
 
 	get type(): globalThis.MutationRecordType {
@@ -8987,6 +8991,8 @@ function queueMutationRecord(
 	if (interested === null) {
 		return;
 	}
+	const cascade = _maybe(getAttachedDocument(target))?.extra.cascade;
+	const revision = cascade === undefined ? 0 : ++cascade.revision;
 	for (const [observer, mappedOldValue] of interested) {
 		const record = new MutationRecord(
 			type,
@@ -8999,10 +9005,10 @@ function queueMutationRecord(
 			previousSibling,
 			nextSibling,
 		);
+		_(record).revision = revision;
 		if (import.meta.litest) {
-			const trace = _maybe(getAttachedDocument(target))?.extra.cascade.trace;
-			if (trace) {
-				_(record).tracedAt = ++trace.clock;
+			if (cascade !== undefined && cascade.trace !== null) {
+				_(record).tracedAt = ++cascade.trace.clock;
 			}
 		}
 		_(observer).records.push(record);
@@ -39943,6 +39949,21 @@ function dropUnfocusableFocus(document: Document): void {
  * laying out or painting. takeRecords() takes them from the observer
  * callback, so a caller that never paints must request the frame itself.
  */
+/**
+ * The earliest revision the records' writes were made at, or 0 when one
+ * was made where no cascade counted it.
+ */
+export function getEarliestRevision(
+	records: readonly globalThis.MutationRecord[],
+): number {
+	let earliest = Infinity;
+	for (let index = 0; index < records.length; index++) {
+		const record = records[index] as MutationRecord;
+		earliest = Math.min(earliest, isSealed(record) ? _(record).revision : 0);
+	}
+	return earliest;
+}
+
 export function applyMutations(document: globalThis.Document): boolean {
 	const observer = _(document as Document).extra.engineObserver;
 	if (observer === undefined) {
