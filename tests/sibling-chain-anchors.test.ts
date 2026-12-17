@@ -50,7 +50,7 @@ const cases: Array<[string, string, string, (list: Element) => void]> = [
 	[
 		"removed anchor loses its class in the same batch",
 		".a ~ u { color: red }",
-		"<b class=a>a</b><b>q</b><u id=t>t</u>",
+		"<i>p</i><b class=a>a</b><b>q</b><u id=t>t</u>",
 		(list) => {
 			const a = list.querySelector(".a")!;
 			a.remove();
