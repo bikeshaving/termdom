@@ -264,3 +264,88 @@ test("components that adopt the same sheets style as each would alone, through e
 	}
 	await dom.dispose();
 });
+
+test("components that arrive one read at a time, among rules inserted into the page's sheet, style as a page built at once", async () => {
+	const SHEETS = [
+		":host { color: rgb(10, 0, 0) } :host(.big) { font-weight: bold } .t { margin-left: 1px } " +
+			"* { padding-left: 0 }",
+		":host(x-card) { color: rgb(20, 0, 0) } .t { color: rgb(0, 30, 0) }",
+	];
+	// `x-card.big` outweighs `:host`, so goes after it in the cascade
+	// although the tree's rules were read later.
+	const PAGE =
+		"x-card { color: rgb(0, 0, 40) } .big { color: rgb(0, 0, 50) } " +
+		"x-card.big { color: rgb(0, 0, 45) } p { color: rgb(1, 1, 1) }";
+	const INSERTS = [
+		"x-card.big { color: rgb(0, 0, 60) }",
+		// Inserted first in the sheet, so `x-card` after it wins the tie.
+		"x-card { color: rgb(0, 0, 80) }",
+		"body x-card { margin-left: 2px }",
+		":is(x-card) { color: rgb(0, 0, 70) }",
+	];
+	const build = async (
+		live: boolean,
+		inserted: number,
+	): Promise<{dom: TermDOM; read: () => string}> => {
+		const terminal = new MockProcess({cols: 50, rows: 30});
+		const dom = new TermDOM({transport: terminal.transport});
+		const window = dom.window as any;
+		dom.document.head.innerHTML = `<style>${PAGE}</style>`;
+		const sheets = SHEETS.map((text) => {
+			const made = new window.CSSStyleSheet();
+			made.replaceSync(text);
+			return made;
+		});
+		const page = dom.document.styleSheets[0];
+		const hosts: HTMLElement[] = [];
+		const add = (index: number): void => {
+			const host = dom.document.createElement("x-card");
+			if (index % 2 === 0) {
+				host.className = "big";
+			}
+			dom.document.body.append(host);
+			const root = host.attachShadow({mode: "open"});
+			root.adoptedStyleSheets = [sheets[index % 2]];
+			root.innerHTML = "<span class=t>t</span><slot></slot>";
+			host.append(dom.document.createElement("p"));
+			hosts.push(host as HTMLElement);
+		};
+		if (live) {
+			await dom.attach();
+			await nextFrame(dom);
+		}
+		for (let index = 0; index < 6; index++) {
+			add(index);
+			if (live) {
+				void window.getComputedStyle(hosts[index]).color;
+				if (index < inserted) {
+					page.insertRule(INSERTS[index], index % 2 ? 0 : page.cssRules.length);
+				}
+			}
+		}
+		if (!live) {
+			for (let index = 0; index < inserted; index++) {
+				page.insertRule(INSERTS[index], index % 2 ? 0 : page.cssRules.length);
+			}
+			await dom.attach();
+		}
+		await nextFrame(dom);
+		const read = (): string => hosts.map((host) => {
+			const own = window.getComputedStyle(host);
+			const t = window.getComputedStyle(host.shadowRoot!.firstElementChild!);
+			const p = window.getComputedStyle(host.firstElementChild!);
+			return `${own.color} ${own.fontWeight} ${own.marginLeft} | ${t.color} ${t.marginLeft} | ${p.color}`;
+		}).join("\n");
+		return {dom, read};
+	};
+	for (const inserted of [0, 2, 4]) {
+		const live = await build(true, inserted);
+		const whole = await build(false, inserted);
+		expect({inserted, styles: live.read()}).toEqual({
+			inserted,
+			styles: whole.read(),
+		});
+		await live.dom.dispose();
+		await whole.dom.dispose();
+	}
+});
