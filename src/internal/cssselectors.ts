@@ -552,6 +552,9 @@ export interface CompiledCompound {
 	attributes: string[];
 	pseudoClasses: CompiledPseudoClass[];
 
+	// What each test reads of its element, kept under test alone.
+	reads?: string[];
+
 	// The `::part()` or `::slotted()` the compound selects through.
 	pseudoElement: CompiledPseudoElement | null;
 }
@@ -1058,6 +1061,12 @@ function compileCompound(
 	}
 	for (const part of parts) {
 		compileSimple(part, compound, compiling);
+		if (import.meta.litest) {
+			const reads = (compound.reads ??= []);
+			while (reads.length < compound.tests.length) {
+				reads.push(getTestRead(part, compound));
+			}
+		}
 	}
 	// CSS Namespaces 2: a default namespace applies to a compound that
 	// names no type, so with an HTML default declared, `.card` selects no
@@ -1294,6 +1303,133 @@ const ATTRIBUTE_OPERATORS = new Set(["=", "~=", "|=", "^=", "$=", "*="]);
 // changes to them.
 let attributesBefore: ReadonlyMap<object, ReadonlyMap<string, string | null>> |
 	null = null;
+
+// The nodes matching reads and what it reads of each, in turn, while a
+// test traces them. Of a node: `.name`, `#name` and `@name` for a class,
+// an id and an attribute, `:name` for a state, `empty`, and for where its
+// children stand, `kids:start` and `kids:end` for a child's count from
+// either end, `kids:prev` and `kids:next` for the one beside it. `under:` goes
+// before what a :has() reads below the node, `after:` before what one
+// reads of its later siblings and below them, and `child:` before what
+// an `of S` list reads of its children.
+let matchReads: unknown[] | null = null;
+
+/** Makes `reads` the list matches note their reads in, and returns the one it replaces. */
+export function beginMatchReads(reads: unknown[] | null): unknown[] | null {
+	const outer = matchReads;
+	matchReads = reads;
+	return outer;
+}
+
+export function endMatchReads(outer: unknown[] | null): void {
+	matchReads = outer;
+}
+
+const READS_OF_SIBLINGS: Readonly<Record<string, readonly string[]>> = {
+	"first-child": ["kids:prev"],
+	"last-child": ["kids:next"],
+	"only-child": ["kids:prev", "kids:next"],
+	"nth-child": ["kids:start"],
+	"nth-last-child": ["kids:end"],
+	"first-of-type": ["kids:start"],
+	"nth-of-type": ["kids:start"],
+	"last-of-type": ["kids:end"],
+	"nth-last-of-type": ["kids:end"],
+	"only-of-type": ["kids:start", "kids:end"],
+};
+// Their arguments are matched, and note what they read, themselves.
+const READ_BY_ARGUMENTS = new Set([
+	"is",
+	"where",
+	"matches",
+	"not",
+	"has",
+	"host",
+	"host-context",
+	"root",
+	"scope",
+]);
+
+// What the simple selector a compound's test was compiled from reads.
+function getTestRead(
+	part: CSSTree.SelectorNode,
+	compound: CompiledCompound,
+): string {
+	switch (part.type) {
+		case "IdSelector":
+			return `#${compound.ids.at(-1)}`;
+		case "ClassSelector":
+			return `.${compound.classes.at(-1)}`;
+		case "AttributeSelector":
+			return `@${compound.attributes.at(-1)}`;
+		case "PseudoClassSelector":
+			return `:${pseudoName(String(part.name ?? ""))}`;
+		default:
+			return "";
+	}
+}
+
+function noteTestRead(element: Element, read: string | undefined): void {
+	if (matchReads === null || read === undefined || read === "") {
+		return;
+	}
+	if (read[0] !== ":") {
+		matchReads.push(element, read);
+		return;
+	}
+	const name = read.slice(1);
+	if (READ_BY_ARGUMENTS.has(name)) {
+		return;
+	}
+	if (name === "empty") {
+		matchReads.push(element, "empty");
+		return;
+	}
+	const ofSiblings = READS_OF_SIBLINGS[name];
+	if (ofSiblings === undefined) {
+		matchReads.push(element, read);
+		return;
+	}
+	for (const each of ofSiblings) {
+		matchReads.push(getParentNode(element) ?? element, each);
+	}
+}
+
+function addNamedReads(list: CompiledComplex[], reads: Set<string>): void {
+	for (const complex of list) {
+		for (const compound of complex.compounds) {
+			for (const read of compound.reads ?? []) {
+				if (read !== "") {
+					reads.add(read);
+				}
+			}
+			for (const pseudoClass of compound.pseudoClasses) {
+				addNamedReads(pseudoClass.args, reads);
+			}
+		}
+	}
+}
+
+// What an argument reads of the nodes it is matched against, filed on
+// the one node a change to any of them is looked up from.
+function noteArgumentReads(
+	node: Node,
+	prefix: string,
+	list: CompiledComplex[],
+): void {
+	if (matchReads === null || list.length === 0) {
+		return;
+	}
+	const reads = new Set<string>(prefix === "child:" ? [] : ["*"]);
+	addNamedReads(list, reads);
+	for (const read of reads) {
+		matchReads.push(node, `${prefix}${read}`);
+	}
+}
+
+function reachesAcross(complex: CompiledComplex): boolean {
+	return complex.combinators[0] === "+" || complex.combinators[0] === "~";
+}
 
 /** Runs `read` with the attributes the elements had before. */
 export function readingAttributesBefore<T>(
@@ -2246,6 +2382,9 @@ function matchCompound(
 	}
 	const tests = compound.tests;
 	for (let at = 0; at < tests.length; at++) {
+		if (import.meta.litest) {
+			noteTestRead(element, compound.reads?.[at]);
+		}
 		if (!tests[at](element, state)) {
 			return null;
 		}
@@ -2256,6 +2395,11 @@ function matchCompound(
 	const origin = compound.origin(element, state);
 	if (origin === null) {
 		return null;
+	}
+	if (import.meta.litest) {
+		if (compound.originTests.length > 0) {
+			noteTestRead(origin, "@*");
+		}
 	}
 	const originTests = compound.originTests;
 	for (let at = 0; at < originTests.length; at++) {
@@ -2304,12 +2448,18 @@ function matchFrom(
 				: FAILS_ALL_SIBLINGS;
 		}
 		case "+": {
+			if (import.meta.litest) {
+				matchReads?.push(getParentNode(subject) ?? subject, "kids:prev");
+			}
 			const sibling = getPreviousElement(subject);
 			return sibling === null
 				? FAILS_ALL_SIBLINGS
 				: matchFrom(complex, index - 1, sibling, state, false);
 		}
 		case "~": {
+			if (import.meta.litest) {
+				matchReads?.push(getParentNode(subject) ?? subject, "kids:start");
+			}
 			for (
 				let sibling = getPreviousElement(subject);
 				sibling !== null;
@@ -2383,6 +2533,14 @@ function hasMatch(
 	// tree, and the answer is not the one a light-tree rule would get.
 	const hostOfShadow =
 		state.shadow !== null && getShadowHost(state.shadow) === element;
+	if (import.meta.litest) {
+		noteArgumentReads(
+			element,
+			"under:",
+			inner.filter((complex) => !reachesAcross(complex)),
+		);
+		noteArgumentReads(element, "after:", inner.filter(reachesAcross));
+	}
 	const store = cacheable && !hostOfShadow ? state.hasResults : null;
 	let answers = store?.get(element);
 	const known = answers?.get(inner);
@@ -2507,6 +2665,9 @@ function getFilteredSiblings(
 	state: MatchState,
 ): FilteredSiblings {
 	const siblings = getSiblingIndex(element, state);
+	if (import.meta.litest) {
+		noteArgumentReads(getParentNode(element) ?? element, "child:", filter);
+	}
 	let filtered = state.filteredSiblings.get(siblings);
 	if (filtered === undefined) {
 		filtered = new Map();

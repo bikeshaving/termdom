@@ -8597,6 +8597,8 @@ interface MutationRecordSlots {
 	attributeName: string | null;
 	attributeNamespace: string | null;
 	oldValue: string | null;
+	// When, by the clock of a cascade tracing matches under test.
+	tracedAt?: number;
 }
 
 interface MutationRecord {
@@ -8986,19 +8988,24 @@ function queueMutationRecord(
 		return;
 	}
 	for (const [observer, mappedOldValue] of interested) {
-		_(observer).records.push(
-			new MutationRecord(
-				type,
-				target,
-				name,
-				namespace,
-				mappedOldValue,
-				addedNodes,
-				removedNodes,
-				previousSibling,
-				nextSibling,
-			),
+		const record = new MutationRecord(
+			type,
+			target,
+			name,
+			namespace,
+			mappedOldValue,
+			addedNodes,
+			removedNodes,
+			previousSibling,
+			nextSibling,
 		);
+		if (import.meta.litest) {
+			const trace = _maybe(getAttachedDocument(target))?.extra.cascade.trace;
+			if (trace) {
+				_(record).tracedAt = ++trace.clock;
+			}
+		}
+		_(observer).records.push(record);
 		pendingMutationObservers.add(observer);
 	}
 	queueMutationObserverMicrotask();

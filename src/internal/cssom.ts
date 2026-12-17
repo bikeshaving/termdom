@@ -6,12 +6,14 @@ import {
 	CSS_SHORTHANDS,
 } from "../generated/cssproperties.ts";
 import {
+	beginMatchReads,
 	type Combinator,
 	type CompiledComplex,
 	type CompiledCompound,
 	type CompiledSelector,
 	compileSelector,
 	compileSelectors,
+	endMatchReads,
 	type FilteredSiblingIndexes,
 	HAS_NOT_KEPT,
 	hasArgumentMatches,
@@ -8208,6 +8210,8 @@ export class Cascade {
 	batching: boolean;
 	answersCurrent: boolean;
 	unsettled: Map<Element, UnsettledStyle>;
+	// What tests trace of matching, or null. Set and read under test alone.
+	declare trace: MatchTrace | null;
 	// The elements whose style, class or id was written since the last
 	// batch. The write dropped the style, so one such an element holds was
 	// made after its change.
@@ -8396,6 +8400,9 @@ export class Cascade {
 		this.batching = false;
 		this.answersCurrent = false;
 		this.unsettled = new Map();
+		if (import.meta.litest) {
+			this.trace = createMatchTrace();
+		}
 		this.written = new Set();
 		this.rulesAppended = false;
 		this.ruleOrders = new WeakMap();
@@ -8499,6 +8506,7 @@ export class Cascade {
 		// The whole flat-tree chain can observe focus (:focus-within,
 		// :host(:focus)), so every element on it goes stale together.
 		const changed = new Set<Element>();
+		let traced: TracedChange[] | null = null;
 		for (const element of elements) {
 			for (
 				let node: Element | null = element; node; node = flatParentElement(node)
@@ -8517,8 +8525,28 @@ export class Cascade {
 					: FOCUS_WITHIN,
 			);
 		}
+		if (import.meta.litest) {
+			if (this.trace !== null) {
+				traced = getTracedStateChanges(this.trace, changed, FOCUS_STATES);
+				for (const change of traced) {
+					// The focus moved before the cascade heard.
+					change.at = Infinity;
+					if (
+						!elements.includes(change.node as Element) &&
+						getShadowRoot(change.node as Element) === null
+					) {
+						change.reads = new Set([":focus-within"]);
+					}
+				}
+			}
+		}
 		if (FOCUS_STATES.some((state) => hasStateRules(this, state))) {
 			restyleHasStateAnchors(this, changed);
+		}
+		if (import.meta.litest) {
+			if (traced !== null) {
+				this.trace!.unchecked.push(...traced);
+			}
 		}
 	}
 
@@ -8529,6 +8557,15 @@ export class Cascade {
 	// combinator, so the element's subtree and its later siblings restyle.
 	// One that tests it inside :has() restyles the anchors it reaches.
 	handleStateChange(element: Element, states: readonly string[]): void {
+		let traced: TracedChange[] | null = null;
+		if (import.meta.litest) {
+			if (this.trace !== null) {
+				traced = getTracedStateChanges(this.trace, [element], states);
+				for (const change of traced) {
+					change.at = Infinity;
+				}
+			}
+		}
 		invalidateForState(this, element, states);
 		if (states.some((state) => hasStateRules(this, state))) {
 			restyleHasStateAnchors(this, [element]);
@@ -8537,6 +8574,11 @@ export class Cascade {
 		// whether anything needs painting is notified here. The elements
 		// restyled name their rows.
 		this.layout.invalidateFrame(false);
+		if (import.meta.litest) {
+			if (traced !== null) {
+				this.trace!.unchecked.push(...traced);
+			}
+		}
 	}
 
 	// The same staleness a focus move leaves, scoped to the symmetric
@@ -8687,6 +8729,11 @@ export class Cascade {
 			this.batching = false;
 			this.answersCurrent = false;
 			this.written.clear();
+		}
+		if (import.meta.litest) {
+			if (this.trace !== null) {
+				checkReadersRestyled(this, getTracedChanges(mutations));
+			}
 		}
 	}
 
@@ -10227,6 +10274,11 @@ function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
 	if (asked === undefined) {
 		return false;
 	}
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			cascade.trace.asked.set(element, ++cascade.trace.clock);
+		}
+	}
 	let changed = false;
 	for (const [inner, answer] of asked) {
 		if (inner === HAS_NOT_KEPT) {
@@ -10870,7 +10922,21 @@ function shareRuleList(
 
 function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 	parseStylesheetsIfStale(cascade);
+	let outerReads: unknown[] | null = null;
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			outerReads = beginMatchReads((cascade.trace.reads = []));
+		}
+	}
 	const rules = getMatchingRules(cascade, element);
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			const reads = cascade.trace.reads!;
+			cascade.trace.reads = outerReads;
+			endMatchReads(outerReads);
+			fileMatchReads(cascade.trace, element, reads);
+		}
+	}
 	const hints = getHintRule(element);
 	if (hints === null) {
 		return shareRuleList(cascade, rules);
@@ -10963,6 +11029,11 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 	// As layout does before it reads a style.
 	if (cascade.appendedRules.length > 0 || cascade.rootsPending !== null) {
 		parseStylesheetsIfStale(cascade);
+	}
+	if (import.meta.litest) {
+		if (cascade.trace !== null && cascade.trace.unchecked.length > 0) {
+			checkReadersRestyled(cascade, []);
+		}
 	}
 	settleAll(cascade);
 	// What layout reads: a control whose appearance changed restyles its
@@ -11168,12 +11239,23 @@ function chainStateChange(
 		}
 	}
 	const hasRules = hasStateRules(cascade, state);
+	let traced: TracedChange[] | null = null;
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			traced = getTracedStateChanges(cascade.trace, changed, [state]);
+		}
+	}
 	apply();
 	for (const node of changed) {
 		invalidateForState(cascade, node, [state]);
 	}
 	if (hasRules) {
 		restyleHasStateAnchors(cascade, changed);
+	}
+	if (import.meta.litest) {
+		if (traced !== null) {
+			cascade.trace!.unchecked.push(...traced);
+		}
 	}
 }
 
@@ -18524,6 +18606,561 @@ function getAncestorBits(complex: CompiledComplex): Uint32Array | undefined {
 	return any ? bits : undefined;
 }
 
+// What tests trace of matching, to find the elements a change failed to
+// restyle: which elements' matches read what of which nodes.
+interface MatchTrace {
+	// Counts matches, changes and :has() answers asked again, so each is
+	// before or after another.
+	clock: number;
+	// The list the match under way notes its reads in.
+	reads: unknown[] | null;
+	// When each element was last matched.
+	matched: WeakMap<Element, number>;
+	// By node and what was read of it, the elements whose match read it,
+	// with when and for which rule.
+	readers: WeakMap<Node, Map<string, Map<Element, TracedRead>>>;
+	// When each :has() anchor was last asked again.
+	asked: WeakMap<Element, number>;
+	// The styles already noted as missed.
+	missed: WeakSet<object>;
+	// The changes of state not yet checked. A state can change while the
+	// records of other changes wait, so each is checked with the records
+	// handled next, or at the frame.
+	unchecked: TracedChange[];
+}
+
+type TracedRead = [at: number, rule: ParsedCSSRule | null];
+
+interface TracedChange {
+	node: Node;
+	kind: "attribute" | "state" | "children" | "text";
+	// What of the node changed, named as a match's reads are. `:*` for an
+	// attribute a pseudo-class may read.
+	reads: Set<string>;
+	at: number;
+	record: MutationRecord | null;
+	text: string;
+}
+
+function createMatchTrace(): MatchTrace | null {
+	const env = (globalThis as {process?: {env?: Record<
+		string,
+		string | undefined
+	>;};}).process?.env;
+	if (!env?.TERMDOM_TRACE) {
+		return null;
+	}
+	return {
+		clock: 0,
+		reads: null,
+		matched: new WeakMap(),
+		readers: new WeakMap(),
+		asked: new WeakMap(),
+		missed: new WeakSet(),
+		unchecked: [],
+	};
+}
+
+function fileMatchReads(
+	trace: MatchTrace,
+	element: Element,
+	reads: unknown[],
+): void {
+	const at = ++trace.clock;
+	trace.matched.set(element, at);
+	let rule: ParsedCSSRule | null = null;
+	for (let index = 0; index < reads.length; index += 2) {
+		const node = reads[index] as Node;
+		const read = reads[index + 1] as string;
+		if (read === "rule") {
+			rule = node as unknown as ParsedCSSRule;
+			continue;
+		}
+		let byRead = trace.readers.get(node);
+		if (byRead === undefined) {
+			trace.readers.set(node, (byRead = new Map()));
+		}
+		let readers = byRead.get(read);
+		if (readers === undefined) {
+			byRead.set(read, (readers = new Map()));
+		}
+		readers.set(element, [at, rule]);
+	}
+}
+
+function stepsAbove(node: Node): Node | null {
+	const parent = node.parentNode as Node | null;
+	return parent ?? (isShadowRoot(node) ? node.host as unknown as Node : null);
+}
+
+// A rule the ancestor filter rejects reads, of the document, only the
+// classes and ids above the element. Matched anyway, it names them.
+function traceFilteredRule(
+	cascade: Cascade,
+	element: Element,
+	rule: ParsedCSSRule,
+	root: Node,
+): void {
+	const reads = cascade.trace!.reads!;
+	const from = reads.length;
+	const kept = {hasAsked: cascade.hasAsked, hasResults: cascade.hasResults};
+	cascade.hasAsked = new WeakMap();
+	cascade.hasResults = null;
+	let matches: boolean;
+	try {
+		matches = isRuleMatch(element, rule, root);
+	} finally {
+		Object.assign(cascade, kept);
+	}
+	const read = reads.splice(from);
+	for (let index = 0; index < read.length; index += 2) {
+		const name = read[index + 1] as string;
+		if (name[0] !== "." && name[0] !== "#") {
+			continue;
+		}
+		for (
+			let above = stepsAbove(element as unknown as Node);
+			above !== null;
+			above = stepsAbove(above)
+		) {
+			if (above === read[index]) {
+				reads.push(above, name);
+				break;
+			}
+		}
+	}
+	if (matches) {
+		throw new Error("The ancestor filter rejected a rule that matches");
+	}
+}
+
+// The rules the element matches now, asked without a trace or an answer
+// kept.
+function matchUntraced(cascade: Cascade, element: Element): ParsedCSSRule[] {
+	const trace = cascade.trace!;
+	const kept = {hasAsked: cascade.hasAsked, hasResults: cascade.hasResults};
+	const reads = trace.reads;
+	trace.reads = null;
+	const outer = beginMatchReads(null);
+	cascade.hasAsked = new WeakMap();
+	cascade.hasResults = null;
+	try {
+		return getMatchingRules(cascade, element);
+	} finally {
+		Object.assign(cascade, kept);
+		trace.reads = reads;
+		endMatchReads(outer);
+	}
+}
+
+function holdsRules(
+	slots: Slots<ComputedStyleDeclaration>,
+	rules: ParsedCSSRule[],
+): ParsedCSSRule | null | undefined {
+	const held = slots.cssRules.filter((rule) => "selector" in rule) as
+		ParsedCSSRule[];
+	for (let index = 0; index < Math.max(held.length, rules.length); index++) {
+		if (held[index] !== rules[index]) {
+			return held[index] ?? rules[index] ?? null;
+		}
+	}
+	return undefined;
+}
+
+function describeComplex(complex: CompiledComplex, relative = false): string {
+	let text = "";
+	complex.compounds.forEach((compound, index) => {
+		if (index > 0) {
+			const combinator = complex.combinators[index - 1];
+			text += combinator === " " ? " " : ` ${combinator} `;
+		}
+		if (relative && index === 0) {
+			return;
+		}
+		text +=
+			(compound.tag === null ? "" : "t") +
+			"#i".repeat(compound.ids.length) +
+			".c".repeat(compound.classes.length) +
+			"[a]".repeat(compound.attributes.length) +
+			compound.pseudoClasses.map((pseudoClass) =>
+				`:${pseudoClass.name}` + (pseudoClass.args.length > 0
+					? `(${
+						pseudoClass.args.map((argument) =>
+							describeComplex(argument, pseudoClass.name === "has"))
+							.join(", ")
+					})`
+					: "")).join("") +
+			(compound.pseudoElement === null
+				? ""
+				: `::${compound.pseudoElement.name}`) || "*";
+	});
+	return text.trim() +
+		(complex.pseudoElement === null ? "" : `::${complex.pseudoElement.name}`);
+}
+
+function describeElement(element: Element): string {
+	return `${element.localName}${element.id ? `#${element.id}` : ""}${
+		[...element.classList].map((name) => `.${name}`).join("")
+	}`;
+}
+
+const STATES_NO_ATTRIBUTE_SETS = new Set([
+	":hover",
+	":active",
+	":focus",
+	":focus-visible",
+	":focus-within",
+	":empty",
+	":first-child",
+	":last-child",
+	":only-child",
+	":nth-child",
+	":nth-last-child",
+	":first-of-type",
+	":last-of-type",
+	":only-of-type",
+	":nth-of-type",
+	":nth-last-of-type",
+]);
+
+function changeReaches(
+	change: TracedChange,
+	read: string,
+	prefix: string,
+): boolean {
+	switch (change.kind) {
+		case "children":
+			return prefix === ""
+				? read.startsWith("kids:") || read === "empty"
+				: prefix !== "child:" && read === "*";
+		case "text":
+			return read === (prefix === "" ? "empty" : ":empty");
+		case "state":
+			return change.reads.has(read);
+		default:
+			return read === "@*" ||
+				change.reads.has(read) ||
+				(read[0] === ":" &&
+					change.reads.has(":*") &&
+					!STATES_NO_ATTRIBUTE_SETS.has(read));
+	}
+}
+
+// Whether a child that came or went changes where the reader stands, as
+// the test that read it counts.
+function standsWhereChanged(
+	record: MutationRecord,
+	read: string,
+	reader: Element,
+): boolean {
+	if (read === "empty" || reader.parentNode !== record.target) {
+		return true;
+	}
+	const {previousSibling, nextSibling, target} = record;
+	if (
+		(previousSibling !== null && previousSibling.parentNode !== target) ||
+		(nextSibling !== null && nextSibling.parentNode !== target)
+	) {
+		return true;
+	}
+	switch (read) {
+		case "kids:end":
+			return nextSibling === null ||
+				(reader.compareDocumentPosition(nextSibling) & 4) !== 0;
+		case "kids:start":
+			return previousSibling === null ||
+				(previousSibling.compareDocumentPosition(reader) & 4) !== 0;
+		case "kids:prev":
+			// Only the element right after the change has another before it.
+			for (let node = nextSibling; node !== null; node = node.nextSibling) {
+				if (getNodeType(node) === ELEMENT_NODE) {
+					return node === reader;
+				}
+			}
+			return false;
+		default:
+			for (
+				let node = previousSibling; node !== null; node = node.previousSibling
+			) {
+				if (getNodeType(node) === ELEMENT_NODE) {
+					return node === reader;
+				}
+			}
+			return false;
+	}
+}
+
+function forEachReader(
+	trace: MatchTrace,
+	change: TracedChange,
+	visit: (
+		reader: Element,
+		read: string,
+		traced: TracedRead,
+		anchor: Element | null,
+	) => void,
+): void {
+	const visitAt = (node: Node, prefix: string): void => {
+		const byRead = trace.readers.get(node);
+		if (byRead === undefined) {
+			return;
+		}
+		for (const [read, readers] of byRead) {
+			const prefixed = /^(?:under|after|child):/.exec(read)?.[0] ?? "";
+			if (
+				prefixed !== prefix ||
+				!changeReaches(change, read.slice(prefix.length), prefix)
+			) {
+				continue;
+			}
+			for (const [reader, traced] of readers) {
+				if (
+					prefix === "" &&
+					change.kind === "children" &&
+					!standsWhereChanged(change.record!, read, reader)
+				) {
+					continue;
+				}
+				visit(
+					reader,
+					read,
+					traced,
+					prefix === "under:" || prefix === "after:" ? node as Element : null,
+				);
+			}
+		}
+	};
+	const {node} = change;
+	visitAt(node, "");
+	const parent = node.parentNode as Node | null;
+	if (parent !== null && change.kind !== "children") {
+		visitAt(parent, "child:");
+	}
+	if (change.kind === "children") {
+		visitAt(node, "under:");
+		for (let child = node.firstChild; child; child = child.nextSibling) {
+			visitAt(child as Node, "after:");
+		}
+	}
+	for (
+		let above: Node | null = node; above !== null; above = stepsAbove(above)
+	) {
+		if (above !== node) {
+			visitAt(above, "under:");
+		}
+		for (
+			let before = above.previousSibling;
+			before !== null;
+			before = before.previousSibling
+		) {
+			visitAt(before as Node, "after:");
+		}
+	}
+}
+
+function noteMiss(
+	kind: string,
+	rule: ParsedCSSRule | null,
+	read: string,
+	change: TracedChange,
+	reader: Element,
+): void {
+	const scope = globalThis as {
+		process?: {
+			env?: Record<string, string | undefined>;
+			pid?: number;
+			getBuiltinModule?: (id: string) => unknown;
+		};
+		termdomMisses?: Map<string, {count: number; examples: string[]}>;
+	};
+	const misses = (scope.termdomMisses ??= new Map());
+	const shape = rule === null ? "?" : describeComplex(getComplex(rule));
+	const key = `${kind}\t${shape}\t${
+		read.replace(/[.#@][^:]*$/, (name) => name[0])
+	}`;
+	let miss = misses.get(key);
+	if (miss === undefined) {
+		misses.set(key, (miss = {count: 0, examples: []}));
+	}
+	miss.count++;
+	if (kind === "live" && miss.examples.length < 4) {
+		miss.examples.push(`${change.text} -> ${describeElement(reader)}`);
+	}
+	if ((miss.count & (miss.count - 1)) !== 0) {
+		return;
+	}
+	const fs = scope.process!.getBuiltinModule?.("node:fs") as
+		{writeFileSync(path: string, text: string): void} | undefined;
+	fs?.writeFileSync(
+		`${scope.process!.env!.TERMDOM_TRACE}.${scope.process!.pid}.json`,
+		JSON.stringify([...misses], null, "\t"),
+	);
+	if (kind === "live" && scope.process!.env!.TERMDOM_TRACE_THROW) {
+		throw new Error(`Not restyled: ${key} ${change.text}`);
+	}
+}
+
+function getTracedChanges(mutations: MutationRecord[]): TracedChange[] {
+	const changes: TracedChange[] = [];
+	for (const record of mutations) {
+		const at = (_(record as never) as {tracedAt?: number}).tracedAt ?? Infinity;
+		if (record.type === "childList") {
+			changes.push({
+				node: record.target,
+				kind: "children",
+				reads: new Set(),
+				at,
+				record,
+				text: `children of ${
+					getNodeType(record.target) === ELEMENT_NODE ? describeElement(record.target as Element) : "root"
+				} +${record.addedNodes.length} -${record.removedNodes.length}`,
+			});
+		} else if (record.type === "characterData") {
+			const parent = record.target.parentNode;
+			if (parent !== null) {
+				changes.push({
+					node: parent,
+					kind: "text",
+					reads: new Set(),
+					at,
+					record,
+					text: "text",
+				});
+			}
+		} else {
+			const element = record.target as Element;
+			const name = toASCIILowercase(record.attributeName!);
+			const now = getAttributeValue(element, record.attributeName!);
+			if (record.attributeNamespace !== null || record.oldValue === now) {
+				continue;
+			}
+			const reads = new Set([`@${name}`]);
+			if (name === "class") {
+				const before = getValueTokens(record.oldValue ?? "");
+				const after = getClassTokens(element);
+				for (const token of before) {
+					if (!after.has(token)) {
+						reads.add(`.${token}`);
+					}
+				}
+				for (const token of after) {
+					if (!before.has(token)) {
+						reads.add(`.${token}`);
+					}
+				}
+			} else if (name === "id") {
+				reads.add(`#${record.oldValue}`).add(`#${now}`);
+			} else if (name !== "style" && !name.startsWith("data-")) {
+				reads.add(":*");
+			}
+			changes.push({
+				node: element,
+				kind: "attribute",
+				reads,
+				at,
+				record,
+				text: `${name} of ${describeElement(element)} from ${
+					JSON.stringify(record.oldValue)
+				}`,
+			});
+		}
+	}
+	return changes;
+}
+
+function getTracedStateChanges(
+	trace: MatchTrace,
+	elements: Iterable<Element>,
+	states: readonly string[],
+): TracedChange[] {
+	const at = ++trace.clock;
+	return Array.from(elements, (node) => ({
+		node,
+		kind: "state" as const,
+		reads: new Set(states.map((state) => `:${state}`)),
+		at,
+		record: null,
+		text: `${states.join(" ")} of ${describeElement(node)}`,
+	}));
+}
+
+// Every element whose match read what changed was restyled, matched
+// again or left to be, or it is noted as missed: live when it matches
+// other rules than its style holds, latent when the same. Then, for what
+// the trace does not follow, every style still holds the rules its
+// element matches.
+function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
+	const trace = cascade.trace;
+	if (
+		trace === null ||
+		cascade.parsing ||
+		cascade.stylesheetsDirty ||
+		cascade.appendedRules.length > 0 ||
+		cascade.rootsPending !== null
+	) {
+		return;
+	}
+	const standing = (
+		element: Element,
+	): Slots<ComputedStyleDeclaration> | undefined => {
+		const slots = cascade.computedStyleCache.get(element);
+		return slots !== undefined &&
+			element.isConnected &&
+			cascade.currentDeclarations.has(slots) &&
+			!cascade.unsettled.has(element)
+			? slots
+			: undefined;
+	};
+	changes = [...trace.unchecked, ...changes];
+	trace.unchecked = [];
+	const noted = new Set<Element>();
+	for (const change of changes) {
+		forEachReader(trace, change, (reader, read, [at, rule], anchor) => {
+			if (trace.matched.get(reader) !== at || at > change.at) {
+				return;
+			}
+			if (anchor !== null && (trace.asked.get(anchor) ?? 0) > change.at) {
+				return;
+			}
+			const slots = standing(reader);
+			if (slots === undefined || noted.has(reader)) {
+				return;
+			}
+			noted.add(reader);
+			if (trace.missed.has(slots)) {
+				return;
+			}
+			const differs = holdsRules(slots, matchUntraced(cascade, reader));
+			if (differs !== undefined) {
+				trace.missed.add(slots);
+			}
+			noteMiss(
+				differs === undefined ? "latent" : "live",
+				rule,
+				read,
+				change,
+				reader,
+			);
+		});
+	}
+	const elements: Element[] =
+		[...cascade.document.querySelectorAll("*")] as Element[];
+	for (const root of cascade.shadowRoots) {
+		elements.push(...root.querySelectorAll("*") as unknown as Element[]);
+	}
+	for (const element of elements) {
+		const slots = standing(element);
+		if (slots === undefined || noted.has(element) || trace.missed.has(slots)) {
+			continue;
+		}
+		const differs = holdsRules(slots, matchUntraced(cascade, element));
+		if (differs !== undefined && changes.length > 0) {
+			trace.missed.add(slots);
+			noteMiss("live", differs, "untraced", changes[0], element);
+		}
+	}
+}
+
 function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	// A UA shadow part IS the element its part pseudo styles. The host's
 	// ::placeholder rules cascade onto the [part="placeholder"] span.
@@ -18542,6 +19179,11 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	const matched: ParsedCSSRule[] = [];
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
+		if (import.meta.litest) {
+			if (cascade.trace !== null) {
+				cascade.trace.reads?.push(rule, "rule");
+			}
+		}
 		const pseudo = getComplex(rule).pseudoElement;
 		if (pseudo !== null) {
 			// The rule's compounds describe the slot, and its argument the
@@ -18593,6 +19235,16 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			continue;
 		}
 		const bits = ancestorBits[index];
+		if (import.meta.litest) {
+			if (
+				cascade.trace !== null &&
+				cascade.trace.reads !== null &&
+				bits !== undefined &&
+				!hasAncestorBits(filter, bits)
+			) {
+				traceFilteredRule(cascade, element, rule, rootNode);
+			}
+		}
 		if (
 			(bits === undefined || hasAncestorBits(filter, bits)) &&
 			isRuleMatch(element, rule, rootNode)
