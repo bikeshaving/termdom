@@ -84,6 +84,10 @@ export interface Options {
 
 	// Sheets of one rule, so a step's excess restyles are that rule's.
 	solo?: boolean;
+	// Rules and inline styles that mostly set what an element passes down:
+	// custom properties, inherited values and displays, under more shadow
+	// hosts with slots.
+	inherited?: boolean;
 	steps?: number;
 }
 
@@ -198,6 +202,40 @@ const DECLARATIONS = [
 	"width: 50ch",
 ];
 
+// What reaches below an element without selecting there.
+const INHERITED_DECLARATIONS = [
+	"--v: 1ch",
+	"--v: 3ch",
+	"--v: 3ch",
+	"--v: 3ch; padding-left: 1ch",
+	"color: rgb(0, 0, 255)",
+	"color: inherit",
+	"background-color: inherit",
+	"padding-left: var(--v, 0ch)",
+	"padding-left: var(--v, 0ch)",
+	"display: contents",
+	"display: contents",
+	"display: none",
+	"display: flex",
+	"display: block",
+	"visibility: hidden",
+	"list-style-type: square",
+	"text-transform: uppercase",
+];
+
+const INLINE_STYLES = [
+	"display: none",
+	"display: contents",
+	"display: flex",
+	"display: block",
+	"--v: 1ch",
+	"--v: 3ch",
+	"color: rgb(0, 0, 255)",
+	"color: inherit",
+	"--v: 2ch; color: rgb(255, 0, 0)",
+	"padding-left: var(--v, 0ch)",
+];
+
 const PSEUDO_DECLARATIONS = [
 	"content: \"*\"",
 	"content: \"+\"",
@@ -241,6 +279,7 @@ class Generator {
 	// The one rule of a solo case, when it is every shadow tree's.
 	shadowRule: string | null;
 	solo: boolean;
+	inherited: boolean;
 	constructor(seed: number) {
 		// The stream's first values barely differ between neighboring seeds.
 		this.random = new Random(Math.imul(seed, 0x9e3779b1) | 0);
@@ -253,6 +292,7 @@ class Generator {
 		this.relevant = [];
 		this.shadowRule = null;
 		this.solo = false;
+		this.inherited = false;
 	}
 
 	chance(probability: number): boolean {
@@ -370,7 +410,11 @@ class Generator {
 	}
 
 	declarations(pseudo: boolean): string {
-		const from = pseudo ? PSEUDO_DECLARATIONS : DECLARATIONS;
+		const from = pseudo
+			? PSEUDO_DECLARATIONS
+			: this.inherited && this.chance(0.6)
+				? INHERITED_DECLARATIONS
+				: DECLARATIONS;
 		const picked = [this.pick(from)];
 		if (pseudo && !picked[0].startsWith("content")) {
 			picked.unshift(this.pick(PSEUDO_DECLARATIONS.slice(0, 4)));
@@ -544,7 +588,9 @@ class Generator {
 			Array.from({
 				length: this.count([1, 2, 3, 3, 2].slice(0, max + 1)),
 			}, child);
-		const roll = this.random.next();
+		const roll = this.inherited && depth < 3 && this.chance(0.25)
+			? 0.5
+			: this.random.next();
 		if (depth >= 4 || roll < 0.3) {
 			const leaf = this.random.next();
 			if (leaf < 0.2) {
@@ -721,6 +767,14 @@ class Generator {
 		}
 		const node = this.random.int(this.nextKey + 1);
 		const other = this.random.int(this.nextKey + 1);
+		if (this.inherited && this.chance(0.3)) {
+			return {
+				kind: "attribute",
+				node,
+				name: "style",
+				value: this.chance(0.25) ? null : this.pick(INLINE_STYLES),
+			};
+		}
 		const roll = this.random.next() * 100;
 		if (roll < 20) {
 			return {kind: "class", node, name: this.pick(CLASSES)};
@@ -866,6 +920,7 @@ export function generate(seed: number, options: Options = {}): Case {
 	const generator = new Generator(seed);
 	const solo = options.solo ?? false;
 	generator.solo = solo;
+	generator.inherited = options.inherited ?? false;
 	let sheets: SheetSpec[];
 	if (!solo) {
 		sheets = Array.from(
