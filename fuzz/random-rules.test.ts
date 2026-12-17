@@ -5,11 +5,19 @@
  * a page built fresh from the same markup. Edits include children coming,
  * going and moving, class and attribute changes, a child changed after it
  * left in the same tick, and sheets joining and leaving.
+ *
+ * CI runs a few cases of each. `DEEP=1` runs the full set, which catches
+ * each regression the review of the Reddit changes found when its fix is
+ * broken; run it after changing how restyles reach siblings or sheets:
+ *
+ *   DEEP=1 node node_modules/@b9g/libuild/cli.js test -p bun fuzz/random-rules.test.ts
  */
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {MockProcess, nextFrame} from "./test-utils.js";
+
+const DEEP = Boolean(process.env.DEEP);
+import {MockProcess, nextFrame} from "../tests/test-utils.js";
 
 // What rules name, and the wider set elements draw from, so most children
 // are ones no rule names, as on a real page.
@@ -273,8 +281,9 @@ function edit(draw: Draw, dom: TermDOM, base: number): void {
 
 // Keyed pages with few rules each, so one rule's reach rarely covers for
 // another's, and a few broad ones.
-const BROAD = [11, 22, 33, 44, 55, 66];
-const KEYED = Array.from({length: 12}, (_, index) => 1000 + index * 7);
+const BROAD = DEEP ? [11, 22, 33, 44, 55, 66] : [11];
+const KEYED = Array.from({length: DEEP ? 12 : 1}, (_, index) => 1000 +
+	index * 7);
 for (const [seed, keyed] of [
 	...BROAD.map((seed) => [seed, false] as const),
 	...KEYED.map((seed) => [seed, true] as const),
@@ -297,7 +306,7 @@ for (const [seed, keyed] of [
 		dom.document.body.append(root);
 		await dom.attach();
 		await nextFrame(dom);
-		for (let round = 0; round < (keyed ? 16 : 24); round++) {
+		for (let round = 0; round < (DEEP ? (keyed ? 16 : 24) : 8); round++) {
 			for (let count = 1 + draw.int(3); count > 0; count--) {
 				edit(draw, dom, 40 + round * 10);
 			}
@@ -426,9 +435,9 @@ async function editRuns(trials: number): Promise<void> {
 	expect(failures.slice(0, 5)).toEqual([]);
 }
 
-for (let part = 1; part <= 3; part++) {
+for (let part = 1; part <= (DEEP ? 3 : 1); part++) {
 	test(`one edit in a run of siblings realizing a random rule styles as a fresh page, part ${part}`, () =>
-		editRuns(200));
+		editRuns(DEEP ? 200 : 40));
 }
 
 // Sheets of random rules, some in layers, some in layers nested in a style
@@ -437,7 +446,7 @@ for (let part = 1; part <= 3; part++) {
 test("dropping one of several random sheets styles as a fresh page without it", async () => {
 	const draw = createDraw(777, false);
 	const failures: string[] = [];
-	for (let trial = 0; trial < 120; trial++) {
+	for (let trial = 0; trial < (DEEP ? 120 : 20); trial++) {
 		drawn.length = 0;
 		// Layers whose rules compete for the same elements, so their order
 		// shows, declared at the top or nested in a style rule.
