@@ -320,6 +320,9 @@ export interface CellStyle {
 	dim?: boolean;
 	blink?: boolean;
 	overline?: boolean;
+	// Text in a fully transparent color keeps its cells and draws nothing
+	// in them, so what is under it shows.
+	invisible?: boolean;
 }
 
 interface TextMetrics {
@@ -1415,6 +1418,9 @@ export function drawText(
 	y: number,
 	style?: CellStyle,
 ): void {
+	if (style?.invisible) {
+		return;
+	}
 	let currentX = x;
 
 	if (PRINTABLE_ASCII.test(text)) {
