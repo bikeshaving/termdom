@@ -40,6 +40,7 @@ import * as CSSValues from "./cssvalues.ts";
 import {
 	appendChildNode,
 	beginReactions,
+	changedSinceLeaving,
 	constructInternal,
 	dispatchAsUserAgent,
 	Document as DOMDocument,
@@ -8520,6 +8521,15 @@ export class Cascade {
 		syncPendingRoots(this);
 
 		for (const [parent, from] of batch.changedParents) {
+			// A node changed after it left has keys now that are not the ones
+			// it had as a child.
+			const changed = batch.changedChildren.get(parent);
+			if (
+				changed !== undefined &&
+				changed.nodes.some((node) => changedSinceLeaving(node))
+			) {
+				changed.after = null;
+			}
 			invalidateChildren(this, parent, from, batch.changedChildren.get(parent));
 		}
 		// What left the document is let go: elements given a pseudo-element,
@@ -12757,7 +12767,12 @@ function holdsOnlyStyleRules(
 			if (!holdsOnlyStyleRules(rule)) {
 				return false;
 			}
-		} else if (!implementsInterface(rule, CSSStyleRule)) {
+		} else if (implementsInterface(rule, CSSStyleRule)) {
+			// A style rule's nested rules may declare a layer.
+			if (!holdsOnlyStyleRules(rule)) {
+				return false;
+			}
+		} else if (!(rule instanceof CSSNestedDeclarations)) {
 			return false;
 		}
 	}
@@ -16672,7 +16687,16 @@ function indexReachingKeys(
 			if (reachesUnder) {
 				addSiblingKeys(index.descendants, complex, nested, i);
 			}
-			if (testsSiblingsWhereItStands(nested)) {
+			// After a compound that tests where it stands, or one that itself
+			// follows a sibling combinator, the anchor can change its match
+			// with no change to its own keys, as `i:first-child + u` and `.a
+			// + i + u` do when something before `i` comes or goes.
+			const chained =
+				i > 0 &&
+				isSiblingCombinator(complex.combinators[i - 1]) &&
+				(testsSiblingsWhereItStands(compounds[i - 1]) ||
+					(i > 1 && isSiblingCombinator(complex.combinators[i - 2])));
+			if (chained || testsSiblingsWhereItStands(nested)) {
 				addSiblingKeys(index.structural, complex, nested, i);
 				if (reachesUnder) {
 					addSiblingKeys(index.structuralDescendants, complex, nested, i);
