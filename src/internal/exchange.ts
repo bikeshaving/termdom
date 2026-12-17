@@ -1776,9 +1776,10 @@ export async function negotiateColorScheme(
 /**
  * Whether the terminal draws kitty graphics through Unicode
  * placeholders, and whether it is tmux. It answers the protocol's query,
- * and names itself in XTVERSION as one of the terminals known to draw
- * placeholders: others that answer the query, such as WezTerm and
- * Konsole, place images only at the cursor. tmux answers for itself, and
+ * and either names itself in XTVERSION as a terminal known to draw
+ * placeholders or passes the probe: others that answer the query, such
+ * as WezTerm and Konsole, place images only at the cursor, and the
+ * probe sees the cursor move. tmux answers for itself, and
  * negotiateKittyGraphicsInTmux asks the terminal it runs in. What is
  * answered after the wait updates exchange.kittyGraphics and is announced
  * as graphicschange.
