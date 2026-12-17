@@ -10,11 +10,11 @@ import {expect, test} from "@b9g/libuild/test";
 import {TermDOM} from "../src/index.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
-// The sibling index names a compound by the keys written anywhere in it,
+// The sibling index named a compound by the keys written anywhere in it,
 // and those inside :has() name what is under the element, so the element
-// is taken for one no sibling test reads. A color would hide it: the root
+// was taken for one no sibling test reads. A color would hide it: the root
 // matches the rule too, and passes its color down.
-test.todo(":has(.x):first-child stops matching when a sibling comes before it", async () => {
+test(":has(.x):first-child stops matching when a sibling comes before it", async () => {
 	const dom = new TermDOM({transport: new MockProcess().transport});
 	dom.document.head.innerHTML =
 		"<style>:has(.x):first-child { background-color: rgb(255, 0, 0) }</style>";

@@ -17032,6 +17032,25 @@ function getNestedCompounds(compound: CompiledCompound): CompiledCompound[] {
 	return nested;
 }
 
+// The compounds written in the arguments, at any depth, that are inside
+// a :has().
+function addCompoundsUnder(
+	found: Set<CompiledCompound>,
+	args: CompiledComplex[],
+	inside: boolean,
+): void {
+	for (const argument of args) {
+		for (const compound of argument.compounds) {
+			if (inside) {
+				found.add(compound);
+			}
+			for (const {name, args: inner} of compound.pseudoClasses) {
+				addCompoundsUnder(found, inner, inside || name === "has");
+			}
+		}
+	}
+}
+
 // What compound `index` of a selector names, the pseudo-classes written
 // after the pseudo-element it ends with included.
 function getWrittenCompounds(
@@ -17247,8 +17266,15 @@ function addSiblingKeys(
 		}
 		return;
 	}
-	const keys = getNamedKeys(nested);
-	const tags = nested.flatMap((compound) => compound.tag ?? []);
+	const insideHas = new Set<CompiledCompound>();
+	for (const {name, args} of complex.compounds[index].pseudoClasses) {
+		addCompoundsUnder(insideHas, args, name === "has");
+	}
+	// What a :has() argument names is under the element or after it, and
+	// describes neither it nor its siblings.
+	const written = nested.filter((compound) => !insideHas.has(compound));
+	const keys = getNamedKeys(written);
+	const tags = written.flatMap((compound) => compound.tag ?? []);
 	if (!describesAnyElement(nested) && (tags.length > 0 || keys.length > 0)) {
 		for (const key of [...tags, ...keys]) {
 			addKey(target.keys, key);
