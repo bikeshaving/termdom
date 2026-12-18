@@ -7888,29 +7888,7 @@ function reachesHost(rule: ParsedCSSRule): boolean {
 // match, and for a subject that selects through a pseudo-element, whose
 // names describe another element.
 function getSubjectTag(rule: ParsedCSSRule): string | undefined {
-	const complex = getComplex(rule);
-	const subject = complex.compounds[complex.compounds.length - 1];
-	return subject.pseudoElement === null
-		? (getRequiredTag(subject) ?? undefined)
-		: undefined;
-}
-
-// `:where(svg)` requires its name as `svg` does.
-function getRequiredTag(compound: CompiledCompound): string | null {
-	if (compound.tag !== null) {
-		return compound.tag;
-	}
-	for (let index = 0; index < compound.pseudoClasses.length; index++) {
-		const {name, args} = compound.pseudoClasses[index];
-		if (
-			(name === "is" || name === "where") &&
-			args.length === 1 &&
-			args[0].compounds.length === 1
-		) {
-			return getRequiredTag(args[0].compounds[0]);
-		}
-	}
-	return null;
+	return getRuleFiling(getComplex(rule)).subjectTag;
 }
 
 function isScopeRootMatch(
@@ -13540,7 +13518,8 @@ function getKeyHolderTest(
 	const tags = new Set<string>();
 	let root = false;
 	for (const rule of rules) {
-		const key = getSubjectKey(rule);
+		const filing = getRuleFiling(getComplex(rule));
+		const key = filing.subjectKey;
 		if (key !== undefined) {
 			if (key === ":root") {
 				root = true;
@@ -13553,10 +13532,7 @@ function getKeyHolderTest(
 			}
 			continue;
 		}
-		const tag = getSubjectTag(rule);
-		const alternatives = tag === undefined
-			? getSubjectTagAlternatives(getComplex(rule))
-			: [tag];
+		const alternatives = filing.subjectTags;
 		if (alternatives === null) {
 			return null;
 		}
@@ -18207,11 +18183,7 @@ export function getCandidateReadCounts(
 // a class it requires, as "#id" or ".class", or with neither and no
 // element name, an attribute, as "[name]", which files the rule where only
 // elements with it look. Undefined when it requires none of them.
-function getSubjectKey(rule: ParsedCSSRule): string | undefined {
-	const complex = getComplex(rule);
-	const required = getRequiredKeys(
-		complex.compounds[complex.compounds.length - 1],
-	);
+function getSubjectKey(required: RequiredKeys): string | undefined {
 	return required.root
 		? ":root"
 		: required.ids.length > 0
@@ -18225,32 +18197,27 @@ function getSubjectKey(rule: ParsedCSSRule): string | undefined {
 
 const MAX_CANDIDATE_LISTS = 4096;
 
-// The names one of which a subject like `:where(td, th)` requires, or
-// null when it requires none of a list.
-function getSubjectTagAlternatives(complex: CompiledComplex): string[] | null {
-	const subject = complex.compounds[complex.compounds.length - 1];
+// The names one of which a subject like `:where(td, th)` requires, one
+// for each way it can match, or null when a way requires none.
+function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 	if (subject.pseudoElement !== null) {
 		return null;
 	}
-	for (const {name, args} of subject.pseudoClasses) {
-		if ((name !== "is" && name !== "where") || args.length < 2) {
-			continue;
+	const ways = getSiblingPlaces(subject).ways;
+	if (ways === null) {
+		return null;
+	}
+	const tags: string[] = [];
+	for (const {required} of ways) {
+		const tag = required.find((key) => !/^[.#[:]/.test(key));
+		if (tag === undefined) {
+			return null;
 		}
-		const tags: string[] = [];
-		for (const argument of args) {
-			const tag = argument.compounds.length === 1
-				? getRequiredTag(argument.compounds[0])
-				: null;
-			if (tag === null) {
-				break;
-			}
+		if (!tags.includes(tag)) {
 			tags.push(tag);
 		}
-		if (tags.length === args.length) {
-			return tags;
-		}
 	}
-	return null;
+	return tags;
 }
 
 // What a selector is filed under, which the index is built from each time
@@ -18261,8 +18228,31 @@ const ruleFilings = new WeakMap<
 		ancestorBits: Uint32Array | undefined;
 		subjectKey: string | undefined;
 		subjectTag: string | undefined;
+		// The tag or the alternatives, or null when any name could match.
+		subjectTags: string[] | null;
 	}
 >();
+
+function getRuleFiling(complex: CompiledComplex) {
+	let filing = ruleFilings.get(complex);
+	if (filing === undefined) {
+		const subject = complex.compounds[complex.compounds.length - 1];
+		const required = getRequiredKeys(subject);
+		const subjectTag = subject.pseudoElement === null
+			? (required.tag ?? undefined)
+			: undefined;
+		filing = {
+			ancestorBits: getAncestorBits(complex),
+			subjectKey: getSubjectKey(required),
+			subjectTag,
+			subjectTags: subjectTag === undefined
+				? getSubjectTagAlternatives(subject)
+				: [subjectTag],
+		};
+		ruleFilings.set(complex, filing);
+	}
+	return filing;
+}
 
 // Files the rule at a position, and returns its ancestor bits.
 function fileRule(
@@ -18273,15 +18263,7 @@ function fileRule(
 	const complex = getComplex(rule);
 	const pseudo = complex.pseudoElement !== null;
 	const host = reachesHost(rule);
-	let filing = ruleFilings.get(complex);
-	if (filing === undefined) {
-		filing = {
-			ancestorBits: getAncestorBits(complex),
-			subjectKey: getSubjectKey(rule),
-			subjectTag: getSubjectTag(rule),
-		};
-		ruleFilings.set(complex, filing);
-	}
+	const filing = getRuleFiling(complex);
 	const bits = pseudo || host || rule.scopes ? undefined : filing.ancestorBits;
 	let filed: RuleBuckets = index;
 	if (rule.scope !== undefined) {
@@ -18312,7 +18294,7 @@ function fileRule(
 			? toASCIILowercase(subjectKey)
 			: subjectKey;
 	if (key === undefined) {
-		const tags = getSubjectTagAlternatives(complex);
+		const tags = filing.subjectTags;
 		if (tags === null) {
 			(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
 				.push(position);

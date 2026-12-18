@@ -70,6 +70,11 @@ const simple = fc.oneof(
 		":nth-last-child(1 of :has(:checked))",
 		":is(:has(> .c) *)",
 		":not(:has(.a) + *)",
+		// A name the subject requires through the last compound of an
+		// argument, or through what a count matches.
+		":is(.a span)",
+		":is(li, .c p)",
+		":nth-child(1 of button)",
 	),
 );
 

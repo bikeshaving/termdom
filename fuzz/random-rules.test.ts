@@ -56,6 +56,11 @@ const PSEUDOS = [
 	":is(:has(.a), .b)",
 	":nth-child(1 of :has(.b))",
 	":is(:has(> .c) *)",
+	// A name the subject requires through the last compound of an
+	// argument, or through what a count matches.
+	":is(.a b)",
+	":is(b, .c i)",
+	":nth-child(1 of i)",
 ];
 // Rules that key every compound, so changes take the precise paths
 // rather than the walk a rule naming any element forces.
