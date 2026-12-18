@@ -10968,9 +10968,9 @@ function getSiblingTargets(
 	cascade: Cascade,
 	element: Element,
 	states: readonly string[],
-): RequiredKeys[] | null {
+): ElementKeys[] | null {
 	parseStylesheetsIfStale(cascade);
-	const targets: RequiredKeys[] = [];
+	const targets: ElementKeys[] = [];
 	for (const state of states) {
 		for (const anchor of cascade.summary.siblingPseudoClasses.get(state) ??
 			[]) {
@@ -10978,7 +10978,7 @@ function getSiblingTargets(
 				if (anchor.siblingTarget === undefined) {
 					return null;
 				}
-				targets.push(anchor.siblingTarget);
+				targets.push(...anchor.siblingTarget);
 			}
 		}
 	}
@@ -14978,7 +14978,7 @@ function earlierChild(
 function invalidateLaterSiblings(
 	cascade: Cascade,
 	element: Element,
-	targets: readonly RequiredKeys[] | null = null,
+	targets: readonly ElementKeys[] | null = null,
 ): void {
 	if (!getSiblingRuleIndex(cascade, element)?.reachesSiblings) {
 		return;
@@ -17053,58 +17053,59 @@ interface StateAnchor {
 	// For a state tested on a rule's subject: the rule reaches below it
 	// only through what the subject passes down.
 	passes?: boolean;
-	tag: string | null;
-	classes: string[];
-	ids: string[];
-	attributes: string[];
-	// For a compound that names nothing of its own but an :is() or
-	// :where() of several, as `:is(.a, .b):hover`, the keys of each: the
-	// element has one of them.
-	anyOf?: RequiredKeys[];
+	// The keys of each way the compound can match: the element has every
+	// key of one.
+	ways: ElementKeys[];
 	// The ancestor filter bits of the compounds left of it in the rule.
 	ancestorBits?: Uint32Array;
-	// For a state before a sibling combinator, the keys of the compound
-	// after it, which a later sibling must have to be styled through it.
-	siblingTarget?: RequiredKeys;
+	// For a state before a sibling combinator, the keys of each way the
+	// compound after it can match, one of which a later sibling must have
+	// to be styled through it.
+	siblingTarget?: ElementKeys[];
 }
 
 function getStateAnchor(nested: CompiledCompound[]): StateAnchor {
 	const names = getPseudoClassNames(nested);
-	const keys = getRequiredKeys(nested[0]);
-	const anchor: StateAnchor = {
+	const ways = getKeysByWay(nested[0]);
+	return {
 		anyElement:
-			writesNestedCombinator(nested) || names.includes("host-context"),
+			ways === null ||
+			writesNestedCombinator(nested) ||
+			names.includes("host-context"),
 		host: names.includes("host"),
-		...keys,
+		ways: ways ?? [],
 	};
-	if (!namesAnyKey(keys)) {
-		const anyOf = getAlternativeKeys(nested[0]);
-		if (anyOf !== null) {
-			anchor.anyOf = anyOf;
-		}
-	}
-	return anchor;
 }
 
-function namesAnyKey(keys: RequiredKeys): boolean {
+// The keys an element has on each way it can match the compound, or null
+// past the bound on ways.
+function getKeysByWay(compound: CompiledCompound): ElementKeys[] | null {
+	const {ways} = getSiblingPlaces(compound);
+	if (ways === null) {
+		return null;
+	}
+	return ways.map((way) => {
+		const keys: ElementKeys = {tag: null, classes: [], ids: [], attributes: []};
+		for (const key of way.required) {
+			if (key.startsWith(".")) {
+				keys.classes.push(key.slice(1));
+			} else if (key.startsWith("#")) {
+				keys.ids.push(key.slice(1));
+			} else if (key.startsWith("[")) {
+				keys.attributes.push(key.slice(1, -1));
+			} else {
+				keys.tag ??= key;
+			}
+		}
+		return keys;
+	});
+}
+
+function namesAnyKey(keys: ElementKeys): boolean {
 	return keys.tag !== null ||
 		keys.classes.length > 0 ||
 		keys.ids.length > 0 ||
 		keys.attributes.length > 0;
-}
-
-// The keys of each argument of the compound's first :is() or :where() of
-// several, by its last compound, which is the element's own, or null when
-// one names none.
-function getAlternativeKeys(compound: CompiledCompound): RequiredKeys[] | null {
-	for (const {name, args} of compound.pseudoClasses) {
-		if ((name === "is" || name === "where") && args.length > 1) {
-			const keys = args.map((argument) =>
-				getRequiredKeys(argument.compounds.at(-1)!));
-			return keys.every(namesAnyKey) ? keys : null;
-		}
-	}
-	return null;
 }
 
 const LOGICAL_PSEUDO_CLASSES = new Set([
@@ -17329,11 +17330,14 @@ function testsSiblingsWhereItStands(nested: CompiledCompound[]): boolean {
 	return false;
 }
 
-interface RequiredKeys {
+interface ElementKeys {
 	tag: string | null;
 	classes: string[];
 	ids: string[];
 	attributes: string[];
+}
+
+interface RequiredKeys extends ElementKeys {
 	root: boolean;
 }
 
@@ -17385,42 +17389,22 @@ function couldAnchor(element: Element, anchor: StateAnchor): boolean {
 	if (anchor.host && getShadowRoot(element) === null) {
 		return false;
 	}
-	return hasRequiredKeys(element, anchor) &&
-		(anchor.anyOf === undefined ||
-			anchor.anyOf.some((keys) => hasRequiredKeys(element, keys)));
+	const ways = anchor.ways;
+	for (let index = 0; index < ways.length; index++) {
+		if (hasRequiredKeys(element, ways[index])) {
+			return true;
+		}
+	}
+	return false;
 }
 
-function hasRequiredKeys(
-	element: Element,
-	keys: Omit<RequiredKeys, "root">,
-): boolean {
+function hasRequiredKeys(element: Element, keys: ElementKeys): boolean {
 	return (
 		(keys.tag === null || keys.tag === getLocalName(element)) &&
 		keys.classes.every((name) => getClassTokens(element).has(name)) &&
 		keys.ids.every((id) => element.id === id) &&
 		keys.attributes.every((name) => hasAttributeByName(element, name))
 	);
-}
-
-// The keys getRequiredKeys finds, in the form namesSibling reads, for a
-// compound that describes the element it matches. One that selects
-// through a pseudo-element, or may match a featureless host, gives none.
-function getSiblingRequiredKeys(compound: CompiledCompound): string[] {
-	if (
-		compound.origin !== null ||
-		compound.pseudoElement !== null ||
-		compound.host ||
-		getPseudoClassNames([compound]).some((name) => name.startsWith("host"))
-	) {
-		return [];
-	}
-	const required = getRequiredKeys(compound);
-	return [
-		...(required.tag === null ? [] : [required.tag]),
-		...required.classes.map((name) => `.${name}`),
-		...required.ids.map((name) => `#${name}`),
-		...required.attributes.map((name) => `[${name}]`),
-	];
 }
 
 const READS_WHERE_IT_STANDS =
@@ -17740,7 +17724,7 @@ function indexReachingKeys(
 	const subjectCompound = complex.compounds[count - 1];
 	const stateReach: StateAnchor | null =
 		subject.anyElement ||
-		getSiblingRequiredKeys(subjectCompound).length === 0
+		getKeysOfWays(getSiblingPlaces(subjectCompound)) === null
 			? null
 			: {
 				...subject,
@@ -17802,11 +17786,11 @@ function indexReachingKeys(
 					reachesAny ||
 						isSiblingCombinator(complex.combinators[i + 1])
 						? null
-						: getRequiredKeys(complex.compounds[i + 1]);
+						: getKeysByWay(complex.compounds[i + 1]);
 				addStateAnchor(
 					cascade.summary.siblingPseudoClasses,
 					name,
-					target !== null && namesAnyKey(target)
+					target !== null && target.every(namesAnyKey)
 						? {...named, siblingTarget: target}
 						: named,
 				);
@@ -17880,9 +17864,12 @@ function addReachingAttribute(
 	const reach: AttributeReach = {
 		anchor: {
 			...anchor,
-			classes: name === "class" ? [] : anchor.classes,
-			ids: name === "id" ? [] : anchor.ids,
-			attributes: [],
+			ways: anchor.ways.map((keys) => ({
+				tag: keys.tag,
+				classes: name === "class" ? [] : keys.classes,
+				ids: name === "id" ? [] : keys.ids,
+				attributes: [],
+			})),
 		},
 		subjects,
 	};

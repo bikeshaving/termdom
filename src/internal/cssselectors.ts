@@ -2478,9 +2478,13 @@ const SIBLING_READS: Readonly<Record<string, number>> = {
 	empty: NO_CHILDREN,
 };
 
-/** One way a compound can match: the keys its element then has, and whether its siblings were read. */
+/**
+ * One way a compound can match: keys that name its element, every key the
+ * element then has, and whether its siblings were read.
+ */
 export interface MatchWay {
 	keys: string[];
+	required: string[];
 	reads: boolean;
 }
 
@@ -2602,7 +2606,7 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	}
 	const places: SiblingPlaces = {
 		bits: 0,
-		ways: [{keys, reads: false}],
+		ways: [{keys, required: [...keys], reads: false}],
 		others: [],
 		described:
 			compound.origin === null &&
@@ -2692,6 +2696,7 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 							keys: inner.length === 1 && !name.startsWith("nth-")
 								? [...outer.keys, ...way.keys]
 								: outer.keys.length > 0 ? outer.keys : way.keys,
+							required: [...outer.required, ...way.required],
 							reads: outer.reads || way.reads,
 						});
 					}

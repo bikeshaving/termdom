@@ -40,3 +40,38 @@ test(":where(.c, :empty) ~ .a restyles when the empty one is filled", async () =
 	await nextFrame(dom);
 	await dom.dispose();
 });
+
+test("a state on a compound with alternatives reaches from each way and to each", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	dom.document.head.innerHTML = `<style>
+		.a:is(.b, #x):focus .s { background-color: rgb(255, 0, 0) }
+		:nth-child(1 of .a):focus + :is(.b, i) { color: rgb(0, 0, 255) }
+	</style>`;
+	dom.document.body.innerHTML = `
+		<div class=a tabindex=0><s class=s>one</s></div>
+		<div class="a b" tabindex=0><s class=s>two</s></div>
+		<div class=a id=x tabindex=0><s class=s>three</s></div>
+		<i>after</i>`;
+	await dom.attach();
+	await nextFrame(dom);
+	const boxes = [...dom.document.querySelectorAll<HTMLElement>("div")];
+	const read = (): string[] =>
+		[...dom.document.querySelectorAll(".s")].map((each) =>
+			dom.window.getComputedStyle(each).backgroundColor);
+	const clear = "rgba(0, 0, 0, 0)";
+	const red = "rgb(255, 0, 0)";
+	boxes[0].focus();
+	expect(read()).toEqual([clear, clear, clear]);
+	expect(dom.window.getComputedStyle(boxes[1]).color).toBe("rgb(0, 0, 255)");
+	await nextFrame(dom);
+	boxes[1].focus();
+	expect(read()).toEqual([clear, red, clear]);
+	expect(dom.window.getComputedStyle(boxes[1]).color).not.toBe(
+		"rgb(0, 0, 255)",
+	);
+	await nextFrame(dom);
+	boxes[2].focus();
+	expect(read()).toEqual([clear, clear, red]);
+	await nextFrame(dom);
+	await dom.dispose();
+});

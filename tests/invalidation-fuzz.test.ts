@@ -50,6 +50,14 @@ const simple = fc.oneof(
 		":is(div [class~=\"b\"])",
 		":is([class~=\"c\"] *, .a [class])",
 		":not(p [class~=\"a\"])",
+		// Alternatives beside keys of the compound's own, nested, and of
+		// what a count matches.
+		".a:is(.b, #x)",
+		":is(:is(.a, .b))",
+		":is(.b, .c):hover",
+		".c:is(.a, [data-k]):focus",
+		":nth-child(1 of .a)",
+		":nth-last-child(1 of .b):checked",
 	),
 );
 
