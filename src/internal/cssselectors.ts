@@ -2497,6 +2497,9 @@ export interface MatchWay {
  * is reached through.
  */
 export interface SiblingPlaces extends NamesRead {
+	// Under test, every read a match can make, by where the node read
+	// stands from the compound's element.
+	reads: PlacedRead[];
 	bits: number;
 	ways: MatchWay[] | null;
 	others: Array<string[] | null>;
@@ -2505,6 +2508,133 @@ export interface SiblingPlaces extends NamesRead {
 	// argument that is not :has()'s, and of the siblings a count matches.
 	anchors: NamesRead;
 	counted: NamesRead;
+}
+
+/**
+ * Where a node a match reads stands from the element matched: the element
+ * itself, an ancestor or a host above it, a sibling before it, what is
+ * under it or after it among its siblings, which only a :has() on it
+ * reads, any sibling, which an `of S` list reads, the slot it is assigned
+ * to or what is above that, and anywhere else. `under-left` and
+ * `after-left` are for a node reached by a step up from one under or
+ * after the element, which may be under it still or above it.
+ */
+export type ReadPlace =
+	"self" |
+	"above" |
+	"before" |
+	"under" |
+	"after" |
+	"siblings" |
+	"slot" |
+	"anywhere" |
+	"under-left" |
+	"after-left";
+
+/**
+ * A read of a node at a place: `.name`, `#name` and `@name` for a class,
+ * an id and an attribute, `:name` for a state, `kids:` and `empty` for
+ * where the node stands among its siblings and whether it has children,
+ * and `*` for whatever comes or goes there.
+ */
+export interface PlacedRead {
+	place: ReadPlace;
+	read: string;
+}
+
+// The pseudo-classes whose arguments are asked of the element itself, or
+// for :has() of what is under it or after it.
+const ARGUMENTS_READ = new Set([
+	"is",
+	"where",
+	"matches",
+	"-moz-any",
+	"-webkit-any",
+	"not",
+	"host",
+	"host-context",
+	"has",
+]);
+
+const PLACE_READS: Readonly<Record<string, readonly string[]>> = {
+	"first-child": ["kids:prev"],
+	"last-child": ["kids:next"],
+	"only-child": ["kids:prev", "kids:next"],
+	"nth-child": ["kids:start"],
+	"nth-last-child": ["kids:end"],
+	"first-of-type": ["kids:start"],
+	"nth-of-type": ["kids:start"],
+	"last-of-type": ["kids:end"],
+	"nth-last-of-type": ["kids:end"],
+	"only-of-type": ["kids:start", "kids:end"],
+	empty: ["empty"],
+};
+
+/**
+ * What a pseudo-class reads of the element it is tested on, its arguments
+ * aside: where it stands, or the state by name.
+ */
+export function getOwnReads(name: string): readonly string[] {
+	return PLACE_READS[name] ??
+		(ARGUMENTS_READ.has(name) || name === "root" || name === "scope"
+			? []
+			: [`:${name}`]);
+}
+
+/** Where a node at `inner` from an element that is at `outer` stands. */
+export function getPlaceFrom(outer: ReadPlace, inner: ReadPlace): ReadPlace {
+	if (outer === "self") {
+		return inner;
+	}
+	if (inner === "self") {
+		return outer;
+	}
+	switch (outer) {
+		case "above":
+			return inner === "above" ? "above" : "anywhere";
+		case "before":
+			return inner === "above" || inner === "before" || inner === "siblings"
+				? inner
+				: "anywhere";
+		case "siblings":
+			return inner === "above"
+				? "above"
+				: inner === "before" || inner === "siblings" ? "siblings" : "anywhere";
+		case "under":
+			return inner === "under" || inner === "after" || inner === "before"
+				? "under"
+				: inner === "above" || inner.endsWith("-left")
+					? "under-left"
+					: "anywhere";
+		case "after":
+			return inner === "under" || inner === "after"
+				? "after"
+				: inner === "above" || inner.endsWith("-left")
+					? "after-left"
+					: "anywhere";
+		case "slot":
+			return inner === "above" ? "slot" : "anywhere";
+		case "under-left":
+		case "after-left":
+			return inner === "above" ? outer : "anywhere";
+		default:
+			return "anywhere";
+	}
+}
+
+function addReadsFrom(
+	target: PlacedRead[],
+	outer: ReadPlace,
+	reads: PlacedRead[],
+): void {
+	for (const {place, read} of reads) {
+		target.push({place: getPlaceFrom(outer, place), read});
+	}
+}
+
+/** What matching the selector reads, by where it stands from the element asked. */
+export function getReadsOfComplex(complex: CompiledComplex): PlacedRead[] {
+	return getArgumentPlaces(complex, false).reads;
 }
 
 /** The class, id and attribute keys tests read, and the pseudo-classes, at any depth. */
@@ -2564,8 +2694,46 @@ function getArgumentPlaces(
 	if (isBesideCombinator(argument.combinators[last - 1])) {
 		markWaysRead(places);
 	}
+	// Each compound's reads from where it stands: for :has(), under the
+	// element or after it, and otherwise a step before or above the last
+	// for each combinator.
+	const own = places.reads;
+	const reads: PlacedRead[] = [];
+	let place: ReadPlace = "self";
+	if (import.meta.litest) {
+		if (relative) {
+			place = isBesideCombinator(argument.combinators[0]) ? "after" : "under";
+			reads.push({place, read: "*"});
+		}
+		if (!relative || last > 0) {
+			addReadsFrom(reads, place, own);
+		}
+		places.reads = reads;
+	}
+	const stood: ReadPlace[] = [];
+	if (import.meta.litest) {
+		for (let index = last; index > 0; index--) {
+			const combinator = argument.combinators[index - 1];
+			if (isBesideCombinator(combinator)) {
+				reads.push({
+					place,
+					read: combinator === "+" ? "kids:prev" : "kids:start",
+				});
+			}
+			if (!relative) {
+				place = getPlaceFrom(
+					place,
+					isBesideCombinator(combinator) ? "before" : "above",
+				);
+			}
+			stood[index - 1] = place;
+		}
+	}
 	for (let index = 0; index < last; index++) {
 		const other = getSiblingPlaces(argument.compounds[index]);
+		if (import.meta.litest && (!relative || index > 0)) {
+			addReadsFrom(reads, stood[index], other.reads);
+		}
 		places.bits |= other.bits;
 		places.others.push(...other.others);
 		addNamesRead(places, other);
@@ -2605,6 +2773,7 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		keys.push(`[${name}]`);
 	}
 	const places: SiblingPlaces = {
+		reads: [],
 		bits: 0,
 		ways: [{keys, required: [...keys], reads: false}],
 		others: [],
@@ -2617,6 +2786,14 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		anchors: {names: [], tested: []},
 		counted: {names: [], tested: []},
 	};
+	if (import.meta.litest) {
+		for (const key of places.names) {
+			places.reads.push({
+				place: "self",
+				read: key.startsWith("[") ? `@${key.slice(1, -1)}` : key,
+			});
+		}
+	}
 	for (const {name, args} of compound.pseudoClasses) {
 		places.tested.push(name);
 		const read = SIBLING_READS[name];
@@ -2627,11 +2804,29 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		if (name.startsWith("host")) {
 			places.described = false;
 		}
+		if (import.meta.litest) {
+			for (const each of getOwnReads(name)) {
+				places.reads.push({place: "self", read: each});
+			}
+		}
 		if (args.length === 0) {
 			continue;
 		}
 		const inner = args.map((argument) =>
 			getArgumentPlaces(argument, name === "has"));
+		if (import.meta.litest) {
+			// An `of S` list is asked of the siblings, and :host-context()
+			// of the host and of what is above it.
+			const counted = name === "nth-child" || name === "nth-last-child";
+			if (counted || ARGUMENTS_READ.has(name)) {
+				for (const each of inner) {
+					addReadsFrom(places.reads, counted ? "siblings" : "self", each.reads);
+					if (name === "host-context") {
+						addReadsFrom(places.reads, "above", each.reads);
+					}
+				}
+			}
+		}
 		const counts = name.startsWith("nth-");
 		if (counts) {
 			places.bits |= name.startsWith("nth-last-")
@@ -2711,6 +2906,28 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		// names nothing the element has.
 		if (inner.some(readsSiblings)) {
 			markWaysRead(places);
+		}
+	}
+	if (import.meta.litest) {
+		const through = compound.pseudoElement;
+		// What is written before ::slotted() or ::part() is tested of the
+		// slot or the host.
+		if (compound.origin !== null) {
+			const own = places.reads;
+			places.reads = [];
+			addReadsFrom(
+				places.reads,
+				through !== null && through.name === "slotted" ? "slot" : "above",
+				own,
+			);
+		}
+		if (through !== null && through.selects !== null) {
+			for (const each of through.selects.list) {
+				places.reads.push(...getReadsOfComplex(each));
+			}
+		}
+		if (through !== null && through.after !== null) {
+			places.reads.push(...getSiblingPlaces(through.after).reads);
 		}
 	}
 	return places;

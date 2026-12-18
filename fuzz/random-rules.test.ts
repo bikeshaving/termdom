@@ -49,6 +49,9 @@ const PSEUDOS = [
 	// Counts of matching siblings, which a sibling combinator may follow.
 	":nth-child(2 of .b)",
 	":nth-last-child(1 of .a)",
+	// A :has() inside another's argument.
+	":has(.c:has(.a))",
+	":has(+ .b:has(~ .c))",
 ];
 // Rules that key every compound, so changes take the precise paths
 // rather than the walk a rule naming any element forces.

@@ -58,6 +58,11 @@ const simple = fc.oneof(
 		".c:is(.a, [data-k]):focus",
 		":nth-child(1 of .a)",
 		":nth-last-child(1 of .b):checked",
+		// A :has() inside another's argument, which reads under or after
+		// what the outer one does.
+		":has(.a:has(.b))",
+		":has(+ .a:has(~ .b))",
+		":has(.c:has(+ :checked))",
 	),
 );
 

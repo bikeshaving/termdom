@@ -22,6 +22,9 @@ import {
 	endMatchReads,
 	type FilteredSiblingIndexes,
 	getKeysOfWays,
+	getOwnReads,
+	getPlaceFrom,
+	getReadsOfComplex,
 	getSiblingPlaces,
 	HAS_NOT_KEPT,
 	HAS_SIBLING,
@@ -37,6 +40,7 @@ import {
 	opensWithCombinator,
 	parsePseudoElementArgument,
 	parseSelectorList,
+	type PlacedRead,
 	READ_ABOVE,
 	READ_AFTER,
 	READ_BEFORE,
@@ -45,6 +49,7 @@ import {
 	READ_SIBLINGS,
 	READ_UNDER,
 	readingAttributesBefore,
+	type ReadPlace,
 	resolveNestedSelector,
 	selectAllCompiled,
 	type SelectorNamespaces,
@@ -18258,25 +18263,6 @@ interface CandidateRules {
 	reads?: CandidateReads;
 }
 
-// Where a node a match reads stands from the element matched: the element
-// itself, an ancestor or a host above it, a sibling before it, what is
-// under it or after it among its siblings, which only a :has() on it
-// reads, any sibling, which an `of S` list reads, the slot it is assigned
-// to or what is above that, and anywhere else. `under-left` and
-// `after-left` are for a node reached by a step up from one under or
-// after the element, which may be under it still or above it.
-type ReadPlace =
-	"self" |
-	"above" |
-	"before" |
-	"under" |
-	"after" |
-	"siblings" |
-	"slot" |
-	"anywhere" |
-	"under-left" |
-	"after-left";
-
 // What matching an element against a list of candidate rules can read of
 // the document, by where the node read stands: `.name`, `#name` and
 // `@name` for a class, an id and an attribute, `:name` for a state, and
@@ -18295,20 +18281,6 @@ interface CandidateReads {
 	places: Set<string>;
 }
 
-const PLACE_READS: Readonly<Record<string, readonly string[]>> = {
-	"first-child": ["kids:prev"],
-	"last-child": ["kids:next"],
-	"only-child": ["kids:prev", "kids:next"],
-	"nth-child": ["kids:start"],
-	"nth-last-child": ["kids:end"],
-	"first-of-type": ["kids:start"],
-	"nth-of-type": ["kids:start"],
-	"last-of-type": ["kids:end"],
-	"nth-last-of-type": ["kids:end"],
-	"only-of-type": ["kids:start", "kids:end"],
-	empty: ["empty"],
-};
-
 function addRead(reads: CandidateReads, place: ReadPlace, read: string): void {
 	if (place === "self") {
 		if (read.startsWith("kids:") || read === "empty") {
@@ -18326,146 +18298,6 @@ function addRead(reads: CandidateReads, place: ReadPlace, read: string): void {
 		reads.above.add(read);
 	}
 	reads[place].add(read);
-}
-
-// `relative` while the steps are a :has() argument's own, which stay
-// under the element or after it.
-function getPlaceBefore(place: ReadPlace, relative: boolean): ReadPlace {
-	switch (place) {
-		case "self":
-		case "before":
-			return "before";
-		case "under":
-		case "siblings":
-			return place;
-		case "after":
-			return relative ? "after" : "anywhere";
-		default:
-			return "anywhere";
-	}
-}
-
-function getPlaceAbove(place: ReadPlace, relative: boolean): ReadPlace {
-	switch (place) {
-		case "self":
-		case "before":
-		case "siblings":
-			return "above";
-		case "under":
-			return relative ? "under" : "under-left";
-		case "after":
-			return relative ? "after" : "after-left";
-		default:
-			return place;
-	}
-}
-
-// `relative` for a :has() argument, whose first compound is the anchor.
-function addComplexReads(
-	reads: CandidateReads,
-	complex: CompiledComplex,
-	place: ReadPlace,
-	relative = false,
-): void {
-	for (let index = complex.compounds.length - 1; index >= 0; index--) {
-		if (!relative || index > 0) {
-			addCompoundReads(reads, complex.compounds[index], place);
-		}
-		if (index === 0) {
-			break;
-		}
-		const combinator = complex.combinators[index - 1];
-		if (combinator === "+" || combinator === "~") {
-			addRead(reads, place, combinator === "+" ? "kids:prev" : "kids:start");
-			place = getPlaceBefore(place, relative);
-		} else {
-			place = getPlaceAbove(place, relative);
-		}
-	}
-}
-
-function addCompoundReads(
-	reads: CandidateReads,
-	compound: CompiledCompound,
-	place: ReadPlace,
-): void {
-	const through = compound.pseudoElement;
-	if (through !== null && through.selects !== null) {
-		for (const each of through.selects.list) {
-			addComplexReads(reads, each, place);
-		}
-	}
-	if (through !== null && through.after !== null) {
-		addCompoundReads(reads, through.after, place);
-	}
-	// What is written before ::slotted() or ::part() is tested of the slot
-	// or the host.
-	if (compound.origin !== null && place === "self") {
-		place = through !== null && through.name === "slotted" ? "slot" : "above";
-	}
-	for (const id of compound.ids) {
-		addRead(reads, place, `#${id}`);
-	}
-	for (const name of compound.classes) {
-		addRead(reads, place, `.${name}`);
-	}
-	for (const name of compound.attributes) {
-		addRead(reads, place, `@${name}`);
-	}
-	for (const {name, args} of compound.pseudoClasses) {
-		const places = PLACE_READS[name];
-		if (places !== undefined) {
-			for (const each of places) {
-				addRead(reads, place, each);
-			}
-		}
-		switch (name) {
-			case "is":
-			case "where":
-			case "matches":
-			case "not":
-			case "host":
-				for (const argument of args) {
-					addComplexReads(reads, argument, place);
-				}
-				break;
-			case "host-context":
-				for (const argument of args) {
-					addComplexReads(reads, argument, place);
-					addComplexReads(reads, argument, "above");
-				}
-				break;
-			case "has":
-				for (const argument of args) {
-					const across =
-						argument.combinators[0] === "+" || argument.combinators[0] === "~";
-					const below = place !== "self"
-						? "anywhere"
-						: across ? "after" : "under";
-					// Whatever comes or goes there, named or not.
-					addRead(reads, below, "*");
-					addComplexReads(reads, argument, below, true);
-				}
-				break;
-			case "nth-child":
-			case "nth-last-child":
-				for (const argument of args) {
-					addComplexReads(
-						reads,
-						argument,
-						place === "self" ? "siblings" : "anywhere",
-					);
-				}
-				break;
-			case "root":
-			case "scope":
-				break;
-			default:
-				if (places === undefined) {
-					addRead(reads, place, `:${name}`);
-				}
-		}
-	}
 }
 
 // What matching against the candidates can read, worked out once for
@@ -18495,14 +18327,14 @@ function getCandidateReads(
 		const place = pseudo === null
 			? "self"
 			: pseudo.name === "slotted" ? "slot" : "above";
-		addComplexReads(reads, complex, place);
+		addReadsAt(reads, place, getReadsOfComplex(complex));
 		if (pseudo !== null && pseudo.selects !== null) {
 			for (const each of pseudo.selects.list) {
-				addComplexReads(reads, each, "self");
+				addReadsAt(reads, "self", getReadsOfComplex(each));
 			}
 		}
 		if (pseudo !== null && pseudo.after !== null) {
-			addCompoundReads(reads, pseudo.after, "self");
+			addReadsAt(reads, "self", getSiblingPlaces(pseudo.after).reads);
 		}
 		for (const condition of rule.scopes ?? []) {
 			for (const selector of [
@@ -18511,7 +18343,7 @@ function getCandidateReads(
 				...condition.limits,
 			]) {
 				for (const each of selector.list) {
-					addComplexReads(reads, each, "above");
+					addReadsAt(reads, "above", getReadsOfComplex(each));
 				}
 			}
 		}
@@ -18525,6 +18357,16 @@ function getCandidateReads(
 	}
 	candidates.reads = reads;
 	return reads;
+}
+
+function addReadsAt(
+	reads: CandidateReads,
+	place: ReadPlace,
+	placed: PlacedRead[],
+): void {
+	for (const each of placed) {
+		addRead(reads, getPlaceFrom(place, each.place), each.read);
+	}
 }
 
 function getReadsText(reads: CandidateReads): string {
@@ -19601,29 +19443,13 @@ function noteMiss(
 	}
 }
 
-const ARGUMENT_CLASSES = new Set([
-	"is",
-	"where",
-	"matches",
-	"not",
-	"has",
-	"host",
-	"host-context",
-	"root",
-	"scope",
-]);
-
 // A read as a list of candidates names it: a pseudo-class by what it
 // reads of the document.
 function getNamedReads(read: string): readonly string[] {
 	if (read[0] !== ":") {
 		return [read];
 	}
-	const name = read.slice(1);
-	if (name === "empty") {
-		return ["empty"];
-	}
-	return PLACE_READS[name] ?? (ARGUMENT_CLASSES.has(name) ? [] : [read]);
+	return getOwnReads(read.slice(1));
 }
 
 function countPlaces(places: number): number {
@@ -19694,11 +19520,28 @@ function checkReadsNamed(
 				sets = beside ? [named.siblings, named.above] : [];
 				noted = READ_SIBLINGS;
 			} else {
-				stands = node === own ? prefix[1] : "anywhere";
-				sets = node === own
-					? [prefix[1] === "under" ? named.under : named.after]
-					: [];
-				noted = prefix[1] === "under" ? READ_UNDER : READ_AFTER;
+				// A :has() on a node the element's own reached reads under
+				// the element still, or after it.
+				stands = "anywhere";
+				if (node === own) {
+					stands = prefix[1];
+				} else if (stepsFrom(node, own)) {
+					stands = "under";
+				} else if (
+					parent !== null &&
+					(node.parentNode === parent || stepsFrom(node, parent)) &&
+					(own.compareDocumentPosition(node) &
+						own.DOCUMENT_POSITION_FOLLOWING) !==
+						0
+				) {
+					stands = "after";
+				}
+				sets = stands === "under"
+					? [named.under]
+					: stands === "after" ? [named.after] : [];
+				noted = stands === "anywhere"
+					? prefix[1] === "under" ? READ_UNDER : READ_AFTER
+					: stands === "under" ? READ_UNDER : READ_AFTER;
 			}
 		} else if (node === own) {
 			// With no parent, where it stands is filed on the element.
