@@ -66,6 +66,7 @@ import {
 	splitSelectorList,
 	takePlacesRead,
 	THROUGH_PSEUDO_ELEMENT,
+	THROUGH_SLOTTED,
 } from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
@@ -13885,44 +13886,33 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	const byAttribute: Array<
 		{compound: CompiledCompound; required: RequiredKeys}
 	> = [];
-	// A :has() argument's own compounds test what is under or beside the
-	// anchor, whose class changes its anchors answer for.
-	const ofHas = new Set<CompiledCompound>();
 	let opaque = rule.scopes !== undefined;
-	for (let index = 0; index < complex.compounds.length; index++) {
-		const own = complex.compounds[index];
-		const onOwn = new Set<CompiledCompound>([own]);
-		collectSameElementCompounds(own, onOwn);
-		let ownByAttribute = false;
-		for (const compound of getWrittenCompounds(complex, index)) {
-			for (const name of compound.classes) {
-				classes.add(name);
-			}
-			if (compound.attributes.includes("class")) {
-				if (onOwn.has(compound)) {
-					if (!ownByAttribute) {
-						ownByAttribute = true;
-						byAttribute.push({compound: own, required: getRequiredKeys(own)});
-					}
-				} else if (!ofHas.has(compound)) {
-					opaque = true;
+	const last = complex.compounds.length - 1;
+	const after = complex.pseudoElement?.after ?? null;
+	for (const [index, own] of complex.compounds.entries()) {
+		const places = getSiblingPlaces(own);
+		// What is written after the pseudo-element is asked of it.
+		const asked = index === last && after !== null
+			? getSiblingPlaces(after)
+			: null;
+		const beyond = asked === null
+			? places.beyond
+			: [...places.beyond, ...asked.self, ...asked.beyond];
+		if (places.self.includes("[class]")) {
+			byAttribute.push({compound: own, required: getRequiredKeys(own)});
+		}
+		opaque ||=
+			beyond.includes("[class]") ||
+			((places.bits | (asked?.bits ?? 0)) & THROUGH_SLOTTED) !== 0;
+		for (const read of asked === null ? [places] : [places, asked]) {
+			for (const key of read.names) {
+				if (key.startsWith(".")) {
+					classes.add(key.slice(1));
 				}
 			}
-			opaque ||= compound.pseudoElement?.name === "slotted";
-			for (const {name, args} of compound.pseudoClasses) {
-				if (name === "has" || (name.startsWith("nth-") && args.length > 0)) {
-					for (const argument of args) {
-						for (const inner of argument.compounds) {
-							if (name === "has") {
-								ofHas.add(inner);
-							}
-							for (const nested of getNestedCompounds(inner)) {
-								for (const className of nested.classes) {
-									kept.add(className);
-								}
-							}
-						}
-					}
+			for (const key of read.kept) {
+				if (key.startsWith(".")) {
+					kept.add(key.slice(1));
 				}
 			}
 		}
@@ -13930,32 +13920,6 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	tests = {classes, opaque, kept, byAttribute};
 	ruleClassTests.set(rule, tests);
 	return tests;
-}
-
-// The compounds :is(), :where() and :not() arguments of one compound
-// test on the element it does: those with no combinator.
-function collectSameElementCompounds(
-	compound: CompiledCompound,
-	into: Set<CompiledCompound>,
-): void {
-	for (const {name, args} of compound.pseudoClasses) {
-		if (
-			name !== "is" && name !== "where" && name !== "not" && name !== "matches"
-		) {
-			continue;
-		}
-		for (const argument of args) {
-			if (
-				argument.compounds.length === 1 && argument.combinators.length === 0
-			) {
-				const inner = argument.compounds[0];
-				if (inner.pseudoElement === null) {
-					into.add(inner);
-					collectSameElementCompounds(inner, into);
-				}
-			}
-		}
-	}
 }
 
 // Whether the element could be the one a compound requires, by what no
@@ -17096,35 +17060,6 @@ const KEYED_PSEUDO_CLASSES = new Set([
 
 function isSiblingCombinator(combinator: Combinator | undefined): boolean {
 	return combinator === "+" || combinator === "~";
-}
-
-// The compound and the compounds in its arguments, at any depth. A class
-// inside :not() or :is() is tested on the element the compound matches,
-// or on one it leads to.
-function getNestedCompounds(compound: CompiledCompound): CompiledCompound[] {
-	const nested = [compound];
-	for (const {args} of compound.pseudoClasses) {
-		for (const argument of args) {
-			for (const inner of argument.compounds) {
-				nested.push(...getNestedCompounds(inner));
-			}
-		}
-	}
-	return nested;
-}
-
-// What compound `index` of a selector names, the pseudo-classes written
-// after the pseudo-element it ends with included.
-function getWrittenCompounds(
-	complex: CompiledComplex,
-	index: number,
-): CompiledCompound[] {
-	const nested = getNestedCompounds(complex.compounds[index]);
-	const after = complex.pseudoElement?.after ?? null;
-	if (index === complex.compounds.length - 1 && after !== null) {
-		nested.push(...getNestedCompounds(after));
-	}
-	return nested;
 }
 
 interface ElementKeys {

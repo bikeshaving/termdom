@@ -2468,6 +2468,12 @@ export const COUNTS_IN_ARGUMENT = 1024;
 export const THROUGH_PSEUDO_ELEMENT = 2048;
 // A combinator written in an argument of :has().
 export const HAS_COMBINATOR = 4096;
+// A compound, at any depth, that selects through ::slotted().
+export const THROUGH_SLOTTED = 8192;
+
+// The pseudo-classes whose argument of one compound is tested on the
+// element with the compound's own keys.
+const KEYS_OF_ELEMENT = new Set(["is", "where", "matches", "not"]);
 
 // The pseudo-classes whose arguments are asked of the element itself.
 const ASKED_OF_ELEMENT = new Set([
@@ -2536,6 +2542,14 @@ export interface MatchWay {
  * is reached through.
  */
 export interface SiblingPlaces extends NamesRead {
+	// The keys tested on the compound's own element: its own, first, and
+	// those of an :is() or :not() argument of one compound. And the keys
+	// tested on any other element, but for those a :has() argument's own
+	// compounds name, which its anchors answer for.
+	self: string[];
+	beyond: string[];
+	// The keys named in a :has() or `of S` argument, at any depth.
+	kept: string[];
 	// The pseudo-classes tested anywhere but inside :has(), and those of
 	// them tested on an element other than the compound's: in an argument
 	// before its last compound, or in one not asked of the element, as an
@@ -2745,6 +2759,12 @@ function getGateKeys(places: SiblingPlaces): string[] | null {
 	return keys;
 }
 
+function countOwnKeys(compound: CompiledCompound): number {
+	return compound.classes.length +
+		compound.ids.length +
+		compound.attributes.length;
+}
+
 function readsSiblings(places: SiblingPlaces): boolean {
 	return places.ways === null || places.ways.some((way) => way.reads);
 }
@@ -2773,6 +2793,11 @@ function getArgumentPlaces(
 	// Each compound's reads from where it stands: for :has(), under the
 	// element or after it, and otherwise a step before or above the last
 	// for each combinator.
+	if (relative) {
+		places.beyond.push(
+			...places.self.slice(countOwnKeys(argument.compounds[last])),
+		);
+	}
 	const own = places.reads;
 	const reads: PlacedRead[] = [];
 	let place: ReadPlace = "self";
@@ -2819,6 +2844,13 @@ function getArgumentPlaces(
 					(held.own && isBesideCombinator(argument.combinators[index])),
 			});
 		}
+		places.beyond.push(
+			...other.beyond,
+			...relative
+				? other.self.slice(countOwnKeys(argument.compounds[index]))
+				: other.self,
+		);
+		places.kept.push(...other.kept);
 		places.outside.push(...other.outside);
 		places.away.push(...other.outside);
 		places.bits |= other.bits;
@@ -2860,13 +2892,18 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		keys.push(`[${name}]`);
 	}
 	const places: SiblingPlaces = {
+		self: compound.tag === null ? [...keys] : keys.slice(1),
+		beyond: [],
+		kept: [],
 		outside: [],
 		away: [],
 		held: [],
 		reads: [],
-		bits: compound.origin !== null || compound.pseudoElement !== null
-			? THROUGH_PSEUDO_ELEMENT
-			: 0,
+		bits:
+			(compound.origin !== null || compound.pseudoElement !== null
+				? THROUGH_PSEUDO_ELEMENT
+				: 0) |
+			(compound.pseudoElement?.name === "slotted" ? THROUGH_SLOTTED : 0),
 		ways: [{keys, required: [...keys], reads: false}],
 		others: [],
 		described:
@@ -2927,6 +2964,27 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			}
 		}
 		const counts = name.startsWith("nth-");
+		for (let index = 0; index < inner.length; index++) {
+			const each = inner[index];
+			places.kept.push(...each.kept);
+			if (name === "has" || counts) {
+				places.kept.push(...each.names);
+			}
+			places.beyond.push(...each.beyond);
+			if (name === "has") {
+				continue;
+			}
+			const lone = args[index].compounds;
+			if (
+				KEYS_OF_ELEMENT.has(name) &&
+				lone.length === 1 &&
+				lone[0].pseudoElement === null
+			) {
+				places.self.push(...each.self);
+			} else {
+				places.beyond.push(...each.self);
+			}
+		}
 		if (name !== "has") {
 			for (const each of inner) {
 				places.outside.push(...each.outside);
