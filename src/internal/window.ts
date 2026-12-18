@@ -38,7 +38,9 @@ import {createRealm, rehomeClone} from "./realms.ts";
 import {
 	createWindowFetch,
 	getDocumentLoader,
+	getSyncDocumentLoader,
 	setDocumentLoader,
+	setSyncDocumentLoader,
 } from "./resources.ts";
 import {_, prepareClasses} from "./slots.ts";
 import type {setTimeout} from "./timers.ts";
@@ -49,6 +51,13 @@ import {
 	runInRealm,
 	windowMember,
 } from "./webidl.ts";
+import {
+	createWindowXMLHttpRequest,
+	ProgressEvent,
+	XMLHttpRequest,
+	XMLHttpRequestEventTarget,
+	XMLHttpRequestUpload,
+} from "./xhr.ts";
 
 // The classes a window exposes by name.
 export const WINDOW_CLASSES = {
@@ -60,6 +69,10 @@ export const WINDOW_CLASSES = {
 	ImageBitmap,
 	ImageData,
 	Path2D,
+	ProgressEvent,
+	XMLHttpRequest,
+	XMLHttpRequestEventTarget,
+	XMLHttpRequestUpload,
 } as unknown as Readonly<Record<string, Constructor>>;
 
 // A window starts with its interfaces and the timers any script expects
@@ -226,6 +239,14 @@ export function buildWindow(
 		Object.setPrototypeOf(Audio, realm.functionPrototype);
 	}
 	window.Audio = Audio;
+	// A frame's requests are its realm's document's. The top window has no
+	// realm, so its constructor says whose they are.
+	if (realm === null) {
+		window.XMLHttpRequest = createWindowXMLHttpRequest(
+			document,
+			window.XMLHttpRequest as Constructor,
+		);
+	}
 	window.window = window;
 	window.self = window;
 	for (const name of Object.keys(window)) {
@@ -280,6 +301,10 @@ function buildFrameWindow(
 				"fetch",
 				createWindowFetch(document, loader),
 			);
+		}
+		const syncLoader = getSyncDocumentLoader(parent);
+		if (syncLoader !== null) {
+			setSyncDocumentLoader(window, syncLoader);
 		}
 		return {document, window};
 	});

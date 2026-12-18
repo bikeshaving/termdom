@@ -216,6 +216,348 @@ export async function answerRequest(
 	return response;
 }
 
+/**
+ * One hop of a synchronous load, as it is posted to the thread that
+ * answers it while the page's thread waits. The answer goes in `buffer`,
+ * which grows to hold it: four 32-bit integers, then the head, then the
+ * body. The integers are the state (0 while the page waits, 1 once
+ * answered, 2 on failure), the status, and the byte lengths of the head
+ * and of the body. The head is UTF-8 JSON, `{statusText, url, headers}`,
+ * its headers a list of `[name, value]`. The answerer writes all of it,
+ * then moves the state from 0 with `Atomics.compareExchange()`, and calls
+ * `Atomics.notify()` when it did. A state that was no longer 0 means the
+ * page gave up. A redirect is answered as it came, not followed.
+ */
+export interface SyncLoadRequest {
+	type: "syncload";
+	url: string;
+	method: string;
+	headers: Array<[string, string]>;
+	body: ArrayBuffer | Blob | null;
+	credentials: RequestCredentials;
+
+	/** How many milliseconds the page still waits. */
+	timeout: number;
+	buffer: SharedArrayBuffer;
+}
+
+/** What a synchronous load is posted to: a worker, or a port to one. */
+export interface SyncLoader {
+	postMessage(message: SyncLoadRequest): void;
+}
+
+export interface SyncLoad {
+	url: string;
+	method: string;
+	headers: Array<[string, string]>;
+	body: ArrayBuffer | Blob | null;
+	credentials: RequestCredentials;
+}
+
+export interface SyncResponse {
+	status: number;
+	statusText: string;
+	url: string;
+	headers: Array<[string, string]>;
+	body: Uint8Array<ArrayBuffer>;
+}
+
+export type SyncDocumentLoader = (
+	document: Document,
+	load: SyncLoad,
+) => SyncResponse;
+
+const syncDocumentLoaders = new WeakMap<object, SyncDocumentLoader>();
+
+export function setSyncDocumentLoader(
+	window: object,
+	loader: SyncDocumentLoader,
+): void {
+	syncDocumentLoaders.set(window, loader);
+}
+
+export function getSyncDocumentLoader(
+	window: object,
+): SyncDocumentLoader | null {
+	return syncDocumentLoaders.get(window) ?? null;
+}
+
+export const SYNC_LOAD_TIMEOUT_MS = 30_000;
+export const MAX_SYNC_BODY_BYTES = 64 << 20;
+const MAX_SYNC_HEAD_BYTES = 1 << 20;
+const SYNC_HEADER_BYTES = 16;
+const SYNC_WORKER_START_MS = 10_000;
+// What describes a body, which goes when a redirect drops the body.
+const BODY_HEADERS = [
+	"content-encoding",
+	"content-language",
+	"content-location",
+	"content-type",
+];
+
+interface WorkerThread extends SyncLoader {
+	unref(): void;
+	terminate(): unknown;
+	on(type: "error" | "exit", listener: () => void): void;
+}
+
+// The thread a synchronous load goes to the network on. It is carried
+// as source, so it starts wherever this module ends up, a bundle
+// included. It sets `workerData.ready` once it listens, so the page can
+// tell a worker that never started, and answers as SyncLoadRequest says.
+const SYNC_WORKER_SOURCE = `
+const {parentPort, workerData} = require("node:worker_threads");
+const HEADER_BYTES = 16;
+const encoder = new TextEncoder();
+async function write(load, state) {
+	const buffer = load.buffer;
+	const response = await fetch(load.url, {
+		method: load.method,
+		headers: load.headers,
+		body: load.body,
+		credentials: load.credentials,
+		redirect: "manual",
+		signal: AbortSignal.timeout(load.timeout),
+	});
+	const head = encoder.encode(JSON.stringify({
+		statusText: response.statusText,
+		url: response.url,
+		headers: [...response.headers],
+	}));
+	const room = buffer.maxByteLength - HEADER_BYTES - head.length;
+	const chunks = [];
+	let length = 0;
+	const reader = response.body ? response.body.getReader() : null;
+	while (reader !== null) {
+		const {done, value} = await reader.read();
+		if (done) {
+			break;
+		}
+		length += value.length;
+		if (length > room) {
+			await reader.cancel().catch(() => {});
+			throw new RangeError("The response is too large");
+		}
+		chunks.push(value);
+	}
+	buffer.grow(HEADER_BYTES + head.length + length);
+	const bytes = new Uint8Array(buffer);
+	bytes.set(head, HEADER_BYTES);
+	let offset = HEADER_BYTES + head.length;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.length;
+	}
+	state[1] = response.status;
+	state[2] = head.length;
+	state[3] = length;
+}
+parentPort.on("message", async (load) => {
+	const state = new Int32Array(load.buffer, 0, 4);
+	let outcome = 1;
+	try {
+		await write(load, state);
+	} catch (_err) {
+		outcome = 2;
+	}
+	if (Atomics.compareExchange(state, 0, 0, outcome) === 0) {
+		Atomics.notify(state, 0);
+	}
+});
+const ready = new Int32Array(workerData.ready);
+Atomics.store(ready, 0, 1);
+Atomics.notify(ready, 0);
+`;
+
+let syncWorker: WorkerThread | null = null;
+// False for good once a worker fails to start.
+let syncWorkersWork = true;
+
+function canWait(): boolean {
+	return typeof SharedArrayBuffer === "function" &&
+		typeof Atomics === "object" &&
+		typeof Atomics.wait === "function";
+}
+
+// The thread that answers from the network, started with the first load.
+function getSyncWorker(): SyncLoader {
+	if (syncWorker !== null) {
+		return syncWorker;
+	}
+	const {process} =
+		globalThis as {process?: {getBuiltinModule?: (id: string) => unknown}};
+	const threads = typeof process?.getBuiltinModule === "function"
+		? process.getBuiltinModule("node:worker_threads") as {Worker: new (
+			source: string,
+			options: {eval: true; workerData: unknown},
+		) => WorkerThread;} | undefined
+		: undefined;
+	if (!syncWorkersWork || threads == null) {
+		throw new TypeError("This runtime has no thread to load on");
+	}
+	const ready = new Int32Array(new SharedArrayBuffer(4));
+	let worker: WorkerThread;
+	try {
+		worker = new threads.Worker(SYNC_WORKER_SOURCE, {
+			eval: true,
+			workerData: {ready: ready.buffer},
+		});
+	} catch (error) {
+		syncWorkersWork = false;
+		throw error;
+	}
+	const forget = () => {
+		if (syncWorker === worker) {
+			syncWorker = null;
+		}
+	};
+	worker.on("error", forget);
+	worker.on("exit", forget);
+	worker.unref();
+	if (Atomics.wait(ready, 0, 0, SYNC_WORKER_START_MS) === "timed-out") {
+		syncWorkersWork = false;
+		void worker.terminate();
+		throw new TypeError("The thread to load on did not start");
+	}
+	syncWorker = worker;
+	return worker;
+}
+
+function loadHop(
+	loader: SyncLoader,
+	load: SyncLoad,
+	deadline: number,
+): SyncResponse {
+	// A whole number, which AbortSignal.timeout() needs.
+	const timeout = Math.ceil(deadline - performance.now());
+	if (timeout <= 0) {
+		throw new DOMException("The request took too long", "TimeoutError");
+	}
+	const buffer = new (SharedArrayBuffer as new (
+		length: number,
+		options: {maxByteLength: number},
+	) => SharedArrayBuffer & {growable?: boolean})(SYNC_HEADER_BYTES, {
+		maxByteLength:
+			SYNC_HEADER_BYTES + MAX_SYNC_HEAD_BYTES + MAX_SYNC_BODY_BYTES,
+	});
+	if (!buffer.growable) {
+		throw new TypeError("This runtime's shared memory cannot grow");
+	}
+	const state = new Int32Array(buffer, 0, 4);
+	loader.postMessage({type: "syncload", ...load, timeout, buffer});
+	if (Atomics.wait(state, 0, 0, timeout) === "timed-out") {
+		// Whoever answers late finds the state taken and writes nothing.
+		if (Atomics.compareExchange(state, 0, 0, 3) === 0) {
+			throw new DOMException("The request took too long", "TimeoutError");
+		}
+	}
+	const headLength = state[2];
+	const bodyLength = state[3];
+	if (
+		Atomics.load(state, 0) !== 1 ||
+		headLength < 0 ||
+		bodyLength < 0 ||
+		headLength > MAX_SYNC_HEAD_BYTES ||
+		bodyLength > MAX_SYNC_BODY_BYTES ||
+		SYNC_HEADER_BYTES + headLength + bodyLength > buffer.byteLength
+	) {
+		throw new TypeError(`${load.url} did not load`);
+	}
+	// Copies, since what decodes text takes no shared memory.
+	const bytes = new Uint8Array(buffer);
+	const head = JSON.parse(
+		new TextDecoder().decode(
+			bytes.slice(SYNC_HEADER_BYTES, SYNC_HEADER_BYTES + headLength),
+		),
+	) as {statusText?: unknown; url?: unknown; headers?: unknown};
+	const headers: Array<[string, string]> = [];
+	if (Array.isArray(head.headers)) {
+		for (const entry of head.headers) {
+			if (Array.isArray(entry) && entry.length === 2) {
+				headers.push([String(entry[0]), String(entry[1])]);
+			}
+		}
+	}
+	return {
+		status: state[1],
+		statusText: typeof head.statusText === "string" ? head.statusText : "",
+		url: typeof head.url === "string" && head.url !== "" ? head.url : load.url,
+		headers,
+		body: bytes.slice(
+			SYNC_HEADER_BYTES + headLength,
+			SYNC_HEADER_BYTES + headLength + bodyLength,
+		) as Uint8Array<ArrayBuffer>,
+	};
+}
+
+/**
+ * Settle a load while the page's thread waits, as a synchronous
+ * XMLHttpRequest asks. It is checked against the document's policies
+ * here, then posted to `loader`, or to TermDOM's own worker, which goes
+ * to the network. No "fetch" listener hears it: a listener cannot run on
+ * the thread that waits for it. Each redirect is checked and posted
+ * again. Throws a TypeError for a load that fails and a TimeoutError
+ * DOMException past SYNC_LOAD_TIMEOUT_MS.
+ */
+export function answerRequestSync(
+	document: Document,
+	load: SyncLoad,
+	policy: RequestPolicy,
+	loader: SyncLoader | null,
+): SyncResponse {
+	policy.signal.throwIfAborted();
+	let current = new URL(load.url);
+	if (!FETCHED_SCHEMES.has(current.protocol)) {
+		throw new TypeError(`${load.url} is not a URL TermDOM fetches`);
+	}
+	// Stands for the load where the policy is asked: a fetch()'s, with no
+	// destination.
+	const request = new Request(current);
+	const context = {initiator: null};
+	checkRequest(document, request, current, 0, context, policy);
+	if (!canWait()) {
+		throw new TypeError("This runtime cannot wait on another thread");
+	}
+	const deadline = performance.now() + SYNC_LOAD_TIMEOUT_MS;
+	const hop = {...load, headers: [...load.headers]};
+	for (let redirects = 1; ; redirects++) {
+		hop.url = current.href;
+		const response = loadHop(loader ?? getSyncWorker(), hop, deadline);
+		const location = response.headers.find(([name]) =>
+			name.toLowerCase() === "location",
+		);
+		if (!REDIRECT_STATUSES.has(response.status) || location === undefined) {
+			return response;
+		}
+		if (redirects > REDIRECT_LIMIT) {
+			throw new TypeError(`${load.url} redirects too many times`);
+		}
+		const from = current;
+		current = new URL(location[1], current);
+		checkRedirectScheme(request, current);
+		checkRequest(document, request, current, redirects, context, policy);
+		const dropped = current.origin !== from.origin
+			? [...CREDENTIAL_HEADERS]
+			: [];
+		// Fetch's HTTP-redirect fetch: a 303, and a POST's 301 or 302, go on
+		// as a GET with no body.
+		if (
+			(response.status === 303 &&
+				hop.method !== "GET" &&
+				hop.method !== "HEAD") ||
+			((response.status === 301 || response.status === 302) &&
+				hop.method === "POST")
+		) {
+			hop.method = "GET";
+			hop.body = null;
+			dropped.push(...BODY_HEADERS);
+		}
+		hop.headers = hop.headers.filter(([name]) =>
+			!dropped.includes(name.toLowerCase()),
+		);
+	}
+}
+
 // Fetch's "HTTP-redirect fetch": a redirect goes only to another HTTP(S)
 // URL, never to a file, data: or anything the network does not serve.
 function checkRedirectScheme(request: Request, url: URL): void {
