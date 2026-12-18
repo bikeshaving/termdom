@@ -4936,6 +4936,13 @@ function readComputedValue(
 		lastRead.cache === lastRead.slots!.cascade!.computedStyleCache &&
 		lastRead.slots!.cascade!.document === getOwnerDocument(element)
 	) {
+		if (import.meta.litest) {
+			if (lastRead.slots!.cascade!.unsettled.has(element)) {
+				throw createInvariantError(
+					`An unsettled style was read: <${getLocalName(element)}>`,
+				);
+			}
+		}
 		return lastRead.slots!._computedValue(property);
 	}
 	// A pseudo-element node's style is its host's declaration for the
@@ -5775,12 +5782,15 @@ let substitutionCuts = 0;
 // says nothing of what is under the element. `under` when a rule that may
 // match it otherwise reaches what is under it.
 // `stale` when its style is dropped whatever its rules come to, and
-// `notifyLayout` whether layout was told of that.
+// `notified` whether layout was told of that. `notifyLayout` and `boxes`
+// are as restyleInherited takes them.
 interface UnsettledStyle {
 	since: number;
 	under: boolean;
 	stale: boolean;
+	notified: boolean;
 	notifyLayout: boolean;
+	boxes: boolean;
 }
 
 interface ComputedStyleDeclaration {
@@ -8256,6 +8266,9 @@ export class Cascade {
 	// Whether a read is being checked against one from nothing, under
 	// test alone.
 	declare checkingRead: boolean;
+	// How many replacements of styles are under way, under test alone:
+	// nothing else writes a style over another.
+	declare replacing: number;
 	// The places the last match of an element's rules read.
 	placesRead: number;
 	// Counts the writes to the document, each record carrying the count
@@ -8452,6 +8465,7 @@ export class Cascade {
 		if (import.meta.litest) {
 			this.trace = createMatchTrace();
 			this.checkingRead = false;
+			this.replacing = 0;
 		}
 		this.placesRead = 0;
 		this.revision = 0;
@@ -9776,6 +9790,21 @@ function computedSlotsFor(
 ): Slots<ComputedStyleDeclaration> {
 	if (cascade.unsettled.size > 0) {
 		settleAbove(cascade, element);
+		if (import.meta.litest) {
+			for (
+				let at: Element | null = element;
+				at !== null;
+				at = flatParentElement(at)
+			) {
+				if (cascade.unsettled.has(at)) {
+					throw createInvariantError(
+						`An unsettled style was read: <${getLocalName(element)}> under <${
+							getLocalName(at)
+						}>`,
+					);
+				}
+			}
+		}
 	}
 	return cascade.computedStyleCache.get(element) ??
 		buildComputedSlots(cascade, element);
@@ -9808,21 +9837,30 @@ function settle(cascade: Cascade, element: Element): void {
 	if (waiting === undefined) {
 		return;
 	}
-	// One that left is styled again if it comes back.
-	if (!element.isConnected) {
-		dropStyle(cascade, element, false);
-		cascade.unsettled.delete(element);
-		return;
+	if (import.meta.litest) {
+		cascade.replacing++;
 	}
-	if (waiting.stale && !waiting.under) {
-		dropStyle(cascade, element, false);
-		return;
+	try {
+		// One that left is styled again if it comes back.
+		if (!element.isConnected) {
+			dropStyle(cascade, element, false);
+			cascade.unsettled.delete(element);
+		} else if (waiting.stale && !waiting.under) {
+			dropStyle(cascade, element, false);
+		} else {
+			restyleInherited(cascade, element, {
+				notifyLayout: waiting.notifyLayout,
+				soft: true,
+				under: waiting.under,
+				boxes: waiting.boxes,
+				settling: true,
+			});
+		}
+	} finally {
+		if (import.meta.litest) {
+			cascade.replacing--;
+		}
 	}
-	restyleInherited(cascade, element, {
-		soft: true,
-		under: waiting.under,
-		settling: true,
-	});
 }
 
 // Before what reads styles other than through the elements a style
@@ -9842,6 +9880,13 @@ function buildComputedSlots(
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
 	parseStylesheetsIfStale(cascade);
+	// Reading the sheets restyles what their rules reach, which can make
+	// this element's style or leave one above it to be matched again.
+	settleAbove(cascade, element);
+	const made = cascade.computedStyleCache.get(element);
+	if (made !== undefined) {
+		return made;
+	}
 	const rules = getCascadeRules(cascade, element);
 	const places = cascade.placesRead;
 	const fresh = createComputedSlots(cascade, element, rules);
@@ -9868,6 +9913,19 @@ function installComputedSlots(
 	element: Element,
 	fresh: Slots<ComputedStyleDeclaration>,
 ): void {
+	if (import.meta.litest) {
+		if (
+			cascade.replacing === 0 &&
+			(cascade.computedStyleCache.has(element) ||
+				cascade.unsettled.has(element))
+		) {
+			throw createInvariantError(
+				`A style was written outside a replacement: <${
+					getLocalName(element)
+				}>${cascade.unsettled.has(element) ? " unsettled" : ""}`,
+			);
+		}
+	}
 	cascade.computedStyleCache.set(element, fresh);
 	for (let index = 0; index < cascade.droppedStyles.length; index++) {
 		const {styles} = cascade.droppedStyles[index];
@@ -14387,7 +14445,7 @@ function restyleInherited(
 		cascade.answersCurrent = cascade.batching;
 	}
 	let before = cascade.computedStyleCache.get(element);
-	const waiting = cascade.unsettled.get(element);
+	let waiting = cascade.unsettled.get(element);
 	// A style made since the change it is compared across says nothing of
 	// what is under the element, which is walked as under one never read.
 	if (
@@ -14398,7 +14456,11 @@ function restyleInherited(
 	}
 	let fresh: Slots<ComputedStyleDeclaration> | null = null;
 	// Layout has read the styles of the pass it is in.
-	if (soft && before !== undefined && !settling && !cascade.layout.inPass) {
+	if (before !== undefined && !settling && !cascade.layout.inPass) {
+		if (!soft) {
+			markStale(cascade, element, notifyLayout);
+			waiting = cascade.unsettled.get(element);
+		}
 		if (waiting === undefined) {
 			// Outside a batch the change is the one being heard of now, and
 			// every style made from here on is of the document after it.
@@ -14406,10 +14468,14 @@ function restyleInherited(
 				since: cascade.batching ? cascade.changedSince : ++cascade.revision,
 				under,
 				stale: false,
-				notifyLayout: false,
+				notified: false,
+				notifyLayout,
+				boxes,
 			});
 		} else {
 			waiting.under ||= under;
+			waiting.notifyLayout ||= notifyLayout;
+			waiting.boxes ||= boxes;
 		}
 		if (import.meta.litest) {
 			if (cascade.trace !== null) {
@@ -14418,6 +14484,24 @@ function restyleInherited(
 		}
 		clearLastRead();
 		return;
+	}
+	if (import.meta.litest) {
+		if (!settling) {
+			cascade.replacing++;
+			try {
+				restyleInherited(cascade, element, {
+					notifyLayout,
+					reattach,
+					soft,
+					under,
+					boxes,
+					settling: true,
+				});
+			} finally {
+				cascade.replacing--;
+			}
+			return;
+		}
 	}
 	let stale = false;
 	if (waiting !== undefined) {
@@ -14606,29 +14690,12 @@ function nextElementUnder(node: Element, root: Element): Element | null {
 }
 
 function invalidateElement(cascade: Cascade, element: Element): void {
-	// A computed style an author still holds is the one this cache handed
-	// out, so it is told the cascade changed rather than merely dropped.
-	const dropped = cascade.computedStyleCache.get(element);
-	if (dropped) {
-		cascade.currentDeclarations.delete(dropped);
-		storeTransitionFallback(
-			cascade,
-			element,
-			"",
-			dropped.own,
-			dropped.resolved,
-		);
-	}
-	cascade.computedStyleCache.delete(element);
-	forgetLastRead(element);
-	cascade.hasResults = null;
-	const hadPseudoStyles = dropPseudoStyles(cascade, element);
 	// A style change can flip display: contents, which moves the node's
 	// flat-tree BOX parent, so every box enumeration is stale. A change
 	// layout sees repaints what it moves. The element's own rows repaint
 	// for one it does not.
 	cascade.layout.invalidateFrame(false);
-	recordRestyle(cascade, element, dropped, hadPseudoStyles);
+	markStale(cascade, element, false);
 }
 
 // Whether the element had pseudo-element styles, which become the
@@ -15600,7 +15667,16 @@ function markStale(
 	const style = cascade.computedStyleCache.get(element);
 	// Layout has read the styles of the pass it is in.
 	if (style === undefined || cascade.layout.inPass) {
-		dropStyle(cascade, element, notifyLayout);
+		if (import.meta.litest) {
+			cascade.replacing++;
+		}
+		try {
+			dropStyle(cascade, element, notifyLayout);
+		} finally {
+			if (import.meta.litest) {
+				cascade.replacing--;
+			}
+		}
 		return;
 	}
 	if (notifyLayout) {
@@ -15623,11 +15699,13 @@ function markStale(
 			since: cascade.batching ? cascade.changedSince : ++cascade.revision,
 			under: false,
 			stale: true,
+			notified: notifyLayout,
 			notifyLayout,
+			boxes: false,
 		});
 	} else {
 		waiting.stale = true;
-		waiting.notifyLayout ||= notifyLayout;
+		waiting.notified ||= notifyLayout;
 	}
 	forgetLastRead(element);
 	cascade.hasResults = null;
@@ -15646,11 +15724,20 @@ function dropStyle(
 	element: Element,
 	notifyLayout = true,
 ): void {
+	if (import.meta.litest) {
+		if (cascade.replacing === 0) {
+			throw createInvariantError(
+				`A style was dropped outside a replacement: <${
+					getLocalName(element)
+				}>`,
+			);
+		}
+	}
 	// Layout heard of a style left stale as it was left.
 	let notified = false;
 	const waiting = cascade.unsettled.get(element);
 	if (waiting !== undefined && waiting.stale) {
-		notified = waiting.notifyLayout;
+		notified = waiting.notified;
 		if (waiting.under) {
 			waiting.stale = false;
 		} else {
