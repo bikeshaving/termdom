@@ -190,8 +190,7 @@ test(
 
 // One host, with what is slotted into it from a short list, under a
 // shadow tree's sheets of every selector through ::slotted(), :host()
-// and :host-context() from a short grammar. Not drawn: layout fails its
-// own check when slotted content moves, which is layout's to fix.
+// and :host-context() from a short grammar. A frame closes each tree.
 const SHADOW_COMPOUNDS = DEEP
 	? [
 		"*",
@@ -252,11 +251,12 @@ function *shadowTrees(): Generator<string> {
 
 test(
 	"every edit of a small shadow tree restyles what its rules reach",
-	() => {
+	async () => {
 		const dom = new TermDOM({
 			transport: new MockProcess({rows: 6, cols: 20}).transport,
 		});
 		const {document, window} = dom;
+		await dom.attach();
 		let steps = 0;
 		for (const sheet of shadowSheets()) {
 			for (const tree of shadowTrees()) {
@@ -324,9 +324,10 @@ test(
 				step("the named slot renamed");
 				document.getElementById("top")!.className = "a";
 				step("a on the host's parent");
+				await nextFrame(dom);
 			}
 		}
-		dom.dispose();
+		await dom.dispose();
 		expect(steps).toBeGreaterThan(0);
 	},
 	DEEP ? 7200000 : 600000,

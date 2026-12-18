@@ -7,11 +7,8 @@
  * in each tree, must be the one a page built fresh from the same markup
  * gives.
  *
- * The pages are not drawn: layout fails its own check against one made
- * from nothing when slotted content comes, goes or moves to another slot,
- * which is layout's to fix, and a failed frame ends the page. With
- * `SHADOW_LAYOUT=1` each page is drawn between rounds, and those checks
- * run too.
+ * Pages are drawn between some rounds, where the engine checks its
+ * layout and repaint against ones made from nothing too.
  *
  * CI runs a few cases. `DEEP=1` runs the full set.
  */
@@ -21,16 +18,6 @@ import {TermDOM} from "../src/index.ts";
 import {MockProcess, nextFrame} from "../tests/test-utils.js";
 
 const DEEP = Boolean(process.env.DEEP);
-const LAYOUT = Boolean(process.env.SHADOW_LAYOUT);
-
-// Styles are read as the engine reads them, settled by the read.
-async function frame(dom: TermDOM): Promise<void> {
-	if (LAYOUT) {
-		await nextFrame(dom);
-	} else {
-		await Promise.resolve();
-	}
-}
 
 const CLASSES = ["a", "b", "c"];
 const LIGHT_TAGS = ["b", "i", "span", "em"];
@@ -424,10 +411,8 @@ async function build(
 			attach(draw, dom, each, adopted, 10 + hostCount);
 		}
 	}
-	if (LAYOUT) {
-		await dom.attach();
-	}
-	await frame(dom);
+	await dom.attach();
+	await nextFrame(dom);
 }
 
 async function freshFrom(dom: TermDOM, adopted: Adopted): Promise<TermDOM> {
@@ -444,9 +429,7 @@ async function freshFrom(dom: TermDOM, adopted: Adopted): Promise<TermDOM> {
 			adopt(fresh, shadow, css);
 		}
 	}
-	if (LAYOUT) {
-		await fresh.attach();
-	}
+	await fresh.attach();
 	return fresh;
 }
 
@@ -468,7 +451,7 @@ for (const seed of SEEDS) {
 				edit(draw, dom, adopted, 40 + round * 10);
 			}
 			if (draw.chance(50)) {
-				await frame(dom);
+				await nextFrame(dom);
 			}
 			const fresh = await freshFrom(dom, adopted);
 			const styles = read(dom);
