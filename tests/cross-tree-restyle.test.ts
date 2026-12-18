@@ -93,3 +93,93 @@ for (const selector of [":host(:first-child) div", ":host(:first-child)"]) {
 		dom.dispose();
 	});
 }
+
+// A page with one host, its shadow tree's markup and the page's rules,
+// and the element of either tree whose color is read.
+async function mountHost(
+	page: string,
+	shadowMarkup: string,
+): Promise<{dom: TermDOM; document: Document; shadow: ShadowRoot}> {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML = page;
+	const shadow = document.getElementById("host")!.attachShadow({mode: "open"});
+	shadow.innerHTML = shadowMarkup;
+	await nextFrame(dom);
+	return {dom, document: document as unknown as Document, shadow};
+}
+
+const RED = "rgb(255, 0, 0)";
+
+test("a part attribute that comes passes down what ::part() gives it", async () => {
+	const {dom, shadow} = await mountHost(
+		'<style>#host::part(p) { color: red }</style><section id="host"></section>',
+		'<div id="d"><i id="i">x</i></div>',
+	);
+	const inner = shadow.getElementById("i")!;
+	expect(dom.window.getComputedStyle(inner).color).not.toBe(RED);
+	shadow.getElementById("d")!.setAttribute("part", "p");
+	expect(dom.window.getComputedStyle(inner).color).toBe(RED);
+	dom.dispose();
+});
+
+test("a host's class restyles the parts ::part() styles through it", async () => {
+	const {dom, document, shadow} = await mountHost(
+		'<style>.b::part(p) { color: red }</style><section id="host" class="b"></section>',
+		'<span id="s" part="p">x</span>',
+	);
+	const part = shadow.getElementById("s")!;
+	expect(dom.window.getComputedStyle(part).color).toBe(RED);
+	document.getElementById("host")!.className = "c";
+	expect(dom.window.getComputedStyle(part).color).not.toBe(RED);
+	dom.dispose();
+});
+
+test(":host-context() reads the siblings of the host's ancestors", async () => {
+	const {dom, document} = await mountHost(
+		'<div id="a"></div><div><section id="host"></section></div>',
+		"<style>:host-context(:is(.b ~ *)) { color: red }</style>",
+	);
+	const host = document.getElementById("host")!;
+	expect(dom.window.getComputedStyle(host).color).not.toBe(RED);
+	document.getElementById("a")!.className = "b";
+	expect(dom.window.getComputedStyle(host).color).toBe(RED);
+	dom.dispose();
+});
+
+test(":host-context(:empty) reads the host's own children", async () => {
+	const {dom, document} = await mountHost(
+		'<section id="host"></section>',
+		"<style>:host-context(:empty) { color: red }</style>",
+	);
+	const host = document.getElementById("host")!;
+	expect(dom.window.getComputedStyle(host).color).toBe(RED);
+	host.append(document.createElement("b"));
+	expect(dom.window.getComputedStyle(host).color).not.toBe(RED);
+	dom.dispose();
+});
+
+test(":host-context(:has()) asks the host's ancestors in the host's tree", async () => {
+	const {dom, document} = await mountHost(
+		'<div><p id="p" class="a"></p><div><section id="host"></section></div></div>',
+		"<style>:host-context(:has(.a)) { color: red }</style>",
+	);
+	const host = document.getElementById("host")!;
+	expect(dom.window.getComputedStyle(host).color).toBe(RED);
+	document.getElementById("p")!.className = "";
+	expect(dom.window.getComputedStyle(host).color).not.toBe(RED);
+	dom.dispose();
+});
+
+test("a child moved to another slot passes down what it inherits there", async () => {
+	const {dom, document} = await mountHost(
+		'<section id="host"><b id="c" slot="s"><i id="i">x</i></b></section>',
+		'<span style="color: red"><slot name="s"></slot></span><slot></slot>',
+	);
+	const inner = document.getElementById("i")!;
+	expect(dom.window.getComputedStyle(inner).color).toBe(RED);
+	document.getElementById("c")!.removeAttribute("slot");
+	expect(dom.window.getComputedStyle(inner).color).not.toBe(RED);
+	dom.dispose();
+});

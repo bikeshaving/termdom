@@ -8123,8 +8123,15 @@ interface RuleSummary {
 	// which is driven by attributes not in the sets above. While this is
 	// set, a change to any state attribute invalidates widely.
 	reachingStates: boolean;
-	// Whether a shadow tree's ScopeRules read across trees.
+	// Whether a shadow tree's ScopeRules read across trees, and whether
+	// any through :host-context().
 	readsAcrossTrees: boolean;
+	contextReadsSiblings: boolean;
+	// Whether a rule of a page's own goes through ::part().
+	authorPartRules: boolean;
+	// The shadow trees whose :host() or :host-context() hold a :has(),
+	// whose anchors are in the tree the host is in.
+	hasAcrossTrees: ScopeRules[];
 	// The pseudo-classes whose change on one element can restyle its
 	// descendants: tested on a compound that is not the subject, or on a
 	// rule that sets an inherited property. And those tested before a
@@ -8185,6 +8192,9 @@ function createRuleSummary(): RuleSummary {
 		attributeReaches: new Map(),
 		reachingStates: false,
 		readsAcrossTrees: false,
+		contextReadsSiblings: false,
+		authorPartRules: false,
+		hasAcrossTrees: [],
 		descendantPseudoClasses: new Map(),
 		classSubjects: new Map(),
 		siblingPseudoClasses: new Map(),
@@ -9606,6 +9616,14 @@ function handleAttributeMutation(
 			invalidateAssigned(cascade, root.host as Element);
 		}
 	}
+	// A host's child named for another slot inherits from that one.
+	if (
+		mutation.attributeName === "slot" &&
+		element.parentElement !== null &&
+		getShadowRoot(element.parentElement) !== null
+	) {
+		restyleSlotted(cascade, element);
+	}
 	// A <style>'s media is its sheet's, and decides whether its rules
 	// apply at all.
 	if (
@@ -9775,6 +9793,13 @@ function handleAttributeMutation(
 	if (element.parentElement !== null) {
 		restyleAcrossTrees(cascade, element.parentElement, batch);
 	}
+	// What ::part() styles a part with, which no selector of its tree names,
+	// passes down.
+	if (
+		mutation.attributeName === "part" && isShadowRoot(element.getRootNode())
+	) {
+		restyleInherited(cascade, element, {notifyLayout: true});
+	}
 }
 
 // A change among a parent's children, or to one of them, reaches the
@@ -9799,6 +9824,32 @@ function restyleAcrossTrees(
 		return rules !== undefined &&
 			(slotted ? rules.slottedReadsSiblings : rules.hostReadsSiblings);
 	};
+	if (cascade.summary.contextReadsSiblings) {
+		const visit = (root: ParentNode): void => {
+			for (const each of root.querySelectorAll("*")) {
+				const shadow = getShadowRoot(each as unknown as Element);
+				if (shadow === null) {
+					continue;
+				}
+				if (cascade.summary.scopeRules.get(shadow as unknown as Node)
+					?.contextReadsSiblings) {
+					invalidateSubtree(cascade, each as unknown as Element);
+				} else {
+					visit(shadow as unknown as ParentNode);
+				}
+			}
+		};
+		// The host itself is among what :host-context() asks, :empty too.
+		const own = getShadowRoot(parent);
+		if (
+			own !== null && cascade.summary.scopeRules.get(own as unknown as Node)
+				?.contextReadsSiblings
+		) {
+			invalidateSubtree(cascade, parent);
+		} else {
+			visit(parent as unknown as ParentNode);
+		}
+	}
 	if (readsAt(parent, false)) {
 		invalidateSubtree(cascade, parent);
 	}
@@ -9816,6 +9867,21 @@ function restyleAcrossTrees(
 		} else if (slotted) {
 			restyleInherited(cascade, child, {soft: true});
 		}
+	}
+}
+
+// A rule through ::part() is matched against the host, so a host matched
+// again has its parts matched again.
+function restyleParts(cascade: Cascade, host: Element): void {
+	if (!cascade.summary.authorPartRules) {
+		return;
+	}
+	const shadow = getShadowRoot(host);
+	if (shadow === null || isUAShadowTree(shadow)) {
+		return;
+	}
+	for (const part of shadow.querySelectorAll("[part]")) {
+		restyleInherited(cascade, part as unknown as Element, {soft: true});
 	}
 }
 
@@ -10167,6 +10233,9 @@ interface ScopeRules {
 	// tree's rules.
 	slottedReadsSiblings: boolean;
 	hostReadsSiblings: boolean;
+	// And :host-context(), of the host's ancestors, which a change among
+	// the children of any of them reaches.
+	contextReadsSiblings: boolean;
 }
 
 function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
@@ -10188,6 +10257,7 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			hasCountsSiblings: false,
 			slottedReadsSiblings: false,
 			hostReadsSiblings: false,
+			contextReadsSiblings: false,
 		};
 		cascade.summary.scopeRules.set(key, rules);
 	}
@@ -10281,6 +10351,11 @@ function getReachingScopeRules(
 	) {
 		const rules = tree ? scopeRules.get(tree as Node) : undefined;
 		if (rules !== undefined && !reaching.includes(rules)) {
+			reaching.push(rules);
+		}
+	}
+	for (const rules of cascade.summary.hasAcrossTrees) {
+		if (!reaching.includes(rules)) {
 			reaching.push(rules);
 		}
 	}
@@ -14388,6 +14463,9 @@ function restyleInherited(
 	} = {},
 ): void {
 	parseStylesheetsIfStale(cascade);
+	if (soft && !settling) {
+		restyleParts(cascade, element);
+	}
 	// As dropping a style does, before anything is matched: once in a
 	// batch, whose changes are all made before any element is restyled.
 	// The answers a waiting element is given were asked since it was left.
@@ -15623,6 +15701,7 @@ function markStale(
 	element: Element,
 	notifyLayout = true,
 ): void {
+	restyleParts(cascade, element);
 	const style = cascade.computedStyleCache.get(element);
 	// Layout has read the styles of the pass it is in.
 	if (style === undefined || cascade.layout.inPass) {
@@ -17029,7 +17108,8 @@ function getKeysByWay(
 		ways === null ||
 		compound.origin !== null ||
 		(index === complex.compounds.length - 1 &&
-			complex.pseudoElement?.name === "slotted")
+			(complex.pseudoElement?.name === "slotted" ||
+				complex.pseudoElement?.name === "part"))
 	) {
 		return null;
 	}
@@ -17969,6 +18049,25 @@ function parseSelector(
 	if (reads.some((read) => read.tested.includes("hover"))) {
 		rules.hover = true;
 	}
+	if (
+		scope !== undefined &&
+		!cascade.summary.hasAcrossTrees.includes(rules) &&
+		reads.some(
+			(read) =>
+				read.tested.includes("has") &&
+			read.tested.some((name) => name.startsWith("host")),
+		)
+	) {
+		cascade.summary.hasAcrossTrees.push(rules);
+	}
+	if (
+		!uaOriginSheet &&
+		(complex.pseudoElement?.name === "part" ||
+			complex.compounds.some((compound) =>
+				compound.pseudoElement?.name === "part"))
+	) {
+		cascade.summary.authorPartRules = true;
+	}
 	if (scope !== undefined) {
 		for (const read of reads) {
 			if ((read.bits & READS_ACROSS_TREES) === 0) {
@@ -17978,8 +18077,13 @@ function parseSelector(
 				rules.slottedReadsSiblings = true;
 				cascade.summary.readsAcrossTrees = true;
 			}
-			if (read.tested.some((name) => name.startsWith("host"))) {
+			if (read.tested.includes("host")) {
 				rules.hostReadsSiblings = true;
+				cascade.summary.readsAcrossTrees = true;
+			}
+			if (read.tested.includes("host-context")) {
+				rules.contextReadsSiblings = true;
+				cascade.summary.contextReadsSiblings = true;
 				cascade.summary.readsAcrossTrees = true;
 			}
 		}
