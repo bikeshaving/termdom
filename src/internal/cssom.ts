@@ -17046,7 +17046,8 @@ const STRUCTURAL_PSEUDO_CLASS = /^(?:nth-|first-|last-|only-|empty)/;
 // What these test of an element its keys, its place among its siblings or
 // a state no attribute holds decide, so a change to an attribute the
 // selector does not name leaves it as it was. :is() and :not() name their
-// arguments' keys with their own.
+// arguments' keys with their own, as :host() and :host-context() do,
+// and a host is one whatever its attributes say.
 const KEYED_PSEUDO_CLASSES = new Set([
 	"is",
 	"where",
@@ -17061,6 +17062,8 @@ const KEYED_PSEUDO_CLASSES = new Set([
 	"focus-visible",
 	"root",
 	"scope",
+	"host",
+	"host-context",
 ]);
 
 function isSiblingCombinator(combinator: Combinator | undefined): boolean {
