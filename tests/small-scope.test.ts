@@ -185,5 +185,5 @@ test(
 		await dom.dispose();
 		expect(steps).toBeGreaterThan(0);
 	},
-	600000,
+	DEEP ? 7200000 : 600000,
 );
