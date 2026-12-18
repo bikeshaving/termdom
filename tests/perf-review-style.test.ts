@@ -47,6 +47,10 @@ async function open(
 	return {terminal, dom};
 }
 
+// A test of what something costs, which the match trace's own cost
+// drowns out.
+const timed = process.env.TERMDOM_TRACE ? test.skip : test;
+
 const RED = "rgb(255, 0, 0)";
 const GREEN = "rgb(0, 128, 0)";
 const BLUE = "rgb(0, 0, 255)";
@@ -914,38 +918,41 @@ test.todo("a data attribute written through dataset is set, also failing on main
 // rule matched before. Swapping every changed element's classes in and
 // out for each answer cost the batch's size each time: four times the
 // elements took sixteen times as long. The before view is read in place.
-test("a batch of class changes under a [class] rule costs in proportion to its size", async () => {
-	const time = async (n: number): Promise<number> => {
-		const terminal = new MockProcess({cols: 80, rows: 24});
-		const dom = new TermDOM({transport: terminal.transport});
-		dom.document.body.innerHTML =
-			"<style>[class^=o] p{color:red} [class~=on] ~ p{color:blue}</style>" +
-			"<div><p>x</p></div>".repeat(n);
-		await nextFrame(dom);
-		const start = performance.now();
-		for (const div of dom.document.querySelectorAll("div")) {
-			div.className = "on";
-		}
-		await nextFrame(dom);
-		const elapsed = performance.now() - start;
-		await dom.dispose();
-		return elapsed;
-	};
-	// The fastest of three, so one slow run, a collection or a busy
-	// machine, does not decide it. Linear, four times the elements take
-	// three to four times as long; swapped, nine to thirteen.
-	const fastest = async (n: number): Promise<number> => {
-		let best = Infinity;
-		for (let run = 0; run < 3; run++) {
-			best = Math.min(best, await time(n));
-		}
-		return best;
-	};
-	await time(250);
-	const small = await fastest(1000);
-	const large = await fastest(4000);
-	expect(large).toBeLessThan(small * 6 + 100);
-});
+timed(
+	"a batch of class changes under a [class] rule costs in proportion to its size",
+	async () => {
+		const time = async (n: number): Promise<number> => {
+			const terminal = new MockProcess({cols: 80, rows: 24});
+			const dom = new TermDOM({transport: terminal.transport});
+			dom.document.body.innerHTML =
+				"<style>[class^=o] p{color:red} [class~=on] ~ p{color:blue}</style>" +
+				"<div><p>x</p></div>".repeat(n);
+			await nextFrame(dom);
+			const start = performance.now();
+			for (const div of dom.document.querySelectorAll("div")) {
+				div.className = "on";
+			}
+			await nextFrame(dom);
+			const elapsed = performance.now() - start;
+			await dom.dispose();
+			return elapsed;
+		};
+		// The fastest of three, so one slow run, a collection or a busy
+		// machine, does not decide it. Linear, four times the elements take
+		// three to four times as long; swapped, nine to thirteen.
+		const fastest = async (n: number): Promise<number> => {
+			let best = Infinity;
+			for (let run = 0; run < 3; run++) {
+				best = Math.min(best, await time(n));
+			}
+			return best;
+		};
+		await time(250);
+		const small = await fastest(1000);
+		const large = await fastest(4000);
+		expect(large).toBeLessThan(small * 6 + 100);
+	},
+);
 
 // Each slot assigned asked every child of the host for its slot, and
 // each child walked the shadow tree to find it, so a host given n slots,

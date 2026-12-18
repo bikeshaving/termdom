@@ -19292,9 +19292,6 @@ function checkReadsNamed(
 		return;
 	}
 	// One no longer in the document is styled for nobody to see.
-	if (!element.isConnected) {
-		return;
-	}
 	const own = element as unknown as Node;
 	const parent = own.parentNode as Node | null;
 	const slot = getSlotOf(element as unknown as DOMElement) as unknown as
@@ -19710,6 +19707,18 @@ function getMarkedReaders(
 			if (marksReader(element, reads, change)) {
 				marked.add(element);
 				break;
+			}
+		}
+	}
+	// A control's parts test its appearance, which any rule of its own
+	// can decide, and restyle when it comes out another.
+	for (const element of [...marked]) {
+		const shadow = getWidgetKind(element) === null
+			? null
+			: getShadowRoot(element);
+		for (const part of shadow?.querySelectorAll("*") ?? []) {
+			if (styled.has(part as unknown as Element)) {
+				marked.add(part as unknown as Element);
 			}
 		}
 	}
