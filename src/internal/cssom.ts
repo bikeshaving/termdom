@@ -14791,6 +14791,9 @@ function invalidateChildren(
 	const index = getSiblingRuleIndex(cascade, element);
 	if (index !== undefined && namesSibling(index.empty, element)) {
 		invalidateSibling(cascade, element);
+		if (namesSibling(index.emptyBeside, element)) {
+			invalidateLaterSiblings(cascade, element);
+		}
 	}
 	let child = from === null || index !== undefined
 		? element.firstElementChild
@@ -15073,8 +15076,10 @@ interface SiblingRuleIndex {
 	// sibling changes what those before it match too.
 	anchorsFromEnd: boolean;
 	// What a compound testing :empty could name, the one test of an
-	// element its children coming or going can change.
+	// element its children coming or going can change. And of those, the
+	// ones before a sibling combinator, whose later siblings read it.
 	empty: SiblingKeys;
+	emptyBeside: SiblingKeys;
 }
 
 // The index of the tree whose rules could match the element: its shadow
@@ -15124,6 +15129,7 @@ function copySiblingRuleIndex(
 		anchorsUnder: [...index?.anchorsUnder ?? []],
 		anchorsFromEnd: index?.anchorsFromEnd ?? false,
 		empty: copySiblingKeys(index?.empty),
+		emptyBeside: copySiblingKeys(index?.emptyBeside),
 	};
 }
 
@@ -17229,25 +17235,6 @@ function getNestedCompounds(compound: CompiledCompound): CompiledCompound[] {
 	return nested;
 }
 
-// The compounds written in the arguments, at any depth, that are inside
-// a :has().
-function addCompoundsUnder(
-	found: Set<CompiledCompound>,
-	args: CompiledComplex[],
-	inside: boolean,
-): void {
-	for (const argument of args) {
-		for (const compound of argument.compounds) {
-			if (inside) {
-				found.add(compound);
-			}
-			for (const {name, args: inner} of compound.pseudoClasses) {
-				addCompoundsUnder(found, inner, inside || name === "has");
-			}
-		}
-	}
-}
-
 // What compound `index` of a selector names, the pseudo-classes written
 // after the pseudo-element it ends with included.
 function getWrittenCompounds(
@@ -17294,22 +17281,8 @@ function getNamedKeys(nested: CompiledCompound[]): string[] {
 // Whether an argument holds a combinator, and so describes elements
 // other than the one the compound matches.
 function writesNestedCombinator(nested: CompiledCompound[]): boolean {
-	return writesArgumentCombinator(nested, true);
-}
-
-function writesCombinatorOutsideHas(nested: CompiledCompound[]): boolean {
-	return writesArgumentCombinator(nested, false);
-}
-
-function writesArgumentCombinator(
-	nested: CompiledCompound[],
-	insideHas: boolean,
-): boolean {
 	for (const compound of nested) {
 		for (const pseudoClass of compound.pseudoClasses) {
-			if (!insideHas && pseudoClass.name === "has") {
-				continue;
-			}
 			for (const argument of pseudoClass.args) {
 				if (writesCombinator(argument)) {
 					return true;
@@ -17318,15 +17291,6 @@ function writesArgumentCombinator(
 		}
 	}
 	return false;
-}
-
-// Whether the keys the compounds name can fail to name the element: some
-// of them sit inside :not(), or inside an argument with combinators of its
-// own, where they describe another element. `:not(.b ~ *)` matches
-// elements with no class at all.
-function describesAnyElement(nested: CompiledCompound[]): boolean {
-	return writesNestedCombinator(nested) ||
-		getPseudoClassNames(nested).includes("not");
 }
 
 // Whether matching compound `index` reads the element's siblings or
@@ -17434,188 +17398,6 @@ function hasRequiredKeys(
 	);
 }
 
-// What sibling-tested compound `index` could name: the keys the element
-// must have, as `.day:not(:last-child)` must have `.day`, or the keys its
-// parent must have when it has none of its own, or failing those, the
-// keys it names anywhere, which describe it unless :not() can turn them
-// on another element. A combinator inside an argument other than :has()'s
-// tests the siblings of other elements, as `:is(.p + .c .e)` tests those
-// of `.c`, which are named by what the argument requires of them. A
-// :has() argument's combinators start from the element itself: the
-// siblings `.a:has(+ .b)` reads are those of an `.a`, and what lies under
-// or above it is the :has() anchors' to restyle.
-function addSiblingKeys(
-	target: SiblingKeys,
-	complex: CompiledComplex,
-	nested: CompiledCompound[],
-	index: number,
-): void {
-	if (writesCombinatorOutsideHas(nested)) {
-		if (!addArgumentSiblingKeys(target, complex, index)) {
-			target.universal = true;
-		}
-		return;
-	}
-	const own = getSiblingRequiredKeys(complex.compounds[index]);
-	if (own.length > 0) {
-		for (const key of own) {
-			addKey(target.keys, key);
-		}
-		return;
-	}
-	const insideHas = new Set<CompiledCompound>();
-	for (const {name, args} of complex.compounds[index].pseudoClasses) {
-		addCompoundsUnder(insideHas, args, name === "has");
-	}
-	// What a :has() argument names is under the element or after it, and
-	// describes neither it nor its siblings.
-	const written = nested.filter((compound) => !insideHas.has(compound));
-	const keys = getNamedKeys(written);
-	const tags = written.flatMap((compound) => compound.tag ?? []);
-	if (!describesAnyElement(nested) && (tags.length > 0 || keys.length > 0)) {
-		for (const key of [...tags, ...keys]) {
-			addKey(target.keys, key);
-		}
-		return;
-	}
-	// Siblings share a parent, so the relation above is the one before
-	// the run of sibling combinators the compound ends.
-	let above = index;
-	while (above > 0 && isSiblingCombinator(complex.combinators[above - 1])) {
-		above--;
-	}
-	const relation = above > 0 ? complex.combinators[above - 1] : undefined;
-	const parent = relation === ">"
-		? getSiblingRequiredKeys(complex.compounds[above - 1])
-		: [];
-	if (parent.length > 0) {
-		for (const key of parent) {
-			addKey(target.parentKeys, key);
-		}
-		return;
-	}
-	if (addArgumentSiblingKeys(target, complex, index)) {
-		return;
-	}
-	const ancestor = relation === " "
-		? getSiblingRequiredKeys(complex.compounds[above - 1])
-		: [];
-	if (ancestor.length > 0) {
-		for (const key of ancestor) {
-			addKey(target.ancestorKeys, key);
-		}
-		return;
-	}
-	target.universal = true;
-}
-
-// The compound before a sibling combinator, by what it requires of its
-// own element, or failing that by its parent's or an ancestor's: never by
-// keys inside an argument, as `:has(.x)` names a descendant and `:is(.a,
-// :lang(en))` an alternative that needs none.
-function addAnchorKeys(
-	target: SiblingKeys,
-	complex: CompiledComplex,
-	index: number,
-): void {
-	const own = getSiblingRequiredKeys(complex.compounds[index]);
-	if (own.length > 0) {
-		for (const key of own) {
-			addKey(target.keys, key);
-		}
-		return;
-	}
-	let above = index;
-	while (above > 0 && isSiblingCombinator(complex.combinators[above - 1])) {
-		above--;
-	}
-	const relation = above > 0 ? complex.combinators[above - 1] : undefined;
-	const scope = relation === ">" || relation === " "
-		? getSiblingRequiredKeys(complex.compounds[above - 1])
-		: [];
-	for (const key of scope) {
-		addKey(relation === ">" ? target.parentKeys : target.ancestorKeys, key);
-	}
-	if (scope.length === 0) {
-		target.universal = true;
-	}
-}
-
-// The keys of each element whose siblings compound `index` reads through
-// its arguments, as `:is(td:first-child, .x)` reads only a td's. False
-// when one of them has none, or the compound itself follows a sibling
-// combinator or may match through a host or a pseudo-element.
-function addArgumentSiblingKeys(
-	target: SiblingKeys,
-	complex: CompiledComplex,
-	index: number,
-): boolean {
-	const compound = complex.compounds[index];
-	if (
-		isSiblingCombinator(complex.combinators[index - 1]) ||
-		compound.origin !== null ||
-		compound.pseudoElement !== null ||
-		compound.host ||
-		getPseudoClassNames([compound]).some((name) => name.startsWith("host"))
-	) {
-		return false;
-	}
-	const keys: string[] = [];
-	if (!collectSiblingKeys(keys, compound, [])) {
-		return false;
-	}
-	for (const key of keys) {
-		addKey(target.keys, key);
-	}
-	return keys.length > 0;
-}
-
-// `named` is what the element the compound matches is known to have when
-// the compound requires nothing itself: the keys of the compound whose
-// argument it ends.
-function collectSiblingKeys(
-	keys: string[],
-	compound: CompiledCompound,
-	named: string[],
-): boolean {
-	const own = getSiblingRequiredKeys(compound);
-	const self = own.length > 0 ? own : named;
-	for (const {name, args} of compound.pseudoClasses) {
-		const reads =
-			STRUCTURAL_PSEUDO_CLASS.test(name) ||
-			(name === "has" && args.some((argument) =>
-				argument.combinators.some(isSiblingCombinator)));
-		if (reads) {
-			if (self.length === 0) {
-				return false;
-			}
-			keys.push(...self);
-		}
-		if (name === "has") {
-			continue;
-		}
-		for (const argument of args) {
-			const last = argument.compounds.length - 1;
-			for (let i = 0; i <= last; i++) {
-				const inner = argument.compounds[i];
-				const known = i === last ? self : [];
-				if (isSiblingCombinator(argument.combinators[i - 1])) {
-					const required = getSiblingRequiredKeys(inner);
-					const names = required.length > 0 ? required : known;
-					if (names.length === 0) {
-						return false;
-					}
-					keys.push(...names);
-				}
-				if (!collectSiblingKeys(keys, inner, known)) {
-					return false;
-				}
-			}
-		}
-	}
-	return true;
-}
-
 // What the pseudo-classes of a compound before a sibling combinator ask of
 // an attribute change on it.
 function fileAnchorPseudoClasses(
@@ -17686,16 +17468,13 @@ function getSiblingRequiredKeys(compound: CompiledCompound): string[] {
 	];
 }
 
-// What a rule with a compound that tests siblings asks of a change among
-// an element's children, filed by the names its compounds could have.
-function fileSiblingRule(
+// What a rule with a compound that tests siblings asks of an attribute
+// change on an element before a sibling combinator, or on one counted.
+function fileSiblingAnchors(
 	index: SiblingRuleIndex,
 	complex: CompiledComplex,
 	compounds: CompiledCompound[][],
 	written: CompiledCompound[],
-	siblingTested: boolean[],
-	inherits: boolean,
-	throughPseudo: boolean,
 ): void {
 	const count = compounds.length;
 	index.reachesSiblings = true;
@@ -17754,74 +17533,9 @@ function fileSiblingRule(
 			continue;
 		}
 		const nested = compounds[i];
-		addAnchorKeys(index.anchors, complex, i);
 		fileAnchorPseudoClasses(index, nested);
 		for (const key of getNamedKeys(nested)) {
 			index.anchorKeys.add(key);
-		}
-	}
-	// A compound counting from the end, and those after it across
-	// sibling combinators, change with a child added after them.
-	let countsFromEnd = false;
-	for (let i = 0; i < count; i++) {
-		const nested = compounds[i];
-		const carried: boolean =
-			countsFromEnd && isSiblingCombinator(complex.combinators[i - 1]);
-		const fromEndNames = getPseudoClassNames(nested).filter((name) =>
-			/^(?:last-|only-|nth-last-)/.test(name));
-		const hasSiblingArgument = nested.some((compound) =>
-			compound.pseudoClasses.some((pseudoClass) =>
-				pseudoClass.name === "has" && pseudoClass.args.some((argument) =>
-					argument.combinators.some(isSiblingCombinator))));
-		countsFromEnd = carried || fromEndNames.length > 0 || hasSiblingArgument;
-		const lastOnly =
-			!carried &&
-			!hasSiblingArgument &&
-			fromEndNames.length > 0 &&
-			fromEndNames.every(
-				(name) => name === "last-child" || name === "only-child",
-			);
-		if (!siblingTested[i]) {
-			continue;
-		}
-		addSiblingKeys(index.tested, complex, nested, i);
-		if (getPseudoClassNames(nested).includes("empty")) {
-			addSiblingKeys(index.empty, complex, nested, i);
-		}
-		const selectsUnder =
-			i < count - 1 || throughPseudo || writesCombinatorOutsideHas(nested);
-		const reachesUnder = selectsUnder || inherits;
-		if (reachesUnder) {
-			addSiblingKeys(index.descendants, complex, nested, i);
-		}
-		if (selectsUnder) {
-			addSiblingKeys(index.selectsUnder, complex, nested, i);
-		}
-		// After a compound that tests where it stands, or one that itself
-		// follows a sibling combinator, the anchor can change its match
-		// with no change to its own keys, as `i:first-child + u` and `.a
-		// + i + u` do when something before `i` comes or goes.
-		const chained =
-			i > 0 &&
-			isSiblingCombinator(complex.combinators[i - 1]) &&
-			(testsSiblingsWhereItStands(compounds[i - 1]) ||
-				(i > 1 && isSiblingCombinator(complex.combinators[i - 2])));
-		if (chained || testsSiblingsWhereItStands(nested)) {
-			addSiblingKeys(index.structural, complex, nested, i);
-			if (reachesUnder) {
-				addSiblingKeys(index.structuralDescendants, complex, nested, i);
-			}
-		}
-		if (countsFromEnd) {
-			addSiblingKeys(
-				lastOnly ? index.lastChild : index.fromEnd,
-				complex,
-				nested,
-				i,
-			);
-			if (reachesUnder) {
-				addSiblingKeys(index.fromEndDescendants, complex, nested, i);
-			}
 		}
 	}
 }
@@ -17834,8 +17548,10 @@ const READS_WHERE_IT_STANDS =
 	NO_CHILDREN |
 	ARGUMENT_SIBLING;
 
-// As fileSiblingRule files a rule, from what a run of each compound's
-// tests reads and the keys each way it can match has.
+// What a rule asks of a change among an element's children, filed by
+// the keys of the elements whose siblings matching it reads: from what a
+// run of each compound's tests reads, and the keys each way it can match
+// has.
 function fileSiblingReads(
 	index: SiblingRuleIndex,
 	complex: CompiledComplex,
@@ -17885,6 +17601,12 @@ function fileSiblingReads(
 		add(index.tested);
 		if ((bits & NO_CHILDREN) !== 0) {
 			add(index.empty);
+			if (
+				isSiblingCombinator(complex.combinators[at]) ||
+				(bits & ARGUMENT_SIBLING) !== 0
+			) {
+				add(index.emptyBeside);
+			}
 		}
 		const selectsUnder =
 			at < count - 1 || throughPseudo || (bits & ARGUMENT_COMBINATOR) !== 0;
@@ -17997,102 +17719,6 @@ function addKeysOfAnchor(
 	}
 }
 
-// Where the keys filed from the reads differ from those filed by hand,
-// noted by field and by which names more, for TERMDOM_INDEX to hold.
-function noteIndexDifferences(
-	hand: SiblingRuleIndex,
-	derived: SiblingRuleIndex,
-	complex: CompiledComplex,
-): void {
-	const scope = globalThis as {
-		process?: {
-			env?: Record<string, string | undefined>;
-			pid?: number;
-			getBuiltinModule?: (id: string) => unknown;
-			on?: (name: string, listener: () => void) => void;
-		};
-		termdomIndexNotes?: Map<
-			string,
-			{count: number; hand: string; derived: string}
-		>;
-	};
-	const env = scope.process === undefined ? undefined : scope.process.env;
-	const path = env?.TERMDOM_INDEX;
-	if (!path) {
-		return;
-	}
-	const text = (keys: SiblingKeys): string =>
-		keys.universal
-			? "*"
-			: [
-				...[...keys.keys.tags],
-				...[...keys.keys.classes].map((name) => `.${name}`),
-				...[...keys.keys.ids].map((name) => `#${name}`),
-				...[...keys.keys.attributes].map((name) => `[${name}]`),
-				...(["parentKeys", "ancestorKeys"] as const).flatMap((field) =>
-					[
-						...[...keys[field].tags],
-						...[...keys[field].classes].map((name) => `.${name}`),
-						...[...keys[field].ids].map((name) => `#${name}`),
-						...[...keys[field].attributes].map((name) => `[${name}]`),
-					].map((key) => `${field === "parentKeys" ? ">" : ">>"}${key}`),
-				),
-			].sort().join(" ");
-	const holds = (wide: string, narrow: string): boolean => {
-		if (wide === "*") {
-			return true;
-		}
-		if (narrow === "*") {
-			return false;
-		}
-		const names = new Set(wide.split(" "));
-		return narrow.split(" ").every((key) => key === "" || names.has(key));
-	};
-	const fields = [
-		"tested",
-		"empty",
-		"descendants",
-		"selectsUnder",
-		"structural",
-		"structuralDescendants",
-		"fromEnd",
-		"lastChild",
-		"fromEndDescendants",
-		"anchors",
-	] as const;
-	const notes = (scope.termdomIndexNotes ??= new Map());
-	let fresh = false;
-	for (const field of fields) {
-		const byHand = text(hand[field]);
-		const byReads = text(derived[field]);
-		const kind = byHand === byReads
-			? "equal"
-			: holds(byReads, byHand)
-			? "looser"
-			: holds(byHand, byReads) ? "tighter" : "other";
-		const key = `${kind}\t${field}\t${
-			kind === "equal" ? "" : describeComplex(complex)
-		}`;
-		const note = notes.get(key);
-		if (note === undefined) {
-			notes.set(key, {count: 1, hand: byHand, derived: byReads});
-			fresh = true;
-		} else {
-			note.count++;
-			fresh ||= (note.count & (note.count - 1)) === 0;
-		}
-	}
-	// Written as it grows: the process may not end well.
-	if (fresh) {
-		const fs = scope.process!.getBuiltinModule?.("node:fs") as
-			{writeFileSync(path: string, text: string): void} | undefined;
-		fs?.writeFileSync(
-			`${path}.${scope.process!.pid}.json`,
-			JSON.stringify([...notes], null, "\t"),
-		);
-	}
-}
-
 // A key reaches descendants two ways: tested on a NON-SUBJECT compound,
 // or on a rule declaring an INHERITED property. In neither position, it
 // changes nothing but the element's own box.
@@ -18127,39 +17753,14 @@ function indexReachingKeys(
 	inherits ||= blockifies;
 	const count = compounds.length;
 	const throughPseudo = styledThroughPseudo(complex);
-	const siblingTested: boolean[] = [];
 	let testsAnySiblings = false;
 	for (let i = 0; i < count; i++) {
-		const tested = testsSiblings(complex, i, compounds[i]);
-		siblingTested.push(tested);
-		testsAnySiblings ||= tested;
+		testsAnySiblings ||= testsSiblings(complex, i, compounds[i]);
 	}
 	if (testsAnySiblings) {
 		const index = getOrCreateSiblingRuleIndex(cascade, scope);
-		fileSiblingRule(
-			index,
-			complex,
-			compounds,
-			written,
-			siblingTested,
-			inherits,
-			throughPseudo,
-		);
-		if (import.meta.litest) {
-			const hand = copySiblingRuleIndex(undefined);
-			fileSiblingRule(
-				hand,
-				complex,
-				compounds,
-				written,
-				siblingTested,
-				inherits,
-				throughPseudo,
-			);
-			const derived = copySiblingRuleIndex(undefined);
-			fileSiblingReads(derived, complex, inherits, throughPseudo);
-			noteIndexDifferences(hand, derived, complex);
-		}
+		fileSiblingAnchors(index, complex, compounds, written);
+		fileSiblingReads(index, complex, inherits, throughPseudo);
 	}
 	if (!paintsOnly) {
 		const summary = cascade.summary;
@@ -20436,6 +20037,11 @@ function marksReader(
 			(own.compareDocumentPosition(node) & own.DOCUMENT_POSITION_PRECEDING) !==
 			0;
 		if (within) {
+			// A sibling before the element that stopped or started being
+			// empty.
+			if (before && reads.before.has("empty")) {
+				return true;
+			}
 			return namesChange(
 				before ? [reads.anywhere] : [reads.after, reads.anywhere],
 				change,

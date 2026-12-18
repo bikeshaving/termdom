@@ -2528,8 +2528,13 @@ function markWaysRead(places: SiblingPlaces): void {
 }
 
 // The last compound is the element the argument is asked of. Each one
-// before it is another element.
-function getArgumentPlaces(argument: CompiledComplex): SiblingPlaces {
+// before it is another element. `relative` for an argument of :has(),
+// whose own compounds are under its element or after it, where only
+// what their arguments lead to can be anywhere.
+function getArgumentPlaces(
+	argument: CompiledComplex,
+	relative: boolean,
+): SiblingPlaces {
 	const last = argument.compounds.length - 1;
 	const places = getSiblingPlaces(argument.compounds[last]);
 	if (isBesideCombinator(argument.combinators[last - 1])) {
@@ -2540,8 +2545,9 @@ function getArgumentPlaces(argument: CompiledComplex): SiblingPlaces {
 		places.bits |= other.bits;
 		places.others.push(...other.others);
 		if (
-			isBesideCombinator(argument.combinators[index - 1]) ||
-			readsSiblings(other)
+			!relative &&
+			(isBesideCombinator(argument.combinators[index - 1]) ||
+				readsSiblings(other))
 		) {
 			places.others.push(getKeysOfWays(other));
 		}
@@ -2589,7 +2595,8 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		if (args.length === 0) {
 			continue;
 		}
-		const inner = args.map(getArgumentPlaces);
+		const inner = args.map((argument) =>
+			getArgumentPlaces(argument, name === "has"));
 		for (let index = 0; index < inner.length; index++) {
 			places.bits |= inner[index].bits;
 			if (name !== "has" && args[index].combinators.length > 0) {
@@ -2604,10 +2611,12 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 				places.bits |= HAS_SIBLING;
 				markWaysRead(places);
 			}
-			continue;
 		}
 		for (const each of inner) {
 			places.others.push(...each.others);
+		}
+		if (name === "has") {
+			continue;
 		}
 		if (
 			name === "is" ||
