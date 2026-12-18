@@ -17797,20 +17797,20 @@ function indexReachingKeys(
 			}
 		}
 	}
+	// What each compound above the subject names at any depth reaches the
+	// subject from it.
 	let reach: StateAnchor | null | undefined;
 	for (let i = 0; i < last; i++) {
-		const nested = compounds[i];
-		for (const compound of nested) {
-			if (
-				reach === undefined &&
-				(compound.classes.length > 0 || compound.attributes.length > 0)
-			) {
+		const read = getNamesRead(complex, i);
+		for (const key of read.names) {
+			if (reach === undefined && !key.startsWith("#")) {
 				const subject = getStateAnchor(compounds[count - 1]);
 				reach = subjectInherits || subject.anyElement
 					? null
 					: {...subject, children: blockifies};
 			}
-			for (const name of compound.classes) {
+			const name = key.slice(1);
+			if (key.startsWith(".")) {
 				cascade.summary.reachingClasses.add(name);
 				const subjects = cascade.summary.classSubjects.get(name);
 				if (reach == null || subjects === null) {
@@ -17820,18 +17820,35 @@ function indexReachingKeys(
 				} else {
 					subjects.push(reach);
 				}
-			}
-			for (const name of compound.ids) {
+			} else if (key.startsWith("#")) {
 				cascade.summary.reachingIds.add(name);
-			}
-			for (const name of compound.attributes) {
-				addReachingAttribute(cascade, nested, name, reach ?? null);
+			} else {
+				addReachingAttribute(
+					cascade,
+					compounds[i],
+					name.slice(0, -1),
+					reach ?? null,
+				);
 			}
 		}
-		if (compoundNames[i].some((name) => STATE_PSEUDO_CLASSES.has(name))) {
+		if (read.tested.some((name) => STATE_PSEUDO_CLASSES.has(name))) {
 			cascade.summary.reachingStates = true;
 		}
 	}
+}
+
+// The keys compound `index` of a selector reads and the pseudo-classes
+// it tests, at any depth, those written after the pseudo-element it ends
+// with included.
+function getNamesRead(complex: CompiledComplex, index: number): NamesRead {
+	const {names, tested} = getSiblingPlaces(complex.compounds[index]);
+	const after = complex.pseudoElement?.after ?? null;
+	if (index === complex.compounds.length - 1 && after !== null) {
+		const read = getSiblingPlaces(after);
+		names.push(...read.names);
+		tested.push(...read.tested);
+	}
+	return {names, tested};
 }
 
 interface AttributeReach {
