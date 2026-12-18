@@ -836,7 +836,7 @@ export function opensWithCombinator(complex: CompiledComplex): boolean {
 }
 
 /** Whether the selector is written with a combinator. */
-export function writesCombinator(complex: CompiledComplex): boolean {
+function writesCombinator(complex: CompiledComplex): boolean {
 	return complex.combinators.length >
 		(complex.compounds[0] === IMPLIED_ANCHOR ? 1 : 0);
 }
@@ -2463,6 +2463,21 @@ export const HAS_SIBLING = 128;
 export const COUNTS_MATCHING = 256;
 export const COUNTS_MATCHING_FROM_END = 512;
 export const COUNTS_IN_ARGUMENT = 1024;
+// A compound, at any depth, that selects through ::slotted() or ::part()
+// or ends with a pseudo-element.
+export const THROUGH_PSEUDO_ELEMENT = 2048;
+// A combinator written in an argument of :has().
+export const HAS_COMBINATOR = 4096;
+
+// The pseudo-classes whose arguments are asked of the element itself.
+const ASKED_OF_ELEMENT = new Set([
+	"is",
+	"where",
+	"matches",
+	"not",
+	"-moz-any",
+	"-webkit-any",
+]);
 
 const SIBLING_READS: Readonly<Record<string, number>> = {
 	"first-child": SIBLING_BEFORE,
@@ -2521,6 +2536,12 @@ export interface MatchWay {
  * is reached through.
  */
 export interface SiblingPlaces extends NamesRead {
+	// The pseudo-classes tested anywhere but inside :has(), and those of
+	// them tested on an element other than the compound's: in an argument
+	// before its last compound, or in one not asked of the element, as an
+	// `of S` list.
+	outside: string[];
+	away: string[];
 	// The :has()es the compound holds, at any depth.
 	held: HasHeld[];
 	// Under test, every read a match can make, by where the node read
@@ -2798,6 +2819,8 @@ function getArgumentPlaces(
 					(held.own && isBesideCombinator(argument.combinators[index])),
 			});
 		}
+		places.outside.push(...other.outside);
+		places.away.push(...other.outside);
 		places.bits |= other.bits;
 		places.others.push(...other.others);
 		addNamesRead(places, other);
@@ -2837,9 +2860,13 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		keys.push(`[${name}]`);
 	}
 	const places: SiblingPlaces = {
+		outside: [],
+		away: [],
 		held: [],
 		reads: [],
-		bits: 0,
+		bits: compound.origin !== null || compound.pseudoElement !== null
+			? THROUGH_PSEUDO_ELEMENT
+			: 0,
 		ways: [{keys, required: [...keys], reads: false}],
 		others: [],
 		described:
@@ -2862,6 +2889,7 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	let asked: HasHeld | undefined;
 	for (const {name, args} of compound.pseudoClasses) {
 		places.tested.push(name);
+		places.outside.push(name);
 		const read = SIBLING_READS[name];
 		if (read !== undefined) {
 			places.bits |= read;
@@ -2899,6 +2927,14 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			}
 		}
 		const counts = name.startsWith("nth-");
+		if (name !== "has") {
+			for (const each of inner) {
+				places.outside.push(...each.outside);
+				places.away.push(
+					...ASKED_OF_ELEMENT.has(name) ? each.away : each.outside,
+				);
+			}
+		}
 		for (const each of inner) {
 			for (const held of each.held) {
 				places.held.push({
@@ -2910,6 +2946,9 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			}
 		}
 		if (name === "has") {
+			if (args.some(writesCombinator)) {
+				places.bits |= HAS_COMBINATOR;
+			}
 			asked ??= {
 				keys: null,
 				own: true,

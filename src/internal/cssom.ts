@@ -25,6 +25,7 @@ import {
 	getNamingKeys,
 	getOwnReads,
 	getSiblingPlaces,
+	HAS_COMBINATOR,
 	HAS_NOT_KEPT,
 	HAS_SIBLING,
 	hasArgumentMatches,
@@ -64,7 +65,7 @@ import {
 	SIBLINGS_BEFORE,
 	splitSelectorList,
 	takePlacesRead,
-	writesCombinator,
+	THROUGH_PSEUDO_ELEMENT,
 } from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
@@ -13285,11 +13286,8 @@ function dropDocumentSheets(
 
 function namesHover(rule: ParsedCSSRule): boolean {
 	const complex = getComplex(rule);
-	const written: CompiledCompound[] = [];
-	for (let index = 0; index < complex.compounds.length; index++) {
-		written.push(...getWrittenCompounds(complex, index));
-	}
-	return getPseudoClassNames(written).includes("hover");
+	return complex.compounds.some((_compound, index) =>
+		getCompoundRead(complex, index).tested.includes("hover"));
 }
 
 // What the rules match, as restyleForFreshRules finds it, or null for
@@ -14603,7 +14601,7 @@ function pseudoRulesTestSiblings(cascade: Cascade, element: Element): boolean {
 			rule.scopes !== undefined ||
 			isOfSlotted(rule) ||
 			complex.compounds.some((_compound, index) =>
-				testsSiblings(complex, index, getWrittenCompounds(complex, index)));
+				readsSiblings(complex, index, getCompoundRead(complex, index)));
 	}).length > 0;
 }
 
@@ -15516,7 +15514,7 @@ function ruleShowsFocus(rule: ParsedCSSRule): boolean {
 		shows =
 			complex.pseudoElement === null &&
 			complex.compounds.some((_compound, index) =>
-				getPseudoClassNames(getWrittenCompounds(complex, index))
+				getCompoundRead(complex, index).tested
 					.some((name) => FOCUS_PSEUDO_CLASSES.has(name))) &&
 			Object.keys(rule.block.declarations)
 				.some((property) => FOCUS_PAINTED.test(property));
@@ -16992,14 +16990,16 @@ interface StateAnchor {
 	siblingTarget?: ElementKeys[];
 }
 
-function getStateAnchor(nested: CompiledCompound[]): StateAnchor {
-	const names = getPseudoClassNames(nested);
-	const ways = getKeysByWay(nested[0]);
+function getStateAnchor(
+	compound: CompiledCompound,
+	read: CompoundRead,
+): StateAnchor {
+	const ways = getKeysByWay(compound);
 	return {
 		anyElement:
 			ways === null ||
-			writesNestedCombinator(nested) ||
-			names.includes("host-context"),
+			holdsCombinator(read) ||
+			read.tested.includes("host-context"),
 		ways: ways ?? [],
 	};
 }
@@ -17035,62 +17035,6 @@ function namesAnyKey(keys: ElementKeys): boolean {
 		keys.classes.length > 0 ||
 		keys.ids.length > 0 ||
 		keys.attributes.length > 0;
-}
-
-const LOGICAL_PSEUDO_CLASSES = new Set([
-	"is",
-	"where",
-	"matches",
-	"not",
-	"-moz-any",
-	"-webkit-any",
-]);
-
-interface PseudoClassPlaces {
-	// Tested on an element other than the one the compound matches: in an
-	// argument's compounds before its last, or in an argument that is not a
-	// logical one, as `of S`. `.r:focus:not(.e .r:active)` tests both on the
-	// element itself.
-	elsewhere: Set<string>;
-	// Tested anywhere but inside :has(), whose anchors restyle for the
-	// states it tests.
-	outsideHas: Set<string>;
-}
-
-function getPseudoClassPlaces(roots: CompiledCompound[]): PseudoClassPlaces {
-	const places: PseudoClassPlaces = {
-		elsewhere: new Set(),
-		outsideHas: new Set(),
-	};
-	const visit = (
-		compound: CompiledCompound,
-		away: boolean,
-		inHas: boolean,
-	): void => {
-		for (const {name, args} of compound.pseudoClasses) {
-			if (!inHas) {
-				places.outsideHas.add(name);
-				if (away) {
-					places.elsewhere.add(name);
-				}
-			}
-			const logical = LOGICAL_PSEUDO_CLASSES.has(name);
-			for (const argument of args) {
-				const last = argument.compounds.length - 1;
-				for (let index = 0; index <= last; index++) {
-					visit(
-						argument.compounds[index],
-						away || !logical || index < last,
-						inHas || name === "has",
-					);
-				}
-			}
-		}
-	};
-	for (const root of roots) {
-		visit(root, false, false);
-	}
-	return places;
 }
 
 // A selector testing one of these on an ancestor affects the ancestor's
@@ -17181,82 +17125,6 @@ function getWrittenCompounds(
 		nested.push(...getNestedCompounds(after));
 	}
 	return nested;
-}
-
-function getPseudoClassNames(nested: CompiledCompound[]): string[] {
-	const names: string[] = [];
-	for (let index = 0; index < nested.length; index++) {
-		const compound = nested[index];
-		for (const pseudoClass of compound.pseudoClasses) {
-			names.push(pseudoClass.name);
-		}
-	}
-	return names;
-}
-
-// The class, id and attribute keys the compounds name, as `.name`,
-// `#name` and `[name]`.
-function getNamedKeys(nested: CompiledCompound[]): string[] {
-	const keys: string[] = [];
-	for (const compound of nested) {
-		for (const name of compound.classes) {
-			keys.push(`.${name}`);
-		}
-		for (const name of compound.ids) {
-			keys.push(`#${name}`);
-		}
-		for (const name of compound.attributes) {
-			keys.push(`[${name}]`);
-		}
-	}
-	return keys;
-}
-
-// Whether an argument holds a combinator, and so describes elements
-// other than the one the compound matches.
-function writesNestedCombinator(nested: CompiledCompound[]): boolean {
-	for (const compound of nested) {
-		for (const pseudoClass of compound.pseudoClasses) {
-			for (const argument of pseudoClass.args) {
-				if (writesCombinator(argument)) {
-					return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
-// Whether matching compound `index` reads the element's siblings or
-// children: it follows a sibling combinator, or tests a tree-structural
-// pseudo-class or :empty, or holds an argument with a sibling combinator.
-function testsSiblings(
-	complex: CompiledComplex,
-	index: number,
-	nested: CompiledCompound[],
-): boolean {
-	return isSiblingCombinator(complex.combinators[index - 1]) ||
-		testsSiblingsWhereItStands(nested);
-}
-
-// Whether a compound tests its siblings itself, by a pseudo-class or an
-// argument, rather than through the combinator before it.
-function testsSiblingsWhereItStands(nested: CompiledCompound[]): boolean {
-	for (const compound of nested) {
-		for (const pseudoClass of compound.pseudoClasses) {
-			if (STRUCTURAL_PSEUDO_CLASS.test(pseudoClass.name)) {
-				return true;
-			}
-			for (const argument of pseudoClass.args) {
-				for (const combinator of argument.combinators) {
-					if (isSiblingCombinator(combinator)) {
-						return true;
-					}
-				}
-			}
-		}
-	}
-	return false;
 }
 
 interface ElementKeys {
@@ -17595,9 +17463,7 @@ function addAnchorKeys(
 function indexReachingKeys(
 	cascade: Cascade,
 	complex: CompiledComplex,
-	compounds: CompiledCompound[][],
-	written: CompiledCompound[],
-	names: string[],
+	reads: CompoundRead[],
 	declarations: Record<string, string>,
 	scope: Node | undefined,
 ): void {
@@ -17621,36 +17487,31 @@ function indexReachingKeys(
 	}
 	const subjectInherits = inherits;
 	inherits ||= blockifies;
-	const count = compounds.length;
+	const count = reads.length;
 	const throughPseudo = styledThroughPseudo(complex);
-	let testsAnySiblings = false;
-	for (let i = 0; i < count; i++) {
-		testsAnySiblings ||= testsSiblings(complex, i, compounds[i]);
-	}
-	if (testsAnySiblings) {
+	if (reads.some((read, at) => readsSiblings(complex, at, read))) {
 		const index = getOrCreateSiblingRuleIndex(cascade, scope);
 		fileSiblingReads(index, complex, inherits, throughPseudo);
 	}
 	if (!paintsOnly) {
 		const summary = cascade.summary;
-		for (const compound of written) {
-			for (const name of compound.classes) {
-				summary.classesBeyondPaint.add(name);
-			}
-			for (const name of compound.ids) {
-				summary.idsBeyondPaint.add(name);
-			}
-			for (const name of compound.attributes) {
-				summary.attributesBeyondPaint.add(name);
+		for (const read of reads) {
+			for (const key of read.names) {
+				if (key.startsWith(".")) {
+					summary.classesBeyondPaint.add(key.slice(1));
+				} else if (key.startsWith("#")) {
+					summary.idsBeyondPaint.add(key.slice(1));
+				} else {
+					summary.attributesBeyondPaint.add(key.slice(1, -1));
+				}
 			}
 		}
 	}
 	const last = inherits ? count : count - 1;
-	const compoundNames: string[][] = [];
 	// The descendants a state above the subject can restyle: those the
 	// subject's keys name, or any when they cannot tell.
-	const subject = getStateAnchor(compounds[count - 1]);
 	const subjectCompound = complex.compounds[count - 1];
+	const subject = getStateAnchor(subjectCompound, reads[count - 1]);
 	const stateReach: StateAnchor | null =
 		subject.anyElement ||
 		getNamingKeys(getSiblingPlaces(subjectCompound)) === null
@@ -17662,17 +17523,14 @@ function indexReachingKeys(
 				selects: throughPseudo,
 			};
 	for (let i = 0; i < count; i++) {
-		const nested = compounds[i];
-		const nestedNames = names.length === 0
-			? names
-			: getPseudoClassNames(nested);
-		compoundNames.push(nestedNames);
+		const read = reads[i];
+		const nestedNames = read.tested;
 		if (nestedNames.length === 0) {
 			continue;
 		}
 		// A compound with a combinator inside an argument describes other
 		// elements too, so what it tests can reach anywhere, from anyone.
-		const inner = writesNestedCombinator(nested);
+		const inner = holdsCombinator(read);
 		// An element none of the compounds left of this one could be above
 		// is matched by none of the rule, whatever its state.
 		const ancestorBits = complex.pseudoElement === null && !complex.host
@@ -17682,23 +17540,17 @@ function indexReachingKeys(
 				combinators: complex.combinators.slice(0, i),
 			})
 			: undefined;
-		const anchor = getStateAnchor(nested);
-		const after = complex.pseudoElement?.after;
-		const places = getPseudoClassPlaces(
-			i === count - 1 && after
-				? [complex.compounds[i], after]
-				: [complex.compounds[i]],
-		);
+		const anchor = getStateAnchor(complex.compounds[i], read);
 		const ownAnchor = inner
 			? {...anchor, anyElement: nestedNames.includes("host-context")}
 			: anchor;
 		for (const name of nestedNames) {
-			if (!places.outsideHas.has(name)) {
+			if (!read.outside.includes(name)) {
 				continue;
 			}
 			// A state only ever tested on the matched element reaches no
 			// further than the compound's keys say.
-			const reachesAny = inner && places.elsewhere.has(name);
+			const reachesAny = inner && read.away.includes(name);
 			const named = reachesAny ? anchor : ownAnchor;
 			if (i < last || reachesAny) {
 				addStateAnchor(cascade.summary.descendantPseudoClasses, name, {
@@ -17730,10 +17582,9 @@ function indexReachingKeys(
 	// subject from it.
 	let reach: StateAnchor | null | undefined;
 	for (let i = 0; i < last; i++) {
-		const read = getNamesRead(complex, i);
+		const read = reads[i];
 		for (const key of read.names) {
 			if (reach === undefined && !key.startsWith("#")) {
-				const subject = getStateAnchor(compounds[count - 1]);
 				reach = subjectInherits || subject.anyElement
 					? null
 					: {...subject, children: blockifies};
@@ -17754,7 +17605,8 @@ function indexReachingKeys(
 			} else {
 				addReachingAttribute(
 					cascade,
-					compounds[i],
+					complex.compounds[i],
+					read,
 					name.slice(0, -1),
 					reach ?? null,
 				);
@@ -17766,18 +17618,62 @@ function indexReachingKeys(
 	}
 }
 
-// The keys compound `index` of a selector reads and the pseudo-classes
-// it tests, at any depth, those written after the pseudo-element it ends
-// with included.
-function getNamesRead(complex: CompiledComplex, index: number): NamesRead {
-	const {names, tested} = getSiblingPlaces(complex.compounds[index]);
+// What compound `index` of a selector reads at any depth, with what is
+// written after the pseudo-element the selector ends with: the keys, the
+// pseudo-classes and where they are tested, what the run's bits say, and
+// how many of the keys are the compound's own.
+interface CompoundRead extends NamesRead {
+	outside: string[];
+	away: string[];
+	bits: number;
+	own: number;
+}
+
+function getCompoundRead(
+	complex: CompiledComplex,
+	index: number,
+): CompoundRead {
+	const compound = complex.compounds[index];
+	const {names, tested, outside, away, bits} = getSiblingPlaces(compound);
+	const read: CompoundRead = {
+		names,
+		tested,
+		outside,
+		away,
+		bits,
+		own:
+			compound.classes.length +
+			compound.ids.length +
+			compound.attributes.length,
+	};
 	const after = complex.pseudoElement?.after ?? null;
 	if (index === complex.compounds.length - 1 && after !== null) {
-		const read = getSiblingPlaces(after);
-		names.push(...read.names);
-		tested.push(...read.tested);
+		const asked = getSiblingPlaces(after);
+		names.push(...asked.names);
+		tested.push(...asked.tested);
+		outside.push(...asked.outside);
+		away.push(...asked.away);
+		read.bits |= asked.bits;
 	}
-	return {names, tested};
+	return read;
+}
+
+// Whether a combinator is written in an argument of the compound, at any
+// depth.
+function holdsCombinator(read: CompoundRead): boolean {
+	return (read.bits & (ARGUMENT_COMBINATOR | HAS_COMBINATOR)) !== 0;
+}
+
+// Whether matching compound `index` reads the element's siblings or
+// children: it follows a sibling combinator, or tests a tree-structural
+// pseudo-class or :empty, or holds an argument with a sibling combinator.
+function readsSiblings(
+	complex: CompiledComplex,
+	index: number,
+	read: CompoundRead,
+): boolean {
+	return isSiblingCombinator(complex.combinators[index - 1]) ||
+		(read.bits & (READS_WHERE_IT_STANDS | HAS_SIBLING | COUNTS_MATCHING)) !== 0;
 }
 
 interface AttributeReach {
@@ -17793,16 +17689,16 @@ interface AttributeReach {
 // element.
 function addReachingAttribute(
 	cascade: Cascade,
-	nested: CompiledCompound[],
+	compound: CompiledCompound,
+	read: CompoundRead,
 	name: string,
 	subjects: StateAnchor | null,
 ): void {
-	const anchor = getStateAnchor(nested);
+	const anchor = getStateAnchor(compound, read);
 	if (
 		anchor.anyElement ||
-		getPseudoClassNames(nested).includes("has") ||
-		nested.some((compound) =>
-			compound.origin !== null || compound.pseudoElement !== null)
+		read.tested.includes("has") ||
+		(read.bits & THROUGH_PSEUDO_ELEMENT) !== 0
 	) {
 		cascade.summary.reachingAttributes.add(name);
 		return;
@@ -17847,8 +17743,7 @@ function attributeReaches(
 function indexPseudoContentKeys(
 	cascade: Cascade,
 	complex: CompiledComplex,
-	compounds: CompiledCompound[][],
-	written: CompiledCompound[],
+	reads: CompoundRead[],
 	declarations: Record<string, string>,
 	scoped: boolean,
 ): void {
@@ -17862,7 +17757,7 @@ function indexPseudoContentKeys(
 			? [property]
 			: [];
 		for (const input of inputs) {
-			keys ??= getNamedKeys(written);
+			keys ??= reads.flatMap((read) => read.names);
 			addInputKeys(summary, input, scoped ? null : keys);
 		}
 		if (custom) {
@@ -17910,12 +17805,14 @@ function indexPseudoContentKeys(
 	}
 	// The subject's own compound tests the element whose pseudo-element it
 	// is, unless it selects through ::part() or ::slotted(), or is :host.
-	const last = compounds.length - 1;
+	const last = reads.length - 1;
 	const ownCompound =
 		complex.compounds[last].pseudoElement === null && !complex.host;
-	for (const [index, nested] of compounds.entries()) {
-		const tested = index === last && ownCompound ? nested.slice(1) : nested;
-		for (const key of getNamedKeys(tested)) {
+	for (const [index, read] of reads.entries()) {
+		const tested = index === last && ownCompound
+			? read.names.slice(read.own)
+			: read.names;
+		for (const key of tested) {
 			summary.pseudoContentKeys.add(key);
 			summary.pseudoContentKeys.add(toASCIILowercase(key));
 		}
@@ -18058,15 +17955,9 @@ function parseSelector(
 	// ancestor sweep only for documents that need it.
 	const rules = getScopeRules(cascade, scope);
 	fileHasRules(rules, complex);
-	const compounds: CompiledCompound[][] = [];
-	const written: CompiledCompound[] = [];
-	for (let index = 0; index < complex.compounds.length; index++) {
-		const nested = getWrittenCompounds(complex, index);
-		compounds.push(nested);
-		written.push(...nested);
-	}
-	const pseudoClasses = getPseudoClassNames(written);
-	if (pseudoClasses.includes("hover")) {
+	const reads = complex.compounds.map((_compound, index) =>
+		getCompoundRead(complex, index));
+	if (reads.some((read) => read.tested.includes("hover"))) {
 		rules.hover = true;
 	}
 	let scopes: readonly CSSValues.ScopeCondition[] | undefined;
@@ -18074,20 +17965,11 @@ function parseSelector(
 		scopes = context.scopes;
 		cascade.summary.scopedRulesExist = true;
 	}
-	indexReachingKeys(
-		cascade,
-		complex,
-		compounds,
-		written,
-		pseudoClasses,
-		block.declarations,
-		scope,
-	);
+	indexReachingKeys(cascade, complex, reads, block.declarations, scope);
 	indexPseudoContentKeys(
 		cascade,
 		complex,
-		compounds,
-		written,
+		reads,
 		block.declarations,
 		context.scopes.length > 0,
 	);
