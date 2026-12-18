@@ -19712,6 +19712,22 @@ function marksReader(
 			return true;
 		}
 	}
+	// What is read where the slot stands is read of the host's tree too,
+	// through :host() and :host-context(), and a slot renamed lets go of
+	// a child the element's slot no longer names.
+	const host = parent !== null && getNodeType(parent) === ELEMENT_NODE
+		? getShadowRoot(parent as unknown as Element)
+		: null;
+	if (
+		host !== null &&
+		(node === parent ||
+			(getNodeType(node) === ELEMENT_NODE &&
+				getHTMLLocalName(node as unknown as Element) === "slot" &&
+				node.getRootNode() === (host as unknown as Node))) &&
+		namesChange([reads.slot], change)
+	) {
+		return true;
+	}
 	if (stepsFrom(node, own)) {
 		return namesChange([reads.under, reads.anywhere], change);
 	}
