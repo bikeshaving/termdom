@@ -19755,7 +19755,9 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 				!marked.has(reader) &&
 				styled.has(reader) &&
 				!trace.unmarked.has(reader) &&
-				!(read.startsWith("kids:") && reader.parentNode !== change.node)
+				!(read.startsWith("kids:") && reader.parentNode !== change.node) &&
+				// What holds the reader was not empty and is not.
+				!(read === "empty" && stepsFrom(reader, change.node))
 			) {
 				trace.unmarked.add(reader);
 				noteMiss("unmarked", rule, read, change.text, reader);
