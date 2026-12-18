@@ -2479,6 +2479,29 @@ const SIBLING_READS: Readonly<Record<string, number>> = {
 };
 
 /**
+ * A compound that holds a :has(), in a selector or an argument of one.
+ * `keys` has a key of each way its element can match, or is null when a
+ * way has none. `own` is whether that element is the one the compound
+ * around it matches. `after` is whether an argument starts with a sibling
+ * combinator, `descends` whether it then steps down, and `above` whether
+ * one holds a selector with a combinator, or a :has() of its own.
+ * `stylesSiblings` is for a sibling combinator after the compound,
+ * `counted` for one in an `of S` list, and `untestable` for one whose
+ * compound means something only in its tree.
+ */
+export interface HasHeld extends NamesRead {
+	keys: string[] | null;
+	own: boolean;
+	after: boolean;
+	descends: boolean;
+	above: boolean;
+	stylesSiblings: boolean;
+	counted: boolean;
+	untestable: boolean;
+	states: string[];
+}
+
+/**
  * One way a compound can match: keys that name its element, every key the
  * element then has, with `:host` for a shadow host, and whether its
  * siblings were read.
@@ -2498,6 +2521,8 @@ export interface MatchWay {
  * is reached through.
  */
 export interface SiblingPlaces extends NamesRead {
+	// The :has()es the compound holds, at any depth.
+	held: HasHeld[];
 	// Under test, every read a match can make, by where the node read
 	// stands from the compound's element.
 	reads: PlacedRead[];
@@ -2670,6 +2695,35 @@ export function getNamingKeys(places: SiblingPlaces): string[] | null {
 	return keys;
 }
 
+// An id every way the compound can match has, or failing that a class,
+// or the tag. Failing those one of each way, or null when a way has none.
+function getGateKeys(places: SiblingPlaces): string[] | null {
+	if (places.ways === null) {
+		return null;
+	}
+	const gate = (keys: string[]): string | undefined =>
+		keys.find((each) => each.startsWith("#")) ??
+		keys.find((each) => each.startsWith(".")) ??
+		keys.find((each) => /^[^:[]/.test(each));
+	const ways = places.ways;
+	const shared = gate(
+		ways[0].required.filter((key) =>
+			ways.every((way) => way.required.includes(key))),
+	);
+	if (shared !== undefined) {
+		return [shared];
+	}
+	const keys: string[] = [];
+	for (const {required} of ways) {
+		const key = gate(required);
+		if (key === undefined) {
+			return null;
+		}
+		keys.push(key);
+	}
+	return keys;
+}
+
 function readsSiblings(places: SiblingPlaces): boolean {
 	return places.ways === null || places.ways.some((way) => way.reads);
 }
@@ -2735,6 +2789,15 @@ function getArgumentPlaces(
 		if (import.meta.litest && (!relative || index > 0)) {
 			addReadsFrom(reads, stood[index], other.reads);
 		}
+		for (const held of other.held) {
+			places.held.push({
+				...held,
+				own: false,
+				stylesSiblings:
+					held.stylesSiblings ||
+					(held.own && isBesideCombinator(argument.combinators[index])),
+			});
+		}
 		places.bits |= other.bits;
 		places.others.push(...other.others);
 		addNamesRead(places, other);
@@ -2774,6 +2837,7 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		keys.push(`[${name}]`);
 	}
 	const places: SiblingPlaces = {
+		held: [],
 		reads: [],
 		bits: 0,
 		ways: [{keys, required: [...keys], reads: false}],
@@ -2795,6 +2859,7 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			});
 		}
 	}
+	let asked: HasHeld | undefined;
 	for (const {name, args} of compound.pseudoClasses) {
 		places.tested.push(name);
 		const read = SIBLING_READS[name];
@@ -2834,6 +2899,43 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			}
 		}
 		const counts = name.startsWith("nth-");
+		for (const each of inner) {
+			for (const held of each.held) {
+				places.held.push({
+					...held,
+					own:
+						held.own && !counts && name !== "has" && !name.startsWith("host"),
+					counted: held.counted || counts,
+				});
+			}
+		}
+		if (name === "has") {
+			asked ??= {
+				keys: null,
+				own: true,
+				after: false,
+				descends: false,
+				above: false,
+				stylesSiblings: false,
+				counted: false,
+				untestable: compound.pseudoElement !== null,
+				states: [],
+				names: [],
+				tested: [],
+			};
+			for (let index = 0; index < inner.length; index++) {
+				const each = inner[index];
+				const above =
+					(each.bits & ARGUMENT_COMBINATOR) !== 0 || each.held.length > 0;
+				asked.above ||= above;
+				if (isBesideCombinator(args[index].combinators[0])) {
+					asked.after = true;
+					asked.descends ||=
+						above || !args[index].combinators.every(isBesideCombinator);
+				}
+				asked.states.push(...each.tested);
+			}
+		}
 		if (counts) {
 			places.bits |= name.startsWith("nth-last-")
 				? COUNTS_MATCHING | COUNTS_MATCHING_FROM_END
@@ -2912,6 +3014,24 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		// names nothing the element has.
 		if (inner.some(readsSiblings)) {
 			markWaysRead(places);
+		}
+	}
+	if (asked !== undefined) {
+		asked.names = places.names;
+		asked.tested = places.tested;
+		asked.untestable ||= places.tested.some((name) =>
+			name.startsWith("host"));
+		places.held.push(asked);
+	}
+	// A :has() asked of this element is keyed by the innermost compound
+	// around it that names a key on every way.
+	let gate: string[] | null | undefined;
+	for (const held of places.held) {
+		if (held.own && held.keys === null) {
+			if (gate === undefined) {
+				gate = getGateKeys(places);
+			}
+			held.keys = gate;
 		}
 	}
 	if (import.meta.litest) {

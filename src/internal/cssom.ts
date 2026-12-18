@@ -9212,15 +9212,11 @@ function getHasNames(cascade: Cascade): HasNames | null {
 		if (rules.hasUntestable) {
 			return null;
 		}
-		for (const compound of rules.hasCompounds.keys()) {
-			for (const nested of getNestedCompounds(compound)) {
-				for (const name of nested.classes) {
-					classes.add(toASCIILowercase(name));
-				}
-				for (const name of nested.attributes) {
-					attributes.add(toASCIILowercase(name));
-				}
-			}
+		for (const name of rules.hasClasses) {
+			classes.add(name);
+		}
+		for (const name of rules.hasAttributes) {
+			attributes.add(name);
 		}
 	}
 	return {classes, attributes};
@@ -9290,6 +9286,10 @@ function createHasAnchorWalk(
 		cascade,
 		(rules) => rules.hasReachesAbove,
 	);
+	const countsSiblings = someScopeRules(
+		cascade,
+		(rules) => rules.hasCountsSiblings,
+	);
 	const anchors = new Set<Element>();
 	const visit = (element: Element, above = false): void => {
 		if (anchors.has(element) || !couldAnchorHas(cascade, element, above)) {
@@ -9312,6 +9312,14 @@ function createHasAnchorWalk(
 				later = later.nextElementSibling
 			) {
 				invalidateOnce(cascade, batch, later);
+			}
+			// One in an `of S` list changes what its siblings count.
+			for (
+				let sibling = countsSiblings
+					? element.parentNode?.firstElementChild ?? null
+					: null; sibling !== null; sibling = sibling.nextElementSibling
+			) {
+				invalidateOnce(cascade, batch, sibling);
 			}
 		}
 	};
@@ -10108,14 +10116,15 @@ interface ScopeRules {
 	// from the element whose state changed.
 	hasStates: Set<string>;
 
-	// Every compound a :has() is written in, with the key an element needs
-	// for the compound to match it and the ancestor bits of the compounds
-	// left of it in the rule, and whether one can't be tested on its own.
-	hasCompounds: Map<CompiledCompound, HasCompoundGate>;
+	// Whether a :has() can't be tested on its own, and the classes and
+	// attributes the compounds holding the others name, in their arguments
+	// and themselves, folded to lowercase.
 	hasUntestable: boolean;
-	// Counts the compounds added, which an answer kept from before one
-	// does not cover.
-	hasVersion: number;
+	hasClasses: Set<string>;
+	hasAttributes: Set<string>;
+	// Whether a :has() is in an `of S` list, so its answer changes what
+	// the anchor's siblings count.
+	hasCountsSiblings: boolean;
 }
 
 function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
@@ -10131,9 +10140,10 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			hasReachesAbove: false,
 			hasAnchorsAbove: new Set(),
 			hasStates: new Set(),
-			hasCompounds: new Map(),
 			hasUntestable: false,
-			hasVersion: 0,
+			hasClasses: new Set(),
+			hasAttributes: new Set(),
+			hasCountsSiblings: false,
 		};
 		cascade.summary.scopeRules.set(key, rules);
 	}
@@ -10156,140 +10166,54 @@ function hasStateRules(cascade: Cascade, state: string): boolean {
 	return someScopeRules(cascade, (rules) => rules.hasStates.has(state));
 }
 
-function hasPseudoClassNamed(
-	compound: CompiledCompound,
-	name: string,
-): boolean {
-	for (const pseudoClass of compound.pseudoClasses) {
-		if (pseudoClass.name === name) {
-			return true;
-		}
-	}
-	return false;
-}
-
-// What the :has()es in a selector ask of the cascade, at any depth. A
-// compound holding a pseudo-element or :host, or a second :has(), only
-// means something in its tree, and is not tested on its own. A trailing
-// pseudo-element is restyled with the subject it belongs to. A selector
-// argument's subject is the element the compound around it tests, so a
-// :has() there with no name of its own is anchored by that compound's.
-function noteHasRules(
-	cascade: Cascade,
-	rules: ScopeRules,
-	complex: CompiledComplex,
-	subjectKey = "*",
-	outer = true,
-): void {
+// What the :has()es in a selector ask of the cascade, at any depth, as
+// the run of each compound's tests lists them. One on a pseudo-element or
+// with :host means something only in its tree, and is not tested on its
+// own.
+function fileHasRules(rules: ScopeRules, complex: CompiledComplex): void {
 	const after = complex.pseudoElement?.after ?? null;
-	const compounds = after === null
-		? complex.compounds
-		: [...complex.compounds, after];
-	for (let index = 0; index < compounds.length; index++) {
-		const compound = compounds[index];
-		const key = getAnchorKey(compound);
-		const anchorKey = key === "*" && index === complex.compounds.length - 1
-			? subjectKey
-			: key;
-		if (hasPseudoClassNamed(compound, "has")) {
-			const names = getPseudoClassNames(getNestedCompounds(compound));
-			const next = complex.combinators[
-				complex.combinators.length === complex.compounds.length
-					? index + 1
-					: index
-			];
-			if (isSiblingCombinator(next)) {
+	const count = complex.compounds.length;
+	for (let index = 0; index <= count; index++) {
+		const compound = index < count ? complex.compounds[index] : after;
+		if (compound === null || compound.pseudoClasses.length === 0) {
+			continue;
+		}
+		for (const held of getSiblingPlaces(compound).held) {
+			if (
+				held.stylesSiblings ||
+				(held.own && isSiblingCombinator(complex.combinators[index]))
+			) {
 				rules.hasStylesSiblings = true;
 			}
-			rules.hasAnchors.add(anchorKey);
-			if (
-				compound.pseudoElement !== null ||
-				index >= complex.compounds.length ||
-				names.some((name) => name.startsWith("host"))
-			) {
-				rules.hasUntestable = true;
-			} else {
-				// An anchor with no ancestor the rule names is matched by none of
-				// it, whatever the :has() answers. An argument's ancestors are
-				// relative to its anchor, so it has none.
-				const bits =
-					outer &&
-						complex.combinators.length === complex.compounds.length - 1
-						? getAncestorBits({
-							...complex,
-							compounds: complex.compounds.slice(0, index + 1),
-							combinators: complex.combinators.slice(0, index),
-						}) ?? null
-						: null;
-				const known = rules.hasCompounds.get(compound);
-				if (known === undefined) {
-					rules.hasCompounds.set(compound, {key: anchorKey, bits});
-					rules.hasVersion++;
-				} else if (known.key !== anchorKey || known.bits !== bits) {
-					rules.hasCompounds.set(compound, {key: "*", bits: null});
+			if (held.counted) {
+				rules.hasCountsSiblings = true;
+			}
+			const keys = index < count && held.keys !== null ? held.keys : ["*"];
+			for (const key of keys) {
+				rules.hasAnchors.add(key);
+				if (held.above) {
+					rules.hasAnchorsAbove.add(key);
 				}
 			}
-		}
-		for (const {name, args} of compound.pseudoClasses) {
-			for (const argument of args) {
-				if (name === "has") {
-					if (isSiblingCombinator(argument.combinators[0])) {
-						rules.hasSiblings = true;
-						if (
-							!argument.combinators.every(isSiblingCombinator) ||
-							argument.compounds.some(holdsComplexArgument)
-						) {
-							rules.hasSiblingsDescend = true;
-						}
-					}
-					for (const inner of argument.compounds) {
-						if (holdsComplexArgument(inner)) {
-							rules.hasReachesAbove = true;
-							rules.hasAnchorsAbove.add(anchorKey);
-						}
-						for (const state of getPseudoClassNames(
-							getNestedCompounds(inner),
-						)) {
-							rules.hasStates.add(state);
-						}
-					}
+			rules.hasReachesAbove ||= held.above;
+			rules.hasSiblings ||= held.after;
+			rules.hasSiblingsDescend ||= held.descends;
+			for (const state of held.states) {
+				rules.hasStates.add(state);
+			}
+			if (held.untestable || index === count) {
+				rules.hasUntestable = true;
+				continue;
+			}
+			for (const key of held.names) {
+				if (key.startsWith(".")) {
+					rules.hasClasses.add(toASCIILowercase(key.slice(1)));
+				} else if (key.startsWith("[")) {
+					rules.hasAttributes.add(toASCIILowercase(key.slice(1, -1)));
 				}
-				noteHasRules(
-					cascade,
-					rules,
-					argument,
-					name === "has" || name.startsWith("host") ? "*" : anchorKey,
-					false,
-				);
 			}
 		}
 	}
-}
-
-// What decides, without running a :has() compound, that it cannot match
-// an element: a tag, id or class the element lacks, or one of the
-// compounds left of it in the rule no ancestor of the element answers.
-interface HasCompoundGate {
-	key: string;
-	bits: Uint32Array | null;
-}
-
-function getAnchorKey(compound: CompiledCompound): string {
-	const required = getRequiredKeys(compound);
-	return required.ids.length > 0
-		? `#${required.ids[0]}`
-		: required.classes.length > 0
-		? `.${required.classes[0]}`
-		: (required.tag ?? "*");
-}
-
-function holdsComplexArgument(compound: CompiledCompound): boolean {
-	return compound.pseudoClasses.some(({args}) =>
-		args.some(
-			(argument) =>
-				argument.compounds.length > 1 ||
-			argument.compounds.some(holdsComplexArgument),
-		));
 }
 
 // The rules that reach an element: the document's, its own tree's, and
@@ -18133,7 +18057,7 @@ function parseSelector(
 	// per-target invalidation cannot see, so its anchors enable the
 	// ancestor sweep only for documents that need it.
 	const rules = getScopeRules(cascade, scope);
-	noteHasRules(cascade, rules, complex);
+	fileHasRules(rules, complex);
 	const compounds: CompiledCompound[][] = [];
 	const written: CompiledCompound[] = [];
 	for (let index = 0; index < complex.compounds.length; index++) {

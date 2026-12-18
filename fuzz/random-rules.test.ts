@@ -52,6 +52,10 @@ const PSEUDOS = [
 	// A :has() inside another's argument.
 	":has(.c:has(.a))",
 	":has(+ .b:has(~ .c))",
+	// A :has() asked through another pseudo-class.
+	":is(:has(.a), .b)",
+	":nth-child(1 of :has(.b))",
+	":is(:has(> .c) *)",
 ];
 // Rules that key every compound, so changes take the precise paths
 // rather than the walk a rule naming any element forces.

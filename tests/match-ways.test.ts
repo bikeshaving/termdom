@@ -119,3 +119,37 @@ test(":is(:host, .b):focus in a document sheet reaches from the class", async ()
 	await nextFrame(dom);
 	await dom.dispose();
 });
+
+test("a :has() in an of-list is anchored by the siblings counted", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	dom.document.head.innerHTML =
+		"<style>.a:nth-child(1 of :has(.x)) { background-color: rgb(255, 0, 0) }</style>";
+	dom.document.body.innerHTML =
+		"<div><p><s>s</s></p><p class=a><s class=x>x</s></p></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	const a = dom.document.querySelector(".a")!;
+	const read = (): string => dom.window.getComputedStyle(a).backgroundColor;
+	expect(read()).toBe("rgb(255, 0, 0)");
+	dom.document.querySelector("s")!.className = "x";
+	expect(read()).toBe("rgba(0, 0, 0, 0)");
+	await nextFrame(dom);
+	await dom.dispose();
+});
+
+test("a :has() in an :is() before a sibling combinator styles the later sibling", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	dom.document.head.innerHTML =
+		"<style>:is(:has(.x), .k) ~ .c { background-color: rgb(255, 0, 0) }</style>";
+	dom.document.body.innerHTML =
+		"<div><p><s>s</s></p><i class=c>c</i></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	const c = dom.document.querySelector(".c")!;
+	const read = (): string => dom.window.getComputedStyle(c).backgroundColor;
+	expect(read()).toBe("rgba(0, 0, 0, 0)");
+	dom.document.querySelector("s")!.className = "x";
+	expect(read()).toBe("rgb(255, 0, 0)");
+	await nextFrame(dom);
+	await dom.dispose();
+});

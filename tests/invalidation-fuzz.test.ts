@@ -63,6 +63,13 @@ const simple = fc.oneof(
 		":has(.a:has(.b))",
 		":has(+ .a:has(~ .b))",
 		":has(.c:has(+ :checked))",
+		// A :has() asked through another pseudo-class: of the element, of
+		// the siblings a count matches, and of an ancestor.
+		":is(:has(.a), .b)",
+		":nth-child(1 of :has(.b))",
+		":nth-last-child(1 of :has(:checked))",
+		":is(:has(> .c) *)",
+		":not(:has(.a) + *)",
 	),
 );
 
