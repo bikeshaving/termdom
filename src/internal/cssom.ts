@@ -17022,7 +17022,7 @@ function getKeysByWay(compound: CompiledCompound): ElementKeys[] | null {
 				keys.ids.push(key.slice(1));
 			} else if (key.startsWith("[")) {
 				keys.attributes.push(key.slice(1, -1));
-			} else {
+			} else if (!key.startsWith(":")) {
 				keys.tag ??= key;
 			}
 		}
@@ -17141,28 +17141,36 @@ interface RequiredKeys extends ElementKeys {
 }
 
 // The keys the element a compound matches must have, and whether it must
-// be the root: the compound's own, and those of the last compound of a
-// lone argument of :is() or :where(), which tests the element itself, as
-// nesting writes `.nav a:hover` as `:is(.nav a):hover`. With alternatives,
-// nothing one of them names is required of the element.
+// be the root: those every way it can match has, as the compound's own
+// and those of a lone argument of :is(), which nesting writes `.nav
+// a:hover` with, as `:is(.nav a):hover`. With alternatives, only what all
+// of them name is required of the element.
 function getRequiredKeys(compound: CompiledCompound): RequiredKeys {
 	const required: RequiredKeys = {
-		tag: compound.tag,
-		classes: [...compound.classes],
-		ids: [...compound.ids],
-		attributes: [...compound.attributes],
+		tag: null,
+		classes: [],
+		ids: [],
+		attributes: [],
 		root: false,
 	};
-	for (const {name, args} of compound.pseudoClasses) {
-		if (name === "root") {
+	const ways = getSiblingPlaces(compound).ways;
+	if (ways === null) {
+		return required;
+	}
+	for (const key of ways[0].required) {
+		if (!ways.every((way) => way.required.includes(key))) {
+			continue;
+		}
+		if (key === ":root") {
 			required.root = true;
-		} else if ((name === "is" || name === "where") && args.length === 1) {
-			const inner = getRequiredKeys(args[0].compounds.at(-1)!);
-			required.tag ??= inner.tag;
-			required.classes.push(...inner.classes);
-			required.ids.push(...inner.ids);
-			required.attributes.push(...inner.attributes);
-			required.root ||= inner.root;
+		} else if (key.startsWith(".")) {
+			required.classes.push(key.slice(1));
+		} else if (key.startsWith("#")) {
+			required.ids.push(key.slice(1));
+		} else if (key.startsWith("[")) {
+			required.attributes.push(key.slice(1, -1));
+		} else if (!key.startsWith(":")) {
+			required.tag ??= key;
 		}
 	}
 	return required;
