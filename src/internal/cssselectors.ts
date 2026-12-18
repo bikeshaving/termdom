@@ -2877,6 +2877,32 @@ function getArgumentPlaces(
 	return places;
 }
 
+/**
+ * What a selector's trailing pseudo-element asks of the element it
+ * selects: the pseudo-classes written after it, and what ::slotted()
+ * selects among the elements assigned to the slot, as :is() would ask it.
+ */
+export function getAskedPlaces(
+	pseudo: CompiledPseudoElement | null,
+): SiblingPlaces | null {
+	if (pseudo === null || (pseudo.after === null && pseudo.selects === null)) {
+		return null;
+	}
+	const after = pseudo.after ?? createCompound();
+	if (pseudo.selects === null) {
+		return getSiblingPlaces(after);
+	}
+	const places = getSiblingPlaces({
+		...after,
+		pseudoClasses: [
+			{name: "is", args: pseudo.selects.list},
+			...after.pseudoClasses,
+		],
+	});
+	places.bits |= THROUGH_PSEUDO_ELEMENT | THROUGH_SLOTTED;
+	return places;
+}
+
 export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	const keys: string[] = [];
 	if (compound.tag !== null) {
@@ -3111,6 +3137,29 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		// names nothing the element has.
 		if (inner.some(readsSiblings)) {
 			markWaysRead(places);
+		}
+	}
+	const selects = compound.pseudoElement?.selects ?? null;
+	if (selects !== null) {
+		// Asked of the element assigned to the slot, which the compound's
+		// own keys describe nothing of.
+		for (const argument of selects.list) {
+			const each = getArgumentPlaces(argument, false);
+			addNamesRead(places, each);
+			addNamesRead(places.anchors, each.anchors);
+			addNamesRead(places.counted, each.counted);
+			places.outside.push(...each.outside);
+			places.away.push(...each.outside);
+			places.beyond.push(...each.self, ...each.beyond);
+			places.kept.push(...each.kept);
+			places.others.push(...each.others);
+			places.bits |= each.bits;
+			if (argument.combinators.length > 0) {
+				places.bits |= ARGUMENT_COMBINATOR;
+			}
+			for (const held of each.held) {
+				places.held.push({...held, own: false});
+			}
 		}
 	}
 	if (asked !== undefined) {

@@ -22,6 +22,7 @@ import {
 	COUNTS_MATCHING_FROM_END,
 	endMatchReads,
 	type FilteredSiblingIndexes,
+	getAskedPlaces,
 	getNamingKeys,
 	getOwnReads,
 	getSiblingPlaces,
@@ -8122,6 +8123,8 @@ interface RuleSummary {
 	// which is driven by attributes not in the sets above. While this is
 	// set, a change to any state attribute invalidates widely.
 	reachingStates: boolean;
+	// Whether a shadow tree's ScopeRules read across trees.
+	readsAcrossTrees: boolean;
 	// The pseudo-classes whose change on one element can restyle its
 	// descendants: tested on a compound that is not the subject, or on a
 	// rule that sets an inherited property. And those tested before a
@@ -8181,6 +8184,7 @@ function createRuleSummary(): RuleSummary {
 		reachingAttributes: new Set(),
 		attributeReaches: new Map(),
 		reachingStates: false,
+		readsAcrossTrees: false,
 		descendantPseudoClasses: new Map(),
 		classSubjects: new Map(),
 		siblingPseudoClasses: new Map(),
@@ -8992,6 +8996,8 @@ interface MutationBatch {
 	// The siblings restyled for a change to one before them.
 	laterSiblings: Set<Element>;
 	earlierSiblings: Set<Element>;
+	// The parents whose children restyled for a shadow tree's rules.
+	parentsAcrossTrees: Set<Element>;
 	// Whether a slot came or went, and the shadow trees whose nodes did:
 	// what each host holds is assigned again.
 	slotMoved: boolean;
@@ -9012,6 +9018,7 @@ function createMutationBatch(): MutationBatch {
 		classWalks: new Map(),
 		laterSiblings: new Set(),
 		earlierSiblings: new Set(),
+		parentsAcrossTrees: new Set(),
 		slotMoved: false,
 		rootsChanged: new Set(),
 	};
@@ -9551,6 +9558,9 @@ function handleChildListMutation(
 	// and on the parent, none of which the mutation names. Once
 	// per parent per batch: appending n children one at a time
 	// is n records against the same parent.
+	if (getNodeType(mutation.target) === ELEMENT_NODE) {
+		restyleAcrossTrees(cascade, mutation.target as Element, batch);
+	}
 	if (
 		getNodeType(mutation.target) === ELEMENT_NODE &&
 		getSiblingRuleIndex(cascade, mutation.target as Element)?.reachesSiblings
@@ -9762,6 +9772,51 @@ function handleAttributeMutation(
 		}
 	}
 	invalidateSlotted(cascade, element);
+	if (element.parentElement !== null) {
+		restyleAcrossTrees(cascade, element.parentElement, batch);
+	}
+}
+
+// A change among a parent's children, or to one of them, reaches the
+// rules of a shadow tree that read where its host stands, or what is
+// slotted into it: the host's tree, the parent's, files none of them.
+function restyleAcrossTrees(
+	cascade: Cascade,
+	parent: Element,
+	batch?: MutationBatch,
+): void {
+	if (
+		!cascade.summary.readsAcrossTrees || batch?.parentsAcrossTrees.has(parent)
+	) {
+		return;
+	}
+	batch?.parentsAcrossTrees.add(parent);
+	const readsAt = (host: Element | null, slotted: boolean): boolean => {
+		const shadow = host === null ? null : getShadowRoot(host);
+		const rules = shadow === null
+			? undefined
+			: cascade.summary.scopeRules.get(shadow as unknown as Node);
+		return rules !== undefined &&
+			(slotted ? rules.slottedReadsSiblings : rules.hostReadsSiblings);
+	};
+	if (readsAt(parent, false)) {
+		invalidateSubtree(cascade, parent);
+	}
+	if (readsAt(parent.parentElement, true)) {
+		restyleInherited(cascade, parent, {soft: true});
+	}
+	const slotted = readsAt(parent, true);
+	for (
+		let child = parent.firstElementChild;
+		child !== null;
+		child = child.nextElementSibling
+	) {
+		if (readsAt(child, false)) {
+			invalidateSubtree(cascade, child);
+		} else if (slotted) {
+			restyleInherited(cascade, child, {soft: true});
+		}
+	}
 }
 
 // What a slot's ::slotted() rules select changes with the slot.
@@ -10105,6 +10160,13 @@ interface ScopeRules {
 	// Whether a :has() is in an `of S` list, so its answer changes what
 	// the anchor's siblings count.
 	hasCountsSiblings: boolean;
+
+	// Whether what ::slotted() selects, or a :host compound, reads where
+	// its element stands among its siblings, or its children. Those are in
+	// the tree the host is in, whose sibling index holds none of this
+	// tree's rules.
+	slottedReadsSiblings: boolean;
+	hostReadsSiblings: boolean;
 }
 
 function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
@@ -10124,6 +10186,8 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			hasClasses: new Set(),
 			hasAttributes: new Set(),
 			hasCountsSiblings: false,
+			slottedReadsSiblings: false,
+			hostReadsSiblings: false,
 		};
 		cascade.summary.scopeRules.set(key, rules);
 	}
@@ -10151,14 +10215,16 @@ function hasStateRules(cascade: Cascade, state: string): boolean {
 // with :host means something only in its tree, and is not tested on its
 // own.
 function fileHasRules(rules: ScopeRules, complex: CompiledComplex): void {
-	const after = complex.pseudoElement?.after ?? null;
 	const count = complex.compounds.length;
 	for (let index = 0; index <= count; index++) {
-		const compound = index < count ? complex.compounds[index] : after;
-		if (compound === null || compound.pseudoClasses.length === 0) {
-			continue;
-		}
-		for (const held of getSiblingPlaces(compound).held) {
+		const compound = index < count ? complex.compounds[index] : null;
+		const places = compound === null
+			? getAskedPlaces(complex.pseudoElement)
+			: compound.pseudoClasses.length > 0 ||
+				compound.pseudoElement?.selects != null
+			? getSiblingPlaces(compound)
+			: null;
+		for (const held of places?.held ?? []) {
 			if (
 				held.stylesSiblings ||
 				(held.own && isSiblingCombinator(complex.combinators[index]))
@@ -11043,6 +11109,9 @@ function invalidateForState(
 		invalidateLaterSiblings(cascade, element, targets);
 	}
 	invalidateSlotted(cascade, element);
+	if (element.parentElement !== null) {
+		restyleAcrossTrees(cascade, element.parentElement);
+	}
 }
 
 // Every author-facing style read goes through this flush, so a value
@@ -13867,13 +13936,10 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	> = [];
 	let opaque = rule.scopes !== undefined;
 	const last = complex.compounds.length - 1;
-	const after = complex.pseudoElement?.after ?? null;
 	for (const [index, own] of complex.compounds.entries()) {
 		const places = getSiblingPlaces(own);
 		// What is written after the pseudo-element is asked of it.
-		const asked = index === last && after !== null
-			? getSiblingPlaces(after)
-			: null;
+		const asked = index === last ? getAskedPlaces(complex.pseudoElement) : null;
 		const beyond = asked === null
 			? places.beyond
 			: [...places.beyond, ...asked.self, ...asked.beyond];
@@ -16936,10 +17002,11 @@ interface StateAnchor {
 }
 
 function getStateAnchor(
-	compound: CompiledCompound,
+	complex: CompiledComplex,
+	index: number,
 	read: CompoundRead,
 ): StateAnchor {
-	const ways = getKeysByWay(compound);
+	const ways = getKeysByWay(complex, index);
 	return {
 		anyElement:
 			ways === null ||
@@ -16949,11 +17016,21 @@ function getStateAnchor(
 	};
 }
 
-// The keys an element has on each way it can match the compound, or null
-// past the bound on ways.
-function getKeysByWay(compound: CompiledCompound): ElementKeys[] | null {
+// The keys an element has on each way it can match compound `index`, or
+// null past the bound on ways, and through ::slotted() or ::part(), whose
+// compound's keys are the slot's or the host's.
+function getKeysByWay(
+	complex: CompiledComplex,
+	index: number,
+): ElementKeys[] | null {
+	const compound = complex.compounds[index];
 	const {ways} = getSiblingPlaces(compound);
-	if (ways === null) {
+	if (
+		ways === null ||
+		compound.origin !== null ||
+		(index === complex.compounds.length - 1 &&
+			complex.pseudoElement?.name === "slotted")
+	) {
 		return null;
 	}
 	return ways.map((way) => {
@@ -17139,6 +17216,9 @@ const READS_WHERE_IT_STANDS =
 	NO_CHILDREN |
 	ARGUMENT_SIBLING;
 
+const READS_ACROSS_TREES =
+	READS_WHERE_IT_STANDS | HAS_SIBLING | COUNTS_MATCHING;
+
 // What a rule asks of a change among an element's children, filed by
 // the keys of the elements whose siblings matching it reads: from what a
 // run of each compound's tests reads, and the keys each way it can match
@@ -17153,12 +17233,11 @@ function fileSiblingReads(
 	index.reachesSiblings = true;
 	const places = complex.compounds.map((compound, at) => {
 		const own = getSiblingPlaces(compound);
-		const after = at === count - 1
-			? complex.pseudoElement?.after ?? null
+		const asked = at === count - 1
+			? getAskedPlaces(complex.pseudoElement)
 			: null;
-		if (after !== null) {
+		if (asked !== null) {
 			// Asked of the pseudo-element, whose keys are not the element's.
-			const asked = getSiblingPlaces(after);
 			own.bits |= asked.bits;
 			own.others.push(...asked.others);
 			if (asked.ways === null || asked.ways.some((way) => way.reads)) {
@@ -17438,7 +17517,7 @@ function indexReachingKeys(
 	// The descendants a state above the subject can restyle: those the
 	// subject's keys name, or any when they cannot tell.
 	const subjectCompound = complex.compounds[count - 1];
-	const subject = getStateAnchor(subjectCompound, reads[count - 1]);
+	const subject = getStateAnchor(complex, count - 1, reads[count - 1]);
 	const stateReach: StateAnchor | null =
 		subject.anyElement ||
 		getNamingKeys(getSiblingPlaces(subjectCompound)) === null
@@ -17467,7 +17546,7 @@ function indexReachingKeys(
 				combinators: complex.combinators.slice(0, i),
 			})
 			: undefined;
-		const anchor = getStateAnchor(complex.compounds[i], read);
+		const anchor = getStateAnchor(complex, i, read);
 		const ownAnchor = inner
 			? {...anchor, anyElement: nestedNames.includes("host-context")}
 			: anchor;
@@ -17494,7 +17573,7 @@ function indexReachingKeys(
 					reachesAny ||
 						isSiblingCombinator(complex.combinators[i + 1])
 						? null
-						: getKeysByWay(complex.compounds[i + 1]);
+						: getKeysByWay(complex, i + 1);
 				addStateAnchor(
 					cascade.summary.siblingPseudoClasses,
 					name,
@@ -17532,7 +17611,8 @@ function indexReachingKeys(
 			} else {
 				addReachingAttribute(
 					cascade,
-					complex.compounds[i],
+					complex,
+					i,
 					read,
 					name.slice(0, -1),
 					reach ?? null,
@@ -17573,9 +17653,10 @@ function getCompoundRead(
 			compound.ids.length +
 			compound.attributes.length,
 	};
-	const after = complex.pseudoElement?.after ?? null;
-	if (index === complex.compounds.length - 1 && after !== null) {
-		const asked = getSiblingPlaces(after);
+	const asked = index === complex.compounds.length - 1
+		? getAskedPlaces(complex.pseudoElement)
+		: null;
+	if (asked !== null) {
 		names.push(...asked.names);
 		tested.push(...asked.tested);
 		outside.push(...asked.outside);
@@ -17616,12 +17697,13 @@ interface AttributeReach {
 // element.
 function addReachingAttribute(
 	cascade: Cascade,
-	compound: CompiledCompound,
+	complex: CompiledComplex,
+	index: number,
 	read: CompoundRead,
 	name: string,
 	subjects: StateAnchor | null,
 ): void {
-	const anchor = getStateAnchor(compound, read);
+	const anchor = getStateAnchor(complex, index, read);
 	if (
 		anchor.anyElement ||
 		read.tested.includes("has") ||
@@ -17886,6 +17968,21 @@ function parseSelector(
 		getCompoundRead(complex, index));
 	if (reads.some((read) => read.tested.includes("hover"))) {
 		rules.hover = true;
+	}
+	if (scope !== undefined) {
+		for (const read of reads) {
+			if ((read.bits & READS_ACROSS_TREES) === 0) {
+				continue;
+			}
+			if ((read.bits & THROUGH_SLOTTED) !== 0) {
+				rules.slottedReadsSiblings = true;
+				cascade.summary.readsAcrossTrees = true;
+			}
+			if (read.tested.some((name) => name.startsWith("host"))) {
+				rules.hostReadsSiblings = true;
+				cascade.summary.readsAcrossTrees = true;
+			}
+		}
 	}
 	let scopes: readonly CSSValues.ScopeCondition[] | undefined;
 	if (context.scopes.length > 0) {
@@ -18222,18 +18319,17 @@ function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 
 // What a selector is filed under, which the index is built from each time
 // the rules change.
-const ruleFilings = new WeakMap<
-	CompiledComplex,
-	{
-		ancestorBits: Uint32Array | undefined;
-		subjectKey: string | undefined;
-		subjectTag: string | undefined;
-		// The tag or the alternatives, or null when any name could match.
-		subjectTags: string[] | null;
-	}
->();
+interface RuleFiling {
+	ancestorBits: Uint32Array | undefined;
+	subjectKey: string | undefined;
+	subjectTag: string | undefined;
+	// The tag or the alternatives, or null when any name could match.
+	subjectTags: string[] | null;
+}
 
-function getRuleFiling(complex: CompiledComplex) {
+const ruleFilings = new WeakMap<CompiledComplex, RuleFiling>();
+
+function getRuleFiling(complex: CompiledComplex): RuleFiling {
 	let filing = ruleFilings.get(complex);
 	if (filing === undefined) {
 		const subject = complex.compounds[complex.compounds.length - 1];
