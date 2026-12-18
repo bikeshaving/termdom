@@ -11099,7 +11099,10 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		parseStylesheetsIfStale(cascade);
 	}
 	if (import.meta.litest) {
-		if (cascade.trace !== null && cascade.trace.unchecked.length > 0) {
+		// With no change traced too: a rule that came or went, a shadow
+		// root attached and a slot given another child leave every style
+		// holding the rules its element matches.
+		if (cascade.trace !== null) {
 			checkReadersRestyled(cascade, []);
 		}
 	}
@@ -19788,9 +19791,15 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 			continue;
 		}
 		const differs = holdsRules(slots, matchUntraced(cascade, element));
-		if (differs !== undefined && changes.length > 0) {
+		if (differs !== undefined) {
 			trace.missed.add(slots);
-			noteMiss("live", differs, "untraced", changes[0].text, element);
+			noteMiss(
+				"live",
+				differs,
+				"untraced",
+				changes[0]?.text ?? "no change traced",
+				element,
+			);
 		}
 	}
 }
