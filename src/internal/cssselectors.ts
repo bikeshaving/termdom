@@ -2480,7 +2480,8 @@ const SIBLING_READS: Readonly<Record<string, number>> = {
 
 /**
  * One way a compound can match: keys that name its element, every key the
- * element then has, and whether its siblings were read.
+ * element then has, with `:host` for a shadow host, and whether its
+ * siblings were read.
  */
 export interface MatchWay {
 	keys: string[];
@@ -2803,6 +2804,11 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		}
 		if (name.startsWith("host")) {
 			places.described = false;
+		}
+		if (name === "host" && places.ways !== null) {
+			for (const way of places.ways) {
+				way.required.push(":host");
+			}
 		}
 		if (import.meta.litest) {
 			for (const each of getOwnReads(name)) {

@@ -17043,7 +17043,6 @@ function parseNestedRules(
 // ancestors of one.
 interface StateAnchor {
 	anyElement: boolean;
-	host: boolean;
 	// Whether the element's children restyle with it, as a display change
 	// blockifies them.
 	children?: boolean;
@@ -17077,7 +17076,6 @@ function getStateAnchor(nested: CompiledCompound[]): StateAnchor {
 			ways === null ||
 			writesNestedCombinator(nested) ||
 			names.includes("host-context"),
-		host: names.includes("host"),
 		ways: ways ?? [],
 	};
 }
@@ -17092,7 +17090,9 @@ function getKeysByWay(compound: CompiledCompound): ElementKeys[] | null {
 	return ways.map((way) => {
 		const keys: ElementKeys = {tag: null, classes: [], ids: [], attributes: []};
 		for (const key of way.required) {
-			if (key.startsWith(".")) {
+			if (key === ":host") {
+				keys.host = true;
+			} else if (key.startsWith(".")) {
 				keys.classes.push(key.slice(1));
 			} else if (key.startsWith("#")) {
 				keys.ids.push(key.slice(1));
@@ -17336,6 +17336,8 @@ function testsSiblingsWhereItStands(nested: CompiledCompound[]): boolean {
 }
 
 interface ElementKeys {
+	// Whether the element is a shadow host.
+	host?: boolean;
 	tag: string | null;
 	classes: string[];
 	ids: string[];
@@ -17391,9 +17393,6 @@ function couldAnchor(element: Element, anchor: StateAnchor): boolean {
 	if (anchor.anyElement) {
 		return true;
 	}
-	if (anchor.host && getShadowRoot(element) === null) {
-		return false;
-	}
 	const ways = anchor.ways;
 	for (let index = 0; index < ways.length; index++) {
 		if (hasRequiredKeys(element, ways[index])) {
@@ -17405,6 +17404,7 @@ function couldAnchor(element: Element, anchor: StateAnchor): boolean {
 
 function hasRequiredKeys(element: Element, keys: ElementKeys): boolean {
 	return (
+		(keys.host !== true || getShadowRoot(element) !== null) &&
 		(keys.tag === null || keys.tag === getLocalName(element)) &&
 		keys.classes.every((name) => getClassTokens(element).has(name)) &&
 		keys.ids.every((id) => element.id === id) &&
@@ -17887,6 +17887,7 @@ function addReachingAttribute(
 		anchor: {
 			...anchor,
 			ways: anchor.ways.map((keys) => ({
+				host: keys.host,
 				tag: keys.tag,
 				classes: name === "class" ? [] : keys.classes,
 				ids: name === "id" ? [] : keys.ids,

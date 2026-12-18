@@ -75,3 +75,47 @@ test("a state on a compound with alternatives reaches from each way and to each"
 	await nextFrame(dom);
 	await dom.dispose();
 });
+
+test(":is(:host, .b):focus reaches from an element that is no host", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	dom.document.body.innerHTML = "<x-card></x-card>";
+	const root = dom.document
+		.querySelector("x-card")!
+		.attachShadow({mode: "open"});
+	root.innerHTML = `<style>
+		:is(:host, .b):focus .s { background-color: rgb(255, 0, 0) }
+		:is(:host, .b):focus + i { color: rgb(0, 0, 255) }
+	</style><div class=b tabindex=0><s class=s>s</s></div><i>i</i>`;
+	await dom.attach();
+	await nextFrame(dom);
+	const s = root.querySelector(".s")!;
+	const i = root.querySelector("i")!;
+	expect(dom.window.getComputedStyle(s).backgroundColor).toBe(
+		"rgba(0, 0, 0, 0)",
+	);
+	root.querySelector<HTMLElement>(".b")!.focus();
+	expect(dom.window.getComputedStyle(s).backgroundColor).toBe("rgb(255, 0, 0)");
+	expect(dom.window.getComputedStyle(i).color).toBe("rgb(0, 0, 255)");
+	await nextFrame(dom);
+	await dom.dispose();
+});
+
+test(":is(:host, .b):focus in a document sheet reaches from the class", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	dom.document.head.innerHTML = `<style>
+		:is(:host, .b):focus .s { background-color: rgb(255, 0, 0) }
+		:is(:host, .b):hover .s { color: rgb(0, 0, 255) }
+	</style>`;
+	dom.document.body.innerHTML =
+		"<div class=b tabindex=0><p><s class=s>s</s></p></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	const s = dom.document.querySelector(".s")!;
+	expect(dom.window.getComputedStyle(s).backgroundColor).toBe(
+		"rgba(0, 0, 0, 0)",
+	);
+	dom.document.querySelector<HTMLElement>(".b")!.focus();
+	expect(dom.window.getComputedStyle(s).backgroundColor).toBe("rgb(255, 0, 0)");
+	await nextFrame(dom);
+	await dom.dispose();
+});
