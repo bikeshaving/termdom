@@ -9891,8 +9891,10 @@ function invalidateForRecord(
 			// is unreachable from where it now is. Rare enough for the blunt
 			// approach.
 			const host = (target as Element).parentElement;
-			if (host && getShadowRoot(host)) {
+			const shadow = host ? getShadowRoot(host) : null;
+			if (host && shadow) {
 				invalidateSubtreeDerivation(layout, host);
+				addSlots(shadow, measured);
 			}
 		}
 		if (
@@ -9903,6 +9905,7 @@ function invalidateForRecord(
 			const root = target.getRootNode();
 			if (getNodeType(root) === root.DOCUMENT_FRAGMENT_NODE) {
 				invalidateSubtreeDerivation(layout, (root as ShadowRoot).host);
+				addSlots(root as ShadowRoot, measured);
 			}
 		}
 		return;
@@ -9931,6 +9934,7 @@ function invalidateForRecord(
 				const slot = getFormerSlot(node);
 				if (slot !== null && slot.getRootNode() === shadow) {
 					invalidateChildDerivation(layout, slot);
+					measured.add(slot);
 				}
 			}
 		}
@@ -9943,6 +9947,14 @@ function invalidateForRecord(
 	for (const node of getAddedNodes(record)) {
 		invalidateSubtreeDerivation(layout, node);
 		measured.add(node);
+	}
+}
+
+// Each slot of a shadow tree, whose run is measured again when what it
+// is given changes.
+function addSlots(shadow: ShadowRoot, measured: Set<Node>): void {
+	for (const slot of shadow.querySelectorAll("slot")) {
+		measured.add(slot);
 	}
 }
 

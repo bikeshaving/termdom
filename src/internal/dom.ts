@@ -15746,7 +15746,6 @@ function assignSlottables(slot: HTMLSlotElement): void {
 	for (const slottable of slottables) {
 		const slottableSlots = _(slottable);
 		slottableSlots.assignedSlot = slot;
-		slottableSlots.formerSlot = null;
 	}
 }
 
