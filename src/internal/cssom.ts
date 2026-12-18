@@ -16,15 +16,14 @@ import {
 	type CompiledSelector,
 	compileSelector,
 	compileSelectors,
+	composePlaces,
 	COUNTS_IN_ARGUMENT,
 	COUNTS_MATCHING,
 	COUNTS_MATCHING_FROM_END,
 	endMatchReads,
 	type FilteredSiblingIndexes,
-	getKeysOfWays,
+	getNamingKeys,
 	getOwnReads,
-	getPlaceFrom,
-	getReadsOfComplex,
 	getSiblingPlaces,
 	HAS_NOT_KEPT,
 	HAS_SIBLING,
@@ -41,6 +40,7 @@ import {
 	parsePseudoElementArgument,
 	parseSelectorList,
 	type PlacedRead,
+	placeSelectorReads,
 	READ_ABOVE,
 	READ_AFTER,
 	READ_BEFORE,
@@ -17458,7 +17458,7 @@ function fileSiblingReads(
 	fileAnchorReads(index, complex, places);
 	for (let at = 0; at < count; at++) {
 		if (isSiblingCombinator(complex.combinators[at])) {
-			addKeysOfAnchor(index.anchors, complex, places, at);
+			addAnchorKeys(index.anchors, complex, places, at);
 		}
 	}
 	let countsFromEnd = false;
@@ -17476,7 +17476,7 @@ function fileSiblingReads(
 			continue;
 		}
 		const add = (target: SiblingKeys): void =>
-			addKeysOfReader(target, complex, places, at);
+			addReaderKeys(target, complex, places, at);
 		add(index.tested);
 		if ((bits & NO_CHILDREN) !== 0) {
 			add(index.empty);
@@ -17596,7 +17596,7 @@ function addKeysAbove(
 	while (above > 0 && isSiblingCombinator(complex.combinators[above - 1])) {
 		above--;
 	}
-	const keys = above > 0 ? getKeysOfWays(places[above - 1]) : null;
+	const keys = above > 0 ? getNamingKeys(places[above - 1]) : null;
 	if (keys === null) {
 		target.universal = true;
 		return;
@@ -17611,7 +17611,7 @@ function addKeysAbove(
 
 // The elements whose siblings matching compound `at` reads: the others
 // its arguments lead to, and its own on each way that reads them.
-function addKeysOfReader(
+function addReaderKeys(
 	target: SiblingKeys,
 	complex: CompiledComplex,
 	places: SiblingPlaces[],
@@ -17649,13 +17649,13 @@ function addKeysOfReader(
 	}
 }
 
-function addKeysOfAnchor(
+function addAnchorKeys(
 	target: SiblingKeys,
 	complex: CompiledComplex,
 	places: SiblingPlaces[],
 	at: number,
 ): void {
-	const keys = getKeysOfWays(places[at]);
+	const keys = getNamingKeys(places[at]);
 	if (keys === null) {
 		addKeysAbove(target, complex, places, at);
 		return;
@@ -17729,7 +17729,7 @@ function indexReachingKeys(
 	const subjectCompound = complex.compounds[count - 1];
 	const stateReach: StateAnchor | null =
 		subject.anyElement ||
-		getKeysOfWays(getSiblingPlaces(subjectCompound)) === null
+		getNamingKeys(getSiblingPlaces(subjectCompound)) === null
 			? null
 			: {
 				...subject,
@@ -18327,10 +18327,10 @@ function getCandidateReads(
 		const place = pseudo === null
 			? "self"
 			: pseudo.name === "slotted" ? "slot" : "above";
-		addReadsAt(reads, place, getReadsOfComplex(complex));
+		addReadsAt(reads, place, placeSelectorReads(complex));
 		if (pseudo !== null && pseudo.selects !== null) {
 			for (const each of pseudo.selects.list) {
-				addReadsAt(reads, "self", getReadsOfComplex(each));
+				addReadsAt(reads, "self", placeSelectorReads(each));
 			}
 		}
 		if (pseudo !== null && pseudo.after !== null) {
@@ -18343,7 +18343,7 @@ function getCandidateReads(
 				...condition.limits,
 			]) {
 				for (const each of selector.list) {
-					addReadsAt(reads, "above", getReadsOfComplex(each));
+					addReadsAt(reads, "above", placeSelectorReads(each));
 				}
 			}
 		}
@@ -18365,7 +18365,7 @@ function addReadsAt(
 	placed: PlacedRead[],
 ): void {
 	for (const each of placed) {
-		addRead(reads, getPlaceFrom(place, each.place), each.read);
+		addRead(reads, composePlaces(place, each.place), each.read);
 	}
 }
 

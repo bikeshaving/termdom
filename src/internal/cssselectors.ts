@@ -2582,7 +2582,7 @@ export function getOwnReads(name: string): readonly string[] {
 }
 
 /** Where a node at `inner` from an element that is at `outer` stands. */
-export function getPlaceFrom(outer: ReadPlace, inner: ReadPlace): ReadPlace {
+export function composePlaces(outer: ReadPlace, inner: ReadPlace): ReadPlace {
 	if (outer === "self") {
 		return inner;
 	}
@@ -2628,12 +2628,12 @@ function addReadsFrom(
 	reads: PlacedRead[],
 ): void {
 	for (const {place, read} of reads) {
-		target.push({place: getPlaceFrom(outer, place), read});
+		target.push({place: composePlaces(outer, place), read});
 	}
 }
 
 /** What matching the selector reads, by where it stands from the element asked. */
-export function getReadsOfComplex(complex: CompiledComplex): PlacedRead[] {
+export function placeSelectorReads(complex: CompiledComplex): PlacedRead[] {
 	return getArgumentPlaces(complex, false).reads;
 }
 
@@ -2655,7 +2655,7 @@ function isBesideCombinator(combinator: Combinator | undefined): boolean {
 }
 
 // The keys every way has one of, or null when some way has none.
-export function getKeysOfWays(places: SiblingPlaces): string[] | null {
+export function getNamingKeys(places: SiblingPlaces): string[] | null {
 	if (!places.described || places.ways === null) {
 		return null;
 	}
@@ -2721,7 +2721,7 @@ function getArgumentPlaces(
 				});
 			}
 			if (!relative) {
-				place = getPlaceFrom(
+				place = composePlaces(
 					place,
 					isBesideCombinator(combinator) ? "before" : "above",
 				);
@@ -2747,7 +2747,7 @@ function getArgumentPlaces(
 			(isBesideCombinator(argument.combinators[index - 1]) ||
 				readsSiblings(other))
 		) {
-			places.others.push(getKeysOfWays(other));
+			places.others.push(getNamingKeys(other));
 		}
 	}
 	for (const combinator of argument.combinators) {
@@ -2923,7 +2923,7 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		}
 		if (through !== null && through.selects !== null) {
 			for (const each of through.selects.list) {
-				places.reads.push(...getReadsOfComplex(each));
+				places.reads.push(...placeSelectorReads(each));
 			}
 		}
 		if (through !== null && through.after !== null) {
