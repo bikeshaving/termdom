@@ -16,6 +16,9 @@ import {
 	type CompiledSelector,
 	compileSelector,
 	compileSelectors,
+	COUNTS_IN_ARGUMENT,
+	COUNTS_MATCHING,
+	COUNTS_MATCHING_FROM_END,
 	endMatchReads,
 	type FilteredSiblingIndexes,
 	getKeysOfWays,
@@ -29,6 +32,7 @@ import {
 	matchesCompound,
 	namesInternalPseudoClass,
 	namespacePrefixesDeclared,
+	type NamesRead,
 	NO_CHILDREN,
 	opensWithCombinator,
 	parsePseudoElementArgument,
@@ -17398,55 +17402,6 @@ function hasRequiredKeys(
 	);
 }
 
-// What the pseudo-classes of a compound before a sibling combinator ask of
-// an attribute change on it.
-function fileAnchorPseudoClasses(
-	index: SiblingRuleIndex,
-	nested: CompiledCompound[],
-): void {
-	for (const name of getPseudoClassNames(nested)) {
-		if (STATE_PSEUDO_CLASSES.has(name)) {
-			index.anchorStates = true;
-		} else if (
-			// A :has() asks about what is under its element or after it, and
-			// what its arguments read is filed with them, name by name. A page
-			// with hundreds of `.a:has(.b) + .c` rules restyled every later
-			// sibling, and what is under it, at each attribute change.
-			name !== "has" &&
-			!KEYED_PSEUDO_CLASSES.has(name) &&
-			!STRUCTURAL_PSEUDO_CLASS.test(name)
-		) {
-			index.anchorsUniversal = true;
-		}
-	}
-}
-
-// The anchors of the sibling combinators inside a compound's arguments,
-// the `.b` of `:not(.b ~ *)`, as a rule's own anchors are filed.
-function addArgumentAnchors(
-	index: SiblingRuleIndex,
-	compound: CompiledCompound,
-): void {
-	for (const {name, args} of compound.pseudoClasses) {
-		if (name === "has") {
-			continue;
-		}
-		for (const argument of args) {
-			for (let i = 0; i < argument.compounds.length; i++) {
-				const inner = argument.compounds[i];
-				if (isSiblingCombinator(argument.combinators[i])) {
-					const nested = getNestedCompounds(inner);
-					fileAnchorPseudoClasses(index, nested);
-					for (const key of getNamedKeys(nested)) {
-						index.anchorKeys.add(key);
-					}
-				}
-				addArgumentAnchors(index, inner);
-			}
-		}
-	}
-}
-
 // The keys getRequiredKeys finds, in the form namesSibling reads, for a
 // compound that describes the element it matches. One that selects
 // through a pseudo-element, or may match a featureless host, gives none.
@@ -17468,78 +17423,6 @@ function getSiblingRequiredKeys(compound: CompiledCompound): string[] {
 	];
 }
 
-// What a rule with a compound that tests siblings asks of an attribute
-// change on an element before a sibling combinator, or on one counted.
-function fileSiblingAnchors(
-	index: SiblingRuleIndex,
-	complex: CompiledComplex,
-	compounds: CompiledCompound[][],
-	written: CompiledCompound[],
-): void {
-	const count = compounds.length;
-	index.reachesSiblings = true;
-	const countsOf = (compound: CompiledCompound): boolean =>
-		compound.pseudoClasses.some((pseudoClass) =>
-			pseudoClass.name.startsWith("nth-") && pseudoClass.args.length > 0);
-	if (written.some(countsOf)) {
-		index.anchorsFromEnd ||= written.some((compound) =>
-			compound.pseudoClasses.some(
-				(pseudoClass) =>
-					pseudoClass.name.startsWith("nth-last-") &&
-				pseudoClass.args.length > 0,
-			));
-		// The siblings counted have the ancestors of the first compound
-		// that counts them, which the compounds before it name. One
-		// counted inside an argument, as in `:is(:nth-child(1 of .b) i)`,
-		// is above the rule's compounds, under none of them.
-		const first = compounds.findIndex((nested) => nested.some(countsOf));
-		const inArgument = written.some((compound) =>
-			countsOf(compound) && !complex.compounds.includes(compound));
-		const above = first === -1 || complex.host || inArgument
-			? undefined
-			: getAncestorBits({
-				...complex,
-				compounds: complex.compounds.slice(0, first + 1),
-				combinators: complex.combinators.slice(0, first),
-			});
-		if (above !== undefined) {
-			index.anchorsUnder.push(above);
-		} else {
-			// With nothing required above, an element's change counts where
-			// it changes one of the names or states `S` reads.
-			for (const compound of written) {
-				for (const {name, args} of compound.pseudoClasses) {
-					if (!name.startsWith("nth-")) {
-						continue;
-					}
-					for (const argument of args) {
-						const counted = argument.compounds.flatMap(getNestedCompounds);
-						fileAnchorPseudoClasses(index, counted);
-						for (const key of getNamedKeys(counted)) {
-							index.anchorKeys.add(key);
-						}
-					}
-				}
-			}
-		}
-	}
-	// The anchor of a sibling combinator inside :not() or :is(), the
-	// `.b` of `:not(.b ~ *)`, sits before no combinator of the rule's own.
-	for (const compound of complex.compounds) {
-		addArgumentAnchors(index, compound);
-	}
-	for (let i = 0; i < count; i++) {
-		if (!isSiblingCombinator(complex.combinators[i])) {
-			continue;
-		}
-		const nested = compounds[i];
-		fileAnchorPseudoClasses(index, nested);
-		for (const key of getNamedKeys(nested)) {
-			index.anchorKeys.add(key);
-		}
-	}
-}
-
 const READS_WHERE_IT_STANDS =
 	SIBLING_BEFORE |
 	SIBLINGS_BEFORE |
@@ -17559,6 +17442,7 @@ function fileSiblingReads(
 	throughPseudo: boolean,
 ): void {
 	const count = complex.compounds.length;
+	index.reachesSiblings = true;
 	const places = complex.compounds.map((compound, at) => {
 		const own = getSiblingPlaces(compound);
 		const after = at === count - 1
@@ -17574,9 +17458,15 @@ function fileSiblingReads(
 					way.reads = true;
 				}
 			}
+			own.counted.names.push(...asked.counted.names);
+			own.counted.tested.push(...asked.counted.tested);
+			if ((asked.bits & COUNTS_MATCHING) !== 0) {
+				own.bits |= COUNTS_IN_ARGUMENT;
+			}
 		}
 		return own;
 	});
+	fileAnchorReads(index, complex, places);
 	for (let at = 0; at < count; at++) {
 		if (isSiblingCombinator(complex.combinators[at])) {
 			addKeysOfAnchor(index.anchors, complex, places, at);
@@ -17633,6 +17523,73 @@ function fileSiblingReads(
 			if (reachesUnder) {
 				add(index.fromEndDescendants);
 			}
+		}
+	}
+}
+
+// What a rule asks of an attribute change on an element before a
+// sibling combinator, or on one a count matches.
+function fileAnchorReads(
+	index: SiblingRuleIndex,
+	complex: CompiledComplex,
+	places: SiblingPlaces[],
+): void {
+	let bits = 0;
+	for (const each of places) {
+		bits |= each.bits;
+	}
+	if ((bits & COUNTS_MATCHING) !== 0) {
+		index.anchorsFromEnd ||= (bits & COUNTS_MATCHING_FROM_END) !== 0;
+		// The siblings counted have the ancestors of the first compound
+		// that counts them, which the compounds before it name. One
+		// counted inside an argument, as in `:is(:nth-child(1 of .b) i)`,
+		// is above the rule's compounds, under none of them.
+		const first = places.findIndex((each) =>
+			(each.bits & COUNTS_MATCHING) !== 0);
+		const above = complex.host || (bits & COUNTS_IN_ARGUMENT) !== 0
+			? undefined
+			: getAncestorBits({
+				...complex,
+				compounds: complex.compounds.slice(0, first + 1),
+				combinators: complex.combinators.slice(0, first),
+			});
+		if (above !== undefined) {
+			index.anchorsUnder.push(above);
+		} else {
+			// With nothing required above, an element's change counts where
+			// it changes one of the names or states the count reads.
+			for (const each of places) {
+				addAnchorNames(index, each.counted);
+			}
+		}
+	}
+	for (let at = 0; at < places.length; at++) {
+		// The `.b` of `:not(.b ~ *)` sits before no combinator of the
+		// rule's own.
+		addAnchorNames(index, places[at].anchors);
+		if (isSiblingCombinator(complex.combinators[at])) {
+			addAnchorNames(index, places[at]);
+		}
+	}
+}
+
+function addAnchorNames(index: SiblingRuleIndex, read: NamesRead): void {
+	for (const name of read.names) {
+		index.anchorKeys.add(name);
+	}
+	for (const name of read.tested) {
+		if (STATE_PSEUDO_CLASSES.has(name)) {
+			index.anchorStates = true;
+		} else if (
+			// A :has() asks about what is under its element or after it, and
+			// what its arguments read is filed with them, name by name. A page
+			// with hundreds of `.a:has(.b) + .c` rules restyled every later
+			// sibling, and what is under it, at each attribute change.
+			name !== "has" &&
+			!KEYED_PSEUDO_CLASSES.has(name) &&
+			!STRUCTURAL_PSEUDO_CLASS.test(name)
+		) {
+			index.anchorsUniversal = true;
 		}
 	}
 }
@@ -17759,7 +17716,6 @@ function indexReachingKeys(
 	}
 	if (testsAnySiblings) {
 		const index = getOrCreateSiblingRuleIndex(cascade, scope);
-		fileSiblingAnchors(index, complex, compounds, written);
 		fileSiblingReads(index, complex, inherits, throughPseudo);
 	}
 	if (!paintsOnly) {

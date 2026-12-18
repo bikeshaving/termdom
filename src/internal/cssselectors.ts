@@ -2458,6 +2458,11 @@ export const NO_CHILDREN = 16;
 export const ARGUMENT_SIBLING = 32;
 export const ARGUMENT_COMBINATOR = 64;
 export const HAS_SIBLING = 128;
+// A count of the siblings matching a selector, as :nth-child(2 of .a)
+// makes, one from the end, and one made inside an argument.
+export const COUNTS_MATCHING = 256;
+export const COUNTS_MATCHING_FROM_END = 512;
+export const COUNTS_IN_ARGUMENT = 1024;
 
 const SIBLING_READS: Readonly<Record<string, number>> = {
 	"first-child": SIBLING_BEFORE,
@@ -2487,11 +2492,26 @@ export interface MatchWay {
  * `described` is false when the keys are of a host or a slot the element
  * is reached through.
  */
-export interface SiblingPlaces {
+export interface SiblingPlaces extends NamesRead {
 	bits: number;
 	ways: MatchWay[] | null;
 	others: Array<string[] | null>;
 	described: boolean;
+	// What is read of the elements before a sibling combinator inside an
+	// argument that is not :has()'s, and of the siblings a count matches.
+	anchors: NamesRead;
+	counted: NamesRead;
+}
+
+/** The class, id and attribute keys tests read, and the pseudo-classes, at any depth. */
+export interface NamesRead {
+	names: string[];
+	tested: string[];
+}
+
+function addNamesRead(target: NamesRead, read: NamesRead): void {
+	target.names.push(...read.names);
+	target.tested.push(...read.tested);
 }
 
 const MAX_MATCH_WAYS = 32;
@@ -2544,6 +2564,12 @@ function getArgumentPlaces(
 		const other = getSiblingPlaces(argument.compounds[index]);
 		places.bits |= other.bits;
 		places.others.push(...other.others);
+		addNamesRead(places, other);
+		addNamesRead(places.anchors, other.anchors);
+		addNamesRead(places.counted, other.counted);
+		if (isBesideCombinator(argument.combinators[index])) {
+			addNamesRead(places.anchors, other);
+		}
 		if (
 			!relative &&
 			(isBesideCombinator(argument.combinators[index - 1]) ||
@@ -2582,8 +2608,13 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			compound.origin === null &&
 			compound.pseudoElement === null &&
 			!compound.host,
+		names: compound.tag === null ? [...keys] : keys.slice(1),
+		tested: [],
+		anchors: {names: [], tested: []},
+		counted: {names: [], tested: []},
 	};
 	for (const {name, args} of compound.pseudoClasses) {
+		places.tested.push(name);
 		const read = SIBLING_READS[name];
 		if (read !== undefined) {
 			places.bits |= read;
@@ -2597,10 +2628,28 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		}
 		const inner = args.map((argument) =>
 			getArgumentPlaces(argument, name === "has"));
+		const counts = name.startsWith("nth-");
+		if (counts) {
+			places.bits |= name.startsWith("nth-last-")
+				? COUNTS_MATCHING | COUNTS_MATCHING_FROM_END
+				: COUNTS_MATCHING;
+		}
 		for (let index = 0; index < inner.length; index++) {
-			places.bits |= inner[index].bits;
+			const each = inner[index];
+			if ((each.bits & COUNTS_MATCHING) !== 0) {
+				places.bits |= COUNTS_IN_ARGUMENT;
+			}
+			places.bits |= each.bits;
 			if (name !== "has" && args[index].combinators.length > 0) {
 				places.bits |= ARGUMENT_COMBINATOR;
+			}
+			addNamesRead(places, each);
+			addNamesRead(places.counted, each.counted);
+			if (counts) {
+				addNamesRead(places.counted, each);
+			}
+			if (name !== "has") {
+				addNamesRead(places.anchors, each.anchors);
 			}
 		}
 		if (name === "has") {

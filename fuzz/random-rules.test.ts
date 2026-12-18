@@ -39,6 +39,16 @@ const PSEUDOS = [
 	":has(> .c)",
 	":is(.a + *)",
 	":nth-child(odd of .c)",
+	// A way to match with none of the keys the other has.
+	":is(.a, :first-child)",
+	":where(.b, :empty)",
+	// Siblings read of an element an argument leads to, in :has() too.
+	":is(.a + .b *)",
+	":not(.a ~ *)",
+	":has(.c:is(.a + .b .c))",
+	// Counts of matching siblings, which a sibling combinator may follow.
+	":nth-child(2 of .b)",
+	":nth-last-child(1 of .a)",
 ];
 // Rules that key every compound, so changes take the precise paths
 // rather than the walk a rule naming any element forces.
