@@ -2447,6 +2447,212 @@ function matchCompound(
 	return origin;
 }
 
+// What a compound reads of where an element stands among its siblings.
+export const SIBLING_BEFORE = 1;
+export const SIBLINGS_BEFORE = 2;
+export const SIBLING_AFTER = 4;
+export const SIBLINGS_AFTER = 8;
+export const NO_CHILDREN = 16;
+// A sibling combinator in an argument, a combinator in one that is not
+// :has()'s, and a sibling combinator in one of :has()'s own.
+export const ARGUMENT_SIBLING = 32;
+export const ARGUMENT_COMBINATOR = 64;
+export const HAS_SIBLING = 128;
+
+const SIBLING_READS: Readonly<Record<string, number>> = {
+	"first-child": SIBLING_BEFORE,
+	"last-child": SIBLING_AFTER,
+	"only-child": SIBLING_BEFORE | SIBLING_AFTER,
+	"nth-child": SIBLINGS_BEFORE,
+	"nth-last-child": SIBLINGS_AFTER,
+	"first-of-type": SIBLINGS_BEFORE,
+	"nth-of-type": SIBLINGS_BEFORE,
+	"last-of-type": SIBLINGS_AFTER,
+	"nth-last-of-type": SIBLINGS_AFTER,
+	"only-of-type": SIBLINGS_BEFORE | SIBLINGS_AFTER,
+	empty: NO_CHILDREN,
+};
+
+/** One way a compound can match: the keys its element then has, and whether its siblings were read. */
+export interface MatchWay {
+	keys: string[];
+	reads: boolean;
+}
+
+/**
+ * What matching a compound reads of where elements stand, from a run of
+ * its tests that takes every way each can come out. `ways` is null past
+ * a bound. `others` are the keys of each other element an argument's
+ * combinators lead to and read the siblings of, null for one with none.
+ * `described` is false when the keys are of a host or a slot the element
+ * is reached through.
+ */
+export interface SiblingPlaces {
+	bits: number;
+	ways: MatchWay[] | null;
+	others: Array<string[] | null>;
+	described: boolean;
+}
+
+const MAX_MATCH_WAYS = 32;
+
+function isBesideCombinator(combinator: Combinator | undefined): boolean {
+	return combinator === "+" || combinator === "~";
+}
+
+// The keys every way has one of, or null when some way has none.
+export function getKeysOfWays(places: SiblingPlaces): string[] | null {
+	if (!places.described || places.ways === null) {
+		return null;
+	}
+	const keys: string[] = [];
+	for (const way of places.ways) {
+		if (way.keys.length === 0) {
+			return null;
+		}
+		keys.push(...way.keys);
+	}
+	return keys;
+}
+
+function readsSiblings(places: SiblingPlaces): boolean {
+	return places.ways === null || places.ways.some((way) => way.reads);
+}
+
+function markWaysRead(places: SiblingPlaces): void {
+	if (places.ways !== null) {
+		for (const way of places.ways) {
+			way.reads = true;
+		}
+	}
+}
+
+// The last compound is the element the argument is asked of. Each one
+// before it is another element.
+function getArgumentPlaces(argument: CompiledComplex): SiblingPlaces {
+	const last = argument.compounds.length - 1;
+	const places = getSiblingPlaces(argument.compounds[last]);
+	if (isBesideCombinator(argument.combinators[last - 1])) {
+		markWaysRead(places);
+	}
+	for (let index = 0; index < last; index++) {
+		const other = getSiblingPlaces(argument.compounds[index]);
+		places.bits |= other.bits;
+		places.others.push(...other.others);
+		if (
+			isBesideCombinator(argument.combinators[index - 1]) ||
+			readsSiblings(other)
+		) {
+			places.others.push(getKeysOfWays(other));
+		}
+	}
+	for (const combinator of argument.combinators) {
+		if (isBesideCombinator(combinator)) {
+			places.bits |= ARGUMENT_SIBLING;
+		}
+	}
+	return places;
+}
+
+export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
+	const keys: string[] = [];
+	if (compound.tag !== null) {
+		keys.push(compound.tag);
+	}
+	for (const name of compound.classes) {
+		keys.push(`.${name}`);
+	}
+	for (const name of compound.ids) {
+		keys.push(`#${name}`);
+	}
+	for (const name of compound.attributes) {
+		keys.push(`[${name}]`);
+	}
+	const places: SiblingPlaces = {
+		bits: 0,
+		ways: [{keys, reads: false}],
+		others: [],
+		described:
+			compound.origin === null &&
+			compound.pseudoElement === null &&
+			!compound.host,
+	};
+	for (const {name, args} of compound.pseudoClasses) {
+		const read = SIBLING_READS[name];
+		if (read !== undefined) {
+			places.bits |= read;
+			markWaysRead(places);
+		}
+		if (name.startsWith("host")) {
+			places.described = false;
+		}
+		if (args.length === 0) {
+			continue;
+		}
+		const inner = args.map(getArgumentPlaces);
+		for (let index = 0; index < inner.length; index++) {
+			places.bits |= inner[index].bits;
+			if (name !== "has" && args[index].combinators.length > 0) {
+				places.bits |= ARGUMENT_COMBINATOR;
+			}
+		}
+		if (name === "has") {
+			// Its arguments start from the element: what they name is under
+			// it or after it.
+			if (args.some((argument) =>
+				argument.combinators.some(isBesideCombinator))) {
+				places.bits |= HAS_SIBLING;
+				markWaysRead(places);
+			}
+			continue;
+		}
+		for (const each of inner) {
+			places.others.push(...each.others);
+		}
+		if (
+			name === "is" ||
+			name === "where" ||
+			name === "matches" ||
+			name === "-moz-any" ||
+			name === "-webkit-any" ||
+			name === "nth-child" ||
+			name === "nth-last-child"
+		) {
+			// The element matches one argument, with the keys of its way,
+			// which name it where it has none of its own or there is no
+			// other argument.
+			const ways: MatchWay[] = [];
+			for (const each of inner) {
+				places.described &&= each.described;
+				if (places.ways === null || each.ways === null) {
+					places.ways = null;
+					break;
+				}
+				for (const outer of places.ways) {
+					for (const way of each.ways) {
+						ways.push({
+							keys: inner.length === 1 && !name.startsWith("nth-")
+								? [...outer.keys, ...way.keys]
+								: outer.keys.length > 0 ? outer.keys : way.keys,
+							reads: outer.reads || way.reads,
+						});
+					}
+				}
+			}
+			if (places.ways !== null) {
+				places.ways = ways.length > MAX_MATCH_WAYS ? null : ways;
+			}
+			continue;
+		}
+		// What :not() reads is read whichever way the element matched, and
+		// names nothing the element has.
+		if (inner.some(readsSiblings)) {
+			markWaysRead(places);
+		}
+	}
+	return places;
+}
+
 function matchFrom(
 	complex: CompiledComplex,
 	index: number,
