@@ -14491,11 +14491,13 @@ function restyleInheritor(
 	const before = cascade.computedStyleCache.get(element);
 	let passesDisplay = true;
 	// A style the cascade no longer vouches for matched its rules before
-	// they changed.
+	// they changed, and one waiting to be matched again may match others:
+	// resolving it under the rules it holds would settle it midway, and
+	// then put the style before back over the one that made.
 	if (
 		before !== undefined &&
 		cascade.currentDeclarations.has(before) &&
-		!(cascade.unsettled.size > 0 && cascade.unsettled.get(element)?.stale)
+		!(cascade.unsettled.size > 0 && cascade.unsettled.has(element))
 	) {
 		const fresh = computeChangedStyle(
 			cascade,

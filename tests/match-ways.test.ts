@@ -153,3 +153,29 @@ test("a :has() in an :is() before a sibling combinator styles the later sibling"
 	await nextFrame(dom);
 	await dom.dispose();
 });
+
+test("a child waiting to be matched again is not put back by its parent's restyle", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	dom.document.head.innerHTML = `<style>
+		:first-child { border-bottom-color: rgb(3, 0, 0) }
+		:is(.b, :last-child) { text-decoration-color: rgb(7, 0, 0) }
+	</style>`;
+	dom.document.body.innerHTML =
+		"<div id=outer><span class=b></span><div id=last></div></div>";
+	await dom.attach();
+	const outer = dom.document.getElementById("outer")!;
+	const last = dom.document.getElementById("last")!;
+	const read = (): string =>
+		dom.window.getComputedStyle(last).textDecorationColor;
+	expect(read()).toBe("rgb(7, 0, 0)");
+	// The move makes the parent a first child again and gives the child a
+	// sibling after it, in one batch.
+	const moved = dom.document.createElement("span");
+	moved.className = "b";
+	outer.before(moved);
+	read();
+	outer.append(moved);
+	expect(read()).not.toBe("rgb(7, 0, 0)");
+	await nextFrame(dom);
+	await dom.dispose();
+});
