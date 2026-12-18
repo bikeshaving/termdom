@@ -15733,6 +15733,16 @@ function dropStyle(
 			);
 		}
 	}
+	if (import.meta.litest) {
+		// One left stale was counted as it was left.
+		if (
+			cascade.trace !== null &&
+			cascade.computedStyleCache.has(element) &&
+			!cascade.unsettled.get(element)?.stale
+		) {
+			cascade.trace.restyled.add(element);
+		}
+	}
 	// Layout heard of a style left stale as it was left.
 	let notified = false;
 	const waiting = cascade.unsettled.get(element);
@@ -15752,11 +15762,6 @@ function dropStyle(
 	// A computed style an author still holds is the one this cache handed
 	// out, so it is told the cascade changed rather than merely dropped.
 	const dropped = cascade.computedStyleCache.get(element);
-	if (import.meta.litest) {
-		if (cascade.trace !== null && dropped !== undefined) {
-			cascade.trace.restyled.add(element);
-		}
-	}
 	recordRestyle(
 		cascade,
 		element,
