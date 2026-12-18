@@ -18512,18 +18512,6 @@ function addCompoundReads(
 	compound: CompiledCompound,
 	place: ReadPlace,
 ): void {
-	for (const id of compound.ids) {
-		addRead(reads, place, `#${id}`);
-	}
-	for (const name of compound.classes) {
-		addRead(reads, place, `.${name}`);
-	}
-	for (const name of compound.attributes) {
-		addRead(reads, place, `@${name}`);
-	}
-	if (compound.originTests.length > 0) {
-		addRead(reads, place === "self" ? "anywhere" : place, "@*");
-	}
 	const through = compound.pseudoElement;
 	if (through !== null && through.selects !== null) {
 		for (const each of through.selects.list) {
@@ -18532,6 +18520,20 @@ function addCompoundReads(
 	}
 	if (through !== null && through.after !== null) {
 		addCompoundReads(reads, through.after, place);
+	}
+	// What is written before ::slotted() or ::part() is tested of the slot
+	// or the host.
+	if (compound.origin !== null && place === "self") {
+		place = through !== null && through.name === "slotted" ? "slot" : "above";
+	}
+	for (const id of compound.ids) {
+		addRead(reads, place, `#${id}`);
+	}
+	for (const name of compound.classes) {
+		addRead(reads, place, `.${name}`);
+	}
+	for (const name of compound.attributes) {
+		addRead(reads, place, `@${name}`);
 	}
 	for (const {name, args} of compound.pseudoClasses) {
 		const places = PLACE_READS[name];
@@ -19322,9 +19324,10 @@ type TracedRead = [at: number, rule: ParsedCSSRule | null];
 interface TracedChange {
 	node: Node;
 	kind: "attribute" | "state" | "children" | "text";
-	// What of the node changed, named as a match's reads are. `:*` for an
-	// attribute a pseudo-class may read.
+	// What of the node changed, named as a match's reads are.
 	reads: Set<string>;
+	// The attribute changed, where a pseudo-class may read it.
+	attribute?: string;
 	at: number;
 	record: MutationRecord | null;
 	text: string;
@@ -19540,12 +19543,25 @@ function changeReaches(
 		case "state":
 			return change.reads.has(read);
 		default:
-			return read === "@*" ||
-				change.reads.has(read) ||
-				(read[0] === ":" &&
-					change.reads.has(":*") &&
-					!STATES_NO_ATTRIBUTE_SETS.has(read));
+			return change.reads.has(read) ||
+				(change.attribute !== undefined &&
+					attributeReachesPseudoClass(change.attribute, read));
 	}
+}
+
+// Whether a change to the attribute can change what the pseudo-class
+// makes of its element, as the rules are filed: a state by an attribute
+// a state depends on, and one neither keys nor place decide by any.
+function attributeReachesPseudoClass(attribute: string, read: string): boolean {
+	if (read[0] !== ":" || STATES_NO_ATTRIBUTE_SETS.has(read)) {
+		return false;
+	}
+	const name = read.slice(1);
+	if (KEYED_PSEUDO_CLASSES.has(name)) {
+		return false;
+	}
+	return !STATE_PSEUDO_CLASSES.has(name) ||
+		CSSValues.isStateAttribute(attribute);
 }
 
 // Whether a child that came or went changes where the reader stands, as
@@ -19939,12 +19955,16 @@ function getTracedChanges(mutations: MutationRecord[]): TracedChange[] {
 				}
 			} else if (name === "id") {
 				reads.add(`#${record.oldValue}`).add(`#${now}`);
-			} else if (name !== "style" && !name.startsWith("data-")) {
-				reads.add(":*");
 			}
 			changes.push({
 				node: element,
 				kind: "attribute",
+				attribute:
+					name === "class" ||
+						name === "style" ||
+						name.startsWith("data-")
+						? undefined
+						: name,
 				reads,
 				at,
 				record,
@@ -19991,17 +20011,14 @@ function namesChange(
 			}
 			continue;
 		}
-		if (change.kind === "attribute" && names.has("@*")) {
-			return true;
-		}
 		for (const read of change.reads) {
 			if (names.has(read)) {
 				return true;
 			}
 		}
-		if (change.reads.has(":*")) {
+		if (change.attribute !== undefined) {
 			for (const name of names) {
-				if (name[0] === ":" && !STATES_NO_ATTRIBUTE_SETS.has(name)) {
+				if (attributeReachesPseudoClass(change.attribute, name)) {
 					return true;
 				}
 			}

@@ -554,6 +554,7 @@ export interface CompiledCompound {
 
 	// What each test reads of its element, kept under test alone.
 	reads?: string[];
+	originReads?: string[];
 
 	// The `::part()` or `::slotted()` the compound selects through.
 	pseudoElement: CompiledPseudoElement | null;
@@ -1963,6 +1964,10 @@ function compilePseudoElement(
 		// before `::slotted()` describes the slot it landed in.
 		compound.originTests = compound.tests;
 		compound.tests = [];
+		if (import.meta.litest) {
+			compound.originReads = compound.reads;
+			compound.reads = [];
+		}
 		compound.pseudoElement = pseudoElement;
 		compound.origin = (element) => getSlotOf(element);
 		compound.tests.push(
@@ -1983,6 +1988,10 @@ function compilePseudoElement(
 		// `::part()` describes the host whose tree the part lives in.
 		compound.originTests = compound.tests;
 		compound.tests = [];
+		if (import.meta.litest) {
+			compound.originReads = compound.reads;
+			compound.reads = [];
+		}
 		compound.pseudoElement = pseudoElement;
 		compound.origin = (element) => getShadowHost(getRoot(element));
 		compound.tests.push((element) => {
@@ -2426,13 +2435,11 @@ function matchCompound(
 	if (origin === null) {
 		return null;
 	}
-	if (import.meta.litest) {
-		if (compound.originTests.length > 0) {
-			noteTestRead(origin, "@*");
-		}
-	}
 	const originTests = compound.originTests;
 	for (let at = 0; at < originTests.length; at++) {
+		if (import.meta.litest) {
+			noteTestRead(origin, compound.originReads?.[at]);
+		}
 		if (!originTests[at](origin, state)) {
 			return null;
 		}
