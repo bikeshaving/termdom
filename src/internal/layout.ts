@@ -7514,6 +7514,29 @@ export class Layout {
 	}
 
 	dispose(): void {
+		// What each measure read is kept on the elements it read, which
+		// outlive the layout.
+		const forget = (node: LayoutNode): void => {
+			forgetReads(node);
+			for (const child of node.children) {
+				forget(child);
+			}
+			const owner = node.owner as Node | null;
+			if (owner !== null && getNodeType(owner) === owner.ELEMENT_NODE) {
+				const context = this.boxes.get(owner as Element)
+					?.independentFormattingContext;
+				if (context) {
+					forget(context);
+				}
+			}
+		};
+		forget(this.initialBlock);
+		for (const node of this.nodeMap.values()) {
+			forgetReads(node);
+		}
+		for (const node of this.anonymousBoxes.keys()) {
+			forgetReads(node);
+		}
 		// The maps are not the only owners: every box hangs from the root,
 		// holding a style record and a measure closure, so the tree goes too.
 		const root = this.initialBlock;
