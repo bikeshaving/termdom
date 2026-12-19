@@ -1039,3 +1039,19 @@ test("a block two inlines deep in a flex item that turns inline-block joins the 
 	expect(`${rect.x},${rect.y} ${rect.width}x${rect.height}`).toBe("0,0 3x1");
 	dom.dispose();
 });
+
+test("a fixed box in a grid item that stops being fixed floats in the item", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div style='display: grid'><em id=item>h i<div id=f " +
+		"style='float: left; width: 6ch; position: fixed'>h i j k</div></em></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	(document.getElementById("f") as HTMLElement).style.position = "";
+	await nextFrame(dom);
+	const rect = document.getElementById("item")!.getBoundingClientRect();
+	expect(`${rect.width}x${rect.height}`).toBe("40x2");
+	dom.dispose();
+});

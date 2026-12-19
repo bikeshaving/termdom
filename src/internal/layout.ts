@@ -10238,19 +10238,25 @@ function applyRestyles(layout: Layout): void {
 			invalidateChildDerivation(layout, element);
 			// A run member has no node of its own, so one with none was in a
 			// run before the restyle.
-			const wasInline = layoutNode === undefined;
-			const nowInline = isInlineLevel(element);
+			const wasKind = layoutNode === undefined
+				? "inline"
+				: getPlacementKind(layoutNode.style);
+			const nowKind = isInlineLevel(element)
+				? "inline"
+				: isOutOfFlow(element)
+				? "out of flow"
+				: getComputedValue(element, "float") !== "none" ? "float" : "block";
 			// A box that joins a run is measured by the run, which no node
 			// left from its block-level box is part of.
-			if (!wasInline && nowInline) {
+			if (wasKind !== "inline" && nowKind === "inline") {
 				dropLayoutNode(layout, element);
 			}
 			// What its parent holds decides whether the parent measures its
 			// content as a run, as a grid item of inline content does until a
-			// child turns block, and the parent's container derives that. An
-			// inline that stays one changes nothing of it.
+			// child turns block, and the parent's container derives that. A
+			// box placed as it was changes nothing of it.
 			const parent = getBoxParentElement(element);
-			if (parent !== null && wasInline !== nowInline) {
+			if (parent !== null && wasKind !== nowKind) {
 				invalidateChildDerivation(layout, parent);
 				const container = getBoxParentElement(parent);
 				if (container !== null) {
@@ -10280,6 +10286,14 @@ function applyRestyles(layout: Layout): void {
 	for (const element of measured) {
 		invalidateEnclosingMeasure(layout, element);
 	}
+}
+
+// How a box with a node of its own is placed among its parent's: out of
+// flow, floated, or in flow as a block.
+function getPlacementKind(style: Style): "out of flow" | "float" | "block" {
+	return style.positionType === "absolute" || style.positionType === "fixed"
+		? "out of flow"
+		: style.floatType !== "none" ? "float" : "block";
 }
 
 // The box an out-of-flow descendant hangs from, and for a fixed one its
