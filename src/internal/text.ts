@@ -142,6 +142,13 @@ export function getGraphemes(text: string): string[] {
 // them). Not a cache: a measurement of the one terminal, written once,
 // never stale.
 const clusterAdvances = new Map<string, number>();
+// Counts the ledger's changes, so a layout that measured by an older one
+// knows to measure again.
+let clusterAdvancesRevision = 0;
+
+export function getClusterAdvancesRevision(): number {
+	return clusterAdvancesRevision;
+}
 
 // Returns whether the ledger changed. The first reading is kept, and
 // agreement with the tables is not stored.
@@ -154,6 +161,7 @@ export function recordClusterAdvance(
 	}
 
 	clusterAdvances.set(cluster, advance);
+	clusterAdvancesRevision++;
 	widthCache.clear();
 	return true;
 }

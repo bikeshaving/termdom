@@ -102,6 +102,7 @@ import type {MathBox} from "./mathml.ts";
 import {getReplacedSize, isReplacedBox, measureReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
 import {
+	getClusterAdvancesRevision,
 	getParagraphDirection,
 	getStringWidth,
 	graphemeSegmenter,
@@ -7143,6 +7144,9 @@ export class Layout {
 	readingPainted: boolean;
 	// A box scrolled since the rows sticky boxes are painted on were taken.
 	scrolled: boolean;
+	// The revision of the ledger of cluster advances text was measured by,
+	// which a page in an embed of another may see change.
+	measuredAdvances: number;
 	// Under TERMDOM_TRACE: what each pass marked and what it changed.
 	declare trace: LayoutTrace | null | undefined;
 	domRect: typeof DOMRect;
@@ -7274,6 +7278,7 @@ export class Layout {
 	constructor(window: Window, width: number, height: number) {
 		this.readingPainted = false;
 		this.scrolled = false;
+		this.measuredAdvances = getClusterAdvancesRevision();
 		this.geometryMoved = false;
 		this.pass = 0;
 		this.inPass = false;
@@ -7398,6 +7403,12 @@ export class Layout {
 			settleBeforeLayout(this.rootElement.ownerDocument);
 		}
 		this.pass++;
+		if (this.measuredAdvances !== getClusterAdvancesRevision()) {
+			this.measuredAdvances = getClusterAdvancesRevision();
+			if (this.built) {
+				invalidateTextMeasurement(this);
+			}
+		}
 		// Built on the first pass, not at construction. The engine is
 		// constructed before the cascade that provides display exists.
 		if (!this.nodeMap.has(this.rootElement)) {
