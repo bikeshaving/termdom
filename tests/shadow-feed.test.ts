@@ -8,6 +8,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {_} from "../src/internal/slots.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
 const SHARED = [
@@ -348,4 +349,27 @@ test("components that arrive one read at a time, among rules inserted into the p
 		await live.dom.dispose();
 		await whole.dom.dispose();
 	}
+});
+
+test("a component that is gone leaves nothing for its :host(:has()) rules", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	const {document} = dom;
+	await dom.attach();
+	await nextFrame(dom);
+	for (let i = 0; i < 50; i++) {
+		const host = document.createElement("div");
+		host.attachShadow({mode: "open"}).innerHTML =
+			"<style>:host(:has(.x)) b { color: red }</style><b>b</b><slot></slot>";
+		document.body.append(host);
+		await nextFrame(dom);
+		host.remove();
+		await nextFrame(dom);
+	}
+	const {summary} = _(dom).cascade;
+	// The document's own rules are all that is left.
+	expect(summary.hasAcrossTrees.length).toBe(0);
+	expect(summary.scopeRules.size).toBe(1);
+	dom.dispose();
 });

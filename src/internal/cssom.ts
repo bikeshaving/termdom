@@ -10489,10 +10489,24 @@ function forgetShadowRoots(
 	if (roots.size === 0) {
 		return;
 	}
+	const summary = cascade.summary;
 	for (const root of roots) {
 		cascade.rootsPending?.delete(root);
-		cascade.summary.siblingRuleIndexes.delete(root);
-		cascade.summary.scopeRules.delete(root);
+		summary.siblingRuleIndexes.delete(root);
+		summary.scopeRules.delete(root);
+	}
+	// What the trees that are left read across them, without the trees gone.
+	const live = new Set(summary.scopeRules.values());
+	summary.hasAcrossTrees = summary.hasAcrossTrees.filter((rules) =>
+		live.has(rules));
+	summary.readsAcrossTrees = false;
+	summary.contextReadsSiblings = false;
+	for (const rules of live) {
+		summary.readsAcrossTrees ||=
+			rules.slottedReadsSiblings ||
+			rules.hostReadsSiblings ||
+			rules.contextReadsSiblings;
+		summary.contextReadsSiblings ||= rules.contextReadsSiblings;
 	}
 	dropScopedRules(cascade, roots);
 	// The answers given stay: no element outside the tree is styled again
