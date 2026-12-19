@@ -966,6 +966,10 @@ const REPLY_DRAIN_MS = 200;
  * target it receives every event dispatched in the document after the
  * event's path, and dispatches seal and terminalclose on itself.
  */
+// Every attached session, whose layouts all measure text by the one
+// ledger of cluster advances.
+const attachedSessions = new Set<Exchange>();
+
 export class Exchange extends EventTarget {
 	transport: TerminalTransport;
 	escapeTimer: ReturnType<typeof setTimeout> | null;
@@ -1045,6 +1049,7 @@ export class Exchange extends EventTarget {
 		colorScheme?: "light" | "dark",
 	) {
 		super();
+		attachedSessions.add(this);
 		this.statedColorScheme = colorScheme;
 		const interactive = transport.interactive;
 		const asking =
@@ -1240,6 +1245,7 @@ export class Exchange extends EventTarget {
 			return this.drained;
 		}
 		this.disposed = true;
+		attachedSessions.delete(this);
 		const owed =
 			this.widths.pending.length +
 			this.pendingReplies.filter((entry) => entry.sequence !== undefined)
@@ -2526,10 +2532,13 @@ function settleWidthProbe(
 	// column after it on a painted row is off. The previous frame described
 	// a screen that was never drawn. Drop it and paint again from the
 	// corrected measurements.
+	// Every page measures by the ledger, a page in an embed of this one too.
 	if (recordClusterAdvance(probe.cluster, advance)) {
-		invalidateTextMeasurement(session.layout);
-		repaintAll(session.framebuffer);
-		requestRender(session.window.document);
+		for (const each of attachedSessions) {
+			invalidateTextMeasurement(each.layout);
+			repaintAll(each.framebuffer);
+			requestRender(each.window.document);
+		}
 	}
 }
 
