@@ -92,6 +92,6 @@ test("hundreds of custom properties set on the root one at a time restyle the pa
 	const last = document.querySelectorAll(".item")[999];
 	expect(dom.window.getComputedStyle(last).color).toBe("rgb(255, 0, 0)");
 	expect(dom.window.getComputedStyle(last, "::before").content).toBe("\"* \"");
-	expect(performance.now() - start).toBeLessThan(1500);
+	expect(performance.now() - start).toBeLessThan(300);
 	dom.dispose();
 });

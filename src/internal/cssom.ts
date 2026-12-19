@@ -9003,6 +9003,9 @@ interface MutationBatch {
 	// Elements whose class change can restyle what is under them, with
 	// whether layout is told, walked once the batch's records are read.
 	classWalks: Map<Element, boolean>;
+	// Elements whose inline style already reached what is under them, so a
+	// later record of the batch has nothing new to find in the text.
+	inlineWalks: Set<Element>;
 	// The siblings restyled for a change to one before them.
 	laterSiblings: Set<Element>;
 	earlierSiblings: Set<Element>;
@@ -9026,6 +9029,7 @@ function createMutationBatch(): MutationBatch {
 		invalidated: new Map(),
 		reattached: new Map(),
 		classWalks: new Map(),
+		inlineWalks: new Set(),
 		laterSiblings: new Set(),
 		earlierSiblings: new Set(),
 		parentsAcrossTrees: new Set(),
@@ -9711,6 +9715,7 @@ function handleAttributeMutation(
 			}
 		}
 	} else if (
+		(mutation.attributeName === "style" && batch.inlineWalks.has(element)) ||
 		attributeReachesDescendants(
 			cascade,
 			element,
@@ -9731,6 +9736,7 @@ function handleAttributeMutation(
 		} else if (mutation.attributeName === "style") {
 			// No rule selects by what an inline style declares, which reaches
 			// below only through what the element passes down.
+			batch.inlineWalks.add(element);
 			restyleInherited(cascade, element, {notifyLayout});
 		} else {
 			invalidateOnce(
