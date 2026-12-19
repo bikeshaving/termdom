@@ -7493,7 +7493,14 @@ export class Layout {
 		// A context that went stale while the solve ran and was not laid out
 		// after, as one whose box's measure was already answered, is laid out
 		// now. One its own measure rebuilt is laid out already.
-		for (let pass = 0; pass < 2 && this.staleHosts.size > 0; pass++) {
+		// A box laid out under a root of its own may build what it holds
+		// while the solve measures it, and the runs that adds are synced too.
+		for (
+			let pass = 0;
+			pass < 2 &&
+			(this.staleHosts.size > 0 || this.dirtyRunContainers.size > 0);
+			pass++
+		) {
 			const hosts = [...this.staleHosts];
 			this.staleHosts.clear();
 			let again = false;
@@ -7504,7 +7511,17 @@ export class Layout {
 					again = true;
 				}
 			}
-			if (!again) {
+			for (const container of syncDirtyRuns(this)) {
+				const host = getEnclosingIndependentFormattingContext(this, container);
+				if (
+					host !== null &&
+					host.isConnected &&
+					this.boxes.get(host)!.independentFormattingContext!.stale
+				) {
+					invalidateEnclosingMeasure(this, host);
+				}
+			}
+			if (!again && !root.stale) {
 				break;
 			}
 			syncDirtyRuns(this);
