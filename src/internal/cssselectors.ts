@@ -1340,7 +1340,9 @@ export function takePlacesRead(): number {
 }
 
 export function addPlacesRead(places: number): void {
-	placesRead |= places;
+	if (import.meta.litest) {
+		placesRead |= places;
+	}
 }
 
 /** Makes `reads` the list matches note their reads in, and returns the one it replaces. */
@@ -1748,7 +1750,9 @@ function compilePseudoClass(
 					);
 				}
 				// Every element above the host is tried, with no step to show.
-				placesRead |= READ_ABOVE;
+				if (import.meta.litest) {
+					placesRead |= READ_ABOVE;
+				}
 				for (
 					let node: Element | null = element;
 					node !== null;
@@ -3225,9 +3229,11 @@ function matchFrom(
 		return MATCHES;
 	}
 	const combinator = complex.combinators[index - 1];
-	placesRead |= combinator === "+" || combinator === "~"
-		? READ_BEFORE
-		: READ_ABOVE;
+	if (import.meta.litest) {
+		placesRead |= combinator === "+" || combinator === "~"
+			? READ_BEFORE
+			: READ_ABOVE;
+	}
 	switch (combinator) {
 		case ">": {
 			const step = getParentStep(subject, state);
@@ -3341,7 +3347,9 @@ function hasMatch(
 	}
 	for (let index = 0; index < inner.length; index++) {
 		const first = inner[index].combinators[0];
-		placesRead |= first === "+" || first === "~" ? READ_AFTER : READ_UNDER;
+		if (import.meta.litest) {
+			placesRead |= first === "+" || first === "~" ? READ_AFTER : READ_UNDER;
+		}
 	}
 	const store = cacheable && !hostOfShadow ? state.hasResults : null;
 	let answers = store?.get(element);
@@ -3467,7 +3475,9 @@ function getFilteredSiblings(
 	state: MatchState,
 ): FilteredSiblings {
 	const siblings = getSiblingIndex(element, state);
-	placesRead |= READ_SIBLINGS;
+	if (import.meta.litest) {
+		placesRead |= READ_SIBLINGS;
+	}
 	if (import.meta.litest) {
 		noteArgumentReads(getParentNode(element) ?? element, "child:", filter);
 	}

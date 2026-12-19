@@ -5765,9 +5765,6 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	// The cascade's revision when the style was made: it describes the
 	// document as of every write before that one, and of none after.
 	madeAt: number;
-	// The places its rules were matched by reading, as READ_ABOVE and the
-	// others.
-	placesRead: number;
 	inlineBlock: CSSValues.DeclarationBlock | null;
 	// Computed strings, memoized once per property per resolution, ""
 	// results included. An inherited property re-resolved on every read
@@ -5836,7 +5833,6 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
 		slots.madeAt = 0;
-		slots.placesRead = 0;
 		if (cascade) {
 			slots.cascade = cascade;
 			slots.madeAt = cascade.revision;
@@ -6012,7 +6008,6 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.cascade.currentDeclarations.add(this);
 		slots.madeAt = slots.cascade.revision;
 		slots.cssRules = getCascadeRules(slots.cascade, slots.element);
-		slots.placesRead = slots.cascade.placesRead;
 		slots.inlineBlock = null;
 		slots.custom = null;
 		storeTransitionFallback(
@@ -10023,9 +10018,7 @@ function buildComputedSlots(
 		return made;
 	}
 	const rules = getCascadeRules(cascade, element);
-	const places = cascade.placesRead;
 	const fresh = createComputedSlots(cascade, element, rules);
-	fresh.placesRead = places;
 	installComputedSlots(cascade, element, fresh);
 	return fresh;
 }
@@ -11125,10 +11118,15 @@ function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 			outerReads = beginMatchReads((cascade.trace.reads = []));
 		}
 	}
-	const outerPlaces = takePlacesRead();
+	let outerPlaces = 0;
+	if (import.meta.litest) {
+		outerPlaces = takePlacesRead();
+	}
 	const rules = getMatchingRules(cascade, element);
-	cascade.placesRead = takePlacesRead();
-	addPlacesRead(outerPlaces);
+	if (import.meta.litest) {
+		cascade.placesRead = takePlacesRead();
+		addPlacesRead(outerPlaces);
+	}
 	if (import.meta.litest) {
 		if (cascade.trace !== null) {
 			const reads = cascade.trace.reads!;
@@ -14355,7 +14353,6 @@ function computeChangedStyle(
 	// under the element for whatever differs, so the one after is as good
 	// to compare a later restyle with.
 	fresh.madeAt = before.madeAt;
-	fresh.placesRead = before.placesRead;
 	if (
 		!cascade.currentDeclarations.has(before) ||
 		!holdSameValues(before.resolved, fresh.resolved) ||
@@ -14560,10 +14557,7 @@ function restyleInherited(
 	}
 	if (soft && before !== undefined && !stale) {
 		const rules = getCascadeRules(cascade, element);
-		const places = cascade.placesRead;
 		fresh = computeChangedStyle(cascade, element, before, rules);
-		// The match is this one, whichever style stands for it.
-		(fresh ?? before).placesRead = places;
 		if (fresh === null && !pseudoRulesTestSiblings(cascade, element)) {
 			return;
 		}
@@ -18332,74 +18326,6 @@ function getReadsText(reads: CandidateReads): string {
 	return text;
 }
 
-/**
- * How much the candidate lists the document has made read of it: the
- * lists, the distinct sets of reads among them, the reads those hold and
- * their length as text, and how many styles noted each place read.
- */
-export function getCandidateReadCounts(
-	document: globalThis.Document,
-): Record<string, number> {
-	const cascade = documentCascades.get(document as unknown as Document)!;
-	const counts: Record<string, number> = {
-		lists: 0,
-		rules: 0,
-		distinct: 0,
-		reads: 0,
-		characters: 0,
-		largest: 0,
-	};
-	const distinct = new Map<string, CandidateReads>();
-	for (const candidates of getRuleIndex(cascade, false).candidates.values()) {
-		const reads = getCandidateReads(candidates, distinct);
-		counts.lists++;
-		counts.rules += candidates.rules.length;
-		for (const [place, names] of Object.entries(reads)) {
-			counts[place] = (counts[place] ?? 0) + (names.size > 0 ? 1 : 0);
-		}
-	}
-	for (const [text, reads] of distinct) {
-		let size = 0;
-		for (const names of Object.values(reads)) {
-			size += (names as Set<string>).size;
-		}
-		counts.reads += size;
-		counts.characters += text.length;
-		counts.largest = Math.max(counts.largest, size);
-	}
-	counts.distinct = distinct.size;
-	const elements = [...document.querySelectorAll("*")];
-	for (const root of cascade.shadowRoots) {
-		elements.push(...root.querySelectorAll("*"));
-	}
-	const names = [
-		"above",
-		"before",
-		"under",
-		"after",
-		"siblings",
-		"filtered",
-		"elsewhere",
-	];
-	for (const element of elements) {
-		const slots = cascade.computedStyleCache.get(element as unknown as Element);
-		if (slots === undefined) {
-			continue;
-		}
-		counts.styles = (counts.styles ?? 0) + 1;
-		if (slots.placesRead === 0) {
-			counts.readNoPlace = (counts.readNoPlace ?? 0) + 1;
-		}
-		for (let bit = 0; bit < names.length; bit++) {
-			if ((slots.placesRead & (1 << bit)) !== 0) {
-				const name = `read ${names[bit]}`;
-				counts[name] = (counts[name] ?? 0) + 1;
-			}
-		}
-	}
-	return counts;
-}
-
 // ":root" when the rightmost compound must be the root, or else the id or
 // a class it requires, as "#id" or ".class", or with neither and no
 // element name, an attribute, as "[name]", which files the rule where only
@@ -20126,10 +20052,8 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			crossing ||= isFromInnerTree(rule, rootNode);
 		}
 	}
-	if (places !== 0) {
-		addPlacesRead(places);
-	}
 	if (import.meta.litest) {
+		addPlacesRead(places);
 		// Again, as a match within this one left its own.
 		if (cascade.trace !== null) {
 			cascade.trace.candidates = listed;
