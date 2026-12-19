@@ -492,3 +492,25 @@ test("picker: grows to a grouped option wider than the field", async () => {
 	]);
 	dom.dispose();
 });
+
+test("picker: an open picker follows its select when the select moves", async () => {
+	const terminal = new MockProcess({rows: 10, cols: 40});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.attach();
+	const {document} = dom;
+	const spacer = document.createElement("div");
+	document.body.appendChild(spacer);
+	const select = makeSelect(document);
+	document.body.appendChild(select);
+	select.focus();
+	await nextFrame(dom);
+	await type(terminal, " ");
+	await nextFrame(dom);
+	expect(terminal.getPlainText().split("\n")[1]).toContain("┌");
+	spacer.textContent = "moved";
+	await nextFrame(dom);
+	const rows = terminal.getPlainText().split("\n");
+	expect(rows[2]).toContain("┌");
+	expect(rows[3]).toContain("Alpha");
+	dom.dispose();
+});

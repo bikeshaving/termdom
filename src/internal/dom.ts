@@ -24069,27 +24069,10 @@ export class HTMLSelectElement extends HTMLElement {
 
 		syncPickerRows(getOwner(this), picker);
 
-		// Anchor below the select in DOCUMENT coordinates (the picker's
-		// containing block is the ICB), at least the select's width
-		// and as wide as its widest row, a grouped option's indent included.
-		// Where the select is now, not where the last frame drew it.
-		flushLayout(getOwner(this) as unknown as globalThis.Node);
-		const rect = attachedSlots.extra.layout.getRect(getOwner(this));
-		if (rect) {
-			// The picker's style is CSS pixels, and the select's rect is cells.
-			const top = `${pxFromCells(Math.round(rect.bottom), true, getOwner(this))}px`;
-			const left = `${pxFromCells(Math.round(rect.left), false, getOwner(this))}px`;
-			const width = `${Math.max(4, Math.round(rect.width))}ch`;
-			if (picker.style.top !== top) {
-				picker.style.top = top;
-			}
-			if (picker.style.left !== left) {
-				picker.style.left = left;
-			}
-			if (picker.style.minWidth !== width) {
-				picker.style.minWidth = width;
-			}
-		}
+		// Where the last frame drew the select. The frame anchors it again
+		// once its layout has placed the select.
+		const layout = attachedSlots.extra.layout;
+		layout.readAsPainted(() => anchorPicker(getOwner(this), picker));
 		if (picker.style.display !== "block") {
 			picker.style.display = "block";
 		}
@@ -24101,6 +24084,66 @@ export class HTMLSelectElement extends HTMLElement {
 }
 
 declareExtraSlots(HTMLSelectElement);
+
+// Anchors a select's picker below it in DOCUMENT coordinates (the
+// picker's containing block is the ICB), at least the select's width and
+// as wide as its widest row, a grouped option's indent included. Returns
+// whether the picker moved.
+function anchorPicker(
+	select: HTMLSelectElement,
+	picker: globalThis.HTMLElement,
+): boolean {
+	const attached = getAttachedDocument(select);
+	const rect = attached === undefined
+		? null
+		: _(attached).extra.layout.getRect(select);
+	if (!rect) {
+		return false;
+	}
+	// The picker's style is CSS pixels, and the select's rect is cells.
+	const top = `${pxFromCells(Math.round(rect.bottom), true, select)}px`;
+	const left = `${pxFromCells(Math.round(rect.left), false, select)}px`;
+	const width = `${Math.max(4, Math.round(rect.width))}ch`;
+	let moved = false;
+	if (picker.style.top !== top) {
+		picker.style.top = top;
+		moved = true;
+	}
+	if (picker.style.left !== left) {
+		picker.style.left = left;
+		moved = true;
+	}
+	if (picker.style.minWidth !== width) {
+		picker.style.minWidth = width;
+		moved = true;
+	}
+	return moved;
+}
+
+/**
+ * Anchors each open picker to where its select is now, after the frame's
+ * layout has placed it. Returns whether one moved, which the frame lays
+ * out again for.
+ */
+export function anchorOpenPickers(document: globalThis.Document): boolean {
+	let moved = false;
+	for (const member of getTopLayer(document)) {
+		const root = member.getRootNode();
+		const host = isShadowRoot(root) ? root.host : null;
+		if (
+			host !== null &&
+			implementsInterface(host, HTMLSelectElement) &&
+			_(host as HTMLSelectElement).extra.picker === (member as unknown)
+		) {
+			moved =
+				anchorPicker(
+					host as HTMLSelectElement,
+					member as unknown as globalThis.HTMLElement,
+				) || moved;
+		}
+	}
+	return moved;
+}
 
 function handleSelectKeydown(
 	select: HTMLSelectElement,

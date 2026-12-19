@@ -12,6 +12,7 @@ import {
 	type UserAgentStyles,
 } from "./internal/cssom.ts";
 import {
+	anchorOpenPickers,
 	applyMutations,
 	attachDocument,
 	CellChangeEvent,
@@ -2179,6 +2180,11 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		checkStylesFromScratch(termDOMSlots.cascade);
 	}
 	termDOMSlots.layout.performLayout();
+	// An open picker is anchored to its select as this layout placed it.
+	if (anchorOpenPickers(termDOM.document)) {
+		applyMutations(termDOM.document);
+		termDOMSlots.layout.performLayout();
+	}
 	if (import.meta.litest) {
 		checkLayoutFromScratch(termDOMSlots.layout);
 	}
