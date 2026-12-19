@@ -69,7 +69,6 @@ import {
 	type FlexDirection,
 	type FloatAnchor,
 	type FloatType,
-	forgetLayout,
 	getChildIndex,
 	getComputedGridTracks,
 	getComputedHeight,
@@ -8617,29 +8616,6 @@ function paintsOwnBox(layout: Layout, node: LayoutNode): boolean {
 		getComputedValue(element, "display") === "list-item";
 }
 
-// Every box of the document's tree and of the formatting contexts boxes
-// in it lay out for themselves.
-function forEachLayoutNode(
-	layout: Layout,
-	visit: (node: LayoutNode) => void,
-): void {
-	const walk = (node: LayoutNode): void => {
-		visit(node);
-		for (const child of node.children) {
-			walk(child);
-		}
-		const owner = node.owner as Node | null;
-		if (owner !== null && getNodeType(owner) === owner.ELEMENT_NODE) {
-			const context = layout.boxes.get(owner as Element)
-				?.independentFormattingContext;
-			if (context) {
-				walk(context);
-			}
-		}
-	};
-	walk(layout.initialBlock);
-}
-
 // The tree is one: every child names the node that holds it, no node is
 // held twice, and every node that hangs from another is reachable from
 // the root, so no box is laid out where nothing paints it. A box belongs
@@ -8724,10 +8700,10 @@ function checkTreeShape(layout: Layout): string[] {
 
 /**
  * Checks each frame's layout against a solve from nothing, for tests:
- * every box where a solve that forgot every cache would place it. Run at
- * every frame, not every solve, since a change that wrongly asks for no
- * solve leaves the last one standing. A box placed elsewhere throws,
- * naming the boxes.
+ * every box where a layout of the same document, built new with nothing
+ * kept, would place it. Run at every frame, not every solve, since a
+ * change that wrongly asks for no solve leaves the last one standing. A
+ * box placed elsewhere throws, naming the boxes.
  */
 export function checkLayoutFromScratch(layout: Layout): void {
 	const shape = checkTreeShape(layout);
@@ -8741,36 +8717,27 @@ export function checkLayoutFromScratch(layout: Layout): void {
 	const rectText = (rect: DOMRect | null): string =>
 		rect === null ? "none" : `${rect.x},${rect.y} ${rect.width}x${rect.height}`;
 	// Each element's box and scroll extent, and each text's line boxes.
-	const describe = (): string[] => elements.map((node) => {
+	const describe = (from: Layout): string[] => elements.map((node) => {
 		if (getNodeType(node) !== node.ELEMENT_NODE) {
-			return layout.getRects(node).map(rectText).join(" ");
+			return from.getRects(node).map(rectText).join(" ");
 		}
 		const element = node as Element;
-		const extent = layout.getScrollExtent(element);
-		return rectText(layout.getRect(element)) +
+		const extent = from.getScrollExtent(element);
+		return rectText(from.getRect(element)) +
 			(extent === null ? "" : ` scroll ${extent.width}x${extent.height}`);
 	});
-	const before = describe();
-	// The frame's own damage and solve count stand: the check repaints
-	// nothing and counts as no solve.
-	const damage = [...layout.damage];
-	const solves = layout.solves;
-	const wholeDamage = layout.wholeDamage;
-	const geometryMoved = layout.geometryMoved;
-	// Every box derived again and styled again, then solved with nothing
-	// remembered.
-	layout.resultsAfterPass = null;
-	const trace = layout.trace;
-	layout.trace = null;
-	layout.invalidate();
-	forEachLayoutNode(layout, forgetLayout);
-	layout.performLayout();
-	layout.trace = trace;
-	layout.damage = damage;
-	layout.wholeDamage = wholeDamage;
-	layout.geometryMoved = geometryMoved;
-	layout.solves = solves;
-	const after = describe();
+	const before = describe(layout);
+	const {width, height} = layout.initialContainingBlock;
+	const scratch = new Layout(layout.window, width, height);
+	scratch.terminalReordersText = layout.terminalReordersText;
+	scratch.trace = null;
+	let after: string[];
+	try {
+		scratch.performLayout();
+		after = describe(scratch);
+	} finally {
+		scratch.dispose();
+	}
 	const differences: string[] = [];
 	for (let index = 0; index < elements.length; index++) {
 		if (before[index] !== after[index]) {
