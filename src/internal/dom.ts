@@ -39999,13 +39999,9 @@ function dropUnfocusableFocus(document: Document): void {
 }
 
 /**
- * Deliver the document's pending mutation records to the engines without
- * laying out or painting. takeRecords() takes them from the observer
- * callback, so a caller that never paints must request the frame itself.
- */
-/**
- * The earliest revision the records' writes were made at, or 0 when one
- * was made where no cascade counted it.
+ * The earliest revision the records' writes were made at. A write no
+ * cascade counted, at revision 0, was made outside the document, where
+ * no style it holds reads it, and is passed over.
  */
 export function getEarliestRevision(
 	records: readonly globalThis.MutationRecord[],
@@ -40013,11 +40009,21 @@ export function getEarliestRevision(
 	let earliest = Infinity;
 	for (let index = 0; index < records.length; index++) {
 		const record = records[index] as MutationRecord;
-		earliest = Math.min(earliest, isSealed(record) ? _(record).revision : 0);
+		if (!isSealed(record)) {
+			return 0;
+		}
+		if (_(record).revision > 0) {
+			earliest = Math.min(earliest, _(record).revision);
+		}
 	}
 	return earliest;
 }
 
+/**
+ * Deliver the document's pending mutation records to the engines without
+ * laying out or painting. takeRecords() takes them from the observer
+ * callback, so a caller that never paints must request the frame itself.
+ */
 export function applyMutations(document: globalThis.Document): boolean {
 	const observer = _(document as Document).extra.engineObserver;
 	if (observer === undefined) {
