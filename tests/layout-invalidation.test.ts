@@ -947,3 +947,18 @@ test("an inline in a grid item that turns block lays the item out as boxes", asy
 	expect(`${rect.width}x${rect.height}`).toBe("40x1");
 	dom.dispose();
 });
+
+test("a fixed box moved in adds nothing to its new parent's scroll size", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=h></div><em id=f style='position: fixed'>bb</em>";
+	await dom.attach();
+	await nextFrame(dom);
+	const h = document.getElementById("h")!;
+	h.append(document.getElementById("f")!);
+	await nextFrame(dom);
+	expect(`${h.scrollWidth}x${h.scrollHeight}`).toBe("40x0");
+	dom.dispose();
+});

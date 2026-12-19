@@ -2879,16 +2879,13 @@ function addNode(
 		}
 		return;
 	}
-	// An out-of-flow box stays where it is for its containing block to reach
-	// down to, unless the two are in different layout trees (an independent
-	// formatting context's block cannot reach in). Then the box moves.
+	// An out-of-flow box hangs from its containing block, as a build from
+	// nothing hangs it, whose ancestors are not yet joined to the root.
 	if (isOutOfFlow(node)) {
 		const containingBlock = getPosition(node as Element) === "fixed"
 			? layout.initialBlock
 			: getContainingBlockLayoutNode(layout, node as Element);
-		if (
-			containingBlock && !isReachableFrom(parentLayoutNode, containingBlock)
-		) {
+		if (containingBlock) {
 			parentLayoutNode = containingBlock;
 		}
 	}
