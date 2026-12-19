@@ -442,3 +442,27 @@ test("an element under one whose inherited color is transitioning reads and pain
 	expect(seen.size).toBeGreaterThan(1);
 	await dom.dispose();
 });
+
+// The gaps are long on purpose: the transition ends between two frames,
+// as it does on a slow machine, and what inherited the moving color must
+// then read where it ended.
+test("an element under one whose inherited color finished transitioning between frames reads where it ended", async () => {
+	const {dom, document, window} = attached(
+		"<style>#parent { color: rgb(0, 0, 0); transition: color 0.4s linear; }" +
+		"#parent i::before { content: \"b\"; }</style>" +
+		"<div id='parent'><span id='child'>x</span><i>i</i></div>",
+	);
+	await nextFrame(dom);
+	const parent = document.getElementById("parent")!;
+	const child = document.getElementById("child")!;
+	parent.style.color = "rgb(255, 255, 255)";
+	for (const gap of [150, 450, 150]) {
+		await new Promise((resolve) => setTimeout(resolve, gap));
+		await nextFrame(dom);
+		expect(window.getComputedStyle(child).color)
+			.toBe(window.getComputedStyle(parent).color);
+	}
+	expect(window.getComputedStyle(parent).color).toBe("rgb(255, 255, 255)");
+	expect(window.getComputedStyle(child).color).toBe("rgb(255, 255, 255)");
+	await dom.dispose();
+});

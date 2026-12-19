@@ -932,3 +932,110 @@ test("a root element hidden at the first frame lays the page out when it is show
 	expect(terminal.getPlainText()).not.toContain("shown");
 	dom.dispose();
 });
+
+test("an inline in a grid item that turns block lays the item out as boxes", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<em style='display: grid'><span><span id=i>eeee</span>ff</span></em>";
+	await dom.attach();
+	await nextFrame(dom);
+	(document.getElementById("i") as HTMLElement).style.display = "grid";
+	await nextFrame(dom);
+	const rect = document.getElementById("i")!.getBoundingClientRect();
+	expect(`${rect.width}x${rect.height}`).toBe("40x1");
+	dom.dispose();
+});
+
+test("a fixed box moved in adds nothing to its new parent's scroll size", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=h></div><em id=f style='position: fixed'>bb</em>";
+	await dom.attach();
+	await nextFrame(dom);
+	const h = document.getElementById("h")!;
+	h.append(document.getElementById("f")!);
+	await nextFrame(dom);
+	expect(`${h.scrollWidth}x${h.scrollHeight}`).toBe("40x0");
+	dom.dispose();
+});
+
+test("a block in an inline that turns inline-block is laid out in the line", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div><b>a<b id=t style='display: block'>bb<div>cc</div></b></b></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	(document.getElementById("t") as HTMLElement).style.display = "inline-block";
+	await nextFrame(dom);
+	const rect = document.getElementById("t")!.getBoundingClientRect();
+	expect(`${rect.x},${rect.y} ${rect.width}x${rect.height}`).toBe("1,0 2x2");
+	dom.dispose();
+});
+
+test("an inline floated again after it stopped floating keeps its box", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML = "<span id=t>bb</span>";
+	await dom.attach();
+	await nextFrame(dom);
+	const t = document.getElementById("t") as HTMLElement;
+	for (const float of ["left", "", "left"]) {
+		t.style.float = float;
+		await nextFrame(dom);
+	}
+	const rect = t.getBoundingClientRect();
+	expect(`${rect.width}x${rect.height}`).toBe("2x1");
+	dom.dispose();
+});
+
+for (const [name, html, change, expected] of [
+	[
+		"a block moved into an inline in a flex item splits the inline",
+		"<div style='display: flex'><div id=m>bb</div><span><b id=to>ee</b></span></div>",
+		(document: Document) =>
+			document.getElementById("to")!.append(document.getElementById("m")!),
+		"0,0 2x2",
+	],
+	[
+		"a block taken from an inline in a flex item joins the inline again",
+		"<div style='display: flex'><span><b id=to>ee<div id=m>bb</div></b></span></div>",
+		(document: Document) => document.getElementById("m")!.remove(),
+		"0,0 2x1",
+	],
+] as const) {
+	test(name, async () => {
+		const terminal = new MockProcess({cols: 40, rows: 10});
+		const dom = new TermDOM({transport: terminal.transport});
+		const {document} = dom;
+		document.body.innerHTML = html;
+		await dom.attach();
+		await nextFrame(dom);
+		change(document as unknown as Document);
+		await nextFrame(dom);
+		const rect = document.getElementById("to")!.getBoundingClientRect();
+		expect(`${rect.x},${rect.y} ${rect.width}x${rect.height}`).toBe(expected);
+		dom.dispose();
+	});
+}
+
+test("a block two inlines deep in a flex item that turns inline-block joins the line", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div style='display: flex'><span><i id=i>aa<b id=t style='display: flex'>x</b></i></span></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	(document.getElementById("t") as HTMLElement).style.display = "inline-block";
+	await nextFrame(dom);
+	const rect = document.getElementById("i")!.getBoundingClientRect();
+	expect(`${rect.x},${rect.y} ${rect.width}x${rect.height}`).toBe("0,0 3x1");
+	dom.dispose();
+});

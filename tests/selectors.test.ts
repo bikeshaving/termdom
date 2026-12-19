@@ -15,10 +15,12 @@ import {
 	type Document,
 	DOMException,
 	type Element,
+	getFocusHolder,
 	type Node,
 	setDocumentFocusVisible,
 	setHoveredElement,
 } from "../src/internal/dom.ts";
+import {_} from "../src/internal/slots.ts";
 import {createWindow} from "../src/internal/window.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
@@ -498,9 +500,17 @@ test("the states the document holds answer their pseudo-classes", async () => {
 	expect(found(body, ":focus")).toEqual(["inner"]);
 	expect(found(body, ":focus-within")).toEqual(["within", "inner"]);
 	// :focus-visible is its own pseudo, and follows the last input modality.
-	setDocumentFocusVisible(document, false);
+	// As a press and a key do, which restyle what the focus holds.
+	const setFocusVisible = (active: boolean): void => {
+		if (setDocumentFocusVisible(document, active)) {
+			_(document as unknown as Document).extra.cascade.handleFocusChange(
+				getFocusHolder(document),
+			);
+		}
+	};
+	setFocusVisible(false);
 	expect(found(body, ":focus-visible")).toEqual([]);
-	setDocumentFocusVisible(document, true);
+	setFocusVisible(true);
 	expect(found(body, ":focus-visible")).toEqual(["inner"]);
 	// A terminal reports a press or a release, never the half between.
 	expect(found(body, ":active")).toEqual([]);

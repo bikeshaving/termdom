@@ -3,12 +3,15 @@
  * against a document built fresh after every change. The generator, the
  * runner and the shrinker are in invalidation.ts.
  *
- * With no environment set, a few seeds run in each of the two modes: whole
- * sheets, and sheets of one rule, less the seeds listed as open below.
+ * With no environment set, a few seeds run in each of the three modes:
+ * whole sheets, sheets of one rule, and sheets and inline styles that
+ * mostly set what an element passes down, less the seeds listed as open
+ * below.
  * `SCAN=500` runs that many seeds from `FROM` (1 by default), less the open
  * ones, and stops after `WANT` failures (3 by default),
- * `SEEDS=12,40` runs a chosen few, and `SOLO=1` or `SOLO=0` keeps to one
- * mode. A failure is shrunk, within `SHRINK` runs (300 by default), and
+ * `SEEDS=12,40` runs a chosen few, and `MODE=whole`, `MODE=solo` or
+ * `MODE=inherited` keeps to one mode, as `SOLO=0` and `SOLO=1` do to the
+ * first two. A failure is shrunk, within `SHRINK` runs (300 by default), and
  * reported as markup and steps, and written with its seed to `FUZZ_REPORT`,
  * a directory, when that is set.
  *
@@ -31,26 +34,35 @@ const CHOSEN = process.env.SEEDS
 	: SCAN ? Array.from({length: SCAN}, (_, index) => FROM + index) : null;
 
 // Seeds that fail for a reason outside style invalidation and not yet
-// fixed: a layout node for content no slot took, and one left behind by a
-// display: none pseudo-element. Only `SEEDS` runs them.
-const OPEN = {
+// fixed: a layout node for content no slot took, one left behind by a
+// display: none pseudo-element, and, under displays set inline, boxes the
+// tree no longer holds. Only `SEEDS` runs them.
+type Mode = "whole" | "solo" | "inherited";
+const OPEN: Record<Mode, number[]> = {
 	whole: [1, 1018, 1043, 1045, 1053, 1054, 1071, 1079],
 	solo: [11, 15, 16, 1011, 1024],
+	inherited: [7, 13, 15, 20, 43, 47, 57, 68, 76, 93, 97],
+};
+const NAMES: Record<Mode, string> = {
+	whole: "a change restyles what a document's sheets reach",
+	solo: "a change restyles what one rule reaches",
+	inherited: "a change restyles what an element passes down",
 };
 const DEFAULT = Array.from({length: 16}, (_, index) => 1 + index);
-const MODES = process.env.SOLO === undefined
-	? [false, true]
-	: [process.env.SOLO === "1"];
+const MODES: Mode[] = process.env.MODE !== undefined
+	? [process.env.MODE as Mode]
+	: process.env.SOLO === undefined
+		? ["whole", "solo", "inherited"]
+		: [process.env.SOLO === "1" ? "solo" : "whole"];
 const REPORT = process.env.FUZZ_REPORT;
 
-for (const solo of MODES) {
+for (const mode of MODES) {
+	const solo = mode === "solo";
 	test(
-		solo
-			? "a change restyles what one rule reaches"
-			: "a change restyles what a document's sheets reach",
+		NAMES[mode],
 		async () => {
 			const reports: string[] = [];
-			const open = solo ? OPEN.solo : OPEN.whole;
+			const open = OPEN[mode];
 			const seeds = process.env.SEEDS
 				? CHOSEN!
 				: (CHOSEN ?? DEFAULT).filter((seed) => !open.includes(seed));
@@ -58,21 +70,21 @@ for (const solo of MODES) {
 				if (reports.length >= WANT) {
 					break;
 				}
-				const given = generate(seed, {solo});
+				const given = generate(seed, {solo, inherited: mode === "inherited"});
 				const {failure} = await run(given);
 				if (failure === null) {
 					continue;
 				}
 				const small = await shrink(given, failure, SHRINK);
 				reports.push(
-					`seed ${seed}${solo ? " (one rule)" : ""}: ${small.failure.kind} ` +
+					`seed ${seed} (${mode}): ${small.failure.kind} ` +
 					`differs after step ${small.failure.step}\n` +
 					`${serialize(small.case)}\n${small.failure.detail}\n`,
 				);
 				if (REPORT) {
 					mkdirSync(REPORT, {recursive: true});
 					writeFileSync(
-						`${REPORT}/invalidation${solo ? "-solo" : ""}.txt`,
+						`${REPORT}/invalidation${mode === "whole" ? "" : `-${mode}`}.txt`,
 						reports.join("\n"),
 					);
 				}

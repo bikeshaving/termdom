@@ -10,6 +10,10 @@ import {
 } from "../src/internal/dom.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
+// A test of what something costs, which the match trace's own cost
+// drowns out.
+const timed = process.env.TERMDOM_TRACE ? test.skip : test;
+
 test("CSS specificity calculation", async () => {
 	const terminal = new MockProcess();
 	const termdom = new TermDOM({transport: terminal.transport});
@@ -452,35 +456,38 @@ test("a shadow root's sibling selectors restyle nothing outside it, attached or 
 	dom.dispose();
 });
 
-test("a class change no sibling selector names costs the same in a long list", () => {
-	const median = (count: number): number => {
-		const dom = new TermDOM({
-			transport: new MockProcess({cols: 100, rows: 20}).transport,
-		});
-		const {document} = dom;
-		document.body.innerHTML = Array.from(
-			{length: count},
-			(_, i) => `<div class="row"><span>${i}</span></div>`,
-		).join("");
-		const rows = document.querySelectorAll(".row");
-		const times: number[] = [];
-		for (let i = 0; i < 41; i++) {
-			rows[i].classList.remove("selected");
-			rows[i + 1].classList.add("selected");
-			const start = performance.now();
-			rows[i + 1].getBoundingClientRect();
-			times.push(performance.now() - start);
-		}
-		dom.dispose();
-		return times.sort((a, b) => a - b)[20];
-	};
-	median(100);
-	const short = median(100);
-	const long = median(3000);
-	// A change must not walk every later row, so a 3000-row list costs
-	// about what a 100-row one does.
-	expect(long).toBeLessThan(4 * Math.max(short, 0.05));
-});
+timed(
+	"a class change no sibling selector names costs the same in a long list",
+	() => {
+		const median = (count: number): number => {
+			const dom = new TermDOM({
+				transport: new MockProcess({cols: 100, rows: 20}).transport,
+			});
+			const {document} = dom;
+			document.body.innerHTML = Array.from(
+				{length: count},
+				(_, i) => `<div class="row"><span>${i}</span></div>`,
+			).join("");
+			const rows = document.querySelectorAll(".row");
+			const times: number[] = [];
+			for (let i = 0; i < 41; i++) {
+				rows[i].classList.remove("selected");
+				rows[i + 1].classList.add("selected");
+				const start = performance.now();
+				rows[i + 1].getBoundingClientRect();
+				times.push(performance.now() - start);
+			}
+			dom.dispose();
+			return times.sort((a, b) => a - b)[20];
+		};
+		median(100);
+		const short = median(100);
+		const long = median(3000);
+		// A change must not walk every later row, so a 3000-row list costs
+		// about what a 100-row one does.
+		expect(long).toBeLessThan(4 * Math.max(short, 0.05));
+	},
+);
 
 test("a class a sibling selector names restyles the siblings after it", () => {
 	const dom = new TermDOM({transport: new MockProcess().transport});
@@ -512,40 +519,43 @@ test("a class a sibling selector names restyles the siblings after it", () => {
 	dom.dispose();
 });
 
-test("a shadow root's sheets added a rule at a time cost about what one sheet does", () => {
-	const time = (pieces: boolean): number => {
-		const dom = new TermDOM({
-			transport: new MockProcess({cols: 100, rows: 20}).transport,
-		});
-		const host = dom.document.createElement("div");
-		dom.document.body.append(host);
-		const root = host.attachShadow({mode: "open"});
-		root.innerHTML = Array.from(
-			{length: 600},
-			(_, i) => `<p class="c${i % 50}">${i}</p>`,
-		).join("");
-		host.getBoundingClientRect();
-		const rules = Array.from(
-			{length: 100},
-			(_, i) =>
-				`.c${i % 50} { color: #${(i * 4567 % 0xffffff).toString(16).padStart(6, "0")}; }`,
-		);
-		const start = performance.now();
-		for (const text of pieces ? rules : [rules.join("\n")]) {
-			const style = dom.document.createElement("style");
-			style.textContent = text;
-			root.prepend(style);
-		}
-		host.getBoundingClientRect();
-		const elapsed = performance.now() - start;
-		dom.dispose();
-		return elapsed;
-	};
-	time(true);
-	time(false);
-	// Each sheet must not restyle the whole tree.
-	expect(time(true)).toBeLessThan(5 * Math.max(time(false), 1));
-});
+timed(
+	"a shadow root's sheets added a rule at a time cost about what one sheet does",
+	() => {
+		const time = (pieces: boolean): number => {
+			const dom = new TermDOM({
+				transport: new MockProcess({cols: 100, rows: 20}).transport,
+			});
+			const host = dom.document.createElement("div");
+			dom.document.body.append(host);
+			const root = host.attachShadow({mode: "open"});
+			root.innerHTML = Array.from(
+				{length: 600},
+				(_, i) => `<p class="c${i % 50}">${i}</p>`,
+			).join("");
+			host.getBoundingClientRect();
+			const rules = Array.from(
+				{length: 100},
+				(_, i) =>
+					`.c${i % 50} { color: #${(i * 4567 % 0xffffff).toString(16).padStart(6, "0")}; }`,
+			);
+			const start = performance.now();
+			for (const text of pieces ? rules : [rules.join("\n")]) {
+				const style = dom.document.createElement("style");
+				style.textContent = text;
+				root.prepend(style);
+			}
+			host.getBoundingClientRect();
+			const elapsed = performance.now() - start;
+			dom.dispose();
+			return elapsed;
+		};
+		time(true);
+		time(false);
+		// Each sheet must not restyle the whole tree.
+		expect(time(true)).toBeLessThan(5 * Math.max(time(false), 1));
+	},
+);
 
 test("sibling selectors restyle within their own tree", () => {
 	const dom = new TermDOM({transport: new MockProcess().transport});

@@ -50,6 +50,31 @@ const simple = fc.oneof(
 		":is(div [class~=\"b\"])",
 		":is([class~=\"c\"] *, .a [class])",
 		":not(p [class~=\"a\"])",
+		// Alternatives beside keys of the compound's own, nested, and of
+		// what a count matches.
+		".a:is(.b, #x)",
+		":is(:is(.a, .b))",
+		":is(.b, .c):hover",
+		".c:is(.a, [data-k]):focus",
+		":nth-child(1 of .a)",
+		":nth-last-child(1 of .b):checked",
+		// A :has() inside another's argument, which reads under or after
+		// what the outer one does.
+		":has(.a:has(.b))",
+		":has(+ .a:has(~ .b))",
+		":has(.c:has(+ :checked))",
+		// A :has() asked through another pseudo-class: of the element, of
+		// the siblings a count matches, and of an ancestor.
+		":is(:has(.a), .b)",
+		":nth-child(1 of :has(.b))",
+		":nth-last-child(1 of :has(:checked))",
+		":is(:has(> .c) *)",
+		":not(:has(.a) + *)",
+		// A name the subject requires through the last compound of an
+		// argument, or through what a count matches.
+		":is(.a span)",
+		":is(li, .c p)",
+		":nth-child(1 of button)",
 	),
 );
 

@@ -4,6 +4,9 @@
  * an interface without a constructor cannot be constructed. The messages
  * are Chrome's.
  */
+// For the hook that fails a test the engine broke in.
+import "./test-utils.js";
+
 import {expect, test} from "@b9g/libuild/test";
 
 import {DOM_INTERFACES} from "../src/generated/domidl.ts";

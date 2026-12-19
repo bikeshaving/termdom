@@ -21,6 +21,7 @@ import {
 	endFrame,
 	Framebuffer,
 } from "../src/internal/framebuffer.ts";
+import {takeEngineErrors} from "../src/internal/litest.ts";
 import {_} from "../src/internal/slots.ts";
 import {getStringWidth} from "../src/internal/text.ts";
 
@@ -466,6 +467,26 @@ export async function nextFrame(
 		dom.window.requestAnimationFrame(() => resolve()),
 	);
 	await framePainted(dom.document);
+	throwEngineErrors();
+}
+
+/**
+ * Throws the first error the engine noted since the last call. A test
+ * that breaks the engine on purpose takes the errors itself first.
+ */
+export function throwEngineErrors(): void {
+	const errors = takeEngineErrors();
+	if (errors.length > 0) {
+		throw errors[0];
+	}
+}
+
+// An engine error in a frame no test awaited disposes the document and
+// throws to nobody, so the test it came in is failed here.
+// Scripts outside a test run import this file too.
+if (import.meta.litest) {
+	const {afterEach} = await import("@b9g/libuild/test");
+	afterEach(throwEngineErrors);
 }
 
 /**

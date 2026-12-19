@@ -1128,28 +1128,6 @@ function layOutRoot(
 	node.selfStale = false;
 }
 
-/**
- * Forgets what the node remembers between solves: its cached results,
- * the places it was rounded and measured at. A solve after this is a
- * solve from nothing.
- */
-export function forgetLayout(node: LayoutNode): void {
-	node.stale = true;
-	node.selfStale = true;
-	releaseCache(node);
-	node.hasCachedLayout = false;
-	node.cachedSizeCount = 0;
-	node.snapOriginLeft = NaN;
-	node.snapOriginTop = NaN;
-	node.settled = false;
-	node.movedSinceExtents = true;
-	node.rawAbsoluteLeft = NaN;
-	node.rawAbsoluteTop = NaN;
-	node.keptChildren = false;
-	node.measuredWidth = NaN;
-	node.measured = null;
-}
-
 // What a node kept was for the parent it was laid out under.
 export function insertChild(
 	layoutNode: LayoutNode,

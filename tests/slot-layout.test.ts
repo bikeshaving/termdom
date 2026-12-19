@@ -1,0 +1,135 @@
+/**
+ * Slotted content that comes, goes or moves to another slot lays out and
+ * paints as a page laid out from nothing. The engine checks each frame's
+ * layout and repaint against ones made from nothing, and throws.
+ */
+import {expect, test} from "@b9g/libuild/test";
+
+import {TermDOM} from "../src/index.ts";
+import {MockProcess, nextFrame} from "./test-utils.ts";
+
+type Edit = (document: Document, host: Element) => void;
+
+const SHADOWS = [
+	"<span><slot></slot></span>",
+	"<div><p>p</p></div><span><slot></slot></span>",
+	"<span><slot></slot></span><slot></slot>",
+	"<div><slot name=s></slot></div><span><slot></slot></span>",
+	"<div><slot></slot></div>",
+];
+
+const EDITS: Array<[string, Edit]> = [
+	[
+		"the first child removed",
+		(_document, host) => host.firstElementChild!.remove(),
+	],
+	[
+		"the last child removed",
+		(_document, host) => host.lastElementChild!.remove(),
+	],
+	[
+		"a child added first",
+		(document, host) => {
+			const added = document.createElement("b");
+			added.textContent = "yy";
+			host.prepend(added);
+		},
+	],
+	[
+		"a child added last",
+		(document, host) => {
+			const added = document.createElement("b");
+			added.textContent = "yy";
+			host.append(added);
+		},
+	],
+	[
+		"a child given another slot",
+		(_document, host) => {
+			host.firstElementChild!.setAttribute("slot", "s");
+		},
+	],
+	[
+		"a child moved to another host",
+		(document, host) => {
+			document.getElementById("other")!.append(host.firstElementChild!);
+		},
+	],
+	[
+		"the slot renamed",
+		(_document, host) => {
+			host.shadowRoot!.querySelector("slot")!.setAttribute("name", "s");
+		},
+	],
+	[
+		"a text changed",
+		(_document, host) => {
+			host.lastElementChild!.textContent = "zzz";
+		},
+	],
+];
+
+for (const shadow of SHADOWS) {
+	for (const [name, edit] of EDITS) {
+		test(`${name} under ${shadow}`, async () => {
+			const dom = new TermDOM({
+				transport: new MockProcess({cols: 30, rows: 10}).transport,
+			});
+			const {document} = dom;
+			document.body.innerHTML =
+				'<section id="host"><em>x</em><i slot="s">w</i><i>x</i></section>' +
+				'<section id="other"><b>o</b></section>';
+			for (const id of ["host", "other"]) {
+				document.getElementById(id)!.attachShadow({mode: "open"}).innerHTML =
+					shadow;
+			}
+			await dom.attach();
+			await nextFrame(dom);
+			edit(document as unknown as Document, document.getElementById("host")!);
+			await nextFrame(dom);
+			expect(document.body.textContent).toBeDefined();
+			dom.dispose();
+		});
+	}
+}
+
+// A float takes no place in a run, so only the slot's own boxes, derived
+// again, hold it.
+test("a float added to a slot inside a flex host is held by the slot", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<div id="host" style="display: flex"></div>' +
+		'<b style="float: left; width: 6ch" slot="s">f</b>';
+	document.getElementById("host")!.attachShadow({mode: "open"}).innerHTML =
+		"<span><slot name=s></slot></span>";
+	await dom.attach();
+	await nextFrame(dom);
+	document.getElementById("host")!.append(document.querySelector("b")!);
+	await nextFrame(dom);
+	expect(document.querySelector("b")!.getBoundingClientRect().width).toBe(6);
+	dom.dispose();
+});
+
+test("a slotted inline-block that loses its block child is measured as a run", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<section id="host"><div style="display: inline-block" slot="s">a' +
+		'<div id="block">eeee</div></div></section>';
+	document.getElementById("host")!.attachShadow({mode: "open"}).innerHTML =
+		"<span id=holder><slot name=s></slot></span>";
+	await dom.attach();
+	await nextFrame(dom);
+	document.getElementById("block")!.remove();
+	await nextFrame(dom);
+	const holder = document.getElementById("host")!.shadowRoot!
+		.getElementById("holder")!;
+	const rect = holder.getBoundingClientRect();
+	expect(`${rect.width}x${rect.height}`).toBe("1x1");
+	dom.dispose();
+});

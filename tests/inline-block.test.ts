@@ -8,6 +8,7 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {LayoutNode} from "../src/internal/layoutsolver.ts";
+import {_} from "../src/internal/slots.ts";
 import {MockProcess, nextFrame} from "./test-utils";
 
 function getHeight(_dom: TermDOM, el: Element): number | undefined {
@@ -711,8 +712,14 @@ test("an inline-block's boxes stay laid out through changes elsewhere", async ()
 	const inside = dom.document.getElementById("inside")!;
 	const invalidate = LayoutNode.prototype.invalidate;
 	const touched: unknown[] = [];
+	// The page's own boxes, not those of the layout the test checks build.
+	const pool = _(dom).layout.cachePool;
 	LayoutNode.prototype.invalidate = function (this: LayoutNode) {
-		if (this.owner !== null && inside.contains(this.owner as Node)) {
+		if (
+			this.pool === pool &&
+			this.owner !== null &&
+			inside.contains(this.owner as Node)
+		) {
 			touched.push(this.owner);
 		}
 		invalidate.call(this);

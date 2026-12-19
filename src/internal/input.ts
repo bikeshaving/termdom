@@ -1160,7 +1160,10 @@ function sendMouseToProgram(
 ): boolean {
 	const program = getRunningProgram(level.element);
 	const {layout, framebuffer} = _(level.document).extra;
-	const box = program === null ? null : layout.contentRect(level.element!);
+	// The point is where the pointer was on the frame painted.
+	const box = program === null
+		? null
+		: layout.readAsPainted(() => layout.contentRect(level.element!));
 	if (program === null || box === null) {
 		return false;
 	}

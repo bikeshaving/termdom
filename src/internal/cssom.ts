@@ -6,14 +6,29 @@ import {
 	CSS_SHORTHANDS,
 } from "../generated/cssproperties.ts";
 import {
+	addPlacesRead,
+	ARGUMENT_COMBINATOR,
+	ARGUMENT_SIBLING,
+	beginMatchReads,
 	type Combinator,
 	type CompiledComplex,
 	type CompiledCompound,
 	type CompiledSelector,
 	compileSelector,
 	compileSelectors,
+	composePlaces,
+	COUNTS_IN_ARGUMENT,
+	COUNTS_MATCHING,
+	COUNTS_MATCHING_FROM_END,
+	endMatchReads,
 	type FilteredSiblingIndexes,
+	getAskedPlaces,
+	getNamingKeys,
+	getOwnReads,
+	getSiblingPlaces,
+	HAS_COMBINATOR,
 	HAS_NOT_KEPT,
+	HAS_SIBLING,
 	hasArgumentMatches,
 	type HasResults,
 	isBlankButton,
@@ -21,19 +36,38 @@ import {
 	matchesCompound,
 	namesInternalPseudoClass,
 	namespacePrefixesDeclared,
+	type NamesRead,
+	NO_CHILDREN,
 	opensWithCombinator,
 	parsePseudoElementArgument,
 	parseSelectorList,
+	type PlacedRead,
+	placeSelectorReads,
+	READ_ABOVE,
+	READ_AFTER,
+	READ_BEFORE,
+	READ_ELSEWHERE,
+	READ_FILTERED,
+	READ_SIBLINGS,
+	READ_UNDER,
 	readingAttributesBefore,
+	type ReadPlace,
 	resolveNestedSelector,
 	selectAllCompiled,
 	type SelectorNamespaces,
 	serializeSelectorList,
 	setPageFocusStyleReader,
 	setUsedAppearanceReader,
+	SIBLING_AFTER,
+	SIBLING_BEFORE,
 	type SiblingIndexes,
+	type SiblingPlaces,
+	SIBLINGS_AFTER,
+	SIBLINGS_BEFORE,
 	splitSelectorList,
-	writesCombinator,
+	takePlacesRead,
+	THROUGH_PSEUDO_ELEMENT,
+	THROUGH_SLOTTED,
 } from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
@@ -59,6 +93,7 @@ import {
 	flushStyle,
 	getAddedNodes,
 	getClassTokens,
+	getEarliestRevision,
 	getFullscreenElement,
 	getHighlightRegistry,
 	getPseudoHost,
@@ -93,6 +128,7 @@ import {
 	isScriptedDocument,
 } from "./hints.ts";
 import type {Layout} from "./layout.ts";
+import {createInvariantError} from "./litest.ts";
 import {
 	_,
 	_maybe,
@@ -966,6 +1002,9 @@ interface ListNumbering {
 // and a `<li value>` resets the counter mid-list and carries forward.
 function getListNumbering(listParent: Element): ListNumbering {
 	const cascade = documentCascades.get(listParent.ownerDocument);
+	if (cascade !== undefined) {
+		settleAll(cascade);
+	}
 	const kept = cascade?.listNumberings.get(listParent);
 	if (kept) {
 		return kept;
@@ -4920,6 +4959,13 @@ function readComputedValue(
 		lastRead.cache === lastRead.slots!.cascade!.computedStyleCache &&
 		lastRead.slots!.cascade!.document === getOwnerDocument(element)
 	) {
+		if (import.meta.litest) {
+			if (lastRead.slots!.cascade!.unsettled.has(element)) {
+				throw createInvariantError(
+					`An unsettled style was read: <${getLocalName(element)}>`,
+				);
+			}
+		}
 		return lastRead.slots!._computedValue(property);
 	}
 	// A pseudo-element node's style is its host's declaration for the
@@ -5343,6 +5389,11 @@ class ResolvedValues {
 	custom: Map<string, string> | null;
 	size: number;
 	groups: object[] | null;
+	// For shared values, what they were filed by: the element's name, rules
+	// and keyed attributes, under what its parent passes down or, for an
+	// element that reads more of its parent, the parent's values.
+	key: string | null;
+	under: PassedToken | ResolvedValues | null;
 
 	// Sized for the properties placed so far, which most tables read.
 	constructor(sized = false) {
@@ -5350,6 +5401,8 @@ class ResolvedValues {
 		this.custom = null;
 		this.size = 0;
 		this.groups = null;
+		this.key = null;
+		this.under = null;
 	}
 
 	getGroup<T extends object>(
@@ -5414,9 +5467,62 @@ const passedTokens = new WeakMap<ResolvedValues, PassedToken>();
 
 interface PassedToken {
 	readonly id: number;
+	// The inherited values the element's own declarations set, over what
+	// `base` passes, or null for an element that passes down more than
+	// those.
+	readonly signature: string | null;
+	readonly base: PassedToken | null;
 }
 
 let nextPassedId = 0;
+
+// What the root's values are filed under.
+const ROOT_TOKEN: PassedToken = {id: 0, signature: null, base: null};
+
+// Whether two tokens stand for the same values. A token made after the
+// tokens were dropped is another object than the one before it.
+function isSameToken(a: PassedToken, b: PassedToken): boolean {
+	for (;;) {
+		// The top of a shadow tree that declares nothing passes what is
+		// passed to it, as a slot does to what it was given.
+		while (a.signature === "" && a.base !== null) {
+			a = a.base;
+		}
+		while (b.signature === "" && b.base !== null) {
+			b = b.base;
+		}
+		if (a === b) {
+			return true;
+		}
+		if (
+			a.signature === null ||
+			a.signature !== b.signature ||
+			a.base === null ||
+			b.base === null
+		) {
+			return false;
+		}
+		a = a.base;
+		b = b.base;
+	}
+}
+
+// Whether two shared tables hold the same values: one table, or two filed
+// by the same key under tokens that pass the same.
+function holdSameValues(a: ResolvedValues, b: ResolvedValues): boolean {
+	if (a === b) {
+		return true;
+	}
+	if (
+		a.key === null || a.key !== b.key || a.under === null || b.under === null
+	) {
+		return false;
+	}
+	return a.under === b.under ||
+		(!(a.under instanceof ResolvedValues) &&
+			!(b.under instanceof ResolvedValues) &&
+			isSameToken(a.under, b.under));
+}
 
 function getPassedValues(
 	cascade: Cascade,
@@ -5440,20 +5546,23 @@ function getPassedValues(
 	// The top of a shadow tree takes a token of its own, so the tables
 	// under it go with the tree's and not with the host's.
 	const scope = element.parentNode;
-	if (!isShareable(element) || (scope !== null && isShadowRoot(scope))) {
-		token = {id: ++nextPassedId};
+	if (!isShareable(element)) {
+		token = {id: ++nextPassedId, signature: null, base};
 	} else {
 		const names = getDeclaredInheritedNames(slots);
-		if (names.length === 0 && base !== null) {
+		let declared = "";
+		for (const name of names) {
+			declared += `\0${name}=${slots._baseValue(name)}`;
+		}
+		if (scope !== null && isShadowRoot(scope)) {
+			token = {id: ++nextPassedId, signature: declared, base};
+		} else if (names.length === 0 && base !== null) {
 			token = base;
 		} else {
-			let signature = base === null ? "" : `${base.id}`;
-			for (const name of names) {
-				signature += `\0${name}=${slots._baseValue(name)}`;
-			}
+			const signature = (base === null ? "" : `${base.id}`) + declared;
 			token = cascade.passedTokens.get(signature);
 			if (token === undefined) {
-				token = {id: ++nextPassedId};
+				token = {id: ++nextPassedId, signature: declared, base};
 				if (cascade.passedTokens.size > 4096) {
 					cascade.passedTokens.clear();
 				}
@@ -5552,10 +5661,12 @@ function getResolvedValues(
 	cascade: Cascade,
 	element: Element,
 ): ResolvedValues | null {
-	if (cascade.getStyleKey(element) === null) {
-		return null;
-	}
-	return computedSlotsFor(cascade, element).resolved;
+	// Making the style can start a transition, so whether one is moving
+	// the element is asked after: a child's values filed under what the
+	// parent will pass once the transition ends held the color it started
+	// from, for every child to read when it ended.
+	const values = computedSlotsFor(cascade, element).resolved;
+	return cascade.getStyleKey(element) === null ? null : values;
 }
 
 function getSharedResolved(
@@ -5585,6 +5696,7 @@ function getSharedResolved(
 	}
 	const parent = flatParentElement(element);
 	let table: Map<string, ResolvedValues>;
+	let under: PassedToken | ResolvedValues = ROOT_TOKEN;
 	if (parent === null) {
 		table = cascade.sharedRoot;
 		if (table.size > 256) {
@@ -5603,6 +5715,15 @@ function getSharedResolved(
 			: getPassedValues(cascade, parent, parentValues);
 		if (passed === null) {
 			return new ResolvedValues(true);
+		}
+		under = passed;
+		if (import.meta.litest) {
+			// What it passes moves with time, and the table would outlive it.
+			if (isTransitioning(cascade, parent)) {
+				throw createInvariantError(
+					"A style was shared under a parent in transition",
+				);
+			}
 		}
 		// The top of a shadow tree keeps its tables on the tree, so they go
 		// with it. The host's values outlive the tree.
@@ -5628,6 +5749,8 @@ function getSharedResolved(
 	let shared = table.get(key);
 	if (shared === undefined) {
 		shared = new ResolvedValues(true);
+		shared.key = key;
+		shared.under = under;
 		table.set(key, shared);
 	}
 	return shared;
@@ -5639,6 +5762,12 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	element: Element;
 	cssRules: CascadedRule[];
 	cascade: Cascade | null;
+	// The cascade's revision when the style was made: it describes the
+	// document as of every write before that one, and of none after.
+	madeAt: number;
+	// The places its rules were matched by reading, as READ_ABOVE and the
+	// others.
+	placesRead: number;
 	inlineBlock: CSSValues.DeclarationBlock | null;
 	// Computed strings, memoized once per property per resolution, ""
 	// results included. An inherited property re-resolved on every read
@@ -5671,6 +5800,22 @@ const UNRESOLVED = new ResolvedValues();
 // chain may be short enough.
 let substitutionCuts = 0;
 
+// An element to be matched again before its style is read. `since` is
+// the revision of the change it was left for: a style made at or after it
+// says nothing of what is under the element. `under` when a rule that may
+// match it otherwise reaches what is under it.
+// `stale` when its style is dropped whatever its rules come to, and
+// `notified` whether layout was told of that. `notifyLayout` and `boxes`
+// are as restyleInherited takes them.
+interface UnsettledStyle {
+	since: number;
+	under: boolean;
+	stale: boolean;
+	notified: boolean;
+	notifyLayout: boolean;
+	boxes: boolean;
+}
+
 interface ComputedStyleDeclaration {
 	readonly [internals]: ComputedStyleDeclarationSlots;
 }
@@ -5690,8 +5835,11 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.element = element;
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
+		slots.madeAt = 0;
+		slots.placesRead = 0;
 		if (cascade) {
 			slots.cascade = cascade;
+			slots.madeAt = cascade.revision;
 			cascade.currentDeclarations.add(slots);
 			slots.resolved = getSharedResolved(cascade, element, cssRules);
 		}
@@ -5727,6 +5875,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		const slots = _(this);
 		if (slots.cascade) {
 			flushCascadeStyle(slots.cascade);
+			settleAbove(slots.cascade, slots.element);
 		}
 		const current = slots.cascade?.currentDeclarations;
 		if (current !== undefined && !current.has(slots)) {
@@ -5760,6 +5909,11 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 			);
 		}
 		let computed = slots._computedValue(property);
+		if (import.meta.litest) {
+			if (slots.cascade) {
+				checkReadFromScratch(slots.cascade, slots.element, property, computed);
+			}
+		}
 		if (AUTO_COLOR_PROPERTIES.has(property) && computed === "auto") {
 			computed = slots._computedValue("color");
 		}
@@ -5856,7 +6010,9 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		// Before the work, because resolving below reads back through this
 		// declaration.
 		slots.cascade.currentDeclarations.add(this);
+		slots.madeAt = slots.cascade.revision;
 		slots.cssRules = getCascadeRules(slots.cascade, slots.element);
+		slots.placesRead = slots.cascade.placesRead;
 		slots.inlineBlock = null;
 		slots.custom = null;
 		storeTransitionFallback(
@@ -7100,6 +7256,9 @@ const NO_CUSTOM_NAMES: string[] = Object.freeze([]) as unknown as string[];
 // custom property inherits.
 function getCustomNames(computed: ComputedStyleDeclaration): string[] {
 	const computedSlots = _(computed);
+	if (computedSlots.cascade) {
+		settleAbove(computedSlots.cascade, computedSlots.element);
+	}
 	const current = computedSlots.cascade?.currentDeclarations;
 	if (current !== undefined && !current.has(computedSlots)) {
 		computedSlots._syncResolved();
@@ -7208,6 +7367,9 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		const slots = _(this);
 		if (slots.cascade) {
 			flushCascadeStyle(slots.cascade);
+			if (slots.element !== null) {
+				settleAbove(slots.cascade, slots.element);
+			}
 		}
 		const computed =
 			slots._computedValue(property) ||
@@ -7727,29 +7889,7 @@ function reachesHost(rule: ParsedCSSRule): boolean {
 // match, and for a subject that selects through a pseudo-element, whose
 // names describe another element.
 function getSubjectTag(rule: ParsedCSSRule): string | undefined {
-	const complex = getComplex(rule);
-	const subject = complex.compounds[complex.compounds.length - 1];
-	return subject.pseudoElement === null
-		? (getRequiredTag(subject) ?? undefined)
-		: undefined;
-}
-
-// `:where(svg)` requires its name as `svg` does.
-function getRequiredTag(compound: CompiledCompound): string | null {
-	if (compound.tag !== null) {
-		return compound.tag;
-	}
-	for (let index = 0; index < compound.pseudoClasses.length; index++) {
-		const {name, args} = compound.pseudoClasses[index];
-		if (
-			(name === "is" || name === "where") &&
-			args.length === 1 &&
-			args[0].compounds.length === 1
-		) {
-			return getRequiredTag(args[0].compounds[0]);
-		}
-	}
-	return null;
+	return getRuleFiling(getComplex(rule)).subjectTag;
 }
 
 function isScopeRootMatch(
@@ -7983,6 +8123,15 @@ interface RuleSummary {
 	// which is driven by attributes not in the sets above. While this is
 	// set, a change to any state attribute invalidates widely.
 	reachingStates: boolean;
+	// Whether a shadow tree's ScopeRules read across trees, and whether
+	// any through :host-context().
+	readsAcrossTrees: boolean;
+	contextReadsSiblings: boolean;
+	// Whether a rule of a page's own goes through ::part().
+	authorPartRules: boolean;
+	// The shadow trees whose :host() or :host-context() hold a :has(),
+	// whose anchors are in the tree the host is in.
+	hasAcrossTrees: ScopeRules[];
 	// The pseudo-classes whose change on one element can restyle its
 	// descendants: tested on a compound that is not the subject, or on a
 	// rule that sets an inherited property. And those tested before a
@@ -8042,6 +8191,10 @@ function createRuleSummary(): RuleSummary {
 		reachingAttributes: new Set(),
 		attributeReaches: new Map(),
 		reachingStates: false,
+		readsAcrossTrees: false,
+		contextReadsSiblings: false,
+		authorPartRules: false,
+		hasAcrossTrees: [],
 		descendantPseudoClasses: new Map(),
 		classSubjects: new Map(),
 		siblingPseudoClasses: new Map(),
@@ -8116,6 +8269,29 @@ export class Cascade {
 	// into every other root's, and a feed adding posts of a hundred
 	// components each did that a hundred times.
 	rootsPending: Set<ShadowRoot> | null;
+	// Whether a batch of records is being handled, and whether the :has()
+	// answers were dropped since its changes, so the elements it restyles
+	// share what is asked again.
+	batching: boolean;
+	answersCurrent: boolean;
+	unsettled: Map<Element, UnsettledStyle>;
+	// What tests trace of matching, or null. Set and read under test alone.
+	declare trace: MatchTrace | null;
+	// Whether a read is being checked against one from nothing, under
+	// test alone.
+	declare checkingRead: boolean;
+	// How many replacements of styles are under way, under test alone:
+	// nothing else writes a style over another.
+	declare replacing: number;
+	// The places the last match of an element's rules read.
+	placesRead: number;
+	// Counts the writes to the document, each record carrying the count
+	// as of its write, and each style the count as of its making.
+	revision: number;
+	// The revision of the earliest write among the records being handled,
+	// and Infinity outside a batch. A style made at or after it may be of
+	// the document as changed, and is no style from before the change.
+	changedSince: number;
 	// Where each rule of a document sheet is among the sheet's: greater
 	// for a later one.
 	ruleOrders: WeakMap<CSSRule, number>;
@@ -8297,6 +8473,17 @@ export class Cascade {
 		this.sheetsEdited = false;
 		this.appendedRules = [];
 		this.rootsPending = null;
+		this.batching = false;
+		this.answersCurrent = false;
+		this.unsettled = new Map();
+		if (import.meta.litest) {
+			this.trace = createMatchTrace();
+			this.checkingRead = false;
+			this.replacing = 0;
+		}
+		this.placesRead = 0;
+		this.revision = 0;
+		this.changedSince = Infinity;
 		this.rulesAppended = false;
 		this.ruleOrders = new WeakMap();
 		this.lastOrder = 0;
@@ -8399,6 +8586,7 @@ export class Cascade {
 		// The whole flat-tree chain can observe focus (:focus-within,
 		// :host(:focus)), so every element on it goes stale together.
 		const changed = new Set<Element>();
+		let traced: TracedChange[] | null = null;
 		for (const element of elements) {
 			for (
 				let node: Element | null = element; node; node = flatParentElement(node)
@@ -8417,8 +8605,28 @@ export class Cascade {
 					: FOCUS_WITHIN,
 			);
 		}
+		if (import.meta.litest) {
+			if (this.trace !== null) {
+				traced = getTracedStateChanges(this.trace, changed, FOCUS_STATES);
+				for (const change of traced) {
+					// The focus moved before the cascade heard.
+					change.at = Infinity;
+					if (
+						!elements.includes(change.node as Element) &&
+						getShadowRoot(change.node as Element) === null
+					) {
+						change.reads = new Set([":focus-within"]);
+					}
+				}
+			}
+		}
 		if (FOCUS_STATES.some((state) => hasStateRules(this, state))) {
 			restyleHasStateAnchors(this, changed);
+		}
+		if (import.meta.litest) {
+			if (traced !== null) {
+				this.trace!.unchecked.push(...traced);
+			}
 		}
 	}
 
@@ -8429,6 +8637,15 @@ export class Cascade {
 	// combinator, so the element's subtree and its later siblings restyle.
 	// One that tests it inside :has() restyles the anchors it reaches.
 	handleStateChange(element: Element, states: readonly string[]): void {
+		let traced: TracedChange[] | null = null;
+		if (import.meta.litest) {
+			if (this.trace !== null) {
+				traced = getTracedStateChanges(this.trace, [element], states);
+				for (const change of traced) {
+					change.at = Infinity;
+				}
+			}
+		}
 		invalidateForState(this, element, states);
 		if (states.some((state) => hasStateRules(this, state))) {
 			restyleHasStateAnchors(this, [element]);
@@ -8437,6 +8654,11 @@ export class Cascade {
 		// whether anything needs painting is notified here. The elements
 		// restyled name their rows.
 		this.layout.invalidateFrame(false);
+		if (import.meta.litest) {
+			if (traced !== null) {
+				this.trace!.unchecked.push(...traced);
+			}
+		}
 	}
 
 	// The same staleness a focus move leaves, scoped to the symmetric
@@ -8463,118 +8685,137 @@ export class Cascade {
 	}
 
 	handleMutations(mutations: MutationRecord[]): void {
-		this.listNumberings = new WeakMap();
-		this.flatTree = null;
-		this.steadyElements = new WeakMap();
-		// Siblings keep their order through an attribute change, which can
-		// change only which of them an `of S` list keeps. Nor does one move an
-		// element under other ancestors, so only a class or id changes the
-		// filters, and only those it is in.
-		if (mutations.some((mutation) => mutation.type === "childList")) {
-			this.siblingIndexesForMatching = null;
-			this.ancestorFilters = new WeakMap();
-		} else {
-			for (let index = 0; index < mutations.length; index++) {
-				const {attributeName, target} = mutations[index];
-				if (attributeName === "class" || attributeName === "id") {
-					dropFiltersUnder(this, target as Element);
+		this.batching = true;
+		this.answersCurrent = false;
+		try {
+			this.changedSince = getEarliestRevision(mutations);
+			this.listNumberings = new WeakMap();
+			this.flatTree = null;
+			this.steadyElements = new WeakMap();
+			// Siblings keep their order through an attribute change, which can
+			// change only which of them an `of S` list keeps. Nor does one move an
+			// element under other ancestors, so only a class or id changes the
+			// filters, and only those it is in.
+			if (mutations.some((mutation) => mutation.type === "childList")) {
+				this.siblingIndexesForMatching = null;
+				this.ancestorFilters = new WeakMap();
+			} else {
+				for (let index = 0; index < mutations.length; index++) {
+					const {attributeName, target} = mutations[index];
+					if (attributeName === "class" || attributeName === "id") {
+						dropFiltersUnder(this, target as Element);
+					}
 				}
 			}
-		}
-		this.filteredSiblingsForMatching = null;
-		// Attaching pseudo-elements below takes candidate rules and then reads
-		// styles, which would parse a sheet that left out from under them. A
-		// sheet only added is left to restyle what its rules match.
-		const sheets = this.documentSheets;
-		if (
-			sheets !== null &&
-			hasStyleTrees(this.document as unknown as DOMDocument) &&
-			findAddedSheets(sheets, getDocumentStyleSheets(this.document)) === null
-		) {
-			parseStylesheetsIfStale(this);
-		}
-		const batch = createMutationBatch();
-		invalidateHasAnchors(this, batch, mutations);
-		for (const mutation of mutations) {
-			if (mutation.type === "childList") {
-				handleChildListMutation(this, batch, mutation);
-			} else if (mutation.type === "attributes") {
-				handleAttributeMutation(this, batch, mutation);
-			} else if (mutation.type === "characterData") {
-				const owner = mutation.target.parentElement;
-				if (owner !== null && getHTMLLocalName(owner) === "style") {
-					noteStyleText(batch, owner);
+			this.filteredSiblingsForMatching = null;
+			// Attaching pseudo-elements below takes candidate rules and then reads
+			// styles, which would parse a sheet that left out from under them. A
+			// sheet only added is left to restyle what its rules match.
+			const sheets = this.documentSheets;
+			if (
+				sheets !== null &&
+				hasStyleTrees(this.document as unknown as DOMDocument) &&
+				findAddedSheets(sheets, getDocumentStyleSheets(this.document)) === null
+			) {
+				parseStylesheetsIfStale(this);
+			}
+			const batch = createMutationBatch();
+			invalidateHasAnchors(this, batch, mutations);
+			for (const mutation of mutations) {
+				if (mutation.type === "childList") {
+					handleChildListMutation(this, batch, mutation);
+				} else if (mutation.type === "attributes") {
+					handleAttributeMutation(this, batch, mutation);
+				} else if (mutation.type === "characterData") {
+					const owner = mutation.target.parentElement;
+					if (owner !== null && getHTMLLocalName(owner) === "style") {
+						noteStyleText(batch, owner);
+					}
+					if (owner !== null) {
+						noteButtonChildren(this, batch, owner);
+					}
 				}
-				if (owner !== null) {
-					noteButtonChildren(this, batch, owner);
+			}
+			for (const button of batch.buttons) {
+				if (isBlankButton(button) !== blankAppearances.has(button)) {
+					markStale(this, button);
 				}
 			}
-		}
-		for (const button of batch.buttons) {
-			if (isBlankButton(button) !== blankAppearances.has(button)) {
-				invalidateElementCaches(this, button);
+			if (batch.classWalks.size > 0) {
+				restyleForClassChanges(this, batch, mutations);
 			}
-		}
-		if (batch.classWalks.size > 0) {
-			restyleForClassChanges(this, batch, mutations);
-		}
-		if (batch.slotMoved) {
-			for (const root of batch.rootsChanged) {
-				invalidateAssigned(this, batch, root.host as Element);
+			if (batch.slotMoved) {
+				for (const root of batch.rootsChanged) {
+					invalidateAssigned(this, root.host as Element);
+				}
 			}
-		}
-		for (const root of batch.rootsToSync) {
-			syncShadowRoot(this, root);
-		}
-		syncPendingRoots(this);
+			for (const root of batch.rootsToSync) {
+				syncShadowRoot(this, root);
+			}
+			syncPendingRoots(this);
 
-		for (const [parent, from] of batch.changedParents) {
-			invalidateChildren(
-				this,
-				parent,
-				from,
-				batch.changedChildren.get(parent)!,
-			);
-		}
-		// What left the document is let go: elements given a pseudo-element,
-		// and shadow roots with their rules. A host connected again registers
-		// its root on the way in.
-		if (batch.removedElements) {
-			for (const host of this.pseudoHosts) {
-				if (!host.isConnected) {
-					this.pseudoHosts.delete(host);
+			for (const [parent, from] of batch.changedParents) {
+				invalidateChildren(
+					this,
+					parent,
+					from,
+					batch.changedChildren.get(parent)!,
+				);
+			}
+			// What left the document is let go: elements given a pseudo-element,
+			// and shadow roots with their rules. A host connected again registers
+			// its root on the way in.
+			if (batch.removedElements) {
+				for (const element of this.unsettled.keys()) {
+					if (!element.isConnected) {
+						settle(this, element);
+					}
+				}
+				for (const host of this.pseudoHosts) {
+					if (!host.isConnected) {
+						this.pseudoHosts.delete(host);
+					}
+				}
+				for (const user of this.counterUsers.keys()) {
+					if (!user.isConnected) {
+						this.counterUsers.delete(user);
+					}
+				}
+				const gone = new Set<ShadowRoot>();
+				for (const root of this.shadowRoots) {
+					if (!root.host.isConnected) {
+						this.shadowRoots.delete(root);
+						gone.add(root);
+					}
+				}
+				forgetShadowRoots(this, gone);
+				releaseRemovedNodes(this.document);
+			}
+			if (batch.sheetTextChanged) {
+				this.syncStylesheets();
+			} else if (batch.sheetsMoved) {
+				parseStylesheetsIfStale(this);
+				// A sheet that left or moved was parsed with all the others, here
+				// or by a read before the batch, and the boxes are built again as
+				// syncStylesheets() builds them. Appended sheets restyle what
+				// their rules match.
+				const body = this.document.body;
+				if (this.boxesPredateParse && body) {
+					this.boxesPredateParse = false;
+					this.layout.invalidate(body);
 				}
 			}
-			for (const user of this.counterUsers.keys()) {
-				if (!user.isConnected) {
-					this.counterUsers.delete(user);
-				}
-			}
-			const gone = new Set<ShadowRoot>();
-			for (const root of this.shadowRoots) {
-				if (!root.host.isConnected) {
-					this.shadowRoots.delete(root);
-					gone.add(root);
-				}
-			}
-			forgetShadowRoots(this, gone);
-			releaseRemovedNodes(this.document);
+			deliveredBatches++;
+		} finally {
+			this.batching = false;
+			this.answersCurrent = false;
+			this.changedSince = Infinity;
 		}
-		if (batch.sheetTextChanged) {
-			this.syncStylesheets();
-		} else if (batch.sheetsMoved) {
-			parseStylesheetsIfStale(this);
-			// A sheet that left or moved was parsed with all the others, here
-			// or by a read before the batch, and the boxes are built again as
-			// syncStylesheets() builds them. Appended sheets restyle what
-			// their rules match.
-			const body = this.document.body;
-			if (this.boxesPredateParse && body) {
-				this.boxesPredateParse = false;
-				this.layout.invalidate(body);
+		if (import.meta.litest) {
+			if (this.trace !== null) {
+				checkReadersRestyled(this, getTracedChanges(mutations));
 			}
 		}
-		deliveredBatches++;
 	}
 
 	// Public because window.matchMedia uses the SAME evaluator @media
@@ -8765,6 +9006,8 @@ interface MutationBatch {
 	// The siblings restyled for a change to one before them.
 	laterSiblings: Set<Element>;
 	earlierSiblings: Set<Element>;
+	// The parents whose children restyled for a shadow tree's rules.
+	parentsAcrossTrees: Set<Element>;
 	// Whether a slot came or went, and the shadow trees whose nodes did:
 	// what each host holds is assigned again.
 	slotMoved: boolean;
@@ -8785,6 +9028,7 @@ function createMutationBatch(): MutationBatch {
 		classWalks: new Map(),
 		laterSiblings: new Set(),
 		earlierSiblings: new Set(),
+		parentsAcrossTrees: new Set(),
 		slotMoved: false,
 		rootsChanged: new Set(),
 	};
@@ -8965,15 +9209,11 @@ function getHasNames(cascade: Cascade): HasNames | null {
 		if (rules.hasUntestable) {
 			return null;
 		}
-		for (const compound of rules.hasCompounds.keys()) {
-			for (const nested of getNestedCompounds(compound)) {
-				for (const name of nested.classes) {
-					classes.add(toASCIILowercase(name));
-				}
-				for (const name of nested.attributes) {
-					attributes.add(toASCIILowercase(name));
-				}
-			}
+		for (const name of rules.hasClasses) {
+			classes.add(name);
+		}
+		for (const name of rules.hasAttributes) {
+			attributes.add(name);
 		}
 	}
 	return {classes, attributes};
@@ -9043,6 +9283,10 @@ function createHasAnchorWalk(
 		cascade,
 		(rules) => rules.hasReachesAbove,
 	);
+	const countsSiblings = someScopeRules(
+		cascade,
+		(rules) => rules.hasCountsSiblings,
+	);
 	const anchors = new Set<Element>();
 	const visit = (element: Element, above = false): void => {
 		if (anchors.has(element) || !couldAnchorHas(cascade, element, above)) {
@@ -9065,6 +9309,14 @@ function createHasAnchorWalk(
 				later = later.nextElementSibling
 			) {
 				invalidateOnce(cascade, batch, later);
+			}
+			// One in an `of S` list changes what its siblings count.
+			for (
+				let sibling = countsSiblings
+					? element.parentNode?.firstElementChild ?? null
+					: null; sibling !== null; sibling = sibling.nextElementSibling
+			) {
+				invalidateOnce(cascade, batch, sibling);
 			}
 		}
 	};
@@ -9140,18 +9392,29 @@ function noteButtonChildren(
 
 // A host's children, which its slots are given: a slot that came, went
 // or was renamed changes what each inherits from and which ::slotted()
-// rules reach it.
-function invalidateAssigned(
-	cascade: Cascade,
-	batch: MutationBatch,
-	host: Element,
-): void {
+// rules reach it, and through a child that is a slot, what that one was
+// given. What is under each only inherits.
+function invalidateAssigned(cascade: Cascade, host: Element): void {
 	for (
 		let child = host.firstElementChild;
 		child !== null;
 		child = child.nextElementSibling
 	) {
-		invalidateOnce(cascade, batch, child);
+		restyleSlotted(cascade, child);
+	}
+}
+
+function restyleSlotted(cascade: Cascade, element: Element): void {
+	if (getHTMLLocalName(element) === "slot") {
+		forEachAssigned(element, (assigned) => {
+			markStale(cascade, assigned);
+		});
+	}
+	restyleInherited(cascade, element);
+	if (getHTMLLocalName(element) === "slot") {
+		forEachAssigned(element, (assigned) => {
+			restyleInherited(cascade, assigned);
+		});
 	}
 }
 
@@ -9275,7 +9538,7 @@ function handleChildListMutation(
 					if (each !== element && !inShadow.has(each) && isStyleElement(each)) {
 						noteSheetMoved(batch, each);
 					}
-					invalidateElementCaches(cascade, each);
+					markStale(cascade, each);
 					if (connected) {
 						attachPseudoElementsToElement(cascade, each);
 						registerConnectedShadowRoots(cascade, each);
@@ -9305,6 +9568,9 @@ function handleChildListMutation(
 	// and on the parent, none of which the mutation names. Once
 	// per parent per batch: appending n children one at a time
 	// is n records against the same parent.
+	if (getNodeType(mutation.target) === ELEMENT_NODE) {
+		restyleAcrossTrees(cascade, mutation.target as Element, batch);
+	}
 	if (
 		getNodeType(mutation.target) === ELEMENT_NODE &&
 		getSiblingRuleIndex(cascade, mutation.target as Element)?.reachesSiblings
@@ -9340,15 +9606,23 @@ function handleAttributeMutation(
 		return;
 	}
 	if (attributeReaders.get(element)?.has(mutation.attributeName!)) {
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 	}
 	if (
 		mutation.attributeName === "name" && getHTMLLocalName(element) === "slot"
 	) {
 		const root = element.getRootNode();
 		if (isShadowRoot(root)) {
-			invalidateAssigned(cascade, batch, root.host as Element);
+			invalidateAssigned(cascade, root.host as Element);
 		}
+	}
+	// A host's child named for another slot inherits from that one.
+	if (
+		mutation.attributeName === "slot" &&
+		element.parentElement !== null &&
+		getShadowRoot(element.parentElement) !== null
+	) {
+		restyleSlotted(cascade, element);
 	}
 	// A <style>'s media is its sheet's, and decides whether its rules
 	// apply at all.
@@ -9408,7 +9682,7 @@ function handleAttributeMutation(
 			),
 		);
 	} else if (subjects !== null) {
-		invalidateElementCaches(cascade, element, notifyLayout);
+		markStale(cascade, element, notifyLayout);
 		attachPseudoElementsToElement(cascade, element);
 		if (subjects.length > 0) {
 			// The flat tree, where a box's children are: a host's are
@@ -9426,7 +9700,12 @@ function handleAttributeMutation(
 								(parent === element || couldAnchor(parent, anchor))),
 					)
 				) {
-					invalidateElementCaches(cascade, descendant, notifyLayout);
+					if (getDeclaredDisplay(descendant) === "contents") {
+						// Its children are the boxes the display is over.
+						restyleInherited(cascade, descendant, {notifyLayout, boxes: true});
+						continue;
+					}
+					markStale(cascade, descendant, notifyLayout);
 					attachPseudoElementsToElement(cascade, descendant);
 				}
 			}
@@ -9443,12 +9722,16 @@ function handleAttributeMutation(
 			mutation.attributeName === "class" &&
 			getOwnerDocument(element)?.compatMode !== "BackCompat"
 		) {
-			invalidateElementCaches(cascade, element, notifyLayout);
+			markStale(cascade, element, notifyLayout);
 			attachPseudoElementsToElement(cascade, element);
 			batch.classWalks.set(
 				element,
 				(batch.classWalks.get(element) ?? false) || notifyLayout,
 			);
+		} else if (mutation.attributeName === "style") {
+			// No rule selects by what an inline style declares, which reaches
+			// below only through what the element passes down.
+			restyleInherited(cascade, element, {notifyLayout});
 		} else {
 			invalidateOnce(
 				cascade,
@@ -9464,7 +9747,7 @@ function handleAttributeMutation(
 			);
 		}
 	} else {
-		invalidateElementCaches(cascade, element, notifyLayout);
+		markStale(cascade, element, notifyLayout);
 		attachPseudoElementsToElement(cascade, element);
 	}
 	// Each element restyled names its rows for the frame.
@@ -9507,6 +9790,99 @@ function handleAttributeMutation(
 		}
 	}
 	invalidateSlotted(cascade, element);
+	if (element.parentElement !== null) {
+		restyleAcrossTrees(cascade, element.parentElement, batch);
+	}
+	// What ::part() styles a part with, which no selector of its tree names,
+	// passes down.
+	if (
+		mutation.attributeName === "part" && isShadowRoot(element.getRootNode())
+	) {
+		restyleInherited(cascade, element, {notifyLayout: true});
+	}
+}
+
+// A change among a parent's children, or to one of them, reaches the
+// rules of a shadow tree that read where its host stands, or what is
+// slotted into it: the host's tree, the parent's, files none of them.
+function restyleAcrossTrees(
+	cascade: Cascade,
+	parent: Element,
+	batch?: MutationBatch,
+): void {
+	if (
+		!cascade.summary.readsAcrossTrees || batch?.parentsAcrossTrees.has(parent)
+	) {
+		return;
+	}
+	batch?.parentsAcrossTrees.add(parent);
+	const readsAt = (host: Element | null, slotted: boolean): boolean => {
+		const shadow = host === null ? null : getShadowRoot(host);
+		const rules = shadow === null
+			? undefined
+			: cascade.summary.scopeRules.get(shadow as unknown as Node);
+		return rules !== undefined &&
+			(slotted ? rules.slottedReadsSiblings : rules.hostReadsSiblings);
+	};
+	if (cascade.summary.contextReadsSiblings) {
+		const visit = (root: ParentNode): void => {
+			for (const each of root.querySelectorAll("*")) {
+				const shadow = getShadowRoot(each as unknown as Element);
+				if (shadow === null) {
+					continue;
+				}
+				if (cascade.summary.scopeRules.get(shadow as unknown as Node)
+					?.contextReadsSiblings) {
+					invalidateSubtree(cascade, each as unknown as Element);
+				} else {
+					visit(shadow as unknown as ParentNode);
+				}
+			}
+		};
+		// The host itself is among what :host-context() asks, :empty too.
+		const own = getShadowRoot(parent);
+		if (
+			own !== null && cascade.summary.scopeRules.get(own as unknown as Node)
+				?.contextReadsSiblings
+		) {
+			invalidateSubtree(cascade, parent);
+		} else {
+			visit(parent as unknown as ParentNode);
+		}
+	}
+	if (readsAt(parent, false)) {
+		invalidateSubtree(cascade, parent);
+	}
+	if (readsAt(parent.parentElement, true)) {
+		restyleInherited(cascade, parent, {soft: true});
+	}
+	const slotted = readsAt(parent, true);
+	for (
+		let child = parent.firstElementChild;
+		child !== null;
+		child = child.nextElementSibling
+	) {
+		if (readsAt(child, false)) {
+			invalidateSubtree(cascade, child);
+		} else if (slotted) {
+			restyleInherited(cascade, child, {soft: true});
+		}
+	}
+}
+
+// A rule through ::part() is matched against the host, so a host matched
+// again has its parts matched again.
+function restyleParts(cascade: Cascade, host: Element): void {
+	if (!cascade.summary.authorPartRules) {
+		return;
+	}
+	const shadow = getShadowRoot(host);
+	if (shadow === null || isUAShadowTree(shadow)) {
+		return;
+	}
+	for (const part of shadow.querySelectorAll("[part]")) {
+		restyleInherited(cascade, part as unknown as Element, {soft: true});
+	}
 }
 
 // What a slot's ::slotted() rules select changes with the slot.
@@ -9519,8 +9895,11 @@ function invalidateSlotted(cascade: Cascade, element: Element): void {
 		return;
 	}
 	for (const child of flatChildren(element)) {
-		if (getNodeType(child as unknown as Node) === ELEMENT_NODE) {
-			invalidateSubtree(cascade, child as unknown as Element);
+		if (
+			getNodeType(child as unknown as Node) === ELEMENT_NODE &&
+			getPseudoHost(child as unknown as Element) === null
+		) {
+			restyleSlotted(cascade, child as unknown as Element);
 		}
 	}
 }
@@ -9538,8 +9917,89 @@ function computedSlotsFor(
 	cascade: Cascade,
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
+	if (cascade.unsettled.size > 0) {
+		settleAbove(cascade, element);
+		if (import.meta.litest) {
+			for (
+				let at: Element | null = element;
+				at !== null;
+				at = flatParentElement(at)
+			) {
+				if (cascade.unsettled.has(at)) {
+					throw createInvariantError(
+						`An unsettled style was read: <${getLocalName(element)}> under <${
+							getLocalName(at)
+						}>`,
+					);
+				}
+			}
+		}
+	}
 	return cascade.computedStyleCache.get(element) ??
 		buildComputedSlots(cascade, element);
+}
+
+// The element and those it inherits from are matched again where a
+// change left that for the next read, the outermost first, as each
+// resolves from the one above it.
+function settleAbove(cascade: Cascade, element: Element): void {
+	if (cascade.unsettled.size === 0) {
+		return;
+	}
+	let unsettled: Element[] | null = null;
+	for (
+		let at: Element | null = element; at !== null; at = flatParentElement(at)
+	) {
+		if (cascade.unsettled.has(at)) {
+			(unsettled ??= []).push(at);
+		}
+	}
+	if (unsettled !== null) {
+		for (let index = unsettled.length - 1; index >= 0; index--) {
+			settle(cascade, unsettled[index]);
+		}
+	}
+}
+
+function settle(cascade: Cascade, element: Element): void {
+	const waiting = cascade.unsettled.get(element);
+	if (waiting === undefined) {
+		return;
+	}
+	if (import.meta.litest) {
+		cascade.replacing++;
+	}
+	try {
+		// One that left is styled again if it comes back.
+		if (!element.isConnected) {
+			dropStyle(cascade, element, false);
+			cascade.unsettled.delete(element);
+		} else if (waiting.stale && !waiting.under) {
+			dropStyle(cascade, element, false);
+		} else {
+			restyleInherited(cascade, element, {
+				notifyLayout: waiting.notifyLayout,
+				soft: true,
+				under: waiting.under,
+				boxes: waiting.boxes,
+				settling: true,
+			});
+		}
+	} finally {
+		if (import.meta.litest) {
+			cascade.replacing--;
+		}
+	}
+}
+
+// Before what reads styles other than through the elements a style
+// inherits from: layout, and a list's numbers. Counts are checked again
+// for each element as it restyles.
+function settleAll(cascade: Cascade): void {
+	for (const element of cascade.unsettled.keys()) {
+		settleAbove(cascade, element);
+		settle(cascade, element);
+	}
 }
 
 // Apart from the lookup above, which runs for every value read: the
@@ -9549,13 +10009,52 @@ function buildComputedSlots(
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
 	parseStylesheetsIfStale(cascade);
+	// Reading the sheets restyles what their rules reach, which can make
+	// this element's style or leave one above it to be matched again.
+	settleAbove(cascade, element);
+	const made = cascade.computedStyleCache.get(element);
+	if (made !== undefined) {
+		return made;
+	}
 	const rules = getCascadeRules(cascade, element);
-	const fresh = _(
+	const places = cascade.placesRead;
+	const fresh = createComputedSlots(cascade, element, rules);
+	fresh.placesRead = places;
+	installComputedSlots(cascade, element, fresh);
+	return fresh;
+}
+
+function createComputedSlots(
+	cascade: Cascade,
+	element: Element,
+	rules: CascadedRule[],
+): Slots<ComputedStyleDeclaration> {
+	return _(
 		isInRealm(null)
 			? new ComputedStyleDeclaration(element, rules, cascade)
 			: runInRealm(null, () =>
 				new ComputedStyleDeclaration(element, rules, cascade)),
 	);
+}
+
+function installComputedSlots(
+	cascade: Cascade,
+	element: Element,
+	fresh: Slots<ComputedStyleDeclaration>,
+): void {
+	if (import.meta.litest) {
+		if (
+			cascade.replacing === 0 &&
+			(cascade.computedStyleCache.has(element) ||
+				cascade.unsettled.has(element))
+		) {
+			throw createInvariantError(
+				`A style was written outside a replacement: <${
+					getLocalName(element)
+				}>${cascade.unsettled.has(element) ? " unsettled" : ""}`,
+			);
+		}
+	}
 	cascade.computedStyleCache.set(element, fresh);
 	for (let index = 0; index < cascade.droppedStyles.length; index++) {
 		const {styles} = cascade.droppedStyles[index];
@@ -9577,7 +10076,6 @@ function buildComputedSlots(
 	// Building a fresh declaration is the other form of the style change
 	// event _syncResolved sees.
 	processTransitionStyle(cascade, element, fresh, "");
-	return fresh;
 }
 
 /**
@@ -9634,6 +10132,7 @@ export function dispose(cascade: Cascade): void {
 		clearLastRead();
 	}
 	cascade.computedStyleCache = new WeakMap();
+	cascade.unsettled.clear();
 	cascade.droppedStyles = [];
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
@@ -9718,14 +10217,25 @@ interface ScopeRules {
 	// from the element whose state changed.
 	hasStates: Set<string>;
 
-	// Every compound a :has() is written in, with the key an element needs
-	// for the compound to match it and the ancestor bits of the compounds
-	// left of it in the rule, and whether one can't be tested on its own.
-	hasCompounds: Map<CompiledCompound, HasCompoundGate>;
+	// Whether a :has() can't be tested on its own, and the classes and
+	// attributes the compounds holding the others name, in their arguments
+	// and themselves, folded to lowercase.
 	hasUntestable: boolean;
-	// Counts the compounds added, which an answer kept from before one
-	// does not cover.
-	hasVersion: number;
+	hasClasses: Set<string>;
+	hasAttributes: Set<string>;
+	// Whether a :has() is in an `of S` list, so its answer changes what
+	// the anchor's siblings count.
+	hasCountsSiblings: boolean;
+
+	// Whether what ::slotted() selects, or a :host compound, reads where
+	// its element stands among its siblings, or its children. Those are in
+	// the tree the host is in, whose sibling index holds none of this
+	// tree's rules.
+	slottedReadsSiblings: boolean;
+	hostReadsSiblings: boolean;
+	// And :host-context(), of the host's ancestors, which a change among
+	// the children of any of them reaches.
+	contextReadsSiblings: boolean;
 }
 
 function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
@@ -9741,9 +10251,13 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			hasReachesAbove: false,
 			hasAnchorsAbove: new Set(),
 			hasStates: new Set(),
-			hasCompounds: new Map(),
 			hasUntestable: false,
-			hasVersion: 0,
+			hasClasses: new Set(),
+			hasAttributes: new Set(),
+			hasCountsSiblings: false,
+			slottedReadsSiblings: false,
+			hostReadsSiblings: false,
+			contextReadsSiblings: false,
 		};
 		cascade.summary.scopeRules.set(key, rules);
 	}
@@ -9766,140 +10280,56 @@ function hasStateRules(cascade: Cascade, state: string): boolean {
 	return someScopeRules(cascade, (rules) => rules.hasStates.has(state));
 }
 
-function hasPseudoClassNamed(
-	compound: CompiledCompound,
-	name: string,
-): boolean {
-	for (const pseudoClass of compound.pseudoClasses) {
-		if (pseudoClass.name === name) {
-			return true;
-		}
-	}
-	return false;
-}
-
-// What the :has()es in a selector ask of the cascade, at any depth. A
-// compound holding a pseudo-element or :host, or a second :has(), only
-// means something in its tree, and is not tested on its own. A trailing
-// pseudo-element is restyled with the subject it belongs to. A selector
-// argument's subject is the element the compound around it tests, so a
-// :has() there with no name of its own is anchored by that compound's.
-function noteHasRules(
-	cascade: Cascade,
-	rules: ScopeRules,
-	complex: CompiledComplex,
-	subjectKey = "*",
-	outer = true,
-): void {
-	const after = complex.pseudoElement?.after ?? null;
-	const compounds = after === null
-		? complex.compounds
-		: [...complex.compounds, after];
-	for (let index = 0; index < compounds.length; index++) {
-		const compound = compounds[index];
-		const key = getAnchorKey(compound);
-		const anchorKey = key === "*" && index === complex.compounds.length - 1
-			? subjectKey
-			: key;
-		if (hasPseudoClassNamed(compound, "has")) {
-			const names = getPseudoClassNames(getNestedCompounds(compound));
-			const next = complex.combinators[
-				complex.combinators.length === complex.compounds.length
-					? index + 1
-					: index
-			];
-			if (isSiblingCombinator(next)) {
+// What the :has()es in a selector ask of the cascade, at any depth, as
+// the run of each compound's tests lists them. One on a pseudo-element or
+// with :host means something only in its tree, and is not tested on its
+// own.
+function fileHasRules(rules: ScopeRules, complex: CompiledComplex): void {
+	const count = complex.compounds.length;
+	for (let index = 0; index <= count; index++) {
+		const compound = index < count ? complex.compounds[index] : null;
+		const places = compound === null
+			? getAskedPlaces(complex.pseudoElement)
+			: compound.pseudoClasses.length > 0 ||
+				compound.pseudoElement?.selects != null
+			? getSiblingPlaces(compound)
+			: null;
+		for (const held of places?.held ?? []) {
+			if (
+				held.stylesSiblings ||
+				(held.own && isSiblingCombinator(complex.combinators[index]))
+			) {
 				rules.hasStylesSiblings = true;
 			}
-			rules.hasAnchors.add(anchorKey);
-			if (
-				compound.pseudoElement !== null ||
-				index >= complex.compounds.length ||
-				names.some((name) => name.startsWith("host"))
-			) {
-				rules.hasUntestable = true;
-			} else {
-				// An anchor with no ancestor the rule names is matched by none of
-				// it, whatever the :has() answers. An argument's ancestors are
-				// relative to its anchor, so it has none.
-				const bits =
-					outer &&
-						complex.combinators.length === complex.compounds.length - 1
-						? getAncestorBits({
-							...complex,
-							compounds: complex.compounds.slice(0, index + 1),
-							combinators: complex.combinators.slice(0, index),
-						}) ?? null
-						: null;
-				const known = rules.hasCompounds.get(compound);
-				if (known === undefined) {
-					rules.hasCompounds.set(compound, {key: anchorKey, bits});
-					rules.hasVersion++;
-				} else if (known.key !== anchorKey || known.bits !== bits) {
-					rules.hasCompounds.set(compound, {key: "*", bits: null});
+			if (held.counted) {
+				rules.hasCountsSiblings = true;
+			}
+			const keys = index < count && held.keys !== null ? held.keys : ["*"];
+			for (const key of keys) {
+				rules.hasAnchors.add(key);
+				if (held.above) {
+					rules.hasAnchorsAbove.add(key);
 				}
 			}
-		}
-		for (const {name, args} of compound.pseudoClasses) {
-			for (const argument of args) {
-				if (name === "has") {
-					if (isSiblingCombinator(argument.combinators[0])) {
-						rules.hasSiblings = true;
-						if (
-							!argument.combinators.every(isSiblingCombinator) ||
-							argument.compounds.some(holdsComplexArgument)
-						) {
-							rules.hasSiblingsDescend = true;
-						}
-					}
-					for (const inner of argument.compounds) {
-						if (holdsComplexArgument(inner)) {
-							rules.hasReachesAbove = true;
-							rules.hasAnchorsAbove.add(anchorKey);
-						}
-						for (const state of getPseudoClassNames(
-							getNestedCompounds(inner),
-						)) {
-							rules.hasStates.add(state);
-						}
-					}
+			rules.hasReachesAbove ||= held.above;
+			rules.hasSiblings ||= held.after;
+			rules.hasSiblingsDescend ||= held.descends;
+			for (const state of held.states) {
+				rules.hasStates.add(state);
+			}
+			if (held.untestable || index === count) {
+				rules.hasUntestable = true;
+				continue;
+			}
+			for (const key of held.names) {
+				if (key.startsWith(".")) {
+					rules.hasClasses.add(toASCIILowercase(key.slice(1)));
+				} else if (key.startsWith("[")) {
+					rules.hasAttributes.add(toASCIILowercase(key.slice(1, -1)));
 				}
-				noteHasRules(
-					cascade,
-					rules,
-					argument,
-					name === "has" || name.startsWith("host") ? "*" : anchorKey,
-					false,
-				);
 			}
 		}
 	}
-}
-
-// What decides, without running a :has() compound, that it cannot match
-// an element: a tag, id or class the element lacks, or one of the
-// compounds left of it in the rule no ancestor of the element answers.
-interface HasCompoundGate {
-	key: string;
-	bits: Uint32Array | null;
-}
-
-function getAnchorKey(compound: CompiledCompound): string {
-	const required = getRequiredKeys(compound);
-	return required.ids.length > 0
-		? `#${required.ids[0]}`
-		: required.classes.length > 0
-		? `.${required.classes[0]}`
-		: (required.tag ?? "*");
-}
-
-function holdsComplexArgument(compound: CompiledCompound): boolean {
-	return compound.pseudoClasses.some(({args}) =>
-		args.some(
-			(argument) =>
-				argument.compounds.length > 1 ||
-			argument.compounds.some(holdsComplexArgument),
-		));
 }
 
 // The rules that reach an element: the document's, its own tree's, and
@@ -9921,6 +10351,11 @@ function getReachingScopeRules(
 	) {
 		const rules = tree ? scopeRules.get(tree as Node) : undefined;
 		if (rules !== undefined && !reaching.includes(rules)) {
+			reaching.push(rules);
+		}
+	}
+	for (const rules of cascade.summary.hasAcrossTrees) {
+		if (!reaching.includes(rules)) {
 			reaching.push(rules);
 		}
 	}
@@ -10015,6 +10450,11 @@ function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
 	const asked = cascade.hasAsked.get(element as unknown as DOMElement);
 	if (asked === undefined) {
 		return false;
+	}
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			cascade.trace.asked.set(element, ++cascade.trace.clock);
+		}
 	}
 	let changed = false;
 	for (const [inner, answer] of asked) {
@@ -10214,26 +10654,82 @@ function syncShadowRoots(
 			appendScopedRules(cascade, before);
 		}
 	}
-	// A tree's rules reach its own elements, its host and what the host
-	// holds, and each is given its pseudo-elements as it is restyled. A
-	// host inside another host read here restyles with it: nested
-	// components restyled each level's subtree once per level above it.
-	const hosts = new Set<Element>();
-	for (const root of read) {
-		if (root.host) {
-			hosts.add(root.host as Element);
-		}
-	}
+	// A tree's rules select its own elements, the parts of the trees under
+	// them, its host and what its slots were given, and each is given its
+	// pseudo-elements as it is restyled. The rest of what the host holds
+	// only inherits. A tree inside another read here restyles with it:
+	// nested components restyled each level's subtree once per level above
+	// it.
+	const trees = new Set(read);
 	for (const root of read) {
 		const host = root.host as Element | null;
-		if (host) {
-			if (!hasHostAbove(host, hosts)) {
-				invalidateSubtree(cascade, host);
+		if (host !== null && isUnderTrees(host, trees)) {
+			continue;
+		}
+		if (host !== null) {
+			markStale(cascade, host);
+		}
+		for (const child of root.children) {
+			invalidateSubtree(cascade, child, true, true, true);
+		}
+		// The tree was restyled above, which leaves what inherits through
+		// it or beside it: what its slots were given, and the children no
+		// slot took.
+		if (host !== null) {
+			attachPseudoElementsToElement(cascade, host);
+			for (const slot of root.querySelectorAll("slot")) {
+				forEachAssigned(slot, (assigned) => {
+					restyleInherited(cascade, assigned);
+				});
 			}
-		} else {
-			for (const child of root.children) {
-				invalidateSubtree(cascade, child);
+			for (
+				let child = host.firstElementChild;
+				child !== null;
+				child = child.nextElementSibling
+			) {
+				if (flatParentElement(child) === host) {
+					restyleInherited(cascade, child as Element);
+				}
 			}
+		}
+	}
+}
+
+// Whether the element is in one of the trees, or in a tree under one.
+function isUnderTrees(
+	element: Element,
+	trees: ReadonlySet<ShadowRoot>,
+): boolean {
+	for (
+		let root = element.getRootNode();
+		isShadowRoot(root);
+		root = root.host.getRootNode()
+	) {
+		if (trees.has(root)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The elements a slot was given, and through one that is a slot itself,
+// the elements that one was given.
+function forEachAssigned(
+	slot: Element,
+	visit: (assigned: Element) => void,
+): void {
+	for (const child of flatChildren(slot)) {
+		if (
+			getNodeType(child as unknown as Node) !== ELEMENT_NODE ||
+			child.parentNode === (slot as unknown as typeof child.parentNode) ||
+			flatParentElement(child) !== slot
+		) {
+			continue;
+		}
+		const assigned = child as unknown as Element;
+		visit(assigned);
+		if (getHTMLLocalName(assigned) === "slot") {
+			forEachAssigned(assigned, visit);
 		}
 	}
 }
@@ -10260,20 +10756,6 @@ function appendScopedRules(cascade: Cascade, start: number): void {
 		index.length = rules.length;
 	}
 	filePseudoRules(cascade, fresh, compareRules);
-}
-
-// Whether a flat-tree ancestor of the element is one of the hosts.
-function hasHostAbove(element: Element, hosts: ReadonlySet<Element>): boolean {
-	for (
-		let node = flatParentElement(element);
-		node !== null;
-		node = flatParentElement(node)
-	) {
-		if (hosts.has(node)) {
-			return true;
-		}
-	}
-	return false;
 }
 
 // Everything restyles, as it does when a stylesheet changes.
@@ -10447,9 +10929,10 @@ function getStateSubjects(
 	cascade: Cascade,
 	element: Element,
 	states: readonly string[],
-): StateAnchor[] | null {
+): {subjects: StateAnchor[]; passes: boolean} | null {
 	parseStylesheetsIfStale(cascade);
 	const subjects: StateAnchor[] = [];
+	let passes = false;
 	for (const state of states) {
 		for (const anchor of cascade.summary.descendantPseudoClasses.get(state) ??
 			[]) {
@@ -10461,14 +10944,17 @@ function getStateSubjects(
 						anchor.ancestorBits,
 					))
 			) {
-				if (anchor.reach == null) {
+				if (anchor.passes) {
+					passes = true;
+				} else if (anchor.reach == null) {
 					return null;
+				} else {
+					subjects.push(anchor.reach);
 				}
-				subjects.push(anchor.reach);
 			}
 		}
 	}
-	return subjects;
+	return {subjects, passes};
 }
 
 // Each element under `root`, its shadow trees' included, that a subject
@@ -10478,6 +10964,9 @@ function restyleSubjectsUnder(
 	root: Element,
 	subjects: readonly StateAnchor[],
 ): void {
+	// The subjects that pass down what their rule sets, walked once every
+	// subject under the root has been restyled for itself.
+	const passing: Element[] = [];
 	const visit = (top: Element, self: boolean): void => {
 		for (
 			let node: Element | null = top;
@@ -10493,13 +10982,16 @@ function restyleSubjectsUnder(
 						parent !== null &&
 						(parent === root || couldAnchor(parent, subject))),
 				);
-				if (named.some((subject) => subject.subtree === true)) {
+				if (named.some((subject) =>
+					subject.subtree === true && subject.selects === true)) {
 					invalidateSubtree(cascade, node);
 					node = lastElementUnder(node);
 					continue;
 				}
-				if (named.length > 0) {
-					invalidateElementCaches(cascade, node);
+				if (named.some((subject) => subject.subtree === true)) {
+					passing.push(node);
+				} else if (named.length > 0) {
+					markStale(cascade, node);
 					attachPseudoElementsToElement(cascade, node);
 				}
 			}
@@ -10514,6 +11006,9 @@ function restyleSubjectsUnder(
 		}
 	};
 	visit(root, true);
+	for (const node of passing) {
+		restyleInherited(cascade, node);
+	}
 }
 
 // The keys a later sibling needs to be styled through a state the element
@@ -10523,9 +11018,9 @@ function getSiblingTargets(
 	cascade: Cascade,
 	element: Element,
 	states: readonly string[],
-): RequiredKeys[] | null {
+): ElementKeys[] | null {
 	parseStylesheetsIfStale(cascade);
-	const targets: RequiredKeys[] = [];
+	const targets: ElementKeys[] = [];
 	for (const state of states) {
 		for (const anchor of cascade.summary.siblingPseudoClasses.get(state) ??
 			[]) {
@@ -10533,7 +11028,7 @@ function getSiblingTargets(
 				if (anchor.siblingTarget === undefined) {
 					return null;
 				}
-				targets.push(anchor.siblingTarget);
+				targets.push(...anchor.siblingTarget);
 			}
 		}
 	}
@@ -10604,7 +11099,31 @@ function shareRuleList(
 
 function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 	parseStylesheetsIfStale(cascade);
+	let outerReads: unknown[] | null = null;
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			outerReads = beginMatchReads((cascade.trace.reads = []));
+		}
+	}
+	const outerPlaces = takePlacesRead();
 	const rules = getMatchingRules(cascade, element);
+	cascade.placesRead = takePlacesRead();
+	addPlacesRead(outerPlaces);
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			const reads = cascade.trace.reads!;
+			cascade.trace.reads = outerReads;
+			endMatchReads(outerReads);
+			fileMatchReads(cascade.trace, element, reads);
+			checkReadsNamed(cascade.trace, element, reads, cascade.placesRead);
+			if (cascade.trace.candidates !== null) {
+				cascade.trace.labels.set(
+					element,
+					getCandidateReads(cascade.trace.candidates, cascade.trace.readSets),
+				);
+			}
+		}
+	}
 	const hints = getHintRule(element);
 	if (hints === null) {
 		return shareRuleList(cascade, rules);
@@ -10635,9 +11154,17 @@ function invalidateForState(
 	element: Element,
 	states: readonly string[],
 ): void {
-	const subjects = getStateSubjects(cascade, element, states);
-	if (subjects !== null && subjects.length > 0) {
-		invalidateElementCaches(cascade, element);
+	const reach = getStateSubjects(cascade, element, states);
+	const subjects = reach === null ? null : reach.subjects;
+	if (reach !== null && reach.passes) {
+		// The subjects first, as each matches other rules than its style
+		// holds.
+		if (reach.subjects.length > 0) {
+			restyleSubjectsUnder(cascade, element, reach.subjects);
+		}
+		restyleInherited(cascade, element);
+	} else if (subjects !== null && subjects.length > 0) {
+		markStale(cascade, element);
 		attachPseudoElementsToElement(cascade, element);
 		restyleSubjectsUnder(cascade, element, subjects);
 	} else if (subjects === null) {
@@ -10645,11 +11172,11 @@ function invalidateForState(
 		const shadowRoot = getShadowRoot(element);
 		if (shadowRoot) {
 			for (const descendant of shadowRoot.querySelectorAll("*")) {
-				invalidateElementCaches(cascade, descendant);
+				markStale(cascade, descendant);
 			}
 		}
 	} else {
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 		attachPseudoElementsToElement(cascade, element);
 	}
 	const targets = getSiblingTargets(cascade, element, states);
@@ -10657,6 +11184,9 @@ function invalidateForState(
 		invalidateLaterSiblings(cascade, element, targets);
 	}
 	invalidateSlotted(cascade, element);
+	if (element.parentElement !== null) {
+		restyleAcrossTrees(cascade, element.parentElement);
+	}
 }
 
 // Every author-facing style read goes through this flush, so a value
@@ -10690,6 +11220,15 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 	if (cascade.appendedRules.length > 0 || cascade.rootsPending !== null) {
 		parseStylesheetsIfStale(cascade);
 	}
+	if (import.meta.litest) {
+		// With no change traced too: a rule that came or went, a shadow
+		// root attached and a slot given another child leave every style
+		// holding the rules its element matches.
+		if (cascade.trace !== null) {
+			checkReadersRestyled(cascade, []);
+		}
+	}
+	settleAll(cascade);
 	// What layout reads: a control whose appearance changed restyles its
 	// parts as layout begins.
 	settleAppearances(cascade);
@@ -10712,16 +11251,44 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		}
 		before.set(element, values);
 	}
-	// The caches are put back after, so the check observes and changes
-	// nothing a page could see.
+	const differences: string[] = [];
+	styleFromNothing(cascade, () => {
+		for (const [element, values] of before) {
+			for (const [property, value] of values) {
+				const now = getComputedValue(element, property);
+				if (now !== value) {
+					differences.push(
+						`${element.localName}${element.id ? `#${element.id}` : ""} ` +
+							`${property} ${JSON.stringify(value)}, from nothing ${
+								JSON.stringify(now)
+							}`,
+					);
+				}
+			}
+		}
+	});
+	if (differences.length > 0) {
+		throw createInvariantError(
+			`A style differs from one from nothing at ${
+				differences.slice(0, 8).join("; ")
+			}`,
+		);
+	}
+}
+
+// Runs `read` with every cache of styles empty, and puts the caches back
+// after, so a check observes and changes nothing a page could see.
+function styleFromNothing(cascade: Cascade, read: () => void): void {
 	const kept = {
 		currentDeclarations: cascade.currentDeclarations,
 		usedValues: cascade.usedValues,
 		computedStyleCache: cascade.computedStyleCache,
 		droppedStyles: cascade.droppedStyles,
+		unsettled: cascade.unsettled,
 		hasResults: cascade.hasResults,
 		hasAsked: cascade.hasAsked,
 		pseudoElementStyleCache: cascade.pseudoElementStyleCache,
+		listNumberings: cascade.listNumberings,
 		counterSets: cascade.counterSets,
 		counterEnds: cascade.counterEnds,
 		counterKeys: cascade.counterKeys,
@@ -10734,32 +11301,60 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		usedAppearances: cascade.usedAppearances,
 		appearancesBefore: cascade.appearancesBefore,
 	};
+	// Emptied by the drop, where the others are replaced.
+	cascade.unsettled = new Map();
 	dropCache(cascade);
 	cascade.droppedStyles = [];
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
 	// The answers this styling is given are not ones the page's was.
 	cascade.hasAsked = new WeakMap();
-	const differences: string[] = [];
-	for (const [element, values] of before) {
-		for (const [property, value] of values) {
-			const now = getComputedValue(element, property);
-			if (now !== value) {
-				differences.push(
-					`${element.localName}${element.id ? `#${element.id}` : ""} ` +
-						`${property} ${JSON.stringify(value)}, from nothing ${
-							JSON.stringify(now)
-						}`,
-				);
-			}
-		}
+	clearLastRead();
+	try {
+		read();
+	} finally {
+		Object.assign(cascade, kept);
+		clearLastRead();
 	}
-	Object.assign(cascade, kept);
-	if (differences.length > 0) {
-		throw new Error(
-			`A style differs from one from nothing at ${
-				differences.slice(0, 8).join("; ")
-			}`,
+}
+
+// A style read by the page is what styling from nothing comes to then,
+// whatever was written and read before it. The frame's check sees only
+// the styles standing at a frame, and only as of the frame's time.
+function checkReadFromScratch(
+	cascade: Cascade,
+	element: Element,
+	property: string,
+	value: string,
+): void {
+	if (
+		cascade.checkingRead ||
+		cascade.batching ||
+		cascade.layout.inPass ||
+		cascade.appendedRules.length > 0 ||
+		cascade.rootsPending !== null ||
+		getPseudoHost(element) !== null ||
+		!element.isConnected ||
+		isTransitioning(cascade, element)
+	) {
+		return;
+	}
+	cascade.checkingRead = true;
+	let now = value;
+	try {
+		styleFromNothing(cascade, () => {
+			now = getComputedValue(element, property);
+		});
+	} finally {
+		cascade.checkingRead = false;
+	}
+	if (now !== value) {
+		throw createInvariantError(
+			`A style read differs from one from nothing at ${
+				element.localName
+			}${element.id ? `#${element.id}` : ""} ${property} ${
+				JSON.stringify(value)
+			}, from nothing ${JSON.stringify(now)}`,
 		);
 	}
 }
@@ -10791,6 +11386,7 @@ function dropCache(cascade: Cascade): void {
 		),
 	];
 	cascade.computedStyleCache = new WeakMap();
+	cascade.unsettled.clear();
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
 	cascade.listNumberings = new WeakMap();
@@ -10892,12 +11488,23 @@ function chainStateChange(
 		}
 	}
 	const hasRules = hasStateRules(cascade, state);
+	let traced: TracedChange[] | null = null;
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			traced = getTracedStateChanges(cascade.trace, changed, [state]);
+		}
+	}
 	apply();
 	for (const node of changed) {
 		invalidateForState(cascade, node, [state]);
 	}
 	if (hasRules) {
 		restyleHasStateAnchors(cascade, changed);
+	}
+	if (import.meta.litest) {
+		if (traced !== null) {
+			cascade.trace!.unchecked.push(...traced);
+		}
 	}
 }
 
@@ -11021,6 +11628,7 @@ function getPseudoDeclaration(
 	element: Element,
 	pseudoElement: string,
 ): PseudoStyleDeclaration {
+	settleAbove(cascade, element);
 	const cached = cascade.pseudoElementStyleCache
 		.get(element)?.get(pseudoElement);
 	if (cached) {
@@ -11544,7 +12152,7 @@ function refreshCounters(cascade: Cascade): void {
 			}
 		}
 		if (changed) {
-			invalidateElementCaches(cascade, element);
+			markStale(cascade, element);
 			attachPseudoElementsToElement(cascade, element);
 		}
 	}
@@ -12550,10 +13158,10 @@ function tickTransitions(cascade: Cascade): void {
 		if (byPseudo.size === 0) {
 			cascade.activeTransitions.delete(element);
 		}
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 		if (inherited && !disconnected) {
 			for (const descendant of flatDescendants(element)) {
-				invalidateElementCaches(cascade, descendant, !paintOnly);
+				markStale(cascade, descendant, !paintOnly);
 			}
 		}
 	}
@@ -12793,7 +13401,7 @@ function dropDocumentSheets(
 		if (under) {
 			invalidateSubtree(cascade, element);
 		} else {
-			invalidateElementCaches(cascade, element);
+			markStale(cascade, element);
 			attachPseudoElementsToElement(cascade, element);
 		}
 	}
@@ -12804,11 +13412,8 @@ function dropDocumentSheets(
 
 function namesHover(rule: ParsedCSSRule): boolean {
 	const complex = getComplex(rule);
-	const written: CompiledCompound[] = [];
-	for (let index = 0; index < complex.compounds.length; index++) {
-		written.push(...getWrittenCompounds(complex, index));
-	}
-	return getPseudoClassNames(written).includes("hover");
+	return complex.compounds.some((_compound, index) =>
+		getCompoundRead(complex, index).tested.includes("hover"));
 }
 
 // What the rules match, as restyleForFreshRules finds it, or null for
@@ -12956,6 +13561,14 @@ const UNTOUCHED = 0;
 const RESTYLED_PSEUDO = 1;
 const RESTYLED = 2;
 const RESTYLED_UNDER = 3;
+// With everything under it matched again: a rule through a pseudo-element
+// may style another element there, a part or what a slot was given.
+const RESTYLED_THROUGH = 4;
+
+function styledThroughPseudo(complex: CompiledComplex): boolean {
+	return complex.pseudoElement !== null ||
+		complex.compounds.some((compound) => compound.pseudoElement !== null);
+}
 
 // Which rules a walk asks about, and how it learns whether one matches.
 interface RuleChange {
@@ -13049,7 +13662,8 @@ function getKeyHolderTest(
 	const tags = new Set<string>();
 	let root = false;
 	for (const rule of rules) {
-		const key = getSubjectKey(rule);
+		const filing = getRuleFiling(getComplex(rule));
+		const key = filing.subjectKey;
 		if (key !== undefined) {
 			if (key === ":root") {
 				root = true;
@@ -13062,10 +13676,7 @@ function getKeyHolderTest(
 			}
 			continue;
 		}
-		const tag = getSubjectTag(rule);
-		const alternatives = tag === undefined
-			? getSubjectTagAlternatives(getComplex(rule))
-			: [tag];
+		const alternatives = filing.subjectTags;
 		if (alternatives === null) {
 			return null;
 		}
@@ -13191,15 +13802,15 @@ function restyleWhereRulesMatch(
 			parentChanged !== null &&
 			inheritsChanged(element, lists.own, parentChanged)
 		) {
-			return RESTYLED_UNDER;
-		}
-		if (parentChanged?.has("display")) {
+			verdict = RESTYLED_UNDER;
+		} else if (parentChanged?.has("display")) {
 			verdict = RESTYLED;
 			if (getDeclaredDisplay(element) === "contents") {
 				if (isSlot(element)) {
-					return RESTYLED_UNDER;
+					verdict = RESTYLED_UNDER;
+				} else {
+					changed.add("display");
 				}
-				changed.add("display");
 			}
 		}
 		for (const rule of among(lists.own)) {
@@ -13207,10 +13818,13 @@ function restyleWhereRulesMatch(
 				getComplex(rule).pseudoElement !== null ||
 				change.matches(element, rule, isRuleMatch)
 			) {
-				verdict = Math.max(verdict, reach(rule));
-				if (verdict === RESTYLED_UNDER) {
-					return verdict;
+				const reached = reach(rule);
+				if (
+					reached === RESTYLED_UNDER && styledThroughPseudo(getComplex(rule))
+				) {
+					return RESTYLED_THROUGH;
 				}
+				verdict = Math.max(verdict, reached);
 				if (getComplex(rule).pseudoElement === null) {
 					for (const property in rule.block.declarations) {
 						for (const name of getLonghandNames(property)) {
@@ -13218,7 +13832,7 @@ function restyleWhereRulesMatch(
 						}
 					}
 					if ("display" in rule.block.declarations && isSlot(element)) {
-						return RESTYLED_UNDER;
+						verdict = RESTYLED_UNDER;
 					}
 				}
 			}
@@ -13256,7 +13870,7 @@ function restyleWhereRulesMatch(
 			parentChanged,
 			changed,
 		);
-		const earlier = verdict === RESTYLED_UNDER
+		const earlier = verdict === RESTYLED_THROUGH
 			? null
 			: change.earlier(element, host);
 		const before = earlier === null
@@ -13270,6 +13884,11 @@ function restyleWhereRulesMatch(
 		[top, topHost, null],
 	];
 	let restyled = false;
+	// The elements whose restyle reaches what is under them through what
+	// they pass down, walked once every element has been judged: an
+	// element under one keeps the rules it matched unless it was restyled
+	// for itself.
+	const passing: Element[] = [];
 	const pushChildren = (
 		parent: ParentNode,
 		host: Element | null,
@@ -13289,7 +13908,7 @@ function restyleWhereRulesMatch(
 		const verdict = judge(element, host, parentChanged, changed);
 		restyled ||= verdict !== UNTOUCHED;
 		if (found !== undefined) {
-			if (verdict === RESTYLED_UNDER) {
+			if (verdict >= RESTYLED_UNDER) {
 				found.push([element, true]);
 				continue;
 			}
@@ -13298,19 +13917,28 @@ function restyleWhereRulesMatch(
 			}
 		} else if (
 			// Everything restyles, as cheaply as a full parse leaves it.
-			element === cascade.document.documentElement && verdict === RESTYLED_UNDER
+			element === cascade.document.documentElement && verdict >= RESTYLED_UNDER
 		) {
 			dropCache(cascade);
 			cascade.layout.invalidate(element);
 			attachPseudoElements(cascade);
 			return null;
 		}
-		if (found === undefined && verdict === RESTYLED_UNDER) {
+		if (found === undefined && verdict === RESTYLED_THROUGH) {
 			invalidateSubtree(cascade, element, notifyLayout);
 			continue;
 		}
+		if (found === undefined && verdict === RESTYLED_UNDER) {
+			passing.push(element);
+			pushChildren(element, host, null);
+			const shadow = getShadowRoot(element);
+			if (shadow !== null) {
+				pushChildren(shadow, element, null);
+			}
+			continue;
+		}
 		if (found === undefined && verdict !== UNTOUCHED) {
-			invalidateElementCaches(cascade, element, notifyLayout);
+			markStale(cascade, element, notifyLayout);
 			if (notifyLayout) {
 				attachPseudoElementsToElement(cascade, element);
 			}
@@ -13329,6 +13957,11 @@ function restyleWhereRulesMatch(
 		if (shadow !== null) {
 			pushChildren(shadow, element, passed);
 		}
+	}
+	// A slot's display is contents, so the boxes made of what it was given
+	// follow the display above it.
+	for (const element of passing) {
+		restyleInherited(cascade, element, {notifyLayout, boxes: isSlot(element)});
 	}
 	return restyled;
 }
@@ -13376,44 +14009,30 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	const byAttribute: Array<
 		{compound: CompiledCompound; required: RequiredKeys}
 	> = [];
-	// A :has() argument's own compounds test what is under or beside the
-	// anchor, whose class changes its anchors answer for.
-	const ofHas = new Set<CompiledCompound>();
 	let opaque = rule.scopes !== undefined;
-	for (let index = 0; index < complex.compounds.length; index++) {
-		const own = complex.compounds[index];
-		const onOwn = new Set<CompiledCompound>([own]);
-		collectSameElementCompounds(own, onOwn);
-		let ownByAttribute = false;
-		for (const compound of getWrittenCompounds(complex, index)) {
-			for (const name of compound.classes) {
-				classes.add(name);
-			}
-			if (compound.attributes.includes("class")) {
-				if (onOwn.has(compound)) {
-					if (!ownByAttribute) {
-						ownByAttribute = true;
-						byAttribute.push({compound: own, required: getRequiredKeys(own)});
-					}
-				} else if (!ofHas.has(compound)) {
-					opaque = true;
+	const last = complex.compounds.length - 1;
+	for (const [index, own] of complex.compounds.entries()) {
+		const places = getSiblingPlaces(own);
+		// What is written after the pseudo-element is asked of it.
+		const asked = index === last ? getAskedPlaces(complex.pseudoElement) : null;
+		const beyond = asked === null
+			? places.beyond
+			: [...places.beyond, ...asked.self, ...asked.beyond];
+		if (places.self.includes("[class]")) {
+			byAttribute.push({compound: own, required: getRequiredKeys(own)});
+		}
+		opaque ||=
+			beyond.includes("[class]") ||
+			((places.bits | (asked?.bits ?? 0)) & THROUGH_SLOTTED) !== 0;
+		for (const read of asked === null ? [places] : [places, asked]) {
+			for (const key of read.names) {
+				if (key.startsWith(".")) {
+					classes.add(key.slice(1));
 				}
 			}
-			opaque ||= compound.pseudoElement?.name === "slotted";
-			for (const {name, args} of compound.pseudoClasses) {
-				if (name === "has" || (name.startsWith("nth-") && args.length > 0)) {
-					for (const argument of args) {
-						for (const inner of argument.compounds) {
-							if (name === "has") {
-								ofHas.add(inner);
-							}
-							for (const nested of getNestedCompounds(inner)) {
-								for (const className of nested.classes) {
-									kept.add(className);
-								}
-							}
-						}
-					}
+			for (const key of read.kept) {
+				if (key.startsWith(".")) {
+					kept.add(key.slice(1));
 				}
 			}
 		}
@@ -13421,32 +14040,6 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	tests = {classes, opaque, kept, byAttribute};
 	ruleClassTests.set(rule, tests);
 	return tests;
-}
-
-// The compounds :is(), :where() and :not() arguments of one compound
-// test on the element it does: those with no combinator.
-function collectSameElementCompounds(
-	compound: CompiledCompound,
-	into: Set<CompiledCompound>,
-): void {
-	for (const {name, args} of compound.pseudoClasses) {
-		if (
-			name !== "is" && name !== "where" && name !== "not" && name !== "matches"
-		) {
-			continue;
-		}
-		for (const argument of args) {
-			if (
-				argument.compounds.length === 1 && argument.combinators.length === 0
-			) {
-				const inner = argument.compounds[0];
-				if (inner.pseudoElement === null) {
-					into.add(inner);
-					collectSameElementCompounds(inner, into);
-				}
-			}
-		}
-	}
 }
 
 // Whether the element could be the one a compound requires, by what no
@@ -13685,7 +14278,7 @@ function invalidateSubtree(
 		node !== null;
 		node = nextElementUnder(node, element)
 	) {
-		invalidateElementCaches(cascade, node, notifyLayout);
+		markStale(cascade, node, notifyLayout);
 		if (notifyLayout) {
 			if (reattach || node === element || cascade.counterUsers.has(node)) {
 				attachPseudoElementsToElement(cascade, node);
@@ -13728,6 +14321,379 @@ function invalidateSubtree(
 	}
 }
 
+// The element's style resolved again under `rules`, or null when that is
+// the style it holds: the same shared values, and the same values of its
+// own among those something read.
+function computeChangedStyle(
+	cascade: Cascade,
+	element: Element,
+	before: Slots<ComputedStyleDeclaration>,
+	rules: CascadedRule[],
+): Slots<ComputedStyleDeclaration> | null {
+	const fresh = createComputedSlots(cascade, element, rules);
+	// It stands where the style before it stood: the caller walks what is
+	// under the element for whatever differs, so the one after is as good
+	// to compare a later restyle with.
+	fresh.madeAt = before.madeAt;
+	fresh.placesRead = before.placesRead;
+	if (
+		!cascade.currentDeclarations.has(before) ||
+		!holdSameValues(before.resolved, fresh.resolved) ||
+		isTransitioning(cascade, element)
+	) {
+		return fresh;
+	}
+	// Its own values read the cache for the element, so the fresh style
+	// stands in it while they resolve.
+	const cache = cascade.computedStyleCache;
+	let same = true;
+	cache.set(element, fresh);
+	forgetLastRead(element);
+	for (const property of OWN_LONGHANDS) {
+		const was = before.own.get(property);
+		if (was !== undefined && fresh._baseValue(property) !== was) {
+			same = false;
+			break;
+		}
+	}
+	forgetLastRead(element);
+	if (cascade.computedStyleCache !== cache) {
+		return fresh;
+	}
+	cache.set(element, before);
+	return same ? null : fresh;
+}
+
+// Whether the style passes other values down than the one before it, or
+// makes other boxes of its children.
+function changesInheritance(
+	before: Slots<ComputedStyleDeclaration>,
+	fresh: Slots<ComputedStyleDeclaration>,
+): boolean {
+	return fresh.resolved !== before.resolved || changesDisplay(before, fresh);
+}
+
+function changesDisplay(
+	before: Slots<ComputedStyleDeclaration>,
+	fresh: Slots<ComputedStyleDeclaration>,
+): boolean {
+	const was = before.own.get("display");
+	// One never read of this style may have been read of the one before
+	// it, and boxes made by it.
+	return was === undefined
+		? !holdSameValues(before.resolved, fresh.resolved)
+		: fresh._baseValue("display") !== was;
+}
+
+// The elements that inherit from the element: its children, but those a
+// slot took, the top of its shadow tree, and what a slot was given.
+function forEachInheritor(
+	element: Element,
+	visit: (child: Element) => void,
+): void {
+	for (
+		let child = element.firstElementChild;
+		child !== null;
+		child = child.nextElementSibling
+	) {
+		if (flatParentElement(child) === element) {
+			visit(child as Element);
+		}
+	}
+	const root = getShadowRoot(element);
+	for (
+		let child = root?.firstElementChild ?? null;
+		child !== null;
+		child = child.nextElementSibling
+	) {
+		visit(child as Element);
+	}
+	if (getHTMLLocalName(element) === "slot") {
+		for (const child of flatChildren(element)) {
+			if (
+				getNodeType(child as unknown as Node) === ELEMENT_NODE &&
+				child.parentNode !== (element as unknown as typeof child.parentNode) &&
+				flatParentElement(child) === element
+			) {
+				visit(child as unknown as Element);
+			}
+		}
+	}
+}
+
+interface InheritedRestyle {
+	notifyLayout: boolean;
+	reattach: boolean;
+	// The elements restyled, kept while some element's content reads a
+	// counter.
+	restyled: Set<Element> | null;
+}
+
+// The element restyles for a change of its own that reaches what is under
+// it only through what it passes down: a value they inherit, or a display
+// that makes other boxes of its children. Each element under it keeps the
+// rules it matched, and one whose style comes to what it was keeps that
+// style, with everything under it. With `soft`, the element itself is
+// matched again and kept when nothing came of it: when its style is next
+// read, and until then the style is marked unsettled. Marking it again
+// costs nothing, where a list matched every item again for each one
+// appended.
+function restyleInherited(
+	cascade: Cascade,
+	element: Element,
+	{
+		notifyLayout = true,
+		reattach = true,
+		soft = false,
+		under = true,
+		boxes = false,
+		settling = false,
+	}: {
+		notifyLayout?: boolean;
+		reattach?: boolean;
+		soft?: boolean;
+		// Whether anything under the element is reached at all.
+		under?: boolean;
+		// Whether the boxes made of the element's children may have changed
+		// though its own style has not, as under a display above an element
+		// whose display is contents.
+		boxes?: boolean;
+		// Whether the soft restyle is the read it waited for.
+		settling?: boolean;
+	} = {},
+): void {
+	parseStylesheetsIfStale(cascade);
+	if (soft && !settling) {
+		restyleParts(cascade, element);
+	}
+	// As dropping a style does, before anything is matched: once in a
+	// batch, whose changes are all made before any element is restyled.
+	// The answers a waiting element is given were asked since it was left.
+	if (!settling && !cascade.answersCurrent) {
+		cascade.hasResults = null;
+		cascade.answersCurrent = cascade.batching;
+	}
+	let before = cascade.computedStyleCache.get(element);
+	let waiting = cascade.unsettled.get(element);
+	// A style made since the change it is compared across says nothing of
+	// what is under the element, which is walked as under one never read.
+	if (
+		before !== undefined &&
+		before.madeAt >= Math.min(cascade.changedSince, waiting?.since ?? Infinity)
+	) {
+		before = undefined;
+	}
+	let fresh: Slots<ComputedStyleDeclaration> | null = null;
+	// Layout has read the styles of the pass it is in.
+	if (before !== undefined && !settling && !cascade.layout.inPass) {
+		if (!soft) {
+			markStale(cascade, element, notifyLayout);
+			waiting = cascade.unsettled.get(element);
+		}
+		if (waiting === undefined) {
+			// Outside a batch the change is the one being heard of now, and
+			// every style made from here on is of the document after it.
+			cascade.unsettled.set(element, {
+				since: cascade.batching ? cascade.changedSince : ++cascade.revision,
+				under,
+				stale: false,
+				notified: false,
+				notifyLayout,
+				boxes,
+			});
+		} else {
+			waiting.under ||= under;
+			waiting.notifyLayout ||= notifyLayout;
+			waiting.boxes ||= boxes;
+		}
+		if (import.meta.litest) {
+			if (cascade.trace !== null) {
+				cascade.trace.restyled.add(element);
+			}
+		}
+		clearLastRead();
+		return;
+	}
+	if (import.meta.litest) {
+		if (!settling) {
+			cascade.replacing++;
+			try {
+				restyleInherited(cascade, element, {
+					notifyLayout,
+					reattach,
+					soft,
+					under,
+					boxes,
+					settling: true,
+				});
+			} finally {
+				cascade.replacing--;
+			}
+			return;
+		}
+	}
+	let stale = false;
+	if (waiting !== undefined) {
+		cascade.unsettled.delete(element);
+		under ||= waiting.under;
+		stale = waiting.stale;
+	}
+	if (soft && before !== undefined && !stale) {
+		const rules = getCascadeRules(cascade, element);
+		const places = cascade.placesRead;
+		fresh = computeChangedStyle(cascade, element, before, rules);
+		// The match is this one, whichever style stands for it.
+		(fresh ?? before).placesRead = places;
+		if (fresh === null && !pseudoRulesTestSiblings(cascade, element)) {
+			return;
+		}
+	}
+	const cache = cascade.computedStyleCache;
+	dropStyle(cascade, element, notifyLayout);
+	if (
+		fresh !== null &&
+		cascade.computedStyleCache === cache &&
+		!cache.has(element)
+	) {
+		installComputedSlots(cascade, element, fresh);
+	}
+	if (notifyLayout) {
+		attachPseudoElementsToElement(cascade, element);
+	}
+	if (!under) {
+		return;
+	}
+	const restyle: InheritedRestyle = {
+		notifyLayout,
+		reattach,
+		restyled: notifyLayout && cascade.counterUsers.size > 0 ? new Set() : null,
+	};
+	let display = true;
+	if (before !== undefined && cascade.computedStyleCache === cache) {
+		const after = computedSlotsFor(cascade, element);
+		if (!boxes && !changesInheritance(before, after)) {
+			return;
+		}
+		display = boxes || changesDisplay(before, after);
+	}
+	forEachInheritor(element, (child) => {
+		restyleInheritor(cascade, child, display, restyle);
+	});
+	// A counter the element changed renumbers the content of those under
+	// it that read one, whatever their styles came to.
+	if (restyle.restyled !== null) {
+		for (const user of [...cascade.counterUsers.keys()]) {
+			if (!restyle.restyled.has(user) && isFlatDescendant(user, element)) {
+				attachPseudoElementsToElement(cascade, user);
+			}
+		}
+	}
+}
+
+function isFlatDescendant(element: Element, ancestor: Element): boolean {
+	for (
+		let node = flatParentElement(element);
+		node !== null;
+		node = flatParentElement(node)
+	) {
+		if (node === ancestor) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// `display` says whether the boxes the parent makes of its children may
+// have changed, which passes through an element whose display is contents.
+function restyleInheritor(
+	cascade: Cascade,
+	element: Element,
+	display: boolean,
+	restyle: InheritedRestyle,
+): void {
+	const before = cascade.computedStyleCache.get(element);
+	let passesDisplay = true;
+	// A style the cascade no longer vouches for matched its rules before
+	// they changed, and one waiting to be matched again may match others:
+	// resolving it under the rules it holds would settle it midway, and
+	// then put the style before back over the one that made.
+	if (
+		before !== undefined &&
+		cascade.currentDeclarations.has(before) &&
+		!(cascade.unsettled.size > 0 && cascade.unsettled.has(element))
+	) {
+		const fresh = computeChangedStyle(
+			cascade,
+			element,
+			before,
+			before.cssRules,
+		);
+		if (fresh === null) {
+			if (
+				!display ||
+				computedSlotsFor(cascade, element)._baseValue("display") !== "contents"
+			) {
+				return;
+			}
+		} else {
+			const cache = cascade.computedStyleCache;
+			dropStyle(cascade, element, restyle.notifyLayout);
+			if (cascade.computedStyleCache === cache && !cache.has(element)) {
+				installComputedSlots(cascade, element, fresh);
+				passesDisplay =
+					changesDisplay(before, fresh) ||
+					(display && fresh._baseValue("display") === "contents");
+			}
+			reattachInheritor(cascade, element, restyle);
+		}
+	} else {
+		dropStyle(cascade, element, restyle.notifyLayout);
+		reattachInheritor(cascade, element, restyle);
+	}
+	forEachInheritor(element, (child) => {
+		restyleInheritor(cascade, child, passesDisplay, restyle);
+	});
+}
+
+function reattachInheritor(
+	cascade: Cascade,
+	element: Element,
+	restyle: InheritedRestyle,
+): void {
+	restyle.restyled?.add(element);
+	if (!restyle.notifyLayout) {
+		return;
+	}
+	if (restyle.reattach || cascade.counterUsers.has(element)) {
+		attachPseudoElementsToElement(cascade, element);
+	} else {
+		attachMarkerToElement(cascade, element);
+	}
+}
+
+// Whether a rule for one of the element's pseudo-elements reads its
+// siblings or children, so that it may match otherwise while the
+// element's own names stay as they are.
+function pseudoRulesTestSiblings(cascade: Cascade, element: Element): boolean {
+	if (cascade.pseudoRulesByType.size === 0) {
+		return false;
+	}
+	// A rule through a part reaches only an element that is one.
+	if (hasAttributeByName(element, "part")) {
+		return true;
+	}
+	const candidates = getPseudoCandidates(cascade, element).get("")!;
+	// Filed with the names of the pseudo-elements, which "~" is not.
+	return narrowCandidates(candidates, "~", (rule) => {
+		const complex = getComplex(rule);
+		return complex.host ||
+			rule.scopes !== undefined ||
+			isOfSlotted(rule) ||
+			complex.compounds.some((_compound, index) =>
+				readsSiblings(complex, index, getCompoundRead(complex, index)));
+	}).length > 0;
+}
+
 // The last element in tree order under `node`, or `node` itself.
 function lastElementUnder(node: Element): Element {
 	let last = node;
@@ -13755,29 +14721,12 @@ function nextElementUnder(node: Element, root: Element): Element | null {
 }
 
 function invalidateElement(cascade: Cascade, element: Element): void {
-	// A computed style an author still holds is the one this cache handed
-	// out, so it is told the cascade changed rather than merely dropped.
-	const dropped = cascade.computedStyleCache.get(element);
-	if (dropped) {
-		cascade.currentDeclarations.delete(dropped);
-		storeTransitionFallback(
-			cascade,
-			element,
-			"",
-			dropped.own,
-			dropped.resolved,
-		);
-	}
-	cascade.computedStyleCache.delete(element);
-	forgetLastRead(element);
-	cascade.hasResults = null;
-	const hadPseudoStyles = dropPseudoStyles(cascade, element);
 	// A style change can flip display: contents, which moves the node's
 	// flat-tree BOX parent, so every box enumeration is stale. A change
 	// layout sees repaints what it moves. The element's own rows repaint
 	// for one it does not.
 	cascade.layout.invalidateFrame(false);
-	recordRestyle(cascade, element, dropped, hadPseudoStyles);
+	markStale(cascade, element, false);
 }
 
 // Whether the element had pseudo-element styles, which become the
@@ -13862,6 +14811,9 @@ function invalidateChildren(
 	const index = getSiblingRuleIndex(cascade, element);
 	if (index !== undefined && namesSibling(index.empty, element)) {
 		invalidateSibling(cascade, element);
+		if (namesSibling(index.emptyBeside, element)) {
+			invalidateLaterSiblings(cascade, element);
+		}
 	}
 	let child = from === null || index !== undefined
 		? element.firstElementChild
@@ -13890,12 +14842,12 @@ function invalidateChildren(
 			}
 		}
 		const restyle = (element: Element): void => {
-			if (namesSibling(index.fromEndDescendants, element)) {
-				invalidateSubtree(cascade, element);
-			} else {
-				invalidateElementCaches(cascade, element);
-				attachPseudoElementsToElement(cascade, element);
-			}
+			restyleSibling(
+				cascade,
+				index,
+				element,
+				namesSibling(index.fromEndDescendants, element),
+			);
 		};
 		if (before !== null && namesSibling(index.lastChild, before as Element)) {
 			restyle(before as Element);
@@ -13922,12 +14874,12 @@ function invalidateChildren(
 			if (after.has(child as Element)) {
 				invalidateSibling(cascade, child as Element);
 			} else if (namesSibling(index.structural, child as Element)) {
-				if (namesSibling(index.structuralDescendants, child as Element)) {
-					invalidateSubtree(cascade, child as Element);
-				} else {
-					invalidateElementCaches(cascade, child as Element);
-					attachPseudoElementsToElement(cascade, child as Element);
-				}
+				restyleSibling(
+					cascade,
+					index,
+					child as Element,
+					namesSibling(index.structuralDescendants, child as Element),
+				);
 			}
 		}
 		return;
@@ -14042,7 +14994,7 @@ function earlierChild(
 function invalidateLaterSiblings(
 	cascade: Cascade,
 	element: Element,
-	targets: readonly RequiredKeys[] | null = null,
+	targets: readonly ElementKeys[] | null = null,
 ): void {
 	if (!getSiblingRuleIndex(cascade, element)?.reachesSiblings) {
 		return;
@@ -14066,12 +15018,30 @@ function invalidateSibling(cascade: Cascade, element: Element): void {
 	if (index === undefined || !namesSibling(index.tested, element)) {
 		return;
 	}
-	if (namesSibling(index.descendants, element)) {
+	restyleSibling(
+		cascade,
+		index,
+		element,
+		namesSibling(index.descendants, element),
+	);
+}
+
+// A sibling-tested compound could name the element, whose own names are
+// as they were: it is matched again, and restyles when that comes to
+// another style. With `under`, a rule of such a compound reaches what is
+// under the element, by selecting there or through what the element
+// passes down.
+function restyleSibling(
+	cascade: Cascade,
+	index: SiblingRuleIndex,
+	element: Element,
+	under: boolean,
+): void {
+	if (under && namesSibling(index.selectsUnder, element)) {
 		invalidateSubtree(cascade, element);
-		return;
+	} else {
+		restyleInherited(cascade, element, {soft: true, under});
 	}
-	invalidateElementCaches(cascade, element);
-	attachPseudoElementsToElement(cascade, element);
 }
 
 interface SiblingRuleIndex {
@@ -14088,6 +15058,9 @@ interface SiblingRuleIndex {
 	// or goes.
 	tested: SiblingKeys;
 	descendants: SiblingKeys;
+	// Of those, the ones a rule selects under, where the rest only pass
+	// down what the rule declares.
+	selectsUnder: SiblingKeys;
 	fromEnd: SiblingKeys;
 	// Compounds testing only whether nothing follows them, :last-child and
 	// :only-child: of the children before a change, only the one right
@@ -14123,8 +15096,10 @@ interface SiblingRuleIndex {
 	// sibling changes what those before it match too.
 	anchorsFromEnd: boolean;
 	// What a compound testing :empty could name, the one test of an
-	// element its children coming or going can change.
+	// element its children coming or going can change. And of those, the
+	// ones before a sibling combinator, whose later siblings read it.
 	empty: SiblingKeys;
+	emptyBeside: SiblingKeys;
 }
 
 // The index of the tree whose rules could match the element: its shadow
@@ -14161,6 +15136,7 @@ function copySiblingRuleIndex(
 		reachesSiblings: index?.reachesSiblings ?? false,
 		tested: copySiblingKeys(index?.tested),
 		descendants: copySiblingKeys(index?.descendants),
+		selectsUnder: copySiblingKeys(index?.selectsUnder),
 		fromEnd: copySiblingKeys(index?.fromEnd),
 		lastChild: copySiblingKeys(index?.lastChild),
 		fromEndDescendants: copySiblingKeys(index?.fromEndDescendants),
@@ -14173,6 +15149,7 @@ function copySiblingRuleIndex(
 		anchorsUnder: [...index?.anchorsUnder ?? []],
 		anchorsFromEnd: index?.anchorsFromEnd ?? false,
 		empty: copySiblingKeys(index?.empty),
+		emptyBeside: copySiblingKeys(index?.emptyBeside),
 	};
 }
 
@@ -14555,6 +15532,7 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 	if (cascade === undefined) {
 		return null;
 	}
+	settleAbove(cascade, element);
 	let used = cascade.usedAppearances.get(element);
 	if (used !== undefined) {
 		return used;
@@ -14565,11 +15543,21 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 	}
 	parseStylesheetsIfStale(cascade);
 	cascade.resolvingAppearances.add(element);
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			cascade.trace.reads?.push(element, "appearance");
+		}
+	}
 	let rules: ParsedCSSRule[];
 	try {
 		rules = getMatchingRules(cascade, element);
 	} finally {
 		cascade.resolvingAppearances.delete(element);
+		if (import.meta.litest) {
+			if (cascade.trace !== null) {
+				cascade.trace.reads?.push(element, "appearance read");
+			}
+		}
 	}
 	const read = (): string => _(new ComputedStyleDeclaration(element, rules))
 		._computedValue("appearance");
@@ -14615,7 +15603,7 @@ function ruleShowsFocus(rule: ParsedCSSRule): boolean {
 		shows =
 			complex.pseudoElement === null &&
 			complex.compounds.some((_compound, index) =>
-				getPseudoClassNames(getWrittenCompounds(complex, index))
+				getCompoundRead(complex, index).tested
 					.some((name) => FOCUS_PSEUDO_CLASSES.has(name))) &&
 			Object.keys(rule.block.declarations)
 				.some((property) => FOCUS_PAINTED.test(property));
@@ -14693,12 +15681,12 @@ function settleAppearances(cascade: Cascade): void {
 		if (!control.isConnected || getUsedAppearance(control) === was) {
 			continue;
 		}
-		invalidateElementCaches(cascade, control);
+		markStale(cascade, control);
 		attachPseudoElementsToElement(cascade, control);
 		const shadow = getShadowRoot(control);
 		if (shadow !== null) {
 			for (const part of shadow.querySelectorAll("*")) {
-				invalidateElementCaches(cascade, part);
+				markStale(cascade, part);
 				attachPseudoElementsToElement(cascade, part);
 			}
 		}
@@ -14706,15 +15694,107 @@ function settleAppearances(cascade: Cascade): void {
 	}
 }
 
-function invalidateElementCaches(
+// The element's style is dropped before it is next read, whatever its
+// rules come to. Layout, paint and the counters hear of it now.
+function markStale(
 	cascade: Cascade,
 	element: Element,
 	notifyLayout = true,
 ): void {
-	// The one place an element's computed style goes stale, so the one
-	// place layout, which measured it under the style being dropped, is
-	// notified, unless the caller knows nothing layout reads changed.
+	restyleParts(cascade, element);
+	const style = cascade.computedStyleCache.get(element);
+	// Layout has read the styles of the pass it is in.
+	if (style === undefined || cascade.layout.inPass) {
+		if (import.meta.litest) {
+			cascade.replacing++;
+		}
+		try {
+			dropStyle(cascade, element, notifyLayout);
+		} finally {
+			if (import.meta.litest) {
+				cascade.replacing--;
+			}
+		}
+		return;
+	}
 	if (notifyLayout) {
+		cascade.layout.styleInvalidated(element);
+	}
+	if (import.meta.litest) {
+		if (cascade.trace !== null) {
+			cascade.trace.restyled.add(element);
+		}
+	}
+	recordRestyle(
+		cascade,
+		element,
+		style,
+		cascade.pseudoElementStyleCache.has(element),
+	);
+	const waiting = cascade.unsettled.get(element);
+	if (waiting === undefined) {
+		cascade.unsettled.set(element, {
+			since: cascade.batching ? cascade.changedSince : ++cascade.revision,
+			under: false,
+			stale: true,
+			notified: notifyLayout,
+			notifyLayout,
+			boxes: false,
+		});
+	} else {
+		waiting.stale = true;
+		waiting.notified ||= notifyLayout;
+	}
+	forgetLastRead(element);
+	cascade.hasResults = null;
+	cascade.counterSets.delete(element);
+	cascade.counterEnds.delete(element);
+	cascade.listNumberings.delete(element);
+	const parent = element.parentElement;
+	if (parent) {
+		cascade.listNumberings.delete(parent);
+	}
+	noteRestyledCounters(cascade, element);
+}
+
+function dropStyle(
+	cascade: Cascade,
+	element: Element,
+	notifyLayout = true,
+): void {
+	if (import.meta.litest) {
+		if (cascade.replacing === 0) {
+			throw createInvariantError(
+				`A style was dropped outside a replacement: <${
+					getLocalName(element)
+				}>`,
+			);
+		}
+	}
+	if (import.meta.litest) {
+		// One left stale was counted as it was left.
+		if (
+			cascade.trace !== null &&
+			cascade.computedStyleCache.has(element) &&
+			!cascade.unsettled.get(element)?.stale
+		) {
+			cascade.trace.restyled.add(element);
+		}
+	}
+	// Layout heard of a style left stale as it was left.
+	let notified = false;
+	const waiting = cascade.unsettled.get(element);
+	if (waiting !== undefined && waiting.stale) {
+		notified = waiting.notified;
+		if (waiting.under) {
+			waiting.stale = false;
+		} else {
+			cascade.unsettled.delete(element);
+		}
+	}
+	// Layout measured the element under the style being dropped, and is
+	// told unless the caller knows nothing layout reads changed.
+	if (notifyLayout && !notified) {
 		cascade.layout.styleInvalidated(element);
 	}
 	// A computed style an author still holds is the one this cache handed
@@ -14756,12 +15836,12 @@ function invalidateElementCaches(
 		// A list's gutter is as wide as its items' markers, which a restyle
 		// of an item can change where a rule styles them.
 		if (
-			notifyLayout &&
+			(notifyLayout || notified) &&
 			cascade.summary.markerRulesExist &&
 			isListElement(parent) &&
 			cascade.computedStyleCache.has(parent)
 		) {
-			invalidateElementCaches(cascade, parent);
+			dropStyle(cascade, parent);
 		}
 	}
 	noteRestyledCounters(cascade, element);
@@ -14917,10 +15997,10 @@ function invalidateEnclosingList(
 			return;
 		}
 
-		invalidateElementCaches(cascade, element);
+		markStale(cascade, element);
 		cascade.layout.invalidate(element);
 		for (const item of Array.from(element.children)) {
-			invalidateElementCaches(cascade, item);
+			markStale(cascade, item);
 		}
 		return;
 	}
@@ -15975,7 +17055,6 @@ function parseNestedRules(
 // ancestors of one.
 interface StateAnchor {
 	anyElement: boolean;
-	host: boolean;
 	// Whether the element's children restyle with it, as a display change
 	// blockifies them.
 	children?: boolean;
@@ -15983,116 +17062,81 @@ interface StateAnchor {
 	// restyle, or null for any.
 	reach?: StateAnchor | null;
 	// Whether the element's descendants restyle with it, as what it
-	// inherits.
+	// inherits, and whether its rule may style another element under it,
+	// as one through a part does.
 	subtree?: boolean;
-	tag: string | null;
-	classes: string[];
-	ids: string[];
-	attributes: string[];
-	// For a compound that names nothing of its own but an :is() or
-	// :where() of several, as `:is(.a, .b):hover`, the keys of each: the
-	// element has one of them.
-	anyOf?: RequiredKeys[];
+	selects?: boolean;
+	// For a state tested on a rule's subject: the rule reaches below it
+	// only through what the subject passes down.
+	passes?: boolean;
+	// The keys of each way the compound can match: the element has every
+	// key of one.
+	ways: ElementKeys[];
 	// The ancestor filter bits of the compounds left of it in the rule.
 	ancestorBits?: Uint32Array;
-	// For a state before a sibling combinator, the keys of the compound
-	// after it, which a later sibling must have to be styled through it.
-	siblingTarget?: RequiredKeys;
+	// For a state before a sibling combinator, the keys of each way the
+	// compound after it can match, one of which a later sibling must have
+	// to be styled through it.
+	siblingTarget?: ElementKeys[];
 }
 
-function getStateAnchor(nested: CompiledCompound[]): StateAnchor {
-	const names = getPseudoClassNames(nested);
-	const keys = getRequiredKeys(nested[0]);
-	const anchor: StateAnchor = {
+function getStateAnchor(
+	complex: CompiledComplex,
+	index: number,
+	read: CompoundRead,
+): StateAnchor {
+	const ways = getKeysByWay(complex, index);
+	return {
 		anyElement:
-			writesNestedCombinator(nested) || names.includes("host-context"),
-		host: names.includes("host"),
-		...keys,
+			ways === null ||
+			holdsCombinator(read) ||
+			read.tested.includes("host-context"),
+		ways: ways ?? [],
 	};
-	if (!namesAnyKey(keys)) {
-		const anyOf = getAlternativeKeys(nested[0]);
-		if (anyOf !== null) {
-			anchor.anyOf = anyOf;
-		}
-	}
-	return anchor;
 }
 
-function namesAnyKey(keys: RequiredKeys): boolean {
+// The keys an element has on each way it can match compound `index`, or
+// null past the bound on ways, and through ::slotted() or ::part(), whose
+// compound's keys are the slot's or the host's.
+function getKeysByWay(
+	complex: CompiledComplex,
+	index: number,
+): ElementKeys[] | null {
+	const compound = complex.compounds[index];
+	const {ways} = getSiblingPlaces(compound);
+	if (
+		ways === null ||
+		compound.origin !== null ||
+		(index === complex.compounds.length - 1 &&
+			(complex.pseudoElement?.name === "slotted" ||
+				complex.pseudoElement?.name === "part"))
+	) {
+		return null;
+	}
+	return ways.map((way) => {
+		const keys: ElementKeys = {tag: null, classes: [], ids: [], attributes: []};
+		for (const key of way.required) {
+			if (key === ":host") {
+				keys.host = true;
+			} else if (key.startsWith(".")) {
+				keys.classes.push(key.slice(1));
+			} else if (key.startsWith("#")) {
+				keys.ids.push(key.slice(1));
+			} else if (key.startsWith("[")) {
+				keys.attributes.push(key.slice(1, -1));
+			} else if (!key.startsWith(":")) {
+				keys.tag ??= key;
+			}
+		}
+		return keys;
+	});
+}
+
+function namesAnyKey(keys: ElementKeys): boolean {
 	return keys.tag !== null ||
 		keys.classes.length > 0 ||
 		keys.ids.length > 0 ||
 		keys.attributes.length > 0;
-}
-
-// The keys of each argument of the compound's first :is() or :where() of
-// several, by its last compound, which is the element's own, or null when
-// one names none.
-function getAlternativeKeys(compound: CompiledCompound): RequiredKeys[] | null {
-	for (const {name, args} of compound.pseudoClasses) {
-		if ((name === "is" || name === "where") && args.length > 1) {
-			const keys = args.map((argument) =>
-				getRequiredKeys(argument.compounds.at(-1)!));
-			return keys.every(namesAnyKey) ? keys : null;
-		}
-	}
-	return null;
-}
-
-const LOGICAL_PSEUDO_CLASSES = new Set([
-	"is",
-	"where",
-	"matches",
-	"not",
-	"-moz-any",
-	"-webkit-any",
-]);
-
-interface PseudoClassPlaces {
-	// Tested on an element other than the one the compound matches: in an
-	// argument's compounds before its last, or in an argument that is not a
-	// logical one, as `of S`. `.r:focus:not(.e .r:active)` tests both on the
-	// element itself.
-	elsewhere: Set<string>;
-	// Tested anywhere but inside :has(), whose anchors restyle for the
-	// states it tests.
-	outsideHas: Set<string>;
-}
-
-function getPseudoClassPlaces(roots: CompiledCompound[]): PseudoClassPlaces {
-	const places: PseudoClassPlaces = {
-		elsewhere: new Set(),
-		outsideHas: new Set(),
-	};
-	const visit = (
-		compound: CompiledCompound,
-		away: boolean,
-		inHas: boolean,
-	): void => {
-		for (const {name, args} of compound.pseudoClasses) {
-			if (!inHas) {
-				places.outsideHas.add(name);
-				if (away) {
-					places.elsewhere.add(name);
-				}
-			}
-			const logical = LOGICAL_PSEUDO_CLASSES.has(name);
-			for (const argument of args) {
-				const last = argument.compounds.length - 1;
-				for (let index = 0; index <= last; index++) {
-					visit(
-						argument.compounds[index],
-						away || !logical || index < last,
-						inHas || name === "has",
-					);
-				}
-			}
-		}
-	};
-	for (const root of roots) {
-		visit(root, false, false);
-	}
-	return places;
 }
 
 // A selector testing one of these on an ancestor affects the ancestor's
@@ -16135,7 +17179,8 @@ const STRUCTURAL_PSEUDO_CLASS = /^(?:nth-|first-|last-|only-|empty)/;
 // What these test of an element its keys, its place among its siblings or
 // a state no attribute holds decide, so a change to an attribute the
 // selector does not name leaves it as it was. :is() and :not() name their
-// arguments' keys with their own.
+// arguments' keys with their own, as :host() and :host-context() do,
+// and a host is one whatever its attributes say.
 const KEYED_PSEUDO_CLASSES = new Set([
 	"is",
 	"where",
@@ -16150,171 +17195,58 @@ const KEYED_PSEUDO_CLASSES = new Set([
 	"focus-visible",
 	"root",
 	"scope",
+	"host",
+	"host-context",
 ]);
 
 function isSiblingCombinator(combinator: Combinator | undefined): boolean {
 	return combinator === "+" || combinator === "~";
 }
 
-// The compound and the compounds in its arguments, at any depth. A class
-// inside :not() or :is() is tested on the element the compound matches,
-// or on one it leads to.
-function getNestedCompounds(compound: CompiledCompound): CompiledCompound[] {
-	const nested = [compound];
-	for (const {args} of compound.pseudoClasses) {
-		for (const argument of args) {
-			for (const inner of argument.compounds) {
-				nested.push(...getNestedCompounds(inner));
-			}
-		}
-	}
-	return nested;
-}
-
-// What compound `index` of a selector names, the pseudo-classes written
-// after the pseudo-element it ends with included.
-function getWrittenCompounds(
-	complex: CompiledComplex,
-	index: number,
-): CompiledCompound[] {
-	const nested = getNestedCompounds(complex.compounds[index]);
-	const after = complex.pseudoElement?.after ?? null;
-	if (index === complex.compounds.length - 1 && after !== null) {
-		nested.push(...getNestedCompounds(after));
-	}
-	return nested;
-}
-
-function getPseudoClassNames(nested: CompiledCompound[]): string[] {
-	const names: string[] = [];
-	for (let index = 0; index < nested.length; index++) {
-		const compound = nested[index];
-		for (const pseudoClass of compound.pseudoClasses) {
-			names.push(pseudoClass.name);
-		}
-	}
-	return names;
-}
-
-// The class, id and attribute keys the compounds name, as `.name`,
-// `#name` and `[name]`.
-function getNamedKeys(nested: CompiledCompound[]): string[] {
-	const keys: string[] = [];
-	for (const compound of nested) {
-		for (const name of compound.classes) {
-			keys.push(`.${name}`);
-		}
-		for (const name of compound.ids) {
-			keys.push(`#${name}`);
-		}
-		for (const name of compound.attributes) {
-			keys.push(`[${name}]`);
-		}
-	}
-	return keys;
-}
-
-// Whether an argument holds a combinator, and so describes elements
-// other than the one the compound matches.
-function writesNestedCombinator(nested: CompiledCompound[]): boolean {
-	return writesArgumentCombinator(nested, true);
-}
-
-function writesCombinatorOutsideHas(nested: CompiledCompound[]): boolean {
-	return writesArgumentCombinator(nested, false);
-}
-
-function writesArgumentCombinator(
-	nested: CompiledCompound[],
-	insideHas: boolean,
-): boolean {
-	for (const compound of nested) {
-		for (const pseudoClass of compound.pseudoClasses) {
-			if (!insideHas && pseudoClass.name === "has") {
-				continue;
-			}
-			for (const argument of pseudoClass.args) {
-				if (writesCombinator(argument)) {
-					return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
-// Whether the keys the compounds name can fail to name the element: some
-// of them sit inside :not(), or inside an argument with combinators of its
-// own, where they describe another element. `:not(.b ~ *)` matches
-// elements with no class at all.
-function describesAnyElement(nested: CompiledCompound[]): boolean {
-	return writesNestedCombinator(nested) ||
-		getPseudoClassNames(nested).includes("not");
-}
-
-// Whether matching compound `index` reads the element's siblings or
-// children: it follows a sibling combinator, or tests a tree-structural
-// pseudo-class or :empty, or holds an argument with a sibling combinator.
-function testsSiblings(
-	complex: CompiledComplex,
-	index: number,
-	nested: CompiledCompound[],
-): boolean {
-	return isSiblingCombinator(complex.combinators[index - 1]) ||
-		testsSiblingsWhereItStands(nested);
-}
-
-// Whether a compound tests its siblings itself, by a pseudo-class or an
-// argument, rather than through the combinator before it.
-function testsSiblingsWhereItStands(nested: CompiledCompound[]): boolean {
-	for (const compound of nested) {
-		for (const pseudoClass of compound.pseudoClasses) {
-			if (STRUCTURAL_PSEUDO_CLASS.test(pseudoClass.name)) {
-				return true;
-			}
-			for (const argument of pseudoClass.args) {
-				for (const combinator of argument.combinators) {
-					if (isSiblingCombinator(combinator)) {
-						return true;
-					}
-				}
-			}
-		}
-	}
-	return false;
-}
-
-interface RequiredKeys {
+interface ElementKeys {
+	// Whether the element is a shadow host.
+	host?: boolean;
 	tag: string | null;
 	classes: string[];
 	ids: string[];
 	attributes: string[];
+}
+
+interface RequiredKeys extends ElementKeys {
 	root: boolean;
 }
 
 // The keys the element a compound matches must have, and whether it must
-// be the root: the compound's own, and those of the last compound of a
-// lone argument of :is() or :where(), which tests the element itself, as
-// nesting writes `.nav a:hover` as `:is(.nav a):hover`. With alternatives,
-// nothing one of them names is required of the element.
+// be the root: those every way it can match has, as the compound's own
+// and those of a lone argument of :is(), which nesting writes `.nav
+// a:hover` with, as `:is(.nav a):hover`. With alternatives, only what all
+// of them name is required of the element.
 function getRequiredKeys(compound: CompiledCompound): RequiredKeys {
 	const required: RequiredKeys = {
-		tag: compound.tag,
-		classes: [...compound.classes],
-		ids: [...compound.ids],
-		attributes: [...compound.attributes],
+		tag: null,
+		classes: [],
+		ids: [],
+		attributes: [],
 		root: false,
 	};
-	for (const {name, args} of compound.pseudoClasses) {
-		if (name === "root") {
+	const ways = getSiblingPlaces(compound).ways;
+	if (ways === null) {
+		return required;
+	}
+	for (const key of ways[0].required) {
+		if (!ways.every((way) => way.required.includes(key))) {
+			continue;
+		}
+		if (key === ":root") {
 			required.root = true;
-		} else if ((name === "is" || name === "where") && args.length === 1) {
-			const inner = getRequiredKeys(args[0].compounds.at(-1)!);
-			required.tag ??= inner.tag;
-			required.classes.push(...inner.classes);
-			required.ids.push(...inner.ids);
-			required.attributes.push(...inner.attributes);
-			required.root ||= inner.root;
+		} else if (key.startsWith(".")) {
+			required.classes.push(key.slice(1));
+		} else if (key.startsWith("#")) {
+			required.ids.push(key.slice(1));
+		} else if (key.startsWith("[")) {
+			required.attributes.push(key.slice(1, -1));
+		} else if (!key.startsWith(":")) {
+			required.tag ??= key;
 		}
 	}
 	return required;
@@ -16337,19 +17269,18 @@ function couldAnchor(element: Element, anchor: StateAnchor): boolean {
 	if (anchor.anyElement) {
 		return true;
 	}
-	if (anchor.host && getShadowRoot(element) === null) {
-		return false;
+	const ways = anchor.ways;
+	for (let index = 0; index < ways.length; index++) {
+		if (hasRequiredKeys(element, ways[index])) {
+			return true;
+		}
 	}
-	return hasRequiredKeys(element, anchor) &&
-		(anchor.anyOf === undefined ||
-			anchor.anyOf.some((keys) => hasRequiredKeys(element, keys)));
+	return false;
 }
 
-function hasRequiredKeys(
-	element: Element,
-	keys: Omit<RequiredKeys, "root">,
-): boolean {
+function hasRequiredKeys(element: Element, keys: ElementKeys): boolean {
 	return (
+		(keys.host !== true || getShadowRoot(element) !== null) &&
 		(keys.tag === null || keys.tag === getLocalName(element)) &&
 		keys.classes.every((name) => getClassTokens(element).has(name)) &&
 		keys.ids.every((id) => element.id === id) &&
@@ -16357,188 +17288,163 @@ function hasRequiredKeys(
 	);
 }
 
-// What sibling-tested compound `index` could name: the keys the element
-// must have, as `.day:not(:last-child)` must have `.day`, or the keys its
-// parent must have when it has none of its own, or failing those, the
-// keys it names anywhere, which describe it unless :not() can turn them
-// on another element. A combinator inside an argument other than :has()'s
-// tests the siblings of other elements, as `:is(.p + .c .e)` tests those
-// of `.c`, which are named by what the argument requires of them. A
-// :has() argument's combinators start from the element itself: the
-// siblings `.a:has(+ .b)` reads are those of an `.a`, and what lies under
-// or above it is the :has() anchors' to restyle.
-function addSiblingKeys(
-	target: SiblingKeys,
+const READS_WHERE_IT_STANDS =
+	SIBLING_BEFORE |
+	SIBLINGS_BEFORE |
+	SIBLING_AFTER |
+	SIBLINGS_AFTER |
+	NO_CHILDREN |
+	ARGUMENT_SIBLING;
+
+const READS_ACROSS_TREES =
+	READS_WHERE_IT_STANDS | HAS_SIBLING | COUNTS_MATCHING;
+
+// What a rule asks of a change among an element's children, filed by
+// the keys of the elements whose siblings matching it reads: from what a
+// run of each compound's tests reads, and the keys each way it can match
+// has.
+function fileSiblingReads(
+	index: SiblingRuleIndex,
 	complex: CompiledComplex,
-	nested: CompiledCompound[],
-	index: number,
+	inherits: boolean,
+	throughPseudo: boolean,
 ): void {
-	if (writesCombinatorOutsideHas(nested)) {
-		if (!addArgumentSiblingKeys(target, complex, index)) {
-			target.universal = true;
-		}
-		return;
-	}
-	const own = getSiblingRequiredKeys(complex.compounds[index]);
-	if (own.length > 0) {
-		for (const key of own) {
-			addKey(target.keys, key);
-		}
-		return;
-	}
-	const keys = getNamedKeys(nested);
-	const tags = nested.flatMap((compound) => compound.tag ?? []);
-	if (!describesAnyElement(nested) && (tags.length > 0 || keys.length > 0)) {
-		for (const key of [...tags, ...keys]) {
-			addKey(target.keys, key);
-		}
-		return;
-	}
-	// Siblings share a parent, so the relation above is the one before
-	// the run of sibling combinators the compound ends.
-	let above = index;
-	while (above > 0 && isSiblingCombinator(complex.combinators[above - 1])) {
-		above--;
-	}
-	const relation = above > 0 ? complex.combinators[above - 1] : undefined;
-	const parent = relation === ">"
-		? getSiblingRequiredKeys(complex.compounds[above - 1])
-		: [];
-	if (parent.length > 0) {
-		for (const key of parent) {
-			addKey(target.parentKeys, key);
-		}
-		return;
-	}
-	if (addArgumentSiblingKeys(target, complex, index)) {
-		return;
-	}
-	const ancestor = relation === " "
-		? getSiblingRequiredKeys(complex.compounds[above - 1])
-		: [];
-	if (ancestor.length > 0) {
-		for (const key of ancestor) {
-			addKey(target.ancestorKeys, key);
-		}
-		return;
-	}
-	target.universal = true;
-}
-
-// The compound before a sibling combinator, by what it requires of its
-// own element, or failing that by its parent's or an ancestor's: never by
-// keys inside an argument, as `:has(.x)` names a descendant and `:is(.a,
-// :lang(en))` an alternative that needs none.
-function addAnchorKeys(
-	target: SiblingKeys,
-	complex: CompiledComplex,
-	index: number,
-): void {
-	const own = getSiblingRequiredKeys(complex.compounds[index]);
-	if (own.length > 0) {
-		for (const key of own) {
-			addKey(target.keys, key);
-		}
-		return;
-	}
-	let above = index;
-	while (above > 0 && isSiblingCombinator(complex.combinators[above - 1])) {
-		above--;
-	}
-	const relation = above > 0 ? complex.combinators[above - 1] : undefined;
-	const scope = relation === ">" || relation === " "
-		? getSiblingRequiredKeys(complex.compounds[above - 1])
-		: [];
-	for (const key of scope) {
-		addKey(relation === ">" ? target.parentKeys : target.ancestorKeys, key);
-	}
-	if (scope.length === 0) {
-		target.universal = true;
-	}
-}
-
-// The keys of each element whose siblings compound `index` reads through
-// its arguments, as `:is(td:first-child, .x)` reads only a td's. False
-// when one of them has none, or the compound itself follows a sibling
-// combinator or may match through a host or a pseudo-element.
-function addArgumentSiblingKeys(
-	target: SiblingKeys,
-	complex: CompiledComplex,
-	index: number,
-): boolean {
-	const compound = complex.compounds[index];
-	if (
-		isSiblingCombinator(complex.combinators[index - 1]) ||
-		compound.origin !== null ||
-		compound.pseudoElement !== null ||
-		compound.host ||
-		getPseudoClassNames([compound]).some((name) => name.startsWith("host"))
-	) {
-		return false;
-	}
-	const keys: string[] = [];
-	if (!collectSiblingKeys(keys, compound, [])) {
-		return false;
-	}
-	for (const key of keys) {
-		addKey(target.keys, key);
-	}
-	return keys.length > 0;
-}
-
-// `named` is what the element the compound matches is known to have when
-// the compound requires nothing itself: the keys of the compound whose
-// argument it ends.
-function collectSiblingKeys(
-	keys: string[],
-	compound: CompiledCompound,
-	named: string[],
-): boolean {
-	const own = getSiblingRequiredKeys(compound);
-	const self = own.length > 0 ? own : named;
-	for (const {name, args} of compound.pseudoClasses) {
-		const reads =
-			STRUCTURAL_PSEUDO_CLASS.test(name) ||
-			(name === "has" && args.some((argument) =>
-				argument.combinators.some(isSiblingCombinator)));
-		if (reads) {
-			if (self.length === 0) {
-				return false;
+	const count = complex.compounds.length;
+	index.reachesSiblings = true;
+	const places = complex.compounds.map((compound, at) => {
+		const own = getSiblingPlaces(compound);
+		const asked = at === count - 1
+			? getAskedPlaces(complex.pseudoElement)
+			: null;
+		if (asked !== null) {
+			// Asked of the pseudo-element, whose keys are not the element's.
+			own.bits |= asked.bits;
+			own.others.push(...asked.others);
+			if (asked.ways === null || asked.ways.some((way) => way.reads)) {
+				for (const way of own.ways ?? []) {
+					way.reads = true;
+				}
 			}
-			keys.push(...self);
+			own.counted.names.push(...asked.counted.names);
+			own.counted.tested.push(...asked.counted.tested);
+			if ((asked.bits & COUNTS_MATCHING) !== 0) {
+				own.bits |= COUNTS_IN_ARGUMENT;
+			}
 		}
-		if (name === "has") {
+		return own;
+	});
+	fileAnchorReads(index, complex, places);
+	for (let at = 0; at < count; at++) {
+		if (isSiblingCombinator(complex.combinators[at])) {
+			addAnchorKeys(index.anchors, complex, places, at);
+		}
+	}
+	let countsFromEnd = false;
+	for (let at = 0; at < count; at++) {
+		const bits = places[at].bits;
+		const follows = isSiblingCombinator(complex.combinators[at - 1]);
+		const carried: boolean = countsFromEnd && follows;
+		const fromEnd = (bits & (SIBLING_AFTER | SIBLINGS_AFTER)) !== 0;
+		const besideHas = (bits & HAS_SIBLING) !== 0;
+		countsFromEnd = carried || fromEnd || besideHas;
+		const lastOnly =
+			!carried && !besideHas && fromEnd && (bits & SIBLINGS_AFTER) === 0;
+		const stands = (bits & READS_WHERE_IT_STANDS) !== 0;
+		if (!follows && !stands) {
 			continue;
 		}
-		for (const argument of args) {
-			const last = argument.compounds.length - 1;
-			for (let i = 0; i <= last; i++) {
-				const inner = argument.compounds[i];
-				const known = i === last ? self : [];
-				if (isSiblingCombinator(argument.combinators[i - 1])) {
-					const required = getSiblingRequiredKeys(inner);
-					const names = required.length > 0 ? required : known;
-					if (names.length === 0) {
-						return false;
-					}
-					keys.push(...names);
-				}
-				if (!collectSiblingKeys(keys, inner, known)) {
-					return false;
-				}
+		const add = (target: SiblingKeys): void =>
+			addReaderKeys(target, complex, places, at);
+		add(index.tested);
+		if ((bits & NO_CHILDREN) !== 0) {
+			add(index.empty);
+			if (
+				isSiblingCombinator(complex.combinators[at]) ||
+				(bits & ARGUMENT_SIBLING) !== 0
+			) {
+				add(index.emptyBeside);
+			}
+		}
+		const selectsUnder =
+			at < count - 1 || throughPseudo || (bits & ARGUMENT_COMBINATOR) !== 0;
+		const reachesUnder = selectsUnder || inherits;
+		if (reachesUnder) {
+			add(index.descendants);
+		}
+		if (selectsUnder) {
+			add(index.selectsUnder);
+		}
+		const chained =
+			at > 0 &&
+			follows &&
+			((places[at - 1].bits & READS_WHERE_IT_STANDS) !== 0 ||
+				(at > 1 && isSiblingCombinator(complex.combinators[at - 2])));
+		if (chained || stands) {
+			add(index.structural);
+			if (reachesUnder) {
+				add(index.structuralDescendants);
+			}
+		}
+		if (countsFromEnd) {
+			add(lastOnly ? index.lastChild : index.fromEnd);
+			if (reachesUnder) {
+				add(index.fromEndDescendants);
 			}
 		}
 	}
-	return true;
 }
 
-// What the pseudo-classes of a compound before a sibling combinator ask of
-// an attribute change on it.
-function fileAnchorPseudoClasses(
+// What a rule asks of an attribute change on an element before a
+// sibling combinator, or on one a count matches.
+function fileAnchorReads(
 	index: SiblingRuleIndex,
-	nested: CompiledCompound[],
+	complex: CompiledComplex,
+	places: SiblingPlaces[],
 ): void {
-	for (const name of getPseudoClassNames(nested)) {
+	let bits = 0;
+	for (const each of places) {
+		bits |= each.bits;
+	}
+	if ((bits & COUNTS_MATCHING) !== 0) {
+		index.anchorsFromEnd ||= (bits & COUNTS_MATCHING_FROM_END) !== 0;
+		// The siblings counted have the ancestors of the first compound
+		// that counts them, which the compounds before it name. One
+		// counted inside an argument, as in `:is(:nth-child(1 of .b) i)`,
+		// is above the rule's compounds, under none of them.
+		const first = places.findIndex((each) =>
+			(each.bits & COUNTS_MATCHING) !== 0);
+		const above = complex.host || (bits & COUNTS_IN_ARGUMENT) !== 0
+			? undefined
+			: getAncestorBits({
+				...complex,
+				compounds: complex.compounds.slice(0, first + 1),
+				combinators: complex.combinators.slice(0, first),
+			});
+		if (above !== undefined) {
+			index.anchorsUnder.push(above);
+		} else {
+			// With nothing required above, an element's change counts where
+			// it changes one of the names or states the count reads.
+			for (const each of places) {
+				addAnchorNames(index, each.counted);
+			}
+		}
+	}
+	for (let at = 0; at < places.length; at++) {
+		// The `.b` of `:not(.b ~ *)` sits before no combinator of the
+		// rule's own.
+		addAnchorNames(index, places[at].anchors);
+		if (isSiblingCombinator(complex.combinators[at])) {
+			addAnchorNames(index, places[at]);
+		}
+	}
+}
+
+function addAnchorNames(index: SiblingRuleIndex, read: NamesRead): void {
+	for (const name of read.names) {
+		index.anchorKeys.add(name);
+	}
+	for (const name of read.tested) {
 		if (STATE_PSEUDO_CLASSES.has(name)) {
 			index.anchorStates = true;
 		} else if (
@@ -16555,51 +17461,86 @@ function fileAnchorPseudoClasses(
 	}
 }
 
-// The anchors of the sibling combinators inside a compound's arguments,
-// the `.b` of `:not(.b ~ *)`, as a rule's own anchors are filed.
-function addArgumentAnchors(
-	index: SiblingRuleIndex,
-	compound: CompiledCompound,
+// The keys of the compound above the run of sibling combinators compound
+// `at` ends, as its parent's or an ancestor's, or failing those any
+// element.
+function addKeysAbove(
+	target: SiblingKeys,
+	complex: CompiledComplex,
+	places: SiblingPlaces[],
+	at: number,
 ): void {
-	for (const {name, args} of compound.pseudoClasses) {
-		if (name === "has") {
-			continue;
+	let above = at;
+	while (above > 0 && isSiblingCombinator(complex.combinators[above - 1])) {
+		above--;
+	}
+	const keys = above > 0 ? getNamingKeys(places[above - 1]) : null;
+	if (keys === null) {
+		target.universal = true;
+		return;
+	}
+	const kept = complex.combinators[above - 1] === ">"
+		? target.parentKeys
+		: target.ancestorKeys;
+	for (const key of keys) {
+		addKey(kept, key);
+	}
+}
+
+// The elements whose siblings matching compound `at` reads: the others
+// its arguments lead to, and its own on each way that reads them.
+function addReaderKeys(
+	target: SiblingKeys,
+	complex: CompiledComplex,
+	places: SiblingPlaces[],
+	at: number,
+): void {
+	const {ways, others, described} = places[at];
+	for (const keys of others) {
+		if (keys === null) {
+			target.universal = true;
+			return;
 		}
-		for (const argument of args) {
-			for (let i = 0; i < argument.compounds.length; i++) {
-				const inner = argument.compounds[i];
-				if (isSiblingCombinator(argument.combinators[i])) {
-					const nested = getNestedCompounds(inner);
-					fileAnchorPseudoClasses(index, nested);
-					for (const key of getNamedKeys(nested)) {
-						index.anchorKeys.add(key);
-					}
-				}
-				addArgumentAnchors(index, inner);
-			}
+		for (const key of keys) {
+			addKey(target.keys, key);
+		}
+	}
+	if (ways === null || !described) {
+		addKeysAbove(target, complex, places, at);
+		return;
+	}
+	let reading = isSiblingCombinator(complex.combinators[at - 1])
+		? ways
+		: ways.filter((way) => way.reads);
+	// What only a :has() argument reads is under the element or after it.
+	if (reading.length === 0 && others.length === 0) {
+		reading = ways;
+	}
+	if (reading.some((way) => way.keys.length === 0)) {
+		addKeysAbove(target, complex, places, at);
+		return;
+	}
+	for (const way of reading) {
+		for (const key of way.keys) {
+			addKey(target.keys, key);
 		}
 	}
 }
 
-// The keys getRequiredKeys finds, in the form namesSibling reads, for a
-// compound that describes the element it matches. One that selects
-// through a pseudo-element, or may match a featureless host, gives none.
-function getSiblingRequiredKeys(compound: CompiledCompound): string[] {
-	if (
-		compound.origin !== null ||
-		compound.pseudoElement !== null ||
-		compound.host ||
-		getPseudoClassNames([compound]).some((name) => name.startsWith("host"))
-	) {
-		return [];
+function addAnchorKeys(
+	target: SiblingKeys,
+	complex: CompiledComplex,
+	places: SiblingPlaces[],
+	at: number,
+): void {
+	const keys = getNamingKeys(places[at]);
+	if (keys === null) {
+		addKeysAbove(target, complex, places, at);
+		return;
 	}
-	const required = getRequiredKeys(compound);
-	return [
-		...(required.tag === null ? [] : [required.tag]),
-		...required.classes.map((name) => `.${name}`),
-		...required.ids.map((name) => `#${name}`),
-		...required.attributes.map((name) => `[${name}]`),
-	];
+	for (const key of keys) {
+		addKey(target.keys, key);
+	}
 }
 
 // A key reaches descendants two ways: tested on a NON-SUBJECT compound,
@@ -16608,9 +17549,7 @@ function getSiblingRequiredKeys(compound: CompiledCompound): string[] {
 function indexReachingKeys(
 	cascade: Cascade,
 	complex: CompiledComplex,
-	compounds: CompiledCompound[][],
-	written: CompiledCompound[],
-	names: string[],
+	reads: CompoundRead[],
 	declarations: Record<string, string>,
 	scope: Node | undefined,
 ): void {
@@ -16634,176 +17573,50 @@ function indexReachingKeys(
 	}
 	const subjectInherits = inherits;
 	inherits ||= blockifies;
-	const count = compounds.length;
-	const siblingTested: boolean[] = [];
-	let testsAnySiblings = false;
-	for (let i = 0; i < count; i++) {
-		const tested = testsSiblings(complex, i, compounds[i]);
-		siblingTested.push(tested);
-		testsAnySiblings ||= tested;
-	}
-	if (testsAnySiblings) {
+	const count = reads.length;
+	const throughPseudo = styledThroughPseudo(complex);
+	if (reads.some((read, at) => readsSiblings(complex, at, read))) {
 		const index = getOrCreateSiblingRuleIndex(cascade, scope);
-		index.reachesSiblings = true;
-		const countsOf = (compound: CompiledCompound): boolean =>
-			compound.pseudoClasses.some((pseudoClass) =>
-				pseudoClass.name.startsWith("nth-") && pseudoClass.args.length > 0);
-		if (written.some(countsOf)) {
-			index.anchorsFromEnd ||= written.some((compound) =>
-				compound.pseudoClasses.some(
-					(pseudoClass) =>
-						pseudoClass.name.startsWith("nth-last-") &&
-					pseudoClass.args.length > 0,
-				));
-			// The siblings counted have the ancestors of the first compound
-			// that counts them, which the compounds before it name. One
-			// counted inside an argument, as in `:is(:nth-child(1 of .b) i)`,
-			// is above the rule's compounds, under none of them.
-			const first = compounds.findIndex((nested) => nested.some(countsOf));
-			const inArgument = written.some((compound) =>
-				countsOf(compound) && !complex.compounds.includes(compound));
-			const above = first === -1 || complex.host || inArgument
-				? undefined
-				: getAncestorBits({
-					...complex,
-					compounds: complex.compounds.slice(0, first + 1),
-					combinators: complex.combinators.slice(0, first),
-				});
-			if (above !== undefined) {
-				index.anchorsUnder.push(above);
-			} else {
-				// With nothing required above, an element's change counts where
-				// it changes one of the names or states `S` reads.
-				for (const compound of written) {
-					for (const {name, args} of compound.pseudoClasses) {
-						if (!name.startsWith("nth-")) {
-							continue;
-						}
-						for (const argument of args) {
-							const counted = argument.compounds.flatMap(getNestedCompounds);
-							fileAnchorPseudoClasses(index, counted);
-							for (const key of getNamedKeys(counted)) {
-								index.anchorKeys.add(key);
-							}
-						}
-					}
-				}
-			}
-		}
-		// The anchor of a sibling combinator inside :not() or :is(), the
-		// `.b` of `:not(.b ~ *)`, sits before no combinator of the rule's own.
-		for (const compound of complex.compounds) {
-			addArgumentAnchors(index, compound);
-		}
-		for (let i = 0; i < count; i++) {
-			if (!isSiblingCombinator(complex.combinators[i])) {
-				continue;
-			}
-			const nested = compounds[i];
-			addAnchorKeys(index.anchors, complex, i);
-			fileAnchorPseudoClasses(index, nested);
-			for (const key of getNamedKeys(nested)) {
-				index.anchorKeys.add(key);
-			}
-		}
-		// A compound counting from the end, and those after it across
-		// sibling combinators, change with a child added after them.
-		let countsFromEnd = false;
-		for (let i = 0; i < count; i++) {
-			const nested = compounds[i];
-			const carried: boolean =
-				countsFromEnd && isSiblingCombinator(complex.combinators[i - 1]);
-			const fromEndNames = getPseudoClassNames(nested).filter((name) =>
-				/^(?:last-|only-|nth-last-)/.test(name));
-			const hasSiblingArgument = nested.some((compound) =>
-				compound.pseudoClasses.some((pseudoClass) =>
-					pseudoClass.name === "has" && pseudoClass.args.some((argument) =>
-						argument.combinators.some(isSiblingCombinator))));
-			countsFromEnd = carried || fromEndNames.length > 0 || hasSiblingArgument;
-			const lastOnly =
-				!carried &&
-				!hasSiblingArgument &&
-				fromEndNames.length > 0 &&
-				fromEndNames.every(
-					(name) => name === "last-child" || name === "only-child",
-				);
-			if (!siblingTested[i]) {
-				continue;
-			}
-			addSiblingKeys(index.tested, complex, nested, i);
-			if (getPseudoClassNames(nested).includes("empty")) {
-				addSiblingKeys(index.empty, complex, nested, i);
-			}
-			const reachesUnder =
-				i < count - 1 || inherits || writesCombinatorOutsideHas(nested);
-			if (reachesUnder) {
-				addSiblingKeys(index.descendants, complex, nested, i);
-			}
-			// After a compound that tests where it stands, or one that itself
-			// follows a sibling combinator, the anchor can change its match
-			// with no change to its own keys, as `i:first-child + u` and `.a
-			// + i + u` do when something before `i` comes or goes.
-			const chained =
-				i > 0 &&
-				isSiblingCombinator(complex.combinators[i - 1]) &&
-				(testsSiblingsWhereItStands(compounds[i - 1]) ||
-					(i > 1 && isSiblingCombinator(complex.combinators[i - 2])));
-			if (chained || testsSiblingsWhereItStands(nested)) {
-				addSiblingKeys(index.structural, complex, nested, i);
-				if (reachesUnder) {
-					addSiblingKeys(index.structuralDescendants, complex, nested, i);
-				}
-			}
-			if (countsFromEnd) {
-				addSiblingKeys(
-					lastOnly ? index.lastChild : index.fromEnd,
-					complex,
-					nested,
-					i,
-				);
-				if (reachesUnder) {
-					addSiblingKeys(index.fromEndDescendants, complex, nested, i);
-				}
-			}
-		}
+		fileSiblingReads(index, complex, inherits, throughPseudo);
 	}
 	if (!paintsOnly) {
 		const summary = cascade.summary;
-		for (const compound of written) {
-			for (const name of compound.classes) {
-				summary.classesBeyondPaint.add(name);
-			}
-			for (const name of compound.ids) {
-				summary.idsBeyondPaint.add(name);
-			}
-			for (const name of compound.attributes) {
-				summary.attributesBeyondPaint.add(name);
+		for (const read of reads) {
+			for (const key of read.names) {
+				if (key.startsWith(".")) {
+					summary.classesBeyondPaint.add(key.slice(1));
+				} else if (key.startsWith("#")) {
+					summary.idsBeyondPaint.add(key.slice(1));
+				} else {
+					summary.attributesBeyondPaint.add(key.slice(1, -1));
+				}
 			}
 		}
 	}
 	const last = inherits ? count : count - 1;
-	const compoundNames: string[][] = [];
 	// The descendants a state above the subject can restyle: those the
 	// subject's keys name, or any when they cannot tell.
-	const subject = getStateAnchor(compounds[count - 1]);
 	const subjectCompound = complex.compounds[count - 1];
+	const subject = getStateAnchor(complex, count - 1, reads[count - 1]);
 	const stateReach: StateAnchor | null =
 		subject.anyElement ||
-		getSiblingRequiredKeys(subjectCompound).length === 0
+		getNamingKeys(getSiblingPlaces(subjectCompound)) === null
 			? null
-			: {...subject, children: blockifies, subtree: subjectInherits};
+			: {
+				...subject,
+				children: blockifies,
+				subtree: subjectInherits,
+				selects: throughPseudo,
+			};
 	for (let i = 0; i < count; i++) {
-		const nested = compounds[i];
-		const nestedNames = names.length === 0
-			? names
-			: getPseudoClassNames(nested);
-		compoundNames.push(nestedNames);
+		const read = reads[i];
+		const nestedNames = read.tested;
 		if (nestedNames.length === 0) {
 			continue;
 		}
 		// A compound with a combinator inside an argument describes other
 		// elements too, so what it tests can reach anywhere, from anyone.
-		const inner = writesNestedCombinator(nested);
+		const inner = holdsCombinator(read);
 		// An element none of the compounds left of this one could be above
 		// is matched by none of the rule, whatever its state.
 		const ancestorBits = complex.pseudoElement === null && !complex.host
@@ -16813,29 +17626,24 @@ function indexReachingKeys(
 				combinators: complex.combinators.slice(0, i),
 			})
 			: undefined;
-		const anchor = getStateAnchor(nested);
-		const after = complex.pseudoElement?.after;
-		const places = getPseudoClassPlaces(
-			i === count - 1 && after
-				? [complex.compounds[i], after]
-				: [complex.compounds[i]],
-		);
+		const anchor = getStateAnchor(complex, i, read);
 		const ownAnchor = inner
 			? {...anchor, anyElement: nestedNames.includes("host-context")}
 			: anchor;
 		for (const name of nestedNames) {
-			if (!places.outsideHas.has(name)) {
+			if (!read.outside.includes(name)) {
 				continue;
 			}
 			// A state only ever tested on the matched element reaches no
 			// further than the compound's keys say.
-			const reachesAny = inner && places.elsewhere.has(name);
+			const reachesAny = inner && read.away.includes(name);
 			const named = reachesAny ? anchor : ownAnchor;
 			if (i < last || reachesAny) {
 				addStateAnchor(cascade.summary.descendantPseudoClasses, name, {
 					...named,
 					ancestorBits: ancestorBits ?? undefined,
 					reach: i < count - 1 && !reachesAny ? stateReach : null,
+					passes: i === count - 1 && !reachesAny && !throughPseudo,
 				});
 			}
 			if (isSiblingCombinator(complex.combinators[i]) || reachesAny) {
@@ -16845,31 +17653,30 @@ function indexReachingKeys(
 					reachesAny ||
 						isSiblingCombinator(complex.combinators[i + 1])
 						? null
-						: getRequiredKeys(complex.compounds[i + 1]);
+						: getKeysByWay(complex, i + 1);
 				addStateAnchor(
 					cascade.summary.siblingPseudoClasses,
 					name,
-					target !== null && namesAnyKey(target)
+					target !== null && target.every(namesAnyKey)
 						? {...named, siblingTarget: target}
 						: named,
 				);
 			}
 		}
 	}
+	// What each compound above the subject names at any depth reaches the
+	// subject from it.
 	let reach: StateAnchor | null | undefined;
 	for (let i = 0; i < last; i++) {
-		const nested = compounds[i];
-		for (const compound of nested) {
-			if (
-				reach === undefined &&
-				(compound.classes.length > 0 || compound.attributes.length > 0)
-			) {
-				const subject = getStateAnchor(compounds[count - 1]);
+		const read = reads[i];
+		for (const key of read.names) {
+			if (reach === undefined && !key.startsWith("#")) {
 				reach = subjectInherits || subject.anyElement
 					? null
 					: {...subject, children: blockifies};
 			}
-			for (const name of compound.classes) {
+			const name = key.slice(1);
+			if (key.startsWith(".")) {
 				cascade.summary.reachingClasses.add(name);
 				const subjects = cascade.summary.classSubjects.get(name);
 				if (reach == null || subjects === null) {
@@ -16879,18 +17686,82 @@ function indexReachingKeys(
 				} else {
 					subjects.push(reach);
 				}
-			}
-			for (const name of compound.ids) {
+			} else if (key.startsWith("#")) {
 				cascade.summary.reachingIds.add(name);
-			}
-			for (const name of compound.attributes) {
-				addReachingAttribute(cascade, nested, name, reach ?? null);
+			} else {
+				addReachingAttribute(
+					cascade,
+					complex,
+					i,
+					read,
+					name.slice(0, -1),
+					reach ?? null,
+				);
 			}
 		}
-		if (compoundNames[i].some((name) => STATE_PSEUDO_CLASSES.has(name))) {
+		if (read.tested.some((name) => STATE_PSEUDO_CLASSES.has(name))) {
 			cascade.summary.reachingStates = true;
 		}
 	}
+}
+
+// What compound `index` of a selector reads at any depth, with what is
+// written after the pseudo-element the selector ends with: the keys, the
+// pseudo-classes and where they are tested, what the run's bits say, and
+// how many of the keys are the compound's own.
+interface CompoundRead extends NamesRead {
+	outside: string[];
+	away: string[];
+	bits: number;
+	own: number;
+}
+
+function getCompoundRead(
+	complex: CompiledComplex,
+	index: number,
+): CompoundRead {
+	const compound = complex.compounds[index];
+	const {names, tested, outside, away, bits} = getSiblingPlaces(compound);
+	const read: CompoundRead = {
+		names,
+		tested,
+		outside,
+		away,
+		bits,
+		own:
+			compound.classes.length +
+			compound.ids.length +
+			compound.attributes.length,
+	};
+	const asked = index === complex.compounds.length - 1
+		? getAskedPlaces(complex.pseudoElement)
+		: null;
+	if (asked !== null) {
+		names.push(...asked.names);
+		tested.push(...asked.tested);
+		outside.push(...asked.outside);
+		away.push(...asked.away);
+		read.bits |= asked.bits;
+	}
+	return read;
+}
+
+// Whether a combinator is written in an argument of the compound, at any
+// depth.
+function holdsCombinator(read: CompoundRead): boolean {
+	return (read.bits & (ARGUMENT_COMBINATOR | HAS_COMBINATOR)) !== 0;
+}
+
+// Whether matching compound `index` reads the element's siblings or
+// children: it follows a sibling combinator, or tests a tree-structural
+// pseudo-class or :empty, or holds an argument with a sibling combinator.
+function readsSiblings(
+	complex: CompiledComplex,
+	index: number,
+	read: CompoundRead,
+): boolean {
+	return isSiblingCombinator(complex.combinators[index - 1]) ||
+		(read.bits & (READS_WHERE_IT_STANDS | HAS_SIBLING | COUNTS_MATCHING)) !== 0;
 }
 
 interface AttributeReach {
@@ -16906,16 +17777,17 @@ interface AttributeReach {
 // element.
 function addReachingAttribute(
 	cascade: Cascade,
-	nested: CompiledCompound[],
+	complex: CompiledComplex,
+	index: number,
+	read: CompoundRead,
 	name: string,
 	subjects: StateAnchor | null,
 ): void {
-	const anchor = getStateAnchor(nested);
+	const anchor = getStateAnchor(complex, index, read);
 	if (
 		anchor.anyElement ||
-		getPseudoClassNames(nested).includes("has") ||
-		nested.some((compound) =>
-			compound.origin !== null || compound.pseudoElement !== null)
+		read.tested.includes("has") ||
+		(read.bits & THROUGH_PSEUDO_ELEMENT) !== 0
 	) {
 		cascade.summary.reachingAttributes.add(name);
 		return;
@@ -16923,9 +17795,13 @@ function addReachingAttribute(
 	const reach: AttributeReach = {
 		anchor: {
 			...anchor,
-			classes: name === "class" ? [] : anchor.classes,
-			ids: name === "id" ? [] : anchor.ids,
-			attributes: [],
+			ways: anchor.ways.map((keys) => ({
+				host: keys.host,
+				tag: keys.tag,
+				classes: name === "class" ? [] : keys.classes,
+				ids: name === "id" ? [] : keys.ids,
+				attributes: [],
+			})),
 		},
 		subjects,
 	};
@@ -16956,8 +17832,7 @@ function attributeReaches(
 function indexPseudoContentKeys(
 	cascade: Cascade,
 	complex: CompiledComplex,
-	compounds: CompiledCompound[][],
-	written: CompiledCompound[],
+	reads: CompoundRead[],
 	declarations: Record<string, string>,
 	scoped: boolean,
 ): void {
@@ -16971,7 +17846,7 @@ function indexPseudoContentKeys(
 			? [property]
 			: [];
 		for (const input of inputs) {
-			keys ??= getNamedKeys(written);
+			keys ??= reads.flatMap((read) => read.names);
 			addInputKeys(summary, input, scoped ? null : keys);
 		}
 		if (custom) {
@@ -17019,12 +17894,14 @@ function indexPseudoContentKeys(
 	}
 	// The subject's own compound tests the element whose pseudo-element it
 	// is, unless it selects through ::part() or ::slotted(), or is :host.
-	const last = compounds.length - 1;
+	const last = reads.length - 1;
 	const ownCompound =
 		complex.compounds[last].pseudoElement === null && !complex.host;
-	for (const [index, nested] of compounds.entries()) {
-		const tested = index === last && ownCompound ? nested.slice(1) : nested;
-		for (const key of getNamedKeys(tested)) {
+	for (const [index, read] of reads.entries()) {
+		const tested = index === last && ownCompound
+			? read.names.slice(read.own)
+			: read.names;
+		for (const key of tested) {
 			summary.pseudoContentKeys.add(key);
 			summary.pseudoContentKeys.add(toASCIILowercase(key));
 		}
@@ -17166,37 +18043,61 @@ function parseSelector(
 	// per-target invalidation cannot see, so its anchors enable the
 	// ancestor sweep only for documents that need it.
 	const rules = getScopeRules(cascade, scope);
-	noteHasRules(cascade, rules, complex);
-	const compounds: CompiledCompound[][] = [];
-	const written: CompiledCompound[] = [];
-	for (let index = 0; index < complex.compounds.length; index++) {
-		const nested = getWrittenCompounds(complex, index);
-		compounds.push(nested);
-		written.push(...nested);
-	}
-	const pseudoClasses = getPseudoClassNames(written);
-	if (pseudoClasses.includes("hover")) {
+	fileHasRules(rules, complex);
+	const reads = complex.compounds.map((_compound, index) =>
+		getCompoundRead(complex, index));
+	if (reads.some((read) => read.tested.includes("hover"))) {
 		rules.hover = true;
+	}
+	if (
+		scope !== undefined &&
+		!cascade.summary.hasAcrossTrees.includes(rules) &&
+		reads.some(
+			(read) =>
+				read.tested.includes("has") &&
+			read.tested.some((name) => name.startsWith("host")),
+		)
+	) {
+		cascade.summary.hasAcrossTrees.push(rules);
+	}
+	if (
+		!uaOriginSheet &&
+		(complex.pseudoElement?.name === "part" ||
+			complex.compounds.some((compound) =>
+				compound.pseudoElement?.name === "part"))
+	) {
+		cascade.summary.authorPartRules = true;
+	}
+	if (scope !== undefined) {
+		for (const read of reads) {
+			if ((read.bits & READS_ACROSS_TREES) === 0) {
+				continue;
+			}
+			if ((read.bits & THROUGH_SLOTTED) !== 0) {
+				rules.slottedReadsSiblings = true;
+				cascade.summary.readsAcrossTrees = true;
+			}
+			if (read.tested.includes("host")) {
+				rules.hostReadsSiblings = true;
+				cascade.summary.readsAcrossTrees = true;
+			}
+			if (read.tested.includes("host-context")) {
+				rules.contextReadsSiblings = true;
+				cascade.summary.contextReadsSiblings = true;
+				cascade.summary.readsAcrossTrees = true;
+			}
+		}
 	}
 	let scopes: readonly CSSValues.ScopeCondition[] | undefined;
 	if (context.scopes.length > 0) {
 		scopes = context.scopes;
 		cascade.summary.scopedRulesExist = true;
 	}
-	indexReachingKeys(
-		cascade,
-		complex,
-		compounds,
-		written,
-		pseudoClasses,
-		block.declarations,
-		scope,
-	);
+	indexReachingKeys(cascade, complex, reads, block.declarations, scope);
 	indexPseudoContentKeys(
 		cascade,
 		complex,
-		compounds,
-		written,
+		reads,
 		block.declarations,
 		context.scopes.length > 0,
 	);
@@ -17293,17 +18194,197 @@ interface RuleIndex extends RuleBuckets {
 interface CandidateRules {
 	rules: ParsedCSSRule[];
 	ancestorBits: Array<Uint32Array | undefined>;
+	// What matching against them can read, once asked.
+	reads?: CandidateReads;
+}
+
+// What matching an element against a list of candidate rules can read of
+// the document, by where the node read stands: `.name`, `#name` and
+// `@name` for a class, an id and an attribute, `:name` for a state, and
+// `kids:` and `empty` for where a node other than the element stands
+// among its siblings. `places` holds those the element's own place is
+// read by. Derived from the selectors alone, as matchFrom reads them, so
+// it holds whatever a match of any element with these candidates reads.
+interface CandidateReads {
+	above: Set<string>;
+	before: Set<string>;
+	under: Set<string>;
+	after: Set<string>;
+	siblings: Set<string>;
+	slot: Set<string>;
+	anywhere: Set<string>;
+	places: Set<string>;
+}
+
+function addRead(reads: CandidateReads, place: ReadPlace, read: string): void {
+	if (place === "self") {
+		if (read.startsWith("kids:") || read === "empty") {
+			reads.places.add(read);
+		}
+		return;
+	}
+	if (place === "under-left" || place === "after-left") {
+		reads[place === "under-left" ? "under" : "after"].add(read);
+		reads.above.add(read);
+		return;
+	}
+	// A slot's tree ends at its host, which is above the element.
+	if (place === "slot") {
+		reads.above.add(read);
+	}
+	reads[place].add(read);
+}
+
+// What matching against the candidates can read, worked out once for
+// each list. `held` keeps one for all the lists that read the same.
+function getCandidateReads(
+	candidates: CandidateRules,
+	held: Map<string, CandidateReads>,
+): CandidateReads {
+	if (candidates.reads !== undefined) {
+		return candidates.reads;
+	}
+	let reads: CandidateReads = {
+		above: new Set(),
+		before: new Set(),
+		under: new Set(),
+		after: new Set(),
+		siblings: new Set(),
+		slot: new Set(),
+		anywhere: new Set(),
+		places: new Set(),
+	};
+	for (const rule of candidates.rules) {
+		const complex = getComplex(rule);
+		const pseudo = complex.pseudoElement;
+		// As getMatchingRules matches each: a ::slotted() rule against the
+		// slot, any other rule through a pseudo-element against the host.
+		const place = pseudo === null
+			? "self"
+			: pseudo.name === "slotted" ? "slot" : "above";
+		addReadsAt(reads, place, placeSelectorReads(complex));
+		if (pseudo !== null && pseudo.selects !== null) {
+			for (const each of pseudo.selects.list) {
+				addReadsAt(reads, "self", placeSelectorReads(each));
+			}
+		}
+		if (pseudo !== null && pseudo.after !== null) {
+			addReadsAt(reads, "self", getSiblingPlaces(pseudo.after).reads);
+		}
+		for (const condition of rule.scopes ?? []) {
+			for (const selector of [
+				...condition.roots ?? [],
+				...condition.rootsInOuter,
+				...condition.limits,
+			]) {
+				for (const each of selector.list) {
+					addReadsAt(reads, "above", placeSelectorReads(each));
+				}
+			}
+		}
+	}
+	const text = getReadsText(reads);
+	const same = held.get(text);
+	if (same === undefined) {
+		held.set(text, reads);
+	} else {
+		reads = same;
+	}
+	candidates.reads = reads;
+	return reads;
+}
+
+function addReadsAt(
+	reads: CandidateReads,
+	place: ReadPlace,
+	placed: PlacedRead[],
+): void {
+	for (const each of placed) {
+		addRead(reads, composePlaces(place, each.place), each.read);
+	}
+}
+
+function getReadsText(reads: CandidateReads): string {
+	let text = "";
+	for (const [place, names] of Object.entries(reads)) {
+		text += `${place}=${[...names as Set<string>].sort().join(" ")};`;
+	}
+	return text;
+}
+
+/**
+ * How much the candidate lists the document has made read of it: the
+ * lists, the distinct sets of reads among them, the reads those hold and
+ * their length as text, and how many styles noted each place read.
+ */
+export function getCandidateReadCounts(
+	document: globalThis.Document,
+): Record<string, number> {
+	const cascade = documentCascades.get(document as unknown as Document)!;
+	const counts: Record<string, number> = {
+		lists: 0,
+		rules: 0,
+		distinct: 0,
+		reads: 0,
+		characters: 0,
+		largest: 0,
+	};
+	const distinct = new Map<string, CandidateReads>();
+	for (const candidates of getRuleIndex(cascade, false).candidates.values()) {
+		const reads = getCandidateReads(candidates, distinct);
+		counts.lists++;
+		counts.rules += candidates.rules.length;
+		for (const [place, names] of Object.entries(reads)) {
+			counts[place] = (counts[place] ?? 0) + (names.size > 0 ? 1 : 0);
+		}
+	}
+	for (const [text, reads] of distinct) {
+		let size = 0;
+		for (const names of Object.values(reads)) {
+			size += (names as Set<string>).size;
+		}
+		counts.reads += size;
+		counts.characters += text.length;
+		counts.largest = Math.max(counts.largest, size);
+	}
+	counts.distinct = distinct.size;
+	const elements = [...document.querySelectorAll("*")];
+	for (const root of cascade.shadowRoots) {
+		elements.push(...root.querySelectorAll("*"));
+	}
+	const names = [
+		"above",
+		"before",
+		"under",
+		"after",
+		"siblings",
+		"filtered",
+		"elsewhere",
+	];
+	for (const element of elements) {
+		const slots = cascade.computedStyleCache.get(element as unknown as Element);
+		if (slots === undefined) {
+			continue;
+		}
+		counts.styles = (counts.styles ?? 0) + 1;
+		if (slots.placesRead === 0) {
+			counts.readNoPlace = (counts.readNoPlace ?? 0) + 1;
+		}
+		for (let bit = 0; bit < names.length; bit++) {
+			if ((slots.placesRead & (1 << bit)) !== 0) {
+				const name = `read ${names[bit]}`;
+				counts[name] = (counts[name] ?? 0) + 1;
+			}
+		}
+	}
+	return counts;
 }
 
 // ":root" when the rightmost compound must be the root, or else the id or
 // a class it requires, as "#id" or ".class", or with neither and no
 // element name, an attribute, as "[name]", which files the rule where only
 // elements with it look. Undefined when it requires none of them.
-function getSubjectKey(rule: ParsedCSSRule): string | undefined {
-	const complex = getComplex(rule);
-	const required = getRequiredKeys(
-		complex.compounds[complex.compounds.length - 1],
-	);
+function getSubjectKey(required: RequiredKeys): string | undefined {
 	return required.root
 		? ":root"
 		: required.ids.length > 0
@@ -17317,44 +18398,61 @@ function getSubjectKey(rule: ParsedCSSRule): string | undefined {
 
 const MAX_CANDIDATE_LISTS = 4096;
 
-// The names one of which a subject like `:where(td, th)` requires, or
-// null when it requires none of a list.
-function getSubjectTagAlternatives(complex: CompiledComplex): string[] | null {
-	const subject = complex.compounds[complex.compounds.length - 1];
+// The names one of which a subject like `:where(td, th)` requires, one
+// for each way it can match, or null when a way requires none.
+function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 	if (subject.pseudoElement !== null) {
 		return null;
 	}
-	for (const {name, args} of subject.pseudoClasses) {
-		if ((name !== "is" && name !== "where") || args.length < 2) {
-			continue;
+	const ways = getSiblingPlaces(subject).ways;
+	if (ways === null) {
+		return null;
+	}
+	const tags: string[] = [];
+	for (const {required} of ways) {
+		const tag = required.find((key) => !/^[.#[:]/.test(key));
+		if (tag === undefined) {
+			return null;
 		}
-		const tags: string[] = [];
-		for (const argument of args) {
-			const tag = argument.compounds.length === 1
-				? getRequiredTag(argument.compounds[0])
-				: null;
-			if (tag === null) {
-				break;
-			}
+		if (!tags.includes(tag)) {
 			tags.push(tag);
 		}
-		if (tags.length === args.length) {
-			return tags;
-		}
 	}
-	return null;
+	return tags;
 }
 
 // What a selector is filed under, which the index is built from each time
 // the rules change.
-const ruleFilings = new WeakMap<
-	CompiledComplex,
-	{
-		ancestorBits: Uint32Array | undefined;
-		subjectKey: string | undefined;
-		subjectTag: string | undefined;
+interface RuleFiling {
+	ancestorBits: Uint32Array | undefined;
+	subjectKey: string | undefined;
+	subjectTag: string | undefined;
+	// The tag or the alternatives, or null when any name could match.
+	subjectTags: string[] | null;
+}
+
+const ruleFilings = new WeakMap<CompiledComplex, RuleFiling>();
+
+function getRuleFiling(complex: CompiledComplex): RuleFiling {
+	let filing = ruleFilings.get(complex);
+	if (filing === undefined) {
+		const subject = complex.compounds[complex.compounds.length - 1];
+		const required = getRequiredKeys(subject);
+		const subjectTag = subject.pseudoElement === null
+			? (required.tag ?? undefined)
+			: undefined;
+		filing = {
+			ancestorBits: getAncestorBits(complex),
+			subjectKey: getSubjectKey(required),
+			subjectTag,
+			subjectTags: subjectTag === undefined
+				? getSubjectTagAlternatives(subject)
+				: [subjectTag],
+		};
+		ruleFilings.set(complex, filing);
 	}
->();
+	return filing;
+}
 
 // Files the rule at a position, and returns its ancestor bits.
 function fileRule(
@@ -17365,15 +18463,7 @@ function fileRule(
 	const complex = getComplex(rule);
 	const pseudo = complex.pseudoElement !== null;
 	const host = reachesHost(rule);
-	let filing = ruleFilings.get(complex);
-	if (filing === undefined) {
-		filing = {
-			ancestorBits: getAncestorBits(complex),
-			subjectKey: getSubjectKey(rule),
-			subjectTag: getSubjectTag(rule),
-		};
-		ruleFilings.set(complex, filing);
-	}
+	const filing = getRuleFiling(complex);
 	const bits = pseudo || host || rule.scopes ? undefined : filing.ancestorBits;
 	let filed: RuleBuckets = index;
 	if (rule.scope !== undefined) {
@@ -17404,7 +18494,7 @@ function fileRule(
 			? toASCIILowercase(subjectKey)
 			: subjectKey;
 	if (key === undefined) {
-		const tags = getSubjectTagAlternatives(complex);
+		const tags = filing.subjectTags;
 		if (tags === null) {
 			(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
 				.push(position);
@@ -17854,6 +18944,1069 @@ function getAncestorBits(complex: CompiledComplex): Uint32Array | undefined {
 	return any ? bits : undefined;
 }
 
+// What tests trace of matching, to find the elements a change failed to
+// restyle: which elements' matches read what of which nodes.
+interface MatchTrace {
+	// Counts matches, changes and :has() answers asked again, so each is
+	// before or after another.
+	clock: number;
+	// The list the match under way notes its reads in.
+	reads: unknown[] | null;
+	// When each element was last matched.
+	matched: WeakMap<Element, number>;
+	// By node and what was read of it, the elements whose match read it,
+	// with when and for which rule.
+	readers: WeakMap<Node, Map<string, Map<Element, TracedRead>>>;
+	// When each :has() anchor was last asked again.
+	asked: WeakMap<Element, number>;
+	// The styles already noted as missed.
+	missed: WeakSet<object>;
+	// The readers noted as unmarked in the check running.
+	unmarked: WeakSet<Element>;
+	// The candidates of the match being traced.
+	candidates: CandidateRules | null;
+	// One set of reads for all the candidate lists that read the same.
+	readSets: Map<string, CandidateReads>;
+	// The reads each element's last match could make.
+	labels: WeakMap<Element, CandidateReads>;
+	// The elements whose style was dropped or left to be matched again
+	// since the last check.
+	restyled: Set<Element>;
+	// The changes of state not yet checked. A state can change while the
+	// records of other changes wait, so each is checked with the records
+	// handled next, or at the frame.
+	unchecked: TracedChange[];
+}
+
+type TracedRead = [at: number, rule: ParsedCSSRule | null];
+
+interface TracedChange {
+	node: Node;
+	kind: "attribute" | "state" | "children" | "text";
+	// What of the node changed, named as a match's reads are.
+	reads: Set<string>;
+	// The attribute changed, where a pseudo-class may read it.
+	attribute?: string;
+	at: number;
+	record: MutationRecord | null;
+	text: string;
+}
+
+function createMatchTrace(): MatchTrace | null {
+	const env = (globalThis as {process?: {env?: Record<
+		string,
+		string | undefined
+	>;};}).process?.env;
+	if (!env?.TERMDOM_TRACE) {
+		return null;
+	}
+	return {
+		clock: 0,
+		reads: null,
+		matched: new WeakMap(),
+		readers: new WeakMap(),
+		asked: new WeakMap(),
+		missed: new WeakSet(),
+		unmarked: new WeakSet(),
+		candidates: null,
+		readSets: new Map(),
+		labels: new WeakMap(),
+		restyled: new Set(),
+		unchecked: [],
+	};
+}
+
+function fileMatchReads(
+	trace: MatchTrace,
+	element: Element,
+	reads: unknown[],
+): void {
+	const at = ++trace.clock;
+	trace.matched.set(element, at);
+	let rule: ParsedCSSRule | null = null;
+	for (let index = 0; index < reads.length; index += 2) {
+		const node = reads[index] as Node;
+		const read = reads[index + 1] as string;
+		if (read === "rule") {
+			rule = node as unknown as ParsedCSSRule;
+			continue;
+		}
+		if (read === "appearance" || read === "appearance read") {
+			continue;
+		}
+		let byRead = trace.readers.get(node);
+		if (byRead === undefined) {
+			trace.readers.set(node, (byRead = new Map()));
+		}
+		let readers = byRead.get(read);
+		if (readers === undefined) {
+			byRead.set(read, (readers = new Map()));
+		}
+		readers.set(element, [at, rule]);
+	}
+}
+
+function stepsAbove(node: Node): Node | null {
+	const parent = node.parentNode as Node | null;
+	return parent ?? (isShadowRoot(node) ? node.host as unknown as Node : null);
+}
+
+// A rule the ancestor filter rejects reads, of the document, only the
+// classes and ids above the element. Matched anyway, it names them.
+function traceFilteredRule(
+	cascade: Cascade,
+	element: Element,
+	rule: ParsedCSSRule,
+	root: Node,
+): void {
+	const reads = cascade.trace!.reads!;
+	const from = reads.length;
+	const kept = {hasAsked: cascade.hasAsked, hasResults: cascade.hasResults};
+	cascade.hasAsked = new WeakMap();
+	cascade.hasResults = null;
+	// What this match reads is no place the page's match read.
+	const places = takePlacesRead();
+	let matches: boolean;
+	try {
+		matches = isRuleMatch(element, rule, root);
+	} finally {
+		Object.assign(cascade, kept);
+		takePlacesRead();
+		addPlacesRead(places);
+	}
+	const read = reads.splice(from);
+	for (let index = 0; index < read.length; index += 2) {
+		const name = read[index + 1] as string;
+		if (name[0] !== "." && name[0] !== "#") {
+			continue;
+		}
+		for (
+			let above = stepsAbove(element as unknown as Node);
+			above !== null;
+			above = stepsAbove(above)
+		) {
+			if (above === read[index]) {
+				reads.push(above, name);
+				break;
+			}
+		}
+	}
+	if (matches) {
+		throw createInvariantError(
+			"The ancestor filter rejected a rule that matches",
+		);
+	}
+}
+
+// The rules the element matches now, asked without a trace or an answer
+// kept.
+function matchUntraced(cascade: Cascade, element: Element): ParsedCSSRule[] {
+	const trace = cascade.trace!;
+	const kept = {hasAsked: cascade.hasAsked, hasResults: cascade.hasResults};
+	const reads = trace.reads;
+	trace.reads = null;
+	const outer = beginMatchReads(null);
+	cascade.hasAsked = new WeakMap();
+	cascade.hasResults = null;
+	try {
+		return getMatchingRules(cascade, element);
+	} finally {
+		Object.assign(cascade, kept);
+		trace.reads = reads;
+		endMatchReads(outer);
+	}
+}
+
+function holdsRules(
+	slots: Slots<ComputedStyleDeclaration>,
+	rules: ParsedCSSRule[],
+): ParsedCSSRule | null | undefined {
+	const held = slots.cssRules.filter((rule) => "selector" in rule) as
+		ParsedCSSRule[];
+	for (let index = 0; index < Math.max(held.length, rules.length); index++) {
+		if (held[index] !== rules[index]) {
+			return held[index] ?? rules[index] ?? null;
+		}
+	}
+	return undefined;
+}
+
+function describeComplex(complex: CompiledComplex, relative = false): string {
+	let text = "";
+	complex.compounds.forEach((compound, index) => {
+		if (index > 0) {
+			const combinator = complex.combinators[index - 1];
+			text += combinator === " " ? " " : ` ${combinator} `;
+		}
+		if (relative && index === 0) {
+			return;
+		}
+		text +=
+			(compound.tag === null ? "" : "t") +
+			"#i".repeat(compound.ids.length) +
+			".c".repeat(compound.classes.length) +
+			"[a]".repeat(compound.attributes.length) +
+			compound.pseudoClasses.map((pseudoClass) =>
+				`:${pseudoClass.name}` + (pseudoClass.args.length > 0
+					? `(${
+						pseudoClass.args.map((argument) =>
+							describeComplex(argument, pseudoClass.name === "has"))
+							.join(", ")
+					})`
+					: "")).join("") +
+			(compound.pseudoElement === null
+				? ""
+				: `::${compound.pseudoElement.name}`) || "*";
+	});
+	return text.trim() +
+		(complex.pseudoElement === null ? "" : `::${complex.pseudoElement.name}`);
+}
+
+function describeElement(element: Element): string {
+	return `${element.localName}${element.id ? `#${element.id}` : ""}${
+		[...element.classList].map((name) => `.${name}`).join("")
+	}`;
+}
+
+const STATES_NO_ATTRIBUTE_SETS = new Set([
+	":hover",
+	":active",
+	":focus",
+	":focus-visible",
+	":focus-within",
+	":empty",
+	":first-child",
+	":last-child",
+	":only-child",
+	":nth-child",
+	":nth-last-child",
+	":first-of-type",
+	":last-of-type",
+	":only-of-type",
+	":nth-of-type",
+	":nth-last-of-type",
+]);
+
+function changeReaches(
+	change: TracedChange,
+	read: string,
+	prefix: string,
+): boolean {
+	switch (change.kind) {
+		case "children":
+			return prefix === ""
+				? read.startsWith("kids:") || read === "empty"
+				: prefix !== "child:" && read === "*";
+		case "text":
+			return read === (prefix === "" ? "empty" : ":empty");
+		case "state":
+			return change.reads.has(read);
+		default:
+			return change.reads.has(read) ||
+				(change.attribute !== undefined &&
+					attributeReachesPseudoClass(change.attribute, read));
+	}
+}
+
+// Whether a change to the attribute can change what the pseudo-class
+// makes of its element, as the rules are filed: a state by an attribute
+// a state depends on, and one neither keys nor place decide by any.
+function attributeReachesPseudoClass(attribute: string, read: string): boolean {
+	if (read[0] !== ":" || STATES_NO_ATTRIBUTE_SETS.has(read)) {
+		return false;
+	}
+	const name = read.slice(1);
+	if (KEYED_PSEUDO_CLASSES.has(name)) {
+		return false;
+	}
+	return !STATE_PSEUDO_CLASSES.has(name) ||
+		CSSValues.isStateAttribute(attribute);
+}
+
+// Whether a child that came or went changes where the reader stands, as
+// the test that read it counts.
+function standsWhereChanged(
+	record: MutationRecord,
+	read: string,
+	reader: Element,
+): boolean {
+	if (read === "empty" || reader.parentNode !== record.target) {
+		return true;
+	}
+	const {previousSibling, nextSibling, target} = record;
+	if (
+		(previousSibling !== null && previousSibling.parentNode !== target) ||
+		(nextSibling !== null && nextSibling.parentNode !== target)
+	) {
+		return true;
+	}
+	switch (read) {
+		case "kids:end":
+			return nextSibling === null ||
+				(reader.compareDocumentPosition(nextSibling) & 4) !== 0;
+		case "kids:start":
+			return previousSibling === null ||
+				(previousSibling.compareDocumentPosition(reader) & 4) !== 0;
+		case "kids:prev":
+			// Only the element right after the change has another before it.
+			for (let node = nextSibling; node !== null; node = node.nextSibling) {
+				if (getNodeType(node) === ELEMENT_NODE) {
+					return node === reader;
+				}
+			}
+			return false;
+		default:
+			for (
+				let node = previousSibling; node !== null; node = node.previousSibling
+			) {
+				if (getNodeType(node) === ELEMENT_NODE) {
+					return node === reader;
+				}
+			}
+			return false;
+	}
+}
+
+function forEachReader(
+	trace: MatchTrace,
+	change: TracedChange,
+	visit: (
+		reader: Element,
+		read: string,
+		traced: TracedRead,
+		anchor: Element | null,
+	) => void,
+): void {
+	const visitAt = (node: Node, prefix: string): void => {
+		const byRead = trace.readers.get(node);
+		if (byRead === undefined) {
+			return;
+		}
+		for (const [read, readers] of byRead) {
+			const prefixed = /^(?:under|after|child):/.exec(read)?.[0] ?? "";
+			if (
+				prefixed !== prefix ||
+				!changeReaches(change, read.slice(prefix.length), prefix)
+			) {
+				continue;
+			}
+			for (const [reader, traced] of readers) {
+				if (
+					prefix === "" &&
+					change.kind === "children" &&
+					!standsWhereChanged(change.record!, read, reader)
+				) {
+					continue;
+				}
+				visit(
+					reader,
+					read,
+					traced,
+					prefix === "under:" || prefix === "after:" ? node as Element : null,
+				);
+			}
+		}
+	};
+	const {node} = change;
+	visitAt(node, "");
+	const parent = node.parentNode as Node | null;
+	if (parent !== null && change.kind !== "children") {
+		visitAt(parent, "child:");
+	}
+	if (change.kind === "children") {
+		visitAt(node, "under:");
+		// Those before where the child came or went have it after them.
+		const next = change.record!.nextSibling;
+		for (
+			let child = node.firstChild;
+			child !== null && child !== next;
+			child = child.nextSibling
+		) {
+			visitAt(child as Node, "after:");
+		}
+	}
+	for (
+		let above: Node | null = node; above !== null; above = stepsAbove(above)
+	) {
+		if (above !== node) {
+			visitAt(above, "under:");
+		}
+		for (
+			let before = above.previousSibling;
+			before !== null;
+			before = before.previousSibling
+		) {
+			visitAt(before as Node, "after:");
+		}
+	}
+}
+
+function noteMiss(
+	kind: string,
+	rule: ParsedCSSRule | null,
+	read: string,
+	text: string,
+	reader: Element,
+): void {
+	const scope = globalThis as {
+		process?: {
+			env?: Record<string, string | undefined>;
+			pid?: number;
+			getBuiltinModule?: (id: string) => unknown;
+		};
+		termdomMisses?: Map<string, {count: number; examples: string[]}>;
+	};
+	const misses = (scope.termdomMisses ??= new Map());
+	const shape = rule === null ? "?" : describeComplex(getComplex(rule));
+	const key = `${kind}\t${shape}\t${
+		read.replace(/[.#@][^:]*$/, (name) => name[0])
+	}`;
+	let miss = misses.get(key);
+	if (miss === undefined) {
+		misses.set(key, (miss = {count: 0, examples: []}));
+	}
+	miss.count++;
+	if (kind !== "latent" && miss.examples.length < 4) {
+		miss.examples.push(`${text} -> ${describeElement(reader)}`);
+	}
+	if ((miss.count & (miss.count - 1)) !== 0) {
+		return;
+	}
+	const fs = scope.process!.getBuiltinModule?.("node:fs") as
+		{writeFileSync(path: string, text: string): void} | undefined;
+	fs?.writeFileSync(
+		`${scope.process!.env!.TERMDOM_TRACE}.${scope.process!.pid}.json`,
+		JSON.stringify([...misses], null, "\t"),
+	);
+	if (kind === "live" && scope.process!.env!.TERMDOM_TRACE_THROW) {
+		throw createInvariantError(`Not restyled: ${key} ${text}`);
+	}
+}
+
+// A read as a list of candidates names it: a pseudo-class by what it
+// reads of the document.
+function getNamedReads(read: string): readonly string[] {
+	if (read[0] !== ":") {
+		return [read];
+	}
+	return getOwnReads(read.slice(1));
+}
+
+function countPlaces(places: number): number {
+	let count = 0;
+	for (let rest = places & ~READ_FILTERED; rest !== 0; rest &= rest - 1) {
+		count++;
+	}
+	return count;
+}
+
+// Every read a match made of the document, as traced, is one the
+// candidates' reads name at the place the node stands from the element,
+// and one of a place the match noted reading. A restyle that asks the two
+// what a change reaches is right only while this holds.
+function checkReadsNamed(
+	trace: MatchTrace,
+	element: Element,
+	reads: unknown[],
+	places: number,
+): void {
+	const named = trace.candidates === null
+		? null
+		: getCandidateReads(trace.candidates, trace.readSets);
+	if (named === null) {
+		return;
+	}
+	// One no longer in the document is styled for nobody to see.
+	const own = element as unknown as Node;
+	const parent = own.parentNode as Node | null;
+	const slot = getSlotOf(element as unknown as DOMElement) as unknown as
+		Node | null;
+	let rule: ParsedCSSRule | null = null;
+	let depth = 0;
+	for (let index = 0; index < reads.length; index += 2) {
+		const node = reads[index] as Node;
+		let read = reads[index + 1] as string;
+		if (read === "rule") {
+			rule = node as unknown as ParsedCSSRule;
+			continue;
+		}
+		// An element's appearance is read as a whole, by matching every
+		// rule of its own, and what follows from it is restyled when it
+		// changes: its reads are no reads of this match's candidates.
+		if (read === "appearance" || read === "appearance read") {
+			depth += read === "appearance" ? 1 : -1;
+			continue;
+		}
+		if (depth > 0) {
+			continue;
+		}
+		// Where the node stands, the places whose reads may name it there,
+		// and the places a match that read it noted.
+		let stands: string;
+		let sets: Array<Set<string>>;
+		let noted: number;
+		const prefix = /^(under|after|child):/.exec(read);
+		const kids = read.startsWith("kids:");
+		if (prefix !== null) {
+			read = read.slice(prefix[0].length);
+			if (prefix[1] === "child") {
+				// With no parent, the list is filed on the element.
+				const beside = node === (parent ?? own);
+				stands = beside ? "siblings" : "anywhere";
+				// Filed as one list, whichever of it is read above a sibling.
+				sets = beside ? [named.siblings, named.above] : [];
+				noted = READ_SIBLINGS;
+			} else {
+				// A :has() on a node the element's own reached reads under
+				// the element still, or after it.
+				stands = "anywhere";
+				if (node === own) {
+					stands = prefix[1];
+				} else if (stepsFrom(node, own)) {
+					stands = "under";
+				} else if (
+					parent !== null &&
+					(node.parentNode === parent || stepsFrom(node, parent)) &&
+					(own.compareDocumentPosition(node) &
+						own.DOCUMENT_POSITION_FOLLOWING) !==
+						0
+				) {
+					stands = "after";
+				}
+				sets = stands === "under"
+					? [named.under]
+					: stands === "after" ? [named.after] : [];
+				noted = stands === "anywhere"
+					? prefix[1] === "under" ? READ_UNDER : READ_AFTER
+					: stands === "under" ? READ_UNDER : READ_AFTER;
+			}
+		} else if (node === own) {
+			// With no parent, where it stands is filed on the element.
+			if (!kids || parent === null) {
+				continue;
+			}
+			stands = "under";
+			sets = [named.under];
+			noted = READ_UNDER;
+		} else if (kids && node === parent) {
+			stands = "places";
+			sets = [named.places, named.before, named.after, named.siblings];
+			noted = READ_BEFORE | READ_AFTER | READ_SIBLINGS;
+			// Where the element itself stands is read with no step taken.
+			if (named.places.has(read)) {
+				continue;
+			}
+		} else if (stepsFrom(own, node)) {
+			stands = "above";
+			sets = [named.above];
+			noted =
+				READ_ABOVE | (read[0] === "." || read[0] === "#" ? READ_FILTERED : 0);
+		} else if (stepsFrom(node, own)) {
+			stands = "under";
+			sets = [named.under];
+			noted = READ_UNDER;
+		} else if (node.parentNode === parent && parent !== null) {
+			const before =
+				(own.compareDocumentPosition(node) &
+					own.DOCUMENT_POSITION_PRECEDING) !==
+				0;
+			stands = before ? "before" : "after";
+			sets = [before ? named.before : named.after, named.siblings];
+			noted = (before ? READ_BEFORE : READ_AFTER) | READ_SIBLINGS;
+		} else if (slot !== null && (node === slot || stepsFrom(slot, node))) {
+			stands = "slot";
+			sets = [named.slot];
+			noted = READ_ELSEWHERE;
+		} else if (parent !== null && stepsFrom(node, parent)) {
+			const before =
+				(own.compareDocumentPosition(node) &
+					own.DOCUMENT_POSITION_PRECEDING) !==
+				0;
+			stands = before ? "anywhere" : "after";
+			sets = before ? [] : [named.after];
+			noted = before ? 0 : READ_AFTER;
+		} else {
+			stands = "anywhere";
+			sets = [];
+			noted = 0;
+		}
+		sets.push(named.anywhere);
+		const text = `${describeElement(element)} of ${
+			(node as unknown as Element).localName ?? "#"
+		}`;
+		for (const each of read === "*" ? [] : getNamedReads(read)) {
+			if (!sets.some((reads) => reads.has(each))) {
+				noteMiss("unnamed", rule, `${stands}:${each}`, text, element);
+			}
+		}
+		if (
+			(places & noted) === 0 &&
+			(places & READ_ELSEWHERE) === 0 &&
+			countPlaces(places) < 2
+		) {
+			noteMiss("unnoted", rule, `${stands}:${read}`, text, element);
+		}
+	}
+}
+
+// Whether `above` is reached from `node` by steps to a parent or, from a
+// shadow root, to its host.
+function stepsFrom(node: Node, above: Node): boolean {
+	for (
+		let each = stepsAbove(node); each !== null; each = stepsAbove(each)
+	) {
+		if (each === above) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function getTracedChanges(mutations: MutationRecord[]): TracedChange[] {
+	const changes: TracedChange[] = [];
+	for (const record of mutations) {
+		const at = (_(record as never) as {tracedAt?: number}).tracedAt ?? Infinity;
+		if (record.type === "childList") {
+			changes.push({
+				node: record.target,
+				kind: "children",
+				reads: new Set(),
+				at,
+				record,
+				text: `children of ${
+					getNodeType(record.target) === ELEMENT_NODE ? describeElement(record.target as Element) : "root"
+				} +${record.addedNodes.length} -${record.removedNodes.length}`,
+			});
+		} else if (record.type === "characterData") {
+			const parent = record.target.parentNode;
+			if (parent !== null) {
+				changes.push({
+					node: parent,
+					kind: "text",
+					reads: new Set(),
+					at,
+					record,
+					text: "text",
+				});
+			}
+		} else {
+			const element = record.target as Element;
+			const name = toASCIILowercase(record.attributeName!);
+			const now = getAttributeValue(element, record.attributeName!);
+			if (record.attributeNamespace !== null || record.oldValue === now) {
+				continue;
+			}
+			const reads = new Set([`@${name}`]);
+			if (name === "class") {
+				const before = getValueTokens(record.oldValue ?? "");
+				const after = getClassTokens(element);
+				for (const token of before) {
+					if (!after.has(token)) {
+						reads.add(`.${token}`);
+					}
+				}
+				for (const token of after) {
+					if (!before.has(token)) {
+						reads.add(`.${token}`);
+					}
+				}
+			} else if (name === "id") {
+				reads.add(`#${record.oldValue}`).add(`#${now}`);
+			}
+			changes.push({
+				node: element,
+				kind: "attribute",
+				attribute:
+					name === "class" ||
+						name === "style" ||
+						name.startsWith("data-")
+						? undefined
+						: name,
+				reads,
+				at,
+				record,
+				text: `${name} of ${describeElement(element)} from ${
+					JSON.stringify(record.oldValue)
+				}`,
+			});
+		}
+	}
+	return changes;
+}
+
+function getTracedStateChanges(
+	trace: MatchTrace,
+	elements: Iterable<Element>,
+	states: readonly string[],
+): TracedChange[] {
+	const at = ++trace.clock;
+	return Array.from(elements, (node) => ({
+		node,
+		kind: "state" as const,
+		reads: new Set(states.map((state) => `:${state}`)),
+		at,
+		record: null,
+		text: `${states.join(" ")} of ${describeElement(node)}`,
+	}));
+}
+
+// Whether any of the sets names what the change changed.
+function namesChange(
+	sets: ReadonlyArray<Set<string>>,
+	change: TracedChange,
+): boolean {
+	for (const names of sets) {
+		if (names.size === 0) {
+			continue;
+		}
+		if (change.kind === "children") {
+			return true;
+		}
+		if (change.kind === "text") {
+			if (names.has("empty")) {
+				return true;
+			}
+			continue;
+		}
+		for (const read of change.reads) {
+			if (names.has(read)) {
+				return true;
+			}
+		}
+		if (change.attribute !== undefined) {
+			for (const name of names) {
+				if (attributeReachesPseudoClass(change.attribute, name)) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+// Whether a change reaches an element's match, as the reads its
+// candidates name say: the marker to be, which asks nothing of how the
+// change is handled today. For a child that came or went, the change is
+// of whatever stands where the child does.
+function marksReader(
+	element: Element,
+	reads: CandidateReads,
+	change: TracedChange,
+): boolean {
+	const own = element as unknown as Node;
+	const node = change.node;
+	const parent = own.parentNode as Node | null;
+	const within = change.kind === "children" || change.kind === "text";
+	if (node === own) {
+		// What comes under the element comes under whatever above it
+		// reads there too.
+		return within
+			? reads.places.has("empty") ||
+				namesChange([reads.under, reads.anywhere], change)
+			: true;
+	}
+	const slot = getSlotOf(element as unknown as DOMElement) as unknown as
+		Node | null;
+	if (slot !== null && (node === slot || stepsFrom(slot, node))) {
+		if (namesChange([reads.slot], change)) {
+			return true;
+		}
+	}
+	// What is read where the slot stands is read of the host's tree too,
+	// through :host() and :host-context(), and a slot renamed lets go of
+	// a child the element's slot no longer names.
+	const host = parent !== null && getNodeType(parent) === ELEMENT_NODE
+		? getShadowRoot(parent as unknown as Element)
+		: null;
+	if (
+		host !== null &&
+		(node === parent ||
+			(getNodeType(node) === ELEMENT_NODE &&
+				getHTMLLocalName(node as unknown as Element) === "slot" &&
+				node.getRootNode() === (host as unknown as Node))) &&
+		namesChange([reads.slot], change)
+	) {
+		return true;
+	}
+	if (stepsFrom(node, own)) {
+		return namesChange([reads.under, reads.anywhere], change);
+	}
+	if (stepsFrom(own, node)) {
+		if (!within) {
+			return namesChange([reads.above, reads.anywhere], change);
+		}
+		if (node !== parent) {
+			// A sibling of something above the element, or under one.
+			if (reads.anywhere.size > 0) {
+				return true;
+			}
+			if (change.kind === "text") {
+				return false;
+			}
+			let below = own;
+			while (below.parentNode !== node && stepsAbove(below) !== node) {
+				below = stepsAbove(below)!;
+			}
+			for (const read of reads.above) {
+				if (
+					read.startsWith("kids:") &&
+					standsWhereChanged(change.record!, read, below as unknown as Element)
+				) {
+					return true;
+				}
+			}
+			return false;
+		}
+		// A sibling of the element.
+		if (change.kind === "text") {
+			return false;
+		}
+		for (const read of reads.places) {
+			if (
+				read !== "empty" && standsWhereChanged(change.record!, read, element)
+			) {
+				return true;
+			}
+		}
+		const next = change.record!.nextSibling;
+		const before =
+			next !== null &&
+			next.parentNode === node &&
+			(next === own ||
+				(next.compareDocumentPosition(own) &
+					own.DOCUMENT_POSITION_FOLLOWING) !==
+					0);
+		// A sibling on the other side counts the children from the end the
+		// change is at.
+		const across = before
+			? reads.after.has("kids:start") || reads.after.has("kids:prev")
+			: reads.before.has("kids:end") || reads.before.has("kids:next");
+		return across ||
+			namesChange([
+				before ? reads.before : reads.after,
+				reads.siblings,
+				reads.anywhere,
+			], change);
+	}
+	if (parent !== null && node.parentNode === parent) {
+		const before =
+			(own.compareDocumentPosition(node) & own.DOCUMENT_POSITION_PRECEDING) !==
+			0;
+		if (within) {
+			// A sibling before the element that stopped or started being
+			// empty.
+			if (before && reads.before.has("empty")) {
+				return true;
+			}
+			return namesChange(
+				before ? [reads.anywhere] : [reads.after, reads.anywhere],
+				change,
+			);
+		}
+		return namesChange([
+			before ? reads.before : reads.after,
+			reads.siblings,
+			reads.anywhere,
+		], change);
+	}
+	if (
+		parent !== null &&
+		stepsFrom(node, parent) &&
+		(own.compareDocumentPosition(node) & own.DOCUMENT_POSITION_FOLLOWING) !== 0
+	) {
+		return namesChange([reads.after, reads.anywhere], change);
+	}
+	return namesChange([reads.anywhere], change);
+}
+
+// The elements the changes mark, among those with a style to match
+// again, and how many against how many were restyled for them, by the
+// kinds of change.
+function getMarkedReaders(
+	cascade: Cascade,
+	trace: MatchTrace,
+	changes: TracedChange[],
+	elements: Element[],
+): {marked: Set<Element>; styled: Set<Element>} {
+	const marked = new Set<Element>();
+	const styled = new Set<Element>();
+	let restyled = 0;
+	for (const element of elements) {
+		const reads = trace.labels.get(element);
+		const dropped = trace.restyled.has(element);
+		if (
+			reads === undefined ||
+			(!dropped && !cascade.computedStyleCache.has(element))
+		) {
+			continue;
+		}
+		styled.add(element);
+		if (dropped) {
+			restyled++;
+		}
+		for (const change of changes) {
+			if (marksReader(element, reads, change)) {
+				marked.add(element);
+				break;
+			}
+		}
+	}
+	// A control's parts test its appearance, which any rule of its own
+	// can decide, and restyle when it comes out another.
+	for (const element of [...marked]) {
+		const shadow = getWidgetKind(element) === null
+			? null
+			: getShadowRoot(element);
+		for (const part of shadow?.querySelectorAll("*") ?? []) {
+			if (styled.has(part as unknown as Element)) {
+				marked.add(part as unknown as Element);
+			}
+		}
+	}
+	trace.restyled.clear();
+	const scope = globalThis as {
+		process?: {
+			env?: Record<string, string | undefined>;
+			pid?: number;
+			getBuiltinModule?: (id: string) => unknown;
+			on?: (name: string, listener: () => void) => void;
+		};
+		termdomMarks?: Map<string, Record<string, number>>;
+	};
+	const marks = (scope.termdomMarks ??= new Map());
+	const kinds = [...new Set(changes.map((change) => change.kind))].sort();
+	const key = `${(globalThis as {termdomPhase?: string}).termdomPhase ?? ""} ${
+		kinds.join("+")
+	}`;
+	let counts = marks.get(key);
+	if (counts === undefined) {
+		marks.set(
+			key,
+			(counts = {checks: 0, changes: 0, styled: 0, marked: 0, restyled: 0}),
+		);
+	}
+	counts.checks++;
+	counts.changes += changes.length;
+	counts.styled += styled.size;
+	counts.marked += marked.size;
+	counts.restyled += restyled;
+	// Written as the process ends, and before in case it does not end well.
+	const write = (): void => {
+		const fs = scope.process!.getBuiltinModule?.("node:fs") as
+			{writeFileSync(path: string, text: string): void} | undefined;
+		fs?.writeFileSync(
+			`${scope.process!.env!.TERMDOM_TRACE}.${scope.process!.pid}.marks`,
+			JSON.stringify([...marks], null, "\t"),
+		);
+	};
+	if (marks.size === 1 && counts.checks === 1) {
+		scope.process!.on?.("exit", write);
+	}
+	if ((counts.checks & (counts.checks - 1)) === 0) {
+		write();
+	}
+	return {marked, styled};
+}
+
+// Every element whose match read what changed was restyled, matched
+// again or left to be, or it is noted as missed: live when it matches
+// other rules than its style holds, latent when the same. Then, for what
+// the trace does not follow, every style still holds the rules its
+// element matches.
+function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
+	const trace = cascade.trace;
+	if (
+		trace === null ||
+		cascade.parsing ||
+		cascade.stylesheetsDirty ||
+		cascade.appendedRules.length > 0 ||
+		cascade.rootsPending !== null
+	) {
+		return;
+	}
+	const standing = (
+		element: Element,
+	): Slots<ComputedStyleDeclaration> | undefined => {
+		const slots = cascade.computedStyleCache.get(element);
+		return slots !== undefined &&
+			element.isConnected &&
+			cascade.currentDeclarations.has(slots) &&
+			!cascade.unsettled.has(element)
+			? slots
+			: undefined;
+	};
+	changes = [...trace.unchecked, ...changes];
+	trace.unchecked = [];
+	const elements: Element[] =
+		[...cascade.document.querySelectorAll("*")] as Element[];
+	for (const root of cascade.shadowRoots) {
+		elements.push(...root.querySelectorAll("*") as unknown as Element[]);
+	}
+	const {marked, styled} = getMarkedReaders(cascade, trace, changes, elements);
+	const noted = new Set<Element>();
+	for (const change of changes) {
+		forEachReader(trace, change, (reader, read, [at, rule], anchor) => {
+			if (trace.matched.get(reader) !== at || at > change.at) {
+				return;
+			}
+			// Every reader the trace knows of is one the reads mark. The
+			// trace files where a child stands on its parent, and cannot tell
+			// a reader under the parent which child that was.
+			if (
+				!marked.has(reader) &&
+				styled.has(reader) &&
+				!trace.unmarked.has(reader) &&
+				!(read.startsWith("kids:") && reader.parentNode !== change.node) &&
+				// What holds the reader was not empty and is not.
+				!(read === "empty" && stepsFrom(reader, change.node))
+			) {
+				trace.unmarked.add(reader);
+				noteMiss("unmarked", rule, read, change.text, reader);
+			}
+			if (anchor !== null && (trace.asked.get(anchor) ?? 0) > change.at) {
+				return;
+			}
+			const slots = standing(reader);
+			if (slots === undefined || noted.has(reader)) {
+				return;
+			}
+			noted.add(reader);
+			if (trace.missed.has(slots)) {
+				return;
+			}
+			const differs = holdsRules(slots, matchUntraced(cascade, reader));
+			if (differs !== undefined) {
+				trace.missed.add(slots);
+			}
+			noteMiss(
+				differs === undefined ? "latent" : "live",
+				rule,
+				read,
+				change.text,
+				reader,
+			);
+		});
+	}
+	trace.unmarked = new WeakSet();
+	for (const element of elements) {
+		const slots = standing(element);
+		if (slots === undefined || noted.has(element) || trace.missed.has(slots)) {
+			continue;
+		}
+		const differs = holdsRules(slots, matchUntraced(cascade, element));
+		if (differs !== undefined) {
+			trace.missed.add(slots);
+			noteMiss(
+				"live",
+				differs,
+				"untraced",
+				changes[0]?.text ?? "no change traced",
+				element,
+			);
+		}
+	}
+}
+
 function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	// A UA shadow part IS the element its part pseudo styles. The host's
 	// ::placeholder rules cascade onto the [part="placeholder"] span.
@@ -17864,14 +20017,17 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	let partNames: string[] | null = null;
 	let crossing = false;
 	const filter = getAncestorFilter(cascade, element);
-	const {rules: candidates, ancestorBits} = getCandidateRules(
-		cascade,
-		element,
-		shadowHost,
-	);
+	const listed = getCandidateRules(cascade, element, shadowHost);
+	const {rules: candidates, ancestorBits} = listed;
+	let places = 0;
 	const matched: ParsedCSSRule[] = [];
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
+		if (import.meta.litest) {
+			if (cascade.trace !== null) {
+				cascade.trace.reads?.push(rule, "rule");
+			}
+		}
 		const pseudo = getComplex(rule).pseudoElement;
 		if (pseudo !== null) {
 			// The rule's compounds describe the slot, and its argument the
@@ -17879,6 +20035,9 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			if (pseudo.name === "slotted") {
 				const slot = getSlotOf(element as unknown as DOMElement) as
 					Element | null;
+				if (slot !== null) {
+					places |= READ_ELSEWHERE;
+				}
 				if (
 					slot !== null &&
 					pseudo.after === null &&
@@ -17894,6 +20053,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			if (shadowHost === null) {
 				continue;
 			}
+			places |= READ_ABOVE;
 			// ::part(name) matches the shadow's HOST, and its declarations
 			// cascade onto the part element. This is the standard CSS Shadow
 			// Parts crossing. A built-in control's parts are the UA's, as in
@@ -17923,12 +20083,36 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			continue;
 		}
 		const bits = ancestorBits[index];
-		if (
-			(bits === undefined || hasAncestorBits(filter, bits)) &&
-			isRuleMatch(element, rule, rootNode)
-		) {
+		if (import.meta.litest) {
+			if (
+				cascade.trace !== null &&
+				cascade.trace.reads !== null &&
+				bits !== undefined &&
+				!hasAncestorBits(filter, bits)
+			) {
+				traceFilteredRule(cascade, element, rule, rootNode);
+			}
+		}
+		if (bits !== undefined && !hasAncestorBits(filter, bits)) {
+			places |= READ_FILTERED;
+			continue;
+		}
+		// A scope's root is looked for up from the element.
+		if (rule.scopes) {
+			places |= READ_ABOVE;
+		}
+		if (isRuleMatch(element, rule, rootNode)) {
 			matched.push(rule);
 			crossing ||= isFromInnerTree(rule, rootNode);
+		}
+	}
+	if (places !== 0) {
+		addPlacesRead(places);
+	}
+	if (import.meta.litest) {
+		// Again, as a match within this one left its own.
+		if (cascade.trace !== null) {
+			cascade.trace.candidates = listed;
 		}
 	}
 	// Scope proximity sorts between specificity and order of appearance
@@ -18313,6 +20497,7 @@ export function settleBeforeLayout(document: Document): void {
 			cascade.layout.invalidate(body);
 		}
 	}
+	settleAll(cascade);
 	if (cascade.pseudoElementsPending) {
 		attachEveryPseudoElement(cascade);
 	}
