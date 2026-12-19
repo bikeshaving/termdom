@@ -10118,6 +10118,11 @@ function applyRestyles(layout: Layout): void {
 			measured.add(element);
 			touchChildren(layout, element);
 			invalidateChildDerivation(layout, element);
+			// A box that joins a run is measured by the run, which no node
+			// left from its block-level box is part of.
+			if (layoutNode !== undefined && isInlineLevel(element)) {
+				dropLayoutNode(layout, element);
+			}
 			// What its parent holds decides whether the parent measures its
 			// content as a run, as a grid item of inline content does until a
 			// child turns block, and the parent's container derives that.

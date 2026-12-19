@@ -962,3 +962,18 @@ test("a fixed box moved in adds nothing to its new parent's scroll size", async 
 	expect(`${h.scrollWidth}x${h.scrollHeight}`).toBe("40x0");
 	dom.dispose();
 });
+
+test("a block in an inline that turns inline-block is laid out in the line", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div><b>a<b id=t style='display: block'>bb<div>cc</div></b></b></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	(document.getElementById("t") as HTMLElement).style.display = "inline-block";
+	await nextFrame(dom);
+	const rect = document.getElementById("t")!.getBoundingClientRect();
+	expect(`${rect.x},${rect.y} ${rect.width}x${rect.height}`).toBe("1,0 2x2");
+	dom.dispose();
+});
