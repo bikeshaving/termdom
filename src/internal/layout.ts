@@ -10180,6 +10180,9 @@ function applyRestyles(layout: Layout): void {
 				if (container !== null) {
 					invalidateChildDerivation(layout, container);
 				}
+				if (isInlineLevel(parent)) {
+					invalidateLineHolder(layout, parent);
+				}
 			}
 			// The root is no container's box, so no container derives it again
 			// with the display it has now.
@@ -10397,23 +10400,35 @@ function invalidateForRecord(
 		getNodeType(target) === target.ELEMENT_NODE &&
 		isInlineLevel(target)
 	) {
-		let holder: Element | null = target as Element;
 		let split = false;
-		while (holder !== null && isInlineLevel(holder)) {
-			split ||= layout.boxes.get(holder)?.broken === true;
-			holder = getBoxParentElement(holder);
+		for (
+			let inline: Element | null = target as Element;
+			inline !== null && isInlineLevel(inline);
+			inline = getBoxParentElement(inline)
+		) {
+			split ||= layout.boxes.get(inline)?.broken === true;
 		}
 		const splits = getAddedNodes(record).some((node) =>
 			getNodeType(node) === node.ELEMENT_NODE && !isInlineLevel(node));
-		if (
-			holder !== null &&
-			(splits || (split && getRemovedNodes(record).length > 0))
-		) {
-			invalidateBoxDerivation(layout, holder);
-			const parent = getBoxParentElement(holder);
-			if (parent !== null) {
-				invalidateChildDerivation(layout, parent);
-			}
+		if (splits || (split && getRemovedNodes(record).length > 0)) {
+			invalidateLineHolder(layout, target as Element);
+		}
+	}
+}
+
+// The box holding the line an inline is in, past every inline around it,
+// lays out boxes or one line by whether a block splits the inline, and
+// its parent derives which.
+function invalidateLineHolder(layout: Layout, inline: Element): void {
+	let holder: Element | null = inline;
+	while (holder !== null && isInlineLevel(holder)) {
+		holder = getBoxParentElement(holder);
+	}
+	if (holder !== null) {
+		invalidateBoxDerivation(layout, holder);
+		const parent = getBoxParentElement(holder);
+		if (parent !== null) {
+			invalidateChildDerivation(layout, parent);
 		}
 	}
 }

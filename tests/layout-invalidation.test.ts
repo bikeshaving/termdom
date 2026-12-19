@@ -1023,3 +1023,18 @@ for (const [name, html, change, expected] of [
 		dom.dispose();
 	});
 }
+
+test("a block two inlines deep in a flex item that turns inline-block joins the line", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div style='display: flex'><span><i id=i>aa<b id=t style='display: flex'>x</b></i></span></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	(document.getElementById("t") as HTMLElement).style.display = "inline-block";
+	await nextFrame(dom);
+	const rect = document.getElementById("i")!.getBoundingClientRect();
+	expect(`${rect.x},${rect.y} ${rect.width}x${rect.height}`).toBe("0,0 3x1");
+	dom.dispose();
+});
