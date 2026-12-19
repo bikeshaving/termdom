@@ -17,6 +17,7 @@ import {
 	compileSelector,
 	compileSelectors,
 	composePlaces,
+	copySiblingPlaces,
 	COUNTS_IN_ARGUMENT,
 	COUNTS_MATCHING,
 	COUNTS_MATCHING_FROM_END,
@@ -17340,7 +17341,7 @@ function fileSiblingReads(
 	const count = complex.compounds.length;
 	index.reachesSiblings = true;
 	const places = complex.compounds.map((compound, at) => {
-		const own = getSiblingPlaces(compound);
+		const own = copySiblingPlaces(getSiblingPlaces(compound));
 		const asked = at === count - 1
 			? getAskedPlaces(complex.pseudoElement)
 			: null;
@@ -17749,7 +17750,9 @@ function getCompoundRead(
 	index: number,
 ): CompoundRead {
 	const compound = complex.compounds[index];
-	const {names, tested, outside, away, bits} = getSiblingPlaces(compound);
+	const {names, tested, outside, away, bits} = copySiblingPlaces(
+		getSiblingPlaces(compound),
+	);
 	const read: CompoundRead = {
 		names,
 		tested,

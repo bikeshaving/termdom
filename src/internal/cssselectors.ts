@@ -554,6 +554,9 @@ export interface CompiledCompound {
 
 	// What each test reads of its element, kept under test alone.
 	reads?: string[];
+	// The run of its tests, made once for the compound, which a compiled
+	// selector shares with every sheet that writes it.
+	siblingPlaces?: SiblingPlaces;
 	originReads?: string[];
 
 	// The `::part()` or `::slotted()` the compound selects through.
@@ -2790,7 +2793,7 @@ function getArgumentPlaces(
 	relative: boolean,
 ): SiblingPlaces {
 	const last = argument.compounds.length - 1;
-	const places = getSiblingPlaces(argument.compounds[last]);
+	const places = copySiblingPlaces(getSiblingPlaces(argument.compounds[last]));
 	if (isBesideCombinator(argument.combinators[last - 1])) {
 		markWaysRead(places);
 	}
@@ -2896,18 +2899,74 @@ export function getAskedPlaces(
 	if (pseudo.selects === null) {
 		return getSiblingPlaces(after);
 	}
-	const places = getSiblingPlaces({
-		...after,
-		pseudoClasses: [
-			{name: "is", args: pseudo.selects.list},
-			...after.pseudoClasses,
-		],
-	});
+	const places = copySiblingPlaces(
+		getSiblingPlaces({
+			...after,
+			pseudoClasses: [
+				{name: "is", args: pseudo.selects.list},
+				...after.pseudoClasses,
+			],
+		}),
+	);
 	places.bits |= THROUGH_PSEUDO_ELEMENT | THROUGH_SLOTTED;
 	return places;
 }
 
+// Shared by every caller, which copies it to add to it.
 export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
+	if (compound.siblingPlaces === undefined) {
+		compound.siblingPlaces = computeSiblingPlaces(compound);
+		if (import.meta.litest) {
+			const freeze = (value: object): void => {
+				for (const each of Object.values(value)) {
+					if (typeof each === "object" && each !== null) {
+						freeze(each);
+					}
+				}
+				Object.freeze(value);
+			};
+			freeze(compound.siblingPlaces);
+		}
+	}
+	return compound.siblingPlaces;
+}
+
+export function copySiblingPlaces(places: SiblingPlaces): SiblingPlaces {
+	const copyNames = (names: NamesRead): NamesRead => ({
+		names: [...names.names],
+		tested: [...names.tested],
+	});
+	return {
+		...places,
+		self: [...places.self],
+		beyond: [...places.beyond],
+		kept: [...places.kept],
+		outside: [...places.outside],
+		away: [...places.away],
+		held: places.held.map((held) => ({
+			...held,
+			names: [...held.names],
+			tested: [...held.tested],
+			keys: held.keys === null ? null : [...held.keys],
+			states: [...held.states],
+		})),
+		reads: [...places.reads],
+		ways: places.ways === null
+			? null
+			: places.ways.map((way) => ({
+				keys: [...way.keys],
+				required: [...way.required],
+				reads: way.reads,
+			})),
+		others: places.others.map((keys) => keys === null ? null : [...keys]),
+		names: [...places.names],
+		tested: [...places.tested],
+		anchors: copyNames(places.anchors),
+		counted: copyNames(places.counted),
+	};
+}
+
+function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	const keys: string[] = [];
 	if (compound.tag !== null) {
 		keys.push(compound.tag);
