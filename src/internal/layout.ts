@@ -4475,11 +4475,9 @@ function measureAtomicInline(
 ): Leaf {
 	const ownBox = getPrincipalBox(layout, element);
 	// An inline-block nested in another inline is a run member, and
-	// addElementNode is never called on one. This is the first moment its
-	// content is known to need a root, or to need one no longer.
-	if (
-		needsContextRoot(element) !== Boolean(ownBox.independentFormattingContext)
-	) {
+	// addElementNode is never called on one. This is the first
+	// moment its block content is known to need a root.
+	if (!ownBox.independentFormattingContext) {
 		syncIndependentFormattingContext(layout, element);
 	}
 
@@ -10433,6 +10431,14 @@ function invalidateForRecord(
 	// through the target rather than through them.
 	if (getNodeType(target) === target.ELEMENT_NODE) {
 		invalidateChildDerivation(layout, target as Element);
+		// A box in a line that lays out under a root of its own while it
+		// holds a block lets the root go once it holds none.
+		if (
+			layout.boxes.get(target)?.independentFormattingContext &&
+			!needsContextRoot(target as Element)
+		) {
+			syncIndependentFormattingContext(layout, target as Element);
+		}
 		// A host's child was in the box of the slot it was assigned to, which
 		// the removed node no longer reaches. Each post Reddit's feed dropped
 		// derived the whole feed again.
