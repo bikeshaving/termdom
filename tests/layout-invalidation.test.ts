@@ -977,3 +977,20 @@ test("a block in an inline that turns inline-block is laid out in the line", asy
 	expect(`${rect.x},${rect.y} ${rect.width}x${rect.height}`).toBe("1,0 2x2");
 	dom.dispose();
 });
+
+test("an inline floated again after it stopped floating keeps its box", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML = "<span id=t>bb</span>";
+	await dom.attach();
+	await nextFrame(dom);
+	const t = document.getElementById("t") as HTMLElement;
+	for (const float of ["left", "", "left"]) {
+		t.style.float = float;
+		await nextFrame(dom);
+	}
+	const rect = t.getBoundingClientRect();
+	expect(`${rect.width}x${rect.height}`).toBe("2x1");
+	dom.dispose();
+});

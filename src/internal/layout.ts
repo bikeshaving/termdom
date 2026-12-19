@@ -10236,7 +10236,8 @@ function keepsInlineStyling(element: Element): boolean {
 		return false;
 	}
 	const display = getLayoutDisplay(element);
-	if (display !== "inline") {
+	// A float or a positioned box is no inline, whatever its display.
+	if (display !== "inline" || !isInlineLevel(element)) {
 		inlineStylings.delete(element);
 		return false;
 	}
