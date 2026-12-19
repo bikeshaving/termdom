@@ -10233,16 +10233,21 @@ function applyRestyles(layout: Layout): void {
 			measured.add(element);
 			touchChildren(layout, element);
 			invalidateChildDerivation(layout, element);
+			// A run member has no node of its own, so one with none was in a
+			// run before the restyle.
+			const wasInline = layoutNode === undefined;
+			const nowInline = isInlineLevel(element);
 			// A box that joins a run is measured by the run, which no node
 			// left from its block-level box is part of.
-			if (layoutNode !== undefined && isInlineLevel(element)) {
+			if (!wasInline && nowInline) {
 				dropLayoutNode(layout, element);
 			}
 			// What its parent holds decides whether the parent measures its
 			// content as a run, as a grid item of inline content does until a
-			// child turns block, and the parent's container derives that.
+			// child turns block, and the parent's container derives that. An
+			// inline that stays one changes nothing of it.
 			const parent = getBoxParentElement(element);
-			if (parent !== null) {
+			if (parent !== null && wasInline !== nowInline) {
 				invalidateChildDerivation(layout, parent);
 				const container = getBoxParentElement(parent);
 				if (container !== null) {
