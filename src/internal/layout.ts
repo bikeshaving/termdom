@@ -8934,12 +8934,41 @@ function describeLayoutMode(element: Element): string {
 	return isOutOfFlow(element) ? `${display} out-of-flow` : display;
 }
 
+// In the document's space, so a scroll, which moves boxes on the screen
+// and sticky boxes with it and lays out nothing, changes none of it.
 function describeGeometry(layout: Layout, element: Element): string {
 	const rect = layout.getRect(element);
 	const extent = layout.getScrollExtent(element);
-	return (rect === null
+	// The shift the layout gives the box for scrolling, taken from the node
+	// it is placed by, its own or its nearest box's, and from the box that
+	// lays out each formatting context it is in.
+	const shift = {x: 0, y: 0};
+	for (let from: Element | undefined = element; from !== undefined;) {
+		let node: LayoutNode | undefined;
+		for (
+			let at: Element | null = from;
+			at !== null && node === undefined;
+			at = flatParentElement(at)
+		) {
+			node = layout.nodeMap.get(at) ?? getBox(layout, at)?.layoutNode ??
+				undefined;
+		}
+		if (node === undefined) {
+			break;
+		}
+		const each = getScrollShift(layout, node, false);
+		shift.x += each.x;
+		shift.y += each.y;
+		let root = node;
+		while (root.parent !== null) {
+			root = root.parent;
+		}
+		from = contextHosts.get(root);
+	}
+	const position = rect === null
 		? "none"
-		: `${rect.x},${rect.y} ${rect.width}x${rect.height}`) +
+		: `${rect.x - shift.x},${rect.y - shift.y} ${rect.width}x${rect.height}`;
+	return position +
 		(extent === null ? "" : ` ${extent.width}x${extent.height}`);
 }
 
