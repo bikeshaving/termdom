@@ -2161,17 +2161,19 @@ function stylesNothing(rule: CSSRule): boolean {
 	);
 }
 
-// Counts every change to any sheet's rules, so what was read of a sheet
-// is known to be what it holds.
-let sheetVersion = 0;
-
 // `added` is the rule the change put among the sheet's others, when
 // that is all the change was.
 function sheetChanged(
 	sheet: CSSStyleSheet | null | undefined,
 	added?: CSSRule,
 ): void {
-	sheetVersion++;
+	for (
+		let changed = sheet;
+		changed;
+		changed = _(changed).ownerRule?.parentStyleSheet
+	) {
+		_(changed).version++;
+	}
 	if (sheet && !sheetsBeingBuilt.has(sheet)) {
 		sheetNotifiers.get(sheet)?.(added);
 	}
@@ -3755,6 +3757,9 @@ interface CSSStyleSheetSlots {
 	textReadAfter: number;
 	// Tells the sheet apart in the key of the roots that hold it.
 	serial: number;
+	// Counts changes to its rules, and to those of the sheets it imports,
+	// so what was read of it is known to be what it holds.
+	version: number;
 	_sync: Step<CSSStyleSheet["_sync"]>;
 }
 
@@ -3784,6 +3789,7 @@ class CSSStyleSheet {
 		slots.pendingText = null;
 		slots.textReadAfter = -1;
 		slots.serial = sheetSerial++;
+		slots.version = 0;
 		slots.ownerNode = ownerNode;
 		slots.constructed = ownerNode === null;
 		if (slots.constructed) {
@@ -8095,7 +8101,7 @@ interface RuleSummary {
 	uaSiblingRuleIndex: SiblingRuleIndex | undefined;
 	// What roots' sheets came to, filed in this summary, until any sheet
 	// changes.
-	rootRules: {version: number; bySheets: Map<string, RootRules>};
+	rootRules: Map<string, RootRules>;
 
 	// The keys whose change can affect an element's DESCENDANTS: those a
 	// selector tests left of a combinator (`.editing .view`), and those on
@@ -8178,7 +8184,7 @@ function createRuleSummary(): RuleSummary {
 	return {
 		siblingRuleIndexes: new Map(),
 		uaSiblingRuleIndex: undefined,
-		rootRules: {version: -1, bySheets: new Map()},
+		rootRules: new Map(),
 		reachingClasses: new Set(),
 		classesBeyondPaint: new Set(),
 		idsBeyondPaint: new Set(),
@@ -10552,6 +10558,8 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 // The rules a root's sheets come to, as the first root that held those
 // sheets read them, with the summaries of them it filed.
 interface RootRules {
+	// The sheets' versions when they were read.
+	versions: string;
 	rules: ParsedCSSRule[];
 	scopeRules: ScopeRules | undefined;
 	siblingIndex: SiblingRuleIndex | undefined;
@@ -10577,18 +10585,17 @@ function parseRootSheets(cascade: Cascade, root: ShadowRoot): void {
 					`${_(sheet).serial}${sheet.disabled ? "!" : ""}@${sheet.media.mediaText}`,
 				).join(" ");
 	const {summary} = cascade;
-	let kept = summary.rootRules;
-	if (kept.version !== sheetVersion) {
-		kept = summary.rootRules = {version: sheetVersion, bySheets: new Map()};
-	}
-	const known = key === null ? undefined : kept.bySheets.get(key);
-	if (known === undefined) {
+	const versions = (): string =>
+		sheets.map((sheet) => _(sheet).version).join(" ");
+	const known = key === null ? undefined : summary.rootRules.get(key);
+	if (known === undefined || known.versions !== versions()) {
 		const start = cascade.parsedRules.length;
 		for (const sheet of sheets) {
 			parseStyleSheet(cascade, sheet, root);
 		}
 		if (key !== null) {
-			kept.bySheets.set(key, {
+			summary.rootRules.set(key, {
+				versions: versions(),
 				rules: cascade.parsedRules.slice(start)
 					.map((rule) => ({...rule, scope: undefined})),
 				scopeRules: summary.scopeRules.get(root),

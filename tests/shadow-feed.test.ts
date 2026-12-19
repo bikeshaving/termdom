@@ -373,3 +373,35 @@ test("a component that is gone leaves nothing for its :host(:has()) rules", asyn
 	expect(summary.scopeRules.size).toBe(1);
 	dom.dispose();
 });
+
+test("rules inserted into the page's sheet leave what components' shared sheets came to, and an edit to one is read", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const window = dom.window as any;
+	const {document} = dom;
+	document.head.innerHTML = "<style>p { color: rgb(1, 1, 1) }</style>";
+	const shared = new window.CSSStyleSheet();
+	shared.replaceSync(".t { color: rgb(200, 0, 0) }");
+	await dom.attach();
+	await nextFrame(dom);
+	const add = (): Element => {
+		const host = document.createElement("x-card");
+		document.body.append(host);
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [shared];
+		root.innerHTML = "<span class=t>t</span>";
+		return root.firstElementChild!;
+	};
+	const {summary} = _(dom).cascade;
+	expect(window.getComputedStyle(add()).color).toBe("rgb(200, 0, 0)");
+	const read = [...summary.rootRules.values()];
+	for (let index = 0; index < 5; index++) {
+		document.styleSheets[0].insertRule(`.n${index} { color: red }`);
+		expect(window.getComputedStyle(add()).color).toBe("rgb(200, 0, 0)");
+	}
+	expect([...summary.rootRules.values()]).toEqual(read);
+	expect(summary.rootRules.values().next().value).toBe(read[0]);
+	shared.insertRule(".t { color: rgb(0, 0, 200) }", 1);
+	expect(window.getComputedStyle(add()).color).toBe("rgb(0, 0, 200)");
+	await dom.dispose();
+});
