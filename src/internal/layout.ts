@@ -40,6 +40,7 @@ import {
 	getAddedNodes,
 	getDocumentRange,
 	getFormerSlot,
+	getSlotOf,
 	getPseudoHost,
 	getRemovedNodes,
 	getScrollOffset,
@@ -10342,10 +10343,19 @@ function invalidateForRecord(
 		// A host's child was in the box of the slot it was assigned to, which
 		// the removed node no longer reaches. Each post Reddit's feed dropped
 		// derived the whole feed again.
+		// A child added is in the box of the slot it is given, which the
+		// host's own children do not reach.
 		const shadow = getShadowRoot(target as Element);
 		if (shadow !== null) {
 			for (const node of getRemovedNodes(record)) {
 				const slot = getFormerSlot(node);
+				if (slot !== null && slot.getRootNode() === shadow) {
+					invalidateChildDerivation(layout, slot);
+					measured.add(slot);
+				}
+			}
+			for (const node of getAddedNodes(record)) {
+				const slot = getSlotOf(node as never) as globalThis.Element | null;
 				if (slot !== null && slot.getRootNode() === shadow) {
 					invalidateChildDerivation(layout, slot);
 					measured.add(slot);

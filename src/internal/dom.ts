@@ -37426,8 +37426,8 @@ export function getShadowHost(root: Node): Element | null {
 }
 
 // The stored assignment, so a closed tree's ::slotted() rules reach it.
-export function getSlotOf(element: Element): Element | null {
-	return getAssignedSlot(element) as Element | null;
+export function getSlotOf(node: Node): Element | null {
+	return getAssignedSlot(node) as Element | null;
 }
 
 export function isHTMLNode(node: Node): boolean {

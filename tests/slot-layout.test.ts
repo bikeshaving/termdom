@@ -92,3 +92,23 @@ for (const shadow of SHADOWS) {
 		});
 	}
 }
+
+// A float takes no place in a run, so only the slot's own boxes, derived
+// again, hold it.
+test("a float added to a slot inside a flex host is held by the slot", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<div id="host" style="display: flex"></div>' +
+		'<b style="float: left; width: 6ch" slot="s">f</b>';
+	document.getElementById("host")!.attachShadow({mode: "open"}).innerHTML =
+		"<span><slot name=s></slot></span>";
+	await dom.attach();
+	await nextFrame(dom);
+	document.getElementById("host")!.append(document.querySelector("b")!);
+	await nextFrame(dom);
+	expect(document.querySelector("b")!.getBoundingClientRect().width).toBe(6);
+	dom.dispose();
+});
