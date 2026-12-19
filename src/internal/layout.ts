@@ -10389,6 +10389,33 @@ function invalidateForRecord(
 		invalidateSubtreeDerivation(layout, node);
 		measured.add(node);
 	}
+	// A block added under an inline splits it, and one taken from a split
+	// inline may join it again, so the box holding its line lays out boxes
+	// rather than one line or the other way, as a restyle that turns an
+	// inline block would have it, and that box's parent derives it again.
+	if (
+		getNodeType(target) === target.ELEMENT_NODE &&
+		isInlineLevel(target)
+	) {
+		let holder: Element | null = target as Element;
+		let split = false;
+		while (holder !== null && isInlineLevel(holder)) {
+			split ||= layout.boxes.get(holder)?.broken === true;
+			holder = getBoxParentElement(holder);
+		}
+		const splits = getAddedNodes(record).some((node) =>
+			getNodeType(node) === node.ELEMENT_NODE && !isInlineLevel(node));
+		if (
+			holder !== null &&
+			(splits || (split && getRemovedNodes(record).length > 0))
+		) {
+			invalidateBoxDerivation(layout, holder);
+			const parent = getBoxParentElement(holder);
+			if (parent !== null) {
+				invalidateChildDerivation(layout, parent);
+			}
+		}
+	}
 }
 
 // Each slot of a shadow tree, whose run is measured again when what it

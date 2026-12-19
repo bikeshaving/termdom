@@ -994,3 +994,32 @@ test("an inline floated again after it stopped floating keeps its box", async ()
 	expect(`${rect.width}x${rect.height}`).toBe("2x1");
 	dom.dispose();
 });
+
+for (const [name, html, change, expected] of [
+	[
+		"a block moved into an inline in a flex item splits the inline",
+		"<div style='display: flex'><div id=m>bb</div><span><b id=to>ee</b></span></div>",
+		(document: Document) => document.getElementById("to")!.append(document.getElementById("m")!),
+		"0,0 2x2",
+	],
+	[
+		"a block taken from an inline in a flex item joins the inline again",
+		"<div style='display: flex'><span><b id=to>ee<div id=m>bb</div></b></span></div>",
+		(document: Document) => document.getElementById("m")!.remove(),
+		"0,0 2x1",
+	],
+] as const) {
+	test(name, async () => {
+		const terminal = new MockProcess({cols: 40, rows: 10});
+		const dom = new TermDOM({transport: terminal.transport});
+		const {document} = dom;
+		document.body.innerHTML = html;
+		await dom.attach();
+		await nextFrame(dom);
+		change(document as unknown as Document);
+		await nextFrame(dom);
+		const rect = document.getElementById("to")!.getBoundingClientRect();
+		expect(`${rect.x},${rect.y} ${rect.width}x${rect.height}`).toBe(expected);
+		dom.dispose();
+	});
+}
