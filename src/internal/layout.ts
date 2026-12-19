@@ -7416,6 +7416,7 @@ export class Layout {
 			this.invalidatedNodes.size === 0 &&
 			this.dirtyRunContainers.size === 0
 		) {
+			this.recordStickyRows();
 			return;
 		}
 
@@ -7474,6 +7475,7 @@ export class Layout {
 		// would be a full-tree relayout per frame for an animation repainting
 		// one span.
 		if (!this.initialBlock.stale) {
+			this.recordStickyRows();
 			return;
 		}
 
@@ -7511,6 +7513,17 @@ export class Layout {
 		damageShiftedStickyBoxes(this);
 		this.collecting = false;
 		this.solves++;
+	}
+
+	// A scroll moves a sticky box with no layout pass, so the rows each
+	// was last painted on are taken again at every pass, solved or not.
+	recordStickyRows(): void {
+		if (this.stickyRows.size === 0) {
+			return;
+		}
+		this.collecting = !this.wholeDamage;
+		damageShiftedStickyBoxes(this);
+		this.collecting = false;
 	}
 
 	dispose(): void {
