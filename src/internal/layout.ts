@@ -97,6 +97,7 @@ import {
 } from "./layoutsolver.ts";
 import {loadMathML} from "./lazy.ts";
 import {forEachLineBreak} from "./linebreak.ts";
+import {createInvariantError} from "./litest.ts";
 import type {MathBox} from "./mathml.ts";
 import {getReplacedSize, isReplacedBox, measureReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
@@ -7137,6 +7138,11 @@ function getLiveLayoutNodes(layout: Layout): LayoutNode[] {
 }
 
 export class Layout {
+	// Under test: each live node's result as the last pass left it, which
+	// nothing but a pass may write.
+	declare resultsAfterPass: Map<LayoutNode, string> | null;
+	// Under TERMDOM_TRACE: what each pass marked and what it changed.
+	declare trace: LayoutTrace | null | undefined;
 	domRect: typeof DOMRect;
 	rootElement: Element;
 	window: Window;
@@ -7337,6 +7343,9 @@ export class Layout {
 	// The engine keeps no copy of the size. The root it sizes here is the
 	// copy, and the document holds the one everything else reads.
 	resize(width: number, height: number): void {
+		if (import.meta.litest) {
+			noteLayoutChange(this, "resize");
+		}
 		const root = this.initialBlock;
 		root.style.width = toValue(width);
 		root.style.height = toValue(height);
@@ -7353,6 +7362,11 @@ export class Layout {
 	}
 
 	performLayout(): void {
+		let traced: TracedPass | null = null;
+		if (import.meta.litest) {
+			checkResultsKept(this);
+			traced = beginTracedPass(this);
+		}
 		this.inPass = true;
 		try {
 			this.runLayoutPass();
@@ -7360,6 +7374,18 @@ export class Layout {
 			this.inPass = false;
 			this.hiddenElements = null;
 			this.splitRuns = null;
+			if (import.meta.litest) {
+				if (traced !== null) {
+					endTracedPass(this, traced);
+				}
+			}
+		}
+		if (import.meta.litest) {
+			// Each node's result, which costs a walk of the tree, under the
+			// trace alone.
+			if (getLayoutTrace(this) !== null) {
+				this.resultsAfterPass = getResults(this);
+			}
 		}
 	}
 
@@ -7382,6 +7408,9 @@ export class Layout {
 		// can be resolved against the current styles.
 		applyRestyles(this);
 		flushStaleHosts(this);
+		if (import.meta.litest) {
+			markTracedPass(this);
+		}
 		// Every mutation path dirties the tree on its way in, so a clean tree
 		// cannot be hiding a disconnection, and even the pruning sweep below is
 		// not worth paying.
@@ -7423,20 +7452,7 @@ export class Layout {
 		}
 		this.invalidatedNodes.clear();
 
-		// Drained rather than iterated. Building a box a broken inline handed
-		// over reaches containers of its own.
-		const synced = new Set<Element>();
-		while (this.dirtyRunContainers.size > 0) {
-			const containers = [...this.dirtyRunContainers];
-			this.dirtyRunContainers.clear();
-			for (const container of containers) {
-				if (synced.has(container)) {
-					continue;
-				}
-				synced.add(container);
-				syncContainerRuns(this, container);
-			}
-		}
+		const synced = syncDirtyRuns(this);
 		this.touched = new Set<Node>();
 		// A formatting context a box lays out for itself hangs off that box's
 		// measure, not off the tree, so a sync that changed one leaves the
@@ -7453,8 +7469,9 @@ export class Layout {
 		}
 
 		// The boxes added above may have joined a box's own formatting
-		// context.
+		// context, whose box is measured again in the runs around it.
 		flushStaleHosts(this);
+		syncDirtyRuns(this);
 
 		// A clean root means the previous layout is still exact. Recomputing
 		// would be a full-tree relayout per frame for an animation repainting
@@ -7466,6 +7483,9 @@ export class Layout {
 		// The root's own size is the request. The terminal is the viewport, so
 		// html can size to its content and still resolve percentages and
 		// viewport units against it.
+		if (import.meta.litest) {
+			markTracedPass(this);
+		}
 		const root = this.initialBlock;
 		root.performLayout(root.style.width.value, root.style.height.value);
 		// A context that went stale while the solve ran and was not laid out
@@ -7485,6 +7505,7 @@ export class Layout {
 			if (!again) {
 				break;
 			}
+			syncDirtyRuns(this);
 			root.performLayout(root.style.width.value, root.style.height.value);
 		}
 		this.staleHosts.clear();
@@ -7546,6 +7567,9 @@ export class Layout {
 	}
 
 	contentRect(element: Element): DOMRect | null {
+		if (import.meta.litest) {
+			checkLayoutCurrent(this, "contentRect");
+		}
 		const rect = this.getRect(element);
 		if (!rect) {
 			return null;
@@ -7588,6 +7612,9 @@ export class Layout {
 	getScrollExtent(
 		element: Element,
 	): {width: number | null; height: number} | null {
+		if (import.meta.litest) {
+			checkLayoutCurrent(this, "getScrollExtent");
+		}
 		return measureScrollExtent(this, element);
 	}
 
@@ -7774,6 +7801,9 @@ export class Layout {
 	}
 
 	getRect(element: Element): DOMRect | null {
+		if (import.meta.litest) {
+			checkLayoutCurrent(this, "getRect");
+		}
 		const display = getLayoutDisplay(element);
 
 		// The layout node a hidden element keeps is a placeholder holding its
@@ -7868,6 +7898,9 @@ export class Layout {
 	}
 
 	getRects(node: Node): DOMRect[] {
+		if (import.meta.litest) {
+			checkLayoutCurrent(this, "getRects");
+		}
 		const math = getEnclosingMath(this, node);
 		if (math !== null && math !== node) {
 			return getMathNodeRects(this, math, node);
@@ -8181,6 +8214,16 @@ export class Layout {
 		if (!this.built) {
 			return;
 		}
+		if (import.meta.litest) {
+			for (const record of mutations) {
+				noteLayoutChange(
+					this,
+					record.type === "attributes"
+						? `attribute ${record.attributeName}`
+						: record.type === "childList" ? "children" : "text",
+				);
+			}
+		}
 		const measured = new Set<Node>();
 		for (const record of mutations) {
 			invalidateForRecord(this, record, measured);
@@ -8197,6 +8240,9 @@ export class Layout {
 	styleInvalidated(element: Element): void {
 		if (!this.built) {
 			return;
+		}
+		if (import.meta.litest) {
+			noteLayoutChange(this, "style");
 		}
 		this.restyled.add(element);
 	}
@@ -8690,12 +8736,18 @@ export function checkLayoutFromScratch(layout: Layout): void {
 		);
 	}
 	const document = layout.window.document;
-	const elements = [...document.querySelectorAll("*")] as Element[];
-	const describe = (): string[] => elements.map((element) => {
-		const rect = layout.getRect(element);
-		return rect === null
-			? "none"
-			: `${rect.x},${rect.y} ${rect.width}x${rect.height}`;
+	const elements = getCheckedNodes(document);
+	const rectText = (rect: DOMRect | null): string =>
+		rect === null ? "none" : `${rect.x},${rect.y} ${rect.width}x${rect.height}`;
+	// Each element's box and scroll extent, and each text's line boxes.
+	const describe = (): string[] => elements.map((node) => {
+		if (getNodeType(node) !== node.ELEMENT_NODE) {
+			return layout.getRects(node).map(rectText).join(" ");
+		}
+		const element = node as Element;
+		const extent = layout.getScrollExtent(element);
+		return rectText(layout.getRect(element)) +
+			(extent === null ? "" : ` scroll ${extent.width}x${extent.height}`);
 	});
 	const before = describe();
 	// The frame's own damage and solve count stand: the check repaints
@@ -8706,9 +8758,13 @@ export function checkLayoutFromScratch(layout: Layout): void {
 	const geometryMoved = layout.geometryMoved;
 	// Every box derived again and styled again, then solved with nothing
 	// remembered.
+	layout.resultsAfterPass = null;
+	const trace = layout.trace;
+	layout.trace = null;
 	layout.invalidate();
 	forEachLayoutNode(layout, forgetLayout);
 	layout.performLayout();
+	layout.trace = trace;
 	layout.damage = damage;
 	layout.wholeDamage = wholeDamage;
 	layout.geometryMoved = geometryMoved;
@@ -8717,11 +8773,14 @@ export function checkLayoutFromScratch(layout: Layout): void {
 	const differences: string[] = [];
 	for (let index = 0; index < elements.length; index++) {
 		if (before[index] !== after[index]) {
-			const element = elements[index];
+			const node = elements[index];
+			const element = getNodeType(node) === node.ELEMENT_NODE
+				? node as Element
+				: null;
 			differences.push(
-				`${element.localName}${element.id ? `#${element.id}` : ""} ${
-					before[index]
-				}, from nothing ${after[index]}`,
+				`${
+					element === null ? "#text" : `${element.localName}${element.id ? `#${element.id}` : ""}`
+				} ${before[index]}, from nothing ${after[index]}`,
 			);
 		}
 	}
@@ -8732,6 +8791,350 @@ export function checkLayoutFromScratch(layout: Layout): void {
 			}`,
 		);
 	}
+}
+
+// Drained rather than iterated. Building a box a broken inline handed
+// over reaches containers of its own.
+function syncDirtyRuns(layout: Layout): Set<Element> {
+	const synced = new Set<Element>();
+	while (layout.dirtyRunContainers.size > 0) {
+		const containers = [...layout.dirtyRunContainers];
+		layout.dirtyRunContainers.clear();
+		for (const container of containers) {
+			if (synced.has(container)) {
+				continue;
+			}
+			synced.add(container);
+			syncContainerRuns(layout, container);
+		}
+	}
+	return synced;
+}
+
+// The elements and texts of the document and of every shadow tree in it,
+// in tree order with each shadow tree after its host.
+function getCheckedNodes(root: Node): Node[] {
+	const nodes: Node[] = [];
+	const visit = (parent: Node): void => {
+		for (const child of parent.childNodes) {
+			const type = getNodeType(child);
+			if (type === child.TEXT_NODE) {
+				nodes.push(child);
+			} else if (type === child.ELEMENT_NODE) {
+				nodes.push(child);
+				const shadow = getShadowRoot(child as Element);
+				if (shadow !== null) {
+					visit(shadow);
+				}
+				visit(child);
+			}
+		}
+	};
+	visit(root);
+	return nodes;
+}
+
+// A read of layout between passes finds what the last pass left, which
+// must describe the document as it is.
+function checkLayoutCurrent(layout: Layout, read: string): void {
+	if (
+		!layout.inPass &&
+		layout.built &&
+		(layout.initialBlock.stale ||
+			layout.invalidatedNodes.size > 0 ||
+			layout.dirtyRunContainers.size > 0 ||
+			layout.restyled.size > 0)
+	) {
+		const trace = getLayoutTrace(layout);
+		if (trace === null) {
+			return;
+		}
+		noteLayoutMiss(
+			trace,
+			`stale read\t${read}\t${
+				[layout.initialBlock.stale ? "root" : "", layout.invalidatedNodes.size > 0 ? `nodes ${[...layout.invalidatedNodes].map((node) => node.nodeName).join(",")}` : "", layout.dirtyRunContainers.size > 0 ? `runs ${[...layout.dirtyRunContainers].map((node) => node.localName).join(",")}` : "", layout.restyled.size > 0 ? "restyled" : ""].filter(Boolean).map((reason) => reason.split(" ")[0]).join(" ")
+			}`,
+		);
+	}
+}
+
+// What the trace keeps across passes: each element's geometry at the
+// last pass's end, the changes heard since, and the counts written out.
+interface LayoutTrace {
+	geometry: WeakMap<Element, string>;
+	changes: Set<string>;
+	counts: Map<string, number>;
+	// By the mode of the element read, each distinct set of style reads.
+	readSets: Map<string, Map<string, number>>;
+	examples: Map<string, string[]>;
+	passes: {count: number};
+	pass: TracedPass | null;
+}
+
+interface TracedPass {
+	marked: Set<Element>;
+	// The boxes whose subtree the solve visits, which places what is in it.
+	visited: Set<Element>;
+	log: ReturnType<typeof createStyleReadLog>;
+	outer: ReturnType<typeof beginStyleReads>;
+}
+
+function getLayoutTrace(layout: Layout): LayoutTrace | null {
+	if (layout.trace === undefined) {
+		const env = (globalThis as {process?: {env?: Record<string, string>}})
+			.process?.env;
+		// The counts are the process's, which every page adds to.
+		const scope = globalThis as {
+			termdomLayoutCounts?: Map<string, number>;
+			termdomLayoutReadSets?: Map<string, Map<string, number>>;
+			termdomLayoutPasses?: {count: number};
+			termdomLayoutExamples?: Map<string, string[]>;
+		};
+		layout.trace = env?.TERMDOM_TRACE
+			? {
+				geometry: new WeakMap(),
+				changes: new Set(),
+				counts: (scope.termdomLayoutCounts ??= new Map()),
+				readSets: (scope.termdomLayoutReadSets ??= new Map()),
+				passes: (scope.termdomLayoutPasses ??= {count: 0}),
+				examples: (scope.termdomLayoutExamples ??= new Map()),
+				pass: null,
+			}
+			: null;
+	}
+	return layout.trace;
+}
+
+function noteLayoutChange(layout: Layout, change: string): void {
+	getLayoutTrace(layout)?.changes.add(change.split(" ")[0]);
+}
+
+function noteLayoutExample(
+	trace: LayoutTrace,
+	kind: string,
+	example: string,
+): void {
+	const examples = trace.examples.get(kind) ?? [];
+	if (examples.length < 12) {
+		examples.push(example);
+		trace.examples.set(kind, examples);
+	}
+}
+
+function noteLayoutMiss(trace: LayoutTrace, key: string): void {
+	trace.counts.set(key, (trace.counts.get(key) ?? 0) + 1);
+}
+
+function describeLayoutMode(element: Element): string {
+	const display = getLayoutDisplay(element);
+	return isOutOfFlow(element) ? `${display} out-of-flow` : display;
+}
+
+function describeGeometry(layout: Layout, element: Element): string {
+	const rect = layout.getRect(element);
+	const extent = layout.getScrollExtent(element);
+	return (rect === null
+		? "none"
+		: `${rect.x},${rect.y} ${rect.width}x${rect.height}`) +
+		(extent === null ? "" : ` ${extent.width}x${extent.height}`);
+}
+
+// Marked: the pass is to derive, restyle or lay out the element's own box
+// again, or the run it is measured in.
+function isMarked(layout: Layout, element: Element): boolean {
+	if (
+		layout.invalidatedNodes.has(element) ||
+		layout.restyled.has(element) ||
+		layout.dirtyRunContainers.has(element) ||
+		isTouched(layout, element)
+	) {
+		return true;
+	}
+	const node = layout.nodeMap.get(element);
+	if (node !== undefined) {
+		return node.selfStale;
+	}
+	const container = getRunContainer(layout, element);
+	return container !== null &&
+		(layout.dirtyRunContainers.has(container) ||
+			layout.nodeMap.get(container)?.stale === true);
+}
+
+function beginTracedPass(layout: Layout): TracedPass | null {
+	const trace = getLayoutTrace(layout);
+	if (trace === null || !layout.built) {
+		return null;
+	}
+	const log = createStyleReadLog();
+	const traced: TracedPass = {
+		marked: new Set(),
+		visited: new Set(),
+		log,
+		outer: beginStyleReads(log),
+	};
+	trace.pass = traced;
+	return traced;
+}
+
+// What the pass is to do, once the restyles it applies are marked.
+function markTracedPass(layout: Layout): void {
+	const traced = layout.trace?.pass;
+	if (traced == null) {
+		return;
+	}
+	for (const node of getCheckedNodes(layout.window.document)) {
+		if (getNodeType(node) !== node.ELEMENT_NODE) {
+			continue;
+		}
+		if (isMarked(layout, node as Element)) {
+			traced.marked.add(node as Element);
+		}
+		if (layout.nodeMap.get(node)?.stale) {
+			traced.visited.add(node as Element);
+		}
+	}
+}
+
+// Each element the pass left: latent where it was marked and came out
+// the same, live where it changed with nothing above it or itself
+// marked, carried where it changed with a marked box above it.
+function endTracedPass(layout: Layout, traced: TracedPass): void {
+	endStyleReads(traced.outer);
+	const trace = layout.trace!;
+	trace.pass = null;
+	const changes = [...trace.changes].sort().join("+") || "none";
+	trace.changes.clear();
+	for (const node of getCheckedNodes(layout.window.document)) {
+		if (getNodeType(node) !== node.ELEMENT_NODE) {
+			continue;
+		}
+		const element = node as Element;
+		const now = describeGeometry(layout, element);
+		const before = trace.geometry.get(element);
+		trace.geometry.set(element, now);
+		if (before === undefined) {
+			continue;
+		}
+		const changed = before !== now;
+		let kind: string;
+		if (traced.marked.has(element)) {
+			kind = changed ? "relaid" : "latent";
+		} else if (!changed) {
+			continue;
+		} else {
+			kind = "live";
+			for (
+				let above: Element | null = element;
+				above !== null;
+				above = getBoxParentElement(above)
+			) {
+				if (traced.marked.has(above) || traced.visited.has(above)) {
+					kind = "carried";
+					break;
+				}
+			}
+		}
+		noteLayoutMiss(
+			trace,
+			`${kind}\t${describeLayoutMode(element)}\t${changes}`,
+		);
+		if (kind === "live") {
+			noteLayoutExample(
+				trace,
+				kind,
+				`${element.localName}${
+					element.id ? `#${element.id}` : ""
+				} ${before} to ${now} under ${getBoxParentElement(element)?.localName}`,
+			);
+		}
+	}
+	const reads = traced.log.reads ?? [];
+	const byElement = new Map<Element, Set<string>>();
+	for (let index = 0; index + 2 < reads.length; index += 3) {
+		const element = reads[index] as Element;
+		let set = byElement.get(element);
+		if (set === undefined) {
+			byElement.set(element, set = new Set());
+		}
+		set.add(reads[index + 1] as string);
+	}
+	for (const [element, set] of byElement) {
+		const mode = element.isConnected ? describeLayoutMode(element) : "gone";
+		let sets = trace.readSets.get(mode);
+		if (sets === undefined) {
+			trace.readSets.set(mode, sets = new Map());
+		}
+		const text = [...set].sort().join(",");
+		sets.set(text, (sets.get(text) ?? 0) + 1);
+	}
+	const passes = ++trace.passes.count;
+	if ((passes & (passes - 1)) === 0) {
+		writeLayoutTrace(trace);
+	}
+}
+
+function writeLayoutTrace(trace: LayoutTrace): void {
+	// The trace is made only where the process names it.
+	const {process} = globalThis as unknown as {process: {
+		env: Record<string, string>;
+		pid: number;
+		getBuiltinModule(id: string): unknown;
+		on(name: string, listener: () => void): void;
+	};};
+	const fs = process.getBuiltinModule("node:fs") as
+		{writeFileSync(path: string, text: string): void};
+	const write = (): void =>
+		fs.writeFileSync(
+			`${process.env.TERMDOM_TRACE}.${process.pid}.layout`,
+			JSON.stringify({
+				counts: [...trace.counts],
+				readSets: [...trace.readSets].map(([mode, sets]) => [mode, [...sets]]),
+				examples: [...trace.examples],
+			}),
+		);
+	if (trace.passes.count === 1) {
+		process.on("exit", write);
+	}
+	write();
+}
+
+function getResults(layout: Layout): Map<LayoutNode, string> {
+	const results = new Map<LayoutNode, string>();
+	for (const node of getLiveLayoutNodes(layout)) {
+		const {left, top, width, height} = node.result;
+		results.set(node, `${left},${top} ${width}x${height}`);
+	}
+	return results;
+}
+
+// Only a pass writes a node's result.
+function checkResultsKept(layout: Layout): void {
+	const kept = layout.resultsAfterPass;
+	if (kept == null) {
+		return;
+	}
+	const written: string[] = [];
+	for (const [node, result] of kept) {
+		const {left, top, width, height} = node.result;
+		const now = `${left},${top} ${width}x${height}`;
+		if (now !== result) {
+			written.push(`${describeOwner(node)} ${result} then ${now}`);
+		}
+	}
+	if (written.length > 0) {
+		createInvariantError(
+			`A layout result was written between passes at ${
+				written.slice(0, 8).join("; ")
+			}`,
+		);
+	}
+}
+
+function describeOwner(node: LayoutNode): string {
+	const owner = node.owner as Node | null;
+	return owner !== null && getNodeType(owner) === owner.ELEMENT_NODE
+		? (owner as Element).localName
+		: "box";
 }
 
 // A box whose own formatting context went stale lays it out again in its
@@ -9750,6 +10153,17 @@ function applyRestyles(layout: Layout): void {
 			measured.add(element);
 			touchChildren(layout, element);
 			invalidateChildDerivation(layout, element);
+			// What its parent holds decides whether the parent measures its
+			// content as a run, as a grid item of inline content does until a
+			// child turns block, and the parent's container derives that.
+			const parent = getBoxParentElement(element);
+			if (parent !== null) {
+				invalidateChildDerivation(layout, parent);
+				const container = getBoxParentElement(parent);
+				if (container !== null) {
+					invalidateChildDerivation(layout, container);
+				}
+			}
 			// The root is no container's box, so no container derives it again
 			// with the display it has now.
 			if (element === layout.rootElement && layoutNode !== undefined) {

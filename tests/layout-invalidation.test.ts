@@ -932,3 +932,18 @@ test("a root element hidden at the first frame lays the page out when it is show
 	expect(terminal.getPlainText()).not.toContain("shown");
 	dom.dispose();
 });
+
+test("an inline in a grid item that turns block lays the item out as boxes", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<em style='display: grid'><span><span id=i>eeee</span>ff</span></em>";
+	await dom.attach();
+	await nextFrame(dom);
+	(document.getElementById("i") as HTMLElement).style.display = "grid";
+	await nextFrame(dom);
+	const rect = document.getElementById("i")!.getBoundingClientRect();
+	expect(`${rect.width}x${rect.height}`).toBe("40x1");
+	dom.dispose();
+});
