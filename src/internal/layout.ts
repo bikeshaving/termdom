@@ -4475,9 +4475,12 @@ function measureAtomicInline(
 ): Leaf {
 	const ownBox = getPrincipalBox(layout, element);
 	// An inline-block nested in another inline is a run member, and
-	// addElementNode is never called on one. This is the first
-	// moment its block content is known to need a root.
-	if (!ownBox.independentFormattingContext) {
+	// addElementNode is never called on one. This is the first moment its
+	// content is known to need a root, or to need one no longer.
+	if (
+		needsContextRoot(element) !==
+		Boolean(ownBox.independentFormattingContext)
+	) {
 		syncIndependentFormattingContext(layout, element);
 	}
 

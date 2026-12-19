@@ -112,3 +112,24 @@ test("a float added to a slot inside a flex host is held by the slot", async () 
 	expect(document.querySelector("b")!.getBoundingClientRect().width).toBe(6);
 	dom.dispose();
 });
+
+test("a slotted inline-block that loses its block child is measured as a run", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<section id="host"><div style="display: inline-block" slot="s">a' +
+		'<div id="block">eeee</div></div></section>';
+	document.getElementById("host")!.attachShadow({mode: "open"}).innerHTML =
+		"<span id=holder><slot name=s></slot></span>";
+	await dom.attach();
+	await nextFrame(dom);
+	document.getElementById("block")!.remove();
+	await nextFrame(dom);
+	const holder = document.getElementById("host")!.shadowRoot!
+		.getElementById("holder")!;
+	const rect = holder.getBoundingClientRect();
+	expect(`${rect.width}x${rect.height}`).toBe("1x1");
+	dom.dispose();
+});
