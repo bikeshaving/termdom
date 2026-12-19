@@ -10067,6 +10067,14 @@ function applyRestyles(layout: Layout): void {
 			if (!flatIsConnected(element)) {
 				continue;
 			}
+			// The body's used overflow follows the root's, which decides
+			// whether the body's goes to the viewport.
+			if (element === layout.rootElement) {
+				const body = element.ownerDocument?.body;
+				if (body && body.parentNode === element) {
+					layout.restyled.add(body);
+				}
+			}
 			const layoutNode = layout.nodeMap.get(element);
 			if (
 				layoutNode !== undefined &&

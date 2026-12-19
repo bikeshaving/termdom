@@ -140,3 +140,12 @@ test("the body's overflow moves to the viewport as the root's comes and goes", a
 	expect(terminal.getVisibleText()).toContain("row 9");
 	await dom.dispose();
 });
+
+test("the body clips its own overflow once the root's is not visible", async () => {
+	const {dom} = await open("body { height: 3px; overflow: hidden }");
+	const html = dom.document.documentElement;
+	html.style.overflow = "auto";
+	await nextFrame(dom);
+	expect(html.scrollHeight).toBe(3);
+	await dom.dispose();
+});
