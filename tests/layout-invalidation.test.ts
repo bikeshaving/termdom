@@ -999,7 +999,8 @@ for (const [name, html, change, expected] of [
 	[
 		"a block moved into an inline in a flex item splits the inline",
 		"<div style='display: flex'><div id=m>bb</div><span><b id=to>ee</b></span></div>",
-		(document: Document) => document.getElementById("to")!.append(document.getElementById("m")!),
+		(document: Document) =>
+			document.getElementById("to")!.append(document.getElementById("m")!),
 		"0,0 2x2",
 	],
 	[

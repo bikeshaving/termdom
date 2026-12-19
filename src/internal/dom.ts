@@ -389,7 +389,7 @@ export function getTextControlCaretOffset(
 	// The point is where the pointer was on the frame painted.
 	const layout = _(attached).extra.layout;
 	const found = layout.readAsPainted(() =>
-		layout.caretPositionFromPoint(x, y, valueText, true)
+		layout.caretPositionFromPoint(x, y, valueText, true),
 	);
 	if (!found) {
 		return null;

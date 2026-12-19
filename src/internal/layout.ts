@@ -40,11 +40,11 @@ import {
 	getAddedNodes,
 	getDocumentRange,
 	getFormerSlot,
-	getSlotOf,
 	getPseudoHost,
 	getRemovedNodes,
 	getScrollOffset,
 	getShadowRoot,
+	getSlotOf,
 	getUnlinkCount,
 	getUnslotCount,
 	isConnectedNode,
@@ -4478,8 +4478,7 @@ function measureAtomicInline(
 	// addElementNode is never called on one. This is the first moment its
 	// content is known to need a root, or to need one no longer.
 	if (
-		needsContextRoot(element) !==
-		Boolean(ownBox.independentFormattingContext)
+		needsContextRoot(element) !== Boolean(ownBox.independentFormattingContext)
 	) {
 		syncIndependentFormattingContext(layout, element);
 	}
@@ -8990,8 +8989,8 @@ function describeGeometry(layout: Layout, element: Element): string {
 			at !== null && node === undefined;
 			at = flatParentElement(at)
 		) {
-			node = layout.nodeMap.get(at) ?? getBox(layout, at)?.layoutNode ??
-				undefined;
+			node =
+				layout.nodeMap.get(at) ?? getBox(layout, at)?.layoutNode ?? undefined;
 		}
 		if (node === undefined) {
 			break;
@@ -10465,10 +10464,7 @@ function invalidateForRecord(
 	// inline may join it again, so the box holding its line lays out boxes
 	// rather than one line or the other way, as a restyle that turns an
 	// inline block would have it, and that box's parent derives it again.
-	if (
-		getNodeType(target) === target.ELEMENT_NODE &&
-		isInlineLevel(target)
-	) {
+	if (getNodeType(target) === target.ELEMENT_NODE && isInlineLevel(target)) {
 		let split = false;
 		for (
 			let inline: Element | null = target as Element;

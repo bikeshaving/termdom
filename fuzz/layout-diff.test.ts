@@ -272,9 +272,8 @@ for (const seed of SEEDS) {
 				await nextFrame(dom);
 				const {fresh, terminal: freshTerminal} = await freshFrom(dom);
 				pages.push(fresh);
-				const markup = dom.document.body.getHTML({
-					serializableShadowRoots: true,
-				});
+				const markup =
+					dom.document.body.getHTML({serializableShadowRoots: true});
 				expect(fresh.document.body.getHTML({serializableShadowRoots: true}))
 					.toBe(markup);
 				const boxes = read(dom);
