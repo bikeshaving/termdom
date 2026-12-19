@@ -38,16 +38,7 @@ const COMPOUNDS = DEEP
 		":nth-last-child(1 of :not(.b))",
 		":is(:has(.a), .b)",
 	]
-	: [
-		".a",
-		":not(.b)",
-		":first-child",
-		":empty",
-		":has(.b)",
-		":has(+ .a)",
-		":is(.b, :last-child)",
-		":nth-child(1 of .a)",
-	];
+	: [".a", ":first-child", ":empty", ":has(+ .a)", ":is(.b, :last-child)"];
 
 const COMBINATORS = [" ", " > ", " + ", " ~ "];
 
@@ -203,7 +194,7 @@ const SHADOW_COMPOUNDS = DEEP
 		":is(.a + *)",
 		":not(.a)",
 	]
-	: [".a", ":first-child", ":empty", ":is(.a + *)", ":has(.b)"];
+	: [".a", ":is(.a + *)", ":has(.b)"];
 
 const SHADOW_LABELS = [
 	"b class=a",

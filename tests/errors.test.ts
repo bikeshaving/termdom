@@ -235,7 +235,10 @@ test("a timer's or a microtask's exception is reported, and the page goes on", a
 	window.queueMicrotask(() => {
 		throw new Error("microtask");
 	});
-	await new Promise((resolve) => setTimeout(resolve, 60));
+	// Timers are coarse on some systems, so the wait is for the errors.
+	for (let waited = 0; seen.length < 4 && waited < 2000; waited += 10) {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
 	expect(seen.sort()).toEqual([
 		"interval 1",
 		"interval 2",
