@@ -7141,6 +7141,8 @@ export class Layout {
 	// A read of the frame as painted, as input hit-tests it, rather than of
 	// the document as it is now.
 	readingPainted: boolean;
+	// A box scrolled since the rows sticky boxes are painted on were taken.
+	scrolled: boolean;
 	// Under TERMDOM_TRACE: what each pass marked and what it changed.
 	declare trace: LayoutTrace | null | undefined;
 	domRect: typeof DOMRect;
@@ -7271,6 +7273,7 @@ export class Layout {
 
 	constructor(window: Window, width: number, height: number) {
 		this.readingPainted = false;
+		this.scrolled = false;
 		this.geometryMoved = false;
 		this.pass = 0;
 		this.inPass = false;
@@ -7549,9 +7552,10 @@ export class Layout {
 	}
 
 	// A scroll moves a sticky box with no layout pass, so the rows each
-	// was last painted on are taken again at every pass, solved or not.
+	// was last painted on are taken again at a pass after one, solved or
+	// not.
 	recordStickyRows(): void {
-		if (this.stickyRows.size === 0) {
+		if (this.stickyRows.size === 0 || !this.scrolled) {
 			return;
 		}
 		this.collecting = !this.wholeDamage;
@@ -8418,6 +8422,7 @@ function invalidateMeasuredNodes(layout: Layout): void {
 // moves only within the box it flows in, inside the inline-block, so the
 // inline-block's rows cover it.
 function damageShiftedStickyBoxes(layout: Layout): void {
+	layout.scrolled = false;
 	const before = layout.stickyRows;
 	const after = new Map<LayoutNode, StickyRows>();
 	for (const element of layout.positionedElements) {

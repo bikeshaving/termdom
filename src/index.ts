@@ -2115,6 +2115,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	const termDOMSlots = _(termDOM);
 	if (termDOMSlots.sealed) {
 		scrollTo(termDOMSlots.framebuffer, 0);
+		termDOMSlots.layout.scrolled = true;
 		repaintAll(termDOMSlots.framebuffer);
 		// detectAnchor reads a reply, so the listener must be attached.
 		if (termDOMSlots.transport.interactive) {

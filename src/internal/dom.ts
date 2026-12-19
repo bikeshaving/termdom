@@ -32348,6 +32348,10 @@ function writeScrollOffset(
 	value: number,
 ): void {
 	(_(element).scrollOffsets ??= {left: 0, top: 0})[axis] = value;
+	const attached = getAttachedDocument(element as unknown as globalThis.Node);
+	if (attached !== undefined) {
+		_(attached).extra.layout.scrolled = true;
+	}
 }
 
 /** html and body scroll the document. */
@@ -39648,6 +39652,7 @@ export function scrollDocumentTo(
 		return;
 	}
 	scrollTo(_(attached).extra.framebuffer, next);
+	_(attached).extra.layout.scrolled = true;
 	void _(attached).extra.render();
 }
 
@@ -39768,6 +39773,7 @@ export function revealPendingCaret(document: globalThis.Document): void {
 				: 0;
 	if (delta) {
 		scrollTo(attachedSlots.extra.framebuffer, top + delta);
+		attachedSlots.extra.layout.scrolled = true;
 		// No mutation record describes a document scroll move.
 		void attachedSlots.extra.render();
 	}
