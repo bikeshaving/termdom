@@ -259,31 +259,42 @@ for (const seed of SEEDS) {
 		}
 		dom.document.body.append(root as unknown as Node);
 		attachHosts(root);
-		await dom.attach();
-		await nextFrame(dom);
-		for (let round = 0; round < (DEEP ? 24 : 10); round++) {
-			for (let count = 1 + draw.int(3); count > 0; count--) {
-				edit(draw, dom);
-			}
+		// A failed case's pages are disposed, or their frames report into
+		// the next case.
+		const pages = [dom];
+		try {
+			await dom.attach();
 			await nextFrame(dom);
-			const {fresh, terminal: freshTerminal} = await freshFrom(dom);
-			const markup = dom.document.body.getHTML({serializableShadowRoots: true});
-			expect(fresh.document.body.getHTML({serializableShadowRoots: true}))
-				.toBe(markup);
-			const boxes = read(dom);
-			const freshBoxes = read(fresh);
-			const screen = terminal.getScreenContents();
-			const freshScreen = freshTerminal.getScreenContents();
-			if (boxes !== freshBoxes || screen !== freshScreen) {
-				throw new Error(
-					`seed ${seed} round ${round} in\n${markup}\n` +
-						(boxes === freshBoxes
-							? `screen\n${screen}\nfresh\n${freshScreen}`
-							: `boxes\n${boxes}\nfresh\n${freshBoxes}`),
-				);
+			for (let round = 0; round < (DEEP ? 24 : 10); round++) {
+				for (let count = 1 + draw.int(3); count > 0; count--) {
+					edit(draw, dom);
+				}
+				await nextFrame(dom);
+				const {fresh, terminal: freshTerminal} = await freshFrom(dom);
+				pages.push(fresh);
+				const markup = dom.document.body.getHTML({
+					serializableShadowRoots: true,
+				});
+				expect(fresh.document.body.getHTML({serializableShadowRoots: true}))
+					.toBe(markup);
+				const boxes = read(dom);
+				const freshBoxes = read(fresh);
+				const screen = terminal.getScreenContents();
+				const freshScreen = freshTerminal.getScreenContents();
+				if (boxes !== freshBoxes || screen !== freshScreen) {
+					throw new Error(
+						`seed ${seed} round ${round} in\n${markup}\n` +
+							(boxes === freshBoxes
+								? `screen\n${screen}\nfresh\n${freshScreen}`
+								: `boxes\n${boxes}\nfresh\n${freshBoxes}`),
+					);
+				}
+				await pages.pop()!.dispose();
 			}
-			await fresh.dispose();
+		} finally {
+			for (const page of pages) {
+				await page.dispose();
+			}
 		}
-		await dom.dispose();
 	});
 }
