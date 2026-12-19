@@ -7141,6 +7141,9 @@ export class Layout {
 	// Under test: each live node's result as the last pass left it, which
 	// nothing but a pass may write.
 	declare resultsAfterPass: Map<LayoutNode, string> | null;
+	// A read of the frame as painted, as input hit-tests it, rather than of
+	// the document as it is now.
+	readingPainted: boolean;
 	// Under TERMDOM_TRACE: what each pass marked and what it changed.
 	declare trace: LayoutTrace | null | undefined;
 	domRect: typeof DOMRect;
@@ -7270,6 +7273,7 @@ export class Layout {
 	selectionRows: [number, number] | null;
 
 	constructor(window: Window, width: number, height: number) {
+		this.readingPainted = false;
 		this.geometryMoved = false;
 		this.pass = 0;
 		this.inPass = false;
@@ -7533,6 +7537,18 @@ export class Layout {
 		damageShiftedStickyBoxes(this);
 		this.collecting = false;
 		this.solves++;
+	}
+
+	// Reads the frame the terminal shows, which a pointer was aimed at, as
+	// it stands before the next pass.
+	readAsPainted<T>(read: () => T): T {
+		const outer = this.readingPainted;
+		this.readingPainted = true;
+		try {
+			return read();
+		} finally {
+			this.readingPainted = outer;
+		}
 	}
 
 	// A scroll moves a sticky box with no layout pass, so the rows each
@@ -8856,27 +8872,34 @@ function getCheckedNodes(root: Node): Node[] {
 }
 
 // A read of layout between passes finds what the last pass left, which
-// must describe the document as it is.
+// must describe the document as it is, unless it asks for the frame as
+// painted.
 function checkLayoutCurrent(layout: Layout, read: string): void {
 	if (
-		!layout.inPass &&
-		layout.built &&
-		(layout.initialBlock.stale ||
+		layout.inPass ||
+		layout.readingPainted ||
+		!layout.built ||
+		!(layout.initialBlock.stale ||
 			layout.invalidatedNodes.size > 0 ||
 			layout.dirtyRunContainers.size > 0 ||
 			layout.restyled.size > 0)
 	) {
-		const trace = getLayoutTrace(layout);
-		if (trace === null) {
-			return;
-		}
-		noteLayoutMiss(
-			trace,
-			`stale read\t${read}\t${
-				[layout.initialBlock.stale ? "root" : "", layout.invalidatedNodes.size > 0 ? `nodes ${[...layout.invalidatedNodes].map((node) => node.nodeName).join(",")}` : "", layout.dirtyRunContainers.size > 0 ? `runs ${[...layout.dirtyRunContainers].map((node) => node.localName).join(",")}` : "", layout.restyled.size > 0 ? "restyled" : ""].filter(Boolean).map((reason) => reason.split(" ")[0]).join(" ")
-			}`,
-		);
+		return;
 	}
+	const pending = [
+		layout.initialBlock.stale ? "root" : "",
+		layout.invalidatedNodes.size > 0 ? "nodes" : "",
+		layout.dirtyRunContainers.size > 0 ? "runs" : "",
+		layout.restyled.size > 0 ? "restyled" : "",
+	].filter(Boolean).join(" ");
+	const trace = getLayoutTrace(layout);
+	if (trace !== null) {
+		noteLayoutMiss(trace, `stale read\t${read}\t${pending}`);
+		return;
+	}
+	throw createInvariantError(
+		`A ${read} read layout with work pending: ${pending}`,
+	);
 }
 
 // What the trace keeps across passes: each element's geometry at the

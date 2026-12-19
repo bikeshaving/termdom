@@ -386,11 +386,10 @@ export function getTextControlCaretOffset(
 	if (attached === undefined) {
 		return null;
 	}
-	const found = _(attached).extra.layout.caretPositionFromPoint(
-		x,
-		y,
-		valueText,
-		true,
+	// The point is where the pointer was on the frame painted.
+	const layout = _(attached).extra.layout;
+	const found = layout.readAsPainted(() =>
+		layout.caretPositionFromPoint(x, y, valueText, true)
 	);
 	if (!found) {
 		return null;
@@ -17030,8 +17029,8 @@ function getCanvasBitmap(canvas: HTMLCanvasElement): Bitmap {
 // out, or before any layout its natural size, `width` by `height` CSS
 // pixels over the page's cell size.
 function getCanvasGrid(canvas: HTMLCanvasElement): CellContext {
-	const rect =
-		_maybe(getAttachedDocument(canvas))?.extra.layout.contentRect(canvas);
+	const layout = _maybe(getAttachedDocument(canvas))?.extra.layout;
+	const rect = layout?.readAsPainted(() => layout.contentRect(canvas));
 	if (rect) {
 		return fitCanvasGrid(
 			canvas,
@@ -17787,9 +17786,11 @@ export function getRunningProgram(
 	return program !== null && !program.exited ? program : null;
 }
 
-// Whether any of the element can be painted: it has a box, and shows.
+// Whether any of the element is painted: it has a box in the frame drawn,
+// and shows.
 function hasVisibleBox(attached: Document, element: Element): boolean {
-	return _(attached).extra.layout.contentRect(element) !== null &&
+	const layout = _(attached).extra.layout;
+	return layout.readAsPainted(() => layout.contentRect(element)) !== null &&
 		getComputedValue(element, "visibility") === "visible";
 }
 
@@ -22182,8 +22183,10 @@ export function moveRangeThumb(
 		return false;
 	}
 	const track = _(element).extra.sliderFill?.parentElement;
+	// The point is where the pointer was on the frame painted.
+	const layout = _maybe(getAttachedDocument(element))?.extra.layout;
 	const rect = track
-		? _maybe(getAttachedDocument(element))?.extra.layout.getRect(track)
+		? layout?.readAsPainted(() => layout.getRect(track))
 		: undefined;
 	if (!rect) {
 		return false;
@@ -24188,9 +24191,10 @@ function handleSelectMousedown(
 	const y =
 		event.clientY / cell.height + attachedSlots.extra.framebuffer.scrollTop;
 	const picker = slots.extra.picker!;
+	const layout = attachedSlots.extra.layout;
 	const row = (Array.from(picker.childNodes) as globalThis.HTMLElement[]).find(
 		(node) => {
-			const rect = attachedSlots.extra.layout.getRect(node);
+			const rect = layout.readAsPainted(() => layout.getRect(node));
 			return rect ? rectContains(rect, x, y) : false;
 		},
 	);
