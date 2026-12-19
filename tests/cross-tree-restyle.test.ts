@@ -183,3 +183,21 @@ test("a child moved to another slot passes down what it inherits there", async (
 	expect(dom.window.getComputedStyle(inner).color).not.toBe(RED);
 	dom.dispose();
 });
+
+test(":host-context() of a focused sibling restyles the shadow tree", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML = "<input id=i><div id=h></div>";
+	document.getElementById("h")!.attachShadow({mode: "open"}).innerHTML =
+		"<style>:host-context(:focus + *) b { color: red }</style><b id=b>b</b>";
+	await dom.attach();
+	await nextFrame(dom);
+	const b = document.getElementById("h")!.shadowRoot!.getElementById("b")!;
+	expect(dom.window.getComputedStyle(b).color).not.toBe("rgb(255, 0, 0)");
+	(document.getElementById("i") as HTMLInputElement).focus();
+	await nextFrame(dom);
+	expect(dom.window.getComputedStyle(b).color).toBe("rgb(255, 0, 0)");
+	dom.dispose();
+});

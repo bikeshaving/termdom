@@ -9810,6 +9810,7 @@ function restyleAcrossTrees(
 	cascade: Cascade,
 	parent: Element,
 	batch?: MutationBatch,
+	states?: readonly string[],
 ): void {
 	if (
 		!cascade.summary.readsAcrossTrees || batch?.parentsAcrossTrees.has(parent)
@@ -9825,7 +9826,16 @@ function restyleAcrossTrees(
 		return rules !== undefined &&
 			(slotted ? rules.slottedReadsSiblings : rules.hostReadsSiblings);
 	};
-	if (cascade.summary.contextReadsSiblings) {
+	// A state change reaches :host-context() only through a state it tests.
+	const contextReached =
+		cascade.summary.contextReadsSiblings &&
+		(states === undefined ||
+			[...cascade.summary.scopeRules.values()].some(
+				(rules) =>
+					rules.contextReadsSiblings &&
+				states.some((state) => rules.contextStates.has(state)),
+			));
+	if (contextReached) {
 		const visit = (root: ParentNode): void => {
 			for (const each of root.querySelectorAll("*")) {
 				const shadow = getShadowRoot(each as unknown as Element);
@@ -10235,6 +10245,9 @@ interface ScopeRules {
 	// And :host-context(), of the host's ancestors, which a change among
 	// the children of any of them reaches.
 	contextReadsSiblings: boolean;
+	// The pseudo-classes those :host-context() rules test, which a state
+	// change reaches them through.
+	contextStates: Set<string>;
 }
 
 function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
@@ -10257,6 +10270,7 @@ function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 			slottedReadsSiblings: false,
 			hostReadsSiblings: false,
 			contextReadsSiblings: false,
+			contextStates: new Set(),
 		};
 		cascade.summary.scopeRules.set(key, rules);
 	}
@@ -11203,7 +11217,7 @@ function invalidateForState(
 	}
 	invalidateSlotted(cascade, element);
 	if (element.parentElement !== null) {
-		restyleAcrossTrees(cascade, element.parentElement);
+		restyleAcrossTrees(cascade, element.parentElement, undefined, states);
 	}
 }
 
@@ -18096,6 +18110,9 @@ function parseSelector(
 				cascade.summary.readsAcrossTrees = true;
 			}
 			if (read.tested.includes("host-context")) {
+				for (const name of read.tested) {
+					rules.contextStates.add(name);
+				}
 				rules.contextReadsSiblings = true;
 				cascade.summary.contextReadsSiblings = true;
 				cascade.summary.readsAcrossTrees = true;
