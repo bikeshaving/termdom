@@ -24069,6 +24069,8 @@ export class HTMLSelectElement extends HTMLElement {
 		// Anchor below the select in DOCUMENT coordinates (the picker's
 		// containing block is the ICB), at least the select's width
 		// and as wide as its widest row, a grouped option's indent included.
+		// Where the select is now, not where the last frame drew it.
+		flushLayout(getOwner(this) as unknown as globalThis.Node);
 		const rect = attachedSlots.extra.layout.getRect(getOwner(this));
 		if (rect) {
 			// The picker's style is CSS pixels, and the select's rect is cells.
