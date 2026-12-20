@@ -13522,6 +13522,12 @@ function namesHover(rule: ParsedCSSRule): boolean {
 
 // What the rules match, as restyleForFreshRules finds it, or null for
 // every element.
+// Rules of the document's own sheets, which reach into a shadow tree only
+// through ::part() and what its host passes down.
+function isOutsideTrees(rules: readonly ParsedCSSRule[]): boolean {
+	return rules.every((rule) => rule.scope === undefined && !isOfPart(rule));
+}
+
 function findWhereRulesMatch(
 	cascade: Cascade,
 	rules: readonly ParsedCSSRule[],
@@ -13547,6 +13553,7 @@ function findWhereRulesMatch(
 			couldMatch: holds === null
 				? undefined
 				: (element, host) => holds(element) || (host !== null && holds(host)),
+			outsideTrees: isOutsideTrees(rules),
 		},
 		true,
 		found,
@@ -13687,6 +13694,11 @@ interface RuleChange {
 	// False when none of the change's rules is among the element's
 	// candidates, so an element no restyle reaches from above is not judged.
 	couldMatch?(element: Element, host: Element | null): boolean;
+	// Whether the change's rules select nothing in a page's shadow tree,
+	// as the document's do but through ::part(), so one is walked only for
+	// what its host passes down. A control's own tree holds what its
+	// pseudo-elements style, such as ::placeholder.
+	outsideTrees?: boolean;
 }
 
 interface CandidateLists {
@@ -13738,6 +13750,7 @@ function restyleForFreshRules(
 			couldMatch: holds === null
 				? undefined
 				: (element, host) => holds(element) || (host !== null && holds(host)),
+			outsideTrees: isOutsideTrees(fresh),
 		},
 		true,
 	);
@@ -14036,7 +14049,7 @@ function restyleWhereRulesMatch(
 			passing.push(element);
 			pushChildren(element, host, null);
 			const shadow = getShadowRoot(element);
-			if (shadow !== null) {
+			if (shadow !== null && (!change.outsideTrees || isUAShadowTree(shadow))) {
 				pushChildren(shadow, element, null);
 			}
 			continue;
@@ -14058,7 +14071,10 @@ function restyleWhereRulesMatch(
 		const passed = verdict === RESTYLED ? changed : null;
 		pushChildren(element, host, passed);
 		const shadow = getShadowRoot(element);
-		if (shadow !== null) {
+		if (
+			shadow !== null &&
+			(!change.outsideTrees || passed !== null || isUAShadowTree(shadow))
+		) {
 			pushChildren(shadow, element, passed);
 		}
 	}

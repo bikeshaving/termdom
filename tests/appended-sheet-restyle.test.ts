@@ -387,6 +387,27 @@ test("an appended sheet styles a placeholder and a shadow tree's part", async ()
 	dom.dispose();
 });
 
+test("an appended sheet restyling a host reaches its shadow tree only through what the host passes down", async () => {
+	const {dom, document} = await mount("<x-card id=host></x-card><p>after</p>");
+	const shadow = document.getElementById("host")!.attachShadow({mode: "open"});
+	shadow.innerHTML =
+		"<style>.taking { margin-left: inherit } .own { color: rgb(0, 0, 255) }</style>" +
+		"<span class=taking>a</span><span class=own>b</span>";
+	await nextFrame(dom);
+	const [taking, own] = shadow.querySelectorAll("span");
+	expect(dom.window.getComputedStyle(taking).marginLeft).toBe("0px");
+	addSheet(
+		document,
+		"x-card { margin-left: 2px; display: flex } span { color: rgb(255, 0, 0) }",
+	);
+	await nextFrame(dom);
+	expect(dom.window.getComputedStyle(taking).marginLeft).toBe("2px");
+	expect(dom.window.getComputedStyle(taking).display).toBe("block");
+	// The page's rule for spans is not the tree's.
+	expect(dom.window.getComputedStyle(own).color).toBe(BLUE);
+	dom.dispose();
+});
+
 // What a page builds before its scripts add their sheets.
 function article(sections: number): string {
 	return Array.from({length: sections}, (_, index) =>
