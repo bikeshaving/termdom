@@ -3285,3 +3285,40 @@ test("a button the page gives a focus style shows that, not inverse", async () =
 	expect(cell.getFgColor()).toBe(0xff0000);
 	dom.dispose();
 });
+
+test("focus() refuses an element in a subtree that is not rendered, so a page that takes the focus back on focusout settles", async () => {
+	const terminal = new MockProcess({rows: 10, cols: 40});
+	const dom = new TermDOM({transport: transportFromProcess(terminal as any)});
+	dom.attach();
+	await new Promise((r) => setTimeout(r, 0));
+	const {document} = dom;
+	const window = dom.window as any;
+	document.body.innerHTML =
+		"<div id=card><div id=item tabindex=0>item</div></div><p>after</p>";
+	const card = document.getElementById("card")!;
+	const item = document.getElementById("item") as HTMLElement;
+	await nextFrame(dom);
+	item.focus();
+	expect(document.activeElement).toBe(item);
+
+	// A menu that holds on to its item, as a popper does: losing it takes
+	// it back, and reads the page's style after.
+	let taken = 0;
+	item.addEventListener("focusout", () => {
+		if (taken++ < 50) {
+			item.focus();
+			void window.getComputedStyle(document.body).color;
+		}
+	});
+	card.style.display = "none";
+	await nextFrame(dom);
+	expect(document.activeElement).toBe(document.body);
+	expect(taken).toBe(1);
+
+	item.focus();
+	expect(document.activeElement).toBe(document.body);
+	card.style.display = "";
+	item.focus();
+	expect(document.activeElement).toBe(item);
+	dom.dispose();
+});

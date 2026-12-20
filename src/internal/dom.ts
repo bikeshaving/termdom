@@ -13369,7 +13369,15 @@ function runFocusingSteps(element: HTMLElement): void {
 	}
 	// Uses shadow-including connectedness. A node whose tree root is a
 	// shadow root is focusable when its host chain reaches the document.
-	if (isFocusableArea(element) && element.isConnected) {
+	// An element in a subtree that is not rendered takes no focus, as a
+	// browser's focus() refuses it. Taken, the focus fixup let it go in the
+	// same flush, and a page that took it back on focusout never left the
+	// task.
+	if (
+		isFocusableArea(element) &&
+		element.isConnected &&
+		!isHiddenFromFocus(element)
+	) {
 		_(document).extra.activeElement = element;
 		const window = _(document).extra.defaultView as Window | null;
 		const navigation = window === null ? undefined : _(window).navigation;
@@ -26026,13 +26034,15 @@ function showPopover(
 	const originallyFocused = documentSlots.extra.activeElement;
 	getTopLayer(document).add(element);
 	state.visibility = "showing";
+	// Open before its content is focused, which is refused in a subtree
+	// not rendered.
+	popoverStateChanged(element);
 	popoverFocusingSteps(element);
 	if (shouldRestoreFocus && getPopoverAttributeState(element) !== null) {
 		state.previouslyFocused = originallyFocused;
 	}
 	cleanup();
 	queuePopoverToggleEventTask(element, "closed", "open", source);
-	popoverStateChanged(element);
 }
 
 // An auto popover takes the popovers stacked above it with it.
@@ -39983,8 +39993,15 @@ function dropUnfocusableFocus(document: Document): void {
 	if (active === null || active === document.body) {
 		return;
 	}
+	if (isHiddenFromFocus(active)) {
+		(active as globalThis.HTMLElement).blur();
+	}
+}
+
+// Under an inert element or one that is not rendered.
+function isHiddenFromFocus(element: globalThis.Element): boolean {
 	for (
-		let node: globalThis.Element | null = active;
+		let node: globalThis.Element | null = element;
 		node !== null;
 		node = flatParentElement(node)
 	) {
@@ -39992,10 +40009,10 @@ function dropUnfocusableFocus(document: Document): void {
 			hasAttributeByName(node, "inert") ||
 			getComputedValue(node as Element, "display") === "none"
 		) {
-			(active as globalThis.HTMLElement).blur();
-			return;
+			return true;
 		}
 	}
+	return false;
 }
 
 /**
