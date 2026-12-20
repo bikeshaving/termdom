@@ -10585,6 +10585,17 @@ function dropScopedRules(
 }
 
 function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
+	if (buckets.span > 0) {
+		const first = moved[buckets.offset];
+		if (
+			first !== -1 &&
+			moved[buckets.offset + buckets.span - 1] - first === buckets.span - 1
+		) {
+			buckets.offset = first;
+			return;
+		}
+		Object.assign(buckets, moveBuckets(buckets, 0, buckets.id));
+	}
 	const move = (positions: number[]): void => {
 		for (let at = 0; at < positions.length; at++) {
 			positions[at] = moved[positions[at]];
@@ -10616,7 +10627,7 @@ interface RootRules {
 	// The sheets' versions when they were read.
 	versions: string;
 	// How the first root to hold them filed its rules in the index, at
-	// positions from its first, so the rest take copies rather than filing
+	// positions from its first, so the rest read them rather than filing
 	// each rule again.
 	filed?: TreeFiling;
 	rules: ParsedCSSRule[];
@@ -10908,9 +10919,10 @@ function appendScopedRules(
 	);
 }
 
-// A root whose sheets another root filed first takes a copy of how they
-// were filed, moved to where its rules stand. A page of 330 components
-// over one 3,291-rule sheet filed a million rules one at a time.
+// A root whose sheets another root filed first reads that root's buckets
+// from where its own rules stand. A page of 330 components over one
+// 3,291-rule sheet filed a million rules one at a time, and copying the
+// buckets for each still took most of a feed's batch of posts.
 function fileTreeRules(
 	index: RuleIndex,
 	rules: readonly ParsedCSSRule[],
@@ -10927,7 +10939,12 @@ function fileTreeRules(
 		template.ancestorBits.length === to - from &&
 		!index.scoped.has(scope)
 	) {
-		const copied = moveBuckets(template.buckets, from, ++index.treesFiled);
+		const copied: RuleBuckets = {
+			...template.buckets,
+			id: ++index.treesFiled,
+			offset: from,
+			span: to - from,
+		};
 		index.scoped.set(scope, copied);
 		for (const bits of template.ancestorBits) {
 			index.ancestorBits.push(bits);
@@ -10950,7 +10967,7 @@ function fileTreeRules(
 				JSON.stringify(buckets, (key, value: unknown) =>
 					key === "id" ? undefined : value instanceof Map ? [...value] : value);
 			if (
-				spell(check.scoped.get(scope)) !== spell(copied) ||
+				spell(check.scoped.get(scope)) !== spell(moveBuckets(copied, 0, 0)) ||
 				check.ancestorBits.some((bits, at) =>
 					bits !== template.ancestorBits[at])
 			) {
@@ -10979,14 +10996,15 @@ function fileTreeRules(
 	}
 }
 
-// A copy of the buckets with every position moved by `by`.
+// A copy of the buckets, their own, with every position moved by `by`.
 function moveBuckets(
 	buckets: RuleBuckets,
 	by: number,
 	id: number,
 ): RuleBuckets {
+	const to = buckets.offset + by;
 	const move = (positions: number[]): number[] =>
-		positions.map((position) => position + by);
+		positions.map((position) => position + to);
 	const moveAll = (filed: Map<string, number[]>): Map<string, number[]> => {
 		const moved = new Map<string, number[]>();
 		for (const [key, positions] of filed) {
@@ -10996,6 +11014,8 @@ function moveBuckets(
 	};
 	return {
 		id,
+		offset: 0,
+		span: 0,
 		keyed: moveAll(buckets.keyed),
 		tagged: moveAll(buckets.tagged),
 		unkeyedPositions: move(buckets.unkeyedPositions),
@@ -18431,11 +18451,19 @@ interface RuleBuckets {
 	pseudoKeyed: Map<string, number[]>;
 	pseudoTagged: Map<string, number[]>;
 	pseudoUnkeyedPositions: number[];
+	// Where the positions start. A tree whose sheets another tree filed
+	// first reads that tree's buckets from where its own rules stand.
+	offset: number;
+	// How many positions from the offset the buckets file when other trees
+	// read them too, and 0 when they are the tree's own.
+	span: number;
 }
 
 function createRuleBuckets(id: number): RuleBuckets {
 	return {
 		id,
+		offset: 0,
+		span: 0,
 		keyed: new Map(),
 		tagged: new Map(),
 		unkeyedPositions: [],
@@ -18689,6 +18717,8 @@ function fileRule(
 		if (scoped === undefined) {
 			scoped = createRuleBuckets(++index.treesFiled);
 			index.scoped.set(rule.scope, scoped);
+		} else if (scoped.span > 0) {
+			Object.assign(scoped, moveBuckets(scoped, 0, scoped.id));
 		}
 		filed = scoped;
 	}
@@ -18758,26 +18788,8 @@ function shiftRuleIndex(
 		}
 		moved[position] = position + before;
 	}
-	const move = (positions: number[]): void => {
-		for (let at = 0; at < positions.length; at++) {
-			positions[at] = moved[positions[at]];
-		}
-	};
 	for (const filed of [index, ...index.scoped.values()]) {
-		move(filed.unkeyedPositions);
-		move(filed.pseudoUnkeyedPositions);
-		for (
-			const buckets of [
-				filed.keyed,
-				filed.tagged,
-				filed.pseudoKeyed,
-				filed.pseudoTagged,
-			]
-		) {
-			for (const positions of buckets.values()) {
-				move(positions);
-			}
-		}
+		moveRuleBuckets(filed, moved);
 	}
 	const bits: Array<Uint32Array | undefined> = new Array(merged.length);
 	for (let position = 0; position < start; position++) {
@@ -18899,6 +18911,7 @@ function getCandidateRules(
 				buckets.unkeyedPositions,
 				buckets.tagged,
 				buckets.keyed,
+				buckets.offset,
 			);
 		}
 		if (host !== null) {
@@ -18909,6 +18922,7 @@ function getCandidateRules(
 				buckets.pseudoUnkeyedPositions,
 				buckets.pseudoTagged,
 				buckets.pseudoKeyed,
+				buckets.offset,
 			);
 		}
 	}
@@ -18988,9 +19002,10 @@ function addCandidatePositions(
 	unkeyed: readonly number[],
 	tagged: Map<string, number[]>,
 	keyed: Map<string, number[]>,
+	offset: number,
 ): void {
 	for (const position of unkeyed) {
-		positions.add(position);
+		positions.add(position + offset);
 	}
 	// A foreign element's name keeps its case, and a type selector may
 	// still match it lowercased, as isRuleMatch allows.
@@ -18998,20 +19013,20 @@ function addCandidatePositions(
 	const lower = toASCIILowercase(tag);
 	for (const name of lower === tag ? [tag] : [tag, lower]) {
 		for (const position of tagged.get(name) ?? []) {
-			positions.add(position);
+			positions.add(position + offset);
 		}
 	}
 	const ownId = getIdValue(element);
 	if (ownId !== null) {
 		const id = quirks ? toASCIILowercase(ownId) : ownId;
 		for (const position of keyed.get(`#${id}`) ?? []) {
-			positions.add(position);
+			positions.add(position + offset);
 		}
 	}
 	for (const name of getClassTokens(element)) {
 		const token = quirks ? toASCIILowercase(name) : name;
 		for (const position of keyed.get(`.${token}`) ?? []) {
-			positions.add(position);
+			positions.add(position + offset);
 		}
 	}
 	for (const attribute of getAttributeList(element)) {
@@ -19019,12 +19034,12 @@ function addCandidatePositions(
 			const position of keyed.get(getAttributeKey(attribute.extra.localName)) ??
 				[]
 		) {
-			positions.add(position);
+			positions.add(position + offset);
 		}
 	}
 	if (isDocumentElement(element)) {
 		for (const position of keyed.get(":root") ?? []) {
-			positions.add(position);
+			positions.add(position + offset);
 		}
 	}
 }
