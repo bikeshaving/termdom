@@ -16273,33 +16273,47 @@ function fileFreshRules(
 	compare = compareRules,
 ): void {
 	const rules = cascade.parsedRules;
-	// The merge below needs the rules before `start` in cascade order. A
-	// stable sort keeps what ties in the order it has.
+	// Rules a tree appended stand after the rest, out of order with them,
+	// and a candidate list that mixes trees is put in order as it is made.
+	// The fresh rules are the document's, which tie with no tree's, so
+	// they are merged among the document's own, which are in order. Sorting
+	// every rule and filing them again for each <style> a page added after
+	// a component cost a feed over a 3,291-rule sheet half a second each.
+	let ordered: number[] | null = null;
 	if (cascade.rulesAppended) {
-		cascade.rulesAppended = false;
-		const head = rules.slice(0, start).sort(compareRules);
-		for (let at = 0; at < start; at++) {
-			rules[at] = head[at];
+		ordered = [];
+		for (let position = 0; position < start; position++) {
+			if (rules[position].scope === undefined) {
+				ordered.push(position);
+			}
 		}
-		ruleIndexes.delete(cascade);
 	}
+	const count = ordered === null ? start : ordered.length;
+	const positionAt = (at: number): number =>
+		at === count ? start : ordered === null ? at : ordered[at];
 	const fresh = rules.slice(start).sort(compare);
+	if (import.meta.litest && cascade.rulesAppended) {
+		if (fresh.some((rule) => rule.scope !== undefined)) {
+			throw new Error("A tree's rules were merged as the document's");
+		}
+	}
 	// The old position each fresh rule goes in before: past every earlier
 	// rule it ties with.
 	const at = new Int32Array(fresh.length);
 	let from = 0;
 	for (let order = 0; order < fresh.length; order++) {
 		let low = from;
-		let high = start;
+		let high = count;
 		while (low < high) {
 			const middle = (low + high) >> 1;
-			if (compare(rules[middle], fresh[order]) <= 0) {
+			if (compare(rules[positionAt(middle)], fresh[order]) <= 0) {
 				low = middle + 1;
 			} else {
 				high = middle;
 			}
 		}
-		at[order] = from = low;
+		from = low;
+		at[order] = positionAt(low);
 	}
 	const merged: ParsedCSSRule[] = [];
 	let taken = 0;
