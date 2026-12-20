@@ -8023,6 +8023,7 @@ function linkChild(node: Node, parent: Node, before: Node | null): void {
 	const nodeSlots = getSlots(node);
 	const parentSlots = getSlots(parent);
 	nodeSlots.parent = parentSlots;
+	noteFlatParentChange(node);
 	if (before === null) {
 		const last = parentSlots.lastChild;
 		nodeSlots.previous = last;
@@ -8083,6 +8084,14 @@ function unlinkChild(node: Node): void {
 	nodeSlots.parent = null;
 	nodeSlots.previous = null;
 	nodeSlots.next = null;
+	noteFlatParentChange(node);
+}
+
+function noteFlatParentChange(node: Node): void {
+	const attached = getAttachedDocument(node);
+	if (attached !== undefined) {
+		_(attached).extra.cascade.flatParentChanged();
+	}
 }
 
 function getChildNodeArray(parent: Node): Node[] {
@@ -15750,6 +15759,7 @@ function assignSlottables(slot: HTMLSlotElement): void {
 		}
 	}
 	slotSlots.extra.assignedNodes = slottables;
+	noteFlatParentChange(slot);
 	for (const slottable of slottables) {
 		const slottableSlots = _(slottable);
 		slottableSlots.assignedSlot = slot;

@@ -8289,6 +8289,11 @@ export class Cascade {
 	batching: boolean;
 	answersCurrent: boolean;
 	unsettled: Map<Element, UnsettledStyle>;
+	// Elements with no unsettled style above them, kept until a flat parent
+	// changes or a style is left unsettled. Every read of a style walked
+	// to the root to look, and a page of nested components reads
+	// thousands of styles between changes.
+	clearAbove: WeakSet<Element> | null;
 	// What tests trace of matching, or null. Set and read under test alone.
 	declare trace: MatchTrace | null;
 	// Whether a read is being checked against one from nothing, under
@@ -8492,6 +8497,7 @@ export class Cascade {
 		this.batching = false;
 		this.answersCurrent = false;
 		this.unsettled = new Map();
+		this.clearAbove = null;
 		if (import.meta.litest) {
 			this.trace = createMatchTrace();
 			this.checkingRead = false;
@@ -8569,6 +8575,11 @@ export class Cascade {
 		// Incrementally. Rebuilding every sheet per UA shadow tree upgrade made
 		// a document of n UA shadow trees reparse everything n times.
 		syncShadowRoot(this, root);
+	}
+
+	// A node joined or left a parent, or a slot took it.
+	flatParentChanged(): void {
+		this.clearAbove = null;
 	}
 
 	// A slot took other nodes, which now inherit through it.
@@ -9977,15 +9988,23 @@ function settleAbove(cascade: Cascade, element: Element): void {
 	if (cascade.unsettled.size === 0) {
 		return;
 	}
+	const clear = (cascade.clearAbove ??= new WeakSet());
 	let unsettled: Element[] | null = null;
-	for (
-		let at: Element | null = element; at !== null; at = flatParentElement(at)
-	) {
+	let at: Element | null = element;
+	for (; at !== null && !clear.has(at); at = flatParentElement(at)) {
 		if (cascade.unsettled.has(at)) {
 			(unsettled ??= []).push(at);
 		}
 	}
-	if (unsettled !== null) {
+	if (unsettled === null) {
+		for (
+			let walked: Element | null = element;
+			walked !== at;
+			walked = flatParentElement(walked!)
+		) {
+			clear.add(walked!);
+		}
+	} else {
 		for (let index = unsettled.length - 1; index >= 0; index--) {
 			settle(cascade, unsettled[index]);
 		}
@@ -14729,6 +14748,7 @@ function restyleInherited(
 		if (waiting === undefined) {
 			// Outside a batch the change is the one being heard of now, and
 			// every style made from here on is of the document after it.
+			cascade.clearAbove = null;
 			cascade.unsettled.set(element, {
 				since: cascade.batching ? cascade.changedSince : ++cascade.revision,
 				under,
@@ -15966,6 +15986,7 @@ function markStale(
 	);
 	const waiting = cascade.unsettled.get(element);
 	if (waiting === undefined) {
+		cascade.clearAbove = null;
 		cascade.unsettled.set(element, {
 			since: cascade.batching ? cascade.changedSince : ++cascade.revision,
 			under: false,
