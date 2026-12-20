@@ -10541,7 +10541,15 @@ function dropScopedRules(
 ): void {
 	const keeps = (rule: ParsedCSSRule): boolean =>
 		rule.scope === undefined || !roots.has(rule.scope as ShadowRoot);
-	cascade.parsedRules = cascade.parsedRules.filter(keeps);
+	const before = cascade.parsedRules;
+	const moved = new Int32Array(before.length);
+	const kept: ParsedCSSRule[] = [];
+	for (let position = 0; position < before.length; position++) {
+		moved[position] = keeps(before[position])
+			? kept.push(before[position]) - 1
+			: -1;
+	}
+	cascade.parsedRules = kept;
 	for (const [type, rules] of cascade.pseudoRulesByType) {
 		const kept = rules.filter(keeps);
 		if (kept.length === 0) {
@@ -10550,8 +10558,50 @@ function dropScopedRules(
 			cascade.pseudoRulesByType.set(type, kept);
 		}
 	}
-	// Rebuilt on the next match, which may not come soon after a removal.
-	ruleIndexes.delete(cascade);
+	// The trees' rules were filed apart, so the rest keep their buckets at
+	// the positions they moved to. Filing every rule again cost a page of
+	// 330 components over one 3,291-rule sheet 140 ms for each root read
+	// again.
+	const index = ruleIndexes.get(cascade);
+	if (
+		index === undefined ||
+		index.rules !== before ||
+		index.length !== before.length
+	) {
+		ruleIndexes.delete(cascade);
+		return;
+	}
+	for (const root of roots) {
+		index.scoped.delete(root);
+	}
+	for (const buckets of [index, ...index.scoped.values()]) {
+		moveRuleBuckets(buckets, moved);
+	}
+	index.ancestorBits = index.ancestorBits.filter((_, position) =>
+		moved[position] !== -1);
+	index.rules = kept;
+	index.length = kept.length;
+	index.candidates = new Map();
+}
+
+function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
+	const move = (positions: number[]): void => {
+		for (let at = 0; at < positions.length; at++) {
+			positions[at] = moved[positions[at]];
+		}
+	};
+	move(buckets.unkeyedPositions);
+	move(buckets.pseudoUnkeyedPositions);
+	for (const filed of [
+		buckets.keyed,
+		buckets.tagged,
+		buckets.pseudoKeyed,
+		buckets.pseudoTagged,
+	]) {
+		for (const positions of filed.values()) {
+			move(positions);
+		}
+	}
 }
 
 // The root's sheets are read at the next read of a style, as an inserted
@@ -18230,6 +18280,9 @@ interface RuleIndex extends RuleBuckets {
 	// its host and what is slotted into it, and no other tree's elements
 	// try them.
 	scoped: Map<Node, RuleBuckets>;
+	// How many trees have been given buckets, which numbers the next one
+	// apart from those dropped.
+	treesFiled: number;
 	// A quirks-mode document matches ids and classes without regard to
 	// case, so its rules are filed, and looked up, by the lowercase key.
 	quirks: boolean;
@@ -18456,7 +18509,7 @@ function fileRule(
 	if (rule.scope !== undefined) {
 		let scoped = index.scoped.get(rule.scope);
 		if (scoped === undefined) {
-			scoped = createRuleBuckets(index.scoped.size + 1);
+			scoped = createRuleBuckets(++index.treesFiled);
 			index.scoped.set(rule.scope, scoped);
 		}
 		filed = scoped;
@@ -18585,6 +18638,7 @@ function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 		length: rules.length,
 		quirks,
 		scoped: new Map(),
+		treesFiled: 0,
 		ancestorBits: [],
 		candidates: new Map(),
 	};
