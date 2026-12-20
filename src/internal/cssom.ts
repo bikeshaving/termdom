@@ -8255,11 +8255,18 @@ export class Cascade {
 		Map<string, PseudoStyleDeclaration>
 	>;
 
+	// The document's rules, in cascade order. A shadow tree's are in
+	// `trees`.
 	parsedRules: ParsedCSSRule[];
-	// Whether trees' rules were appended after the rest, so the list is in
-	// cascade order only within each tree's: see appendScopedRules.
-	rulesAppended: boolean;
-	// The trees a rule in parsedRules is scoped to.
+	// Each shadow tree's rules, by the tree, in the order the trees were
+	// read. Trees that hold the same sheets hold their rules in one order
+	// and share how they are filed: a feed of a thousand components over
+	// one 3,291-rule sheet kept 1.4 million rules in one list, which every
+	// <style> the page added or dropped walked and copied.
+	trees: Map<ShadowRoot, TreeRules>;
+	// How many trees have been read, which numbers the next one.
+	treesRead: number;
+	// The trees a rule is scoped to.
 	scopedTrees: WeakSet<Node>;
 	stylesheetsDirty: boolean;
 	parsing: boolean;
@@ -8474,6 +8481,8 @@ export class Cascade {
 			Map<string, PseudoStyleDeclaration>
 		>();
 		this.parsedRules = [];
+		this.trees = new Map();
+		this.treesRead = 0;
 		this.scopedTrees = new WeakSet();
 		this.stylesheetsDirty = false;
 		this.boxesPredateParse = false;
@@ -8491,7 +8500,6 @@ export class Cascade {
 		this.placesRead = 0;
 		this.revision = 0;
 		this.changedSince = Infinity;
-		this.rulesAppended = false;
 		this.ruleOrders = new WeakMap();
 		this.lastOrder = 0;
 		this.parsing = false;
@@ -10539,17 +10547,11 @@ function dropScopedRules(
 	cascade: Cascade,
 	roots: ReadonlySet<ShadowRoot>,
 ): void {
+	for (const root of roots) {
+		cascade.trees.delete(root);
+	}
 	const keeps = (rule: ParsedCSSRule): boolean =>
 		rule.scope === undefined || !roots.has(rule.scope as ShadowRoot);
-	const before = cascade.parsedRules;
-	const moved = new Int32Array(before.length);
-	const kept: ParsedCSSRule[] = [];
-	for (let position = 0; position < before.length; position++) {
-		moved[position] = keeps(before[position])
-			? kept.push(before[position]) - 1
-			: -1;
-	}
-	cascade.parsedRules = kept;
 	for (const [type, rules] of cascade.pseudoRulesByType) {
 		const kept = rules.filter(keeps);
 		if (kept.length === 0) {
@@ -10558,44 +10560,13 @@ function dropScopedRules(
 			cascade.pseudoRulesByType.set(type, kept);
 		}
 	}
-	// The trees' rules were filed apart, so the rest keep their buckets at
-	// the positions they moved to. Filing every rule again cost a page of
-	// 330 components over one 3,291-rule sheet 140 ms for each root read
-	// again.
 	const index = ruleIndexes.get(cascade);
-	if (
-		index === undefined ||
-		index.rules !== before ||
-		index.length !== before.length
-	) {
-		ruleIndexes.delete(cascade);
-		return;
+	if (index !== undefined) {
+		index.candidates = new Map();
 	}
-	for (const root of roots) {
-		index.scoped.delete(root);
-	}
-	for (const buckets of [index, ...index.scoped.values()]) {
-		moveRuleBuckets(buckets, moved);
-	}
-	index.ancestorBits = index.ancestorBits.filter((_, position) =>
-		moved[position] !== -1);
-	index.rules = kept;
-	index.length = kept.length;
-	index.candidates = new Map();
 }
 
 function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
-	if (buckets.span > 0) {
-		const first = moved[buckets.offset];
-		if (
-			first !== -1 &&
-			moved[buckets.offset + buckets.span - 1] - first === buckets.span - 1
-		) {
-			buckets.offset = first;
-			return;
-		}
-		Object.assign(buckets, moveBuckets(buckets, 0, buckets.id));
-	}
 	const move = (positions: number[]): void => {
 		for (let at = 0; at < positions.length; at++) {
 			positions[at] = moved[positions[at]];
@@ -10626,11 +10597,13 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 interface RootRules {
 	// The sheets' versions when they were read.
 	versions: string;
-	// How the first root to hold them filed its rules in the index, at
-	// positions from its first, so the rest read them rather than filing
-	// each rule again.
+	// How the first root to hold them filed its rules, which the rest
+	// read rather than filing each rule again.
 	filed?: TreeFiling;
+	// Unscoped, in the order every root that holds them keeps its own, once
+	// `ordered`, and before that in the order they were read.
 	rules: ParsedCSSRule[];
+	ordered: boolean;
 	scopeRules: ScopeRules | undefined;
 	siblingIndex: SiblingRuleIndex | undefined;
 	scoped: boolean;
@@ -10653,7 +10626,7 @@ interface TreeFiling {
 function parseRootSheets(
 	cascade: Cascade,
 	root: ShadowRoot,
-): RootRules | undefined {
+): TreeRules | undefined {
 	const sheets = getShadowStyleSheets(root);
 	// A root's own <style> is no other root's, so a key holding one would
 	// file rules nothing reads.
@@ -10669,38 +10642,55 @@ function parseRootSheets(
 	const versions = (): string =>
 		sheets.map((sheet) => _(sheet).version).join(" ");
 	const known = key === null ? undefined : summary.rootRules.get(key);
+	let kept = known;
+	let rules: ParsedCSSRule[];
 	if (known === undefined || known.versions !== versions()) {
-		const start = cascade.parsedRules.length;
-		for (const sheet of sheets) {
-			parseStyleSheet(cascade, sheet, root);
+		const document = cascade.parsedRules;
+		rules = cascade.parsedRules = [];
+		try {
+			for (const sheet of sheets) {
+				parseStyleSheet(cascade, sheet, root);
+			}
+		} finally {
+			cascade.parsedRules = document;
 		}
-		if (key === null) {
-			return undefined;
+		kept = key === null
+			? undefined
+			: {
+				versions: versions(),
+				rules: rules.map((rule) => ({...rule, scope: undefined})),
+				ordered: false,
+				scopeRules: summary.scopeRules.get(root),
+				siblingIndex: summary.siblingRuleIndexes.get(root),
+				scoped: cascade.scopedTrees.has(root),
+			};
+		if (kept !== undefined) {
+			summary.rootRules.set(key!, kept);
 		}
-		const made: RootRules = {
-			versions: versions(),
-			rules: cascade.parsedRules.slice(start)
-				.map((rule) => ({...rule, scope: undefined})),
-			scopeRules: summary.scopeRules.get(root),
-			siblingIndex: summary.siblingRuleIndexes.get(root),
-			scoped: cascade.scopedTrees.has(root),
-		};
-		summary.rootRules.set(key, made);
-		return made;
+	} else {
+		if (known.scopeRules !== undefined) {
+			summary.scopeRules.set(root, known.scopeRules);
+		}
+		if (known.siblingIndex !== undefined) {
+			summary.siblingRuleIndexes.set(root, known.siblingIndex);
+		}
+		if (known.scoped) {
+			cascade.scopedTrees.add(root);
+		}
+		rules = known.rules.map((rule) => ({...rule, scope: root}));
 	}
-	if (known.scopeRules !== undefined) {
-		summary.scopeRules.set(root, known.scopeRules);
+	if (rules.length === 0) {
+		return undefined;
 	}
-	if (known.siblingIndex !== undefined) {
-		summary.siblingRuleIndexes.set(root, known.siblingIndex);
-	}
-	if (known.scoped) {
-		cascade.scopedTrees.add(root);
-	}
-	for (const rule of known.rules) {
-		cascade.parsedRules.push({...rule, scope: root});
-	}
-	return known;
+	const tree: TreeRules = {
+		rules,
+		serial: ++cascade.treesRead,
+		sorted: kept !== undefined && kept.ordered,
+		kept,
+		filing: undefined,
+	};
+	cascade.trees.set(root, tree);
+	return tree;
 }
 
 function isSharedAcrossRoots(sheet: CSSStyleSheet): boolean {
@@ -10753,7 +10743,7 @@ function syncShadowRoots(
 	// what the other rules filled is kept.
 	const dropped = new Set<ShadowRoot>();
 	for (const root of roots) {
-		if (cascade.scopedTrees.delete(root)) {
+		if (cascade.scopedTrees.delete(root) || cascade.trees.has(root)) {
 			dropped.add(root);
 		}
 		treeTables.delete(root);
@@ -10766,24 +10756,22 @@ function syncShadowRoots(
 		// and tables a token reaches outlive the elements that filled them.
 		cascade.passedTokens = new Map();
 	}
-	const before = cascade.parsedRules.length;
 	const read: ShadowRoot[] = [];
-	const filings: TreeRules[] = [];
+	const fresh: TreeRules[] = [];
 	for (const root of roots) {
-		const start = cascade.parsedRules.length;
-		const kept = parseRootSheets(cascade, root);
-		if (cascade.parsedRules.length !== start) {
-			filings.push({start, kept, sorted: kept?.filed !== undefined});
+		const tree = parseRootSheets(cascade, root);
+		if (tree !== undefined) {
+			fresh.push(tree);
 		}
-		if (cascade.parsedRules.length !== start || dropped.has(root)) {
+		if (tree !== undefined || dropped.has(root)) {
 			read.push(root);
 		}
 	}
-	if (cascade.parsedRules.length !== before) {
-		if (rankRules(cascade, before)) {
+	if (fresh.length > 0) {
+		if (rankRules(cascade, cascade.parsedRules.length, fresh)) {
 			sortRulesForCascade(cascade);
 		} else {
-			appendScopedRules(cascade, before, filings);
+			appendScopedRules(cascade, fresh);
 		}
 	}
 	// A tree's rules select its own elements, the parts of the trees under
@@ -10866,163 +10854,105 @@ function forEachAssigned(
 	}
 }
 
-// The rules of trees that had none, from `start` on, stay after the
-// rest, in cascade order among themselves, and are filed in the index
-// where they are. Merged among the others, each root's few rules moved
-// every rule and every filed position after them: a feed whose
-// components arrive a few at a time did that hundreds of times. A
-// candidate list holding a tree's rules is put in cascade order when it
-// is made, which the rules' positions alone no longer give.
-// Where a tree's rules start among those a sync appended, and what its
-// sheets came to when other roots share them.
+// A shadow tree's rules, scoped to it.
 interface TreeRules {
-	start: number;
-	kept: RootRules | undefined;
-	// Whether its rules were copied in the order a tree filed them.
+	rules: ParsedCSSRule[];
+	// Which tree this was read as, which orders the rules of trees that
+	// tie.
+	serial: number;
+	// Whether the rules are in cascade order. A tree that holds shared
+	// sheets holds its rules in the order of `kept`'s either way.
 	sorted: boolean;
+	kept: RootRules | undefined;
+	filing: TreeFiling | undefined;
 }
 
-// Each tree's rules stay together, in cascade order among themselves: a
-// candidate list that mixes trees is put in order as it is made.
+// The fresh trees' rules are put in cascade order, those of trees that
+// hold the same sheets in one order, which lets them share one filing.
 function appendScopedRules(
 	cascade: Cascade,
-	start: number,
 	trees: readonly TreeRules[],
 ): void {
-	const rules = cascade.parsedRules;
-	const index = ruleIndexes.get(cascade);
-	const filing =
-		index !== undefined && index.rules === rules && index.length === start;
-	for (let at = 0; at < trees.length; at++) {
-		const from = trees[at].start;
-		const to = at + 1 < trees.length ? trees[at + 1].start : rules.length;
-		if (!trees[at].sorted) {
-			const sorted = rules.slice(from, to).sort(compareRules);
-			for (let order = 0; order < sorted.length; order++) {
-				rules[from + order] = sorted[order];
+	const orders = new Map<RootRules, Int32Array>();
+	const pseudo: ParsedCSSRule[] = [];
+	for (const tree of trees) {
+		if (!tree.sorted) {
+			const kept = tree.kept;
+			if (kept === undefined) {
+				tree.rules.sort(compareRules);
+			} else {
+				let order = orders.get(kept);
+				// Its rules are ranked, and stand as the kept ones do.
+				if (order === undefined) {
+					orders.set(kept, (order = getCascadeOrder(tree.rules)));
+				}
+				tree.rules = reorderRules(tree.rules, order);
+			}
+			tree.sorted = true;
+		}
+		for (const rule of tree.rules) {
+			if (getPseudoElement(rule) !== undefined) {
+				pseudo.push(rule);
 			}
 		}
-		if (filing) {
-			fileTreeRules(index, rules, from, to, trees[at].kept);
-		}
 	}
-	if (filing) {
-		index.length = rules.length;
+	for (const [kept, order] of orders) {
+		kept.rules = reorderRules(kept.rules, order);
+		kept.ordered = true;
 	}
-	cascade.rulesAppended = true;
-	filePseudoRules(
-		cascade,
-		rules.slice(start)
-			.filter((rule) => getPseudoElement(rule) !== undefined)
-			.sort(compareRules),
-		compareRules,
+	filePseudoRules(cascade, pseudo.sort(compareRules), compareRules);
+}
+
+// The positions of the rules in cascade order, those that tie in the
+// order they stand.
+function getCascadeOrder(rules: readonly ParsedCSSRule[]): Int32Array {
+	return Int32Array.from(
+		Array.from(rules.keys()).sort((a, b) =>
+			compareRules(rules[a], rules[b]) || a - b),
 	);
 }
 
-// A root whose sheets another root filed first reads that root's buckets
-// from where its own rules stand. A page of 330 components over one
-// 3,291-rule sheet filed a million rules one at a time, and copying the
-// buckets for each still took most of a feed's batch of posts.
-function fileTreeRules(
-	index: RuleIndex,
+function reorderRules(
 	rules: readonly ParsedCSSRule[],
-	from: number,
-	to: number,
-	kept: RootRules | undefined,
-): void {
-	const scope = rules[from].scope;
-	const template = kept?.filed;
-	if (
-		scope !== undefined &&
-		template !== undefined &&
-		template.quirks === index.quirks &&
-		template.ancestorBits.length === to - from &&
-		!index.scoped.has(scope)
-	) {
-		const copied: RuleBuckets = {
-			...template.buckets,
-			id: ++index.treesFiled,
-			offset: from,
-			span: to - from,
-		};
-		index.scoped.set(scope, copied);
-		for (const bits of template.ancestorBits) {
-			index.ancestorBits.push(bits);
-		}
-		if (import.meta.litest) {
-			const check: RuleIndex = {
-				...createRuleBuckets(0),
-				rules: index.rules,
-				length: from,
-				scoped: new Map(),
-				treesFiled: 0,
-				quirks: index.quirks,
-				ancestorBits: [],
-				candidates: new Map(),
-			};
-			for (let position = from; position < to; position++) {
-				check.ancestorBits.push(fileRule(check, position, rules[position]));
-			}
-			const spell = (buckets: RuleBuckets | undefined): string =>
-				JSON.stringify(buckets, (key, value: unknown) =>
-					key === "id" ? undefined : value instanceof Map ? [...value] : value);
-			if (
-				spell(check.scoped.get(scope)) !== spell(moveBuckets(copied, 0, 0)) ||
-				check.ancestorBits.some((bits, at) =>
-					bits !== template.ancestorBits[at])
-			) {
-				throw new Error("A tree's copied filing is not its own");
-			}
-		}
-		return;
-	}
-	for (let position = from; position < to; position++) {
-		index.ancestorBits.push(fileRule(index, position, rules[position]));
-	}
-	const filed = scope === undefined ? undefined : index.scoped.get(scope);
-	if (
-		kept !== undefined &&
-		filed !== undefined &&
-		rules.slice(from, to).every((rule) => rule.scope === scope)
-	) {
-		kept.filed = {
-			buckets: moveBuckets(filed, -from, 0),
-			ancestorBits: index.ancestorBits.slice(from, to),
-			quirks: index.quirks,
-		};
-		// In the order filed, so the next root's copies are.
-		kept.rules = rules.slice(from, to)
-			.map((rule) => ({...rule, scope: undefined}));
-	}
+	order: Int32Array,
+): ParsedCSSRule[] {
+	return Array.from(order, (position) => rules[position]);
 }
 
-// A copy of the buckets, their own, with every position moved by `by`.
-function moveBuckets(
-	buckets: RuleBuckets,
-	by: number,
-	id: number,
-): RuleBuckets {
-	const to = buckets.offset + by;
-	const move = (positions: number[]): number[] =>
-		positions.map((position) => position + to);
-	const moveAll = (filed: Map<string, number[]>): Map<string, number[]> => {
-		const moved = new Map<string, number[]>();
-		for (const [key, positions] of filed) {
-			moved.set(key, move(positions));
+// How a tree's rules are filed: as the first tree that held the same
+// sheets filed them, when it can be. A page of 330 components over one
+// 3,291-rule sheet filed a million rules one at a time.
+function getTreeFiling(tree: TreeRules, quirks: boolean): TreeFiling {
+	if (tree.filing !== undefined && tree.filing.quirks === quirks) {
+		return tree.filing;
+	}
+	const kept = tree.sorted ? tree.kept : undefined;
+	const shared = kept?.filed;
+	if (shared !== undefined && shared.quirks === quirks) {
+		if (import.meta.litest) {
+			const buckets = createRuleBuckets();
+			const bits = tree.rules.map((rule, position) =>
+				fileRule(buckets, quirks, position, rule));
+			const spell = (filed: RuleBuckets): string =>
+				JSON.stringify(filed, (_, value: unknown) =>
+					value instanceof Map ? [...value] : value);
+			if (
+				spell(buckets) !== spell(shared.buckets) ||
+				bits.some((bits, at) => bits !== shared.ancestorBits[at])
+			) {
+				throw new Error("A tree's shared filing is not its own");
+			}
 		}
-		return moved;
-	};
-	return {
-		id,
-		offset: 0,
-		span: 0,
-		keyed: moveAll(buckets.keyed),
-		tagged: moveAll(buckets.tagged),
-		unkeyedPositions: move(buckets.unkeyedPositions),
-		pseudoKeyed: moveAll(buckets.pseudoKeyed),
-		pseudoTagged: moveAll(buckets.pseudoTagged),
-		pseudoUnkeyedPositions: move(buckets.pseudoUnkeyedPositions),
-	};
+		return (tree.filing = shared);
+	}
+	const buckets = createRuleBuckets();
+	const ancestorBits = tree.rules.map((rule, position) =>
+		fileRule(buckets, quirks, position, rule));
+	tree.filing = {buckets, ancestorBits, quirks};
+	if (kept !== undefined && kept.filed === undefined) {
+		kept.filed = tree.filing;
+	}
+	return tree.filing;
 }
 
 // Everything restyles, as it does when a stylesheet changes.
@@ -12010,10 +11940,18 @@ function generatesPseudoElement(
 // once against the rules its host could match.
 const RULE_DRIVEN_PSEUDO_RULES = 16;
 
+// The document's rules, then each tree's.
+function *allRules(cascade: Cascade): Generator<ParsedCSSRule> {
+	yield *cascade.parsedRules;
+	for (const tree of cascade.trees.values()) {
+		yield *tree.rules;
+	}
+}
+
 function attachPseudoElementsToDocument(cascade: Cascade): void {
 	const pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
 	let count = 0;
-	for (const rule of cascade.parsedRules) {
+	for (const rule of allRules(cascade)) {
 		if (
 			generatesPseudoElement(getPseudoElement(rule)) && mayGiveContent(rule)
 		) {
@@ -12055,7 +11993,7 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 		}
 	}
 	const ownUASheet = hasOwnUASheet(cascade);
-	for (const rule of cascade.parsedRules) {
+	for (const rule of allRules(cascade)) {
 		if (
 			rule.block.declarations["display"] === "list-item" &&
 			(rule.origin !== "ua" || !ownUASheet)
@@ -13823,9 +13761,7 @@ function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 				a.order! - b.order!
 			: 0);
 	if (rankRules(cascade, before)) {
-		cascade.parsedRules.sort(compare);
-		cascade.rulesAppended = false;
-		fileRulesByPseudoElement(cascade);
+		sortRulesForCascade(cascade, compare);
 	} else {
 		fileFreshRules(cascade, before, compare);
 	}
@@ -16352,6 +16288,7 @@ const rankedLayers = new WeakMap<Cascade, string>();
 function parseAllStylesheets(cascade: Cascade): void {
 	const document = cascade.document;
 	cascade.parsedRules = [];
+	cascade.trees = new Map();
 	cascade.scopedTrees = new WeakSet();
 	rankedLayers.delete(cascade);
 	cascade.summary = createRuleSummary();
@@ -16405,13 +16342,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 		parseRootSheets(cascade, root);
 	}
 
-	const layerRanks = rankLayers(cascade);
-	for (const rule of cascade.parsedRules) {
-		rule.layerRank = rule.layer === null
-			? cascade.unlayeredRank
-			: (layerRanks.get(rule.layer) ?? cascade.unlayeredRank);
-	}
-
+	rankRules(cascade, 0);
 	sortRulesForCascade(cascade);
 	dropCache(cascade);
 	cascade.boxesPredateParse = cascade.layout.built;
@@ -16442,9 +16373,36 @@ function compareRules(a: ParsedCSSRule, b: ParsedCSSRule): number {
 	return 0;
 }
 
-function sortRulesForCascade(cascade: Cascade): void {
-	cascade.rulesAppended = false;
-	cascade.parsedRules.sort(compareRules);
+// Every tree that holds the same sheets is put in one order, and files
+// its rules again.
+function sortRulesForCascade(cascade: Cascade, compare = compareRules): void {
+	cascade.parsedRules.sort(compare);
+	ruleIndexes.delete(cascade);
+	const orders = new Map<RootRules, Int32Array>();
+	const orderOf = (kept: RootRules): Int32Array => {
+		let order = orders.get(kept);
+		if (order === undefined) {
+			orders.set(kept, (order = getCascadeOrder(kept.rules)));
+		}
+		return order;
+	};
+	for (const tree of cascade.trees.values()) {
+		if (tree.kept === undefined) {
+			tree.rules.sort(compareRules);
+		} else {
+			tree.rules = reorderRules(tree.rules, orderOf(tree.kept));
+		}
+		tree.sorted = true;
+		tree.filing = undefined;
+	}
+	for (const kept of cascade.summary.rootRules.values()) {
+		orderOf(kept);
+	}
+	for (const [kept, order] of orders) {
+		kept.rules = reorderRules(kept.rules, order);
+		kept.ordered = true;
+		kept.filed = undefined;
+	}
 	fileRulesByPseudoElement(cascade);
 }
 
@@ -16457,47 +16415,24 @@ function fileFreshRules(
 	compare = compareRules,
 ): void {
 	const rules = cascade.parsedRules;
-	// Rules a tree appended stand after the rest, out of order with them,
-	// and a candidate list that mixes trees is put in order as it is made.
-	// The fresh rules are the document's, which tie with no tree's, so
-	// they are merged among the document's own, which are in order. Sorting
-	// every rule and filing them again for each <style> a page added after
-	// a component cost a feed over a 3,291-rule sheet half a second each.
-	let ordered: number[] | null = null;
-	if (cascade.rulesAppended) {
-		ordered = [];
-		for (let position = 0; position < start; position++) {
-			if (rules[position].scope === undefined) {
-				ordered.push(position);
-			}
-		}
-	}
-	const count = ordered === null ? start : ordered.length;
-	const positionAt = (at: number): number =>
-		at === count ? start : ordered === null ? at : ordered[at];
 	const fresh = rules.slice(start).sort(compare);
-	if (import.meta.litest && cascade.rulesAppended) {
-		if (fresh.some((rule) => rule.scope !== undefined)) {
-			throw new Error("A tree's rules were merged as the document's");
-		}
-	}
 	// The old position each fresh rule goes in before: past every earlier
 	// rule it ties with.
 	const at = new Int32Array(fresh.length);
 	let from = 0;
 	for (let order = 0; order < fresh.length; order++) {
 		let low = from;
-		let high = count;
+		let high = start;
 		while (low < high) {
 			const middle = (low + high) >> 1;
-			if (compare(rules[positionAt(middle)], fresh[order]) <= 0) {
+			if (compare(rules[middle], fresh[order]) <= 0) {
 				low = middle + 1;
 			} else {
 				high = middle;
 			}
 		}
 		from = low;
-		at[order] = positionAt(low);
+		at[order] = low;
 	}
 	const merged: ParsedCSSRule[] = [];
 	let taken = 0;
@@ -16554,26 +16489,50 @@ function filePseudoRules(
 	}
 }
 
-// Ranks every rule by its layer, and says whether a rule before `start`
-// moved, which a new layer ranked between the old ones does.
-function rankRules(cascade: Cascade, start: number): boolean {
+// Ranks the rules by their layers, and says whether a rule ranked before
+// moved, which a new layer ranked between the old ones does. The
+// document's rules from `start` on and the fresh trees' are new.
+function rankRules(
+	cascade: Cascade,
+	start: number,
+	fresh: readonly TreeRules[] = [],
+): boolean {
 	const layerRanks = rankLayers(cascade);
 	// With the layers as they were ranked last, the earlier rules keep
 	// their ranks.
 	const layers = cascade.layerPaths.join("\0");
-	const from = rankedLayers.get(cascade) === layers ? start : 0;
+	const same = rankedLayers.get(cascade) === layers;
 	rankedLayers.set(cascade, layers);
 	let moved = false;
-	const rules = cascade.parsedRules;
-	for (let index = from; index < rules.length; index++) {
-		const rule = rules[index];
-		const rank = rule.layer === null
-			? cascade.unlayeredRank
-			: (layerRanks.get(rule.layer) ?? cascade.unlayeredRank);
-		if (index < start && rule.layerRank !== rank) {
-			moved = true;
+	const rank = (
+		rules: readonly ParsedCSSRule[],
+		from: number,
+		old: number,
+	): void => {
+		for (let index = from; index < rules.length; index++) {
+			const rule = rules[index];
+			const rank = rule.layer === null
+				? cascade.unlayeredRank
+				: (layerRanks.get(rule.layer) ?? cascade.unlayeredRank);
+			if (index < old && rule.layerRank !== rank) {
+				moved = true;
+			}
+			rule.layerRank = rank;
 		}
-		rule.layerRank = rank;
+	};
+	rank(cascade.parsedRules, same ? start : 0, start);
+	if (same) {
+		for (const tree of fresh) {
+			rank(tree.rules, 0, 0);
+		}
+		return false;
+	}
+	const isFresh = new Set(fresh);
+	for (const tree of cascade.trees.values()) {
+		rank(tree.rules, 0, isFresh.has(tree) ? 0 : tree.rules.length);
+	}
+	for (const kept of cascade.summary.rootRules.values()) {
+		rank(kept.rules, 0, kept.ordered ? kept.rules.length : 0);
 	}
 	return moved;
 }
@@ -16581,11 +16540,17 @@ function rankRules(cascade: Cascade, start: number): boolean {
 // The pseudo-element rules are filed again in cascade order.
 function fileRulesByPseudoElement(cascade: Cascade): void {
 	cascade.pseudoRulesByType = new Map();
-	for (const rule of cascade.parsedRules) {
-		const pseudoElement = getPseudoElement(rule);
-		if (pseudoElement === undefined) {
-			continue;
+	const pseudo: ParsedCSSRule[] = [];
+	for (const rule of allRules(cascade)) {
+		if (getPseudoElement(rule) !== undefined) {
+			pseudo.push(rule);
 		}
+	}
+	if (cascade.trees.size > 0) {
+		pseudo.sort(compareRules);
+	}
+	for (const rule of pseudo) {
+		const pseudoElement = getPseudoElement(rule)!;
 		const byType = cascade.pseudoRulesByType.get(pseudoElement);
 		if (byType) {
 			byType.push(rule);
@@ -18439,7 +18404,6 @@ function parseSelector(
 
 // Positions in the rule list, filed by what a rule's subject requires.
 interface RuleBuckets {
-	id: number;
 	keyed: Map<string, number[]>;
 	// The rest by the element name their subject requires, so a span never
 	// tries the rules for inputs and table cells.
@@ -18451,19 +18415,10 @@ interface RuleBuckets {
 	pseudoKeyed: Map<string, number[]>;
 	pseudoTagged: Map<string, number[]>;
 	pseudoUnkeyedPositions: number[];
-	// Where the positions start. A tree whose sheets another tree filed
-	// first reads that tree's buckets from where its own rules stand.
-	offset: number;
-	// How many positions from the offset the buckets file when other trees
-	// read them too, and 0 when they are the tree's own.
-	span: number;
 }
 
-function createRuleBuckets(id: number): RuleBuckets {
+function createRuleBuckets(): RuleBuckets {
 	return {
-		id,
-		offset: 0,
-		span: 0,
 		keyed: new Map(),
 		tagged: new Map(),
 		unkeyedPositions: [],
@@ -18482,13 +18437,6 @@ const UNSCOPED = Number.MAX_SAFE_INTEGER;
 interface RuleIndex extends RuleBuckets {
 	rules: ParsedCSSRule[];
 	length: number;
-	// A shadow tree's rules apart, by the tree: they reach its elements,
-	// its host and what is slotted into it, and no other tree's elements
-	// try them.
-	scoped: Map<Node, RuleBuckets>;
-	// How many trees have been given buckets, which numbers the next one
-	// apart from those dropped.
-	treesFiled: number;
 	// A quirks-mode document matches ids and classes without regard to
 	// case, so its rules are filed, and looked up, by the lowercase key.
 	quirks: boolean;
@@ -18702,7 +18650,8 @@ function getRuleFiling(complex: CompiledComplex): RuleFiling {
 
 // Files the rule at a position, and returns its ancestor bits.
 function fileRule(
-	index: RuleIndex,
+	filed: RuleBuckets,
+	quirks: boolean,
 	position: number,
 	rule: ParsedCSSRule,
 ): Uint32Array | undefined {
@@ -18711,17 +18660,6 @@ function fileRule(
 	const host = reachesHost(rule);
 	const filing = getRuleFiling(complex);
 	const bits = pseudo || host || rule.scopes ? undefined : filing.ancestorBits;
-	let filed: RuleBuckets = index;
-	if (rule.scope !== undefined) {
-		let scoped = index.scoped.get(rule.scope);
-		if (scoped === undefined) {
-			scoped = createRuleBuckets(++index.treesFiled);
-			index.scoped.set(rule.scope, scoped);
-		} else if (scoped.span > 0) {
-			Object.assign(scoped, moveBuckets(scoped, 0, scoped.id));
-		}
-		filed = scoped;
-	}
 	// A ::slotted() rule styles the element it is tried on, and its
 	// names describe the slot, so it is filed under no name.
 	if (isOfSlotted(rule)) {
@@ -18738,7 +18676,7 @@ function fileRule(
 	const subjectKey = filing.subjectKey;
 	const key = subjectKey === undefined
 		? filing.subjectTag
-		: index.quirks && subjectKey[0] !== "[" && subjectKey !== ":root"
+		: quirks && subjectKey[0] !== "[" && subjectKey !== ":root"
 			? toASCIILowercase(subjectKey)
 			: subjectKey;
 	if (key === undefined) {
@@ -18788,26 +18726,18 @@ function shiftRuleIndex(
 		}
 		moved[position] = position + before;
 	}
-	for (const filed of [index, ...index.scoped.values()]) {
-		moveRuleBuckets(filed, moved);
-	}
+	moveRuleBuckets(index, moved);
 	const bits: Array<Uint32Array | undefined> = new Array(merged.length);
 	for (let position = 0; position < start; position++) {
 		bits[moved[position]] = index.ancestorBits[position];
 	}
-	// A candidate list kept is one the fresh rules cannot join: theirs are
-	// under trees no list was made with.
-	if (fresh.some((rule) =>
-		rule.scope === undefined || index.scoped.has(rule.scope),
-	)) {
-		index.candidates = new Map();
-	}
+	index.candidates = new Map();
 	index.rules = merged;
 	index.length = merged.length;
 	index.ancestorBits = bits;
 	for (let order = 0; order < fresh.length; order++) {
 		const position = at[order] + order;
-		bits[position] = fileRule(index, position, fresh[order]);
+		bits[position] = fileRule(index, index.quirks, position, fresh[order]);
 	}
 }
 
@@ -18823,17 +18753,15 @@ function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 		return index;
 	}
 	index = {
-		...createRuleBuckets(0),
+		...createRuleBuckets(),
 		rules,
 		length: rules.length,
 		quirks,
-		scoped: new Map(),
-		treesFiled: 0,
 		ancestorBits: [],
 		candidates: new Map(),
 	};
 	for (let position = 0; position < rules.length; position++) {
-		index.ancestorBits.push(fileRule(index, position, rules[position]));
+		index.ancestorBits.push(fileRule(index, quirks, position, rules[position]));
 	}
 	ruleIndexes.set(cascade, index);
 	return index;
@@ -18865,12 +18793,12 @@ function getCandidateRules(
 	const subject = (element ?? host)!;
 	const quirks = subject.ownerDocument?.compatMode === "BackCompat";
 	const index = getRuleIndex(cascade, quirks);
-	// The document's rules, and those of the trees that reach the element:
-	// its own, the one it hosts, and the one it is slotted into.
-	const filed: RuleBuckets[] = [index];
-	if (index.scoped.size > 0) {
+	// The trees that reach the element: its own, the one it hosts, and the
+	// one it is slotted into.
+	const trees: TreeRules[] = [];
+	if (cascade.trees.size > 0) {
 		for (
-			const tree of element === null
+			const node of element === null
 				? [host!.getRootNode(), getShadowRoot(host!)]
 				: [
 					element.getRootNode(),
@@ -18879,16 +18807,23 @@ function getCandidateRules(
 					host && host.getRootNode(),
 				]
 		) {
-			const scoped = tree ? index.scoped.get(tree as Node) : undefined;
-			if (scoped !== undefined && !filed.includes(scoped)) {
-				filed.push(scoped);
+			const tree = node
+				? cascade.trees.get(node as unknown as ShadowRoot)
+				: undefined;
+			if (tree !== undefined && !trees.includes(tree)) {
+				trees.push(tree);
 			}
 		}
 	}
+	const filed: RuleBuckets[] = [index];
+	for (const tree of trees) {
+		filed.push(getTreeFiling(tree, quirks).buckets);
+	}
 	let key = "";
-	for (const buckets of filed) {
-		if (buckets !== index) {
-			key += `@${buckets.id} `;
+	for (let at = 0; at < filed.length; at++) {
+		const buckets = filed[at];
+		if (at > 0) {
+			key += `@${trees[at - 1].serial} `;
 		}
 		if (element !== null) {
 			key += getCandidateKey(element, quirks, buckets.keyed);
@@ -18901,8 +18836,12 @@ function getCandidateRules(
 	if (candidates !== undefined) {
 		return candidates;
 	}
-	const positions = new Set<number>();
-	for (const buckets of filed) {
+	const rules: ParsedCSSRule[] = [];
+	const ancestorBits: Array<Uint32Array | undefined> = [];
+	const serials: number[] = [];
+	for (let at = 0; at < filed.length; at++) {
+		const buckets = filed[at];
+		const positions = new Set<number>();
 		if (element !== null) {
 			addCandidatePositions(
 				positions,
@@ -18911,7 +18850,6 @@ function getCandidateRules(
 				buckets.unkeyedPositions,
 				buckets.tagged,
 				buckets.keyed,
-				buckets.offset,
 			);
 		}
 		if (host !== null) {
@@ -18922,25 +18860,31 @@ function getCandidateRules(
 				buckets.pseudoUnkeyedPositions,
 				buckets.pseudoTagged,
 				buckets.pseudoKeyed,
-				buckets.offset,
 			);
 		}
+		const tree = at === 0 ? undefined : trees[at - 1];
+		const listed = tree === undefined ? index.rules : tree.rules;
+		const bits = tree === undefined
+			? index.ancestorBits
+			: tree.filing!.ancestorBits;
+		for (const position of Int32Array.from(positions).sort()) {
+			rules.push(listed[position]);
+			ancestorBits.push(bits[position]);
+			serials.push(tree === undefined ? 0 : tree.serial);
+		}
 	}
-	const sorted = Int32Array.from(positions).sort();
-	// A tree's rules may stand after rules they go before: see
-	// appendScopedRules.
-	if (filed.length > 1 && cascade.rulesAppended) {
-		const order = Array.from(sorted).sort((a, b) =>
-			compareRules(index.rules[a], index.rules[b]) || a - b);
-		sorted.set(order);
+	// The trees' rules go among the document's, and among each other's,
+	// in cascade order.
+	if (trees.length > 0) {
+		const order = Array.from(rules.keys()).sort((a, b) =>
+			compareRules(rules[a], rules[b]) || serials[a] - serials[b] || a - b);
+		candidates = {
+			rules: order.map((at) => rules[at]),
+			ancestorBits: order.map((at) => ancestorBits[at]),
+		};
+	} else {
+		candidates = {rules, ancestorBits};
 	}
-	candidates = {
-		rules: Array.from(sorted, (position) => index.rules[position]),
-		ancestorBits: Array.from(
-			sorted,
-			(position) => index.ancestorBits[position],
-		),
-	};
 	if (index.candidates.size < MAX_CANDIDATE_LISTS) {
 		index.candidates.set(key, candidates);
 	}
@@ -19002,10 +18946,9 @@ function addCandidatePositions(
 	unkeyed: readonly number[],
 	tagged: Map<string, number[]>,
 	keyed: Map<string, number[]>,
-	offset: number,
 ): void {
 	for (const position of unkeyed) {
-		positions.add(position + offset);
+		positions.add(position);
 	}
 	// A foreign element's name keeps its case, and a type selector may
 	// still match it lowercased, as isRuleMatch allows.
@@ -19013,20 +18956,20 @@ function addCandidatePositions(
 	const lower = toASCIILowercase(tag);
 	for (const name of lower === tag ? [tag] : [tag, lower]) {
 		for (const position of tagged.get(name) ?? []) {
-			positions.add(position + offset);
+			positions.add(position);
 		}
 	}
 	const ownId = getIdValue(element);
 	if (ownId !== null) {
 		const id = quirks ? toASCIILowercase(ownId) : ownId;
 		for (const position of keyed.get(`#${id}`) ?? []) {
-			positions.add(position + offset);
+			positions.add(position);
 		}
 	}
 	for (const name of getClassTokens(element)) {
 		const token = quirks ? toASCIILowercase(name) : name;
 		for (const position of keyed.get(`.${token}`) ?? []) {
-			positions.add(position + offset);
+			positions.add(position);
 		}
 	}
 	for (const attribute of getAttributeList(element)) {
@@ -19034,12 +18977,12 @@ function addCandidatePositions(
 			const position of keyed.get(getAttributeKey(attribute.extra.localName)) ??
 				[]
 		) {
-			positions.add(position + offset);
+			positions.add(position);
 		}
 	}
 	if (isDocumentElement(element)) {
 		for (const position of keyed.get(":root") ?? []) {
-			positions.add(position + offset);
+			positions.add(position);
 		}
 	}
 }

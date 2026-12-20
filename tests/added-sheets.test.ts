@@ -419,3 +419,30 @@ test("a sheet removed lays out again what its rules gave a display", async () =>
 	expect(terminal.getPlainText()).toContain("onetwothree");
 	dom.dispose();
 });
+
+test("a host slotted into another tree takes the rules of both trees in cascade order", async () => {
+	const dom = created("<x-outer><x-inner></x-inner></x-outer>");
+	await nextFrame(dom);
+	const window = dom.window as any;
+	const sheet = (text: string): CSSStyleSheet => {
+		const made = new window.CSSStyleSheet();
+		made.replaceSync(text);
+		return made;
+	};
+	const outer =
+		dom.document.querySelector("x-outer")!.attachShadow({mode: "open"});
+	outer.innerHTML = "<slot></slot>";
+	outer.adoptedStyleSheets = [
+		sheet("::slotted(*) { color: red; background-color: red }"),
+	];
+	await nextFrame(dom);
+	const inner =
+		dom.document.querySelector("x-inner")!.attachShadow({mode: "open"});
+	inner.adoptedStyleSheets = [sheet(":host { color: blue }")];
+	const style = dom.window.getComputedStyle(
+		dom.document.querySelector("x-inner")!,
+	);
+	expect(style.color).toBe("rgb(0, 0, 255)");
+	expect(style.backgroundColor).toBe("rgb(255, 0, 0)");
+	dom.dispose();
+});
