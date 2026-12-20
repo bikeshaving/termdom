@@ -10875,6 +10875,7 @@ function appendScopedRules(
 ): void {
 	const orders = new Map<RootRules, Int32Array>();
 	const pseudo: ParsedCSSRule[] = [];
+	const pseudoAt = new Map<RootRules, number[]>();
 	for (const tree of trees) {
 		if (!tree.sorted) {
 			const kept = tree.kept;
@@ -10890,10 +10891,22 @@ function appendScopedRules(
 			}
 			tree.sorted = true;
 		}
-		for (const rule of tree.rules) {
-			if (getPseudoElement(rule) !== undefined) {
-				pseudo.push(rule);
+		// Trees over the same sheets have their pseudo-element rules at the
+		// same positions.
+		let at = tree.kept === undefined ? undefined : pseudoAt.get(tree.kept);
+		if (at === undefined) {
+			at = [];
+			for (let position = 0; position < tree.rules.length; position++) {
+				if (getPseudoElement(tree.rules[position]) !== undefined) {
+					at.push(position);
+				}
 			}
+			if (tree.kept !== undefined) {
+				pseudoAt.set(tree.kept, at);
+			}
+		}
+		for (const position of at) {
+			pseudo.push(tree.rules[position]);
 		}
 	}
 	for (const [kept, order] of orders) {
