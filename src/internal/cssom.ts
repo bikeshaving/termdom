@@ -3760,6 +3760,9 @@ interface CSSStyleSheetSlots {
 	// Counts changes to its rules, and to those of the sheets it imports,
 	// so what was read of it is known to be what it holds.
 	version: number;
+	// Whether its rules are the same in every root, as of `sharedAt`.
+	shared: boolean;
+	sharedAt: number;
 	_sync: Step<CSSStyleSheet["_sync"]>;
 }
 
@@ -3790,6 +3793,8 @@ class CSSStyleSheet {
 		slots.textReadAfter = -1;
 		slots.serial = sheetSerial++;
 		slots.version = 0;
+		slots.shared = false;
+		slots.sharedAt = -1;
 		slots.ownerNode = ownerNode;
 		slots.constructed = ownerNode === null;
 		if (slots.constructed) {
@@ -10578,7 +10583,7 @@ function parseRootSheets(cascade: Cascade, root: ShadowRoot): void {
 	// file rules nothing reads.
 	const key =
 		isUAShadowTree(root) || !sheets.every((sheet) =>
-			_(sheet).ownerNode === null && sharesAcrossRoots(sheet))
+			_(sheet).ownerNode === null && isSharedAcrossRoots(sheet))
 			? null
 			: sheets
 				.map((sheet) =>
@@ -10617,6 +10622,15 @@ function parseRootSheets(cascade: Cascade, root: ShadowRoot): void {
 	for (const rule of known.rules) {
 		cascade.parsedRules.push({...rule, scope: root});
 	}
+}
+
+function isSharedAcrossRoots(sheet: CSSStyleSheet): boolean {
+	const slots = _(sheet);
+	if (slots.sharedAt !== slots.version) {
+		slots.shared = sharesAcrossRoots(sheet);
+		slots.sharedAt = slots.version;
+	}
+	return slots.shared;
 }
 
 // Whether a sheet's rules are the same in every root that holds it. An

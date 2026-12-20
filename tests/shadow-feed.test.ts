@@ -405,3 +405,32 @@ test("rules inserted into the page's sheet leave what components' shared sheets 
 	expect(window.getComputedStyle(add()).color).toBe("rgb(0, 0, 200)");
 	await dom.dispose();
 });
+
+test("a shared sheet given an unnamed layer is read for each root that holds it", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const window = dom.window as any;
+	const {document} = dom;
+	const shared = new window.CSSStyleSheet();
+	shared.replaceSync(".t { color: rgb(200, 0, 0) }");
+	await dom.attach();
+	await nextFrame(dom);
+	const add = (): Element => {
+		const host = document.createElement("x-card");
+		document.body.append(host);
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [shared];
+		root.innerHTML = "<span class=t>t</span>";
+		return root.firstElementChild!;
+	};
+	expect(window.getComputedStyle(add()).color).toBe("rgb(200, 0, 0)");
+	shared.insertRule("@layer { .t { font-weight: bold } }", 0);
+	for (let index = 0; index < 2; index++) {
+		expect(window.getComputedStyle(add()).fontWeight).toBe("700");
+	}
+	// Its rules are each root's own, so none were kept to share.
+	const {summary} = _(dom).cascade;
+	expect([...summary.rootRules.values()].map((kept) => kept.versions))
+		.not.toContain(String(_(shared).version));
+	await dom.dispose();
+});
