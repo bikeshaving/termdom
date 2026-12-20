@@ -16509,18 +16509,31 @@ function filePseudoRules(
 			}
 		}
 	}
+	// Each goes after every rule it ties with, found by halves: a list
+	// holds every tree's copies, and a feed's components joined it a batch
+	// at a time.
 	for (const [type, added] of freshByType) {
 		const old = cascade.pseudoRulesByType.get(type) ?? [];
 		const filed: ParsedCSSRule[] = [];
-		let at = 0;
+		let taken = 0;
 		for (const rule of added) {
-			while (at < old.length && compare(old[at], rule) <= 0) {
-				filed.push(old[at++]);
+			let low = taken;
+			let high = old.length;
+			while (low < high) {
+				const middle = (low + high) >> 1;
+				if (compare(old[middle], rule) <= 0) {
+					low = middle + 1;
+				} else {
+					high = middle;
+				}
+			}
+			while (taken < low) {
+				filed.push(old[taken++]);
 			}
 			filed.push(rule);
 		}
-		while (at < old.length) {
-			filed.push(old[at++]);
+		while (taken < old.length) {
+			filed.push(old[taken++]);
 		}
 		cascade.pseudoRulesByType.set(type, filed);
 	}
@@ -18494,10 +18507,21 @@ interface RuleIndex extends RuleBuckets {
 
 // The candidates in cascade order, each by the list it stands in (0 for
 // the document's, then each tree's in turn) and its position there.
-interface CandidateOrder {
+interface CandidateOrder extends Narrowing {
 	lists: Uint8Array;
 	positions: Int32Array;
 }
+
+// What a candidate list narrows to, by positions in it, the same for
+// every list drawn in one order, as those of trees over the same sheets
+// are: each tree's lists, of its own rules, were narrowed again.
+interface Narrowing {
+	at?: Int32Array;
+	byName?: Map<string, Narrowing>;
+}
+
+// By the list, the narrowing it shares.
+const narrowings = new WeakMap<readonly ParsedCSSRule[], Narrowing>();
 
 // The rules an element could match, in cascade order, with the ancestor
 // bits of each.
@@ -18961,6 +18985,7 @@ function getCandidateRules(
 			: trees[list - 1].filing!.ancestorBits[position];
 	}
 	candidates = {rules, ancestorBits};
+	narrowings.set(rules, order);
 	if (index.candidates.size < MAX_CANDIDATE_LISTS) {
 		index.candidates.set(key, candidates);
 	}
@@ -20932,7 +20957,21 @@ function narrowCandidates(
 	}
 	let kept = byName.get(name);
 	if (kept === undefined) {
-		byName.set(name, (kept = candidates.filter(keep)));
+		const shared: Narrowing = narrowings.get(candidates) ?? {};
+		let narrowed = shared.byName?.get(name);
+		if (narrowed === undefined) {
+			const at: number[] = [];
+			for (let index = 0; index < candidates.length; index++) {
+				if (keep(candidates[index])) {
+					at.push(index);
+				}
+			}
+			narrowed = {at: Int32Array.from(at)};
+			(shared.byName ??= new Map()).set(name, narrowed);
+		}
+		kept = Array.from(narrowed.at!, (index) => candidates[index]);
+		byName.set(name, kept);
+		narrowings.set(kept, narrowed);
 	}
 	return kept;
 }
@@ -20952,13 +20991,30 @@ function getPseudoCandidates(
 	}
 	if (!byName.has("")) {
 		byName.set("", candidates);
-		for (const rule of candidates) {
-			const type = getPseudoElement(rule)!;
-			const kept = byName.get(type);
-			if (kept === undefined) {
-				byName.set(type, [rule]);
-			} else {
-				kept.push(rule);
+		// Filed by type under the shared narrowing, marked filed by "".
+		const shared: Narrowing = narrowings.get(candidates) ?? {};
+		const types = (shared.byName ??= new Map<string, Narrowing>());
+		if (!types.has("")) {
+			types.set("", {});
+			const at = new Map<string, number[]>();
+			for (let index = 0; index < candidates.length; index++) {
+				const type = getPseudoElement(candidates[index])!;
+				const positions = at.get(type);
+				if (positions === undefined) {
+					at.set(type, [index]);
+				} else {
+					positions.push(index);
+				}
+			}
+			for (const [type, positions] of at) {
+				types.set(type, {at: Int32Array.from(positions)});
+			}
+		}
+		for (const [type, narrowed] of types) {
+			if (type !== "" && type.startsWith("::")) {
+				const kept = Array.from(narrowed.at!, (index) => candidates[index]);
+				byName.set(type, kept);
+				narrowings.set(kept, narrowed);
 			}
 		}
 	}
