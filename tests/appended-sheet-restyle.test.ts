@@ -9,6 +9,7 @@ import {expect, test} from "@b9g/libuild/test";
 import {TermDOM} from "../src/index.ts";
 import {getStyleKey} from "../src/internal/cssom.ts";
 import {pseudoElementCount} from "../src/internal/dom.ts";
+import {_} from "../src/internal/slots.ts";
 import {MockProcess, nextFrame} from "./test-utils.ts";
 
 const PROPERTIES = [
@@ -455,6 +456,45 @@ test("an appended sheet that sets an inherited value restyles the element it mat
 	const {dom, document} = await mount(BASE + article(30));
 	const restyled = await restyledBy(dom, document, ".s3 { color: red }");
 	expect(restyled).toEqual([...document.querySelectorAll(".s3, .s3 *")]);
+	dom.dispose();
+});
+
+test("an appended page rule through ::slotted() restyles nothing, as the page's own slots are given nothing", async () => {
+	const {dom, document} = await mount(BASE + article(30));
+	const {cascade} = _(dom);
+	const elements = [...document.querySelectorAll("*")];
+	const built = (): unknown[] => elements.map((element) => {
+		const color = dom.window.getComputedStyle(element).color;
+		return color === "" ? null : cascade.computedStyleCache.get(element);
+	});
+	const styles = built();
+	// The :hover rule, filed under nothing, has every element judged.
+	addSheet(
+		document,
+		"section slot::slotted(b) { --gap: 1px; color: red } :hover { margin-left: 3px }",
+	);
+	const after = built();
+	const restyled = elements.filter((_element, index) =>
+		after[index] !== styles[index]);
+	expect(restyled).toEqual([]);
+	dom.dispose();
+});
+
+test("a class that makes a tree's ::slotted() rule match what its slot was given restyles that element", async () => {
+	const {dom, document} = await mount("<x-card><b>given</b></x-card>");
+	const card = document.querySelector("x-card")!;
+	const root = card.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<style>slot::slotted(.on) { color: rgb(255, 0, 0) }</style><slot></slot>";
+	await nextFrame(dom);
+	const given = document.querySelector("b")!;
+	expect(dom.window.getComputedStyle(given).color).not.toBe("rgb(255, 0, 0)");
+	given.classList.add("on");
+	await nextFrame(dom);
+	expect(dom.window.getComputedStyle(given).color).toBe("rgb(255, 0, 0)");
+	given.classList.remove("on");
+	await nextFrame(dom);
+	expect(dom.window.getComputedStyle(given).color).not.toBe("rgb(255, 0, 0)");
 	dom.dispose();
 });
 

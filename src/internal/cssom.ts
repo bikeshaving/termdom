@@ -14047,6 +14047,12 @@ function restyleWhereRulesMatch(
 	// A rule through a shadow host's part, or the host itself, is taken as
 	// matching, as the cascade decides those past the selector. What the
 	// rules that matched declare is added to `changed`.
+	// In a ::slotted() rule's own tree, a change can change which slot its
+	// compounds select. Outside it the rule is asked of the element: a
+	// page's rule for the slots of 30 action bars restyled 5,000 elements
+	// under the 250 it never reached.
+	const isUnderSlottedRule = (element: Element, rule: ParsedCSSRule): boolean =>
+		rule.scope !== undefined && element.getRootNode() === rule.scope;
 	const judgeLists = (
 		element: Element,
 		lists: CandidateLists,
@@ -14071,8 +14077,11 @@ function restyleWhereRulesMatch(
 		}
 		for (const rule of among(lists.own)) {
 			if (
-				getComplex(rule).pseudoElement !== null ||
-				change.matches(element, rule, isRuleMatch)
+				getComplex(rule).pseudoElement === null
+					? change.matches(element, rule, isRuleMatch)
+					: !isOfSlotted(rule) ||
+						isUnderSlottedRule(element, rule) ||
+						change.matches(element, rule, matchesSlotted)
 			) {
 				const reached = reach(rule);
 				if (
@@ -20285,6 +20294,18 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 	}
 }
 
+// A ::slotted() rule's compounds describe the slot, in the rule's tree,
+// and its argument the element given to it.
+function matchesSlotted(element: Element, rule: ParsedCSSRule): boolean {
+	const pseudo = getComplex(rule).pseudoElement!;
+	const slot = getSlotOf(element as unknown as DOMElement) as Element | null;
+	return slot !== null &&
+		pseudo.after === null &&
+		slot.getRootNode() === rule.scope &&
+		isSelectedBy(element, pseudo.selects!, element) &&
+		isRuleMatch(slot, rule);
+}
+
 function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	// A UA shadow part IS the element its part pseudo styles. The host's
 	// ::placeholder rules cascade onto the [part="placeholder"] span.
@@ -20311,18 +20332,10 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			// The rule's compounds describe the slot, and its argument the
 			// element assigned to it.
 			if (pseudo.name === "slotted") {
-				const slot = getSlotOf(element as unknown as DOMElement) as
-					Element | null;
-				if (slot !== null) {
+				if (getSlotOf(element as unknown as DOMElement) !== null) {
 					places |= READ_ELSEWHERE;
 				}
-				if (
-					slot !== null &&
-					pseudo.after === null &&
-					slot.getRootNode() === rule.scope &&
-					isSelectedBy(element, pseudo.selects!, element) &&
-					isRuleMatch(slot, rule)
-				) {
+				if (matchesSlotted(element, rule)) {
 					matched.push(rule);
 					crossing = true;
 				}
