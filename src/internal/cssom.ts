@@ -10582,6 +10582,7 @@ function dropScopedRules(
 	const index = ruleIndexes.get(cascade);
 	if (index !== undefined) {
 		index.candidates = new Map();
+		index.orders = new Map();
 	}
 }
 
@@ -10635,6 +10636,8 @@ interface RootRules {
 // shared sheets parsed every sheet once for each component, and its
 // components arrive a few at a time.
 interface TreeFiling {
+	// Apart from every other filing, so candidate lists can be keyed by it.
+	id: number;
 	buckets: RuleBuckets;
 	ancestorBits: Array<Uint32Array | undefined>;
 	quirks: boolean;
@@ -10980,7 +10983,7 @@ function getTreeFiling(tree: TreeRules, quirks: boolean): TreeFiling {
 	const buckets = createRuleBuckets();
 	const ancestorBits = tree.rules.map((rule, position) =>
 		fileRule(buckets, quirks, position, rule));
-	tree.filing = {buckets, ancestorBits, quirks};
+	tree.filing = {id: tree.serial, buckets, ancestorBits, quirks};
 	if (kept !== undefined && kept.filed === undefined) {
 		kept.filed = tree.filing;
 	}
@@ -18483,6 +18486,17 @@ interface RuleIndex extends RuleBuckets {
 	// Candidates by the name, id and classes that chose them, since elements
 	// alike in those, like an editor's lines, try the same rules.
 	candidates: Map<string, CandidateRules>;
+	// Where each candidate stands, by the filings it was drawn from rather
+	// than the trees, which trees over the same sheets share: each of a
+	// feed's new components drew its own lists from scratch.
+	orders: Map<string, CandidateOrder>;
+}
+
+// The candidates in cascade order, each by the list it stands in (0 for
+// the document's, then each tree's in turn) and its position there.
+interface CandidateOrder {
+	lists: Uint8Array;
+	positions: Int32Array;
 }
 
 // The rules an element could match, in cascade order, with the ancestor
@@ -18766,6 +18780,7 @@ function shiftRuleIndex(
 		bits[moved[position]] = index.ancestorBits[position];
 	}
 	index.candidates = new Map();
+	index.orders = new Map();
 	index.rules = merged;
 	index.length = merged.length;
 	index.ancestorBits = bits;
@@ -18793,6 +18808,7 @@ function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 		quirks,
 		ancestorBits: [],
 		candidates: new Map(),
+		orders: new Map(),
 	};
 	for (let position = 0; position < rules.length; position++) {
 		index.ancestorBits.push(fileRule(index, quirks, position, rules[position]));
@@ -18853,72 +18869,98 @@ function getCandidateRules(
 	for (const tree of trees) {
 		filed.push(getTreeFiling(tree, quirks).buckets);
 	}
-	let key = "";
+	let shape = "";
 	for (let at = 0; at < filed.length; at++) {
 		const buckets = filed[at];
 		if (at > 0) {
-			key += `@${trees[at - 1].serial} `;
+			shape += `@${trees[at - 1].filing!.id} `;
 		}
 		if (element !== null) {
-			key += getCandidateKey(element, quirks, buckets.keyed);
+			shape += getCandidateKey(element, quirks, buckets.keyed);
 		}
 		if (host !== null) {
-			key += ` ::${getCandidateKey(host, quirks, buckets.pseudoKeyed)} `;
+			shape += ` ::${getCandidateKey(host, quirks, buckets.pseudoKeyed)} `;
 		}
 	}
+	// Which of the trees comes first decides between rules that tie.
+	for (let at = 1; at < trees.length; at++) {
+		shape += trees[at - 1].serial < trees[at].serial ? "<" : ">";
+	}
+	const key = trees.length === 0
+		? shape
+		: `${shape}|${trees.map((tree) => tree.serial).join(" ")}`;
 	let candidates = index.candidates.get(key);
 	if (candidates !== undefined) {
 		return candidates;
 	}
-	const rules: ParsedCSSRule[] = [];
-	const ancestorBits: Array<Uint32Array | undefined> = [];
-	const serials: number[] = [];
-	for (let at = 0; at < filed.length; at++) {
-		const buckets = filed[at];
-		const positions = new Set<number>();
-		if (element !== null) {
-			addCandidatePositions(
-				positions,
-				element,
-				quirks,
-				buckets.unkeyedPositions,
-				buckets.tagged,
-				buckets.keyed,
+	const lists = (list: number): readonly ParsedCSSRule[] =>
+		list === 0 ? index.rules : trees[list - 1].rules;
+	let order = trees.length === 0 ? undefined : index.orders.get(shape);
+	if (order === undefined) {
+		const drawn: number[] = [];
+		const positions: number[] = [];
+		for (let at = 0; at < filed.length; at++) {
+			const buckets = filed[at];
+			const found = new Set<number>();
+			if (element !== null) {
+				addCandidatePositions(
+					found,
+					element,
+					quirks,
+					buckets.unkeyedPositions,
+					buckets.tagged,
+					buckets.keyed,
+				);
+			}
+			if (host !== null) {
+				addCandidatePositions(
+					found,
+					host,
+					quirks,
+					buckets.pseudoUnkeyedPositions,
+					buckets.pseudoTagged,
+					buckets.pseudoKeyed,
+				);
+			}
+			for (const position of Int32Array.from(found).sort()) {
+				drawn.push(at);
+				positions.push(position);
+			}
+		}
+		const sorted = Array.from(positions.keys());
+		// The trees' rules go among the document's, and among each other's,
+		// in cascade order.
+		if (trees.length > 0) {
+			const serial = (at: number): number =>
+				drawn[at] === 0 ? 0 : trees[drawn[at] - 1].serial;
+			sorted.sort(
+				(a, b) =>
+					compareRules(
+						lists(drawn[a])[positions[a]],
+						lists(drawn[b])[positions[b]],
+					) || serial(a) - serial(b) || a - b,
 			);
 		}
-		if (host !== null) {
-			addCandidatePositions(
-				positions,
-				host,
-				quirks,
-				buckets.pseudoUnkeyedPositions,
-				buckets.pseudoTagged,
-				buckets.pseudoKeyed,
-			);
-		}
-		const tree = at === 0 ? undefined : trees[at - 1];
-		const listed = tree === undefined ? index.rules : tree.rules;
-		const bits = tree === undefined
-			? index.ancestorBits
-			: tree.filing!.ancestorBits;
-		for (const position of Int32Array.from(positions).sort()) {
-			rules.push(listed[position]);
-			ancestorBits.push(bits[position]);
-			serials.push(tree === undefined ? 0 : tree.serial);
-		}
-	}
-	// The trees' rules go among the document's, and among each other's,
-	// in cascade order.
-	if (trees.length > 0) {
-		const order = Array.from(rules.keys()).sort((a, b) =>
-			compareRules(rules[a], rules[b]) || serials[a] - serials[b] || a - b);
-		candidates = {
-			rules: order.map((at) => rules[at]),
-			ancestorBits: order.map((at) => ancestorBits[at]),
+		order = {
+			lists: Uint8Array.from(sorted, (at) => drawn[at]),
+			positions: Int32Array.from(sorted, (at) => positions[at]),
 		};
-	} else {
-		candidates = {rules, ancestorBits};
+		if (trees.length > 0 && index.orders.size < MAX_CANDIDATE_LISTS) {
+			index.orders.set(shape, order);
+		}
 	}
+	const rules: ParsedCSSRule[] = new Array(order.positions.length);
+	const ancestorBits: Array<Uint32Array | undefined> =
+		new Array(order.positions.length);
+	for (let at = 0; at < order.positions.length; at++) {
+		const list = order.lists[at];
+		const position = order.positions[at];
+		rules[at] = lists(list)[position];
+		ancestorBits[at] = list === 0
+			? index.ancestorBits[position]
+			: trees[list - 1].filing!.ancestorBits[position];
+	}
+	candidates = {rules, ancestorBits};
 	if (index.candidates.size < MAX_CANDIDATE_LISTS) {
 		index.candidates.set(key, candidates);
 	}
