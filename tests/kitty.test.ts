@@ -653,14 +653,25 @@ function delayAnswers(
 	const stdin =
 		terminal.stdin as unknown as {simulateResponse(data: string): void};
 	const respond = stdin.simulateResponse.bind(stdin);
-	let last = 0;
+	// One queue, one timer: timers set apart can fire out of order on a
+	// loaded machine, and a terminal never writes inside another answer.
+	const queue: Array<{at: number; part: string}> = [];
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	const deliver = (): void => {
+		timer = null;
+		respond(queue.shift()!.part);
+		if (queue.length > 0) {
+			timer = setTimeout(deliver, Math.max(0, queue[0].at - Date.now()));
+		}
+	};
 	stdin.simulateResponse = (data) => {
-		let at = Math.max(Date.now() + ms, last);
+		const last = queue.at(-1);
+		let at = Math.max(Date.now() + ms, last === undefined ? 0 : last.at + 1);
 		for (const part of split(data)) {
-			setTimeout(() => respond(part), at - Date.now());
-			last = at + 1;
+			queue.push({at, part});
 			at += 20;
 		}
+		timer ??= setTimeout(deliver, Math.max(0, queue[0].at - Date.now()));
 	};
 }
 
