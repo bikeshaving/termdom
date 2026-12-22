@@ -203,3 +203,21 @@ test("a class removed above a :has() anchor restyles the anchor when a nested ar
 	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
 	termdom.dispose();
 });
+
+test("a rule that tests the style attribute above the subject restyles below when it is set or changed", async () => {
+	const {termdom, document} = await mount(
+		"div[style] p { color: rgb(255, 0, 0) } div[style*=red] p { font-weight: bold }",
+		"<div id=d><p id=p>x</p></div>",
+	);
+	const window = termdom.window as unknown as Window;
+	const div = document.getElementById("d")!;
+	const p = document.getElementById("p")!;
+	expect(window.getComputedStyle(p).color).not.toBe(RED);
+	div.setAttribute("style", "padding-left: 1px");
+	expect(window.getComputedStyle(p).color).toBe(RED);
+	expect(window.getComputedStyle(p).fontWeight).not.toBe("700");
+	await nextFrame(termdom);
+	div.setAttribute("style", "padding-left: 1px; background: red");
+	expect(window.getComputedStyle(p).fontWeight).toBe("700");
+	termdom.dispose();
+});

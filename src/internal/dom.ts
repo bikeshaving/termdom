@@ -8084,7 +8084,6 @@ function unlinkChild(node: Node): void {
 	nodeSlots.parent = null;
 	nodeSlots.previous = null;
 	nodeSlots.next = null;
-	noteFlatParentChange(node);
 }
 
 function noteFlatParentChange(node: Node): void {

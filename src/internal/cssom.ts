@@ -9763,7 +9763,10 @@ function handleAttributeMutation(
 				element,
 				(batch.classWalks.get(element) ?? false) || notifyLayout,
 			);
-		} else if (mutation.attributeName === "style") {
+		} else if (
+			mutation.attributeName === "style" &&
+			!attributeReaches(cascade, element, "style")
+		) {
 			// No rule selects by what an inline style declares, which reaches
 			// below only through what the element passes down.
 			batch.inlineWalks.add(element);
@@ -11817,7 +11820,7 @@ function attributeReachesDescendants(
 		return true;
 	}
 	if (name === "style") {
-		if (oldValue === null) {
+		if (oldValue === null || attributeReaches(cascade, element, "style")) {
 			return true;
 		}
 		return inlineChangeReachesDescendants(
@@ -14649,18 +14652,23 @@ function computeChangedStyle(
 	let same = true;
 	cache.set(element, fresh);
 	forgetLastRead(element);
-	for (const property of OWN_LONGHANDS) {
-		const was = before.own.get(property);
-		if (was !== undefined && fresh._baseValue(property) !== was) {
-			same = false;
-			break;
+	try {
+		for (const property of OWN_LONGHANDS) {
+			const was = before.own.get(property);
+			if (was !== undefined && fresh._baseValue(property) !== was) {
+				same = false;
+				break;
+			}
+		}
+	} finally {
+		forgetLastRead(element);
+		if (cascade.computedStyleCache === cache) {
+			cache.set(element, before);
 		}
 	}
-	forgetLastRead(element);
 	if (cascade.computedStyleCache !== cache) {
 		return fresh;
 	}
-	cache.set(element, before);
 	return same ? null : fresh;
 }
 
