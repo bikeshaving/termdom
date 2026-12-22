@@ -8622,13 +8622,17 @@ export class Cascade {
 		}
 		// Above the elements, only :focus-within changes, but for a shadow
 		// host, which matches :focus while its tree holds the focus.
-		for (const node of changed) {
+		// Outermost first, so one scan for :host-context() covers those
+		// below it.
+		const contextScans = new Set<Element>();
+		for (const node of [...changed].reverse()) {
 			invalidateForState(
 				this,
 				node,
 				elements.includes(node) || getShadowRoot(node) !== null
 					? FOCUS_STATES
 					: FOCUS_WITHIN,
+				contextScans,
 			);
 		}
 		if (import.meta.litest) {
@@ -9842,6 +9846,9 @@ function restyleAcrossTrees(
 	parent: Element,
 	batch?: MutationBatch,
 	states?: readonly string[],
+	// The parents of a state chain whose subtrees were scanned for
+	// :host-context(), which covers each parent below them in their tree.
+	contextScans?: Set<Element>,
 ): void {
 	if (
 		!cascade.summary.readsAcrossTrees || batch?.parentsAcrossTrees.has(parent)
@@ -9889,7 +9896,20 @@ function restyleAcrossTrees(
 		) {
 			invalidateSubtree(cascade, parent);
 		} else {
-			visit(parent as unknown as ParentNode);
+			let covered = false;
+			if (contextScans !== undefined) {
+				for (
+					let node: Element | null = parent;
+					node !== null && !covered;
+					node = node.parentElement
+				) {
+					covered = contextScans.has(node);
+				}
+				contextScans.add(parent);
+			}
+			if (!covered) {
+				visit(parent as unknown as ParentNode);
+			}
 		}
 	}
 	if (readsAt(parent, false)) {
@@ -10975,7 +10995,7 @@ function getTreeFiling(tree: TreeRules, quirks: boolean): TreeFiling {
 				spell(buckets) !== spell(shared.buckets) ||
 				bits.some((bits, at) => bits !== shared.ancestorBits[at])
 			) {
-				throw new Error("A tree's shared filing is not its own");
+				throw createInvariantError("A tree's shared filing is not its own");
 			}
 		}
 		return (tree.filing = shared);
@@ -11390,7 +11410,11 @@ function invalidateForState(
 	cascade: Cascade,
 	element: Element,
 	states: readonly string[],
+	contextScans?: Set<Element>,
 ): void {
+	// An `of S` list can test the state, so the siblings it kept are
+	// counted again.
+	cascade.filteredSiblingsForMatching = null;
 	const reach = getStateSubjects(cascade, element, states);
 	const subjects = reach === null ? null : reach.subjects;
 	if (reach !== null && reach.passes) {
@@ -11422,7 +11446,13 @@ function invalidateForState(
 	}
 	invalidateSlotted(cascade, element);
 	if (element.parentElement !== null) {
-		restyleAcrossTrees(cascade, element.parentElement, undefined, states);
+		restyleAcrossTrees(
+			cascade,
+			element.parentElement,
+			undefined,
+			states,
+			contextScans,
+		);
 	}
 }
 
@@ -11732,8 +11762,11 @@ function chainStateChange(
 		}
 	}
 	apply();
-	for (const node of changed) {
-		invalidateForState(cascade, node, [state]);
+	// Outermost first, so one scan for :host-context() covers those below
+	// it.
+	const contextScans = new Set<Element>();
+	for (const node of [...changed].reverse()) {
+		invalidateForState(cascade, node, [state], contextScans);
 	}
 	if (hasRules) {
 		restyleHasStateAnchors(cascade, changed);

@@ -3404,9 +3404,9 @@ function hasMatch(
 		);
 		noteArgumentReads(element, "after:", inner.filter(reachesAcross));
 	}
-	for (let index = 0; index < inner.length; index++) {
-		const first = inner[index].combinators[0];
-		if (import.meta.litest) {
+	if (import.meta.litest) {
+		for (const complex of inner) {
+			const first = complex.combinators[0];
 			placesRead |= first === "+" || first === "~" ? READ_AFTER : READ_UNDER;
 		}
 	}

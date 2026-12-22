@@ -3322,3 +3322,22 @@ test("focus() refuses an element in a subtree that is not rendered, so a page th
 	expect(document.activeElement).toBe(item);
 	dom.dispose();
 });
+
+test("focus() takes an element whose subtree was shown in the same task", async () => {
+	const terminal = new MockProcess({rows: 10, cols: 40});
+	const dom = new TermDOM({transport: transportFromProcess(terminal as any)});
+	dom.attach();
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=card hidden><input id=field></div><button id=other>x</button>";
+	await nextFrame(dom);
+	const other = document.getElementById("other") as HTMLElement;
+	const field = document.getElementById("field") as HTMLElement;
+	other.focus();
+	field.focus();
+	expect(document.activeElement).toBe(other);
+	document.getElementById("card")!.hidden = false;
+	field.focus();
+	expect(document.activeElement).toBe(field);
+	dom.dispose();
+});

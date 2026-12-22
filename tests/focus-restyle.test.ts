@@ -212,6 +212,20 @@ test("an `of S` list a focus enters or leaves renumbers later siblings", async (
 	);
 });
 
+test("an `of S` list counted before a focus counts again after it", async () => {
+	const build = html(
+		"p:nth-child(1 of .g p:not(:focus)) { color: rgb(255, 0, 0) }",
+		"<div class=g><p tabindex=0 id=p1>1</p><p tabindex=0 id=p2>2</p></div>",
+	);
+	const {dom, document} = create(build);
+	const p1 = document.getElementById("p1") as HTMLElement;
+	const window = dom.window as unknown as Window;
+	expect(window.getComputedStyle(p1).color).toBe("rgb(255, 0, 0)");
+	p1.focus();
+	expect(window.getComputedStyle(p1).color).not.toBe("rgb(255, 0, 0)");
+	dom.dispose();
+});
+
 function buildShadow(document: Document): void {
 	document.head.innerHTML =
 		"<style>x-card:focus-within { padding-left: 2px }" +

@@ -13381,12 +13381,13 @@ function runFocusingSteps(element: HTMLElement): void {
 	// An element in a subtree that is not rendered takes no focus, as a
 	// browser's focus() refuses it. Taken, the focus fixup let it go in the
 	// same flush, and a page that took it back on focusout never left the
-	// task.
-	if (
-		isFocusableArea(element) &&
-		element.isConnected &&
-		!isHiddenFromFocus(element)
-	) {
+	// task. Pending mutations are delivered first, so a subtree shown in
+	// the same task reads as shown.
+	const focusable = isFocusableArea(element) && element.isConnected;
+	if (focusable) {
+		flushStyle(element);
+	}
+	if (focusable && !isHiddenFromFocus(element)) {
 		_(document).extra.activeElement = element;
 		const window = _(document).extra.defaultView as Window | null;
 		const navigation = window === null ? undefined : _(window).navigation;
@@ -15759,7 +15760,9 @@ function assignSlottables(slot: HTMLSlotElement): void {
 		}
 	}
 	slotSlots.extra.assignedNodes = slottables;
-	noteFlatParentChange(slot);
+	if (!identical) {
+		noteFlatParentChange(slot);
+	}
 	for (const slottable of slottables) {
 		const slottableSlots = _(slottable);
 		slottableSlots.assignedSlot = slot;

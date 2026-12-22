@@ -9208,7 +9208,7 @@ function checkResultsKept(layout: Layout): void {
 		}
 	}
 	if (written.length > 0) {
-		createInvariantError(
+		throw createInvariantError(
 			`A layout result was written between passes at ${
 				written.slice(0, 8).join("; ")
 			}`,
