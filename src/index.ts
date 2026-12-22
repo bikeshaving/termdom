@@ -54,6 +54,7 @@ import {
 	runFocusFixup,
 	runFrameCallbacks,
 	runScrollSteps,
+	scrollDocument,
 	setDocumentVisible,
 	syncFormControls,
 	syncMediaQueries,
@@ -112,7 +113,6 @@ import {
 	invalidate,
 	rebind,
 	repaintAll,
-	scrollTo,
 } from "./internal/framebuffer.ts";
 import {buildFrameRenderer} from "./internal/frames.ts";
 import {
@@ -2115,8 +2115,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	// close() sealed the previous document. Start a fresh one below it.
 	const termDOMSlots = _(termDOM);
 	if (termDOMSlots.sealed) {
-		scrollTo(termDOMSlots.framebuffer, 0);
-		termDOMSlots.layout.scrolled = true;
+		scrollDocument(termDOMSlots, 0);
 		repaintAll(termDOMSlots.framebuffer);
 		// detectAnchor reads a reply, so the listener must be attached.
 		if (termDOMSlots.transport.interactive) {
@@ -2225,11 +2224,11 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	const top = fullscreen ? 0 : reserveRows(termDOMSlots.exchange, regionHeight);
 
 	if (!fullscreen) {
-		// Through scrollTo, so the journal's delta is what the screen is about
+		// Through scrollDocument, so the journal's delta is what the screen is about
 		// to be shifted by.
 		const maxScroll = Math.max(0, contentHeight - regionHeight);
-		scrollTo(
-			termDOMSlots.framebuffer,
+		scrollDocument(
+			termDOMSlots,
 			Math.min(termDOMSlots.framebuffer.scrollTop, maxScroll),
 		);
 	}

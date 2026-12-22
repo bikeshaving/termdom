@@ -10254,11 +10254,7 @@ function applyRestyles(layout: Layout): void {
 			const wasKind = layoutNode === undefined
 				? "inline"
 				: getPlacementKind(layoutNode.style);
-			const nowKind = isInlineLevel(element)
-				? "inline"
-				: isOutOfFlow(element)
-				? "out of flow"
-				: getComputedValue(element, "float") !== "none" ? "float" : "block";
+			const nowKind = getElementPlacementKind(element);
 			// A box that joins a run is measured by the run, which no node
 			// left from its block-level box is part of.
 			if (wasKind !== "inline" && nowKind === "inline") {
@@ -10307,6 +10303,18 @@ function getPlacementKind(style: Style): "out of flow" | "float" | "block" {
 	return style.positionType === "absolute" || style.positionType === "fixed"
 		? "out of flow"
 		: style.floatType !== "none" ? "float" : "block";
+}
+
+// As getPlacementKind, from the element's computed style, where a box in a
+// run has no node to hold one.
+function getElementPlacementKind(
+	element: Element,
+): "inline" | "out of flow" | "float" | "block" {
+	return isInlineLevel(element)
+		? "inline"
+		: isOutOfFlow(element)
+		? "out of flow"
+		: getComputedValue(element, "float") !== "none" ? "float" : "block";
 }
 
 // The box an out-of-flow descendant hangs from, and for a fixed one its

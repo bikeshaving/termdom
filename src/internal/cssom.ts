@@ -104,6 +104,7 @@ import {
 	getShadowRoot,
 	getSlotOf,
 	getTopLayer,
+	getTracedAt,
 	getValueTokens,
 	hasStyleTrees,
 	isButtonInput,
@@ -14832,74 +14833,67 @@ function restyleInherited(
 		return;
 	}
 	if (import.meta.litest) {
-		if (!settling) {
-			cascade.replacing++;
-			try {
-				restyleInherited(cascade, element, {
-					notifyLayout,
-					reattach,
-					soft,
-					under,
-					boxes,
-					settling: true,
-				});
-			} finally {
-				cascade.replacing--;
+		cascade.replacing++;
+	}
+	try {
+		let stale = false;
+		if (waiting !== undefined) {
+			cascade.unsettled.delete(element);
+			under ||= waiting.under;
+			stale = waiting.stale;
+		}
+		if (soft && before !== undefined && !stale) {
+			const rules = getCascadeRules(cascade, element);
+			fresh = computeChangedStyle(cascade, element, before, rules);
+			if (fresh === null && !pseudoRulesTestSiblings(cascade, element)) {
+				return;
 			}
+		}
+		const cache = cascade.computedStyleCache;
+		dropStyle(cascade, element, notifyLayout);
+		if (
+			fresh !== null &&
+			cascade.computedStyleCache === cache &&
+			!cache.has(element)
+		) {
+			installComputedSlots(cascade, element, fresh);
+		}
+		if (notifyLayout) {
+			attachPseudoElementsToElement(cascade, element);
+		}
+		if (!under) {
 			return;
 		}
-	}
-	let stale = false;
-	if (waiting !== undefined) {
-		cascade.unsettled.delete(element);
-		under ||= waiting.under;
-		stale = waiting.stale;
-	}
-	if (soft && before !== undefined && !stale) {
-		const rules = getCascadeRules(cascade, element);
-		fresh = computeChangedStyle(cascade, element, before, rules);
-		if (fresh === null && !pseudoRulesTestSiblings(cascade, element)) {
-			return;
-		}
-	}
-	const cache = cascade.computedStyleCache;
-	dropStyle(cascade, element, notifyLayout);
-	if (
-		fresh !== null &&
-		cascade.computedStyleCache === cache &&
-		!cache.has(element)
-	) {
-		installComputedSlots(cascade, element, fresh);
-	}
-	if (notifyLayout) {
-		attachPseudoElementsToElement(cascade, element);
-	}
-	if (!under) {
-		return;
-	}
-	const restyle: InheritedRestyle = {
-		notifyLayout,
-		reattach,
-		restyled: notifyLayout && cascade.counterUsers.size > 0 ? new Set() : null,
-	};
-	let display = true;
-	if (before !== undefined && cascade.computedStyleCache === cache) {
-		const after = computedSlotsFor(cascade, element);
-		if (!boxes && !changesInheritance(before, after)) {
-			return;
-		}
-		display = boxes || changesDisplay(before, after);
-	}
-	forEachInheritor(element, (child) => {
-		restyleInheritor(cascade, child, display, restyle);
-	});
-	// A counter the element changed renumbers the content of those under
-	// it that read one, whatever their styles came to.
-	if (restyle.restyled !== null) {
-		for (const user of [...cascade.counterUsers.keys()]) {
-			if (!restyle.restyled.has(user) && isFlatDescendant(user, element)) {
-				attachPseudoElementsToElement(cascade, user);
+		const restyle: InheritedRestyle = {
+			notifyLayout,
+			reattach,
+			restyled: notifyLayout && cascade.counterUsers.size > 0
+				? new Set()
+				: null,
+		};
+		let display = true;
+		if (before !== undefined && cascade.computedStyleCache === cache) {
+			const after = computedSlotsFor(cascade, element);
+			if (!boxes && !changesInheritance(before, after)) {
+				return;
 			}
+			display = boxes || changesDisplay(before, after);
+		}
+		forEachInheritor(element, (child) => {
+			restyleInheritor(cascade, child, display, restyle);
+		});
+		// A counter the element changed renumbers the content of those under
+		// it that read one, whatever their styles came to.
+		if (restyle.restyled !== null) {
+			for (const user of [...cascade.counterUsers.keys()]) {
+				if (!restyle.restyled.has(user) && isFlatDescendant(user, element)) {
+					attachPseudoElementsToElement(cascade, user);
+				}
+			}
+		}
+	} finally {
+		if (import.meta.litest) {
+			cascade.replacing--;
 		}
 	}
 }
@@ -19876,7 +19870,7 @@ function isUnder(node: Node, above: Node): boolean {
 function getTracedChanges(mutations: MutationRecord[]): TracedChange[] {
 	const changes: TracedChange[] = [];
 	for (const record of mutations) {
-		const at = (_(record as never) as {tracedAt?: number}).tracedAt ?? Infinity;
+		const at = getTracedAt(record);
 		if (record.type === "childList") {
 			changes.push({
 				node: record.target,

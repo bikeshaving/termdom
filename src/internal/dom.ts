@@ -39715,8 +39715,7 @@ export function scrollDocumentTo(
 	if (next === _(attached).extra.framebuffer.scrollTop) {
 		return;
 	}
-	scrollTo(_(attached).extra.framebuffer, next);
-	_(attached).extra.layout.scrolled = true;
+	scrollDocument(_(attached).extra, next);
 	void _(attached).extra.render();
 }
 
@@ -39836,8 +39835,7 @@ export function revealPendingCaret(document: globalThis.Document): void {
 				? revealBottom - (top + regionHeight)
 				: 0;
 	if (delta) {
-		scrollTo(attachedSlots.extra.framebuffer, top + delta);
-		attachedSlots.extra.layout.scrolled = true;
+		scrollDocument(attachedSlots.extra, top + delta);
 		// No mutation record describes a document scroll move.
 		void attachedSlots.extra.render();
 	}
@@ -40024,6 +40022,26 @@ function isHiddenFromFocus(element: globalThis.Element): boolean {
 		}
 	}
 	return false;
+}
+
+/**
+ * Scrolls the document's region, and has the next pass take again the
+ * rows of the sticky boxes the move shifted.
+ */
+export function scrollDocument(
+	view: {framebuffer: Framebuffer; layout: Layout},
+	row: number,
+): void {
+	const before = view.framebuffer.scrollTop;
+	scrollTo(view.framebuffer, row);
+	if (view.framebuffer.scrollTop !== before) {
+		view.layout.scrolled = true;
+	}
+}
+
+/** When the record's write was made, by a tracing cascade's clock. */
+export function getTracedAt(record: globalThis.MutationRecord): number {
+	return _(record as MutationRecord).tracedAt ?? Infinity;
 }
 
 /**
