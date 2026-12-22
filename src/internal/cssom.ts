@@ -8311,9 +8311,10 @@ export class Cascade {
 	// Counts the writes to the document, each record carrying the count
 	// as of its write, and each style the count as of its making.
 	revision: number;
-	// The revision of the earliest write among the records being handled,
-	// and Infinity outside a batch. A style made at or after it may be of
-	// the document as changed, and is no style from before the change.
+	// The revision of the earliest write among the records being handled, or
+	// of the state change being handled, and Infinity outside both. A style
+	// made at or after it may be of the document as changed, and is no style
+	// from before the change.
 	changedSince: number;
 	// Where each rule of a document sheet is among the sheet's: greater
 	// for a later one.
@@ -8609,6 +8610,22 @@ export class Cascade {
 		return getBoxModel(element);
 	}
 
+	// Restyles every element one change moved a state on. Restyling one can
+	// make another's style again before its turn, and a style made since the
+	// change began is not compared as one from before it.
+	handleAsOneChange(restyle: () => void): void {
+		if (this.batching || this.changedSince !== Infinity) {
+			restyle();
+			return;
+		}
+		this.changedSince = ++this.revision;
+		try {
+			restyle();
+		} finally {
+			this.changedSince = Infinity;
+		}
+	}
+
 	// Focus is not a mutation, and nothing else invalidates. The cached
 	// declarations of the two moved elements hold rule sets matched BEFORE
 	// the move, so a :focus rule would never apply or stop applying.
@@ -8629,16 +8646,21 @@ export class Cascade {
 		// Outermost first, so one scan for :host-context() covers those
 		// below it.
 		const contextScans = new Set<Element>();
-		for (const node of [...changed].reverse()) {
-			invalidateForState(
-				this,
-				node,
-				elements.includes(node) || getShadowRoot(node) !== null
-					? FOCUS_STATES
-					: FOCUS_WITHIN,
-				contextScans,
-			);
-		}
+		this.handleAsOneChange(() => {
+			for (const node of [...changed].reverse()) {
+				invalidateForState(
+					this,
+					node,
+					elements.includes(node) || getShadowRoot(node) !== null
+						? FOCUS_STATES
+						: FOCUS_WITHIN,
+					contextScans,
+				);
+			}
+			if (FOCUS_STATES.some((state) => hasStateRules(this, state))) {
+				restyleHasStateAnchors(this, changed);
+			}
+		});
 		if (import.meta.litest) {
 			if (this.trace !== null) {
 				traced = getTracedStateChanges(this.trace, changed, FOCUS_STATES);
@@ -8653,9 +8675,6 @@ export class Cascade {
 					}
 				}
 			}
-		}
-		if (FOCUS_STATES.some((state) => hasStateRules(this, state))) {
-			restyleHasStateAnchors(this, changed);
 		}
 		if (import.meta.litest) {
 			if (traced !== null) {
@@ -8680,10 +8699,12 @@ export class Cascade {
 				}
 			}
 		}
-		invalidateForState(this, element, states);
-		if (states.some((state) => hasStateRules(this, state))) {
-			restyleHasStateAnchors(this, [element]);
-		}
+		this.handleAsOneChange(() => {
+			invalidateForState(this, element, states);
+			if (states.some((state) => hasStateRules(this, state))) {
+				restyleHasStateAnchors(this, [element]);
+			}
+		});
 		// No mutation record describes the change, so the frame that decides
 		// whether anything needs painting is notified here. The elements
 		// restyled name their rows.
@@ -11444,6 +11465,14 @@ function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 	]);
 }
 
+// The revision a style left unsettled now is compared across: that of the
+// change being handled, or a new one for a change on its own.
+function getChangeRevision(cascade: Cascade): number {
+	return cascade.batching || cascade.changedSince !== Infinity
+		? cascade.changedSince
+		: ++cascade.revision;
+}
+
 // A state changed on the element. The element restyles. Its subtree and
 // its shadow tree do when a rule tests the state above what it styles,
 // as :hover .x or :host(:focus) do, or sets something they inherit.
@@ -11801,12 +11830,14 @@ function chainStateChange(
 	// Outermost first, so one scan for :host-context() covers those below
 	// it.
 	const contextScans = new Set<Element>();
-	for (const node of [...changed].reverse()) {
-		invalidateForState(cascade, node, [state], contextScans);
-	}
-	if (hasRules) {
-		restyleHasStateAnchors(cascade, changed);
-	}
+	cascade.handleAsOneChange(() => {
+		for (const node of [...changed].reverse()) {
+			invalidateForState(cascade, node, [state], contextScans);
+		}
+		if (hasRules) {
+			restyleHasStateAnchors(cascade, changed);
+		}
+	});
 	if (import.meta.litest) {
 		if (traced !== null) {
 			cascade.trace!.unchecked.push(...traced);
@@ -14831,7 +14862,7 @@ function restyleInherited(
 			// every style made from here on is of the document after it.
 			cascade.clearAbove = null;
 			cascade.unsettled.set(element, {
-				since: cascade.batching ? cascade.changedSince : ++cascade.revision,
+				since: getChangeRevision(cascade),
 				under,
 				stale: false,
 				notified: false,
@@ -16062,7 +16093,7 @@ function markStale(
 	if (waiting === undefined) {
 		cascade.clearAbove = null;
 		cascade.unsettled.set(element, {
-			since: cascade.batching ? cascade.changedSince : ++cascade.revision,
+			since: getChangeRevision(cascade),
 			under: false,
 			stale: true,
 			notified: notifyLayout,
@@ -18001,7 +18032,12 @@ function indexReachingKeys(
 			: undefined;
 		const anchor = getStateAnchor(complex, i, read);
 		const ownAnchor = inner
-			? {...anchor, anyElement: nestedNames.includes("host-context")}
+			? {
+				...anchor,
+				anyElement:
+					nestedNames.includes("host-context") ||
+					getKeysByWay(complex, i) === null,
+			}
 			: anchor;
 		for (const name of nestedNames) {
 			if (!read.outside.includes(name)) {

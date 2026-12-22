@@ -299,12 +299,14 @@ function reportControlStates(element: Element): void {
 // are told, since no mutation record says so.
 function syncUAShadowTree(element: Element): void {
 	_(element)._syncUAShadowTree?.();
-	reportControlStates(element);
 	// A form and every fieldset around the control are :valid or :invalid
 	// by what they hold, so they are told as well.
-	for (const owner of getValidityOwners(element)) {
-		reportControlStates(owner);
-	}
+	reportAsOneChange(element, () => {
+		reportControlStates(element);
+		for (const owner of getValidityOwners(element)) {
+			reportControlStates(owner);
+		}
+	});
 }
 
 // Which elements are text controls. Painting, caret scrolling and the
@@ -25918,6 +25920,16 @@ function stateChanged(element: Element, states: readonly string[]): void {
 	});
 }
 
+// Has the cascade hear the state changes `report` names as one.
+function reportAsOneChange(node: Node, report: () => void): void {
+	const attached = getAttachedDocument(node);
+	if (attached === undefined) {
+		report();
+	} else {
+		_(attached).extra.cascade.handleAsOneChange(report);
+	}
+}
+
 // Showing a popover is not a mutation. The attribute and the tree are
 // unchanged. So the rules that test `:popover-open`, and the frame that
 // would paint what they hide or reveal, have to be notified from here.
@@ -37382,9 +37394,11 @@ function moveToURL(document: Document, url: string): Element | null {
 	const previous = getTargetElements(document);
 	setDocumentURL(document, url);
 	const next = getTargetElements(document);
-	for (const element of new Set([...previous, ...next])) {
-		stateChanged(element, ["target", "target-within"]);
-	}
+	reportAsOneChange(document, () => {
+		for (const element of new Set([...previous, ...next])) {
+			stateChanged(element, ["target", "target-within"]);
+		}
+	});
 	return next[0] ?? null;
 }
 

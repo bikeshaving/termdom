@@ -657,3 +657,73 @@ test(":focus-within above a subject restyles what the subject passes on", async 
 		[["r1"], ["r2"], null],
 	);
 });
+
+test("a state tested beside more ways than are kept restyles what it reaches", async () => {
+	const ways = Array.from({length: 33}, (_, n) => `.p .k${n}`).join(", ");
+	await walkFocus(
+		html(
+			`:is(${ways}):focus .e { color: rgb(255, 0, 0) }` +
+				`:is(${ways}):focus + .f { font-weight: bold }`,
+			"<div class=p><div class=k1 tabindex=0 id=a><b class=e>e</b></div>" +
+				"<b class=f>f</b></div><button id=b>b</button>",
+		),
+		[["a"], ["b"], ["a"], null],
+	);
+});
+
+// Restyling `outer` makes the style of the .d under it again.
+function rebuildsInner(outer: string, inner: string): string {
+	return `${outer} .d { padding-left: 1px } ${inner} { color: rgb(255, 0, 0) }` +
+		`.d::before { content: "x" } ${outer} .d::before { content: "y" }`;
+}
+
+test("an element restyled before its own turn in a focus move passes its color on", async () => {
+	await walkFocus(
+		html(
+			rebuildsInner(".a:focus-within", ".d:focus-within"),
+			"<div class=a><div class=d><button id=a>a</button>" +
+				"<p><b>x</b></p></div></div><button id=b>b</button>",
+		),
+		[["a"], ["b"], ["a"], null],
+	);
+});
+
+test("an element restyled before its own turn in a validity or target change passes its color on", async () => {
+	const {dom, document} = await mount(
+		html(
+			rebuildsInner(".a:invalid", ".d:invalid") +
+				".t:not(:target) .u { padding-left: 1px }" +
+				".t:not(:target) .u::before { content: \"y\" }" +
+				".u::before { content: \"x\" } .u:target { color: rgb(255, 0, 0) }",
+			"<fieldset class=a><form class=d><input id=i required value=v><p><b id=g>x</b></p>" +
+				"</form></fieldset><div class=t id=t><div class=u id=u>" +
+				"<p><b id=h>x</b></p></div></div>",
+		),
+	);
+	const color = (id: string): string =>
+		dom.window.getComputedStyle(document.getElementById(id)!).color;
+	const before = color("g");
+	const input = document.getElementById("i") as HTMLInputElement;
+	input.value = "";
+	expect(color("g")).toBe("rgb(255, 0, 0)");
+	input.value = "v";
+	expect(color("g")).toBe(before);
+	dom.window.location.hash = "#t";
+	await nextFrame(dom);
+	expect(color("h")).toBe(before);
+	dom.window.location.hash = "#u";
+	await nextFrame(dom);
+	expect(color("h")).toBe("rgb(255, 0, 0)");
+	dom.dispose();
+});
+
+test("a :has() anchor restyled before its own turn in a focus move passes its color on", async () => {
+	await walkFocus(
+		html(
+			rebuildsInner(".a:focus-within", ".d:has(:focus)"),
+			"<div class=a><button id=a>a</button><div class=d><i><button id=c>c</button></i>" +
+				"<p><b>x</b></p></div></div><button id=b>b</button>",
+		),
+		[["c"], ["b"], ["a"], ["c"], null],
+	);
+});
