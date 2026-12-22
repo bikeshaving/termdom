@@ -3341,3 +3341,43 @@ test("focus() takes an element whose subtree was shown in the same task", async 
 	expect(document.activeElement).toBe(field);
 	dom.dispose();
 });
+
+test("an element hidden before the focus moves is blurred once", async () => {
+	const terminal = new MockProcess({rows: 10, cols: 40});
+	const dom = new TermDOM({transport: transportFromProcess(terminal as any)});
+	dom.attach();
+	const {document} = dom;
+	document.body.innerHTML =
+		"<button id=to>t</button><div id=card><button id=from>f</button></div>" +
+		"<dialog><button id=inside>d</button></dialog>";
+	await nextFrame(dom);
+	const get = (id: string): HTMLElement => document.getElementById(id)!;
+	const seen: string[] = [];
+	for (const type of ["blur", "focusout"]) {
+		document.addEventListener(
+			type,
+			(event) => seen.push(`${type} ${(event.target as Element).id}`),
+			true,
+		);
+	}
+	for (const hide of ["hidden", "inert"]) {
+		get("from").focus();
+		seen.length = 0;
+		get("card").setAttribute(hide, "");
+		get("to").focus();
+		await nextFrame(dom);
+		expect(seen).toEqual(["blur from", "focusout from"]);
+		expect(document.activeElement).toBe(get("to"));
+		get("card").removeAttribute(hide);
+	}
+	const dialog = document.querySelector("dialog") as HTMLDialogElement;
+	dialog.showModal();
+	expect(document.activeElement).toBe(get("inside"));
+	await nextFrame(dom);
+	seen.length = 0;
+	dialog.close();
+	await nextFrame(dom);
+	expect(seen).toEqual(["blur inside", "focusout inside"]);
+	expect(document.activeElement).toBe(get("to"));
+	dom.dispose();
+});

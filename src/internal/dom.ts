@@ -13353,6 +13353,10 @@ export class HTMLElement extends Element {
 function runFocusingSteps(element: HTMLElement): void {
 	const elementSlots = _(element);
 	const document = elementSlots.document;
+	// Pending mutations are delivered first, so a subtree shown in the same
+	// task reads as shown, and an element hidden in it has already lost the
+	// focus and had its blur.
+	flushStyle(element);
 	const previous = getInnermostActive(document);
 	// The body stands in for no focus, and matched no :focus as it did.
 	const held = _(document).extra.activeElement != null;
@@ -13369,7 +13373,6 @@ function runFocusingSteps(element: HTMLElement): void {
 		) {
 			return;
 		}
-		flushStyle(element);
 		const delegate = getFocusDelegate(element);
 		if (delegate !== null) {
 			runFocusingSteps(delegate as HTMLElement);
@@ -13380,16 +13383,12 @@ function runFocusingSteps(element: HTMLElement): void {
 	// shadow root is focusable when its host chain reaches the document.
 	// An element in a subtree that is not rendered takes no focus, as a
 	// browser's focus() refuses it, so the focus fixup never drops what
-	// focus() took. Pending mutations are delivered first, so a subtree
-	// shown in the same task reads as shown.
+	// focus() took.
 	// A modal dialog takes the focus itself when no control in it can.
 	const focusable =
 		element.isConnected &&
 		(isFocusableArea(element) ||
 			(isModalDialog(element) && !isInertTree(element)));
-	if (focusable) {
-		flushStyle(element);
-	}
 	if (focusable && !isHiddenFromFocus(element)) {
 		_(document).extra.activeElement = element;
 		const window = _(document).extra.defaultView as Window | null;
