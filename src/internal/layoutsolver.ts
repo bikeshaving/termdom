@@ -2269,6 +2269,7 @@ function layoutFlexbox(
 		inFlow.sort((a, b) => a.style.order - b.style.order);
 	}
 
+	const minContent = mainIsRow && isMinContent(widthSpace, availableWidth);
 	const lines = collectFlexLines(
 		node,
 		inFlow,
@@ -2287,14 +2288,24 @@ function layoutFlexbox(
 			? Math.max(0, innerMain - lineGap)
 			: innerMain;
 
-		resolveFlexibleLengths(
-			line,
-			node,
-			mainForItems,
-			mainSpace,
-			itemOwnerWidth,
-			itemOwnerHeight,
-		);
+		if (minContent) {
+			for (const child of line.items) {
+				child.result.computedFlexBasis = getMinContentContribution(
+					child,
+					itemOwnerWidth,
+					itemOwnerHeight,
+				);
+			}
+		} else {
+			resolveFlexibleLengths(
+				line,
+				node,
+				mainForItems,
+				mainSpace,
+				itemOwnerWidth,
+				itemOwnerHeight,
+			);
+		}
 
 		for (let childIndex = 0; childIndex < line.items.length; childIndex++) {
 			const child = line.items[childIndex];
@@ -2586,6 +2597,38 @@ function getMaxContentMainSize(
 		false,
 	);
 	return isRow(mainAxis) ? child.result.width : child.result.height;
+}
+
+// What a row's item adds to the row's min-content width (css-flexbox-1
+// §9.9.1): the width it states, or its content's. Overflow it hides lets
+// the item shrink further once the row has a width, not the row.
+function getMinContentContribution(
+	child: LayoutNode,
+	ownerWidth: number,
+	ownerHeight: number,
+): number {
+	const basis = child.result.computedFlexBasis;
+	let contribution = resolveValue(child.style.width, ownerWidth);
+	if (Number.isNaN(contribution)) {
+		layoutNode(
+			child,
+			0,
+			NaN,
+			"shrink-to-fit",
+			"indefinite",
+			ownerWidth,
+			ownerHeight,
+			false,
+		);
+		contribution = child.result.width;
+	}
+	if (resolveFlexShrink(child) === 0) {
+		contribution = Math.max(contribution, basis);
+	}
+	return Math.max(
+		boundAxisWithinMinMax(child, "row", contribution, ownerWidth),
+		getAxisPaddingAndBorder(child, "row", ownerWidth),
+	);
 }
 
 // Each line being flexed keeps its items' base sizes, targets, frozen
