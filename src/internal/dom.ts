@@ -13369,6 +13369,7 @@ function runFocusingSteps(element: HTMLElement): void {
 		) {
 			return;
 		}
+		flushStyle(element);
 		const delegate = getFocusDelegate(element);
 		if (delegate !== null) {
 			runFocusingSteps(delegate as HTMLElement);
@@ -13381,7 +13382,11 @@ function runFocusingSteps(element: HTMLElement): void {
 	// browser's focus() refuses it, so the focus fixup never drops what
 	// focus() took. Pending mutations are delivered first, so a subtree
 	// shown in the same task reads as shown.
-	const focusable = isFocusableArea(element) && element.isConnected;
+	// A modal dialog takes the focus itself when no control in it can.
+	const focusable =
+		element.isConnected &&
+		(isFocusableArea(element) ||
+			(isModalDialog(element) && !isInertTree(element)));
 	if (focusable) {
 		flushStyle(element);
 	}
@@ -13503,7 +13508,9 @@ function getFocusDelegate(element: Element): Element | null {
 		const inner = _(candidate).shadowRoot;
 		const area = inner !== null && _(inner).extra.delegatesFocus
 			? getFocusDelegate(candidate)
-			: isFocusableArea(candidate) ? candidate : null;
+			: isFocusableArea(candidate) && !isHiddenFromFocus(candidate)
+				? candidate
+				: null;
 		if (area === null) {
 			continue;
 		}
@@ -17555,6 +17562,7 @@ function focusDialog(dialog: HTMLDialogElement): void {
 	const dialogSlots = _(dialog);
 	dialogSlots.extra.previouslyFocused =
 		_(dialogSlots.document).extra.activeElement;
+	flushStyle(dialog);
 	const walker = shadowIncludingInclusiveDescendants(dialog);
 	let fallback: Element | null = null;
 	for (const node of walker) {
@@ -17562,24 +17570,26 @@ function focusDialog(dialog: HTMLDialogElement): void {
 			continue;
 		}
 		const element = node as Element;
-		if (!isFocusableArea(element)) {
+		const autofocus = hasAttributeByName(element, "autofocus");
+		if (
+			(!autofocus && fallback !== null) ||
+			!isFocusableArea(element) ||
+			isHiddenFromFocus(element)
+		) {
 			continue;
 		}
-		if (hasAttributeByName(element, "autofocus")) {
+		if (autofocus) {
 			(element as HTMLElement).focus();
 			return;
 		}
-		if (fallback === null) {
-			fallback = element;
-		}
+		fallback = element;
 	}
 	if (fallback !== null) {
 		(fallback as HTMLElement).focus();
 		return;
 	}
 	if (isModalDialog(dialog)) {
-		_(dialogSlots.document).extra.activeElement = dialog;
-		_(dialogSlots.document).extra.focusStartingPoint = undefined;
+		runFocusingSteps(dialog);
 	}
 }
 
@@ -26274,6 +26284,7 @@ function popoverFocusingSteps(element: Element): void {
 		(element as HTMLElement).focus();
 		return;
 	}
+	flushStyle(element);
 	for (const node of shadowIncludingInclusiveDescendants(element)) {
 		if (node === element || getNodeType(node) !== ELEMENT_NODE) {
 			continue;
@@ -26282,7 +26293,7 @@ function popoverFocusingSteps(element: Element): void {
 		if (!hasAttributeByName(descendant, "autofocus")) {
 			continue;
 		}
-		if (!isFocusableArea(descendant)) {
+		if (!isFocusableArea(descendant) || isHiddenFromFocus(descendant)) {
 			continue;
 		}
 		(descendant as HTMLElement).focus();

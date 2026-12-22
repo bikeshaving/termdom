@@ -8110,8 +8110,8 @@ interface RuleSummary {
 	// root restyles nothing in the document.
 	siblingRuleIndexes: Map<Node, SiblingRuleIndex>;
 	uaSiblingRuleIndex: SiblingRuleIndex | undefined;
-	// What roots' sheets came to, filed in this summary, until any sheet
-	// changes.
+	// What roots' sheets came to, filed in this summary, while a root holds
+	// them and until any sheet changes.
 	rootRules: Map<string, RootRules>;
 
 	// The keys whose change can affect an element's DESCENDANTS: those a
@@ -10584,9 +10584,25 @@ function forgetShadowRoots(
 		summary.contextReadsSiblings ||= rules.contextReadsSiblings;
 	}
 	dropScopedRules(cascade, roots);
+	dropUnusedRootRules(cascade);
 	// The answers given stay: no element outside the tree is styled again
 	// to file them.
 	cascade.hasResults = null;
+}
+
+// A component can adopt a sheet of its own for each instance, so rules no
+// tree reads are let go with the last root that held them.
+function dropUnusedRootRules(cascade: Cascade): void {
+	const used = new Set<RootRules | undefined>();
+	for (const tree of cascade.trees.values()) {
+		used.add(tree.kept);
+	}
+	const {rootRules} = cascade.summary;
+	for (const [key, kept] of rootRules) {
+		if (!used.has(kept)) {
+			rootRules.delete(key);
+		}
+	}
 }
 
 // The trees' rules, wherever the cascade files them: the pseudo-element
@@ -10817,6 +10833,9 @@ function syncShadowRoots(
 		if (tree !== undefined || dropped.has(root)) {
 			read.push(root);
 		}
+	}
+	if (dropped.size > 0) {
+		dropUnusedRootRules(cascade);
 	}
 	if (fresh.length > 0) {
 		if (rankRules(cascade, cascade.parsedRules.length, fresh)) {

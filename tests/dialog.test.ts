@@ -355,3 +355,46 @@ test("a modal over an anchored session reserves the backdrop's rows", async () =
 	expect(text.split("row b").length - 1).toBe(1);
 	dom.dispose();
 });
+
+test("a dialog focuses its first control that shows, or itself", async () => {
+	const cases: Array<[string, string]> = [
+		["<button hidden>a</button><button id=want>b</button>", "want"],
+		["<button autofocus hidden>a</button><button id=want>b</button>", "want"],
+		["<div hidden><button>a</button></div>", "dialog"],
+	];
+	for (const [content, want] of cases) {
+		const {dom, dialog} = await open(
+			`<button id=opener>o</button><dialog id=dialog>${content}</dialog>`,
+		);
+		const opener = dom.document.getElementById("opener")!;
+		let blurs = 0;
+		opener.addEventListener("blur", () => blurs++);
+		opener.focus();
+		dialog.showModal();
+		expect(dom.document.activeElement!.id).toBe(want);
+		expect(blurs).toBe(1);
+		await nextFrame(dom);
+		expect(dom.document.activeElement!.id).toBe(want);
+		dom.dispose();
+	}
+});
+
+test("a popover focuses its first autofocus control that shows", async () => {
+	const {dom} = await open(
+		"<div id=pop popover><button autofocus hidden>a</button>" +
+		"<button id=want autofocus>b</button></div>",
+	);
+	dom.document.getElementById("pop")!.showPopover();
+	expect(dom.document.activeElement!.id).toBe("want");
+	dom.dispose();
+});
+
+test("a host that delegates focus passes over a hidden control", async () => {
+	const {dom} = await open("<div id=host></div>");
+	const host = dom.document.getElementById("host")!;
+	const root = host.attachShadow({mode: "open", delegatesFocus: true});
+	root.innerHTML = "<button hidden>a</button><button id=want>b</button>";
+	host.focus();
+	expect(root.activeElement?.id).toBe("want");
+	dom.dispose();
+});
