@@ -9684,7 +9684,10 @@ export function collectStackingLayers(
 	// found once.
 	const contexts = new Map<Element, Element>();
 	const zIndices = new Map<Element, number | "auto">();
-	for (const element of layout.positionedElements) {
+	// A context with no box of its own, as an inline is, is not registered,
+	// and is a member once something is found in it.
+	const members = new Set(layout.positionedElements);
+	for (const element of members) {
 		if (!element.isConnected || element === body) {
 			continue;
 		}
@@ -9721,6 +9724,7 @@ export function collectStackingLayers(
 		if (!bucket) {
 			bucket = {neg: [], zero: [], pos: []};
 			layers.set(root, bucket);
+			members.add(root);
 		}
 		const z = isPositioned(element) ? getZIndexValue(element) : "auto";
 		zIndices.set(element, z);
