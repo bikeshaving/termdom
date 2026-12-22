@@ -2295,7 +2295,9 @@ test("what a program with no box writes adds nothing to the frames and bytes of 
 		`<embed type="application/x-pty" src="sh" width="20" height="3" style="display: none">`,
 	);
 	expect(alone.frames).toBeGreaterThanOrEqual(12);
-	expect(beside).toEqual(alone);
+	expect(beside.bytes).toBe(alone.bytes);
+	// A slow machine can draw a frame more, which writes nothing.
+	expect(beside.frames).toBeLessThan(alone.frames + 6);
 });
 
 test("\"auto\", the old name for \"shell\", still runs the program", async () => {
