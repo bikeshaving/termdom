@@ -1339,3 +1339,62 @@ test("items squeezed below a cell keep one each, and the line overflows at its e
 		.toEqual(["one", "two"]);
 	await dom.dispose();
 });
+
+test("a flex item holding a row of clipped text keeps the text's width beside one that can shrink", async () => {
+	const clip = "overflow: hidden; white-space: nowrap";
+	const cases: Array<[pill: string, content: string, width: number]> = [
+		[
+			"display: inline-flex",
+			`<span style="display: flex"><span style="display: inline-block; ${clip}">` +
+			"r/mildlyinfuriating</span></span>",
+			19,
+		],
+		["display: flex", `<span style="${clip}">r/mildlyinfuriating</span>`, 19],
+		[
+			"display: flex",
+			`<span style="flex: 1; ${clip}">r/mildlyinfuriating</span>`,
+			19,
+		],
+		[
+			"display: flex",
+			`<span style="width: 100%; ${clip}">r/mildlyinfuriating</span>`,
+			19,
+		],
+		[
+			"display: flex",
+			`<span style="max-width: 8ch; ${clip}">r/mildlyinfuriating</span>`,
+			8,
+		],
+		["display: flex", "<span style=\"width: 19ch\">a</span>", 19],
+		[
+			"display: flex; gap: 1ch",
+			`<span style="${clip}">one</span><span style="${clip}">two</span>`,
+			7,
+		],
+		[
+			"display: flex; flex-wrap: wrap",
+			`<span style="${clip}">r/mildlyinfuriating</span><b>ab</b>`,
+			19,
+		],
+		// Its own minimum given up, the item shrinks with the rest.
+		[
+			"display: flex; min-width: 0",
+			`<span style="${clip}">r/mildlyinfuriating</span>`,
+			12,
+		],
+	];
+	for (const [pill, content, width] of cases) {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 40, rows: 6}).transport,
+		});
+		dom.document.body.innerHTML =
+			`<div style="display: flex; width: 30ch"><span id=pill style="${pill}">` +
+			`${content}</span><span style="display: flex; width: 100%">Search</span></div>`;
+		await nextFrame(dom);
+		const pillWidth =
+			dom.document.getElementById("pill")!.getBoundingClientRect().width;
+		expect([pill, content, Math.round(pillWidth)])
+			.toEqual([pill, content, width]);
+		dom.dispose();
+	}
+});
