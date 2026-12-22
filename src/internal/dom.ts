@@ -13378,10 +13378,9 @@ function runFocusingSteps(element: HTMLElement): void {
 	// Uses shadow-including connectedness. A node whose tree root is a
 	// shadow root is focusable when its host chain reaches the document.
 	// An element in a subtree that is not rendered takes no focus, as a
-	// browser's focus() refuses it. Taken, the focus fixup let it go in the
-	// same flush, and a page that took it back on focusout never left the
-	// task. Pending mutations are delivered first, so a subtree shown in
-	// the same task reads as shown.
+	// browser's focus() refuses it, so the focus fixup never drops what
+	// focus() took. Pending mutations are delivered first, so a subtree
+	// shown in the same task reads as shown.
 	const focusable = isFocusableArea(element) && element.isConnected;
 	if (focusable) {
 		flushStyle(element);

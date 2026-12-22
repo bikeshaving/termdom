@@ -32,7 +32,7 @@ async function mount(css: string, html: string): Promise<Page> {
 }
 
 // The innermost first, so that a read never restyles what is read next.
-function describe({termdom, document}: Page): string[] {
+function describePage({termdom, document}: Page): string[] {
 	return [...document.body.querySelectorAll("*")].reverse().map((element) => {
 		const style = termdom.window.getComputedStyle(element);
 		const values = PROPS.map((name) => style.getPropertyValue(name));
@@ -51,14 +51,14 @@ async function expectFresh(
 	let fresh: Page | null = null;
 	try {
 		await change(page);
-		const before = describe(page);
+		const before = describePage(page);
 		fresh = await mount(css, page.document.body.innerHTML);
-		const wanted = describe(fresh);
+		const wanted = describePage(fresh);
 		expect(before).toEqual(wanted);
 		await nextFrame(page.termdom);
 		expect(page.terminal.getScreenContents())
 			.toBe(fresh.terminal.getScreenContents());
-		expect(describe(page)).toEqual(wanted);
+		expect(describePage(page)).toEqual(wanted);
 	} catch (error) {
 		// A page left behind fails its frames into the tests after it.
 		page.termdom.dispose();

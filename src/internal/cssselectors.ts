@@ -1359,31 +1359,6 @@ export function endMatchReads(outer: unknown[] | null): void {
 	matchReads = outer;
 }
 
-const READS_OF_SIBLINGS: Readonly<Record<string, readonly string[]>> = {
-	"first-child": ["kids:prev"],
-	"last-child": ["kids:next"],
-	"only-child": ["kids:prev", "kids:next"],
-	"nth-child": ["kids:start"],
-	"nth-last-child": ["kids:end"],
-	"first-of-type": ["kids:start"],
-	"nth-of-type": ["kids:start"],
-	"last-of-type": ["kids:end"],
-	"nth-last-of-type": ["kids:end"],
-	"only-of-type": ["kids:start", "kids:end"],
-};
-// Their arguments are matched, and note what they read, themselves.
-const READ_BY_ARGUMENTS = new Set([
-	"is",
-	"where",
-	"matches",
-	"not",
-	"has",
-	"host",
-	"host-context",
-	"root",
-	"scope",
-]);
-
 // What the simple selector a compound's test was compiled from reads.
 function getTestRead(
 	part: CSSTree.SelectorNode,
@@ -1411,21 +1386,11 @@ function noteTestRead(element: Element, read: string | undefined): void {
 		matchReads.push(element, read);
 		return;
 	}
-	const name = read.slice(1);
-	if (READ_BY_ARGUMENTS.has(name)) {
-		return;
-	}
-	if (name === "empty") {
-		matchReads.push(element, "empty");
-		return;
-	}
-	const ofSiblings = READS_OF_SIBLINGS[name];
-	if (ofSiblings === undefined) {
-		matchReads.push(element, read);
-		return;
-	}
-	for (const each of ofSiblings) {
-		matchReads.push(getParentNode(element) ?? element, each);
+	for (const each of getOwnReads(read.slice(1))) {
+		matchReads.push(
+			each.startsWith("kids:") ? getParentNode(element) ?? element : element,
+			each,
+		);
 	}
 }
 
@@ -1459,10 +1424,6 @@ function noteArgumentReads(
 	for (const read of reads) {
 		matchReads.push(node, `${prefix}${read}`);
 	}
-}
-
-function reachesAcross(complex: CompiledComplex): boolean {
-	return complex.combinators[0] === "+" || complex.combinators[0] === "~";
 }
 
 /** Runs `read` with the attributes the elements had before. */
@@ -2478,11 +2439,8 @@ export const HAS_COMBINATOR = 4096;
 // A compound, at any depth, that selects through ::slotted().
 export const THROUGH_SLOTTED = 8192;
 
-// The pseudo-classes whose argument of one compound is tested on the
-// element with the compound's own keys.
-const KEYS_OF_ELEMENT = new Set(["is", "where", "matches", "not"]);
-
-// The pseudo-classes whose arguments are asked of the element itself.
+// The pseudo-classes whose arguments are asked of the element itself, an
+// argument of one compound with the compound's own keys.
 const ASKED_OF_ELEMENT = new Set([
 	"is",
 	"where",
@@ -2718,7 +2676,9 @@ function addNamesRead(target: NamesRead, read: NamesRead): void {
 
 const MAX_MATCH_WAYS = 32;
 
-function isBesideCombinator(combinator: Combinator | undefined): boolean {
+export function isSiblingCombinator(
+	combinator: Combinator | undefined,
+): boolean {
 	return combinator === "+" || combinator === "~";
 }
 
@@ -2766,13 +2726,13 @@ function getGateKeys(places: SiblingPlaces): string[] | null {
 	return keys;
 }
 
-function countOwnKeys(compound: CompiledCompound): number {
+export function countOwnKeys(compound: CompiledCompound): number {
 	return compound.classes.length +
 		compound.ids.length +
 		compound.attributes.length;
 }
 
-function readsSiblings(places: SiblingPlaces): boolean {
+function waysReadSiblings(places: SiblingPlaces): boolean {
 	return places.ways === null || places.ways.some((way) => way.reads);
 }
 
@@ -2794,7 +2754,7 @@ function getArgumentPlaces(
 ): SiblingPlaces {
 	const last = argument.compounds.length - 1;
 	const places = copySiblingPlaces(getSiblingPlaces(argument.compounds[last]));
-	if (isBesideCombinator(argument.combinators[last - 1])) {
+	if (isSiblingCombinator(argument.combinators[last - 1])) {
 		markWaysRead(places);
 	}
 	// Each compound's reads from where it stands: for :has(), under the
@@ -2808,21 +2768,19 @@ function getArgumentPlaces(
 	const own = places.reads;
 	const reads: PlacedRead[] = [];
 	let place: ReadPlace = "self";
+	const stood: ReadPlace[] = [];
 	if (import.meta.litest) {
 		if (relative) {
-			place = isBesideCombinator(argument.combinators[0]) ? "after" : "under";
+			place = isSiblingCombinator(argument.combinators[0]) ? "after" : "under";
 			reads.push({place, read: "*"});
 		}
 		if (!relative || last > 0) {
 			addReadsFrom(reads, place, own);
 		}
 		places.reads = reads;
-	}
-	const stood: ReadPlace[] = [];
-	if (import.meta.litest) {
 		for (let index = last; index > 0; index--) {
 			const combinator = argument.combinators[index - 1];
-			if (isBesideCombinator(combinator)) {
+			if (isSiblingCombinator(combinator)) {
 				reads.push({
 					place,
 					read: combinator === "+" ? "kids:prev" : "kids:start",
@@ -2831,7 +2789,7 @@ function getArgumentPlaces(
 			if (!relative) {
 				place = composePlaces(
 					place,
-					isBesideCombinator(combinator) ? "before" : "above",
+					isSiblingCombinator(combinator) ? "before" : "above",
 				);
 			}
 			stood[index - 1] = place;
@@ -2848,7 +2806,7 @@ function getArgumentPlaces(
 				own: false,
 				stylesSiblings:
 					held.stylesSiblings ||
-					(held.own && isBesideCombinator(argument.combinators[index])),
+					(held.own && isSiblingCombinator(argument.combinators[index])),
 			});
 		}
 		places.beyond.push(
@@ -2865,19 +2823,19 @@ function getArgumentPlaces(
 		addNamesRead(places, other);
 		addNamesRead(places.anchors, other.anchors);
 		addNamesRead(places.counted, other.counted);
-		if (isBesideCombinator(argument.combinators[index])) {
+		if (isSiblingCombinator(argument.combinators[index])) {
 			addNamesRead(places.anchors, other);
 		}
 		if (
 			!relative &&
-			(isBesideCombinator(argument.combinators[index - 1]) ||
-				readsSiblings(other))
+			(isSiblingCombinator(argument.combinators[index - 1]) ||
+				waysReadSiblings(other))
 		) {
 			places.others.push(getNamingKeys(other));
 		}
 	}
 	for (const combinator of argument.combinators) {
-		if (isBesideCombinator(combinator)) {
+		if (isSiblingCombinator(combinator)) {
 			places.bits |= ARGUMENT_SIBLING;
 		}
 	}
@@ -3065,7 +3023,7 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			}
 			const lone = args[index].compounds;
 			if (
-				KEYS_OF_ELEMENT.has(name) &&
+				ASKED_OF_ELEMENT.has(name) &&
 				lone.length === 1 &&
 				lone[0].pseudoElement === null
 			) {
@@ -3114,10 +3072,10 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 				const above =
 					(each.bits & ARGUMENT_COMBINATOR) !== 0 || each.held.length > 0;
 				asked.above ||= above;
-				if (isBesideCombinator(args[index].combinators[0])) {
+				if (isSiblingCombinator(args[index].combinators[0])) {
 					asked.after = true;
 					asked.descends ||=
-						above || !args[index].combinators.every(isBesideCombinator);
+						above || !args[index].combinators.every(isSiblingCombinator);
 				}
 				asked.states.push(...each.tested);
 			}
@@ -3149,7 +3107,7 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			// Its arguments start from the element: what they name is under
 			// it or after it.
 			if (args.some((argument) =>
-				argument.combinators.some(isBesideCombinator))) {
+				argument.combinators.some(isSiblingCombinator))) {
 				places.bits |= HAS_SIBLING;
 				markWaysRead(places);
 			}
@@ -3198,7 +3156,7 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		}
 		// What :not() reads is read whichever way the element matched, and
 		// names nothing the element has.
-		if (inner.some(readsSiblings)) {
+		if (inner.some(waysReadSiblings)) {
 			markWaysRead(places);
 		}
 	}
@@ -3400,9 +3358,13 @@ function hasMatch(
 		noteArgumentReads(
 			element,
 			"under:",
-			inner.filter((complex) => !reachesAcross(complex)),
+			inner.filter((complex) => !isSiblingCombinator(complex.combinators[0])),
 		);
-		noteArgumentReads(element, "after:", inner.filter(reachesAcross));
+		noteArgumentReads(
+			element,
+			"after:",
+			inner.filter((complex) => isSiblingCombinator(complex.combinators[0])),
+		);
 	}
 	if (import.meta.litest) {
 		for (const complex of inner) {
@@ -3536,8 +3498,6 @@ function getFilteredSiblings(
 	const siblings = getSiblingIndex(element, state);
 	if (import.meta.litest) {
 		placesRead |= READ_SIBLINGS;
-	}
-	if (import.meta.litest) {
 		noteArgumentReads(getParentNode(element) ?? element, "child:", filter);
 	}
 	let filtered = state.filteredSiblings.get(siblings);

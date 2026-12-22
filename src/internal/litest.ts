@@ -33,3 +33,50 @@ export function takeEngineErrors(): unknown[] {
 	scope.termdomEngineErrors = [];
 	return errors;
 }
+
+interface TestProcess {
+	env: Record<string, string | undefined>;
+	pid?: number;
+	getBuiltinModule?(id: string): unknown;
+	on?(name: string, listener: () => void): void;
+}
+
+function getTestProcess(): TestProcess | undefined {
+	return (globalThis as {process?: TestProcess}).process;
+}
+
+/** The process's environment variable, where there is a process. */
+export function getEnvVar(name: string): string | undefined {
+	return getTestProcess()?.env[name];
+}
+
+/**
+ * Writes a file beside the path TERMDOM_TRACE names, one per process,
+ * now and, with `atExit`, again as the process ends.
+ */
+export function writeTraceFile(
+	extension: string,
+	getText: () => string,
+	atExit = false,
+): void {
+	const process = getTestProcess()!;
+	const fs = process.getBuiltinModule?.("node:fs") as
+		{writeFileSync(path: string, text: string): void} | undefined;
+	const write = (): void => {
+		fs?.writeFileSync(
+			`${process.env.TERMDOM_TRACE}.${process.pid}.${extension}`,
+			getText(),
+		);
+	};
+	if (atExit) {
+		process.on?.("exit", write);
+	}
+	write();
+}
+
+/** The element's local name and id, as a selector would name them. */
+export function getElementLabel(
+	element: {localName: string; id: string},
+): string {
+	return `${element.localName}${element.id ? `#${element.id}` : ""}`;
+}

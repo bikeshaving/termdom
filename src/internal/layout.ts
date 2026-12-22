@@ -97,7 +97,12 @@ import {
 } from "./layoutsolver.ts";
 import {loadMathML} from "./lazy.ts";
 import {forEachLineBreak} from "./linebreak.ts";
-import {createInvariantError} from "./litest.ts";
+import {
+	createInvariantError,
+	getElementLabel,
+	getEnvVar,
+	writeTraceFile,
+} from "./litest.ts";
 import type {MathBox} from "./mathml.ts";
 import {getReplacedSize, isReplacedBox, measureReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
@@ -7109,6 +7114,29 @@ function layoutRect(engine: Layout, element: Element): DOMRect | null {
 	return element.isConnected ? engine.getRect(element) : null;
 }
 
+// Every box of the document's tree and of the formatting contexts boxes
+// in it lay out for themselves.
+function forEachLayoutNode(
+	layout: Layout,
+	visit: (node: LayoutNode) => void,
+): void {
+	const walk = (node: LayoutNode): void => {
+		visit(node);
+		for (const child of node.children) {
+			walk(child);
+		}
+		const owner = node.owner as Node | null;
+		if (owner !== null && getNodeType(owner) === owner.ELEMENT_NODE) {
+			const context = layout.boxes.get(owner as Element)
+				?.independentFormattingContext;
+			if (context) {
+				walk(context);
+			}
+		}
+	};
+	walk(layout.initialBlock);
+}
+
 // Every layout node the document can reach: its trees, the detached
 // nodes it keeps for the re-add sweep, and the trees of its independent
 // formatting contexts.
@@ -7577,21 +7605,7 @@ export class Layout {
 	dispose(): void {
 		// What each measure read is kept on the elements it read, which
 		// outlive the layout.
-		const forget = (node: LayoutNode): void => {
-			forgetReads(node);
-			for (const child of node.children) {
-				forget(child);
-			}
-			const owner = node.owner as Node | null;
-			if (owner !== null && getNodeType(owner) === owner.ELEMENT_NODE) {
-				const context = this.boxes.get(owner as Element)
-					?.independentFormattingContext;
-				if (context) {
-					forget(context);
-				}
-			}
-		};
-		forget(this.initialBlock);
+		forEachLayoutNode(this, forgetReads);
 		for (const node of this.nodeMap.values()) {
 			forgetReads(node);
 		}
@@ -8300,7 +8314,7 @@ export class Layout {
 				noteLayoutChange(
 					this,
 					record.type === "attributes"
-						? `attribute ${record.attributeName}`
+						? "attribute"
 						: record.type === "childList" ? "children" : "text",
 				);
 			}
@@ -8710,8 +8724,7 @@ function checkTreeShape(layout: Layout): string[] {
 		return owner === null
 			? "anonymous"
 			: getNodeType(owner) === owner.ELEMENT_NODE
-			? (owner as Element).localName +
-				((owner as Element).id ? `#${(owner as Element).id}` : "")
+			? getElementLabel(owner as Element)
 			: "#text";
 	};
 	const visit = (node: LayoutNode): void => {
@@ -8790,7 +8803,7 @@ function checkTreeShape(layout: Layout): string[] {
 export function checkLayoutFromScratch(layout: Layout): void {
 	const shape = checkTreeShape(layout);
 	if (shape.length > 0) {
-		throw new Error(
+		throw createInvariantError(
 			`The layout tree is malformed: ${shape.slice(0, 8).join("; ")}`,
 		);
 	}
@@ -8829,13 +8842,13 @@ export function checkLayoutFromScratch(layout: Layout): void {
 				: null;
 			differences.push(
 				`${
-					element === null ? "#text" : `${element.localName}${element.id ? `#${element.id}` : ""}`
+					element === null ? "#text" : getElementLabel(element)
 				} ${before[index]}, from nothing ${after[index]}`,
 			);
 		}
 	}
 	if (differences.length > 0) {
-		throw new Error(
+		throw createInvariantError(
 			`A layout differs from one from nothing at ${
 				differences.slice(0, 8).join("; ")
 			}`,
@@ -8938,8 +8951,6 @@ interface TracedPass {
 
 function getLayoutTrace(layout: Layout): LayoutTrace | null {
 	if (layout.trace === undefined) {
-		const env = (globalThis as {process?: {env?: Record<string, string>}})
-			.process?.env;
 		// The counts are the process's, which every page adds to.
 		const scope = globalThis as {
 			termdomLayoutCounts?: Map<string, number>;
@@ -8947,7 +8958,7 @@ function getLayoutTrace(layout: Layout): LayoutTrace | null {
 			termdomLayoutPasses?: {count: number};
 			termdomLayoutExamples?: Map<string, string[]>;
 		};
-		layout.trace = env?.TERMDOM_TRACE
+		layout.trace = getEnvVar("TERMDOM_TRACE")
 			? {
 				geometry: new WeakMap(),
 				changes: new Set(),
@@ -8963,7 +8974,7 @@ function getLayoutTrace(layout: Layout): LayoutTrace | null {
 }
 
 function noteLayoutChange(layout: Layout, change: string): void {
-	getLayoutTrace(layout)?.changes.add(change.split(" ")[0]);
+	getLayoutTrace(layout)?.changes.add(change);
 }
 
 function noteLayoutExample(
@@ -9128,9 +9139,9 @@ function endTracedPass(layout: Layout, traced: TracedPass): void {
 			noteLayoutExample(
 				trace,
 				kind,
-				`${element.localName}${
-					element.id ? `#${element.id}` : ""
-				} ${before} to ${now} under ${getBoxParentElement(element)?.localName}`,
+				`${getElementLabel(element)} ${before} to ${now} under ${
+					getBoxParentElement(element)?.localName
+				}`,
 			);
 		}
 	}
@@ -9160,35 +9171,27 @@ function endTracedPass(layout: Layout, traced: TracedPass): void {
 }
 
 function writeLayoutTrace(trace: LayoutTrace): void {
-	// The trace is made only where the process names it.
-	const {process} = globalThis as unknown as {process: {
-		env: Record<string, string>;
-		pid: number;
-		getBuiltinModule(id: string): unknown;
-		on(name: string, listener: () => void): void;
-	};};
-	const fs = process.getBuiltinModule("node:fs") as
-		{writeFileSync(path: string, text: string): void};
-	const write = (): void =>
-		fs.writeFileSync(
-			`${process.env.TERMDOM_TRACE}.${process.pid}.layout`,
+	writeTraceFile(
+		"layout",
+		() =>
 			JSON.stringify({
 				counts: [...trace.counts],
 				readSets: [...trace.readSets].map(([mode, sets]) => [mode, [...sets]]),
 				examples: [...trace.examples],
 			}),
-		);
-	if (trace.passes.count === 1) {
-		process.on("exit", write);
-	}
-	write();
+		trace.passes.count === 1,
+	);
+}
+
+function getResultText(node: LayoutNode): string {
+	const {left, top, width, height} = node.result;
+	return `${left},${top} ${width}x${height}`;
 }
 
 function getResults(layout: Layout): Map<LayoutNode, string> {
 	const results = new Map<LayoutNode, string>();
 	for (const node of getLiveLayoutNodes(layout)) {
-		const {left, top, width, height} = node.result;
-		results.set(node, `${left},${top} ${width}x${height}`);
+		results.set(node, getResultText(node));
 	}
 	return results;
 }
@@ -9201,8 +9204,7 @@ function checkResultsKept(layout: Layout): void {
 	}
 	const written: string[] = [];
 	for (const [node, result] of kept) {
-		const {left, top, width, height} = node.result;
-		const now = `${left},${top} ${width}x${height}`;
+		const now = getResultText(node);
 		if (now !== result) {
 			written.push(`${describeOwner(node)} ${result} then ${now}`);
 		}
