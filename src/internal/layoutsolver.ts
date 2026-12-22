@@ -2091,12 +2091,12 @@ interface FlexLine {
 function collectFlexLines(
 	node: LayoutNode,
 	inFlow: LayoutNode[],
+	innerMain: number,
 	itemOwnerWidth: number,
 	itemOwnerHeight: number,
 ): FlexLine[] {
 	const mainAxis = node.style.flexDirection;
-	const mainIsRow = isRow(mainAxis);
-	const innerMain = mainIsRow ? itemOwnerWidth : itemOwnerHeight;
+	const mainOwnerSize = isRow(mainAxis) ? itemOwnerWidth : itemOwnerHeight;
 	const wrap = node.style.flexWrap !== "nowrap";
 	const mainGap = getAxisGap(node, mainAxis);
 	const lines: FlexLine[] = [];
@@ -2116,7 +2116,7 @@ function collectFlexLines(
 				child,
 				mainAxis,
 				child.result.computedFlexBasis,
-				innerMain,
+				mainOwnerSize,
 			);
 
 			const precedingGap = line.items.length > 0 ? mainGap : 0;
@@ -2140,6 +2140,26 @@ function collectFlexLines(
 		}
 	}
 	return lines;
+}
+
+const EDGES: readonly Edge[] = ["left", "top", "right", "bottom"];
+
+// Whether an in-flow flex item's size or edges take a percentage of its
+// container's width. The 0% basis of `flex: 1` is none at any width.
+function readsOwnerWidth(item: LayoutNode, mainIsRow: boolean): boolean {
+	const {style} = item;
+	if (style.displayType === "none" || isOutOfFlowType(style.positionType)) {
+		return false;
+	}
+	const {margin, padding, flexBasis} = style;
+	return style.width.unit === "percent" ||
+		style.minWidth.unit === "percent" ||
+		style.maxWidth.unit === "percent" ||
+		(mainIsRow &&
+			flexBasis.unit === "percent" &&
+			(flexBasis.value !== 0 || flexBasis.math !== undefined)) ||
+		EDGES.some((edge) =>
+			margin[edge].unit === "percent" || padding[edge].unit === "percent");
 }
 
 // css-flexbox-1 §9.2-9.7.
@@ -2189,8 +2209,14 @@ function layoutFlexbox(
 		: NaN;
 
 	// The items' containing block is the container's content box
-	// (css-flexbox-1 §4), so their percentages resolve against it.
-	const itemOwnerWidth = innerWidth;
+	// (css-flexbox-1 §4), so their percentages resolve against it. While the
+	// width is being found, a percentage of it is cyclic and counts as auto
+	// (css-sizing-3 §5.2.1), and the items are laid out again in the width
+	// found.
+	const cyclic =
+		widthSpace !== "definite" &&
+		node.children.some((child) => readsOwnerWidth(child, mainIsRow));
+	const itemOwnerWidth = cyclic ? NaN : innerWidth;
 	const itemOwnerHeight = innerHeight;
 
 	const innerMain = mainIsRow ? innerWidth : innerHeight;
@@ -2243,7 +2269,13 @@ function layoutFlexbox(
 		inFlow.sort((a, b) => a.style.order - b.style.order);
 	}
 
-	const lines = collectFlexLines(node, inFlow, itemOwnerWidth, itemOwnerHeight);
+	const lines = collectFlexLines(
+		node,
+		inFlow,
+		innerMain,
+		itemOwnerWidth,
+		itemOwnerHeight,
+	);
 
 	let totalCrossDim = 0;
 	let maxMainDim = 0;
@@ -2358,6 +2390,24 @@ function layoutFlexbox(
 	} else {
 		node.result.height = measuredMain;
 		node.result.width = measuredCross;
+	}
+
+	if (cyclic) {
+		if (widthOnly && !placing) {
+			setMeasuredWidth(node, node.result.width, ownerWidth);
+			return;
+		}
+		layoutFlexbox(
+			node,
+			node.result.width + marginRow,
+			availableHeight,
+			"definite",
+			heightSpace,
+			ownerWidth,
+			ownerHeight,
+			placing,
+		);
+		return;
 	}
 
 	if (!placing) {

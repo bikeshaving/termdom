@@ -119,3 +119,51 @@ test("an absolutely positioned inline-block or form control takes its width and 
 	expect(size("fixed")).toBe("6x2");
 	dom.dispose();
 });
+
+test("a percentage of a flex container sized to its content counts as auto in finding that size", async () => {
+	const outers = [
+		"display: inline-block",
+		"display: inline-flex",
+		"float: left",
+		"position: absolute",
+	];
+	const cases: Array<[string, string, number]> = [
+		["display: flex", "width: 100%", 4],
+		["display: flex", "width: 50%", 2],
+		["display: flex", "flex-basis: 100%", 4],
+		["display: flex", "min-width: 100%", 4],
+		["display: flex", "max-width: 50%", 2],
+		["display: flex", "width: calc(100% - 1ch)", 3],
+		["display: inline-flex", "width: 100%", 4],
+		["display: flex; flex-wrap: wrap", "width: 100%", 4],
+		["display: flex; flex-direction: column", "width: 100%", 4],
+		["display: flex; flex-direction: column", "width: 50%", 2],
+	];
+	for (const outer of outers) {
+		for (const [container, item, width] of cases) {
+			const dom = new TermDOM({
+				transport: new MockProcess({cols: 40, rows: 8}).transport,
+			});
+			dom.document.body.innerHTML =
+				`<div id=outer style="${outer}"><div style="${container}">` +
+				`<div id=item style="${item}">text</div></div></div>`;
+			await nextFrame(dom);
+			const widthOf = (id: string): number =>
+				dom.document.getElementById(id)!.getBoundingClientRect().width;
+			expect([outer, container, item, widthOf("outer"), widthOf("item")])
+				.toEqual([outer, container, item, 4, width]);
+			dom.dispose();
+		}
+	}
+});
+
+test("a full-width flex item leaves its content-sized container beside the text after it", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<span style=\"display: inline-flex\"><span style=\"display: flex\">" +
+		"<div style=\"width: 100%\">X</div></span><span>text</span></span>";
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).toContain("Xtext");
+	dom.dispose();
+});
