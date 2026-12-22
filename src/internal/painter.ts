@@ -1213,11 +1213,17 @@ function renderContextLayers(
 			painter.scrolledRows = previousScrolled;
 		}
 	};
-	paintEntry(painter, root, ctx, () => {
+	const paintNegative = (): void => {
 		for (const element of bucket.neg) {
 			paintMember(element);
 		}
-	});
+	};
+	if (getLayoutNode(painter.layout, root) === null) {
+		// An inline's own text is painted with the lines it is in.
+		paintNegative();
+	} else {
+		paintEntry(painter, root, ctx, paintNegative);
+	}
 	for (const element of bucket.zero) {
 		paintMember(element);
 	}
