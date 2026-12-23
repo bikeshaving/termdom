@@ -826,3 +826,37 @@ test("an inline-block's sizes and bounds measure the box box-sizing names", asyn
 	});
 	dom.dispose();
 });
+
+test("a flex or grid item written inline-block lays its content out in the width it is given", async () => {
+	const column = "display: flex; flex-direction: column";
+	const cases: Array<[container: string, item: string, width: number]> = [
+		[column, "", 40],
+		[column, "padding: 0 2ch", 36],
+		[column, "margin: 0 3ch", 34],
+		[column, "width: 50%", 20],
+		[column, "max-width: 50%", 20],
+		[`${column}; align-items: flex-start`, "", 5],
+		["display: grid", "", 40],
+		["display: grid", "width: 50%", 20],
+		["display: grid; grid-template-columns: 1fr 1fr", "", 20],
+		["display: grid; justify-items: start", "", 5],
+		["display: flex", "flex: 1", 40],
+		["display: flex", "flex: 1; max-width: 50%", 20],
+	];
+	for (const [container, item, width] of cases) {
+		for (const content of ["display: block", "display: flex"]) {
+			const dom = new TermDOM({
+				transport: new MockProcess({cols: 60, rows: 10}).transport,
+			});
+			dom.document.body.innerHTML =
+				`<div style="width: 40ch; ${container}">` +
+				`<div style="display: inline-block; ${item}">` +
+				`<div id=content style="${content}">Email</div></div></div>`;
+			await nextFrame(dom);
+			const box = dom.document.getElementById("content")!;
+			expect([container, item, content, box.getBoundingClientRect().width])
+				.toEqual([container, item, content, width]);
+			dom.dispose();
+		}
+	}
+});

@@ -4603,23 +4603,24 @@ function measureAtomicInline(
 		contentWidthMode = "definite";
 	}
 
-	// On a row flex item's main axis the flex engine owns the used
-	// width, and the requests carry that authority: an `definite`
-	// request is the resolved width, and an `shrink-to-fit` request
-	// below the CSS width is an intrinsic probe wanting the
-	// CONTENT's minimum, not the basis. Row flex items only.
-	// Elsewhere an `definite` request describes the container, and
-	// a definite-width inline-block in a narrow block overflows
-	// rather than re-wrapping.
+	// A flex or grid container owns its item's used width, stretched or
+	// flexed, and a `definite` request is that width. On a row flex
+	// item's main axis a `shrink-to-fit` request below the CSS width is
+	// an intrinsic probe wanting the CONTENT's minimum, not the basis.
+	// Elsewhere a `definite` request describes the container, and a
+	// definite-width inline-block in a narrow block overflows rather
+	// than re-wrapping.
 	let offerOwnsWidth = false;
-	if (Number.isFinite(availableWidth) && isRowFlexItem(element)) {
+	if (Number.isFinite(availableWidth) && hasItemParent(element)) {
 		const offered = Math.max(0, availableWidth - horizontalBoxSpace);
 		if (availableWidthMode === "definite") {
 			contentWidth = offered;
 			contentWidthMode = "definite";
 			offerOwnsWidth = true;
 		} else if (
-			availableWidthMode === "shrink-to-fit" && offered < contentWidth
+			availableWidthMode === "shrink-to-fit" &&
+			offered < contentWidth &&
+			isRowFlexItem(element)
 		) {
 			contentWidth = offered;
 			contentWidthMode = "shrink-to-fit";
@@ -4632,7 +4633,8 @@ function measureAtomicInline(
 	// overflows the capped box. A percentage resolves against the
 	// run's available width, or `max-width: 100%` (every text
 	// control's value part) broke at its natural width and
-	// overflowed its text control.
+	// overflowed its text control. A definite offer to an item is within
+	// the percentage already.
 	const maxWidthValue = toCellLength(
 		CSSValues.parseUnitValue(getComputedValue(element, "max-width")),
 		false,
@@ -4644,6 +4646,7 @@ function measureAtomicInline(
 	} else if (
 		maxWidthValue &&
 		"percentage" in maxWidthValue &&
+		!(offerOwnsWidth && contentWidthMode === "definite") &&
 		Number.isFinite(availableWidth) &&
 		availableWidth < Number.MAX_SAFE_INTEGER
 	) {
@@ -4731,8 +4734,8 @@ function measureAtomicInline(
 		}
 	}
 
-	// A definite offer on a row flex item's main axis is its used width,
-	// which its lines align within.
+	// A definite offer to a flex or grid item is its used width, which its
+	// lines align within.
 	if (offerOwnsWidth && contentWidthMode === "definite") {
 		finalContentWidth = contentWidth;
 	}
