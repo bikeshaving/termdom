@@ -334,6 +334,15 @@ function findText(terminal: MockProcess, text: string): string {
 	return "none";
 }
 
+function countText(terminal: MockProcess, text: string): number {
+	const buffer = (terminal as any).terminal.buffer.active;
+	let count = 0;
+	for (let row = 0; row < 12; row++) {
+		count += buffer.getLine(row).translateToString(true).split(text).length - 1;
+	}
+	return count;
+}
+
 const MOVED = "position:relative; left:20%; top:50%";
 const ATOMIC = "display:inline-block; width:3px; height:1px";
 for (const [name, content, at] of [
@@ -403,5 +412,40 @@ test("a relatively positioned link in a line is hit where it is", async () => {
 	expect(dom.document.elementFromPoint(3, 0)?.localName).toBe("p");
 	expect(dom.document.elementFromPoint(4, 0)).toBe(link);
 	expect(dom.document.elementFromPoint(7, 0)).toBe(link);
+	dom.dispose();
+});
+
+test("a relatively positioned box off its own line repaints with the page", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const box = `<i style="position:relative; left:50%; top:50%">X</i>`;
+	dom.document.body.innerHTML =
+		`<p style="margin:0">first</p><div style="width:20px">a${box}</div>` +
+		`<p style="margin:0">last</p>`;
+	await nextFrame(dom);
+	expect(findText(terminal, "X")).toBe("11,1");
+	const block = dom.document.querySelector("div")!;
+	for (const [height, at] of [
+		["4px", "11,3"],
+		["8px", "11,5"],
+		["2px", "11,2"],
+		["", "11,1"],
+	]) {
+		block.style.height = height;
+		await nextFrame(dom);
+		expect(findText(terminal, "X")).toBe(at);
+		expect(countText(terminal, "X")).toBe(1);
+	}
+	const moved = block.querySelector("i")!;
+	moved.style.top = "5px";
+	await nextFrame(dom);
+	expect(findText(terminal, "X")).toBe("11,6");
+	moved.style.top = "-1px";
+	await nextFrame(dom);
+	expect(findText(terminal, "X")).toBe("11,0");
+	moved.style.position = "static";
+	await nextFrame(dom);
+	expect(findText(terminal, "X")).toBe("1,1");
+	expect(countText(terminal, "X")).toBe(1);
 	dom.dispose();
 });
