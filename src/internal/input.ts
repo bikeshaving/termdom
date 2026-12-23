@@ -60,6 +60,7 @@ import {requestEditingInsert} from "./editing.ts";
 import type {WireFocus, WireKey, WireMouse, WirePaste} from "./exchange.ts";
 import {type Framebuffer, repaintAll, requestFrame} from "./framebuffer.ts";
 import type {Layout} from "./layout.ts";
+import {getChordKey} from "./pty.ts";
 import {_, implementsInterface} from "./slots.ts";
 import {
 	getAttachedDocument,
@@ -149,9 +150,9 @@ for (const digit of "0123456789") {
 	CHARACTER_CODES.set(digit, `Digit${digit}`);
 }
 
-// The DOM `code`, assuming a US layout. A terminal only says what
-// character a key produced, never which key, so punctuation is a guess
-// and a character off the US layout has no code at all.
+// The DOM `code` of the key that types `keyName` on a US layout. Most
+// terminals only say what character a key produced, never which key, so
+// punctuation is a guess and a character off the US layout has no code.
 function getDOMCode(keyName: string): string {
 	if (keyName === " ") {
 		return "Space";
@@ -1847,7 +1848,10 @@ function dispatchRelease(
 
 function dispatchKey(input: Input, stroke: WireKey): void {
 	const {key: keyName, char, shiftKey, ctrlKey, altKey, metaKey} = stroke;
-	const keyCode = getLegacyKeyCode(keyName);
+	const {baseKey = keyName} = stroke;
+	const code = getDOMCode(baseKey);
+	const keyCode = getLegacyKeyCode(keyName) || getLegacyKeyCode(baseKey);
+	const chord = getChordKey(stroke);
 
 	if (setDocumentFocusVisible(input.document, true)) {
 		input.cascade.handleFocusChange(getFocusHolder(input.document));
@@ -1865,7 +1869,7 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 	const keydownEvent = constructInternal(() =>
 		new (getEventWindow(input, targetElement).KeyboardEvent)("keydown", {
 			key: keyName,
-			code: getDOMCode(keyName),
+			code,
 			keyCode,
 			charCode: 0,
 			which: keyCode,
@@ -1885,7 +1889,7 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 			constructInternal(() =>
 				new (getEventWindow(input, targetElement).KeyboardEvent)("keyup", {
 					key: keyName,
-					code: getDOMCode(keyName),
+					code,
 					keyCode,
 					charCode: 0,
 					which: keyCode,
@@ -1931,11 +1935,11 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 		}
 		// A terminal program's redraw, for a screen stray output scribbled
 		// on: clear what shows and paint the whole document again.
-		if (keyName === "l" && ctrlKey && !altKey && !shiftKey && !metaKey) {
+		if (chord === "l" && ctrlKey && !altKey && !shiftKey && !metaKey) {
 			repaintAll(input.framebuffer);
 			requestRender(input.document);
 		}
-		if (keyName === "z" && ctrlKey && !altKey && !shiftKey && !metaKey) {
+		if (chord === "z" && ctrlKey && !altKey && !shiftKey && !metaKey) {
 			input.suspend();
 		}
 
@@ -1979,7 +1983,7 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 		const keypressEvent = constructInternal(() =>
 			new (getEventWindow(input, targetElement).KeyboardEvent)("keypress", {
 				key: char,
-				code: getDOMCode(char),
+				code,
 				keyCode: charCode,
 				charCode,
 				which: charCode,

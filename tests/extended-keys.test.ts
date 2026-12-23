@@ -9,6 +9,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {encodeKey, encodeKittyKey} from "../src/internal/pty.ts";
 import {
 	captureRawOutput,
 	MockProcess,
@@ -134,6 +135,76 @@ test("CSI u keys decode with their modifiers", async () => {
 		pressed("Unidentified"),
 	]);
 	await dom.dispose();
+});
+
+test("code is the key's place on a US layout where the terminal says it", async () => {
+	const {dom, terminal} = await attach([{ask: FLAGS_QUERY, reply: "\x1b[?0u"}]);
+	const events: Array<[string, string, string, number]> = [];
+	for (const type of ["keydown", "keyup"] as const) {
+		dom.document.addEventListener(type, ({key, code, keyCode}) => {
+			events.push([type, key, code, keyCode]);
+		});
+	}
+	const read = async (input: string) => {
+		events.length = 0;
+		await press(dom, terminal, input);
+		return events
+			.filter(([type]) => type === "keydown")
+			.map((each) => each.slice(1));
+	};
+	// Russian: Ctrl+o, Ctrl+Shift+O and Alt+zhe, on J, J and Semicolon.
+	expect(
+		await read("\x1b[1086::106;5u\x1b[1086:1054:106;6u\x1b[1078::59;3u"),
+	).toEqual(
+		[
+			["\u043e", "KeyJ", 74],
+			["\u041e", "KeyJ", 74],
+			["\u0436", "Semicolon", 186],
+		],
+	);
+	// Dvorak: the key typing j is on C, and its keyCode is still J's.
+	expect(await read("\x1b[106::99;5u")).toEqual([["j", "KeyC", 74]]);
+	expect(events).toContainEqual(["keyup", "j", "KeyC", 74]);
+	// No base key: a guess from the character, or nothing.
+	expect(await read("\x1b[106;5u\x1b[1086;5u\u043e")).toEqual([
+		["j", "KeyJ", 74],
+		["\u043e", "", 0],
+		["\u043e", "", 0],
+	]);
+	await dom.dispose();
+});
+
+test("Ctrl+C closes the window on a layout without a C", async () => {
+	const {dom, terminal} = await attach([{ask: FLAGS_QUERY, reply: "\x1b[?0u"}]);
+	let asked = 0;
+	dom.window.addEventListener("beforeunload", (event) => {
+		asked++;
+		event.preventDefault();
+	});
+	expect(await press(dom, terminal, "\x1b[1089::99;5u")).toEqual([]);
+	expect(asked).toBe(1);
+	// On Dvorak the key that types j is on C, and is not Ctrl+C.
+	expect(await press(dom, terminal, "\x1b[106::99;5u")).toHaveLength(1);
+	expect(asked).toBe(1);
+	await dom.dispose();
+});
+
+test("an embed's program is told a key's place, or sent its control byte", () => {
+	const key = {
+		key: "\u043e",
+		baseKey: "j",
+		ctrlKey: true,
+		shiftKey: false,
+		altKey: false,
+		metaKey: false,
+	};
+	expect(encodeKittyKey(key, 5, "press")).toBe("\x1b[1086::106;5u");
+	expect(
+		encodeKittyKey({...key, key: "\u041e", shiftKey: true}, 5, "press"),
+	).toBe("\x1b[1086:1054:106;6u");
+	expect(encodeKittyKey(key, 1, "press")).toBe("\x1b[1086;5u");
+	expect(encodeKittyKey({...key, key: "j"}, 5, "press")).toBe("\x1b[106;5u");
+	expect(encodeKey(key, false)).toBe("\n");
 });
 
 test("a keypad digit types its digit", async () => {
