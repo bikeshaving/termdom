@@ -452,3 +452,38 @@ test("positioned boxes sharing a parent both paint in their negative context, un
 	expect(dom.document.elementFromPoint(1, 0)?.id).toBe("flow");
 	dom.dispose();
 });
+
+test("slotted content is layered where its slot stands", async () => {
+	const box = (name: string) =>
+		`<div id=${name} slot=${name} style="position: absolute; top: 0; left: 0">` +
+		`<div>${name}</div></div>`;
+	const cover =
+		"<div style=\"position: absolute; top: 0; left: 0; width: 5ch\">cover</div>";
+	const cases: Array<[shadow: string, row: string, hit: string]> = [
+		[`${cover}<slot name=one></slot>`, "oneer", "one"],
+		[`<slot name=one></slot>${cover}`, "cover", "host"],
+		[
+			`<div style="position: absolute; z-index: 9">${cover}` +
+				"<slot name=one></slot></div>",
+			"oneer",
+			"one",
+		],
+		// The slots stand in the other order than the boxes they take.
+		["<slot name=two></slot><slot name=one></slot>", "one", "one"],
+		["<slot name=one></slot><slot name=two></slot>", "two", "two"],
+	];
+	for (const [shadow, row, hit] of cases) {
+		const terminal = new MockProcess({cols: 20, rows: 3});
+		const dom = new TermDOM({transport: terminal.transport});
+		const {document} = dom;
+		document.body.innerHTML = `<div id=host>${box("one")}${box("two")}</div>`;
+		document.getElementById("host")!.attachShadow({mode: "open"}).innerHTML =
+			shadow;
+		await nextFrame(dom);
+		const at = document.elementFromPoint(0, 0)!;
+		expect([shadow, terminal.getPlainText().split("\n")[0].trimEnd()])
+			.toEqual([shadow, row]);
+		expect([shadow, (at.closest("[id]") as Element).id]).toEqual([shadow, hit]);
+		dom.dispose();
+	}
+});

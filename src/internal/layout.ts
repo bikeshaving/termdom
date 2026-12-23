@@ -9753,9 +9753,41 @@ export function collectStackingLayers(
 			bucket.pos.push(element);
 		}
 	}
-	// 4: b follows a.
-	const treeOrder = (a: Element, b: Element) =>
-		a.compareDocumentPosition(b) & 4 ? -1 : 1;
+	// Each member's flat tree ancestors, outermost first, and itself.
+	const paths = new Map<Element, Element[]>();
+	const getPath = (element: Element): Element[] => {
+		let path = paths.get(element);
+		if (path === undefined) {
+			path = [];
+			for (
+				let box: Element | null = element;
+				box !== null;
+				box = flatParentElement(box)
+			) {
+				path.push(box);
+			}
+			paths.set(element, path.reverse());
+		}
+		return path;
+	};
+	// Paint follows the flat tree, where slotted content stands at its slot.
+	// Below the last shared ancestor the two are siblings in one node tree.
+	const treeOrder = (a: Element, b: Element) => {
+		if (a === b) {
+			return 0;
+		}
+		const pathA = getPath(a);
+		const pathB = getPath(b);
+		let depth = 0;
+		while (depth < pathA.length && pathA[depth] === pathB[depth]) {
+			depth++;
+		}
+		if (depth === pathA.length || depth === pathB.length) {
+			return pathA.length - pathB.length;
+		}
+		// 4: the argument follows.
+		return pathA[depth].compareDocumentPosition(pathB[depth]) & 4 ? -1 : 1;
+	};
 	for (const bucket of layers.values()) {
 		const byZ = (a: Element, b: Element) => {
 			const za = zIndices.get(a) as number;
