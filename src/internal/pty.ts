@@ -573,10 +573,19 @@ export const PASTE_END = "\x1b[201~";
 
 interface KeyLike {
 	key: string;
+	baseKey?: string;
 	ctrlKey: boolean;
 	shiftKey: boolean;
 	altKey: boolean;
 	metaKey: boolean;
+}
+
+/**
+ * The key a chord with Ctrl goes by: where a layout types no ASCII, what
+ * the same key types on a US one.
+ */
+export function getChordKey(key: {key: string; baseKey?: string}): string {
+	return key.key > "\x7f" ? key.baseKey ?? key.key : key.key;
 }
 
 /** A key's press, its repeat while held, or its release. */
@@ -685,9 +694,13 @@ export function encodeKittyKey(
 		}
 	}
 	const base = named ?? unshifted(key.key).codePointAt(0)!;
-	const alternate = flags & REPORT_ALTERNATES && shiftWrites
-		? `:${key.key.codePointAt(0)}`
-		: "";
+	let alternate = "";
+	if (flags & REPORT_ALTERNATES && text) {
+		const place = key.baseKey?.codePointAt(0) ?? base;
+		alternate =
+			(shiftWrites ? `:${key.key.codePointAt(0)}` : "") +
+			(place === base ? "" : `${shiftWrites ? "" : ":"}:${place}`);
+	}
 	if (flags & REPORT_TEXT && text && plain && action !== "release") {
 		const codes = characters.map((each) => each.codePointAt(0)).join(":");
 		return `\x1b[${base}${alternate};${field};${codes}u`;
@@ -759,14 +772,15 @@ export function encodeKey(
 		return null;
 	}
 	if (key.ctrlKey) {
-		const code = key.key.toUpperCase().charCodeAt(0);
+		const chord = getChordKey(key);
+		const code = chord.toUpperCase().charCodeAt(0);
 		if (code >= 0x40 && code <= 0x5f) {
 			return `${alt}${String.fromCharCode(code - 0x40)}`;
 		}
-		if (key.key === " " || key.key === "2") {
+		if (chord === " " || chord === "2") {
 			return `${alt}\x00`;
 		}
-		if (key.key === "?") {
+		if (chord === "?") {
 			return `${alt}\x7f`;
 		}
 		return null;

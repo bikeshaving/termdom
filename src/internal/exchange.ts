@@ -27,7 +27,7 @@ import {
 	invalidateTextMeasurement,
 	type Layout,
 } from "./layout.ts";
-import {CSI_KEYS, PASTE_END, SS3_KEYS, TILDE_KEYS} from "./pty.ts";
+import {CSI_KEYS, getChordKey, PASTE_END, SS3_KEYS, TILDE_KEYS} from "./pty.ts";
 import {isUnwritable, recordClusterAdvance} from "./text.ts";
 import {
 	clearInterval,
@@ -143,6 +143,8 @@ export interface WireKey {
 	kind: "key";
 	key: string;
 	char: string;
+	// What the key types on a US layout, where the terminal says.
+	baseKey?: string;
 	shiftKey: boolean;
 	ctrlKey: boolean;
 	altKey: boolean;
@@ -266,14 +268,16 @@ function decodeNamedKey(key: string | undefined, mod: number): WireKey | null {
 		: {kind: "key", key, char: "", ...decodeModifiers(mod)};
 }
 
-// `shifted` is the key Shift makes, which the kitty protocol's flag 4
-// reports as a subparameter. Without it, the key is upper-cased.
+// `shifted` is the key Shift makes and `base` the key's place on a US
+// layout, which the kitty protocol's flag 4 reports as subparameters.
+// Without `shifted`, the key is upper-cased.
 function decodeCodedKey(
 	codepoint: number,
 	mod: number,
 	shifted = 0,
+	base = 0,
 ): WireKey | null {
-	if (codepoint > 0x10ffff || shifted > 0x10ffff) {
+	if (codepoint > 0x10ffff || shifted > 0x10ffff || base > 0x10ffff) {
 		return null;
 	}
 	const modifiers = decodeModifiers(mod);
@@ -295,6 +299,9 @@ function decodeCodedKey(
 				!modifiers.metaKey
 				? key
 				: "",
+		...(named === undefined && base > 0
+			? {baseKey: String.fromCodePoint(base)}
+			: null),
 		...modifiers,
 	};
 }
@@ -401,7 +408,7 @@ function decodeCSI(parser: Parser, final: string): WireItem | null {
 				: null;
 		case "u":
 			return a > 0 && params.length <= 3 && (params[1]?.length ?? 0) <= 2
-				? decodeCodedKey(a, b, params[0][1])
+				? decodeCodedKey(a, b, params[0][1], params[0][2])
 				: null;
 		case "~":
 			if (count === 1 && a === 200) {
@@ -2768,7 +2775,7 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 				// program's embed takes it as a key, for its own program.
 				if (
 					item.ctrlKey &&
-					item.key === "c" &&
+					getChordKey(item) === "c" &&
 					!focusTakesInterrupt(session.window.document)
 				) {
 					flushKeys();

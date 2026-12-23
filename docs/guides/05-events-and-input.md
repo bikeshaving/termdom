@@ -35,6 +35,12 @@ with `key`, `ctrlKey`, `altKey`, and `shiftKey`. For a printable key,
 For a printable key, `keypress` follows `keydown`. `keyup` fires
 immediately after, since terminals don't report key releases.
 
+`code` names the physical key where the terminal says which it was. In
+terminals with the kitty keyboard protocol, that's every key pressed
+with `Ctrl`, `Alt` or `Super`, so on a Russian layout `Ctrl+о` has `key`
+`о` and `code` `KeyJ`. Otherwise `code` is the key that types the
+character on a US layout, and is empty for a character that has none.
+
 ### What a terminal can't report
 
 A terminal sends bytes, not key states, and some keys send the same
