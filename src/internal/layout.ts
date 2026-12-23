@@ -5853,9 +5853,14 @@ function placeOnLine(
 				leaf.boxModel.borderBottomWidth,
 		);
 		const align = getTextStyle(leaf.node).verticalAlign;
-		const baseline = getAtomicBaseline(layout, leaf, height);
+		// `middle` puts the box's middle on the text's row. Of two middle
+		// rows it is the upper, as the middle of the text is below the
+		// middle of its row (css2 §10.8.1).
+		const baseline = align === "middle"
+			? Math.max(1, Math.ceil(height / 2))
+			: getAtomicBaseline(layout, leaf, height);
 		atomics.push({segment, height, baseline, align});
-		if (align !== "top" && align !== "bottom" && align !== "middle") {
+		if (align !== "top" && align !== "bottom") {
 			above = Math.max(above, baseline);
 			below = Math.max(below, height - baseline);
 		}
@@ -5868,11 +5873,7 @@ function placeOnLine(
 		segment.height = height;
 		segment.dy = align === "top"
 			? 0
-			: align === "bottom"
-			? lineHeight - height
-			: align === "middle"
-			? Math.floor((lineHeight - height) / 2)
-			: above - baseline;
+			: align === "bottom" ? lineHeight - height : above - baseline;
 	}
 	return {lineHeight, textTop: above - 1};
 }

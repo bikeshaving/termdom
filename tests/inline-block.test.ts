@@ -860,3 +860,33 @@ test("a flex or grid item written inline-block lays its content out in the width
 		}
 	}
 });
+
+test("vertical-align: middle puts a box's middle on the text's row", async () => {
+	const box = (id: string, rows: number) =>
+		`<span id=${id} style="display: inline-block; vertical-align: middle;` +
+		` width: 2ch; height: ${rows * 16}px"></span>`;
+	const cases: Array<[a: number, b: number, tops: [number, number, number]]> = [
+		// Tops, in rows, of the text and of a box each of a and b rows.
+		[1, 1, [0, 0, 0]],
+		[1, 2, [0, 0, 0]],
+		[3, 1, [1, 0, 1]],
+		[3, 2, [1, 0, 1]],
+		[2, 3, [1, 1, 0]],
+		[5, 3, [2, 0, 1]],
+		[4, 2, [1, 0, 1]],
+	];
+	for (const [a, b, tops] of cases) {
+		const dom = new TermDOM({
+			html:
+				"<!DOCTYPE html><html><body style=\"margin: 0\"><div><b id=text>x</b>" +
+				`${box("a", a)}${box("b", b)}</div></body></html>`,
+			transport: new MockProcess({cols: 20, rows: 8}).transport,
+			cellSize: {width: 8, height: 16},
+		});
+		await nextFrame(dom);
+		const top = (id: string) =>
+			dom.document.getElementById(id)!.getBoundingClientRect().top / 16;
+		expect([a, b, [top("text"), top("a"), top("b")]]).toEqual([a, b, tops]);
+		dom.dispose();
+	}
+});
