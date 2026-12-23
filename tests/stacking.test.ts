@@ -487,3 +487,41 @@ test("slotted content is layered where its slot stands", async () => {
 		dom.dispose();
 	}
 });
+
+test("a positioned ::before or ::after is layered around the content", async () => {
+	const css =
+		"#box { position: relative; height: 1px }" +
+		" #box::before, #box::after, #child { position: absolute; top: 0; left: 0 }" +
+		" #box::before { content: 'BEFORE' } #box::after { content: 'AF' }";
+	const child = "<b id=child>CHILD</b>";
+	const cases: Array<[css: string, html: string, row: string]> = [
+		["", "", "AFFORE"],
+		["", child, "AFILDE"],
+		["#child { z-index: -1 }", child, "AFFORE"],
+		["#box::before { z-index: 1 }", child, "BEFORE"],
+		["#box::after { left: 8px }", child, "CHILDE  AF"],
+		["#box::after { position: fixed; top: 0; left: 8px }", "", "BEFORE  AF"],
+	];
+	for (const [extra, html, row] of cases) {
+		const {terminal, dom} =
+			await render(`<style>${css} ${extra}</style><div id=box>${html}</div>`);
+		expect([extra, html, terminal.getPlainText().split("\n")[0].trimEnd()])
+			.toEqual([extra, html, row]);
+		dom.dispose();
+	}
+});
+
+test("a slot's manually assigned nodes are layered in the slot's order", async () => {
+	const {terminal, dom} = await render("<div id=host></div>");
+	const {document} = dom;
+	const host = document.getElementById("host")!;
+	const shadow = host.attachShadow({mode: "open", slotAssignment: "manual"});
+	shadow.innerHTML = "<slot></slot>";
+	host.innerHTML = ["one", "two"].map((name) =>
+		`<div style="position: absolute; top: 0; left: 0">${name}</div>`).join("");
+	const [one, two] = host.children;
+	shadow.querySelector("slot")!.assign(two, one);
+	await nextFrame(dom);
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("one");
+	dom.dispose();
+});
