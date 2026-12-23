@@ -82,7 +82,12 @@ const hex = (rgba: RGBA): number => (rgba[0] << 16) | (rgba[1] << 8) | rgba[2];
 
 async function mount(
 	html: string,
-	options: {cols?: number; rows?: number; cellPixels?: [number, number]} = {},
+	options: {
+		cols?: number;
+		rows?: number;
+		cellPixels?: [number, number];
+		scripting?: "none" | "enabled";
+	} = {},
 ): Promise<{dom: TermDOM; terminal: MockProcess; document: Document}> {
 	const terminal = new MockProcess({
 		cols: options.cols ?? 40,
@@ -97,6 +102,7 @@ async function mount(
 	const dom = new TermDOM({
 		transport: terminal.transport,
 		csp: "img-src data: https:",
+		scripting: options.scripting,
 	});
 	dom.document.body.innerHTML = html;
 	await nextFrame(dom);
@@ -677,6 +683,113 @@ test("a new src cancels the request the old one started", async () => {
 	image.src = "https://example.com/second.png";
 	await until(() => signals.length === 2);
 	expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+	dom.dispose();
+});
+
+/** Mounts with every image request answered, and its file name noted. */
+async function mountLazy(
+	html: string,
+	scripting: "none" | "enabled" = "enabled",
+): Promise<{dom: TermDOM; document: Document; asked: string[]}> {
+	const {dom, document} = await mount("", {scripting});
+	const asked: string[] = [];
+	dom.addEventListener("fetch", (event) => {
+		asked.push(event.request.url.split("/").pop()!);
+		event.respondWith(fetch(BANDS));
+	});
+	document.body.innerHTML = html;
+	await nextFrame(dom);
+	await nextFrame(dom);
+	return {dom, document, asked};
+}
+
+const lazy = (name: string, more = ""): string =>
+	`<img id=${name} loading=lazy src="https://example.com/${name}" alt="" ${more}>`;
+
+test("a lazy image loads once it is within a screen of the viewport", async () => {
+	const {dom, document, asked} = await mountLazy(
+		`${lazy("near")}<div style="height: 100px"></div>${lazy("far")}` +
+		"<img src=\"https://example.com/eager\" alt=\"\">",
+	);
+	expect(asked.sort()).toEqual(["eager", "near"]);
+	const far = document.getElementById("far") as HTMLImageElement;
+	expect(far.complete).toBe(false);
+	const decoded = far.decode();
+	dom.window.scrollTo(0, 80);
+	await loaded(far);
+	await decoded;
+	expect(asked).toEqual(["eager", "near", "far"]);
+	expect(far.naturalWidth).toBe(2);
+	dom.window.scrollTo(0, 0);
+	await nextFrame(dom);
+	dom.window.scrollTo(0, 80);
+	await nextFrame(dom);
+	expect(asked).toHaveLength(3);
+	dom.dispose();
+});
+
+test("a lazy image loads at once without scripting", async () => {
+	const {dom, asked} = await mountLazy(
+		`<div style="height: 100px"></div>${lazy("far")}`,
+		"none",
+	);
+	expect(asked).toEqual(["far"]);
+	dom.dispose();
+});
+
+test("a lazy image loads when it is no longer lazy, or gets a box", async () => {
+	const {dom, document, asked} = await mountLazy(
+		`<div id=hidden style="display: none">${lazy("shown")}</div>` +
+		`<div style="height: 100px"></div>${lazy("eager")}${lazy("bare")}`,
+	);
+	expect(asked).toEqual([]);
+	const wait = (id: string) =>
+		loaded(document.getElementById(id) as HTMLImageElement);
+	(document.getElementById("eager") as HTMLImageElement).loading = "eager";
+	await wait("eager");
+	document.getElementById("bare")!.removeAttribute("loading");
+	await wait("bare");
+	document.getElementById("hidden")!.style.display = "block";
+	await wait("shown");
+	expect(asked).toEqual(["eager", "bare", "shown"]);
+	dom.dispose();
+});
+
+test("a lazy image waiting to load asks for its newest src, wherever it is moved", async () => {
+	const {dom, document, asked} = await mountLazy(
+		`<div style="height: 100px"></div>${lazy("old")}`,
+	);
+	const image = document.getElementById("old") as HTMLImageElement;
+	image.src = "https://example.com/new";
+	await nextFrame(dom);
+	image.remove();
+	await nextFrame(dom);
+	expect(asked).toEqual([]);
+	document.body.prepend(image);
+	await loaded(image);
+	expect(asked).toEqual(["new"]);
+
+	const made = document.createElement("img");
+	made.src = "https://example.com/made";
+	made.loading = "lazy";
+	await nextFrame(dom);
+	expect(asked).toEqual(["new"]);
+	document.body.prepend(made);
+	await loaded(made);
+	expect(asked).toEqual(["new", "made"]);
+	dom.dispose();
+});
+
+test("a lazy image moved to a frame's document loads there", async () => {
+	const {dom, document, asked} = await mountLazy(
+		"<iframe srcdoc=\"<p>x</p>\" width=10 height=4></iframe>" +
+		`<div style="height: 100px"></div>${lazy("moved")}`,
+	);
+	expect(asked).toEqual([]);
+	const image = document.getElementById("moved") as HTMLImageElement;
+	document.querySelector("iframe")!.contentDocument!.body.append(image);
+	await loaded(image);
+	expect(asked).toEqual(["moved"]);
 	dom.dispose();
 });
 

@@ -148,6 +148,14 @@ Violation reports always name the original URL.
 To block images selectively, such as remote images in quoted mail,
 edit the markup before inserting it.
 
+With `scripting: "enabled"`, an image with `loading="lazy"` waits until
+it's within a screen of the viewport, and doesn't load while it's
+`display: none`. Give it a `width` and `height` so the page doesn't move
+when it arrives. One that never came near shows as still loading in what
+is printed on exit. Without scripting, lazy images load at once, as in a
+browser, since waiting would tell a server how far the reader scrolled.
+They also load at once when the output isn't a terminal.
+
 Requests start after the script that set `src` finishes, so a listener
 added right after inserting markup still sees its images.
 
