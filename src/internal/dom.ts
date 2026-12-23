@@ -20031,6 +20031,9 @@ interface ImageState {
 	// A source set while the document had no window, loaded on insertion
 	// into one that has.
 	pending: boolean;
+	// Starts the request of a loading="lazy" image that has not come near
+	// the viewport.
+	startLazy: (() => void) | null;
 	// The chosen candidate's pixels per CSS pixel.
 	density: number;
 }
@@ -20379,6 +20382,7 @@ export class HTMLImageElement extends HTMLElement {
 			version: 0,
 			waiters: [],
 			pending: false,
+			startLazy: null,
 			density: 1,
 		};
 		registerReplacedContent(this, () => {
@@ -20516,6 +20520,7 @@ export class HTMLImageElement extends HTMLElement {
 		} else if (parent !== null && isHTMLElementNamed(parent, "picture")) {
 			reselectImage(getOwner(this));
 		}
+		watchLazyImage(getOwner(this));
 	}
 
 	override _removingSteps(
@@ -20523,6 +20528,7 @@ export class HTMLImageElement extends HTMLElement {
 		oldParent: Node,
 	): void {
 		superStep(HTMLImageElement, "_removingSteps").call(this, oldParent);
+		unwatchLazyImage(getOwner(this), this.document);
 		if (
 			getOwner(this).parentNode === null &&
 			isHTMLElementNamed(oldParent, "picture")
@@ -20536,6 +20542,10 @@ export class HTMLImageElement extends HTMLElement {
 		oldDocument: Document,
 	): void {
 		superStep(HTMLImageElement, "_adoptingSteps").call(this, oldDocument);
+		if (this.extra.imageState.startLazy !== null) {
+			updateImageData(getOwner(this));
+			return;
+		}
 		// The fragment parser builds a <template>'s contents in the
 		// template's document and then moves them. A load that started
 		// there stops, and waits for a document with a window.
@@ -20568,6 +20578,10 @@ export class HTMLImageElement extends HTMLElement {
 			localName === "src" || localName === "srcset" || localName === "sizes"
 		) {
 			updateImageData(getOwner(this));
+		} else if (localName === "loading") {
+			if (!isLazyImage(getOwner(this))) {
+				startLazyImage(getOwner(this));
+			}
 		} else if (localName === "alt") {
 			invalidateReplaced(
 				getOwner(this),
@@ -20669,6 +20683,60 @@ function reselectPictureImages(picture: Node, from: Node | null = null): void {
 	}
 }
 
+// Without scripts an image loads at once, as HTML says: lazy loading would
+// tell the server how far the reader scrolled. So does one in a document
+// that is printed whole.
+function isLazyImage(image: HTMLImageElement): boolean {
+	const attached = getAttachedDocument(image);
+	return attached !== undefined &&
+		getAttributeValue(image, "loading")?.toLowerCase() === "lazy" &&
+		isScriptingEnabled(attached) &&
+		_(attached).extra.exchange.interactive;
+}
+
+function startLazyImage(image: HTMLImageElement): void {
+	const state = _(image).extra.imageState;
+	const start = state.startLazy;
+	if (start !== null) {
+		state.startLazy = null;
+		unwatchLazyImage(image, image.ownerDocument as unknown as Document);
+		start();
+	}
+}
+
+// Only a connected image is watched, so one a page drops can be collected.
+function watchLazyImage(image: HTMLImageElement): void {
+	if (_(image).extra.imageState.startLazy === null || !image.isConnected) {
+		return;
+	}
+	const extra = _(image.ownerDocument as unknown as Document).extra;
+	extra.lazyImages ??= new IntersectionObserver(
+		(entries) => {
+			for (const {isIntersecting, target} of entries) {
+				if (isIntersecting) {
+					startLazyImage(target as unknown as HTMLImageElement);
+				}
+			}
+		},
+		{rootMargin: "100%"},
+	);
+	observeTarget(
+		extra.lazyImages,
+		image as unknown as globalThis.Element,
+		undefined,
+	);
+}
+
+function unwatchLazyImage(image: HTMLImageElement, document: Document): void {
+	const observer = _(document).extra.lazyImages;
+	if (observer !== undefined) {
+		unobserveTarget(
+			observer as unknown as AnyObserver,
+			image as unknown as globalThis.Element,
+		);
+	}
+}
+
 // HTML's "update the image data": the request starts again from the
 // current src or srcset, and only the newest request's result counts.
 function updateImageData(image: HTMLImageElement): void {
@@ -20676,6 +20744,10 @@ function updateImageData(image: HTMLImageElement): void {
 	const generation = ++state.generation;
 	state.abort?.abort();
 	state.abort = null;
+	if (state.startLazy !== null) {
+		state.startLazy = null;
+		unwatchLazyImage(image, image.ownerDocument as unknown as Document);
+	}
 	// decode() calls waiting on the request this one replaces reject, as
 	// HTML's "update the image data" says.
 	for (const waiter of state.waiters.splice(0)) {
@@ -20827,18 +20899,28 @@ function updateImageData(image: HTMLImageElement): void {
 			}
 			return;
 		}
-		const ended = _(attached).extra.loadSignal;
-		const onEnded = () => abort.abort(ended.reason);
-		ended.addEventListener("abort", onEnded, {once: true});
-		_(attached)
-			.extra.load(request, {initiator: image as unknown as globalThis.Element})
-			.then((response) => readImageResponse(response))
-			.then((bytes) => decodeImageOffThread(bytes, abort.signal))
-			.finally(() => ended.removeEventListener("abort", onEnded))
-			.then(
-				(bitmap) => settle("complete", bitmap),
-				(error) => settle("broken", null, error),
-			);
+		const start = () => {
+			const ended = _(attached).extra.loadSignal;
+			const onEnded = () => abort.abort(ended.reason);
+			ended.addEventListener("abort", onEnded, {once: true});
+			_(attached)
+				.extra.load(request, {
+					initiator: image as unknown as globalThis.Element,
+				})
+				.then((response) => readImageResponse(response))
+				.then((bytes) => decodeImageOffThread(bytes, abort.signal))
+				.finally(() => ended.removeEventListener("abort", onEnded))
+				.then(
+					(bitmap) => settle("complete", bitmap),
+					(error) => settle("broken", null, error),
+				);
+		};
+		if (isLazyImage(image)) {
+			state.startLazy = start;
+			watchLazyImage(image);
+		} else {
+			start();
+		}
 	});
 }
 
@@ -29854,6 +29936,8 @@ export interface DocumentExtra extends NodeExtra {
 	// what an observer can reach from the target it was given. That is why
 	// `new ResizeObserver(callback)` needs only its callback.
 	observers?: Set<AnyObserver>;
+	// Watches the document's loading="lazy" images until each starts.
+	lazyImages?: IntersectionObserver;
 	sessionHistory?: SessionHistory;
 	// The MediaQueryLists with a listener, which are the only ones a
 	// viewport change has anyone to tell. `matches` reads live, so a list
