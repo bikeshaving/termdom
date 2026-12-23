@@ -30,6 +30,8 @@ import {join} from "node:path";
 import properties from "mdn-data/css/properties.json" with {type: "json"};
 
 import {TermDOM} from "../src/index.ts";
+import {encodePNG} from "../src/internal/imagecodecs.ts";
+import {PLACEHOLDER} from "../src/internal/kitty.ts";
 import {MockProcess, nextFrame} from "../tests/test-utils.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -84,6 +86,37 @@ const UNBREAKABLE = "supercalifragilisticexpialidocious";
 const FLEX = "#parent { display: flex; }";
 const GRID = "#parent { display: grid; grid-template-columns: 12ch 12ch; }";
 const NARROW = "#probe { width: 10ch; }";
+
+/** Whether a red background image is sent to a terminal that draws them. */
+async function drawsBackgroundImage(): Promise<boolean> {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		colorDepth: "rgb",
+		csp: "img-src data:",
+		images: "kitty",
+	});
+	try {
+		const data = new Uint8ClampedArray([255, 0, 0, 255]);
+		const png = encodePNG({width: 1, height: 1, data});
+		dom.document.body.innerHTML =
+			`<div style="height: 1em; background-image: url(data:image/png;base64,${Buffer.from(png).toString("base64")})"></div>`;
+		for (let frame = 0; frame < 50; frame++) {
+			await nextFrame(dom);
+			if ((terminal as any).terminal.buffer.active
+				.getLine(0)
+				.getCell(0)
+				.getChars()
+				.startsWith(PLACEHOLDER)) {
+				return true;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		return false;
+	} finally {
+		await dom.dispose();
+	}
+}
 
 /**
  * A canvas, left half red and right half blue, painted in a box of
@@ -162,7 +195,7 @@ const FEATURES: Record<string, Feature> = {
 		setup: "#probe { border: 1px solid; }",
 	},
 	"box-sizing": {
-		value: "border-box",
+		value: "content-box",
 		setup: "#probe { width: 12ch; padding: 0 2ch; border: 1px solid; }",
 	},
 	"aspect-ratio": {value: "1 / 1", setup: NARROW},
@@ -332,7 +365,7 @@ const FEATURES: Record<string, Feature> = {
 		value: "linear-gradient(to right, red, blue)",
 	},
 	"background-image: radial-gradient()": {value: "radial-gradient(red, blue)"},
-	"background-image: url()": {value: "url(docs/solitaire.png)"},
+	"background-image: url()": {value: "url()", behaves: drawsBackgroundImage},
 	background: {value: "blue"},
 	"font-weight": {value: "bold"},
 	"font-style": {value: "italic"},
@@ -1053,7 +1086,7 @@ function cssProbe(name: string, feature: Feature, category: string): Probe {
 		? (feature.setup ?? "")
 		: `${BASE_CSS} ${feature.setup ?? ""}`;
 	if (feature.behaves) {
-		return apiProbe(property, category, feature.behaves, "behaviour probe");
+		return apiProbe(name, category, feature.behaves, "behaviour probe");
 	}
 	return {
 		name,

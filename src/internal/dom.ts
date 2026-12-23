@@ -20842,6 +20842,53 @@ function updateImageData(image: HTMLImageElement): void {
 	});
 }
 
+/**
+ * The image a background names, as written, or null while it is not here.
+ * The first ask for one starts its load, and the frame after it arrives
+ * paints it.
+ */
+export function getBackgroundBitmap(
+	document: globalThis.Document,
+	written: string,
+): Bitmap | null {
+	const attached = getAttachedDocument(document as unknown as Node);
+	if (attached === undefined) {
+		return null;
+	}
+	const extra = _(attached).extra;
+	const url = resolveImageURL(written, document.baseURI);
+	if (url === null || extra.images === "none") {
+		return null;
+	}
+	const bitmaps = extra.backgroundBitmaps ??= new Map();
+	const known = bitmaps.get(url);
+	if (known !== undefined) {
+		return known;
+	}
+	bitmaps.set(url, null);
+	let request: Request;
+	try {
+		request = new Request(url, {
+			headers: {accept: IMAGE_ACCEPT},
+			signal: extra.loadSignal,
+		});
+	} catch (_err) {
+		return null;
+	}
+	setRequestDestination(request, "image");
+	extra
+		.load(request, {initiator: document.documentElement})
+		.then((response) => readImageResponse(response))
+		.then((bytes) => decodeImageOffThread(bytes, extra.loadSignal))
+		.then((bitmap) => {
+			bitmaps.set(url, bitmap);
+			invalidate(extra.framebuffer);
+			void extra.render();
+		})
+		.catch(() => {});
+	return null;
+}
+
 type SelectionDirection = "forward" | "backward" | "none";
 
 const SELECTABLE_INPUT_TYPES = new Set([
@@ -29814,6 +29861,9 @@ export interface DocumentExtra extends NodeExtra {
 	// The resize path is the one place a terminal viewport changes, so the
 	// engine decides when to re-evaluate.
 	mediaQueryLists?: Set<MediaQueryList>;
+	// The images its backgrounds name, by URL: null while one loads and
+	// where it could not.
+	backgroundBitmaps?: Map<string, Bitmap | null>;
 	// The requestAnimationFrame callbacks, keyed by the handle
 	// requestAnimationFrame returned, so cancelAnimationFrame can cancel.
 	// The engine fires them once the frame containing their pending

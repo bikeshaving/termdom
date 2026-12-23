@@ -522,6 +522,16 @@ function drawPlaced(
 const bitmapTokens = new WeakMap<Bitmap, number>();
 let nextBitmapToken = 0;
 
+/** The number that stands for a bitmap in the key of an image sent. */
+export function getBitmapToken(bitmap: Bitmap): number {
+	let token = bitmapTokens.get(bitmap);
+	if (token === undefined) {
+		token = nextBitmapToken++;
+		bitmapTokens.set(bitmap, token);
+	}
+	return token;
+}
+
 // Whether the element's pixels go to the terminal as an image, which
 // needs a box the placeholders can number and pixels an image may hold.
 function drawsKittyImage(
@@ -557,13 +567,8 @@ function getPlaceholderCells(
 	const {bitmap} = content;
 	const {place, smooth} = getPlacement(element, content, cols, rows);
 	const pixels = graphics.cellPixels();
-	let token = bitmapTokens.get(bitmap);
-	if (token === undefined) {
-		token = nextBitmapToken++;
-		bitmapTokens.set(bitmap, token);
-	}
 	const key = [
-		token,
+		getBitmapToken(bitmap),
 		cols,
 		rows,
 		place.x,
