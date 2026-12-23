@@ -49,8 +49,16 @@ forms, paint each cell with the color at its center. Stop positions
 take any length; `ch` counts along the gradient, so `3ch` down a column
 is three rows. A translucent stop blends with what is under it.
 `opacity: 0` hides a box and everything in it; any other opacity draws
-it whole. `conic-gradient()`, `url()`, `filter`, `box-shadow`, and
+it whole. `conic-gradient()`, `filter`, `box-shadow`, and
 `mix-blend-mode` do nothing.
+
+`background-image: url()` draws where images use the
+[kitty graphics protocol](/guides/images-and-canvas/), with
+`background-size`, `background-position`, `background-repeat`,
+`background-origin`, and `background-clip`. It loads the formats `<img>`
+does, under the same policy. A cell shows one image, so one drawn over
+another replaces it there, and text over an image stands on the average
+color of the cell's pixels. Elsewhere it isn't loaded, and does nothing.
 
 ### Color depth
 

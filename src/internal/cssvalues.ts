@@ -169,7 +169,7 @@ export function parseFunctionList(
 	return functions;
 }
 
-function splitCommaList(value: string): string[] {
+export function splitCommaList(value: string): string[] {
 	const items: string[] = [];
 	let depth = 0;
 	let start = 0;
@@ -380,6 +380,16 @@ function endOfString(input: string, start: number): number {
 // zero, a surrogate or past the last code point is U+FFFD. A backslash
 // before a newline continues the line, and before anything else stands
 // for it.
+/** The URL a url() names, as written. Null for another value. */
+export function parseURL(value: string): string | null {
+	const match = /^url\(\s*([\s\S]*?)\s*\)$/i.exec(value.trim());
+	if (match === null) {
+		return null;
+	}
+	const body = match[1];
+	return unescapeCSSString(/^["']/.test(body) ? body.slice(1, -1) : body);
+}
+
 function unescapeCSSString(text: string): string {
 	return text.replace(
 		/\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(\r\n|[\n\r\f])|([\s\S])|$)/g,
@@ -1857,9 +1867,6 @@ function expandListStyle(value: string): Record<string, string> {
 	return parts;
 }
 
-// Expands only to the two components a terminal renders. `none` is the
-// IMAGE component, so a bare `background: none` leaves the color
-// transparent.
 const HORIZONTAL_KEYWORDS = new Set(["left", "right"]);
 const VERTICAL_KEYWORDS = new Set(["top", "bottom"]);
 
@@ -1948,27 +1955,63 @@ function expandBackgroundPosition(value: string): Record<string, string> {
 	};
 }
 
+interface BackgroundLayer {
+	image: string;
+	x: string;
+	y: string;
+	size: string;
+	repeat: string;
+	origin: string;
+	clip: string;
+	attachment: string;
+	color: string;
+}
+
+// One layer of a `background` (css-backgrounds-3 §3.10). What it leaves
+// out is at its initial value. One box is both the origin and the clip.
+function readBackgroundLayer(layer: string): BackgroundLayer | null {
+	const components = getGrammarTerms("background", layer);
+	if (components === null) {
+		return null;
+	}
+	const take = (term: string): string[] =>
+		components
+			.filter((component) => component.terms.includes(term))
+			.map((component) => component.text);
+	const position = take("bg-position").join(" ");
+	const place = position === "" ? ["0%", "0%"] : splitPosition(position);
+	if (place === null) {
+		return null;
+	}
+	const boxes = take("visual-box");
+	return {
+		image: take("bg-image")[0] ?? "none",
+		x: place[0],
+		y: place[1],
+		size: take("bg-size").join(" ") || "auto auto",
+		repeat: take("repeat-style").join(" ") || "repeat",
+		origin: boxes[0] ?? "padding-box",
+		clip: boxes[1] ?? boxes[0] ?? "border-box",
+		attachment: take("attachment")[0] ?? "scroll",
+		color: take("background-color")[0] ?? "transparent",
+	};
+}
+
 function expandBackground(value: string): Record<string, string> {
-	const traced = getGrammarTerms("background", value);
-	if (traced) {
-		const image = traced
-			.filter((component) => component.terms.includes("bg-image"))
-			.map((component) => component.text)
-			.join(" ");
-		const color = traced
-			.filter((component) => component.terms.includes("background-color"))
-			.map((component) => component.text)
-			.join(" ");
-		const position = traced
-			.filter((component) => component.terms.includes("bg-position"))
-			.map((component) => component.text)
-			.join(" ");
+	const layers = splitCommaList(value).map(readBackgroundLayer);
+	if (layers.length > 0 && layers.every((layer) => layer !== null)) {
+		const list = (part: Exclude<keyof BackgroundLayer, "color">): string =>
+			layers.map((layer) => layer[part]).join(", ");
 		return {
-			"background-image": image || "none",
-			"background-color": color || "transparent",
-			...(position && !value.includes(",")
-				? expandBackgroundPosition(position)
-				: {}),
+			"background-image": list("image"),
+			"background-position-x": list("x"),
+			"background-position-y": list("y"),
+			"background-size": list("size"),
+			"background-repeat": list("repeat"),
+			"background-origin": list("origin"),
+			"background-clip": list("clip"),
+			"background-attachment": list("attachment"),
+			"background-color": layers[layers.length - 1].color,
 		};
 	}
 	const tokens = splitComponents(value);
@@ -4946,6 +4989,12 @@ export function serializeShorthandValue(
 		return parts.length === 0 ? "wrap" : parts.join(" ");
 	}
 
+	if (shorthand === "background") {
+		return serializeBackground((longhand) =>
+			values[stated.indexOf(longhand)] ?? CSS_INITIAL_VALUES[longhand],
+		);
+	}
+
 	// Each layer's horizontal part, then its vertical one.
 	if (shorthand === "background-position") {
 		const across = splitCommaList(values[0]);
@@ -5058,6 +5107,60 @@ export function serializeShorthandValue(
 
 // This is what makes `border-top: 1px solid` serialize without its
 // color.
+// Each layer's parts that are not at their initial values, the color in
+// the last. Empty when the longhands list different numbers of layers.
+function serializeBackground(valueOf: (longhand: string) => string): string {
+	const names = [
+		"image",
+		"position-x",
+		"position-y",
+		"size",
+		"repeat",
+		"attachment",
+		"origin",
+		"clip",
+	].map((part) => `background-${part}`);
+	const lists = names.map((name) => splitCommaList(valueOf(name)));
+	const count = lists[0].length;
+	if (lists.some((list) => list.length !== count)) {
+		return "";
+	}
+	const color = valueOf("background-color");
+	const layers = lists[0].map((image, index) => {
+		const [, x, y, size, repeat, attachment, origin, clip] = lists.map(
+			(list) => list[index],
+		);
+		const initial = (at: number, value: string): boolean =>
+			value === CSS_INITIAL_VALUES[names[at]] || (at === 3 && value === "auto");
+		const parts: string[] = [];
+		if (!initial(0, image)) {
+			parts.push(image);
+		}
+		if (!initial(1, x) || !initial(2, y) || !initial(3, size)) {
+			parts.push(x, y);
+		}
+		if (!initial(3, size)) {
+			parts.push("/", size);
+		}
+		if (!initial(4, repeat)) {
+			parts.push(repeat);
+		}
+		if (!initial(5, attachment)) {
+			parts.push(attachment);
+		}
+		if (!initial(6, origin) || !initial(7, clip)) {
+			parts.push(...(origin === clip ? [origin] : [origin, clip]));
+		}
+		if (
+			index === count - 1 && color !== CSS_INITIAL_VALUES["background-color"]
+		) {
+			parts.push(color);
+		}
+		return parts.join(" ") || "none";
+	});
+	return layers.join(", ");
+}
+
 function dropInitials(
 	components: ReadonlyArray<readonly [string, string]>,
 ): string {

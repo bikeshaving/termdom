@@ -1,4 +1,9 @@
 import {
+	type BackgroundImage,
+	readBackgroundImages,
+	renderBackgroundImage,
+} from "./backgrounds.ts";
+import {
 	type Cascade,
 	declaredPseudoProperties,
 	getBoxModel,
@@ -26,6 +31,7 @@ import {
 	flatParentElement,
 	flowContent,
 	forEachHighlightedText,
+	getBackgroundBitmap,
 	getCanvasTextRuns,
 	getDocumentRange,
 	getFocusedElement,
@@ -157,6 +163,7 @@ interface PaintStyle {
 	// style other boxes share.
 	field: boolean;
 	gradient: Gradient | null;
+	images: BackgroundImage[] | null;
 	border: BorderPaint | null;
 	outlineColor: number | undefined | null;
 	textTransform: string;
@@ -233,6 +240,7 @@ export function paintsAsBefore(
 		(isDocumentElement(element) || element === painter.document.body) &&
 		(before.fill !== after.fill ||
 			before.gradient !== after.gradient ||
+			before.images !== after.images ||
 			before.display !== after.display)
 	) {
 		return "whole";
@@ -382,6 +390,7 @@ function readPaintStyle(element: Element): PaintStyle {
 		outlineColor = hasColor ? CSSValues.numberFromCSSColor(outline) : fg;
 	}
 	const gradient = getGradient(element);
+	const images = readBackgroundImages(element);
 	const model = getBoxModel(element);
 	return {
 		others: PAINTED_ELSEWHERE.map((property) =>
@@ -404,6 +413,7 @@ function readPaintStyle(element: Element): PaintStyle {
 		fill,
 		field,
 		gradient,
+		images,
 		border: border.top || border.right || border.bottom || border.left
 			? border
 			: null,
@@ -416,13 +426,14 @@ function readPaintStyle(element: Element): PaintStyle {
 			: "",
 		cell: {
 			...text,
-			// A gradient gives every cell its own background, so naming one
-			// here would repaint the run flat under the text. An undefined
-			// background leaves each cell the color the gradient put there.
+			// A gradient or an image gives every cell its own background, so
+			// naming one here would repaint the run flat under the text. An undefined
+			// background leaves each cell the color they put there.
 			// A translucent one is blended once, by the fill, and the text
 			// sits on what that left.
 			bg:
 				gradient === null &&
+				images === null &&
 				(bg === undefined || bg < CSSValues.TRANSPARENCY_UNIT)
 					? bg
 					: undefined,
@@ -773,8 +784,8 @@ export function resolveScrollShift(
  * Whether a frame can paint only the rows a box's scroll exposed, and
  * those that changed, the rest carried by the shift: the shift spans the
  * width, and nothing over the shifted rows stays put while the box's
- * content moves. A background drawn as a gradient stays put too, and so
- * does an outline around the box or one it is in.
+ * content moves. A gradient or an image in the background stays put too,
+ * and so does an outline around the box or one it is in.
  */
 export function scrollShiftCarriesPaint(
 	painter: Painter,
@@ -806,7 +817,11 @@ export function scrollShiftCarriesPaint(
 		// An outline is drawn on its box's edge rows, so it stays put, as a
 		// focus ring does while the box it rings scrolls under it.
 		const style = getPaintStyle(painter, box);
-		if (style.gradient !== null || style.outlineColor !== null) {
+		if (
+			style.gradient !== null ||
+			style.images !== null ||
+			style.outlineColor !== null
+		) {
 			return false;
 		}
 		around.add(box);
@@ -1836,6 +1851,9 @@ function paintBox(
 			);
 		}
 	}
+	if (style.images !== null && ctx.graphics?.images) {
+		paintBackgroundImages(painter, element, style.images, fragments, ctx);
+	}
 	if (style.border !== null) {
 		drawBox(
 			ctx,
@@ -1845,6 +1863,52 @@ function paintBox(
 			Math.round(rect.height),
 			style.border,
 		);
+	}
+}
+
+function paintBackgroundImages(
+	painter: Painter,
+	element: Element,
+	images: BackgroundImage[],
+	fragments: Rect[],
+	ctx: CellContext,
+): void {
+	const border = getCellBorderWidths(element);
+	const model = getBoxModel(element);
+	const boxes = {
+		"border-box": {left: 0, top: 0, right: 0, bottom: 0},
+		"padding-box": border,
+		"content-box": {
+			left: border.left + Math.round(model.paddingLeft),
+			top: border.top + Math.round(model.paddingTop),
+			right: border.right + Math.round(model.paddingRight),
+			bottom: border.bottom + Math.round(model.paddingBottom),
+		},
+	};
+	// The first is on top.
+	for (let index = images.length - 1; index >= 0; index--) {
+		const image = images[index];
+		const bitmap = getBackgroundBitmap(painter.document, image.url);
+		if (bitmap === null) {
+			continue;
+		}
+		for (const fragment of fragments) {
+			const left = Math.round(fragment.left);
+			const top = Math.round(fragment.top);
+			renderBackgroundImage(
+				ctx,
+				element,
+				image,
+				bitmap,
+				{
+					left,
+					top,
+					width: Math.round(fragment.left + fragment.width) - left,
+					height: Math.round(fragment.top + fragment.height) - top,
+				},
+				boxes,
+			);
+		}
 	}
 }
 

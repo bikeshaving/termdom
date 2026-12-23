@@ -7,9 +7,9 @@ properties. Every row is a probe -- the feature applied to a real
 document and rendered, with the row recording whether the output
 changed.
 
-216 features supported, 23 probed and unsupported,
+220 features supported, 20 probed and unsupported,
 150 CSS properties not applicable to a character grid,
-128 applicable and not implemented,
+127 applicable and not implemented,
 10 not yet probed.
 
 ## DOM APIs
@@ -196,7 +196,7 @@ changed.
 | `background-color` | yes |
 | `background-image: linear-gradient()` | yes |
 | `background-image: radial-gradient()` | yes |
-| `background-image: url()` | no (no effect) |
+| `background-image: url()` | yes |
 | `user-select` | yes |
 | `background` | yes |
 | `font-weight` | yes |
@@ -286,7 +286,7 @@ changed.
 | `place-self` | yes |
 | `justify-items` | yes |
 | `justify-self` | yes |
-| `caption-side` | no (no effect) |
+| `caption-side` | yes |
 | `empty-cells` | no (no effect) |
 | `text-align-last` | no (no effect) |
 | `text-decoration-color` | no (no effect) |

@@ -20,6 +20,7 @@ import {
 	KittyImages,
 	MAX_PLACEHOLDER_CELLS,
 	placeKittyImage,
+	readPlaceholder,
 	takeKittyOutput,
 } from "../src/internal/kitty.ts";
 import {canCreateRealms} from "../src/internal/realms.ts";
@@ -1357,3 +1358,224 @@ test("a terminal of another name that answers a second and a half late is probed
 	expect(output()).toContain(PLACEHOLDER_PROBE);
 	dom.dispose();
 });
+
+// Each cell of `rows` by `cols` as the image cell it shows, or its text.
+function readCells(
+	terminal: MockProcess,
+	cols: number,
+	rows: number,
+): string[] {
+	return Array.from(
+		{length: rows},
+		(_, row) => Array.from({length: cols}, (_, col) => {
+			const {char} = cell(terminal, col, row);
+			const place = readPlaceholder(char);
+			return place === null ? char.trim() || "." : `${place.row}${place.col}`;
+		}).join(" "),
+	);
+}
+
+async function mountBackground(
+	style: string,
+	content = "",
+	options: TermDOMOptions = {},
+): ReturnType<typeof mount> {
+	const mounted = await mount(
+		`<div style="width: 32px; height: 48px; ${style}">${content}</div>`,
+		{cellSize: {width: 8, height: 16}, ...options},
+	);
+	await nextFrame(mounted.dom);
+	if (options.images === undefined && options.csp === undefined) {
+		await until(() => readUploads(mounted.output()).length > 0);
+	}
+	await nextFrame(mounted.dom);
+	return mounted;
+}
+
+// BANDS is 16 by 32 pixels, 2 by 2 cells, in the box of 4 by 3.
+for (const [name, style, cells] of [
+	[
+		"repeats by default",
+		`background-image: url('${BANDS}')`,
+		["00 01 02 03", "10 11 12 13", "20 21 22 23"],
+	],
+	[
+		"no-repeat",
+		`background: url(${BANDS}) no-repeat`,
+		["00 01 . .", "10 11 . .", ". . . ."],
+	],
+	[
+		"centered",
+		`background: url('${BANDS}') no-repeat center bottom`,
+		[". . . .", ". 00 01 .", ". 10 11 ."],
+	],
+	[
+		"offsets from the far edges",
+		`background: url('${BANDS}') no-repeat right 8px bottom 16px`,
+		[". 00 01 .", ". 10 11 .", ". . . ."],
+	],
+	[
+		"a sprite moved out of the box",
+		`background: url('${BANDS}') no-repeat -8px -16px`,
+		["00 . . .", ". . . .", ". . . ."],
+	],
+	[
+		"contain",
+		`background: url('${BANDS}') no-repeat 0 0 / contain`,
+		["00 01 02 .", "10 11 12 .", "20 21 22 ."],
+	],
+	[
+		"cover",
+		`background: url('${BANDS}') no-repeat 0 0 / cover`,
+		["00 01 02 03", "10 11 12 13", "20 21 22 23"],
+	],
+	[
+		"a size with one length",
+		`background: url('${BANDS}') no-repeat 0 0 / 8px`,
+		["00 . . .", ". . . .", ". . . ."],
+	],
+	[
+		"repeat-x",
+		`background: url('${BANDS}') repeat-x`,
+		["00 01 02 03", "10 11 12 13", ". . . ."],
+	],
+	[
+		"space",
+		`background: url('${BANDS}') space no-repeat; width: 40px`,
+		["00 01 . 03 04", "10 11 . 13 14", ". . . . ."],
+	],
+	[
+		"the content box",
+		`background: url('${BANDS}') no-repeat content-box; padding: 16px 8px; box-sizing: border-box`,
+		[". . . .", ". 00 01 .", ". . . ."],
+	],
+] as Array<[string, string, string[]]>) {
+	test(`a background image: ${name}`, async () => {
+		const {dom, terminal} = await mountBackground(style);
+		expect(readCells(terminal, cells[0].split(" ").length, 3)).toEqual(cells);
+		await dom.dispose();
+	});
+}
+
+test("a background image's pixels are the ones its position shows", async () => {
+	const {dom, output} =
+		await mountBackground(`background: url('${BANDS}') no-repeat -8px -16px`);
+	const uploads = readUploads(output());
+	expect(uploads.length).toBe(1);
+	expect(uploads[0].control).toMatchObject({s: "8", v: "16", c: "1", r: "1"});
+	const pixels = await readPixels(uploads[0]);
+	expect(Array.from(pixels.subarray(0, 4))).toEqual(BLUE);
+	expect(Array.from(pixels.subarray(-4))).toEqual(WHITE);
+	await dom.dispose();
+});
+
+test("text over a background image stands on the image's color", async () => {
+	const {dom, terminal} = await mountBackground(
+		`background: url('${png(8, 16, () => RED)}') #00f`,
+		"hi",
+	);
+	expect(readCells(terminal, 4, 1)).toEqual(["h i 02 03"]);
+	const at = (terminal as any).terminal.buffer.active.getLine(0).getCell(0);
+	expect(at.getBgColor()).toBe(0xff0000);
+	await dom.dispose();
+});
+
+// What reCAPTCHA marks a picked tile with.
+test("a background image shows over an image under it, and leaves with its box", async () => {
+	const check = png(16, 16, (x) => x < 8 ? BLUE : [0, 0, 0, 0]);
+	const {dom, terminal} = await mount(
+		`<div style="position: relative; width: 32px; height: 32px">` +
+		`<img src="${BANDS}" style="width: 32px; height: 32px; display: block">` +
+		`<div id="check" style="display: none; position: absolute; top: 0; left: 0; width: 16px; height: 16px; background: url(${check}) no-repeat"></div></div>`,
+		{cellSize: {width: 8, height: 16}},
+	);
+	await loaded(dom);
+	const image = cell(terminal, 1, 0).fg;
+	expect(readCells(terminal, 4, 2)).toEqual(["00 01 02 03", "10 11 12 13"]);
+	const box = dom.document.getElementById("check")!;
+	box.style.display = "block";
+	await until(() => cell(terminal, 0, 0).fg !== image);
+	expect(cell(terminal, 0, 0).char).toBe(getPlaceholder(0, 0));
+	// The clear half leaves the image under it.
+	expect(cell(terminal, 1, 0)).toEqual({char: getPlaceholder(0, 1), fg: image});
+	box.style.display = "none";
+	await nextFrame(dom);
+	expect(cell(terminal, 0, 0)).toEqual({char: getPlaceholder(0, 0), fg: image});
+	await dom.dispose();
+});
+
+test("a background image loads once for the boxes that name it, as an image", async () => {
+	const requests: string[] = [];
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [{ask: "\x1b[16t", reply: "\x1b[6;16;8t"}]);
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		csp: "img-src https:",
+		colorDepth: "rgb",
+		images: "kitty",
+		url: "https://example.com/page/",
+	});
+	dom.addEventListener("fetch", (event) => {
+		const {request} = event as unknown as {request: Request};
+		requests.push(`${request.destination} ${request.url}`);
+		(event as any).respondWith(fetch(BANDS));
+	});
+	dom.document.body.innerHTML =
+		"<style>p { width: 2ch; height: 2em; margin: 0; background: url(a.png) }</style><p></p><p></p>";
+	await nextFrame(dom);
+	await until(() => readUploads(output()).length > 0);
+	expect(requests).toEqual(["image https://example.com/page/a.png"]);
+	await dom.dispose();
+});
+
+test("no background image is loaded where it would not be drawn", async () => {
+	for (const options of [
+		{images: "cells"},
+		{images: "none"},
+	] as TermDOMOptions[]) {
+		const {dom, terminal, output} = await mountBackground(
+			`background: url('${BANDS}')`,
+			"",
+			options,
+		);
+		await nextFrame(dom);
+		expect(readUploads(output())).toEqual([]);
+		expect(readCells(terminal, 4, 1)).toEqual([". . . ."]);
+		await dom.dispose();
+	}
+});
+
+test("a policy that allows no image allows no background image", async () => {
+	const {dom, output} = await mountBackground(
+		`background: url('${BANDS}')`,
+		"",
+		{csp: "img-src https:"},
+	);
+	await settle();
+	expect(readUploads(output())).toEqual([]);
+	await dom.dispose();
+});
+
+test("a background image draws on ::before", async () => {
+	const {dom, terminal} = await mountBackground(
+		"",
+		`<style>b::before { content: ""; display: inline-block; width: 16px; height: 32px; background: url(${BANDS}) }</style><b>x</b>`,
+	);
+	expect(readCells(terminal, 3, 2)).toEqual(["00 01 .", "10 11 x"]);
+	await dom.dispose();
+});
+
+(canCreateRealms() ? test : test.skip)(
+	"a background image draws in an iframe",
+	async () => {
+		const {dom, terminal, output} = await mount(
+			`<iframe srcdoc="<body style='margin: 0'><p style='margin: 0; width: 16px; height: 32px; background: url(${BANDS})'></p></body>" style="display: block; border: 0; width: 32px; height: 48px"></iframe>`,
+			{cellSize: {width: 8, height: 16}},
+		);
+		await until(() => readUploads(output()).length > 0);
+		await nextFrame(dom);
+		expect(readCells(terminal, 3, 2)).toEqual(["00 01 .", "10 11 ."]);
+		await dom.dispose();
+	},
+);
