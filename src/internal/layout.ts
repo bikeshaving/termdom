@@ -1356,6 +1356,9 @@ interface Extent {
 	// both are null when the box's own lines are not broken yet.
 	scrollRight: number | null;
 	scrollBottom: number | null;
+	// How far relative positioning moves what is on the box's own lines, to
+	// tell when it changes. Empty when nothing on them is positioned so.
+	shifts: string;
 }
 
 // Written after every solve, and read by the painter's row culling for
@@ -1390,10 +1393,11 @@ function computePaintExtents(
 		extent !== undefined &&
 		extent.origin === top &&
 		extent.frame === frame &&
-		(settled ||
-			(node.settled &&
+		(settled || (node.settled &&
 				!node.movedSinceExtents &&
 				!node.lostChild &&
+				// A percentage offset follows the container's size.
+				extent.shifts === "" &&
 				extent.left === left &&
 				extent.width === getComputedWidth(node) &&
 				extent.height === getComputedHeight(node)))
@@ -1407,6 +1411,10 @@ function computePaintExtents(
 	const measured = node.measure === null
 		? undefined
 		: getMeasuredLines(layout, node);
+	const reaches: Array<[number, number]> = [];
+	const shifts = measured === undefined
+		? ""
+		: addLineReaches(layout, measured, getRunEnd(layout, node), 0, reaches);
 	if (layout.collecting) {
 		const shifted =
 			extent === undefined || extent.origin !== top || extent.left !== left;
@@ -1421,6 +1429,7 @@ function computePaintExtents(
 					paintsOwnBox(layout, node))) ||
 			(node.measure !== null &&
 				(shifted ||
+					(extent !== undefined && extent.shifts !== shifts) ||
 					(!settled &&
 						(!node.settled || node.movedSinceExtents) &&
 						!isSameLines(node, lineRecords.get(node), measured))));
@@ -1447,6 +1456,7 @@ function computePaintExtents(
 			overflowBottom: 0,
 			scrollRight: null,
 			scrollBottom: null,
+			shifts: "",
 		};
 		node.extent = extent;
 	}
@@ -1455,9 +1465,7 @@ function computePaintExtents(
 	let unstacked = 0;
 	let right = getComputedWidth(node);
 	let bottom = getComputedHeight(node);
-	const lines = node.style.clipsOverflow || node.measure === null
-		? undefined
-		: getMeasuredLines(layout, node);
+	const lines = node.style.clipsOverflow ? undefined : measured;
 	if (lines !== undefined) {
 		right = Math.max(
 			right,
@@ -1470,7 +1478,7 @@ function computePaintExtents(
 		// height, still paint.
 		lowest = Math.max(lowest, contentTop + lines.totalHeight);
 		bottom = Math.max(bottom, contentTop - top + lines.totalHeight);
-		for (const [reach, overflow] of getInlineBlockReaches(layout, lines)) {
+		for (const [reach, overflow] of reaches) {
 			highest = Math.min(highest, contentTop + reach);
 			lowest = Math.max(lowest, contentTop + overflow);
 			bottom = Math.max(bottom, contentTop - top + overflow);
@@ -1557,6 +1565,7 @@ function computePaintExtents(
 	if (moved && layout.collecting) {
 		addDamage(layout, node, highest, lowest, fixed);
 	}
+	extent.shifts = shifts;
 	extent.unstackedChildren = unstacked;
 	extent.rowOrdered = rowOrdered;
 	extent.overflowRight = right;
@@ -1566,40 +1575,75 @@ function computePaintExtents(
 	return extent;
 }
 
-// The rows each inline-block on these lines paints, from the top of the
-// lines: its content box's, reaching as far as what it lays out does.
-function getInlineBlockReaches(
+// Most boxes are not moved by relative positioning, and share this.
+const NO_SHIFT: {readonly x: number; readonly y: number} = Object.freeze({
+	x: 0,
+	y: 0,
+});
+
+// Adds the rows painted by what can reach past these lines, from the top
+// of the lines: each inline-block, as far as what it lays out does, and
+// whatever relative positioning moves. Returns how far each is moved.
+// `end` is the box the lines are in.
+function addLineReaches(
 	layout: Layout,
 	lines: BreakResult,
-	from = 0,
-	reaches: Array<[number, number]> = [],
-): Array<[number, number]> {
+	end: Element | null,
+	from: number,
+	reaches: Array<[number, number]>,
+): string {
+	let shifts = "";
+	let parent: Element | null = null;
+	let parentShift = NO_SHIFT;
 	for (let lineIndex = 0; lineIndex < lines.lines.length; lineIndex++) {
 		const line = lines.lines[lineIndex];
 		const segments = line.segments;
 		for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
 			const segment = segments[segmentIndex];
 			const leaf = segment.leaf;
+			const box = leaf.type === "text" || leaf.type === "br"
+				? flatParentElement(leaf.node)
+				: leaf.node;
+			if (box !== parent) {
+				parent = box;
+				parentShift = sumRelativeOffsets(layout, box, end);
+			}
+			const {x, y} = parentShift;
+			if (parentShift !== NO_SHIFT) {
+				shifts += `${lineIndex}:${segmentIndex}:${x},${y};`;
+			}
 			if (leaf.type !== "inline-block") {
+				if (y !== 0) {
+					reaches.push([from + line.y + y, from + line.y + line.height + y]);
+				}
 				continue;
 			}
+			const boxTop = from + line.y + segment.dy + y;
+			if (y !== 0) {
+				reaches.push([boxTop, boxTop + segment.height]);
+			}
 			const top =
-				from +
-				line.y +
-				segment.dy +
-				leaf.boxModel.borderTopWidth +
-				leaf.boxModel.paddingTop;
+				boxTop + leaf.boxModel.borderTopWidth + leaf.boxModel.paddingTop;
 			const context = layout.boxes.get(leaf.node)?.independentFormattingContext;
 			const extent = context ? getStoredExtent(context) : undefined;
 			if (extent !== undefined) {
 				reaches.push([top + extent.top, top + extent.bottom]);
 			} else if (leaf.breakResult !== undefined) {
 				reaches.push([top, top + leaf.breakResult.totalHeight]);
-				getInlineBlockReaches(layout, leaf.breakResult, top, reaches);
+				const inner = addLineReaches(
+					layout,
+					leaf.breakResult,
+					leaf.node,
+					top,
+					reaches,
+				);
+				if (inner !== "") {
+					shifts += `${lineIndex}:${segmentIndex}(${inner})`;
+				}
 			}
 		}
 	}
-	return reaches;
+	return shifts;
 }
 
 function styleLayoutNode(
@@ -11285,34 +11329,49 @@ export function getRelativeOffset(
 	return offset;
 }
 
-// How far relative positioning moves a node in the run `runHead` heads,
-// from the boxes between it and the run's container. A head the run's
-// layout node is styled from is moved by that node.
-function getRunShift(
+// How far relative positioning moves a box in a run, from it and the boxes
+// between it and `end`.
+function sumRelativeOffsets(
 	layout: Layout,
-	node: Node,
-	runHead: Node,
-	runNode: LayoutNode,
-): {x: number; y: number} {
-	const anonymous = layout.anonymousBoxes.get(runNode);
-	const end = anonymous === undefined || anonymous.styledFrom === runHead
-		? runHead
-		: anonymous.container;
-	const shift = {x: 0, y: 0};
+	box: Element | null,
+	end: Node | null,
+): {readonly x: number; readonly y: number} {
+	let shift = NO_SHIFT;
 	for (
-		let ancestor = getNodeType(node) === node.ELEMENT_NODE
-			? (node as Element)
-			: flatParentElement(node);
+		let ancestor = box;
 		ancestor !== null && ancestor !== end;
 		ancestor = flatParentElement(ancestor)
 	) {
 		if (getPosition(ancestor) === "relative") {
-			const offset = getRelativeOffset(layout, ancestor);
-			shift.x += offset.x;
-			shift.y += offset.y;
+			const {x, y} = getRelativeOffset(layout, ancestor);
+			shift = {x: shift.x + x, y: shift.y + y};
 		}
 	}
 	return shift;
+}
+
+// The box a run's lines are in, which moves with the run's layout node: its
+// container, or a head the node is styled from.
+function getRunEnd(layout: Layout, runNode: LayoutNode): Element | null {
+	const anonymous = layout.anonymousBoxes.get(runNode);
+	if (anonymous !== undefined) {
+		return anonymous.styledFrom ?? anonymous.container;
+	}
+	const owner = runNode.owner as Node | null;
+	return owner !== null && getNodeType(owner) === owner.ELEMENT_NODE
+		? (owner as Element)
+		: null;
+}
+
+function getRunShift(
+	layout: Layout,
+	node: Node,
+	runNode: LayoutNode,
+): {readonly x: number; readonly y: number} {
+	const box = getNodeType(node) === node.ELEMENT_NODE
+		? (node as Element)
+		: flatParentElement(node);
+	return sumRelativeOffsets(layout, box, getRunEnd(layout, runNode));
 }
 
 // Three depths, only the first direct. The box heads its own run (ask
@@ -11433,7 +11492,7 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 		const {x, y} = getDocumentPosition(layout, element, ownLayoutNode);
 		return new layout.domRect(x, y, target.segment.width, height);
 	}
-	const shift = getRunShift(layout, element, runHead, headLayoutNode);
+	const shift = getRunShift(layout, element, headLayoutNode);
 	return new layout.domRect(
 		originX +
 		getLineStart(alignContainer, breakResult, target.line) +
@@ -12295,7 +12354,7 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 	containerY += accumulatedOffsetY;
 	breakResult = currentBreakResult;
 
-	const shift = getRunShift(layout, node, runHead, layoutNode);
+	const shift = getRunShift(layout, node, layoutNode);
 	containerX += shift.x;
 	containerY += shift.y;
 
