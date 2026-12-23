@@ -6198,6 +6198,17 @@ export function resolveLength(
 	if (toASCIILowercase(unit) === "px") {
 		return length;
 	}
+	const text = resolveLengths(element, `${length}${unit}`, vertical);
+	const match = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px$/i.exec(text);
+	return match ? parseFloat(match[1]) : null;
+}
+
+/** The same for every length in the text, which keeps its percentages. */
+export function resolveLengths(
+	element: Element,
+	text: string,
+	vertical: boolean,
+): string {
 	const document = element.ownerDocument;
 	const cascade = document ? documentCascades.get(document) : undefined;
 	const block = cascade ? cascade.layout.initialContainingBlock : null;
@@ -6207,7 +6218,7 @@ export function resolveLength(
 		getComputedValue(element, "font-size"),
 		cell.height,
 	);
-	const text = CSSValues.absolutizeLengths(`${length}${unit}`, {
+	return CSSValues.absolutizeLengths(text, {
 		font,
 		root: CSSValues.getFontSize(
 			root ? getComputedValue(root, "font-size") : "",
@@ -6222,8 +6233,6 @@ export function resolveLength(
 		readsViewport: cascade?.noteViewportRead,
 		percent: null,
 	});
-	const match = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px$/i.exec(text);
-	return match ? parseFloat(match[1]) : null;
 }
 
 function getRootFontSize(
