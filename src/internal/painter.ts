@@ -19,7 +19,6 @@ import {
 	resolveLength,
 	sharesBorderRow,
 	type StyleGroup,
-	toCellLength,
 } from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {
@@ -76,6 +75,7 @@ import {
 	getMathBox,
 	getOverflowClipRect,
 	getPositionedClip,
+	getRelativeOffset,
 	getRun,
 	hasItemParent,
 	hoistedToLayer,
@@ -166,8 +166,8 @@ interface PaintStyle {
 	// An atomic inline or a box out of flow, which an ancestor's text
 	// decoration does not reach.
 	undecorated: boolean;
-	shiftX: number;
-	shiftY: number;
+	// The left and top of a relatively positioned box, or "".
+	offset: string;
 	contentInsetX: number;
 	contentInsetY: number;
 	// What else the painter reads from the element's style, so two paint
@@ -381,22 +381,6 @@ function readPaintStyle(element: Element): PaintStyle {
 		// takes the element's own color, as a border's currentcolor does.
 		outlineColor = hasColor ? CSSValues.numberFromCSSColor(outline) : fg;
 	}
-	let shiftX = 0;
-	let shiftY = 0;
-	if (getComputedValue(element, "position") === "relative") {
-		const left = toCellLength(
-			CSSValues.parseSignedUnitValue(getComputedValue(element, "left")),
-			false,
-			element,
-		);
-		const top = toCellLength(
-			CSSValues.parseSignedUnitValue(getComputedValue(element, "top")),
-			true,
-			element,
-		);
-		shiftX = typeof left === "number" ? left : 0;
-		shiftY = typeof top === "number" ? top : 0;
-	}
 	const gradient = getGradient(element);
 	const model = getBoxModel(element);
 	return {
@@ -427,8 +411,9 @@ function readPaintStyle(element: Element): PaintStyle {
 		textTransform: getComputedValue(element, "text-transform"),
 		whiteSpace: getWhiteSpace(element),
 		tabSize: getTabSize(element),
-		shiftX,
-		shiftY,
+		offset: getComputedValue(element, "position") === "relative"
+			? `${getComputedValue(element, "left")} ${getComputedValue(element, "top")}`
+			: "",
 		cell: {
 			...text,
 			// A gradient gives every cell its own background, so naming one
@@ -2310,9 +2295,11 @@ function getShift(painter: Painter, container: Element, node: Node): Origin {
 		ancestor !== null && ancestor !== container;
 		ancestor = flatParentElement(ancestor)
 	) {
-		const style = getPaintStyle(painter, ancestor);
-		x += style.shiftX;
-		y += style.shiftY;
+		if (getPaintStyle(painter, ancestor).offset !== "") {
+			const offset = getRelativeOffset(painter.layout, ancestor);
+			x += offset.x;
+			y += offset.y;
+		}
 	}
 	return x === 0 && y === 0 ? NO_SHIFT : {x, y};
 }
