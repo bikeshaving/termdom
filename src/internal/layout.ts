@@ -22,6 +22,7 @@ import {
 	readStyleAgain,
 	replayStyleReads,
 	resolveLength,
+	resolveLengths,
 	settleBeforeLayout,
 	type StyleGroup,
 	toCellLength,
@@ -945,7 +946,6 @@ function readMinMax(
 
 const INSET_EDGES = ["left", "top", "right", "bottom"] as const;
 
-const TRANSFORM_FUNCTION = /([a-z0-9]+)\(([^()]*)\)/gi;
 const LENGTH = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z]*|%)$/i;
 
 // The part of `translate` and `transform` that moves the box, which is the
@@ -961,15 +961,14 @@ function getTranslation(element: Element): Translation {
 	}
 	const translation = {x: 0, y: 0, xPercent: 0, yPercent: 0};
 	if (translates) {
-		const [x, y] = translate.trim().split(/\s+/);
+		const [x, y] = CSSValues.splitComponents(translate);
 		addTranslation(translation, element, x, false, "");
 		addTranslation(translation, element, y, true, "");
 	}
 
 	if (transforms) {
-		for (const [, name, args] of transform.matchAll(TRANSFORM_FUNCTION)) {
-			const values = args.split(",");
-			switch (name.toLowerCase()) {
+		for (const {name, args: values} of CSSValues.parseFunctionList(transform)) {
+			switch (name) {
 				case "translate":
 				case "translate3d":
 					addTranslation(translation, element, values[0], false, "");
@@ -1008,8 +1007,23 @@ function addTranslation(
 	vertical: boolean,
 	unit: string,
 ): void {
-	const match = LENGTH.exec((value ?? "").trim());
+	if (value === undefined) {
+		return;
+	}
+	const match = LENGTH.exec(value.trim());
 	if (match === null) {
+		const length = toCellLength(
+			CSSValues.parseSignedUnitValue(resolveLengths(element, value, vertical)),
+			vertical,
+			element,
+		);
+		const linear = typeof length === "number"
+			? {length, percent: 0}
+			: length?.math ? CSSValues.toLinearLength(length.math) : null;
+		if (linear !== null) {
+			translation[vertical ? "y" : "x"] += linear.length;
+			translation[vertical ? "yPercent" : "xPercent"] += linear.percent;
+		}
 		return;
 	}
 	const number = parseFloat(match[1]);

@@ -36,6 +36,7 @@ export interface ValueNode {
 	children?: {toArray(): ValueNode[]};
 	left?: ValueNode | null;
 	right?: ValueNode | null;
+	loc?: Span | null;
 }
 
 /** A rule, at-rule or declaration of a parsed stylesheet. */

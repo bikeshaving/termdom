@@ -129,7 +129,7 @@ function getCSSTimeMs(token: string): number | null {
 
 // Whitespace inside parentheses separates a function's own arguments,
 // not components.
-function splitComponents(value: string): string[] {
+export function splitComponents(value: string): string[] {
 	const components: string[] = [];
 	let depth = 0;
 	let start = 0;
@@ -148,6 +148,25 @@ function splitComponents(value: string): string[] {
 		}
 	}
 	return components;
+}
+
+/** The functions a value lists, each with its arguments as written. */
+export function parseFunctionList(
+	value: string,
+): Array<{name: string; args: string[]}> {
+	const functions: Array<{name: string; args: string[]}> = [];
+	for (const {type, name, loc} of getCSSValueChildren(value) ?? []) {
+		if (type === "Function" && name && loc) {
+			const text = value.slice(loc.start.offset, loc.end.offset);
+			functions.push({
+				name: toASCIILowercase(name),
+				args: splitCommaList(
+					text.slice(name.length + 1, text.endsWith(")") ? -1 : undefined),
+				),
+			});
+		}
+	}
+	return functions;
 }
 
 function splitCommaList(value: string): string[] {
@@ -2959,6 +2978,43 @@ export function resolvePercentage(
 	return value.math
 		? resolveLengthMath(value.math, basis)
 		: (value.percentage / 100) * basis;
+}
+
+/**
+ * A length plus a share of a basis, as a percentage. Null for a min() or
+ * max() that waits for the basis, which is no one sum of the two.
+ */
+export function toLinearLength(
+	math: LengthMath,
+): {length: number; percent: number} | null {
+	switch (math.type) {
+		case "linear":
+			return {length: math.length, percent: math.percent};
+		case "scale": {
+			const term = toLinearLength(math.term);
+			return term &&
+				{
+					length: term.length * math.factor,
+					percent: term.percent * math.factor,
+				};
+		}
+		case "sum": {
+			const total = {length: 0, percent: 0};
+			for (const term of math.terms) {
+				const linear = toLinearLength(term);
+				if (linear === null) {
+					return null;
+				}
+				total.length += linear.length;
+				total.percent += linear.percent;
+			}
+			return total;
+		}
+		default:
+			return hasPercent(math)
+				? null
+				: {length: resolveLengthMath(math, 0), percent: 0};
+	}
 }
 
 function hasPercent(math: LengthMath): boolean {

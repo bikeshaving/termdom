@@ -90,3 +90,35 @@ test("a menu translated off screen opens when its transform is cleared", async (
 	expect(screenRow(terminal, 0)).toBe("page");
 	dom.dispose();
 });
+
+test("a translation written with math functions moves the box", async () => {
+	const cases: Array<[style: string, left: number, top: number]> = [
+		["transform: translate(calc(-1 * 0px), calc(-1 * (1rem)))", 8, -16],
+		["transform: translateY(calc(-1 * 1rem))", 8, -16],
+		["transform: translateX(calc(100% + 8px))", 56, 0],
+		["transform: translateX(calc(-1 * (100% - 8px) / 2))", -8, 0],
+		["transform: translate(min(16px, 3rem), max(1rem, 8px))", 24, 16],
+		["transform: translateX(calc(1ch + 8px))translateY(calc(16px))", 24, 16],
+		["transform: rotate(calc(1deg * 5)) translateX(calc(2 * 8px))", 24, 0],
+		["translate: calc(1rem + 8px) calc(2 * 16px)", 32, 32],
+		[
+			"--up: 1rem; transform: translate(calc(-1 * var(--none, 0px)), calc(-1 * (var(--up))))",
+			8,
+			-16,
+		],
+	];
+	for (const [style, left, top] of cases) {
+		const dom = new TermDOM({
+			html:
+				"<!DOCTYPE html><html><body style=\"margin: 0\"><div id=box style=\"" +
+				`position: absolute; left: 8px; top: 0; width: 40px; ${style}">B</div>` +
+				"</body></html>",
+			transport: new MockProcess({cols: 40, rows: 6}).transport,
+			cellSize: {width: 8, height: 16},
+		});
+		await nextFrame(dom);
+		const rect = dom.document.getElementById("box")!.getBoundingClientRect();
+		expect([style, rect.left, rect.top]).toEqual([style, left, top]);
+		dom.dispose();
+	}
+});
