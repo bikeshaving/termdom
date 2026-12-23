@@ -14647,6 +14647,8 @@ interface CustomElementRegistrySlots {
 	scoped: boolean;
 	definitions: CustomElementDefinition[];
 	definitionIsRunning: boolean;
+	// The document of the window whose registry this is.
+	windowDocument: Document | null;
 	whenDefined: Map<
 		string,
 		{
@@ -14667,6 +14669,7 @@ class CustomElementRegistry {
 		slots.scoped = !internalConstruction;
 		slots.definitions = [];
 		slots.definitionIsRunning = false;
+		slots.windowDocument = null;
 		slots.whenDefined = new Map<
 			string,
 			{
@@ -14788,7 +14791,7 @@ class CustomElementRegistry {
 		} else {
 			known.push(definition);
 		}
-		const document = getCurrentDocument();
+		const document = slots.windowDocument ?? getCurrentDocument();
 		for (const candidate of shadowIncludingInclusiveDescendants(document)) {
 			if (getNodeType(candidate) !== ELEMENT_NODE) {
 				continue;
@@ -43540,13 +43543,16 @@ export class Window extends EventTarget {
 	// is defined on the object, and node:vm makes a field defined on a
 	// realm's global read-only, which a frame's window is.
 	declare readonly document: Document;
-	constructor(document: Document) {
+	constructor(document: Document, framed = false) {
 		super();
 		this.document = document;
 		// Attaching a document gives it a defaultView, and the attached
 		// document is the one bare node constructors use.
 		const documentSlots = _(document);
 		documentSlots.extra.defaultView = this;
+		if (documentSlots.registry !== null) {
+			_(documentSlots.registry).windowDocument = document;
+		}
 		// A document parsed before it had a window had nowhere to put its
 		// body's window handlers.
 		const body = document.body as unknown as Element | null;
@@ -43555,8 +43561,8 @@ export class Window extends EventTarget {
 				handlerAttributeChanged(body!, attribute.name, attribute.value);
 			}
 		}
-		// A frame's window is its realm's, and leaves the top window's be.
-		if (getActiveRealm() === null) {
+		// A frame's window leaves the top window's be.
+		if (!framed && getActiveRealm() === null) {
 			ambientDocument = document;
 		}
 		const slots = _(this);

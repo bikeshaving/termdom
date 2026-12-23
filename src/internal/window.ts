@@ -140,7 +140,7 @@ export function buildWindow(
 ): Window {
 	let window: Record<string, unknown>;
 	if (realm === null) {
-		window = new Window(document) as unknown as Record<string, unknown>;
+		window = new Window(document, framed) as unknown as Record<string, unknown>;
 	} else {
 		// The window keeps the prototype it is built with under its named
 		// properties, so it takes the realm's first.
