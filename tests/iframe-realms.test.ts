@@ -9,6 +9,9 @@
  * where it has none, a frame shares its parent's realm, as these tests
  * check too.
  */
+import {spawn} from "node:child_process";
+import {fileURLToPath} from "node:url";
+
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
@@ -473,3 +476,39 @@ test("an iframe in a document with no window has no document or window, and gain
 	expect((iframe.contentWindow as any).parent).toBe(dom.window);
 	dom.dispose();
 });
+
+const bun = (globalThis as {Bun?: unknown}).Bun === undefined
+	? null
+	: process.execPath;
+
+(bun === null ? test.skip : test)(
+	"without node:vm, a frame has a whole window with the engine's built-ins",
+	async () => {
+		const script = fileURLToPath(
+			new URL("./frame-without-vm.ts", import.meta.url),
+		);
+		const output = await new Promise<string>((resolve) => {
+			const child = spawn(
+				bun!,
+				[script],
+				{stdio: ["ignore", "pipe", "inherit"]},
+			);
+			let text = "";
+			child.stdout!.setEncoding("utf8");
+			child.stdout!.on("data", (chunk: string) => {
+				text += chunk;
+			});
+			child.on("close", () => resolve(text));
+		});
+		expect(JSON.parse(output)).toEqual({
+			realms: false,
+			builtins: true,
+			timers: "function",
+			parent: true,
+			frameElement: true,
+			document: true,
+			color: "block",
+			drawn: true,
+		});
+	},
+);
