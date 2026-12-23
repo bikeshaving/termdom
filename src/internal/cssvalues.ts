@@ -517,6 +517,12 @@ export function getColorAlpha(color: number): number {
 	return 1 - Math.floor(color / TRANSPARENCY_UNIT) / 127;
 }
 
+/** The color with its alpha multiplied by an opacity. */
+export function fadeColor(color: number, opacity: number): number {
+	const transparency = Math.round((1 - getColorAlpha(color) * opacity) * 127);
+	return transparency * TRANSPARENCY_UNIT + toCellColor(color & 0xffffff);
+}
+
 /** A color laid at its alpha over an opaque one. */
 export function blendColor(color: number, under: number): number {
 	const alpha = getColorAlpha(color);

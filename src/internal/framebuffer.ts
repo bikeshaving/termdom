@@ -1,4 +1,9 @@
-import {blendColor, getColorAlpha, TRANSPARENCY_UNIT} from "./cssvalues.ts";
+import {
+	blendColor,
+	getColorAlpha,
+	toCellColor,
+	TRANSPARENCY_UNIT,
+} from "./cssvalues.ts";
 import type {ColorDepth, Exchange} from "./exchange.ts";
 import {
 	decodePlaceholder,
@@ -1325,6 +1330,13 @@ export function setCaret(
 	context.caret = {col: x, row: y, shape, color};
 }
 
+interface Edges {
+	top?: unknown;
+	right?: unknown;
+	bottom?: unknown;
+	left?: unknown;
+}
+
 export function drawRect(
 	context: CellContext,
 	x: number,
@@ -1332,8 +1344,8 @@ export function drawRect(
 	width: number,
 	height: number,
 	background: number | null | undefined | "default" | "inverse",
-	strokes?: {top?: unknown; right?: unknown; bottom?: unknown; left?: unknown} |
-		null,
+	strokes?: Edges | null,
+	border?: Edges | null,
 ): void {
 	if (background == null) {
 		return;
@@ -1403,9 +1415,20 @@ export function drawRect(
 	const style: CellStyle = background === "inverse"
 		? {inverse: true}
 		: {bg: background === "default" ? 0 : background};
+	const translucent =
+		typeof background === "number" && background >= TRANSPARENCY_UNIT;
 
 	for (let row = y; row < y + height; row++) {
 		for (let col = x; col < x + width; col++) {
+			// An edge the box strokes shows its own line and not what is under it.
+			const stroked =
+				(row === y && border?.top && !strokes?.top) ||
+				(row === y + height - 1 && border?.bottom && !strokes?.bottom) ||
+				(col === x && border?.left && !strokes?.left) ||
+				(col === x + width - 1 && border?.right && !strokes?.right);
+			if (translucent && !stroked && tintCell(context, row, col, background)) {
+				continue;
+			}
 			setCell(context, row, col, " ", style);
 		}
 	}
@@ -1788,6 +1811,46 @@ function blendOntoCell(
 		return blendColor(color, context.backdrop);
 	}
 	return getColorAlpha(color) < 0.5 ? 0 : color & COLOR_MASK;
+}
+
+// Lays a translucent color over a cell and the glyph in it. False where
+// there is no glyph to keep, or the colors to blend with are not known.
+function tintCell(
+	context: CellContext,
+	row: number,
+	col: number,
+	color: number,
+): boolean {
+	const index = getGuardedWriteIndex(context, row, col);
+	if (index < 0) {
+		return true;
+	}
+	const grid = context.grid;
+	const cluster = grid.cluster[index];
+	// An image's placeholder names the image in its color.
+	if (cluster === 0 || isPlaceholderChar(cluster)) {
+		return false;
+	}
+	const under = grid.bg[index] || context.backdrop;
+	if (under === null) {
+		return false;
+	}
+	// No terminal is asked for its default foreground, which stands out from
+	// its background.
+	const over = grid.fg[index] || getContrastingColor(under);
+	const inverse = (grid.attrs[index] & ATTR.Inverse) !== 0;
+	grid.attrs[index] &= ~ATTR.Inverse;
+	grid.bg[index] = blendColor(color, inverse ? over : under) & COLOR_MASK;
+	grid.fg[index] = blendColor(color, inverse ? under : over) & COLOR_MASK;
+	return true;
+}
+
+function getContrastingColor(color: number): number {
+	const luma =
+		((color >> 16) & 0xff) * 0.299 +
+		((color >> 8) & 0xff) * 0.587 +
+		(color & 0xff) * 0.114;
+	return toCellColor(luma < 128 ? 0xffffff : 0);
 }
 
 function setBorderCell(

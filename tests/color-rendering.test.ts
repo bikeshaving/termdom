@@ -772,3 +772,111 @@ test("a relative color is declared as the color it comes to, or not at all", asy
 	expect(div.style.color).toBe("rgba(16, 24, 39, 0.92)");
 	dom.dispose();
 });
+
+test("a translucent fill tints the text it covers", async () => {
+	const cases: Array<[
+		page: string,
+		cover: string,
+		text: string,
+		fg: number,
+		bg: number,
+	]> = [
+		[
+			"background: #fff; color: #c80000",
+			"rgba(0, 0, 0, 0.5)",
+			"p",
+			0x650000,
+			0x808080,
+		],
+		[
+			"background: #fff; color: #c80000",
+			"#000; opacity: 0.5",
+			"p",
+			0x650000,
+			0x808080,
+		],
+		[
+			"background: #fff; color: #c80000",
+			"#000; opacity: 50%",
+			"p",
+			0x650000,
+			0x808080,
+		],
+		["background: #fff; color: #c80000", "#000", " ", -1, 0],
+		// The terminal's own colors: its background, and what stands out on it.
+		["", "rgba(0, 0, 0, 0.5)", "p", 0, 0x808080],
+	];
+	const at = (terminal: MockProcess) => {
+		const cell = (terminal as any).terminal.buffer.active.getLine(0).getCell(0);
+		return {
+			text: cell.getChars() || " ",
+			fg: cell.isFgRGB() ? cell.getFgColor() : -1,
+			bg: cell.isBgRGB() ? cell.getBgColor() : -1,
+		};
+	};
+	const near = (a: number, b: number) => [16, 8, 0].every((shift) =>
+		Math.abs(((a >> shift) & 0xff) - ((b >> shift) & 0xff)) <= 3);
+	for (const [page, cover, text, fg, bg] of cases) {
+		const terminal = new MockProcess({cols: 20, rows: 3});
+		scriptReplies(terminal, [
+			{ask: "\x1b]11;?\x1b\\", reply: "\x1b]11;rgb:ffff/ffff/ffff\x1b\\"},
+		]);
+		const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
+		dom.document.body.innerHTML =
+			`<div style="${page}">page</div>` +
+			`<div style="position: fixed; inset: 0; background: ${cover}"></div>`;
+		await dom.attach();
+		await nextFrame(dom);
+		const cell = at(terminal);
+		expect([cover, cell.text]).toEqual([cover, text]);
+		expect([cover, near(cell.bg, bg), cell.bg.toString(16)])
+			.toEqual([cover, true, cell.bg.toString(16)]);
+		if (text !== " ") {
+			expect([cover, near(cell.fg, fg), cell.fg.toString(16)])
+				.toEqual([cover, true, cell.fg.toString(16)]);
+		}
+		dom.dispose();
+	}
+});
+
+test("opacity fades the backgrounds of what the box holds, and changes with it", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 3});
+	const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
+	dom.document.body.innerHTML =
+		"<div style=\"background: #fff; color: #000\">page text</div>" +
+		"<div id=outer style=\"position: absolute; top: 0; left: 0; opacity: 0.5\">" +
+		"<div style=\"background: #000; color: #fff; opacity: 0.5; width: 6ch\">" +
+		"in</div></div>";
+	await nextFrame(dom);
+	const read = () => [0, 5].map((col) => backgroundAt(terminal, 0, col) & 0xff);
+	// A quarter of black over white.
+	for (const channel of read()) {
+		expect(Math.abs(channel - 0xbf)).toBeLessThanOrEqual(3);
+	}
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("inge text");
+
+	dom.document.getElementById("outer")!.style.opacity = "1";
+	await nextFrame(dom);
+	for (const channel of read()) {
+		expect(Math.abs(channel - 0x80)).toBeLessThanOrEqual(3);
+	}
+	dom.dispose();
+});
+
+test("a fixed box repaints when the opacity of what holds it changes", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div id=box>box<b style=\"position: fixed; bottom: 0; left: 0\">fixed</b></div>";
+	await nextFrame(dom);
+	const last = () => terminal.getPlainText().split("\n")[3]?.trimEnd() ?? "";
+	expect(last()).toBe("fixed");
+	const box = dom.document.getElementById("box")!;
+	box.style.opacity = "0";
+	await nextFrame(dom);
+	expect(last()).toBe("");
+	box.style.opacity = "0.5";
+	await nextFrame(dom);
+	expect(last()).toBe("fixed");
+	dom.dispose();
+});

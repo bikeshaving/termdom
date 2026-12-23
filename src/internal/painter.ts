@@ -23,6 +23,7 @@ import {
 } from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {
+	flatIsConnected,
 	flatParentElement,
 	flowContent,
 	forEachHighlightedText,
@@ -107,6 +108,11 @@ function resolveFontWeight(weight: string): {bold: boolean; dim: boolean} {
 	return {bold: number >= 600, dim: number <= 300};
 }
 
+function parseOpacity(value: string): number {
+	const opacity = parseFloat(value) / (value.endsWith("%") ? 100 : 1);
+	return Number.isNaN(opacity) ? 1 : Math.min(1, Math.max(0, opacity));
+}
+
 // Canvas is the terminal's own background. Highlight is inverse.
 function getBackgroundFill(
 	value: string,
@@ -139,10 +145,10 @@ const paintStyles = new WeakMap<object, PaintStyle>();
 interface PaintStyle {
 	display: string;
 	visible: boolean;
-	// opacity: 0, which draws nothing of the box or what it holds, though
-	// they keep their place and take pointer events. A terminal cell has no
-	// partial opacity, so any other value draws whole.
-	transparent: boolean;
+	// 0 draws nothing of the box or what it holds, though they keep their
+	// place and take pointer events. Between 0 and 1 it fades their
+	// backgrounds, and their text and lines draw whole.
+	opacity: number;
 	fg: number | undefined;
 	bg: number | undefined;
 	fill: number | "default" | "inverse" | null;
@@ -408,7 +414,7 @@ function readPaintStyle(element: Element): PaintStyle {
 			isAtomicInline(getDeclaredDisplay(element) as Display) ||
 			/^(absolute|fixed)$/.test(getComputedValue(element, "position")),
 		visible: getComputedValue(element, "visibility") === "visible",
-		transparent: parseFloat(getComputedValue(element, "opacity")) === 0,
+		opacity: parseOpacity(getComputedValue(element, "opacity")),
 		fg,
 		bg,
 		fill,
@@ -664,9 +670,8 @@ export class Painter {
 	// Where this frame painted each text, for the overflow markers drawn
 	// after it, which would otherwise ask layout to place it again.
 	paintedText: Map<Text, TextFragment[]>;
-	// Whether each layer member looked up in this frame has an ancestor
-	// with opacity: 0.
-	inTransparent: Map<Element, boolean>;
+	// Each element's opacity under its ancestors', as looked up this frame.
+	opacities: Map<Element, number>;
 	decorated: Map<Element, CellStyle>;
 	// What the document's selection holds this frame, when it holds any.
 	selectedRange: Range | null;
@@ -700,7 +705,7 @@ export class Painter {
 		this.highlightedText = createHighlightRuns(64);
 		this.highlightStyles = new Map();
 		this.paintedText = new Map();
-		this.inTransparent = new Map();
+		this.opacities = new Map();
 		this.decorated = new Map();
 		this.selectedRange = null;
 		this.rects = [];
@@ -822,7 +827,7 @@ export function scrollShiftCarriesPaint(
 		around.add(box);
 	}
 	for (const positioned of layout.positionedElements) {
-		if (around.has(positioned) || !positioned.isConnected) {
+		if (around.has(positioned) || !flatIsConnected(positioned)) {
 			continue;
 		}
 		let inside = false;
@@ -919,7 +924,7 @@ export function resolveDocumentScrollBand(
 
 export function paint(painter: Painter, ctx: CellContext): void {
 	clearMap(painter.paintedText);
-	clearMap(painter.inTransparent);
+	clearMap(painter.opacities);
 	clearMap(painter.decorated);
 	clearMap(painter.highlightStyles);
 	// A frame with no rows to paint, one asked for in case input changed
@@ -1169,7 +1174,8 @@ function renderContextLayers(
 	const paintMember = (element: Element) => {
 		// A layer member paints from its stacking context, not through its
 		// ancestors, so one inside a transparent ancestor is skipped here.
-		if (isInTransparent(painter, element)) {
+		const parent = flatParentElement(element);
+		if (parent !== null && getOpacity(painter, parent) === 0) {
 			return;
 		}
 		const previousClip = ctx.clipRect;
@@ -1232,17 +1238,17 @@ function renderContextLayers(
 	}
 }
 
-function isInTransparent(painter: Painter, element: Element): boolean {
-	let known = painter.inTransparent.get(element);
-	if (known === undefined) {
+// The element's opacity under those of its flat tree ancestors.
+function getOpacity(painter: Painter, element: Element): number {
+	let opacity = painter.opacities.get(element);
+	if (opacity === undefined) {
 		const parent = flatParentElement(element);
-		known =
-			parent !== null &&
-			(getPaintStyle(painter, parent).transparent ||
-				isInTransparent(painter, parent));
-		painter.inTransparent.set(element, known);
+		opacity =
+			getPaintStyle(painter, element).opacity *
+			(parent === null ? 1 : getOpacity(painter, parent));
+		painter.opacities.set(element, opacity);
 	}
-	return known;
+	return opacity;
 }
 
 // The element's text cell under the lines its ancestors draw through it
@@ -1252,6 +1258,10 @@ function getDecoratedCell(painter: Painter, element: Element): CellStyle {
 	if (cell === undefined) {
 		const style = getPaintStyle(painter, element);
 		cell = style.cell;
+		// The text sits on what its box's faded fill left.
+		if (cell.bg !== undefined && getOpacity(painter, element) < 1) {
+			cell = {...cell, bg: undefined};
+		}
 		const parent = style.undecorated ? null : flatParentElement(element);
 		if (parent !== null) {
 			const over = getDecoratedCell(painter, parent);
@@ -1379,7 +1389,7 @@ function paintBlock(
 		return;
 	}
 	const style = getPaintStyle(painter, element);
-	if (style.display === "none" || style.transparent) {
+	if (style.display === "none" || style.opacity === 0) {
 		return;
 	}
 	const rect: Rect = {
@@ -1661,7 +1671,7 @@ function paintNodes(
 		// and the inline box answers for itself as it paints.
 		if (getNodeType(owner) === owner.ELEMENT_NODE) {
 			const style = getPaintStyle(painter, owner as Element);
-			if (style.transparent && style.display !== "inline") {
+			if (style.opacity === 0 && style.display !== "inline") {
 				continue;
 			}
 		}
@@ -1811,6 +1821,8 @@ function paintBox(
 		const joined = fragments.length === 1 && style.border !== null
 			? getJoinedSides(element, style.border)
 			: null;
+		const fill = style.field ? getFieldBackground(element) : style.fill;
+		const opacity = getOpacity(painter, element);
 		for (const fragment of fragments) {
 			drawRect(
 				ctx,
@@ -1818,8 +1830,11 @@ function paintBox(
 				Math.round(fragment.top),
 				Math.round(fragment.width),
 				Math.round(fragment.height),
-				style.field ? getFieldBackground(element) : style.fill,
+				typeof fill === "number" && fill !== 0 && opacity < 1
+					? CSSValues.fadeColor(fill, opacity)
+					: fill,
 				joined,
+				fragments.length === 1 ? style.border : null,
 			);
 		}
 	}
@@ -2140,7 +2155,7 @@ function paintInline(
 	ctx: CellContext,
 ): void {
 	const style = getPaintStyle(painter, element);
-	if (style.display === "none" || style.transparent) {
+	if (style.display === "none" || style.opacity === 0) {
 		return;
 	}
 	const fragments = run.boxes.get(element) ?? [];
@@ -2237,7 +2252,7 @@ function paintAtomic(
 	ctx: CellContext,
 ): void {
 	const style = getPaintStyle(painter, element);
-	if (style.display === "none" || style.transparent) {
+	if (style.display === "none" || style.opacity === 0) {
 		return;
 	}
 	paintBox(painter, element, style, [rect], rect, ctx);
