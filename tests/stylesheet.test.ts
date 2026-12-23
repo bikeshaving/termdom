@@ -552,8 +552,11 @@ timed(
 		};
 		time(true);
 		time(false);
-		// Each sheet must not restyle the whole tree.
-		expect(time(true)).toBeLessThan(5 * Math.max(time(false), 1));
+		// Each sheet must not restyle the whole tree. The best of a few runs,
+		// as one run can hold a pause that is not the engine's.
+		const best = (pieces: boolean): number =>
+			Math.min(...Array.from({length: 4}, () => time(pieces)));
+		expect(best(true)).toBeLessThan(5 * Math.max(best(false), 1));
 	},
 );
 
