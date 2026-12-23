@@ -468,6 +468,29 @@ test("a box clipped by a scroller shows the placeholders of the rows it shows", 
 	},
 );
 
+// A 3x3 image challenge sends one image and shows a ninth of it in each
+// tile: a clipping box with the whole image, moved up and left in it.
+test("an image moved in a clipping tile by percentages shows that part of it", async () => {
+	const tile = (row: number, col: number) =>
+		`<div style="overflow: hidden; position: relative; width: 16px; height: 32px; transform: scale(1)">` +
+		`<img src="${BANDS}" style="position: relative; width: 300%; height: 300%; top: -${row}00%; left: -${col}00%"></div>`;
+	const {dom, terminal} = await mount(
+		[tile(0, 0), tile(1, 0), tile(1, 2)].join(""),
+		{cellSize: {width: 8, height: 16}},
+	);
+	await loaded(dom);
+	expect(
+		[0, 2, 4].map((top) =>
+			[[0, 0], [1, 1]].map(([col, row]) => cell(terminal, col, top + row).char),
+		),
+	).toEqual([
+		[getPlaceholder(0, 0), getPlaceholder(1, 1)],
+		[getPlaceholder(2, 0), getPlaceholder(3, 1)],
+		[getPlaceholder(2, 4), getPlaceholder(3, 5)],
+	]);
+	dom.dispose();
+});
+
 test("in fewer than 24-bit colors an image draws in cells", async () => {
 	const {dom, terminal, output} =
 		await mount(`<img src="${BANDS}">`, {colorDepth: "256"});

@@ -320,3 +320,88 @@ test("an element in a display:none subtree keeps no scroll offset it is given", 
 	expect(scroller.checkVisibility()).toBe(false);
 	dom.dispose();
 });
+
+// Where the terminal shows `text`.
+function findText(terminal: MockProcess, text: string): string {
+	const buffer = (terminal as any).terminal.buffer.active;
+	for (let row = 0; row < 12; row++) {
+		const col =
+			buffer.getLine(row)?.translateToString(true).indexOf(text) ?? -1;
+		if (col >= 0) {
+			return `${col},${row}`;
+		}
+	}
+	return "none";
+}
+
+const MOVED = "position:relative; left:20%; top:50%";
+const ATOMIC = "display:inline-block; width:3px; height:1px";
+for (const [name, content, at] of [
+	["text", `ab<i id="box" style="${MOVED}">X</i>`, "6,2"],
+	["text that starts its line", `<i id="box" style="${MOVED}">X</i>`, "4,2"],
+	["an inline-block", `ab<b id="box" style="${ATOMIC}; ${MOVED}">X</b>`, "6,2"],
+	[
+		"an inline-block that starts its line",
+		`<b id="box" style="${ATOMIC}; ${MOVED}">X</b>`,
+		"4,2",
+	],
+	[
+		"an inline-block in a moved inline",
+		`<i style="${MOVED}">ab<b id="box" style="${ATOMIC}; position:relative; left:1px">X</b></i>`,
+		"7,2",
+	],
+	[
+		"a box in an inline-block, by that box's size",
+		`ab<b style="display:inline-block; width:10px; height:2px">cd<b id="box" style="${ATOMIC}; position:relative; left:50%; top:50%">X</b></b>`,
+		"9,1",
+	],
+	[
+		"a calc() with a percentage",
+		`ab<i id="box" style="position:relative; left:calc(20% - 1px); top:calc(50% - 1px)">X</i>`,
+		"5,1",
+	],
+]) {
+	test(`percentages in left and top move ${name}, and its rect with it`, async () => {
+		const terminal = new MockProcess({cols: 40, rows: 12});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML = `<div style="width:20px; height:4px">${content}</div>`;
+		await nextFrame(dom);
+		const box = dom.document.getElementById("box")!;
+		const rect = box.getBoundingClientRect();
+		expect(findText(terminal, "X")).toBe(at);
+		expect(`${rect.x},${rect.y}`).toBe(at);
+		expect(dom.document.elementFromPoint(rect.x, rect.y)).toBe(box);
+		dom.dispose();
+	});
+}
+
+test("a percentage top is of a definite height alone, and follows the box it is of", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		`<div style="width:20px"><i style="${MOVED}">X</i></div>`;
+	await nextFrame(dom);
+	expect(findText(terminal, "X")).toBe("4,0");
+	const block = dom.document.querySelector("div")!;
+	block.style.height = "4px";
+	await nextFrame(dom);
+	expect(findText(terminal, "X")).toBe("4,2");
+	block.style.width = "10px";
+	block.style.height = "8px";
+	await nextFrame(dom);
+	expect(findText(terminal, "X")).toBe("2,4");
+	dom.dispose();
+});
+
+test("a relatively positioned link in a line is hit where it is", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		`<p style="margin:0">see <a href="#x" style="position:relative">this</a> page</p>`;
+	await nextFrame(dom);
+	const link = dom.document.querySelector("a")!;
+	expect(dom.document.elementFromPoint(3, 0)?.localName).toBe("p");
+	expect(dom.document.elementFromPoint(4, 0)).toBe(link);
+	expect(dom.document.elementFromPoint(7, 0)).toBe(link);
+	dom.dispose();
+});

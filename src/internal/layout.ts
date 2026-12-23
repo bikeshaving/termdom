@@ -6496,7 +6496,7 @@ function getBreakResultTextIndex(
 }
 
 // Children are probed in REVERSE tree order (last-painted wins).
-// Positioned and isolated children are skipped. Their context probes them.
+// Children that paint in a layer are skipped. Their context probes them.
 function hitTestInFlow(
 	layout: Layout,
 	element: Element,
@@ -6534,10 +6534,15 @@ function hitTestInFlow(
 			) {
 				return null;
 			}
-			// A box measured on a line is covered by the line's extent. With no
-			// extent counted in document rows, nothing is ruled out.
+			// A box measured on a line is covered by the line's extent, but for
+			// one that relative positioning moves, or an inline that may hold
+			// one. With no extent counted in document rows, nothing is ruled out.
+			const onLine =
+				getLayoutDisplay(element) !== "inline" &&
+				getPosition(element) !== "relative";
 			const node = unscrolledAbove
-				? getLayoutNode(layout, element) ?? getBox(layout, element)?.layoutNode
+				? getLayoutNode(layout, element) ??
+				(onLine ? getBox(layout, element)?.layoutNode : undefined)
 				: undefined;
 			const extent = node ? paintExtent(node, layout.initialBlock) : undefined;
 			if (extent !== undefined && (y < extent.top || y >= extent.bottom)) {
@@ -6569,9 +6574,7 @@ function hitTestInFlow(
 		if (getNodeType(child) !== 1) {
 			continue;
 		}
-		if (
-			isPositioned(child as Element) || hoistedToLayer(layout, child as Element)
-		) {
+		if (hoistedToLayer(layout, child as Element)) {
 			continue;
 		}
 		children.push(child as Element);
@@ -6606,7 +6609,6 @@ function hitTestFloats(
 		const child = content[index];
 		if (
 			getNodeType(child) !== child.ELEMENT_NODE ||
-			isPositioned(child as Element) ||
 			hoistedToLayer(layout, child as Element)
 		) {
 			continue;
@@ -11194,6 +11196,125 @@ function getRunOrigin(
 	return position;
 }
 
+// Whether a percentage of the element's height resolves (css2 §10.5).
+function hasDefiniteHeight(element: Element): boolean {
+	const height = getComputedValue(element, "height");
+	if (CSSValues.parseUnitValue(height) === null) {
+		return false;
+	}
+	if (!height.includes("%") || isOutOfFlow(element)) {
+		return true;
+	}
+	const parent = getBoxParentElement(element);
+	return parent === null || hasDefiniteHeight(parent);
+}
+
+// The content box as the solver sized it, before it snapped to cells.
+function getUnsnappedContentSize(
+	layout: Layout,
+	element: Element,
+): {width: number; height: number} | null {
+	const node = layout.nodeMap.get(element);
+	if (node === undefined || getMaskedEdges(element).length > 0) {
+		return layout.contentRect(element);
+	}
+	const {border} = node.style;
+	const {result} = node;
+	return {
+		width:
+			result.width -
+			border.left -
+			border.right -
+			result.paddingLeft -
+			result.paddingRight,
+		height:
+			result.height -
+			border.top -
+			border.bottom -
+			result.paddingTop -
+			result.paddingBottom,
+	};
+}
+
+/**
+ * How far `left` and `top` move a relatively positioned box in a run, in
+ * cells. A percentage is of the content box of the block or atomic inline
+ * around it, and of a height that is not definite is zero (css2 §9.4.3).
+ */
+export function getRelativeOffset(
+	layout: Layout,
+	element: Element,
+): {x: number; y: number} {
+	const left = toCellLength(
+		CSSValues.parseSignedUnitValue(getComputedValue(element, "left")),
+		false,
+		element,
+	);
+	const top = toCellLength(
+		CSSValues.parseSignedUnitValue(getComputedValue(element, "top")),
+		true,
+		element,
+	);
+	const offset = {
+		x: typeof left === "number" ? left : 0,
+		y: typeof top === "number" ? top : 0,
+	};
+	const leftPercent = left !== null && typeof left === "object" ? left : null;
+	const topPercent = top !== null && typeof top === "object" ? top : null;
+	if (leftPercent === null && topPercent === null) {
+		return offset;
+	}
+	let block = getBoxParentElement(element);
+	while (block !== null && getLayoutDisplay(block) === "inline") {
+		block = getBoxParentElement(block);
+	}
+	const content = block && getUnsnappedContentSize(layout, block);
+	if (!content) {
+		return offset;
+	}
+	if (leftPercent !== null) {
+		offset.x = Math.round(
+			CSSValues.resolvePercentage(leftPercent, content.width),
+		);
+	}
+	if (topPercent !== null && hasDefiniteHeight(block!)) {
+		offset.y = Math.round(
+			CSSValues.resolvePercentage(topPercent, content.height),
+		);
+	}
+	return offset;
+}
+
+// How far relative positioning moves a node in the run `runHead` heads,
+// from the boxes between it and the run's container. A head the run's
+// layout node is styled from is moved by that node.
+function getRunShift(
+	layout: Layout,
+	node: Node,
+	runHead: Node,
+	runNode: LayoutNode,
+): {x: number; y: number} {
+	const anonymous = layout.anonymousBoxes.get(runNode);
+	const end = anonymous === undefined || anonymous.styledFrom === runHead
+		? runHead
+		: anonymous.container;
+	const shift = {x: 0, y: 0};
+	for (
+		let ancestor = getNodeType(node) === node.ELEMENT_NODE
+			? (node as Element)
+			: flatParentElement(node);
+		ancestor !== null && ancestor !== end;
+		ancestor = flatParentElement(ancestor)
+	) {
+		if (getPosition(ancestor) === "relative") {
+			const offset = getRelativeOffset(layout, ancestor);
+			shift.x += offset.x;
+			shift.y += offset.y;
+		}
+	}
+	return shift;
+}
+
 // Three depths, only the first direct. The box heads its own run (ask
 // the flex tree); it is a MEMBER of a run headed elsewhere, whose
 // segment.x is run-relative and must be anchored at the head's
@@ -11312,11 +11433,13 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 		const {x, y} = getDocumentPosition(layout, element, ownLayoutNode);
 		return new layout.domRect(x, y, target.segment.width, height);
 	}
+	const shift = getRunShift(layout, element, runHead, headLayoutNode);
 	return new layout.domRect(
 		originX +
 		getLineStart(alignContainer, breakResult, target.line) +
-			target.segment.x,
-		originY + target.line.y + target.segment.dy,
+			target.segment.x +
+			shift.x,
+		originY + target.line.y + target.segment.dy + shift.y,
 		target.segment.width,
 		height,
 	);
@@ -12172,34 +12295,9 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 	containerY += accumulatedOffsetY;
 	breakResult = currentBreakResult;
 
-	// position:relative on a run member shifts its painted fragments. The
-	// box-less ancestors up to the run head accumulate offsets.
-	for (
-		let ancestor = getNodeType(node) === node.ELEMENT_NODE
-			? (node as Element)
-			: flatParentElement(node);
-		ancestor && ancestor !== runHead && !layout.nodeMap.has(ancestor);
-		ancestor = flatParentElement(ancestor)
-	) {
-		if (getPosition(ancestor) === "relative") {
-			const left = toCellLength(
-				CSSValues.parseSignedUnitValue(getComputedValue(ancestor, "left")),
-				false,
-				ancestor,
-			);
-			const top = toCellLength(
-				CSSValues.parseSignedUnitValue(getComputedValue(ancestor, "top")),
-				true,
-				ancestor,
-			);
-			if (typeof left === "number") {
-				containerX += left;
-			}
-			if (typeof top === "number") {
-				containerY += top;
-			}
-		}
-	}
+	const shift = getRunShift(layout, node, runHead, layoutNode);
+	containerX += shift.x;
+	containerY += shift.y;
 
 	// Without the index every text node's lookup scanned every segment of
 	// its run. Painting a run of N boxes cost O(N^2) segment visits per
