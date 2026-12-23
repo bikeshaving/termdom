@@ -28386,6 +28386,37 @@ export function isInFlatTree(target: globalThis.Node): boolean {
 	}
 }
 
+/**
+ * Whether one of two flat siblings comes first. A pseudo-element is in no
+ * node tree, and a slot can list its nodes in an order of its own.
+ */
+export function isEarlierFlatSibling(
+	first: globalThis.Element,
+	second: globalThis.Element,
+): boolean {
+	const firstSlots = _((first as unknown as Element));
+	const secondSlots = _((second as unknown as Element));
+	if (firstSlots.pseudoHost != null || secondSlots.pseudoHost != null) {
+		const rank = ({pseudoHost, pseudoName}: Slots<Element>): number =>
+			pseudoHost == null
+				? 2
+				: pseudoName === "::marker" ? 0 : pseudoName === "::before" ? 1 : 3;
+		return rank(firstSlots) < rank(secondSlots);
+	}
+	const slot = firstSlots.assignedSlot;
+	if (slot !== null && slot === secondSlots.assignedSlot) {
+		const root = getRoot(slot);
+		if (isShadowRoot(root) && root.slotAssignment === "manual") {
+			const {assignedNodes} = _(slot).extra;
+			return assignedNodes.indexOf(first as unknown as Slottable) <
+				assignedNodes.indexOf(second as unknown as Slottable);
+		}
+	}
+	return (first.compareDocumentPosition(second) &
+		DOCUMENT_POSITION_FOLLOWING) !==
+		0;
+}
+
 // The flat-tree hops: shadow content in its slot's place, and
 // pseudo-element nodes among the children they belong beside. Neither is
 // a link a node stores, so each hop computes its result. The engine

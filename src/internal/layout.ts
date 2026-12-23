@@ -50,6 +50,7 @@ import {
 	getUnslotCount,
 	isConnectedNode,
 	isDocumentElement,
+	isEarlierFlatSibling,
 	isInFlatTree,
 	isModalDialog,
 	isShadowIncludingAncestor,
@@ -9380,8 +9381,9 @@ export function takeDamageBands(
 	for (let index = 0; index < damage.length; index++) {
 		addRows(rows, offset, damage[index][0], damage[index][1], damage[index][2]);
 	}
+	let stuck: Map<Element, Element[]> | null = null;
 	for (const [element, key] of layout.restyledForPaint) {
-		if (!element.isConnected) {
+		if (!flatIsConnected(element)) {
 			continue;
 		}
 		const same = key === null ? false : paintsAsBefore(element, key);
@@ -9391,38 +9393,12 @@ export function takeDamageBands(
 		if (same) {
 			continue;
 		}
-		let box: Element | null = element;
-		while (box !== null && !layout.nodeMap.has(box)) {
-			box = flatParentElement(box);
+		stuck ??= collectStuckBoxes(layout);
+		for (const drawn of [element, ...(stuck.get(element) ?? [])]) {
+			if (!addElementRows(layout, rows, offset, drawn)) {
+				return undefined;
+			}
 		}
-		let node = box === null ? undefined : layout.nodeMap.get(box);
-		// A box an inline-block lays out in its own context has rows counted
-		// from that context. The inline-block's own rows hold them.
-		while (
-			box !== null &&
-			node !== undefined &&
-			getExtentFrame(node) !== layout.initialBlock
-		) {
-			box = getEnclosingIndependentFormattingContext(
-				layout,
-				getBoxParentElement(box),
-			);
-			node = box === null ? undefined : layout.nodeMap.get(box);
-		}
-		const extent = node === undefined
-			? undefined
-			: paintExtent(node, layout.initialBlock);
-		if (node === undefined || extent === undefined) {
-			return undefined;
-		}
-		const shift = getScrollShift(layout, node, false).y;
-		addRows(
-			rows,
-			offset,
-			extent.top + shift,
-			extent.bottom + shift,
-			isInFixedBox(node),
-		);
 	}
 	if (layout.selectionMoved) {
 		if (selectionRows === null || previousSelection === null) {
@@ -9452,6 +9428,74 @@ export function takeDamageBands(
 	}
 	rows.length = bands;
 	return rows;
+}
+
+// The fixed and sticky boxes each element holds, whose rows are not among
+// its own.
+function collectStuckBoxes(layout: Layout): Map<Element, Element[]> {
+	const stuck = new Map<Element, Element[]>();
+	for (const element of layout.positionedElements) {
+		const position = getPosition(element);
+		if (position !== "fixed" && position !== "sticky") {
+			continue;
+		}
+		for (
+			let box = flatParentElement(element);
+			box !== null;
+			box = flatParentElement(box)
+		) {
+			const held = stuck.get(box);
+			if (held === undefined) {
+				stuck.set(box, [element]);
+			} else {
+				held.push(element);
+			}
+		}
+	}
+	return stuck;
+}
+
+// The rows an element and what it holds paint, but for its stuck boxes.
+// False when they are not known.
+function addElementRows(
+	layout: Layout,
+	rows: Array<[number, number]>,
+	offset: number,
+	element: Element,
+): boolean {
+	let box: Element | null = element;
+	while (box !== null && !layout.nodeMap.has(box)) {
+		box = flatParentElement(box);
+	}
+	let node = box === null ? undefined : layout.nodeMap.get(box);
+	// A box an inline-block lays out in its own context has rows counted
+	// from that context. The inline-block's own rows hold them.
+	while (
+		box !== null &&
+		node !== undefined &&
+		getExtentFrame(node) !== layout.initialBlock
+	) {
+		box = getEnclosingIndependentFormattingContext(
+			layout,
+			getBoxParentElement(box),
+		);
+		node = box === null ? undefined : layout.nodeMap.get(box);
+	}
+	const extent = node === undefined
+		? undefined
+		: paintExtent(node, layout.initialBlock);
+	if (node === undefined || extent === undefined) {
+		return false;
+	}
+	const shift = getScrollShift(layout, node, false).y;
+	addRows(
+		rows,
+		offset,
+		extent.top + shift,
+		extent.bottom + shift,
+		isInFixedBox(node),
+	);
+	return true;
 }
 
 function addRows(
@@ -9706,7 +9750,7 @@ export function collectStackingLayers(
 	// and is a member once something is found in it.
 	const members = new Set(layout.positionedElements);
 	for (const element of members) {
-		if (!element.isConnected || element === body) {
+		if (!flatIsConnected(element) || element === body) {
 			continue;
 		}
 		// Painted above everything.
@@ -9772,7 +9816,6 @@ export function collectStackingLayers(
 		return path;
 	};
 	// Paint follows the flat tree, where slotted content stands at its slot.
-	// Below the last shared ancestor the two are siblings in one node tree.
 	const treeOrder = (a: Element, b: Element) => {
 		if (a === b) {
 			return 0;
@@ -9786,8 +9829,7 @@ export function collectStackingLayers(
 		if (depth === pathA.length || depth === pathB.length) {
 			return pathA.length - pathB.length;
 		}
-		// 4: the argument follows.
-		return pathA[depth].compareDocumentPosition(pathB[depth]) & 4 ? -1 : 1;
+		return isEarlierFlatSibling(pathA[depth], pathB[depth]) ? -1 : 1;
 	};
 	for (const bucket of layers.values()) {
 		const byZ = (a: Element, b: Element) => {
@@ -9814,7 +9856,7 @@ export function fullWidthFixedRows(
 	const rows: Array<[number, number]> = [];
 	for (const element of layout.positionedElements) {
 		if (
-			!element.isConnected ||
+			!flatIsConnected(element) ||
 			getPosition(element) !== "fixed" ||
 			!layout.isInFixedSpace(element)
 		) {
