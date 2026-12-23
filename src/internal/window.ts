@@ -62,14 +62,81 @@ export const WINDOW_CLASSES = {
 	Path2D,
 } as unknown as Readonly<Record<string, Constructor>>;
 
+// The properties ECMAScript gives a global object, but for globalThis.
+const ECMASCRIPT_GLOBALS = [
+	"Infinity",
+	"NaN",
+	"undefined",
+	"eval",
+	"isFinite",
+	"isNaN",
+	"parseFloat",
+	"parseInt",
+	"decodeURI",
+	"decodeURIComponent",
+	"encodeURI",
+	"encodeURIComponent",
+	"escape",
+	"unescape",
+	"AggregateError",
+	"Array",
+	"ArrayBuffer",
+	"BigInt",
+	"BigInt64Array",
+	"BigUint64Array",
+	"Boolean",
+	"DataView",
+	"Date",
+	"Error",
+	"EvalError",
+	"FinalizationRegistry",
+	"Float16Array",
+	"Float32Array",
+	"Float64Array",
+	"Function",
+	"Int8Array",
+	"Int16Array",
+	"Int32Array",
+	"Iterator",
+	"Map",
+	"Number",
+	"Object",
+	"Promise",
+	"Proxy",
+	"RangeError",
+	"ReferenceError",
+	"RegExp",
+	"Set",
+	"SharedArrayBuffer",
+	"String",
+	"Symbol",
+	"SyntaxError",
+	"TypeError",
+	"Uint8Array",
+	"Uint8ClampedArray",
+	"Uint16Array",
+	"Uint32Array",
+	"URIError",
+	"WeakMap",
+	"WeakRef",
+	"WeakSet",
+	"Atomics",
+	"JSON",
+	"Math",
+	"Reflect",
+	"Intl",
+	"WebAssembly",
+];
+
 // A window starts with its interfaces and the timers any script expects
 // to find. The display fills in the rest (sizing, scrolling, animation
-// frames, the clipboard) as it mounts the document. A frame's window is
-// its realm's global object, with the realm's interfaces, and its timers
+// frames, the clipboard) as it mounts the document. A frame's window in a
+// realm of its own is its realm's global object, with the realm's interfaces, and its timers
 // run with the realm active.
 export function buildWindow(
 	document: Document,
 	realm: Realm | null = null,
+	framed = false,
 ): Window {
 	let window: Record<string, unknown>;
 	if (realm === null) {
@@ -238,6 +305,30 @@ export function buildWindow(
 			);
 		}
 	}
+	// A frame's window with no realm of its own has this realm's built-ins,
+	// as a global object has: a page takes JSON from a new frame to have
+	// one nothing has patched.
+	if (realm === null && framed) {
+		const engine = globalThis as Record<string, unknown>;
+		for (const name of ECMASCRIPT_GLOBALS) {
+			if (name in engine && !(name in window)) {
+				Object.defineProperty(window, name, {
+					value: engine[name],
+					writable: true,
+					enumerable: false,
+					configurable: true,
+				});
+			}
+		}
+		if (!("globalThis" in window)) {
+			Object.defineProperty(window, "globalThis", {
+				value: window,
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
+		}
+	}
 	prepareClasses(Object.values(WINDOW_CLASSES));
 	startPendingImages(document as unknown as globalThis.Document);
 	return window as unknown as Window;
@@ -259,15 +350,14 @@ function buildFrameWindow(
 	url: string,
 	registry: CustomElementRegistry,
 	frame: HTMLIFrameElement,
-): {document: Document; window: Window} | null {
+): {document: Document; window: Window} {
 	const realm = createRealm();
-	if (realm === null) {
-		return null;
-	}
 	return runInRealm(realm, () => {
 		const document = parseHTMLDocument(source, url, true, registry);
-		realm.document = document;
-		const window = buildWindow(document, realm);
+		if (realm !== null) {
+			realm.document = document;
+		}
+		const window = buildWindow(document, realm, true);
 		const windowSlots = _(window);
 		windowSlots.parentWindow = parent;
 		windowSlots.frameOwner = frame;
