@@ -507,7 +507,9 @@ const bun = (globalThis as {Bun?: unknown}).Bun === undefined
 			parent: true,
 			frameElement: true,
 			document: true,
-			color: "block",
+			display: "block",
+			pageNodes: true,
+			upgraded: true,
 			drawn: true,
 		});
 	},

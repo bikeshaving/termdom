@@ -2356,3 +2356,16 @@ test("an id spelled as an array index names no property of a collection", () => 
 	expect(collection.x).toBe(document.getElementById("x"));
 	expect(collection.namedItem("7")).toBe(document.getElementById("7"));
 });
+
+test("a late define upgrades its own window's elements when a newer window exists", () => {
+	const windows = [createWindow(""), createWindow("")] as any[];
+	for (const window of windows) {
+		const {document} = window;
+		document.body.innerHTML = "<x-late></x-late>";
+
+		class Late extends window.HTMLElement {}
+
+		window.customElements.define("x-late", Late);
+		expect(document.querySelector("x-late")).toBeInstanceOf(Late);
+	}
+});

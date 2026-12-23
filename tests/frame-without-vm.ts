@@ -22,6 +22,11 @@ dom.document.body.append(iframe);
 const frame = iframe.contentWindow as any;
 await nextFrame(dom);
 
+// What the page makes and defines from here on is still the page's.
+const {document, window} = dom as any;
+document.body.insertAdjacentHTML("beforeend", "<x-late></x-late>");
+window.customElements.define("x-late", class extends window.HTMLElement {});
+
 process.stdout.write(
 	JSON.stringify({
 		realms: canCreateRealms(),
@@ -34,7 +39,13 @@ process.stdout.write(
 		parent: frame.parent === dom.window,
 		frameElement: frame.frameElement === iframe,
 		document: frame.document === iframe.contentDocument,
-		color: frame.getComputedStyle(frame.document.body).display,
+		display: frame.getComputedStyle(frame.document.body).display,
+		pageNodes:
+			new window.DocumentFragment().ownerDocument === document &&
+			new window.Range().startContainer === document,
+		upgraded:
+			document.querySelector("x-late") instanceof
+				window.customElements.get("x-late"),
 		drawn: terminal.getPlainText().includes("in the frame"),
 	}),
 );
