@@ -175,3 +175,100 @@ test("each way a child that comes or goes changes a later sibling restyles it", 
 		await dom.dispose();
 	}
 });
+
+/** What each <i> is colored, as x or . for whether a rule reached it. */
+async function reached(
+	rule: string,
+	html: string,
+	change: (list: Element) => void,
+): Promise<string[]> {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 20, rows: 8}).transport,
+	});
+	dom.document.body.innerHTML = `<style>${rule}</style><main>${html}</main>`;
+	const list = dom.document.querySelector("main")!;
+	const read = () =>
+		[...dom.document.querySelectorAll("i")]
+			.map((element) =>
+				dom.window.getComputedStyle(element).color === "rgb(1, 0, 0)"
+					? "x"
+					: ".",
+			)
+			.join("");
+	await nextFrame(dom);
+	const states = [read()];
+	change(list);
+	states.push(read());
+	list.lastElementChild!.remove();
+	states.push(read());
+	await dom.dispose();
+	return states;
+}
+
+function append(list: Element): void {
+	const added = list.ownerDocument.createElement("div");
+	added.className = "k";
+	list.append(added);
+}
+
+const CARDS = "<div class=k><i>a</i></div>".repeat(3);
+
+test("what is under a child restyles where a rule answers otherwise of the child", async () => {
+	const color = "{ color: rgb(1, 0, 0) }";
+	for (const [selector, states] of [
+		[".k:last-child i", ["..x", "...", "..x"]],
+		[":nth-last-child(1 of .k) i", ["..x", "...", "..x"]],
+		["div:nth-last-child(2n) i", [".x.", "x.x", ".x."]],
+		["div:nth-last-child(n+3) ~ div i", [".xx", ".xx", ".xx"]],
+		["div:nth-last-child(3) + div i", [".x.", "..x", ".x."]],
+	] as Array<[string, string[]]>) {
+		expect([
+			selector,
+			await reached(`${selector} ${color}`, CARDS, append),
+		]).toEqual(
+			[selector, states],
+		);
+	}
+});
+
+test("an @scope root tested by where it stands restyles what it scopes", async () => {
+	expect(
+		await reached(
+			"@scope (.k:nth-last-child(2n)) { i { color: rgb(1, 0, 0) } }",
+			CARDS,
+			append,
+		),
+	).toEqual([".x.", "x.x", ".x."]);
+});
+
+test("an @scope root tested by what it holds restyles what it scopes", async () => {
+	expect(
+		await reached(
+			"@scope (main:has(> .k + .k + .k + .k)) { i { color: rgb(1, 0, 0) } }",
+			CARDS,
+			append,
+		),
+	).toEqual(["...", "xxx", "..."]);
+});
+
+test("a :has() anchor answers otherwise for what is added in it", async () => {
+	const add = (html: string) =>
+		(list: Element) => list.insertAdjacentHTML("beforeend", html);
+	const color = "{ color: rgb(1, 0, 0) }";
+	for (const [selector, html, states] of [
+		["main:has(.on) i", "<p><b class=on></b></p>", ["...", "xxx", "..."]],
+		["main:has(> .on b) i", "<p class=on><b></b></p>", ["...", "xxx", "..."]],
+		["main:has(> .on) i", "<p><b class=on></b></p>", ["...", "...", "..."]],
+		[".k:has(+ .on) i", "<p class=on></p>", ["...", "..x", "..."]],
+		[".k:has(+ .k + .on) i", "<p class=on></p>", ["...", ".x.", "..."]],
+		[".k:has(+ .on b) i", "<p class=on><b></b></p>", ["...", "..x", "..."]],
+		[".k:has(~ .on) i", "<p class=on></p>", ["...", "xxx", "..."]],
+	] as Array<[string, string, string[]]>) {
+		expect([
+			selector,
+			await reached(`${selector} ${color}`, CARDS, add(html)),
+		]).toEqual(
+			[selector, states],
+		);
+	}
+});
