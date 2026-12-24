@@ -14,7 +14,7 @@ import {
 	CustomEvent as DOMCustomEvent,
 	Event as DOMEvent,
 } from "../src/internal/dom/events.ts";
-import {MutationObserver} from "../src/internal/dom/mutations.ts";
+import {MutationObserver} from "../src/internal/dom/observers.ts";
 import {NodeFilter} from "../src/internal/dom/walkers.ts";
 import {createWindow} from "../src/internal/window.ts";
 

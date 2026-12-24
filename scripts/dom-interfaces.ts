@@ -7,7 +7,6 @@ export type * from "../src/internal/dom/errors.ts";
 export type * from "../src/internal/dom/events.ts";
 export type * from "../src/internal/dom/geometry.ts";
 export type * from "../src/internal/dom/highlights.ts";
-export type * from "../src/internal/dom/mutations.ts";
 export type * from "../src/internal/dom/observers.ts";
 export type * from "../src/internal/dom/parser.ts";
 export type * from "../src/internal/dom/walkers.ts";
