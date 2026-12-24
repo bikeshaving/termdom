@@ -27,7 +27,6 @@ import {
 	getUnitBounds,
 	handleCloseRequest,
 	HTMLInputElement,
-	HTMLLabelElement,
 	HTMLTextAreaElement,
 	lightDismissPress,
 	lightDismissRelease,
@@ -1821,22 +1820,8 @@ function dispatchRelease(
 	} else if (clickTarget !== null) {
 		target = clickTarget;
 		dispatchMouseLike(input, "pointer", "click", target, eventInit);
-		// A label's click focuses its control (the browser's focusing steps,
-		// which activation alone does not do), and a .checked flip is a
-		// property change no mutation record repaints.
-		const isCheckable = (el: unknown): el is HTMLInputElement =>
-			implementsInterface(el, HTMLInputElement) &&
-			(el.type === "checkbox" || el.type === "radio");
-		const control = isCheckable(target)
-			? target
-			: implementsInterface(target, HTMLLabelElement) &&
-				isCheckable(target.control)
-				? target.control
-				: null;
-		if (control) {
-			control.focus({preventScroll: true});
-			requestRender(input.document);
-		}
+		// A .checked flip is a property change no mutation record repaints.
+		requestRender(input.document);
 
 		// In addition to its own click, on every second click.
 		if (input.clickCount % 2 === 0) {
