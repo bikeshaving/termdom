@@ -8,6 +8,7 @@ import {type DataTransfer, FileList, type DataTransferItem, type DataTransferIte
 import {indexSizeError, domError, hierarchyRequestError, notFoundError, type DOMException} from "./dom/errors.ts";
 import {Event, CustomEvent, FetchEvent, PTYEmbedEvent, BeforeUnloadEvent, HashChangeEvent, MessageEvent, StorageEvent, ErrorEvent, setCanceledFlag, NO_PATH, RuntimeEvent, AT_TARGET, CAPTURING_PHASE, BUBBLING_PHASE, NONE, CloseEvent, PTYClipboardReadEvent, PopStateEvent} from "./dom/events.ts";
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./dom/geometry.ts";
+import type {Highlight, HighlightRegistry} from "./dom/highlights.ts";
 import {getInputValueMode, parseFloatingPoint, parseWeekString, VALID_FLOAT, VALID_DATE, VALID_MONTH, VALID_WEEK, VALID_TIME, VALID_DATETIME_LOCAL, VALID_SIMPLE_COLOR, STEP_RULES, getInputValueNumber} from "./dom/inputvalues.ts";
 import {IntersectionObserver, observeTarget, unobserveTarget} from "./dom/observers.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";
@@ -23767,7 +23768,7 @@ export function flatParentElement(
 }
 
 // The parent comes back remembered, as the walk up reads it next.
-function getFlatTreeParent(node: Node): Element | null {
+export function getFlatTreeParent(node: Node): Element | null {
 	const slots = _(node);
 	const type = slots.nodeType;
 	if (type === ELEMENT_NODE || type === TEXT_NODE) {
@@ -30230,306 +30231,9 @@ for (const name of ["onloading", "onloadingdone", "onloadingerror"]) {
 	installEventHandler(FontFaceSet.prototype, name);
 }
 
-type HighlightType = "grammar-error" | "highlight" | "spelling-error";
-
-const HIGHLIGHT_TYPES = ["highlight", "spelling-error", "grammar-error"];
-
-interface HighlightSlots {
-	highlightRanges: Set<AbstractRange>;
-	highlightPriority: number;
-	highlightType: HighlightType;
-	// The registries a highlight is registered in. A highlight belongs to no
-	// document of its own, so this is the only way from a mutated highlight
-	// to the screens that have to repaint.
-	highlightRegistries: Set<HighlightRegistry>;
-}
-
-export interface Highlight {
-	readonly [internals]: HighlightSlots;
-}
-
-/** A set of ranges to paint under one `::highlight()` name. */
-export class Highlight {
-	declare readonly [Symbol.toStringTag]: string;
-
-	constructor(...initialRanges: AbstractRange[]) {
-		seal(this, new.target, Highlight);
-		const slots = _(this);
-		slots.highlightRanges = new Set<AbstractRange>();
-		slots.highlightPriority = 0;
-		slots.highlightType = "highlight";
-		slots.highlightRegistries = new Set<HighlightRegistry>();
-		for (const range of initialRanges) {
-			this.add(range);
-		}
-	}
-
-	get priority(): number {
-		return _(this).highlightPriority;
-	}
-
-	set priority(value: number) {
-		_(this).highlightPriority = toLong(value);
-		highlightChanged(this);
-	}
-
-	get type(): HighlightType {
-		return _(this).highlightType;
-	}
-
-	set type(value: HighlightType) {
-		if (!HIGHLIGHT_TYPES.includes(String(value))) {
-			return;
-		}
-		_(this).highlightType = String(value) as HighlightType;
-		highlightChanged(this);
-	}
-
-	get size(): number {
-		return _(this).highlightRanges.size;
-	}
-
-	add(range: AbstractRange): Highlight {
-		if (!(implementsInterface(range, AbstractRange))) {
-			throw new TypeError("That is not a range");
-		}
-		_(this).highlightRanges.add(range);
-		joinHighlight(range, this);
-		highlightRangeChanged(this, range);
-		return this;
-	}
-
-	delete(range: AbstractRange): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("delete needs a range");
-		}
-		const deleted = _(this).highlightRanges.delete(range);
-		if (deleted) {
-			leaveHighlight(range, this);
-			highlightRangeChanged(this, range);
-		}
-		return deleted;
-	}
-
-	has(range: AbstractRange): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("has needs a range");
-		}
-		return _(this).highlightRanges.has(range);
-	}
-
-	clear(): void {
-		const slots = _(this);
-		if (slots.highlightRanges.size === 0) {
-			return;
-		}
-		for (const range of slots.highlightRanges) {
-			leaveHighlight(range, this);
-		}
-		slots.highlightRanges.clear();
-		highlightChanged(this);
-	}
-
-	forEach(
-		callback: (
-			value: AbstractRange,
-			key: AbstractRange,
-			parent: Highlight,
-		) => void,
-		thisArg?: any,
-	): void {
-		if (typeof callback !== "function") {
-			throw new TypeError("That is not a callback");
-		}
-		for (const range of [..._(this).highlightRanges]) {
-			callback.call(thisArg, range, range, this);
-		}
-	}
-
-	keys(): SetIterator<globalThis.AbstractRange> {
-		return _(this).highlightRanges.values();
-	}
-
-	values(): SetIterator<globalThis.AbstractRange> {
-		return _(this).highlightRanges.values();
-	}
-
-	entries(): SetIterator<[globalThis.AbstractRange, globalThis.AbstractRange]> {
-		return _(this).highlightRanges.entries();
-	}
-
-	[Symbol.iterator](): SetIterator<globalThis.AbstractRange> {
-		return _(this).highlightRanges.values();
-	}
-}
-
-declareSealedRoot(Highlight);
-
-let registryUnderConstruction: Document | null = null;
-
-interface HighlightRegistrySlots {
-	highlightsByName: Map<string, Highlight>;
-	registryDocument: Document;
-}
-
-export interface HighlightRegistry {
-	readonly [internals]: HighlightRegistrySlots;
-}
-
-/**
- * A document's registered highlights, as `CSS.highlights`. Insertion
- * ordered: two highlights of equal priority paint in the order their
- * names were registered, so re-registering a name moves it last.
- */
-export class HighlightRegistry {
-	constructor() {
-		seal(this, new.target, HighlightRegistry);
-		if (!internalConstruction) {
-			throw new TypeError("Illegal constructor");
-		}
-		const slots = _(this);
-		slots.highlightsByName = new Map<string, Highlight>();
-		slots.registryDocument = registryUnderConstruction as Document;
-	}
-
-	get size(): number {
-		return _(this).highlightsByName.size;
-	}
-
-	set(name: string, highlight: Highlight): HighlightRegistry {
-		if (arguments.length < 2) {
-			throw new TypeError("set needs a name and a highlight");
-		}
-		if (!(implementsInterface(highlight, Highlight))) {
-			throw new TypeError("That is not a highlight");
-		}
-		const key = String(name);
-		const slots = _(this);
-		const previous = slots.highlightsByName.get(key);
-		if (previous !== undefined) {
-			slots.highlightsByName.delete(key);
-			dropRegistration(this, previous);
-		}
-		slots.highlightsByName.set(key, highlight);
-		_(highlight).highlightRegistries.add(this);
-		invalidateHighlights(slots.registryDocument);
-		return this;
-	}
-
-	get(name: string): Highlight | undefined {
-		if (arguments.length < 1) {
-			throw new TypeError("get needs a name");
-		}
-		return _(this).highlightsByName.get(String(name));
-	}
-
-	has(name: string): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("has needs a name");
-		}
-		return _(this).highlightsByName.has(String(name));
-	}
-
-	delete(name: string): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("delete needs a name");
-		}
-		const key = String(name);
-		const slots = _(this);
-		const highlight = slots.highlightsByName.get(key);
-		if (highlight === undefined) {
-			return false;
-		}
-		slots.highlightsByName.delete(key);
-		dropRegistration(this, highlight);
-		invalidateHighlights(slots.registryDocument);
-		return true;
-	}
-
-	clear(): void {
-		const slots = _(this);
-		if (slots.highlightsByName.size === 0) {
-			return;
-		}
-		const registered = [...slots.highlightsByName.values()];
-		slots.highlightsByName.clear();
-		for (const highlight of registered) {
-			dropRegistration(this, highlight);
-		}
-		invalidateHighlights(slots.registryDocument);
-	}
-
-	forEach(
-		callback: (
-			value: Highlight,
-			key: string,
-			parent: HighlightRegistry,
-		) => void,
-		thisArg?: any,
-	): void {
-		if (typeof callback !== "function") {
-			throw new TypeError("That is not a callback");
-		}
-		for (const [name, highlight] of [..._(this).highlightsByName]) {
-			callback.call(thisArg, highlight, name, this);
-		}
-	}
-
-	keys(): MapIterator<string> {
-		return _(this).highlightsByName.keys();
-	}
-
-	values(): MapIterator<globalThis.Highlight> {
-		return _(this).highlightsByName.values();
-	}
-
-	entries(): MapIterator<[string, globalThis.Highlight]> {
-		return _(this).highlightsByName.entries();
-	}
-
-	[Symbol.iterator](): MapIterator<[string, globalThis.Highlight]> {
-		return _(this).highlightsByName.entries();
-	}
-}
-
-declareSealedRoot(HighlightRegistry);
-
-/** The document's registry, built on the first `CSS.highlights` read. */
-export function getHighlightRegistry(
-	document: globalThis.Document,
-): HighlightRegistry {
-	const owner = document as Document;
-	const ownerSlots = _(owner);
-	let registry = ownerSlots.extra.highlights;
-	if (registry === null) {
-		registryUnderConstruction = owner;
-		try {
-			registry = constructInternal(() => new HighlightRegistry());
-		} finally {
-			registryUnderConstruction = null;
-		}
-		ownerSlots.extra.highlights = registry;
-	}
-	return registry;
-}
-
 /** A torn-down document paints nothing, and holds no highlight. */
 export function clearHighlights(document: globalThis.Document): void {
 	_((document as Document)).extra.highlights?.clear();
-}
-
-// A highlight that is no longer registered under any name in this
-// registry stops repainting through it.
-function dropRegistration(
-	registry: HighlightRegistry,
-	highlight: Highlight,
-): void {
-	for (const registered of _(registry).highlightsByName.values()) {
-		if (registered === highlight) {
-			return;
-		}
-	}
-	_(highlight).highlightRegistries.delete(registry);
 }
 
 // Which highlights a range is in, so that moving its boundary points
@@ -30538,7 +30242,7 @@ function dropRegistration(
 const highlightsByRange = new WeakMap<AbstractRange, Set<Highlight>>();
 let highlightedRangesEver = 0;
 
-function joinHighlight(range: AbstractRange, highlight: Highlight): void {
+export function joinHighlight(range: AbstractRange, highlight: Highlight): void {
 	let highlights = highlightsByRange.get(range);
 	if (highlights === undefined) {
 		highlights = new Set<Highlight>();
@@ -30548,7 +30252,7 @@ function joinHighlight(range: AbstractRange, highlight: Highlight): void {
 	highlightedRangesEver++;
 }
 
-function leaveHighlight(range: AbstractRange, highlight: Highlight): void {
+export function leaveHighlight(range: AbstractRange, highlight: Highlight): void {
 	highlightsByRange.get(range)?.delete(highlight);
 }
 
@@ -30568,81 +30272,15 @@ function rangeHighlightsChanged(range: Range): void {
 
 // A highlight belongs to whatever registries hold it, and each of those
 // belongs to a document with a screen to repaint.
-function highlightChanged(highlight: Highlight): void {
+export function highlightChanged(highlight: Highlight): void {
 	for (const registry of _(highlight).highlightRegistries) {
 		invalidateHighlights(_(registry).registryDocument);
 	}
 }
 
-// A range added to a highlight or taken from one changes the text it
-// covers and nothing else, so only that text's rows repaint, when they
-// can be found.
-function highlightRangeChanged(
-	highlight: Highlight,
-	range: AbstractRange,
-): void {
-	for (const registry of _(highlight).highlightRegistries) {
-		const attached = getAttachedDocument(_(registry).registryDocument);
-		if (attached === undefined) {
-			continue;
-		}
-		const framebuffer = _(attached).extra.framebuffer;
-		if (damageHighlightedText(attached, range)) {
-			requestFrame(framebuffer);
-		} else {
-			invalidate(framebuffer);
-		}
-		void _(attached).extra.render();
-	}
-}
-
-// Marks the boxes of the text a range covers to repaint at the next
-// frame, as a restyle marks its element, or answers false when its rows
-// cannot be bounded. For a live range, whose points follow the tree, and
-// for a static range inside one text node, the text covered now differs
-// from the text covered at the last frame only by text a mutation moved
-// or changed, and that mutation repaints its rows. A static range across
-// nodes can come to cover text no mutation touched.
-function damageHighlightedText(
-	attached: AttachedDocument,
-	range: AbstractRange,
-): boolean {
-	const layout = _(attached).extra.layout;
-	if (_(attached).extra.framebuffer.wholeDamage || layout.wholeDamage) {
-		return false;
-	}
-	const slots = _(range);
-	if (
-		!implementsInterface(range, Range) &&
-		(slots.startNode !== slots.endNode ||
-			getNodeType(slots.startNode) !== TEXT_NODE)
-	) {
-		return false;
-	}
-	const restyled = layout.restyledForPaint;
-	let bounded = true;
-	forEachCoveredText(range, "", (_name, textNode) => {
-		if (!textNode.isConnected || _(textNode as Text).document !== attached) {
-			return true;
-		}
-		const element = getFlatTreeParent(textNode as Text);
-		// The cap a restyle keeps, past which a frame repaints whole.
-		if (
-			element === null ||
-			(restyled.get(element) !== null && restyled.size >= 256)
-		) {
-			bounded = false;
-			return false;
-		}
-		restyled.set(element, null);
-		return true;
-	});
-	return bounded;
-}
-
 // Neither registering a highlight nor moving one is a DOM mutation, and
 // no record names the rows it covers, so the repaint is asked for here.
-function invalidateHighlights(document: Document): void {
+export function invalidateHighlights(document: Document): void {
 	const attached = getAttachedDocument(document);
 	if (attached === undefined) {
 		return;
@@ -30704,7 +30342,7 @@ function visitHighlightRanges(
  * Visits the text nodes one of a highlight's ranges covers, with the
  * offsets it covers of each, until the visitor answers false.
  */
-function forEachCoveredText(
+export function forEachCoveredText(
 	range: globalThis.AbstractRange,
 	name: string,
 	visit: HighlightedTextVisitor,
