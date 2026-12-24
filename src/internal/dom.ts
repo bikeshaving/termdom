@@ -15980,7 +15980,10 @@ class ConstraintValidation extends HTMLElement {
 }
 
 /** Copies the members a class declares onto another class's prototype. */
-function installMembers(prototype: object, source: {prototype: object}): void {
+export function installMembers(
+	prototype: object,
+	source: {prototype: object},
+): void {
 	const {constructor: _constructor, ...members} =
 		Object.getOwnPropertyDescriptors(source.prototype);
 	Object.defineProperties(prototype, members);

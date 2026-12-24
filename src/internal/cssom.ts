@@ -1113,18 +1113,11 @@ Object.defineProperty(CSSNamespace, Symbol.toStringTag, {
 });
 
 function supportsCondition(text: string): boolean {
-	let nodes: CSSTree.SupportsNode[];
-	try {
-		const ast = CSSTree.parse(text, {
-			context: "atrulePrelude",
-			atrule: "supports",
-			positions: true,
-		}) as unknown as {children?: {toArray(): CSSTree.SupportsNode[]} | null};
-		nodes = ast.children ? ast.children.toArray() : [];
-	} catch (_err) {
-		return false;
-	}
-	if (nodes.length !== 1 || nodes[0].type !== "Condition") {
+	const nodes = CSSValues.parseAtrulePrelude<CSSTree.SupportsNode>(
+		"supports",
+		text,
+	);
+	if (nodes?.length !== 1 || nodes[0].type !== "Condition") {
 		return false;
 	}
 	return supportsConditionMatches(nodes[0], text);
@@ -3642,7 +3635,7 @@ class CSSKeyframesRule extends CSSRule {
 		if (
 			implementsInterface(rule, CSSKeyframesRule) &&
 			rule.cssRules.length === 1 &&
-			isOneRule(String(text))
+			parseOnlyRule(String(text))?.type === "Rule"
 		) {
 			slots.rules.push(...Array.from(rule.cssRules));
 			syncIndexed(slots.ruleList);
@@ -4146,12 +4139,10 @@ function parseRules(
 	);
 }
 
-// Whether the text is a single qualified rule, with no at-rule or stray
-// tokens beside it.
-function isOneRule(text: string): boolean {
-	let nodes: CSSTree.StyleSheetNode[];
+// The rule a text is, or null when it is not one rule alone.
+function parseOnlyRule(text: string): CSSTree.StyleSheetNode | null {
 	try {
-		nodes = (CSSTree.syntax.parse(text, {
+		const ast = CSSTree.syntax.parse(text, {
 			parseValue: false,
 			parseAtrulePrelude: false,
 			parseRulePrelude: false,
@@ -4159,12 +4150,12 @@ function isOneRule(text: string): boolean {
 			onParseError(error: Error) {
 				throw error;
 			},
-		}) as never as {children: {toArray(): CSSTree.StyleSheetNode[]}})
-			.children.toArray();
+		}) as never as {children: {toArray(): CSSTree.StyleSheetNode[]}};
+		const nodes = ast.children.toArray();
+		return nodes.length === 1 ? nodes[0] : null;
 	} catch (_err) {
-		return false;
+		return null;
 	}
-	return nodes.length === 1 && nodes[0].type === "Rule";
 }
 
 function parseRuleText(
@@ -4173,27 +4164,12 @@ function parseRuleText(
 	parentRule: CSSRule | null,
 ): CSSRule {
 	const source = String(text ?? "");
-	let ast: {children: {toArray(): CSSTree.StyleSheetNode[]}};
-	try {
-		ast = CSSTree.syntax.parse(source, {
-			parseValue: false,
-			parseAtrulePrelude: false,
-			parseRulePrelude: false,
-			parseCustomProperty: false,
-			onParseError(error: Error) {
-				throw error;
-			},
-		}) as never;
-	} catch (_err) {
-		throw domException(`Cannot parse rule: ${source}`, "SyntaxError", sheet);
-	}
-	const nodes = ast.children.toArray();
-	if (nodes.length !== 1) {
-		throw domException(`Cannot parse rule: ${source}`, "SyntaxError", sheet);
-	}
-	const rule = buildRules(sheet, () =>
-		convertRule(nodes[0], source, sheet, parentRule, getSheetNamespaces(sheet)),
-	);
+	const node = parseOnlyRule(source);
+	const rule =
+		node &&
+		buildRules(sheet, () =>
+			convertRule(node, source, sheet, parentRule, getSheetNamespaces(sheet)),
+		);
 	if (!rule) {
 		throw domException(`Cannot parse rule: ${source}`, "SyntaxError", sheet);
 	}
@@ -4325,20 +4301,20 @@ function convertRule(
 		return null;
 	}
 	const prelude = CSSValues.getPreludeText(node);
+	const convertBlock = (group: CSSRule): CSSRule[] =>
+		convertRules(
+			CSSValues.getNodes(node.block ?? {}),
+			source,
+			sheet,
+			group,
+			namespaces,
+		);
 	switch (toASCIILowercase(node.name ?? "")) {
 		// A charset rule is not exposed in a sheet's rule list, per CSSOM.
 		case "charset":
 			return null;
 		case "container":
-			return new CSSContainerRule(prelude, sheet, parentRule, (group) =>
-				convertRules(
-					CSSValues.getNodes(node.block ?? {}),
-					source,
-					sheet,
-					group,
-					namespaces,
-				),
-			);
+			return new CSSContainerRule(prelude, sheet, parentRule, convertBlock);
 		case "counter-style":
 			return new CSSCounterStyleRule(
 				prelude,
@@ -4396,26 +4372,15 @@ function convertRule(
 			if (names.length > 1) {
 				return null;
 			}
-			return new CSSLayerBlockRule(names[0] ?? "", sheet, parentRule, (group) =>
-				convertRules(
-					CSSValues.getNodes(node.block ?? {}),
-					source,
-					sheet,
-					group,
-					namespaces,
-				),
+			return new CSSLayerBlockRule(
+				names[0] ?? "",
+				sheet,
+				parentRule,
+				convertBlock,
 			);
 		}
 		case "media":
-			return new CSSMediaRule(prelude, sheet, parentRule, (group) =>
-				convertRules(
-					CSSValues.getNodes(node.block ?? {}),
-					source,
-					sheet,
-					group,
-					namespaces,
-				),
-			);
+			return new CSSMediaRule(prelude, sheet, parentRule, convertBlock);
 		case "namespace":
 			return convertNamespaceRule(prelude, sheet);
 		case "page":
@@ -4432,35 +4397,11 @@ function convertRule(
 				sheet,
 			);
 		case "scope":
-			return new CSSScopeRule(prelude, sheet, parentRule, (group) =>
-				convertRules(
-					CSSValues.getNodes(node.block ?? {}),
-					source,
-					sheet,
-					group,
-					namespaces,
-				),
-			);
+			return new CSSScopeRule(prelude, sheet, parentRule, convertBlock);
 		case "starting-style":
-			return new CSSStartingStyleRule(sheet, parentRule, (group) =>
-				convertRules(
-					CSSValues.getNodes(node.block ?? {}),
-					source,
-					sheet,
-					group,
-					namespaces,
-				),
-			);
+			return new CSSStartingStyleRule(sheet, parentRule, convertBlock);
 		case "supports":
-			return new CSSSupportsRule(prelude, sheet, parentRule, (group) =>
-				convertRules(
-					CSSValues.getNodes(node.block ?? {}),
-					source,
-					sheet,
-					group,
-					namespaces,
-				),
-			);
+			return new CSSSupportsRule(prelude, sheet, parentRule, convertBlock);
 		default:
 			return null;
 	}
@@ -4473,15 +4414,11 @@ function convertNamespaceRule(
 	prelude: string,
 	sheet: CSSStyleSheet | null,
 ): CSSNamespaceRule | null {
-	let nodes: CSSTree.NamespacePreludeNode[];
-	try {
-		const ast = CSSTree.parse(prelude, {
-			context: "atrulePrelude",
-			atrule: "namespace",
-		}) as unknown as {children?: {toArray(): CSSTree.NamespacePreludeNode[]} |
-			null;};
-		nodes = ast.children ? ast.children.toArray() : [];
-	} catch (_err) {
+	const nodes = CSSValues.parseAtrulePrelude<CSSTree.NamespacePreludeNode>(
+		"namespace",
+		prelude,
+	);
+	if (nodes === null) {
 		return null;
 	}
 	let index = 0;
@@ -4507,17 +4444,11 @@ function convertImportRule(
 	sheet: CSSStyleSheet | null,
 ): CSSImportRule | null {
 	const text = prelude.trim();
-	let nodes: CSSTree.ImportPreludeNode[];
-	try {
-		const ast = CSSTree.parse(text, {
-			context: "atrulePrelude",
-			atrule: "import",
-			positions: true,
-		}) as unknown as {
-			children?: {toArray(): CSSTree.ImportPreludeNode[]} | null;
-		};
-		nodes = ast.children ? ast.children.toArray() : [];
-	} catch (_err) {
+	const nodes = CSSValues.parseAtrulePrelude<CSSTree.ImportPreludeNode>(
+		"import",
+		text,
+	);
+	if (nodes === null) {
 		return null;
 	}
 	const getSlice = (node: CSSTree.ImportPreludeNode): string =>
@@ -7977,27 +7908,11 @@ function isSelectedBy(
 
 const NO_RULES: readonly ParsedCSSRule[] = Object.freeze([]);
 
-// The styles are the pseudo-element's, as computePseudoElementStyle
-// gives them.
-function shouldCreatePseudoElement(
-	cascade: Cascade,
-	element: Element,
-	pseudoType: string,
-	styles: Readonly<Record<string, string>>,
-): boolean {
-	if (pseudoType === "::marker") {
-		const computedStyle = cascade.declarationFor(element);
-		const display = _(computedStyle)._computedValue("display");
-		const listStylePosition =
-			_(computedStyle)._computedValue("list-style-position") || "outside";
-
-		if (display === "list-item" && listStylePosition !== "outside") {
-			return true;
-		}
-	}
-
-	const content = styles.content;
-	return !!(content && content !== "none" && content !== "normal");
+// An outside marker is painted in the gutter, and has no node.
+function hasInsideMarker(cascade: Cascade, element: Element): boolean {
+	const style = _(cascade.declarationFor(element));
+	return style._computedValue("display") === "list-item" &&
+		(style._computedValue("list-style-position") || "outside") !== "outside";
 }
 
 // The pseudo-elements this engine gives a node of their own.
@@ -11140,7 +11055,7 @@ function evaluateContent(
 		if (name !== "counter" && name !== "counters") {
 			return null;
 		}
-		const [counterName, ...rest] = splitArguments(args);
+		const [counterName = "", ...rest] = CSSValues.splitCommaList(args);
 		(names ??= new Set()).add(counterName);
 		const counters = getCounters(cascade, element, pseudoType);
 		const values = counters
@@ -11226,34 +11141,6 @@ function noteStaleCounterNames(
 			cascade.staleCounterNames.add(name);
 		}
 	}
-}
-
-// Commas outside a string part a function's arguments.
-function splitArguments(args: string): string[] {
-	const parts: string[] = [];
-	let current = "";
-	let quote: string | null = null;
-	for (let index = 0; index < args.length; index++) {
-		const char = args[index];
-		if (quote !== null) {
-			current += char;
-			if (char === "\\") {
-				current += args[++index] ?? "";
-			} else if (char === quote) {
-				quote = null;
-			}
-		} else if (char === "\"" || char === "'") {
-			quote = char;
-			current += char;
-		} else if (char === ",") {
-			parts.push(current.trim());
-			current = "";
-		} else {
-			current += char;
-		}
-	}
-	parts.push(current.trim());
-	return parts;
 }
 
 function flatDescendants(element: Element): Element[] {
@@ -12171,12 +12058,7 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 		if (!markerMayBeInside(cascade, element)) {
 			continue;
 		}
-		const computedStyle = cascade.declarationFor(element);
-		const display = _(computedStyle)._computedValue("display");
-		const listStylePosition =
-			_(computedStyle)._computedValue("list-style-position") || "outside";
-
-		if (display === "list-item" && listStylePosition !== "outside") {
+		if (hasInsideMarker(cascade, element)) {
 			attachPseudoElementToElementForType(cascade, element, "::marker");
 		}
 	}
@@ -13797,6 +13679,24 @@ function isOutsideTrees(rules: readonly ParsedCSSRule[]): boolean {
 	return rules.every((rule) => rule.scope === undefined && !isOfPart(rule));
 }
 
+// The change that rules joining the document, or leaving it, make.
+function getChangeForRules(
+	cascade: Cascade,
+	rules: readonly ParsedCSSRule[],
+): RuleChange {
+	const joined = new Set(rules);
+	const holds = getKeyHolderTest(cascade, rules);
+	return {
+		among: (candidates) => candidates.filter((rule) => joined.has(rule)),
+		matches: (element, rule, select) => select(element, rule),
+		earlier: () => null,
+		couldMatch: holds === null
+			? undefined
+			: (element, host) => holds(element) || (host !== null && holds(host)),
+		outsideTrees: isOutsideTrees(rules),
+	};
+}
+
 function findWhereRulesMatch(
 	cascade: Cascade,
 	rules: readonly ParsedCSSRule[],
@@ -13808,22 +13708,12 @@ function findWhereRulesMatch(
 	if (cascade.pseudoElementsPending) {
 		return null;
 	}
-	const joined = new Set(rules);
-	const holds = getKeyHolderTest(cascade, rules);
 	const found: Array<[Element, boolean]> = [];
 	restyleWhereRulesMatch(
 		cascade,
 		top,
 		null,
-		{
-			among: (candidates) => candidates.filter((rule) => joined.has(rule)),
-			matches: (element, rule, select) => select(element, rule),
-			earlier: () => null,
-			couldMatch: holds === null
-				? undefined
-				: (element, host) => holds(element) || (host !== null && holds(host)),
-			outsideTrees: isOutsideTrees(rules),
-		},
+		getChangeForRules(cascade, rules),
 		true,
 		found,
 	);
@@ -14004,21 +13894,11 @@ function restyleForFreshRules(
 		cascade.layout.invalidate();
 		return;
 	}
-	const joined = new Set(fresh);
-	const holds = getKeyHolderTest(cascade, fresh);
 	const restyled = restyleWhereRulesMatch(
 		cascade,
 		top,
 		null,
-		{
-			among: (rules) => rules.filter((rule) => joined.has(rule)),
-			matches: (element, rule, select) => select(element, rule),
-			earlier: () => null,
-			couldMatch: holds === null
-				? undefined
-				: (element, host) => holds(element) || (host !== null && holds(host)),
-			outsideTrees: isOutsideTrees(fresh),
-		},
+		getChangeForRules(cascade, fresh),
 		true,
 	);
 	if (restyled === null) {
@@ -20850,31 +20730,16 @@ function getPseudoContent(
 	pseudoType: string,
 	styles: Readonly<Record<string, string>>,
 ): string | null {
-	let content = styles.content;
-
-	if (pseudoType === "::marker") {
-		const computedStyle = cascade.declarationFor(hostElement);
-		const display = _(computedStyle)._computedValue("display");
-
-		if (display === "list-item") {
-			const listStylePosition =
-				_(computedStyle)._computedValue("list-style-position") || "outside";
-
-			if (listStylePosition === "outside") {
-				return null;
-			}
-
-			if (!content || content === "none" || content === "normal") {
-				content = getDefaultMarkerContent(hostElement) ?? content;
-			}
-		}
+	const {content} = styles;
+	if (content && content !== "none" && content !== "normal") {
+		return evaluateContent(cascade, hostElement, pseudoType, content);
 	}
-
-	if (!content || content === "none" || content === "normal") {
-		return null;
-	}
-
-	return evaluateContent(cascade, hostElement, pseudoType, content);
+	const marker = pseudoType === "::marker"
+		? getDefaultMarkerContent(hostElement)
+		: null;
+	return marker
+		? evaluateContent(cascade, hostElement, pseudoType, marker)
+		: null;
 }
 
 // Before the first layout pass nothing reads the nodes, and a page whose
@@ -21252,27 +21117,13 @@ function attachPseudoElementToElementForType(
 		return;
 	}
 
-	if (pseudoType === "::marker") {
-		const computedStyle = cascade.declarationFor(element);
-		const display = _(computedStyle)._computedValue("display");
-		const listStylePosition =
-			_(computedStyle)._computedValue("list-style-position") || "outside";
-
-		if (display !== "list-item" || listStylePosition === "outside") {
-			removePseudoElement(cascade, element, "::marker");
-			return;
-		}
+	if (pseudoType === "::marker" && !hasInsideMarker(cascade, element)) {
+		removePseudoElement(cascade, element, "::marker");
+		return;
 	}
 
 	const styles = computePseudoElementStyle(cascade, element, pseudoType, rules);
-	const content = shouldCreatePseudoElement(
-		cascade,
-		element,
-		pseudoType,
-		styles,
-	)
-		? getPseudoContent(cascade, element, pseudoType, styles)
-		: null;
+	const content = getPseudoContent(cascade, element, pseudoType, styles);
 	const existing = pseudoElement<Element>(element, pseudoType);
 
 	// Node identity is stable. Layout keys the pseudo-element's boxes by

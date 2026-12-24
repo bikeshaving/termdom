@@ -5798,6 +5798,23 @@ export function serializeKeyText(text: string): string {
 	return keys.join(", ");
 }
 
+/** Null for a prelude outside the at-rule's grammar. */
+export function parseAtrulePrelude<T>(
+	atrule: string,
+	prelude: string,
+): T[] | null {
+	try {
+		const ast = CSSTree.parse(prelude, {
+			context: "atrulePrelude",
+			atrule,
+			positions: true,
+		}) as unknown as {children?: {toArray(): T[]} | null};
+		return ast.children ? ast.children.toArray() : [];
+	} catch (_err) {
+		return null;
+	}
+}
+
 // `none`, `and`, `or` and `not` name no container, so a prelude opening
 // with one of those words is a query alone, as is a prelude outside the
 // grammar.
@@ -5805,19 +5822,10 @@ export function getContainerParts(prelude: string): {
 	name: string;
 	query: string;
 } {
-	let nodes: CSSTree.ContainerPreludeNode[];
-	try {
-		const ast = CSSTree.parse(prelude, {
-			context: "atrulePrelude",
-			atrule: "container",
-			positions: true,
-		}) as unknown as {children?: {toArray(): CSSTree.ContainerPreludeNode[]} |
-			null;};
-		nodes = ast.children ? ast.children.toArray() : [];
-	} catch (_err) {
-		return {name: "", query: prelude};
-	}
-	const head = nodes[0];
+	const head = parseAtrulePrelude<CSSTree.ContainerPreludeNode>(
+		"container",
+		prelude,
+	)?.[0];
 	if (head?.type !== "Identifier" || !head.loc) {
 		return {name: "", query: prelude};
 	}
@@ -5833,22 +5841,10 @@ export function getScopeLimits(prelude: string): {
 	start: string | null;
 	end: string | null;
 } {
-	let scope: CSSTree.ScopePreludeNode | undefined;
-	try {
-		const ast = CSSTree.parse(prelude, {
-			context: "atrulePrelude",
-			atrule: "scope",
-			positions: true,
-		}) as unknown as {
-			children?: {toArray(): CSSTree.ScopePreludeNode[]} | null;
-		};
-		const nodes = ast.children ? ast.children.toArray() : [];
-		if (nodes.length === 1 && nodes[0].type === "Scope") {
-			scope = nodes[0];
-		}
-	} catch (_err) {
-		scope = undefined;
-	}
+	const nodes = parseAtrulePrelude<CSSTree.ScopePreludeNode>("scope", prelude);
+	const scope = nodes?.length === 1 && nodes[0].type === "Scope"
+		? nodes[0]
+		: undefined;
 	const getSlice = (
 		node: CSSTree.ScopePreludeNode | null | undefined,
 	): string | null =>
@@ -5940,16 +5936,8 @@ export function getPreludeText(node: CSSTree.StyleSheetNode): string {
 // The empty list for the anonymous block. Null for a prelude outside
 // the grammar, which drops the at-rule.
 export function getLayerNames(prelude: string): string[] | null {
-	let nodes: CSSTree.LayerPreludeNode[];
-	try {
-		const ast = CSSTree.parse(prelude, {
-			context: "atrulePrelude",
-			atrule: "layer",
-		}) as unknown as {
-			children?: {toArray(): CSSTree.LayerPreludeNode[]} | null;
-		};
-		nodes = ast.children ? ast.children.toArray() : [];
-	} catch (_err) {
+	const nodes = parseAtrulePrelude<CSSTree.LayerPreludeNode>("layer", prelude);
+	if (nodes === null) {
 		return null;
 	}
 	if (nodes.length === 0) {

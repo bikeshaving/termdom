@@ -297,7 +297,7 @@ function isGridDisplay(display: Display): boolean {
 // The element whose box holds this node's box. display: contents
 // generates no box, so its children belong to the nearest ancestor
 // that does (css-display-3 §2.5).
-function boxParentElement(node: Node): Element | null {
+function getBoxParentElement(node: Node): Element | null {
 	let parent = flatParentElement(node);
 	while (parent !== null && isDisplayContents(parent)) {
 		parent = flatParentElement(parent);
@@ -306,7 +306,7 @@ function boxParentElement(node: Node): Element | null {
 }
 
 export function hasItemParent(element: Element): boolean {
-	const parent = boxParentElement(element);
+	const parent = getBoxParentElement(element);
 	return parent !== null && hasItemChildren(getLayoutDisplay(parent));
 }
 
@@ -350,7 +350,7 @@ function toPhysicalSide(element: Element, value: string): string {
 	if (value !== "inline-start" && value !== "inline-end") {
 		return value;
 	}
-	const parent = boxParentElement(element);
+	const parent = getBoxParentElement(element);
 	const rtl = parent !== null && getTextStyle(parent).direction === "rtl";
 	return (value === "inline-start") !== rtl ? "left" : "right";
 }
@@ -432,7 +432,7 @@ function isSplitAroundBlock(element: Element): boolean {
 	}
 	// A flex or grid item is already a block container. Splitting it would
 	// hand its own children to the container as items of their own.
-	const parent = boxParentElement(element);
+	const parent = getBoxParentElement(element);
 	if (parent && hasItemChildren(getLayoutDisplay(parent))) {
 		return false;
 	}
@@ -735,7 +735,7 @@ function shouldCollapseWhitespaceTextNode(textNode: Text): boolean {
 // (CSS2 §17.2.1, rule 1), so any run left there has content, which an
 // anonymous cell holds.
 function isSuppressedWhitespace(text: Text): boolean {
-	const parent = boxParentElement(text);
+	const parent = getBoxParentElement(text);
 	if (!parent) {
 		return false;
 	}
@@ -826,7 +826,7 @@ function applyLegacyAlignment(
 	if (parentIsFlex || isInlineDisplay(display) || isOutOfFlow(element)) {
 		return;
 	}
-	const parent = boxParentElement(element);
+	const parent = getBoxParentElement(element);
 	const legacy = parent === null
 		? null
 		: CSSValues.getLegacyAlignment(getTextStyle(parent).textAlign);
@@ -1952,7 +1952,7 @@ function styleLayoutNodeProperties(
 	const flexBasis = toCellLength(
 		CSSValues.parseUnitValue(flexBasisText),
 		parentIsFlex &&
-		getComputedValue(boxParentElement(element)!, "flex-direction")
+		getComputedValue(getBoxParentElement(element)!, "flex-direction")
 			.startsWith("column"),
 		element,
 	);
@@ -2844,16 +2844,6 @@ function syncRunMembers(layout: Layout, run: Box): void {
 	}
 }
 
-// The flat parent, skipping elements that generate no box. A projected
-// node's box lives under the slot's own box parent.
-function getBoxParentElement(node: Node): Element | null {
-	let parent = flatParentElement(node);
-	while (parent !== null && isDisplayContents(parent)) {
-		parent = flatParentElement(parent);
-	}
-	return parent;
-}
-
 function getRunContainer(layout: Layout, node: Node): Element | null {
 	const parent = getBoxParentElement(node);
 	if (!parent) {
@@ -3615,7 +3605,7 @@ function flatFirstRenderableChild(element: Element): Node | null {
 // Then the flex algorithm, not the element's own CSS width, owns its
 // used width.
 function isRowFlexItem(element: Element): boolean {
-	const parent = boxParentElement(element);
+	const parent = getBoxParentElement(element);
 	if (!parent) {
 		return false;
 	}
@@ -3716,15 +3706,7 @@ function invalidateInlineRun(layout: Layout, node: Node): void {
 	// spans on a line cost n squared.
 	const pending = flatIsConnected(node) ? getRunContainer(layout, node) : null;
 	if (pending !== null && !layout.derivedContainers.has(pending)) {
-		const boxes = layout.boxes.get(pending)?.children ?? [];
-		for (let index = 0; index < boxes.length; index++) {
-			const box = boxes[index];
-			if (box.kind === "anonymous") {
-				invalidateBox(layout, box);
-			} else if (box.fragments) {
-				markRunMeasureDirty(layout, box.node!);
-			}
-		}
+		invalidateBoxes(layout, layout.boxes.get(pending)?.children ?? []);
 		layout.dirtyRunContainers.add(pending);
 		dropLayoutNode(layout, node);
 		return;
@@ -3843,7 +3825,10 @@ function getEnclosingIndependentFormattingContext(
 // reshapes the others, and a cleared result on a clean node is never
 // recomputed: the box lays out at the right rect and paints nothing.
 function invalidateContainerBoxes(layout: Layout, container: Element): void {
-	const boxes = getContainerBox(layout, container).children!;
+	invalidateBoxes(layout, getContainerBox(layout, container).children!);
+}
+
+function invalidateBoxes(layout: Layout, boxes: readonly Box[]): void {
 	for (let index = 0; index < boxes.length; index++) {
 		const entry = boxes[index];
 		if (entry.kind === "anonymous") {
@@ -3889,18 +3874,8 @@ function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 			return;
 		}
 	} else if (entry) {
-		const headLayoutNode = layout.nodeMap.get(entry.node!);
-		if (headLayoutNode && headLayoutNode.measure) {
-			headLayoutNode.invalidate();
-			// Out of any independent formatting context too. Only its owner
-			// runs that layout.
-			const host = getEnclosingIndependentFormattingContext(
-				layout,
-				getBoxParentElement(entry.node!),
-			);
-			if (host) {
-				invalidateEnclosingMeasure(layout, host);
-			}
+		if (layout.nodeMap.get(entry.node!)?.measure) {
+			markRunMeasureDirty(layout, entry.node!);
 			return;
 		}
 	}
@@ -3913,18 +3888,8 @@ function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 			invalidateBox(layout, enclosing);
 			return;
 		}
-		const layoutNode = layout.nodeMap.get(current);
-		if (layoutNode) {
-			if (layoutNode.measure) {
-				layoutNode.invalidate();
-			}
-			const host = getEnclosingIndependentFormattingContext(
-				layout,
-				getBoxParentElement(current),
-			);
-			if (host) {
-				invalidateEnclosingMeasure(layout, host);
-			}
+		if (layout.nodeMap.has(current)) {
+			markRunMeasureDirty(layout, current);
 			return;
 		}
 		current = getBoxParentElement(current);
@@ -9296,15 +9261,6 @@ function invalidateHost(layout: Layout, host: Element): void {
 	invalidateEnclosingMeasure(layout, host);
 }
 
-function isInFixedBox(node: LayoutNode): boolean {
-	for (let at: LayoutNode | null = node; at !== null; at = at.parent) {
-		if (at.style.positionType === "fixed") {
-			return true;
-		}
-	}
-	return false;
-}
-
 // The rows the selection paints on, or null when an end has no caret
 // position to measure: those of its two ends, and of what lies between
 // them in the tree, which beside another column is not all between them
@@ -9523,7 +9479,7 @@ function addElementRows(
 		offset,
 		extent.top + shift,
 		extent.bottom + shift,
-		isInFixedBox(node),
+		isInFixedSpace(node),
 	);
 	return true;
 }

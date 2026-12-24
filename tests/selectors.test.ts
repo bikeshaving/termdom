@@ -604,3 +604,17 @@ test("functional pseudo-classes nest only so deep", () => {
 	expect(document.querySelector(`div${":is(".repeat(400)}p${")".repeat(400)}`))
 		.toBe(null);
 });
+
+test("an escaped comma stays in its class name", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = dom;
+	document.body.innerHTML =
+		"<style>.a\\,b { color: rgb(1, 0, 0) }</style><p class='a,b'>p</p><b>b</b>";
+	await dom.attach();
+	await nextFrame(dom);
+	const color = (name: string): string =>
+		window.getComputedStyle(document.querySelector(name)!).color;
+	expect(color("p")).toBe("rgb(1, 0, 0)");
+	expect(color("b")).toBe("rgb(255, 255, 255)");
+	dom.dispose();
+});
