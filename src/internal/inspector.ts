@@ -1,15 +1,7 @@
 // Node's and Deno's inspect hooks, so console.log(element) shows markup
 // rather than a text control dump. Importing the module installs the hooks.
-import {
-	Comment,
-	Document,
-	DocumentFragment,
-	DOMRect,
-	Element,
-	type Node,
-	NodeList,
-	Text,
-} from "./dom.ts";
+import {Comment, Document, DocumentFragment, Element, type Node, NodeList, Text} from "./dom.ts";
+import {DOMRect} from "./dom/geometry.ts";
 import {showControlBytes} from "./text.ts";
 import {getNodeType} from "./tree.ts";
 
