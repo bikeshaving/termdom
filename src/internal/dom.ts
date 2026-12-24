@@ -2275,11 +2275,11 @@ interface BeforeUnloadEventSlots extends EventSlots {
 	returnValue: string;
 }
 
-interface BeforeUnloadEvent {
+export interface BeforeUnloadEvent {
 	readonly [internals]: BeforeUnloadEventSlots;
 }
 
-class BeforeUnloadEvent extends Event {
+export class BeforeUnloadEvent extends Event {
 	constructor(
 		type = "beforeunload",
 		eventInitDict: EventInit = {cancelable: true},
@@ -2333,14 +2333,14 @@ interface ErrorEventSlots extends EventSlots {
 	errorValue: unknown;
 }
 
-interface ErrorEvent {
+export interface ErrorEvent {
 	readonly [internals]: ErrorEventSlots;
 }
 
 // ErrorEvent and MessageEvent build on this DOM's Event, which builds on
 // the runtime's where it can. Node loads its own two with its fetch, 3 MB
 // a process, the first time either is read.
-class ErrorEvent extends Event {
+export class ErrorEvent extends Event {
 	constructor(type: string, eventInitDict: ErrorEventInit = {}) {
 		const converted = convertEventInit(arguments.length, type, eventInitDict);
 		prepareEventType(new.target);
@@ -2387,12 +2387,12 @@ interface PromiseRejectionEventSlots extends EventSlots {
 	rejectionReason: unknown;
 }
 
-interface PromiseRejectionEvent {
+export interface PromiseRejectionEvent {
 	readonly [internals]: PromiseRejectionEventSlots;
 }
 
 /** HTML's unhandledrejection and rejectionhandled events. */
-class PromiseRejectionEvent extends Event {
+export class PromiseRejectionEvent extends Event {
 	constructor(type: string, eventInitDict: PromiseRejectionEventInit) {
 		super(type, eventInitDict);
 		const init = toDictionary<PromiseRejectionEventInit>(
@@ -2426,11 +2426,11 @@ interface MessageEventSlots<T = any> extends EventSlots {
 	ports: readonly globalThis.MessagePort[];
 }
 
-interface MessageEvent<T = any> {
+export interface MessageEvent<T = any> {
 	readonly [internals]: MessageEventSlots<T>;
 }
 
-class MessageEvent<T = any> extends Event {
+export class MessageEvent<T = any> extends Event {
 	constructor(type: string, eventInitDict: MessageEventInit<T> = {}) {
 		const converted = convertEventInit(arguments.length, type, eventInitDict);
 		prepareEventType(new.target);
@@ -2527,12 +2527,12 @@ interface HashChangeEventSlots extends EventSlots {
 	newURL: string;
 }
 
-interface HashChangeEvent {
+export interface HashChangeEvent {
 	readonly [internals]: HashChangeEventSlots;
 }
 
 /** Fired when a document's fragment identifier changes. */
-class HashChangeEvent extends Event {
+export class HashChangeEvent extends Event {
 	constructor(type: string, eventInitDict: HashChangeEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<HashChangeEventInit>(
@@ -2563,12 +2563,12 @@ interface PopStateEventSlots extends EventSlots {
 	hasUAVisualTransition: boolean;
 }
 
-interface PopStateEvent {
+export interface PopStateEvent {
 	readonly [internals]: PopStateEventSlots;
 }
 
 /** Fired when the window goes back or forward to an entry of its document. */
-class PopStateEvent extends Event {
+export class PopStateEvent extends Event {
 	constructor(type: string, eventInitDict: PopStateEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<PopStateEventInit>(
@@ -2621,12 +2621,12 @@ interface NavigateEventSlots extends EventSlots {
 	scrollBehavior: globalThis.NavigationScrollBehavior | null;
 }
 
-interface NavigateEvent {
+export interface NavigateEvent {
 	readonly [internals]: NavigateEventSlots;
 }
 
 /** Fired at window.navigation before the page navigates. */
-class NavigateEvent extends Event {
+export class NavigateEvent extends Event {
 	constructor(type: string, eventInitDict: globalThis.NavigateEventInit) {
 		super(type, eventInitDict);
 		const init = toDictionary<globalThis.NavigateEventInit>(
@@ -2780,7 +2780,7 @@ interface NavigationCurrentEntryChangeEventSlots extends EventSlots {
 	from: NavigationHistoryEntry;
 }
 
-interface NavigationCurrentEntryChangeEvent {
+export interface NavigationCurrentEntryChangeEvent {
 	readonly [internals]: NavigationCurrentEntryChangeEventSlots;
 }
 
@@ -2788,7 +2788,7 @@ interface NavigationCurrentEntryChangeEvent {
  * Fired at window.navigation when its current entry changes, with the
  * entry it was. updateCurrentEntry() changes it with no navigation type.
  */
-class NavigationCurrentEntryChangeEvent extends Event {
+export class NavigationCurrentEntryChangeEvent extends Event {
 	constructor(
 		type: string,
 		eventInitDict: globalThis.NavigationCurrentEntryChangeEventInit,
@@ -2829,12 +2829,12 @@ interface CloseEventSlots extends EventSlots {
 	reason: string;
 }
 
-interface CloseEvent {
+export interface CloseEvent {
 	readonly [internals]: CloseEventSlots;
 }
 
 /** Fired when a connection, or a program an embed runs, ends. */
-class CloseEvent extends Event {
+export class CloseEvent extends Event {
 	constructor(type: string, eventInitDict: CloseEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<CloseEventInit>(eventInitDict, "An event init");
@@ -2875,11 +2875,11 @@ interface StorageEventSlots extends EventSlots {
 	storageArea: globalThis.Storage | null;
 }
 
-interface StorageEvent {
+export interface StorageEvent {
 	readonly [internals]: StorageEventSlots;
 }
 
-class StorageEvent extends Event {
+export class StorageEvent extends Event {
 	constructor(type: string, eventInitDict: StorageEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<StorageEventInit>(eventInitDict, "An event init");
@@ -3097,11 +3097,11 @@ function toWindowOrNull(value: unknown): globalThis.Window | null {
 	return value as unknown as globalThis.Window;
 }
 
-interface UIEvent {
+export interface UIEvent {
 	readonly [internals]: UIEventSlots;
 }
 
-class UIEvent extends Event {
+export class UIEvent extends Event {
 	constructor(type: string, eventInitDict: UIEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<UIEventInit>(eventInitDict, "An event init");
@@ -3181,11 +3181,11 @@ interface MouseEventSlots extends UIEventSlots {
 	modifiers: ReadonlySet<string>;
 }
 
-interface MouseEvent {
+export interface MouseEvent {
 	readonly [internals]: MouseEventSlots;
 }
 
-class MouseEvent extends UIEvent implements globalThis.MouseEvent {
+export class MouseEvent extends UIEvent implements globalThis.MouseEvent {
 	constructor(type: string, eventInitDict: MouseEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<MouseEventInit>(eventInitDict, "An event init");
@@ -3376,12 +3376,12 @@ interface KeyboardEventSlots extends UIEventSlots {
 	modifiers: ReadonlySet<string>;
 }
 
-interface KeyboardEvent {
+export interface KeyboardEvent {
 	readonly [internals]: KeyboardEventSlots;
 }
 
 /** A key event, identified by the character it types and the physical key. */
-class KeyboardEvent extends UIEvent implements globalThis.KeyboardEvent {
+export class KeyboardEvent extends UIEvent implements globalThis.KeyboardEvent {
 	static readonly DOM_KEY_LOCATION_STANDARD = DOM_KEY_LOCATION_STANDARD;
 	static readonly DOM_KEY_LOCATION_LEFT = DOM_KEY_LOCATION_LEFT;
 	static readonly DOM_KEY_LOCATION_RIGHT = DOM_KEY_LOCATION_RIGHT;
@@ -3497,12 +3497,12 @@ interface CompositionEventSlots extends UIEventSlots {
 	data: string;
 }
 
-interface CompositionEvent {
+export interface CompositionEvent {
 	readonly [internals]: CompositionEventSlots;
 }
 
 /** Fired while an input method composes text. */
-class CompositionEvent extends UIEvent {
+export class CompositionEvent extends UIEvent {
 	constructor(type: string, eventInitDict: CompositionEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<CompositionEventInit>(
@@ -3538,11 +3538,11 @@ interface TextEventSlots extends UIEventSlots {
 	data: string;
 }
 
-interface TextEvent {
+export interface TextEvent {
 	readonly [internals]: TextEventSlots;
 }
 
-class TextEvent extends UIEvent {
+export class TextEvent extends UIEvent {
 	constructor(type = "", eventInitDict: UIEventInit = {}) {
 		super(type, eventInitDict);
 		_(this).data = "";
@@ -3577,12 +3577,12 @@ interface InputEventSlots extends UIEventSlots {
 	inputType: string;
 }
 
-interface InputEvent {
+export interface InputEvent {
 	readonly [internals]: InputEventSlots;
 }
 
 /** Fired when an editing host's text changes, with the kind of change. */
-class InputEvent extends UIEvent {
+export class InputEvent extends UIEvent {
 	constructor(type: string, eventInitDict: InputEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<InputEventInit>(eventInitDict, "An event init");
@@ -3639,7 +3639,7 @@ interface SecurityPolicyViolationEventSlots extends EventSlots {
 	violation: SecurityPolicyViolation;
 }
 
-interface SecurityPolicyViolationEvent {
+export interface SecurityPolicyViolationEvent {
 	readonly [internals]: SecurityPolicyViolationEventSlots;
 }
 
@@ -3647,7 +3647,7 @@ interface SecurityPolicyViolationEvent {
  * Fired at an element whose load a Content Security Policy blocked, and
  * bubbling to its document (CSP3 section 5.1).
  */
-class SecurityPolicyViolationEvent extends Event {
+export class SecurityPolicyViolationEvent extends Event {
 	constructor(
 		type: string,
 		eventInitDict: globalThis.SecurityPolicyViolationEventInit = {},
@@ -3773,12 +3773,12 @@ interface FileListSlots {
 	listFiles: globalThis.File[];
 }
 
-interface FileList {
+export interface FileList {
 	readonly [internals]: FileListSlots;
 }
 
 /** A list of files: a file input's selected files, or a transfer's. */
-class FileList {
+export class FileList {
 	readonly [index: number]: globalThis.File;
 
 	constructor() {
@@ -3817,12 +3817,12 @@ interface DataTransferItemSlots {
 	itemData: string | globalThis.File;
 }
 
-interface DataTransferItem {
+export interface DataTransferItem {
 	readonly [internals]: DataTransferItemSlots;
 }
 
 /** One entry of a transfer: a string under a format name, or a file. */
-class DataTransferItem {
+export class DataTransferItem {
 	constructor(brand?: unknown, entry?: TransferEntry) {
 		seal(this, new.target, DataTransferItem);
 		if (brand !== kInternalConstruction) {
@@ -3875,11 +3875,11 @@ interface DataTransferItemListSlots {
 	listIndices: number;
 }
 
-interface DataTransferItemList {
+export interface DataTransferItemList {
 	readonly [internals]: DataTransferItemListSlots;
 }
 
-class DataTransferItemList {
+export class DataTransferItemList {
 	readonly [index: number]: DataTransferItem;
 	constructor(brand?: unknown, owner?: DataTransfer) {
 		seal(this, new.target, DataTransferItemList);
@@ -4009,12 +4009,12 @@ interface DataTransferSlots {
 		"uninitialized";
 }
 
-interface DataTransfer {
+export interface DataTransfer {
 	readonly [internals]: DataTransferSlots;
 }
 
 /** A transfer's payload: text under format names, and files. */
-class DataTransfer {
+export class DataTransfer {
 	constructor() {
 		seal(this, new.target, DataTransfer);
 		const slots = _(this);
@@ -4165,12 +4165,12 @@ interface ClipboardEventSlots extends EventSlots {
 	clipboardData: DataTransfer | null;
 }
 
-interface ClipboardEvent {
+export interface ClipboardEvent {
 	readonly [internals]: ClipboardEventSlots;
 }
 
 /** Fired for a clipboard gesture, carrying the data it moves. */
-class ClipboardEvent extends Event {
+export class ClipboardEvent extends Event {
 	constructor(type: string, eventInitDict: ClipboardEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<ClipboardEventInit>(
@@ -4250,11 +4250,11 @@ interface AnimationEventSlots extends EventSlots {
 	eventPseudoElement: string;
 }
 
-interface AnimationEvent {
+export interface AnimationEvent {
 	readonly [internals]: AnimationEventSlots;
 }
 
-class AnimationEvent extends Event {
+export class AnimationEvent extends Event {
 	constructor(type: string, eventInitDict: AnimationEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<AnimationEventInit>(
@@ -4297,12 +4297,12 @@ interface WheelEventSlots extends MouseEventSlots {
 	deltaMode: number;
 }
 
-interface WheelEvent {
+export interface WheelEvent {
 	readonly [internals]: WheelEventSlots;
 }
 
 /** Fired when the wheel turns over a target. */
-class WheelEvent extends MouseEvent {
+export class WheelEvent extends MouseEvent {
 	static readonly DOM_DELTA_PIXEL = DOM_DELTA_PIXEL;
 	static readonly DOM_DELTA_LINE = DOM_DELTA_LINE;
 	static readonly DOM_DELTA_PAGE = DOM_DELTA_PAGE;
@@ -4379,11 +4379,11 @@ interface PointerEventSlots extends MouseEventSlots {
 	predicted: PointerEvent[];
 }
 
-interface PointerEvent {
+export interface PointerEvent {
 	readonly [internals]: PointerEventSlots;
 }
 
-class PointerEvent extends MouseEvent {
+export class PointerEvent extends MouseEvent {
 	constructor(type: string, eventInitDict: PointerEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<PointerEventInit>(eventInitDict, "An event init");
@@ -4514,12 +4514,12 @@ interface DragEventSlots extends MouseEventSlots {
 	eventDataTransfer: DataTransfer | null;
 }
 
-interface DragEvent {
+export interface DragEvent {
 	readonly [internals]: DragEventSlots;
 }
 
 /** A drag-and-drop event, carrying its drag session's data transfer. */
-class DragEvent extends MouseEvent {
+export class DragEvent extends MouseEvent {
 	constructor(type: string, eventInitDict: DragEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<DragEventInit>(eventInitDict, "An event init");
@@ -8424,11 +8424,11 @@ interface MutationRecordSlots {
 	tracedAt?: number;
 }
 
-interface MutationRecord {
+export interface MutationRecord {
 	readonly [internals]: MutationRecordSlots;
 }
 
-class MutationRecord implements globalThis.MutationRecord {
+export class MutationRecord implements globalThis.MutationRecord {
 	constructor(
 		type: string,
 		target: Node,
@@ -8887,14 +8887,14 @@ interface LiveListSlots {
 	_attributeSync(element: Element, localName: string): void;
 }
 
-interface LiveList {
+export interface LiveList {
 	readonly [internals]: LiveListSlots;
 }
 
 // The methods every live list shares. It is never in a prototype chain,
 // where a page would see it: shareMethods() copies its methods onto each
 // list interface.
-abstract class LiveList implements LiveCollection {
+export abstract class LiveList implements LiveCollection {
 	abstract _listMembers(): Node[];
 
 	_listNames(_items: Node[]): Map<string, Node> | null {
@@ -9257,7 +9257,7 @@ shareMethods(NodeList, LiveList);
 
 // lib.dom's NodeListOf: the members are known, so `item` never returns
 // null. The engine's own NodeList is the general one.
-interface NodeListOf<T extends globalThis.Node> extends NodeList {
+export interface NodeListOf<T extends globalThis.Node> extends NodeList {
 	item(index: number): T;
 	[index: number]: T;
 	forEach(
@@ -9285,11 +9285,11 @@ interface HTMLCollectionSlots extends LiveListSlots {
 	_membersMoved: Step<HTMLCollection["_membersMoved"]>;
 }
 
-interface HTMLCollection extends LiveList {
+export interface HTMLCollection extends LiveList {
 	readonly [internals]: HTMLCollectionSlots;
 }
 
-class HTMLCollection {
+export class HTMLCollection {
 	[index: number]: Element;
 	declare [Symbol.iterator]: () => ArrayIterator<Element>;
 
@@ -9415,7 +9415,7 @@ declareSealedRoot(HTMLCollection);
 
 shareMethods(HTMLCollection, LiveList);
 
-interface HTMLCollectionOf<T>
+export interface HTMLCollectionOf<T>
 	extends Omit<
 		HTMLCollection,
 		"item" | "namedItem" | number | typeof Symbol.iterator
@@ -9764,11 +9764,11 @@ function getTokens(list: DOMTokenList): string[] {
 	return ensureList(list) as unknown as string[];
 }
 
-interface DOMTokenList extends LiveList {
+export interface DOMTokenList extends LiveList {
 	readonly [internals]: DOMTokenListSlots;
 }
 
-class DOMTokenList implements globalThis.DOMTokenList {
+export class DOMTokenList implements globalThis.DOMTokenList {
 	[index: number]: string;
 	declare [Symbol.iterator]: () => ArrayIterator<string>;
 	declare forEach: (
@@ -9976,13 +9976,13 @@ interface CharacterDataSlots extends NodeSlots {
 	formerSlot: HTMLSlotElement | null;
 }
 
-interface CharacterData {
+export interface CharacterData {
 	readonly [internals]: CharacterDataSlots;
 
 	get ownerDocument(): Document;
 }
 
-class CharacterData extends Node implements globalThis.CharacterData {
+export class CharacterData extends Node implements globalThis.CharacterData {
 	declare after: globalThis.CharacterData["after"];
 	declare before: globalThis.CharacterData["before"];
 	declare remove: globalThis.CharacterData["remove"];
@@ -10188,11 +10188,11 @@ declareExtraSlots(Text);
 interface CDATASectionSlots extends TextSlots {
 }
 
-interface CDATASection {
+export interface CDATASection {
 	readonly [internals]: CDATASectionSlots;
 }
 
-class CDATASection extends Text {
+export class CDATASection extends Text {
 	override get nodeType(): number {
 		return CDATA_SECTION_NODE;
 	}
@@ -10244,13 +10244,13 @@ interface ProcessingInstructionSlots extends CharacterDataSlots {
 	extra: ProcessingInstructionExtra;
 }
 
-interface ProcessingInstruction {
+export interface ProcessingInstruction {
 	readonly [internals]: ProcessingInstructionSlots;
 
 	get ownerDocument(): Document;
 }
 
-class ProcessingInstruction extends CharacterData {
+export class ProcessingInstruction extends CharacterData {
 	constructor(target: string, data: string) {
 		super(data);
 		_(this).extra.target = target;
@@ -10295,14 +10295,14 @@ interface DocumentTypeSlots extends NodeSlots {
 	extra: DocumentTypeExtra;
 }
 
-interface DocumentType {
+export interface DocumentType {
 	readonly [internals]: DocumentTypeSlots;
 
 	get ownerDocument(): Document;
 	get textContent(): null;
 }
 
-class DocumentType extends Node {
+export class DocumentType extends Node {
 	declare after: globalThis.DocumentType["after"];
 	declare before: globalThis.DocumentType["before"];
 	declare remove: globalThis.DocumentType["remove"];
@@ -10454,13 +10454,13 @@ interface AttrSlots extends NodeSlots {
 	_qualifiedName: Step<Attr["_qualifiedName"]>;
 }
 
-interface Attr {
+export interface Attr {
 	readonly [internals]: AttrSlots;
 
 	get ownerDocument(): Document;
 }
 
-class Attr extends Node implements globalThis.Attr {
+export class Attr extends Node implements globalThis.Attr {
 	constructor(
 		namespace: string | null,
 		prefix: string | null,
@@ -10728,11 +10728,11 @@ interface NamedNodeMapSlots extends LiveListSlots {
 	_listNames: Step<NamedNodeMap["_listNames"]>;
 }
 
-interface NamedNodeMap extends LiveList {
+export interface NamedNodeMap extends LiveList {
 	readonly [internals]: NamedNodeMapSlots;
 }
 
-class NamedNodeMap implements globalThis.NamedNodeMap {
+export class NamedNodeMap implements globalThis.NamedNodeMap {
 	[index: number]: Attr;
 	declare [Symbol.iterator]: () => ArrayIterator<Attr>;
 	constructor(element: Element) {
@@ -10843,7 +10843,7 @@ type CustomElementState =
 // implements that behavior. Every other name maps to one of the four
 // namespace interfaces. Author definitions live in a
 // CustomElementRegistry, a separate table with a separate lifetime.
-class ElementRegistry {
+export class ElementRegistry {
 	byName: Map<string, new () => Element>;
 
 	constructor() {
@@ -13323,7 +13323,7 @@ function getFirstChildElement(parent: Node, localName: string): Element | null {
 	return null;
 }
 
-class HTMLUnknownElement extends HTMLElement {}
+export class HTMLUnknownElement extends HTMLElement {}
 
 export class SVGElement extends Element {
 	declare addEventListener: AddListener<
@@ -14045,11 +14045,11 @@ interface CustomElementRegistrySlots {
 	>;
 }
 
-interface CustomElementRegistry {
+export interface CustomElementRegistry {
 	readonly [internals]: CustomElementRegistrySlots;
 }
 
-class CustomElementRegistry {
+export class CustomElementRegistry {
 	constructor() {
 		seal(this, new.target, CustomElementRegistry);
 		const slots = _(this);
@@ -15194,7 +15194,7 @@ interface HTMLSlotElementSlots extends HTMLElementSlots {
 	extra: HTMLSlotElementExtra;
 }
 
-interface HTMLSlotElement {
+export interface HTMLSlotElement {
 	readonly [internals]: HTMLSlotElementSlots;
 }
 
@@ -15203,7 +15203,7 @@ interface HTMLSlotElement {
 // in the tree) can change from any of a dozen mutation entry points. One
 // recomputation per changed tree is both the spec's shape and the only
 // one that cannot drift.
-class HTMLSlotElement extends HTMLElement {
+export class HTMLSlotElement extends HTMLElement {
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
 		const slots = _(this);
@@ -15328,7 +15328,7 @@ interface HTMLTemplateElementSlots extends HTMLElementSlots {
 	extra: HTMLTemplateElementExtra;
 }
 
-interface HTMLTemplateElement {
+export interface HTMLTemplateElement {
 	readonly [internals]: HTMLTemplateElementSlots;
 }
 
@@ -15336,7 +15336,7 @@ interface HTMLTemplateElement {
 // shadow root is a template), so the element that owns the fragment
 // belongs next to the slot. The fragment's host is the template, which is
 // what stops a template from being appended into its own contents.
-class HTMLTemplateElement extends HTMLElement {
+export class HTMLTemplateElement extends HTMLElement {
 	declare shadowRootCustomElementRegistry: globalThis.HTMLTemplateElement["shadowRootCustomElementRegistry"];
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
@@ -15730,7 +15730,7 @@ function installReflection(prototype: object, spec: ReflectSpec): void {
 
 // Written out rather than picked. A computed projection satisfies keyof
 // but not assignability, and assignability is what this is for.
-class HTMLAnchorElement extends HTMLElement {
+export class HTMLAnchorElement extends HTMLElement {
 	declare toString: () => string;
 	declare hash: string;
 	declare host: string;
@@ -15843,7 +15843,7 @@ function writeHyperlink(element: Element, change: (url: URL) => void): void {
 
 Object.defineProperties(HTMLAnchorElement.prototype, hyperlinkMembers);
 
-class HTMLAreaElement extends HTMLElement {
+export class HTMLAreaElement extends HTMLElement {
 	declare alt: globalThis.HTMLAreaElement["alt"];
 	declare coords: globalThis.HTMLAreaElement["coords"];
 	declare download: globalThis.HTMLAreaElement["download"];
@@ -15870,7 +15870,7 @@ class HTMLAreaElement extends HTMLElement {
 
 Object.defineProperties(HTMLAreaElement.prototype, hyperlinkMembers);
 
-class HTMLBaseElement extends HTMLElement {
+export class HTMLBaseElement extends HTMLElement {
 	declare target: globalThis.HTMLBaseElement["target"];
 	get href(): string {
 		const value = getAttributeValue(this, "href");
@@ -15886,7 +15886,7 @@ class HTMLBaseElement extends HTMLElement {
 	}
 }
 
-class HTMLBodyElement extends HTMLElement {
+export class HTMLBodyElement extends HTMLElement {
 	declare addEventListener: AddListener<
 		HTMLBodyElement,
 		globalThis.HTMLBodyElementEventMap
@@ -15925,7 +15925,7 @@ class HTMLBodyElement extends HTMLElement {
 	declare onunload: globalThis.HTMLBodyElement["onunload"];
 }
 
-class HTMLBRElement extends HTMLElement {
+export class HTMLBRElement extends HTMLElement {
 	declare clear: globalThis.HTMLBRElement["clear"];
 }
 
@@ -15978,7 +15978,7 @@ export function installMembers(
 	Object.defineProperties(prototype, members);
 }
 
-class HTMLButtonElement extends HTMLElement {
+export class HTMLButtonElement extends HTMLElement {
 	declare readonly willValidate: ConstraintValidation["willValidate"];
 	declare readonly validity: ConstraintValidation["validity"];
 	declare readonly validationMessage: ConstraintValidation["validationMessage"];
@@ -16083,11 +16083,11 @@ interface HTMLCanvasElementSlots extends HTMLElementSlots {
 	extra: HTMLCanvasElementExtra;
 }
 
-interface HTMLCanvasElement {
+export interface HTMLCanvasElement {
 	readonly [internals]: HTMLCanvasElementSlots;
 }
 
-class HTMLCanvasElement extends HTMLElement {
+export class HTMLCanvasElement extends HTMLElement {
 	declare height: globalThis.HTMLCanvasElement["height"];
 	declare width: globalThis.HTMLCanvasElement["width"];
 
@@ -16407,7 +16407,7 @@ export function getCanvasTextRuns(
 		: [];
 }
 
-class HTMLDataElement extends HTMLElement {
+export class HTMLDataElement extends HTMLElement {
 	declare value: globalThis.HTMLDataElement["value"];
 }
 
@@ -16419,11 +16419,11 @@ interface HTMLDataListElementSlots extends HTMLElementSlots {
 	extra: HTMLDataListElementExtra;
 }
 
-interface HTMLDataListElement {
+export interface HTMLDataListElement {
 	readonly [internals]: HTMLDataListElementSlots;
 }
 
-class HTMLDataListElement extends HTMLElement {
+export class HTMLDataListElement extends HTMLElement {
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
 		_(this).extra.options = null;
@@ -16473,11 +16473,11 @@ interface HTMLDetailsElementSlots extends HTMLElementSlots {
 	_syncUAShadowTree: Step<HTMLDetailsElement["_syncUAShadowTree"]>;
 }
 
-interface HTMLDetailsElement {
+export interface HTMLDetailsElement {
 	readonly [internals]: HTMLDetailsElementSlots;
 }
 
-class HTMLDetailsElement extends HTMLElement {
+export class HTMLDetailsElement extends HTMLElement {
 	declare name: globalThis.HTMLDetailsElement["name"];
 	declare open: globalThis.HTMLDetailsElement["open"];
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
@@ -16612,11 +16612,11 @@ interface ToggleEventSlots extends EventSlots {
 	source: Element | null;
 }
 
-interface ToggleEvent {
+export interface ToggleEvent {
 	readonly [internals]: ToggleEventSlots;
 }
 
-class ToggleEvent extends Event {
+export class ToggleEvent extends Event {
 	constructor(type: string, eventInitDict: ToggleEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<ToggleEventInit>(eventInitDict, "An event init");
@@ -16655,11 +16655,11 @@ interface CommandEventSlots extends EventSlots {
 	command: string;
 }
 
-interface CommandEvent {
+export interface CommandEvent {
 	readonly [internals]: CommandEventSlots;
 }
 
-class CommandEvent extends Event {
+export class CommandEvent extends Event {
 	constructor(type: string, eventInitDict: CommandEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<CommandEventInit>(eventInitDict, "An event init");
@@ -16695,11 +16695,11 @@ interface HTMLDialogElementSlots extends HTMLElementSlots {
 	extra: HTMLDialogElementExtra;
 }
 
-interface HTMLDialogElement {
+export interface HTMLDialogElement {
 	readonly [internals]: HTMLDialogElementSlots;
 }
 
-class HTMLDialogElement extends HTMLElement {
+export class HTMLDialogElement extends HTMLElement {
 	declare open: globalThis.HTMLDialogElement["open"];
 	declare closedBy: globalThis.HTMLDialogElement["closedBy"];
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
@@ -16934,15 +16934,15 @@ export function isConnectedNode(node: globalThis.Node): boolean {
 	return _(node as Node).connected;
 }
 
-class HTMLDirectoryElement extends HTMLElement {
+export class HTMLDirectoryElement extends HTMLElement {
 	declare compact: globalThis.HTMLDirectoryElement["compact"];
 }
 
-class HTMLDivElement extends HTMLElement {
+export class HTMLDivElement extends HTMLElement {
 	declare align: globalThis.HTMLDivElement["align"];
 }
 
-class HTMLDListElement extends HTMLElement {
+export class HTMLDListElement extends HTMLElement {
 	declare compact: globalThis.HTMLDListElement["compact"];
 }
 
@@ -16981,11 +16981,11 @@ interface HTMLEmbedElementSlots extends HTMLElementSlots {
 	extra: HTMLEmbedElementExtra;
 }
 
-interface HTMLEmbedElement {
+export interface HTMLEmbedElement {
 	readonly [internals]: HTMLEmbedElementSlots;
 }
 
-class HTMLEmbedElement extends HTMLElement {
+export class HTMLEmbedElement extends HTMLElement {
 	declare name: globalThis.HTMLEmbedElement["name"];
 	declare height: globalThis.HTMLEmbedElement["height"];
 	declare width: globalThis.HTMLEmbedElement["width"];
@@ -17431,11 +17431,11 @@ interface HTMLFieldSetElementSlots extends HTMLElementSlots {
 	extra: HTMLFieldSetElementExtra;
 }
 
-interface HTMLFieldSetElement {
+export interface HTMLFieldSetElement {
 	readonly [internals]: HTMLFieldSetElementSlots;
 }
 
-class HTMLFieldSetElement extends HTMLElement {
+export class HTMLFieldSetElement extends HTMLElement {
 	declare readonly willValidate: ConstraintValidation["willValidate"];
 	declare readonly validity: ConstraintValidation["validity"];
 	declare readonly validationMessage: ConstraintValidation["validationMessage"];
@@ -17485,7 +17485,7 @@ installMembers(HTMLFieldSetElement.prototype, ConstraintValidation);
 
 declareExtraSlots(HTMLFieldSetElement);
 
-class HTMLFontElement extends HTMLElement {
+export class HTMLFontElement extends HTMLElement {
 	declare color: globalThis.HTMLFontElement["color"];
 	declare face: globalThis.HTMLFontElement["face"];
 	declare size: globalThis.HTMLFontElement["size"];
@@ -17509,11 +17509,11 @@ interface HTMLFormElementSlots extends HTMLElementSlots {
 	extra: HTMLFormElementExtra;
 }
 
-interface HTMLFormElement {
+export interface HTMLFormElement {
 	readonly [internals]: HTMLFormElementSlots;
 }
 
-class HTMLFormElement extends HTMLElement {
+export class HTMLFormElement extends HTMLElement {
 	// lib.dom's named and indexed getters. Declared for parity, not
 	// installed: form.name and form[0] are undefined here.
 	[index: number]: Element;
@@ -17881,11 +17881,11 @@ interface SubmitEventSlots extends EventSlots {
 	submitter: HTMLElement | null;
 }
 
-interface SubmitEvent {
+export interface SubmitEvent {
 	readonly [internals]: SubmitEventSlots;
 }
 
-class SubmitEvent extends Event {
+export class SubmitEvent extends Event {
 	constructor(type: string, eventInitDict: SubmitEventInit = {}) {
 		super(type, eventInitDict);
 		const init = toDictionary<SubmitEventInit>(eventInitDict, "An event init");
@@ -18007,11 +18007,11 @@ interface FormDataSlots {
 	filenames: Array<{key: string; name: string | null}>;
 }
 
-interface FormData {
+export interface FormData {
 	readonly [internals]: FormDataSlots;
 }
 
-class FormData extends (
+export class FormData extends (
 	FormDataParent as unknown as typeof globalThis.FormData
 ) {
 	constructor(form?: HTMLFormElement, submitter?: HTMLElement | null) {
@@ -18230,13 +18230,13 @@ interface FormDataEventSlots extends EventSlots {
 	eventFormData: FormData;
 }
 
-interface FormDataEvent {
+export interface FormDataEvent {
 	readonly [internals]: FormDataEventSlots;
 }
 
 // The event a form fires once its entry list is built, so a listener
 // can add to, remove from or rewrite the entries before they are sent.
-class FormDataEvent extends Event {
+export class FormDataEvent extends Event {
 	constructor(type: string, eventInitDict: FormDataEventInit) {
 		super(type, eventInitDict);
 		const init = toDictionary<FormDataEventInit>(
@@ -18493,7 +18493,7 @@ function constructEntryList(
 // subclass cannot declare in TypeScript, so the merged interface below
 // declares it instead. lib.dom gets the same result by splitting the base
 // in two, which no engine does.
-class HTMLFormControlsCollection
+export class HTMLFormControlsCollection
 	extends (HTMLCollection as new (
 		...args: ConstructorParameters<typeof HTMLCollection>
 	) => Omit<HTMLCollection, "namedItem" | "_listNames">) {
@@ -18579,7 +18579,7 @@ function createMatchingCollection(
 	return matches;
 }
 
-class RadioNodeList extends NodeList {
+export class RadioNodeList extends NodeList {
 	[index: number]: HTMLInputElement;
 	declare item: (index: number) => HTMLInputElement;
 	declare [Symbol.iterator]: () => ArrayIterator<globalThis.HTMLInputElement>;
@@ -18621,7 +18621,7 @@ class RadioNodeList extends NodeList {
 	}
 }
 
-class HTMLFrameElement extends HTMLElement {
+export class HTMLFrameElement extends HTMLElement {
 	declare name: globalThis.HTMLFrameElement["name"];
 	declare src: globalThis.HTMLFrameElement["src"];
 	declare frameBorder: globalThis.HTMLFrameElement["frameBorder"];
@@ -18639,7 +18639,7 @@ class HTMLFrameElement extends HTMLElement {
 	}
 }
 
-class HTMLFrameSetElement extends HTMLElement {
+export class HTMLFrameSetElement extends HTMLElement {
 	declare addEventListener: AddListener<
 		HTMLFrameSetElement,
 		globalThis.HTMLFrameSetElementEventMap
@@ -18674,13 +18674,13 @@ class HTMLFrameSetElement extends HTMLElement {
 	declare onunload: globalThis.HTMLFrameSetElement["onunload"];
 }
 
-class HTMLHeadElement extends HTMLElement {}
+export class HTMLHeadElement extends HTMLElement {}
 
-class HTMLHeadingElement extends HTMLElement {
+export class HTMLHeadingElement extends HTMLElement {
 	declare align: globalThis.HTMLHeadingElement["align"];
 }
 
-class HTMLHRElement extends HTMLElement {
+export class HTMLHRElement extends HTMLElement {
 	declare width: globalThis.HTMLHRElement["width"];
 	declare align: globalThis.HTMLHRElement["align"];
 	declare color: globalThis.HTMLHRElement["color"];
@@ -18688,7 +18688,7 @@ class HTMLHRElement extends HTMLElement {
 	declare noShade: globalThis.HTMLHRElement["noShade"];
 }
 
-class HTMLHtmlElement extends HTMLElement {
+export class HTMLHtmlElement extends HTMLElement {
 	declare version: globalThis.HTMLHtmlElement["version"];
 }
 
@@ -18807,11 +18807,11 @@ interface HTMLIFrameElementSlots extends HTMLElementSlots {
 	extra: HTMLIFrameElementExtra;
 }
 
-interface HTMLIFrameElement {
+export interface HTMLIFrameElement {
 	readonly [internals]: HTMLIFrameElementSlots;
 }
 
-class HTMLIFrameElement extends HTMLElement {
+export class HTMLIFrameElement extends HTMLElement {
 	declare loading: globalThis.HTMLIFrameElement["loading"];
 	declare referrerPolicy: globalThis.HTMLIFrameElement["referrerPolicy"];
 	declare name: globalThis.HTMLIFrameElement["name"];
@@ -21574,7 +21574,7 @@ export class HTMLLabelElement extends HTMLElement {
 	}
 }
 
-class HTMLLegendElement extends HTMLElement {
+export class HTMLLegendElement extends HTMLElement {
 	declare align: globalThis.HTMLLegendElement["align"];
 	get form(): HTMLFormElement | null {
 		const parent = getObject(_(this).parent);
@@ -21587,7 +21587,7 @@ class HTMLLegendElement extends HTMLElement {
 	}
 }
 
-class HTMLLIElement extends HTMLElement {
+export class HTMLLIElement extends HTMLElement {
 	declare value: globalThis.HTMLLIElement["value"];
 	declare type: globalThis.HTMLLIElement["type"];
 }
@@ -21625,11 +21625,11 @@ interface HTMLMapElementSlots extends HTMLElementSlots {
 	extra: HTMLMapElementExtra;
 }
 
-interface HTMLMapElement {
+export interface HTMLMapElement {
 	readonly [internals]: HTMLMapElementSlots;
 }
 
-class HTMLMapElement extends HTMLElement {
+export class HTMLMapElement extends HTMLElement {
 	declare name: globalThis.HTMLMapElement["name"];
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
@@ -21659,7 +21659,7 @@ class HTMLMapElement extends HTMLElement {
 
 declareExtraSlots(HTMLMapElement);
 
-class HTMLMarqueeElement extends HTMLElement {
+export class HTMLMarqueeElement extends HTMLElement {
 	declare bgColor: globalThis.HTMLMarqueeElement["bgColor"];
 	declare height: globalThis.HTMLMarqueeElement["height"];
 	declare width: globalThis.HTMLMarqueeElement["width"];
@@ -21756,11 +21756,11 @@ interface HTMLMediaElementSlots extends HTMLElementSlots {
 	extra: HTMLMediaElementExtra;
 }
 
-interface HTMLMediaElement {
+export interface HTMLMediaElement {
 	readonly [internals]: HTMLMediaElementSlots;
 }
 
-class HTMLMediaElement extends HTMLElement {
+export class HTMLMediaElement extends HTMLElement {
 	static readonly NETWORK_EMPTY = NETWORK_EMPTY;
 	static readonly NETWORK_IDLE = NETWORK_IDLE;
 	static readonly NETWORK_LOADING = NETWORK_LOADING;
@@ -21989,7 +21989,7 @@ Object.defineProperties(HTMLMediaElement.prototype, {
 
 export class HTMLAudioElement extends HTMLMediaElement {}
 
-class HTMLVideoElement extends HTMLMediaElement {
+export class HTMLVideoElement extends HTMLMediaElement {
 	declare addEventListener: AddListener<
 		HTMLVideoElement,
 		globalThis.HTMLVideoElementEventMap
@@ -22049,18 +22049,18 @@ class HTMLVideoElement extends HTMLMediaElement {
 	}
 }
 
-class HTMLMenuElement extends HTMLElement {
+export class HTMLMenuElement extends HTMLElement {
 	declare compact: globalThis.HTMLMenuElement["compact"];
 }
 
 interface HTMLMetaElementSlots extends HTMLElementSlots {
 }
 
-interface HTMLMetaElement {
+export interface HTMLMetaElement {
 	readonly [internals]: HTMLMetaElementSlots;
 }
 
-class HTMLMetaElement extends HTMLElement {
+export class HTMLMetaElement extends HTMLElement {
 	declare name: globalThis.HTMLMetaElement["name"];
 	declare media: globalThis.HTMLMetaElement["media"];
 	declare content: globalThis.HTMLMetaElement["content"];
@@ -22171,11 +22171,11 @@ interface HTMLMeterElementSlots extends HTMLElementSlots {
 	_syncUAShadowTree: Step<HTMLMeterElement["_syncUAShadowTree"]>;
 }
 
-interface HTMLMeterElement {
+export interface HTMLMeterElement {
 	readonly [internals]: HTMLMeterElementSlots;
 }
 
-class HTMLMeterElement extends HTMLElement {
+export class HTMLMeterElement extends HTMLElement {
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
 		const slots = _(this);
@@ -22331,12 +22331,12 @@ export function isMeterValue(
 		: element.value > element.high;
 }
 
-class HTMLModElement extends HTMLElement {
+export class HTMLModElement extends HTMLElement {
 	declare cite: globalThis.HTMLModElement["cite"];
 	declare dateTime: globalThis.HTMLModElement["dateTime"];
 }
 
-class HTMLObjectElement extends HTMLElement {
+export class HTMLObjectElement extends HTMLElement {
 	declare readonly willValidate: ConstraintValidation["willValidate"];
 	declare readonly validity: ConstraintValidation["validity"];
 	declare readonly validationMessage: ConstraintValidation["validationMessage"];
@@ -22378,14 +22378,14 @@ class HTMLObjectElement extends HTMLElement {
 
 installMembers(HTMLObjectElement.prototype, ConstraintValidation);
 
-class HTMLOListElement extends HTMLElement {
+export class HTMLOListElement extends HTMLElement {
 	declare compact: globalThis.HTMLOListElement["compact"];
 	declare type: globalThis.HTMLOListElement["type"];
 	declare reversed: globalThis.HTMLOListElement["reversed"];
 	declare start: globalThis.HTMLOListElement["start"];
 }
 
-class HTMLOptGroupElement extends HTMLElement {
+export class HTMLOptGroupElement extends HTMLElement {
 	// Installed from the element table and read by the select's own tree.
 	declare disabled: boolean;
 	declare label: string;
@@ -22401,11 +22401,11 @@ interface HTMLOptionElementSlots extends HTMLElementSlots {
 	_selectedness: Step<HTMLOptionElement["_selectedness"]>;
 }
 
-interface HTMLOptionElement {
+export interface HTMLOptionElement {
 	readonly [internals]: HTMLOptionElementSlots;
 }
 
-class HTMLOptionElement extends HTMLElement {
+export class HTMLOptionElement extends HTMLElement {
 	declare defaultSelected: globalThis.HTMLOptionElement["defaultSelected"];
 	// Installed from the element table and read by the select's own tree.
 	declare disabled: boolean;
@@ -22563,11 +22563,11 @@ interface HTMLOptionsCollectionSlots extends HTMLCollectionSlots {
 	select: HTMLSelectElement;
 }
 
-interface HTMLOptionsCollection {
+export interface HTMLOptionsCollection {
 	readonly [internals]: HTMLOptionsCollectionSlots;
 }
 
-class HTMLOptionsCollection extends HTMLCollection {
+export class HTMLOptionsCollection extends HTMLCollection {
 	[index: number]: HTMLOptionElement;
 	constructor(select: HTMLSelectElement) {
 		super(() => getOptions(select), select);
@@ -22677,11 +22677,11 @@ interface HTMLOutputElementSlots extends HTMLElementSlots {
 	_resetControl: Step<HTMLOutputElement["_resetControl"]>;
 }
 
-interface HTMLOutputElement {
+export interface HTMLOutputElement {
 	readonly [internals]: HTMLOutputElementSlots;
 }
 
-class HTMLOutputElement extends HTMLElement {
+export class HTMLOutputElement extends HTMLElement {
 	declare readonly willValidate: ConstraintValidation["willValidate"];
 	declare readonly validity: ConstraintValidation["validity"];
 	declare readonly validationMessage: ConstraintValidation["validationMessage"];
@@ -22749,20 +22749,20 @@ installMembers(HTMLOutputElement.prototype, ConstraintValidation);
 
 declareExtraSlots(HTMLOutputElement);
 
-class HTMLParagraphElement extends HTMLElement {
+export class HTMLParagraphElement extends HTMLElement {
 	declare align: globalThis.HTMLParagraphElement["align"];
 }
 
-class HTMLParamElement extends HTMLElement {
+export class HTMLParamElement extends HTMLElement {
 	declare name: globalThis.HTMLParamElement["name"];
 	declare value: globalThis.HTMLParamElement["value"];
 	declare type: globalThis.HTMLParamElement["type"];
 	declare valueType: globalThis.HTMLParamElement["valueType"];
 }
 
-class HTMLPictureElement extends HTMLElement {}
+export class HTMLPictureElement extends HTMLElement {}
 
-class HTMLPreElement extends HTMLElement {
+export class HTMLPreElement extends HTMLElement {
 	declare width: globalThis.HTMLPreElement["width"];
 }
 
@@ -22781,11 +22781,11 @@ interface HTMLProgressElementSlots extends HTMLElementSlots {
 	_syncUAShadowTree: Step<HTMLProgressElement["_syncUAShadowTree"]>;
 }
 
-interface HTMLProgressElement {
+export interface HTMLProgressElement {
 	readonly [internals]: HTMLProgressElementSlots;
 }
 
-class HTMLProgressElement extends HTMLElement {
+export class HTMLProgressElement extends HTMLElement {
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
 		const slots = _(this);
@@ -22857,13 +22857,13 @@ class HTMLProgressElement extends HTMLElement {
 
 declareExtraSlots(HTMLProgressElement);
 
-class HTMLQuoteElement extends HTMLElement {
+export class HTMLQuoteElement extends HTMLElement {
 	declare cite: globalThis.HTMLQuoteElement["cite"];
 }
 
 // The element is the one the spec defines and its text is the text it
 // holds. Executing it is the step this DOM does not have.
-class HTMLScriptElement extends HTMLElement {
+export class HTMLScriptElement extends HTMLElement {
 	declare referrerPolicy: globalThis.HTMLScriptElement["referrerPolicy"];
 	declare src: globalThis.HTMLScriptElement["src"];
 	declare type: globalThis.HTMLScriptElement["type"];
@@ -23644,11 +23644,11 @@ function askForAReset(select: HTMLSelectElement): void {
 	}
 }
 
-interface HTMLSourceElement {
+export interface HTMLSourceElement {
 	readonly [internals]: HTMLElementSlots;
 }
 
-class HTMLSourceElement extends HTMLElement {
+export class HTMLSourceElement extends HTMLElement {
 	declare src: globalThis.HTMLSourceElement["src"];
 	declare type: globalThis.HTMLSourceElement["type"];
 	declare sizes: globalThis.HTMLSourceElement["sizes"];
@@ -23703,7 +23703,7 @@ class HTMLSourceElement extends HTMLElement {
 	}
 }
 
-class HTMLSpanElement extends HTMLElement {}
+export class HTMLSpanElement extends HTMLElement {}
 
 export interface HTMLStyleElementSlots extends HTMLElementSlots {
 }
@@ -23770,11 +23770,11 @@ export function takeStyleTrees(document: Document): Set<Node> | null {
 	return trees;
 }
 
-class HTMLTableCaptionElement extends HTMLElement {
+export class HTMLTableCaptionElement extends HTMLElement {
 	declare align: globalThis.HTMLTableCaptionElement["align"];
 }
 
-class HTMLTableCellElement extends HTMLElement {
+export class HTMLTableCellElement extends HTMLElement {
 	declare bgColor: globalThis.HTMLTableCellElement["bgColor"];
 	declare height: globalThis.HTMLTableCellElement["height"];
 	declare width: globalThis.HTMLTableCellElement["width"];
@@ -23798,7 +23798,7 @@ class HTMLTableCellElement extends HTMLElement {
 	}
 }
 
-class HTMLTableColElement extends HTMLElement {
+export class HTMLTableColElement extends HTMLElement {
 	declare width: globalThis.HTMLTableColElement["width"];
 	declare align: globalThis.HTMLTableColElement["align"];
 	declare ch: globalThis.HTMLTableColElement["ch"];
@@ -23816,11 +23816,11 @@ interface HTMLTableElementSlots extends HTMLElementSlots {
 	extra: HTMLTableElementExtra;
 }
 
-interface HTMLTableElement {
+export interface HTMLTableElement {
 	readonly [internals]: HTMLTableElementSlots;
 }
 
-class HTMLTableElement extends HTMLElement {
+export class HTMLTableElement extends HTMLElement {
 	declare bgColor: globalThis.HTMLTableElement["bgColor"];
 	declare width: globalThis.HTMLTableElement["width"];
 	declare align: globalThis.HTMLTableElement["align"];
@@ -24171,11 +24171,11 @@ interface HTMLTableRowElementSlots extends HTMLElementSlots {
 	extra: HTMLTableRowElementExtra;
 }
 
-interface HTMLTableRowElement {
+export interface HTMLTableRowElement {
 	readonly [internals]: HTMLTableRowElementSlots;
 }
 
-class HTMLTableRowElement extends HTMLElement {
+export class HTMLTableRowElement extends HTMLElement {
 	declare align: globalThis.HTMLTableRowElement["align"];
 	declare ch: globalThis.HTMLTableRowElement["ch"];
 	declare chOff: globalThis.HTMLTableRowElement["chOff"];
@@ -24271,11 +24271,11 @@ interface HTMLTableSectionElementSlots extends HTMLElementSlots {
 	extra: HTMLTableSectionElementExtra;
 }
 
-interface HTMLTableSectionElement {
+export interface HTMLTableSectionElement {
 	readonly [internals]: HTMLTableSectionElementSlots;
 }
 
-class HTMLTableSectionElement extends HTMLElement {
+export class HTMLTableSectionElement extends HTMLElement {
 	declare align: globalThis.HTMLTableSectionElement["align"];
 	declare ch: globalThis.HTMLTableSectionElement["ch"];
 	declare chOff: globalThis.HTMLTableSectionElement["chOff"];
@@ -24868,11 +24868,11 @@ function normalizeNewlines(value: string): string {
 	return value.replace(/\r\n?/g, "\n");
 }
 
-class HTMLTimeElement extends HTMLElement {
+export class HTMLTimeElement extends HTMLElement {
 	declare dateTime: globalThis.HTMLTimeElement["dateTime"];
 }
 
-class HTMLTitleElement extends HTMLElement {
+export class HTMLTitleElement extends HTMLElement {
 	get text(): string {
 		return getChildText(this);
 	}
@@ -24896,7 +24896,7 @@ function getChildText(element: Element): string {
 	return text;
 }
 
-class HTMLTrackElement extends HTMLElement {
+export class HTMLTrackElement extends HTMLElement {
 	static readonly NONE = 0;
 	static readonly LOADING = 1;
 	static readonly LOADED = 2;
@@ -24927,7 +24927,7 @@ Object.defineProperties(HTMLTrackElement.prototype, {
 	ERROR: {value: 3, enumerable: true},
 });
 
-class HTMLUListElement extends HTMLElement {
+export class HTMLUListElement extends HTMLElement {
 	declare compact: globalThis.HTMLUListElement["compact"];
 	declare type: globalThis.HTMLUListElement["type"];
 }
@@ -25920,14 +25920,14 @@ interface DOMStringMapSlots {
 	datasetNames: string[];
 }
 
-interface DOMStringMap {
+export interface DOMStringMap {
 	readonly [internals]: DOMStringMapSlots;
 }
 
 // Every attribute is an own accessor of the map, created when the map is
 // requested and synced on each request, so a read or write of a name
 // the element has goes straight through to the attribute.
-class DOMStringMap {
+export class DOMStringMap {
 	[name: string]: string | undefined;
 
 	constructor(element: Element) {
@@ -26276,11 +26276,11 @@ interface ValidityStateSlots {
 	flags: () => ValidityFlags;
 }
 
-interface ValidityState {
+export interface ValidityState {
 	readonly [internals]: ValidityStateSlots;
 }
 
-class ValidityState {
+export class ValidityState {
 	declare readonly badInput: boolean;
 	declare readonly customError: boolean;
 	declare readonly patternMismatch: boolean;
@@ -26332,11 +26332,11 @@ interface CustomStateSetSlots {
 	stateOwner: Element | null;
 }
 
-interface CustomStateSet {
+export interface CustomStateSet {
 	readonly [internals]: CustomStateSetSlots;
 }
 
-class CustomStateSet {
+export class CustomStateSet {
 	constructor() {
 		seal(this, new.target, CustomStateSet);
 		const slots = _(this);
@@ -26435,11 +26435,11 @@ interface ElementInternalsSlots {
 	states: CustomStateSet | null;
 }
 
-interface ElementInternals {
+export interface ElementInternals {
 	readonly [internals]: ElementInternalsSlots;
 }
 
-class ElementInternals {
+export class ElementInternals {
 	declare ariaActiveDescendantElement: globalThis.ElementInternals["ariaActiveDescendantElement"];
 	declare ariaAtomic: globalThis.ElementInternals["ariaAtomic"];
 	declare ariaAutoComplete: globalThis.ElementInternals["ariaAutoComplete"];
@@ -27734,13 +27734,13 @@ interface DOMRectReadOnlySlots {
 	rectValues: {x: number; y: number; width: number; height: number};
 }
 
-interface DOMRectReadOnly {
+export interface DOMRectReadOnly {
 	readonly [internals]: DOMRectReadOnlySlots;
 }
 
 // A negative width or height puts left to the right of right, so the
 // edges take the minimum and maximum rather than assuming an order.
-class DOMRectReadOnly {
+export class DOMRectReadOnly {
 	constructor(x = 0, y = 0, width = 0, height = 0) {
 		seal(this, new.target, DOMRectReadOnly);
 		_(this).rectValues = {
@@ -28059,11 +28059,11 @@ interface ResizeObserverSizeSlots {
 	sizeValues: {inlineSize: number; blockSize: number};
 }
 
-interface ResizeObserverSize {
+export interface ResizeObserverSize {
 	readonly [internals]: ResizeObserverSizeSlots;
 }
 
-class ResizeObserverSize {
+export class ResizeObserverSize {
 	constructor() {
 		seal(this, new.target, ResizeObserverSize);
 		if (!internalConstruction) {
@@ -28103,12 +28103,12 @@ interface ResizeObserverEntrySlots {
 	entryValues: ResizeObserverEntryValues;
 }
 
-interface ResizeObserverEntry {
+export interface ResizeObserverEntry {
 	readonly [internals]: ResizeObserverEntrySlots;
 }
 
 // Its fields are the platform's FrozenArrays and read-only rect.
-class ResizeObserverEntry {
+export class ResizeObserverEntry {
 	constructor() {
 		seal(this, new.target, ResizeObserverEntry);
 		if (!internalConstruction) {
@@ -28174,7 +28174,7 @@ interface ResizeObserverSlots
 	_measure: Step<ResizeObserver["_measure"]>;
 }
 
-interface ResizeObserver
+export interface ResizeObserver
 	extends ObserverState<
 		ResizeSize,
 		ResizeObserverEntry,
@@ -28183,7 +28183,7 @@ interface ResizeObserver
 	readonly [internals]: ResizeObserverSlots;
 }
 
-class ResizeObserver {
+export class ResizeObserver {
 	constructor(callback: ResizeObserverCallback) {
 		seal(this, new.target, ResizeObserver);
 		const slots = _(this);
@@ -28332,13 +28332,13 @@ interface IntersectionObserverEntrySlots {
 	entryValues: IntersectionObserverEntryValues;
 }
 
-interface IntersectionObserverEntry {
+export interface IntersectionObserverEntry {
 	readonly [internals]: IntersectionObserverEntrySlots;
 }
 
 // Pages test for this interface before they trust IntersectionObserver,
 // and load a polyfill that polls layout without it.
-class IntersectionObserverEntry {
+export class IntersectionObserverEntry {
 	constructor(init: IntersectionObserverEntryInit) {
 		seal(this, new.target, IntersectionObserverEntry);
 		if (init === null || typeof init !== "object") {
@@ -28457,11 +28457,11 @@ interface IntersectionObserverSlots
 	_measure: Step<IntersectionObserver["_measure"]>;
 }
 
-interface IntersectionObserver {
+export interface IntersectionObserver {
 	readonly [internals]: IntersectionObserverSlots;
 }
 
-class IntersectionObserver {
+export class IntersectionObserver {
 	readonly rootMargin: string;
 	readonly scrollMargin: string;
 	readonly thresholds: readonly number[];
@@ -30327,11 +30327,11 @@ interface HTMLAllCollectionSlots extends LiveListSlots {
 	_attributeSync: Step<HTMLAllCollection["_attributeSync"]>;
 }
 
-interface HTMLAllCollection extends LiveList {
+export interface HTMLAllCollection extends LiveList {
 	readonly [internals]: HTMLAllCollectionSlots;
 }
 
-class HTMLAllCollection {
+export class HTMLAllCollection {
 	[index: number]: Element;
 	declare [Symbol.iterator]: () => ArrayIterator<Element>;
 
@@ -30633,7 +30633,7 @@ interface CaretPositionSlots {
 	rangeOffset: number;
 }
 
-interface CaretPosition {
+export interface CaretPosition {
 	readonly [internals]: CaretPositionSlots;
 }
 
@@ -30642,7 +30642,7 @@ interface CaretPosition {
  * caller sees, and the position layout found, which getClientRect()
  * measures.
  */
-class CaretPosition {
+export class CaretPosition {
 	constructor(
 		offsetNode?: Node,
 		offset?: number,
@@ -30681,11 +30681,11 @@ declareSealedRoot(CaretPosition);
 interface XMLDocumentSlots extends DocumentSlots {
 }
 
-interface XMLDocument {
+export interface XMLDocument {
 	readonly [internals]: XMLDocumentSlots;
 }
 
-class XMLDocument extends Document {
+export class XMLDocument extends Document {
 	override _cloneSingle(this: Slots<XMLDocument>, _document: Document): Node {
 		const copy = createDocumentIn(getDocumentRealm(getOwner(this)), () =>
 			new XMLDocument(),
@@ -30849,11 +30849,11 @@ interface DOMImplementationSlots {
 	document: Document;
 }
 
-interface DOMImplementation {
+export interface DOMImplementation {
 	readonly [internals]: DOMImplementationSlots;
 }
 
-class DOMImplementation {
+export class DOMImplementation {
 	constructor(document: Document) {
 		seal(this, new.target, DOMImplementation);
 		_(this).document = document;
@@ -32152,11 +32152,11 @@ interface AbstractRangeSlots {
 	endOffset: number;
 }
 
-interface AbstractRange {
+export interface AbstractRange {
 	readonly [internals]: AbstractRangeSlots;
 }
 
-class AbstractRange {
+export class AbstractRange {
 	constructor(
 		startNode: Node,
 		startOffset: number,
@@ -32207,7 +32207,9 @@ interface StaticRangeInit {
 	endOffset: number;
 }
 
-class StaticRange extends AbstractRange implements globalThis.StaticRange {
+export class StaticRange
+	extends AbstractRange
+	implements globalThis.StaticRange {
 	constructor(init: StaticRangeInit) {
 		super(...getStaticRangePoints(init));
 	}
@@ -32497,11 +32499,11 @@ interface RangeSlots extends AbstractRangeSlots {
 	selectionOwned: boolean;
 }
 
-interface Range {
+export interface Range {
 	readonly [internals]: RangeSlots;
 }
 
-class Range extends AbstractRange implements globalThis.Range {
+export class Range extends AbstractRange implements globalThis.Range {
 	static readonly START_TO_START = START_TO_START;
 	static readonly START_TO_END = START_TO_END;
 	static readonly END_TO_END = END_TO_END;
@@ -33293,11 +33295,11 @@ function collapseSelectionToEdge(selection: Selection, start: boolean): void {
 	);
 }
 
-interface Selection {
+export interface Selection {
 	readonly [internals]: SelectionSlots;
 }
 
-class Selection implements globalThis.Selection {
+export class Selection implements globalThis.Selection {
 	constructor() {
 		seal(this, new.target, Selection);
 		const slots = _(this);
@@ -34710,12 +34712,12 @@ interface HighlightSlots {
 	highlightRegistries: Set<HighlightRegistry>;
 }
 
-interface Highlight {
+export interface Highlight {
 	readonly [internals]: HighlightSlots;
 }
 
 /** A set of ranges to paint under one `::highlight()` name. */
-class Highlight {
+export class Highlight {
 	declare readonly [Symbol.toStringTag]: string;
 
 	constructor(...initialRanges: AbstractRange[]) {
@@ -34838,7 +34840,7 @@ interface HighlightRegistrySlots {
 	registryDocument: Document;
 }
 
-interface HighlightRegistry {
+export interface HighlightRegistry {
 	readonly [internals]: HighlightRegistrySlots;
 }
 
@@ -34847,7 +34849,7 @@ interface HighlightRegistry {
  * ordered: two highlights of equal priority paint in the order their
  * names were registered, so re-registering a name moves it last.
  */
-class HighlightRegistry {
+export class HighlightRegistry {
 	constructor() {
 		seal(this, new.target, HighlightRegistry);
 		if (!internalConstruction) {
@@ -35332,11 +35334,11 @@ interface NodeIteratorSlots {
 	active: {value: boolean};
 }
 
-interface NodeIterator {
+export interface NodeIterator {
 	readonly [internals]: NodeIteratorSlots;
 }
 
-class NodeIterator {
+export class NodeIterator {
 	constructor(root: Node, whatToShow: number, filter: NodeFilterInput) {
 		seal(this, new.target, NodeIterator);
 		const slots = _(this);
@@ -36853,7 +36855,7 @@ function parseHTMLFragment(
 }
 
 /** Becomes a parsererror document. */
-class XMLWellFormednessError extends Error {}
+export class XMLWellFormednessError extends Error {}
 
 // The namespace Firefox coined for the error document, which the spec's
 // DOMParser algorithm adopted for the parsererror root.
@@ -37978,11 +37980,11 @@ interface MediaQueryListSlots extends EventTargetSlots {
 	mediaQueryNotified: boolean;
 }
 
-interface MediaQueryList {
+export interface MediaQueryList {
 	readonly [internals]: MediaQueryListSlots;
 }
 
-class MediaQueryList extends EventTarget {
+export class MediaQueryList extends EventTarget {
 	constructor(document?: Document, media = "") {
 		super();
 		if (!internalConstruction) {
@@ -38857,11 +38859,11 @@ interface ClipboardItemSlots {
 	presentationStyle: globalThis.PresentationStyle;
 }
 
-interface ClipboardItem {
+export interface ClipboardItem {
 	readonly [internals]: ClipboardItemSlots;
 }
 
-class ClipboardItem {
+export class ClipboardItem {
 	constructor(
 		items: Record<string, string | Blob | Promise<string | Blob>>,
 		options?: globalThis.ClipboardItemOptions,
@@ -38931,11 +38933,11 @@ interface ClipboardSlots extends EventTargetSlots {
 	clipboardDocument: Document;
 }
 
-interface Clipboard {
+export interface Clipboard {
 	readonly [internals]: ClipboardSlots;
 }
 
-class Clipboard extends EventTarget {
+export class Clipboard extends EventTarget {
 	constructor(document?: Document) {
 		super();
 		if (!internalConstruction) {
@@ -39054,11 +39056,11 @@ interface PermissionStatusSlots extends EventTargetSlots {
 	permissionDocument: Document | null;
 }
 
-interface PermissionStatus {
+export interface PermissionStatus {
 	readonly [internals]: PermissionStatusSlots;
 }
 
-class PermissionStatus extends EventTarget {
+export class PermissionStatus extends EventTarget {
 	declare addEventListener: AddListener<
 		PermissionStatus,
 		globalThis.PermissionStatusEventMap
@@ -39110,11 +39112,11 @@ interface PermissionsSlots extends EventTargetSlots {
 	permissionDocument: Document;
 }
 
-interface Permissions {
+export interface Permissions {
 	readonly [internals]: PermissionsSlots;
 }
 
-class Permissions extends EventTarget {
+export class Permissions extends EventTarget {
 	constructor(document?: Document) {
 		super();
 		if (!internalConstruction) {
@@ -39151,11 +39153,11 @@ interface DOMStringListSlots {
 	strings: readonly string[];
 }
 
-interface DOMStringList {
+export interface DOMStringList {
 	readonly [internals]: DOMStringListSlots;
 }
 
-class DOMStringList {
+export class DOMStringList {
 	[index: number]: string;
 	constructor(strings: readonly string[]) {
 		seal(this, new.target, DOMStringList);
@@ -39192,11 +39194,11 @@ interface LocationSlots {
 	locationWindow: Window;
 }
 
-interface Location {
+export interface Location {
 	readonly [internals]: LocationSlots;
 }
 
-class Location {
+export class Location {
 	constructor(window: Window) {
 		seal(this, new.target, Location);
 		if (!internalConstruction) {
@@ -39415,13 +39417,13 @@ interface StorageSlots {
 	storageItems: Map<string, string>;
 }
 
-interface Storage {
+export interface Storage {
 	readonly [internals]: StorageSlots;
 }
 
 // One in-memory area per window, kept for the session the way a private
 // browsing window keeps its storage: nothing is written to disk.
-class Storage {
+export class Storage {
 	[name: string]: any;
 	constructor() {
 		seal(this, new.target, Storage);
@@ -39863,13 +39865,13 @@ interface HistorySlots {
 	historyWindow: Window;
 }
 
-interface History {
+export interface History {
 	readonly [internals]: HistorySlots;
 }
 
 // HTML's History. The entries are the document's, so back and forward
 // go between them. Going past them is the embedder's to answer.
-class History {
+export class History {
 	constructor(window: Window) {
 		seal(this, new.target, History);
 		if (!internalConstruction) {
@@ -40444,12 +40446,12 @@ interface NavigationSlots extends EventTargetSlots {
 	traverseTrackers: Map<string, NavigationMethodTracker>;
 }
 
-interface Navigation {
+export interface Navigation {
 	readonly [internals]: NavigationSlots;
 }
 
 /** HTML's Navigation, a window's view of its document's session history. */
-class Navigation extends EventTarget {
+export class Navigation extends EventTarget {
 	declare oncurrententrychange: globalThis.Navigation["oncurrententrychange"];
 	declare onnavigate: globalThis.Navigation["onnavigate"];
 	declare onnavigateerror: globalThis.Navigation["onnavigateerror"];
@@ -40739,7 +40741,7 @@ interface NavigationHistoryEntrySlots extends EventTargetSlots {
 	sessionEntry: SessionHistoryEntry;
 }
 
-interface NavigationHistoryEntry {
+export interface NavigationHistoryEntry {
 	readonly [internals]: NavigationHistoryEntrySlots;
 }
 
@@ -40747,7 +40749,7 @@ interface NavigationHistoryEntry {
  * One entry of a window's navigation.entries(). Once its document is no
  * longer shown, it has no URL, key or state.
  */
-class NavigationHistoryEntry extends EventTarget {
+export class NavigationHistoryEntry extends EventTarget {
 	declare ondispose: globalThis.NavigationHistoryEntry["ondispose"];
 	constructor(window?: Window, entry?: SessionHistoryEntry) {
 		super();
@@ -40954,14 +40956,14 @@ interface ScreenSlots {
 	screenOrientation: ScreenOrientation | null;
 }
 
-interface Screen {
+export interface Screen {
 	readonly [internals]: ScreenSlots;
 }
 
 // CSSOM View's Screen. The terminal is the screen: its size is the
 // window's, nothing on it is taken from the page, and its color depth is
 // the one frames are drawn at.
-class Screen {
+export class Screen {
 	constructor(window?: Window) {
 		seal(this, new.target, Screen);
 		if (!internalConstruction) {
@@ -41020,7 +41022,7 @@ interface ScreenOrientationSlots extends EventTargetSlots {
 	orientationType: OrientationType;
 }
 
-interface ScreenOrientation {
+export interface ScreenOrientation {
 	readonly [internals]: ScreenOrientationSlots;
 }
 
@@ -41028,7 +41030,7 @@ interface ScreenOrientation {
 // its angle is always 0 and it cannot be locked; it is portrait when its
 // window is at least as tall as it is wide, as the orientation media
 // feature says.
-class ScreenOrientation extends EventTarget {
+export class ScreenOrientation extends EventTarget {
 	constructor(screen?: Screen) {
 		super();
 		if (!internalConstruction) {
@@ -41092,14 +41094,14 @@ interface VisualViewportSlots extends EventTargetSlots {
 	viewportHeight: number;
 }
 
-interface VisualViewport {
+export interface VisualViewport {
 	readonly [internals]: VisualViewportSlots;
 }
 
 // CSSOM View's VisualViewport. A terminal has no pinch zoom and no
 // on-screen keyboard, so the visual viewport is the layout viewport: the
 // window's size at a scale of 1, with no offset inside it.
-class VisualViewport extends EventTarget {
+export class VisualViewport extends EventTarget {
 	constructor(window?: Window) {
 		super();
 		if (!internalConstruction) {
@@ -43111,157 +43113,6 @@ function toggleAttributeByName(
 	}
 	return true;
 }
-
-// Type-only exports of every class, so the lib.dom drift check can map
-// each one to the platform interface it implements.
-export type {
-	Storage,
-	Screen,
-	ScreenOrientation,
-	VisualViewport,
-	MediaQueryList,
-	NodeListOf,
-	HTMLCollectionOf,
-	HTMLAllCollection,
-	BeforeUnloadEvent,
-	MessageEvent,
-	HashChangeEvent,
-	PopStateEvent,
-	CloseEvent,
-	History,
-	NavigateEvent,
-	Navigation,
-	NavigationCurrentEntryChangeEvent,
-	NavigationHistoryEntry,
-	ErrorEvent,
-	PromiseRejectionEvent,
-	StorageEvent,
-	UIEvent,
-	MouseEvent,
-	KeyboardEvent,
-	CompositionEvent,
-	TextEvent,
-	InputEvent,
-	SecurityPolicyViolationEvent,
-	FileList,
-	DataTransferItem,
-	DataTransferItemList,
-	DataTransfer,
-	ClipboardEvent,
-	AnimationEvent,
-	WheelEvent,
-	PointerEvent,
-	DragEvent,
-	MutationRecord,
-	LiveList,
-	HTMLCollection,
-	DOMTokenList,
-	CharacterData,
-	CDATASection,
-	CaretPosition,
-	ProcessingInstruction,
-	DocumentType,
-	Attr,
-	NamedNodeMap,
-	ElementRegistry,
-	HTMLUnknownElement,
-	CustomElementRegistry,
-	HTMLSlotElement,
-	HTMLTemplateElement,
-	HTMLAnchorElement,
-	HTMLAreaElement,
-	HTMLBaseElement,
-	HTMLBodyElement,
-	HTMLBRElement,
-	HTMLButtonElement,
-	HTMLCanvasElement,
-	HTMLDataElement,
-	HTMLDataListElement,
-	HTMLDetailsElement,
-	ToggleEvent,
-	CommandEvent,
-	HTMLDialogElement,
-	HTMLDirectoryElement,
-	HTMLDivElement,
-	HTMLDListElement,
-	HTMLEmbedElement,
-	HTMLFieldSetElement,
-	HTMLFontElement,
-	HTMLFormElement,
-	SubmitEvent,
-	FormData,
-	FormDataEvent,
-	HTMLFormControlsCollection,
-	RadioNodeList,
-	HTMLFrameElement,
-	HTMLFrameSetElement,
-	HTMLHeadElement,
-	HTMLHeadingElement,
-	HTMLHRElement,
-	HTMLHtmlElement,
-	HTMLIFrameElement,
-	HTMLLegendElement,
-	HTMLLIElement,
-	HTMLMapElement,
-	HTMLMarqueeElement,
-	HTMLMediaElement,
-	HTMLVideoElement,
-	HTMLMenuElement,
-	HTMLMetaElement,
-	HTMLMeterElement,
-	HTMLModElement,
-	HTMLObjectElement,
-	HTMLOListElement,
-	HTMLOptGroupElement,
-	HTMLOptionElement,
-	HTMLOptionsCollection,
-	HTMLOutputElement,
-	HTMLParagraphElement,
-	HTMLParamElement,
-	HTMLPictureElement,
-	HTMLPreElement,
-	HTMLProgressElement,
-	HTMLQuoteElement,
-	HTMLScriptElement,
-	HTMLSourceElement,
-	HTMLSpanElement,
-	HTMLTableCaptionElement,
-	HTMLTableCellElement,
-	HTMLTableColElement,
-	HTMLTableElement,
-	HTMLTableRowElement,
-	HTMLTableSectionElement,
-	HTMLTimeElement,
-	HTMLTitleElement,
-	HTMLTrackElement,
-	HTMLUListElement,
-	DOMStringMap,
-	ValidityState,
-	CustomStateSet,
-	ElementInternals,
-	DOMRectReadOnly,
-	ResizeObserver,
-	ResizeObserverEntry,
-	ResizeObserverSize,
-	IntersectionObserver,
-	IntersectionObserverEntry,
-	XMLDocument,
-	DOMImplementation,
-	AbstractRange,
-	StaticRange,
-	Range,
-	Selection,
-	Highlight,
-	HighlightRegistry,
-	NodeIterator,
-	XMLWellFormednessError,
-	ClipboardItem,
-	Clipboard,
-	PermissionStatus,
-	Permissions,
-	DOMStringList,
-	Location,
-};
 
 /**
  * The element a caret in `node` edits: the nearest ancestor-or-self whose
