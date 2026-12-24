@@ -4,16 +4,16 @@ import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {NodeList, HTMLCollection, createChildNodeList, getChildNodeArray, createStaticNodeList, LiveList, ensureList, getCollectionCache, createMatchingHTMLCollection, initLiveList, anyAttribute, getDescendantElements, defineListProperties, createTagNameCollection, createTagNameNSCollection} from "./dom/collections.ts";
 import {constructInternal, toDictionary, toLong, toUnsignedLong, toShort, toUnsignedShort, internalConstruction, toDouble, callInRealm, toStringSequence, toStringSequenceStrict} from "./dom/conversions.ts";
-import {DataTransfer, FileList, DataTransferItem, DataTransferItemList} from "./dom/datatransfer.ts";
+import {type DataTransfer, FileList, type DataTransferItem, type DataTransferItemList} from "./dom/datatransfer.ts";
 import {indexSizeError, domError, hierarchyRequestError, notFoundError, type DOMException} from "./dom/errors.ts";
-import {Event, CustomEvent, FetchEvent, PTYEmbedEvent, BeforeUnloadEvent, HashChangeEvent, MessageEvent, StorageEvent, ErrorEvent, setCanceledFlag, NO_PATH, RuntimeEvent, AT_TARGET, CAPTURING_PHASE, BUBBLING_PHASE, NONE, CloseEvent, PTYClipboardReadEvent, PopStateEvent, AnimationEvent, PromiseRejectionEvent, SecurityPolicyViolationEvent, TransitionEvent} from "./dom/events.ts";
+import {Event, CustomEvent, FetchEvent, PTYEmbedEvent, BeforeUnloadEvent, HashChangeEvent, MessageEvent, StorageEvent, ErrorEvent, setCanceledFlag, NO_PATH, RuntimeEvent, AT_TARGET, CAPTURING_PHASE, BUBBLING_PHASE, NONE, CloseEvent, PTYClipboardReadEvent, PopStateEvent} from "./dom/events.ts";
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./dom/geometry.ts";
 import {getInputValueMode, parseFloatingPoint, parseWeekString, VALID_FLOAT, VALID_DATE, VALID_MONTH, VALID_WEEK, VALID_TIME, VALID_DATETIME_LOCAL, VALID_SIMPLE_COLOR, STEP_RULES, getInputValueNumber} from "./dom/inputvalues.ts";
-import {IntersectionObserver, observeTarget, unobserveTarget, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, ResizeObserverSize} from "./dom/observers.ts";
+import {IntersectionObserver, observeTarget, unobserveTarget} from "./dom/observers.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";
 import {getSourceSet, parseSourceSize} from "./dom/sourceset.ts";
 import {getSelectionRecord, getTextControlValueText, createCollapsedEdit, applySharedTextControlEdit, printableTextControlEdit, moveTextControlSelection, getTextareaVisualLines, getTextareaLine, getWordEnd, getWordStart} from "./dom/textcontrols.ts";
-import {NodeIterator, shadowIncludingInclusiveDescendants, shadowIncludingInclusiveDescendantSlots, descendants, inclusiveDescendants, TreeWalker, NodeFilter} from "./dom/walkers.ts";
+import {NodeIterator, shadowIncludingInclusiveDescendants, shadowIncludingInclusiveDescendantSlots, descendants, inclusiveDescendants, TreeWalker} from "./dom/walkers.ts";
 import type {TerminalTransport, Exchange} from "./exchange.ts";
 import {defineFlags} from "./flags.ts";
 import {invalidate, CellContext, CellGrid, drawGrid, type Caret, type Framebuffer, requestFrame, scrollTo} from "./framebuffer.ts";
@@ -22024,7 +22024,7 @@ function isFlatInclusiveAncestor(ancestor: Node, node: Node): boolean {
 	return false;
 }
 
-const HTML_INTERFACE_CLASSES = {
+export const HTML_INTERFACE_CLASSES = {
 	HTMLAnchorElement,
 	HTMLAreaElement,
 	HTMLAudioElement,
@@ -35701,12 +35701,12 @@ interface NavigationDestinationSlots {
 	sameDocument: boolean;
 }
 
-interface NavigationDestination {
+export interface NavigationDestination {
 	readonly [internals]: NavigationDestinationSlots;
 }
 
 /** Where a navigate event's navigation goes. */
-class NavigationDestination {
+export class NavigationDestination {
 	constructor() {
 		seal(this, new.target, NavigationDestination);
 		if (!internalConstruction) {
@@ -35760,12 +35760,12 @@ interface NavigationTransitionSlots {
 	transitionFinished: Deferred<undefined>;
 }
 
-interface NavigationTransition {
+export interface NavigationTransition {
 	readonly [internals]: NavigationTransitionSlots;
 }
 
 /** An intercepted navigation while its handlers run. */
-class NavigationTransition {
+export class NavigationTransition {
 	constructor(
 		navigationType?: globalThis.NavigationType,
 		from?: NavigationHistoryEntry,
@@ -35812,12 +35812,12 @@ interface NavigationActivationSlots {
 	activationEntry: NavigationHistoryEntry;
 }
 
-interface NavigationActivation {
+export interface NavigationActivation {
 	readonly [internals]: NavigationActivationSlots;
 }
 
 /** How the document came to be shown. */
-class NavigationActivation {
+export class NavigationActivation {
 	constructor(entry?: NavigationHistoryEntry) {
 		seal(this, new.target, NavigationActivation);
 		if (!internalConstruction) {
@@ -37590,126 +37590,6 @@ Object.defineProperty(HTMLFormElement.prototype, Symbol.iterator, {
 	writable: true,
 	configurable: true,
 });
-
-// The one place an interface joins the window. A class not listed here
-// is not visible to script, whatever this module exports.
-export const platform = {
-	...HTML_INTERFACE_CLASSES,
-	AbortController,
-	AbortSignal,
-	AbstractRange,
-	AnimationEvent,
-	Attr,
-	BeforeUnloadEvent,
-	CDATASection,
-	CaretPosition,
-	CharacterData,
-	Clipboard,
-	ClipboardEvent,
-	ClipboardItem,
-	CloseEvent,
-	CommandEvent,
-	Comment,
-	CompositionEvent,
-	CustomElementRegistry,
-	Crypto,
-	CustomEvent,
-	CustomStateSet,
-	DOMImplementation,
-	DOMParser,
-	DOMRect,
-	DOMRectList,
-	DOMRectReadOnly,
-	DOMStringList,
-	DOMStringMap,
-	DOMTokenList,
-	DataTransfer,
-	DataTransferItem,
-	DataTransferItemList,
-	Document,
-	DocumentFragment,
-	DocumentType,
-	DragEvent,
-	Element,
-	ElementInternals,
-	Event,
-	EventTarget,
-	FileList,
-	FocusEvent,
-	FormData,
-	FormDataEvent,
-	HTMLAllCollection,
-	HTMLCollection,
-	HTMLElement,
-	HTMLFormControlsCollection,
-	HTMLOptionsCollection,
-	HTMLSlotElement,
-	HTMLTemplateElement,
-	HTMLUnknownElement,
-	HashChangeEvent,
-	Highlight,
-	HighlightRegistry,
-	History,
-	InputEvent,
-	IntersectionObserver,
-	IntersectionObserverEntry,
-	KeyboardEvent,
-	Location,
-	ErrorEvent,
-	PromiseRejectionEvent,
-	MathMLElement,
-	MediaQueryList,
-	MessageEvent,
-	MouseEvent,
-	MutationObserver,
-	MutationRecord,
-	NamedNodeMap,
-	NavigateEvent,
-	Navigation,
-	NavigationActivation,
-	NavigationCurrentEntryChangeEvent,
-	NavigationDestination,
-	NavigationHistoryEntry,
-	NavigationTransition,
-	Node,
-	NodeFilter,
-	NodeIterator,
-	NodeList,
-	Performance,
-	PerformanceEntry,
-	PerformanceMark,
-	PerformanceMeasure,
-	Permissions,
-	PermissionStatus,
-	PointerEvent,
-	PopStateEvent,
-	ProcessingInstruction,
-	RadioNodeList,
-	Range,
-	ResizeObserver,
-	ResizeObserverEntry,
-	ResizeObserverSize,
-	SVGElement,
-	Screen,
-	ScreenOrientation,
-	SecurityPolicyViolationEvent,
-	Selection,
-	ShadowRoot,
-	StaticRange,
-	StorageEvent,
-	SubmitEvent,
-	Text,
-	TextEvent,
-	ToggleEvent,
-	TransitionEvent,
-	TreeWalker,
-	UIEvent,
-	ValidityState,
-	VisualViewport,
-	WheelEvent,
-	Window,
-	XMLDocument,
-} as const;
 
 // The runtime's own, as the module found them. installGlobals() puts the
 // window's in their place, and the window's call these.
