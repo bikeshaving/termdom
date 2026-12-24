@@ -2,7 +2,9 @@ import {readFileSync} from "node:fs";
 
 import {describe, expect, test} from "@b9g/libuild/test";
 
+import {TermDOM} from "../src/index.ts";
 import {getStringWidth, toASCIILowercase} from "../src/internal/text.ts";
+import {MockProcess, nextFrame} from "./test-utils.js";
 import {ORACLE_CASES, randomMixedStrings} from "./width-oracle-domain.js";
 
 /**
@@ -132,4 +134,37 @@ test("ASCII lowercase folds A to Z and leaves other letters", () => {
 test("a line or paragraph separator takes no column", () => {
 	expect(getStringWidth("\u2028")).toBe(0);
 	expect(getStringWidth("a\u2028b\u2029c")).toBe(3);
+});
+
+test("text at font-size 0 takes no room and paints nothing", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	const shown = async (html: string): Promise<string[]> => {
+		document.body.innerHTML = html;
+		await nextFrame(dom);
+		return dom.renderANSI().replace(/\x1b\[[0-9;]*m/g, "").trimEnd()
+			.split("\n").map((row) => row.trimEnd());
+	};
+	// TodoMVC's toggle, whose label shows only its arrow.
+	expect(
+		await shown(
+			"<style>#all { font-size: 0 } #all::before { content: '>'; font-size: 22px }</style>" +
+				"<label id=all>Toggle All Input</label>",
+		),
+	).toEqual([">"]);
+	expect(await shown("<p id=a style=\"font-size: 0\">hidden</p><p>next</p>"))
+		.toEqual(["next"]);
+	const hidden = document.getElementById("a")!;
+	expect(hidden.getBoundingClientRect().height).toBe(0);
+	hidden.style.fontSize = "16px";
+	await nextFrame(dom);
+	expect(dom.renderANSI()).toContain("hidden");
+	// A control has a font size of its own, as in a browser.
+	expect(
+		await shown(
+			"<div style=\"font-size: 0\">gone <button>ok</button> <input value=abc size=4></div>",
+		),
+	).toEqual(["[ ok ]abc"]);
+	dom.dispose();
 });
