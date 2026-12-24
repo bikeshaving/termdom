@@ -1457,6 +1457,20 @@ for (const [name, style, cells] of [
 	});
 }
 
+test("a background image draws in a box taller than one image can be", async () => {
+	const {dom, terminal, output} =
+		await mountBackground(`background: url('${BANDS}'); height: 6400px`);
+	const rows = ["00 01 02 03", "10 11 12 13", "20 21 22 23"];
+	expect(readCells(terminal, 4, 3)).toEqual(rows);
+	expect(readUploads(output())[0].control).toMatchObject({c: "4", r: "64"});
+	// The next piece shows the same pixels, so it is the same image.
+	dom.window.scrollTo(0, 64 * 16);
+	await nextFrame(dom);
+	expect(readCells(terminal, 4, 3)).toEqual(rows);
+	expect(readUploads(output()).length).toBe(1);
+	await dom.dispose();
+});
+
 test("a background image's pixels are the ones its position shows", async () => {
 	const {dom, output} =
 		await mountBackground(`background: url('${BANDS}') no-repeat -8px -16px`);

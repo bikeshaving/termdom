@@ -39542,6 +39542,7 @@ for (const constructor of [HTMLBodyElement, HTMLFrameSetElement]) {
 
 interface MediaQueryListSlots extends EventTargetSlots {
 	mediaQueryDocument: Document;
+	mediaQueryText: string;
 	// The value the last "change" event reported, kept while a listener
 	// is on.
 	mediaQueryNotified: boolean;
@@ -39552,14 +39553,19 @@ interface MediaQueryList {
 }
 
 class MediaQueryList extends EventTarget {
-	readonly media: string;
-
-	constructor(document: Document, media: string) {
+	constructor(document?: Document, media = "") {
 		super();
-		this.media = CSSValues.serializeMediaQueryList(media);
+		if (!internalConstruction) {
+			throw new TypeError("Illegal constructor");
+		}
 		const slots = _(this);
-		slots.mediaQueryDocument = document;
+		slots.mediaQueryText = CSSValues.serializeMediaQueryList(media);
+		slots.mediaQueryDocument = document as Document;
 		slots.mediaQueryNotified = this.matches;
+	}
+
+	get media(): string {
+		return _(this).mediaQueryText;
 	}
 
 	get matches(): boolean {
@@ -39611,6 +39617,11 @@ class MediaQueryList extends EventTarget {
 		trackMediaQueryListeners(this);
 	}
 }
+
+Object.defineProperty(MediaQueryList.prototype, Symbol.toStringTag, {
+	value: "MediaQueryList",
+	configurable: true,
+});
 
 function syncMediaQuery(mediaQueryList: MediaQueryList): void {
 	const now = mediaQueryList.matches;
@@ -44157,9 +44168,8 @@ export class Window extends EventTarget {
 	// responsive terminal layouts a matchMedia listener instead of a custom
 	// resize hook.
 	matchMedia(query: string): globalThis.MediaQueryList {
-		return new MediaQueryList(
-			this.document,
-			String(query),
+		return constructInternal(() =>
+			new MediaQueryList(this.document, String(query)),
 		) as unknown as globalThis.MediaQueryList;
 	}
 
@@ -44537,6 +44547,7 @@ export const platform = {
 	ErrorEvent,
 	PromiseRejectionEvent,
 	MathMLElement,
+	MediaQueryList,
 	MessageEvent,
 	MouseEvent,
 	MutationObserver,
@@ -44895,6 +44906,7 @@ export type {
 	Screen,
 	ScreenOrientation,
 	VisualViewport,
+	MediaQueryList,
 	NodeListOf,
 	HTMLCollectionOf,
 	HTMLAllCollection,

@@ -131,6 +131,16 @@ export function buildFrameRenderer(
 		historyChanged: () => {},
 		historyTraversed: () => {},
 	});
+	parentSlots.exchange.addEventListener(
+		"schemechange",
+		() => {
+			cascade.syncStylesheets();
+			syncMediaQueries(document as unknown as globalThis.Document);
+			stale = true;
+			changed();
+		},
+		{signal: unloaded.signal},
+	);
 	const painter = new Painter(document, layout, cascade, framebuffer);
 	let grid = new CellGrid(0, 0);
 	let layers = new Uint32Array(0);

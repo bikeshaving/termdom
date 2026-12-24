@@ -22,13 +22,13 @@ import {
 	getSampleSource,
 	sampleBitmap,
 } from "./images.ts";
-import {
-	MAX_KITTY_PIXELS,
-	MAX_PLACEHOLDER_CELLS,
-	placeKittyImage,
-} from "./kitty.ts";
+import {MAX_KITTY_PIXELS, placeKittyImage} from "./kitty.ts";
 import {getBitmapToken} from "./replaced.ts";
 import {getImageCellSize} from "./units.ts";
+
+// The most cells of a background one image draws.
+const PIECE_COLS = 256;
+const PIECE_ROWS = 64;
 
 type Repeat = "repeat" | "no-repeat" | "round" | "space";
 type BoxEdge = "border-box" | "padding-box" | "content-box";
@@ -202,32 +202,32 @@ function getReach(tiling: Tiling, from: number, to: number): [number, number] {
 		: [from, to];
 }
 
-// The pixels [start, end) of each copy that shows in `length` pixels.
-function getCopies(
-	tiling: Tiling,
-	from: number,
-	length: number,
-	unit: number,
-): Array<[number, number]> {
-	const size = Math.max(1, Math.round(tiling.length * unit));
-	const first = (tiling.start - from) * unit;
+// The same in pixels from the first that shows. Tilings that repeat are
+// told apart by their phase alone.
+function toPixels(tiling: Tiling, from: number, unit: number): Tiling {
+	const length = Math.max(1, Math.round(tiling.length * unit));
+	const start = (tiling.start - from) * unit;
 	if (tiling.step === null) {
-		const start = Math.round(first);
-		return [[start, start + size]];
+		return {start, length, step: null};
 	}
 	// Copies that touch step by whole pixels, so no seam shows.
 	const step = tiling.step === tiling.length
-		? size
+		? length
 		: Math.max(1, tiling.step * unit);
+	return {
+		start: start - Math.ceil((start + length) / step) * step,
+		length,
+		step,
+	};
+}
+
+// The pixels [start, end) of each copy that shows in `extent` pixels.
+function getCopies(tiling: Tiling, extent: number): Array<[number, number]> {
 	const copies: Array<[number, number]> = [];
-	for (
-		let at = first - Math.ceil((first + size) / step) * step;
-		at < length;
-		at += step
-	) {
+	for (let at = tiling.start; at < extent; at += tiling.step ?? Infinity) {
 		const start = Math.round(at);
-		if (start + size > 0) {
-			copies.push([start, start + size]);
+		if (start + tiling.length > 0) {
+			copies.push([start, start + tiling.length]);
 		}
 	}
 	return copies;
@@ -374,53 +374,75 @@ export function renderBackgroundImage(
 	const clipTop = clip.top - area.top;
 	const [left, right] = getReach(across, clipLeft, clipLeft + clip.width);
 	const [top, bottom] = getReach(down, clipTop, clipTop + clip.height);
-	const cols = right - left;
-	const rows = bottom - top;
-	const cell = graphics.cellPixels();
-	const width = cols * cell.width;
-	const height = rows * cell.height;
-	if (
-		cols <= 0 ||
-		rows <= 0 ||
-		cols > MAX_PLACEHOLDER_CELLS ||
-		rows > MAX_PLACEHOLDER_CELLS ||
-		width * height > MAX_KITTY_PIXELS
-	) {
+	if (right <= left || bottom <= top) {
 		return;
 	}
-	const key = [
-		"background",
-		getBitmapToken(bitmap),
-		cols,
-		rows,
-		across.start - left,
-		across.length,
-		across.step,
-		down.start - top,
-		down.length,
-		down.step,
-		cell.width,
-		cell.height,
-	].join(",");
-	const held = placeKittyImage(
-		graphics,
-		key,
-		0,
-		{width, height, cols, rows},
-		() =>
-			drawCopies(
-				getSampleSource(bitmap),
-				getCopies(across, left, width, cell.width),
-				getCopies(down, top, height, cell.height),
-				width,
-				height,
-			),
+	// Drawn in pieces, which keeps each within what the protocol places, and
+	// draws only the ones that show.
+	const cell = graphics.cellPixels();
+	const pieceCols = Math.min(right - left, PIECE_COLS);
+	const pieceRows = Math.max(
+		1,
+		Math.min(
+			PIECE_ROWS,
+			Math.floor(MAX_KITTY_PIXELS / (pieceCols * cell.width * cell.height)),
+		),
 	);
-	// The pixels are kept until they are sent, which no frame does before
-	// its cells are painted.
-	held.cells ??= {
-		under: null,
-		grid: createPlaceholders(held.id, held.pixels!, cols, rows, cell),
-	};
-	drawGrid(ctx, held.cells.grid, area.left + left, area.top + top);
+	const shown = ctx.clipRect;
+	const firstRow =
+		Math.max(ctx.bandTop - ctx.viewportOffset, shown?.top ?? -Infinity) -
+		area.top;
+	const lastRow =
+		Math.min(ctx.bandBottom - ctx.viewportOffset, shown?.bottom ?? Infinity) -
+		area.top;
+	const skipped = Math.max(0, Math.floor((firstRow - top) / pieceRows));
+	for (
+		let row = top + skipped * pieceRows;
+		row < Math.min(bottom, lastRow);
+		row += pieceRows
+	) {
+		for (let col = left; col < right; col += pieceCols) {
+			const cols = Math.min(pieceCols, right - col);
+			const rows = Math.min(pieceRows, bottom - row);
+			const width = cols * cell.width;
+			const height = rows * cell.height;
+			const x = toPixels(across, col, cell.width);
+			const y = toPixels(down, row, cell.height);
+			const key = [
+				"background",
+				getBitmapToken(bitmap),
+				cols,
+				rows,
+				x.start,
+				x.length,
+				x.step,
+				y.start,
+				y.length,
+				y.step,
+				cell.width,
+				cell.height,
+			].join(",");
+			const held = placeKittyImage(
+				graphics,
+				key,
+				0,
+				{width, height, cols, rows},
+				() =>
+					drawCopies(
+						getSampleSource(bitmap),
+						getCopies(x, width),
+						getCopies(y, height),
+						width,
+						height,
+					),
+			);
+			// The pixels are kept until they are sent, which no frame does before
+			// its cells are painted.
+			held.cells ??= {
+				under: null,
+				grid: createPlaceholders(held.id, held.pixels!, cols, rows, cell),
+			};
+			drawGrid(ctx, held.cells.grid, area.left + col, area.top + row);
+		}
+	}
 }

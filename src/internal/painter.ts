@@ -1529,7 +1529,7 @@ function paintContent(
 			);
 		}
 		if (overflowX !== "visible") {
-			paintOverflowMarkers(painter, element, style, ctx);
+			paintOverflowMarkers(painter, element, ctx);
 		}
 	} finally {
 		ctx.clipRect = previousClip;
@@ -1587,7 +1587,6 @@ function getOverflowMarkers(
 function paintOverflowMarkers(
 	painter: Painter,
 	element: Element,
-	style: PaintStyle,
 	ctx: CellContext,
 ): void {
 	const clip = ctx.clipRect;
@@ -1595,6 +1594,7 @@ function paintOverflowMarkers(
 	if (clip === null || markers === null) {
 		return;
 	}
+	const cell = getDecoratedCell(painter, element);
 	const rows = new Map<number, {left: number; right: number}>();
 	for (const text of getOwnLineText(element)) {
 		const fragments =
@@ -1618,7 +1618,7 @@ function paintOverflowMarkers(
 			continue;
 		}
 		if (markers.left !== "" && span.left < clip.left) {
-			drawText(ctx, markers.left, clip.left, row, style.cell);
+			drawText(ctx, markers.left, clip.left, row, cell);
 		}
 		if (
 			markers.right !== "" &&
@@ -1626,7 +1626,7 @@ function paintOverflowMarkers(
 			Number.isFinite(clip.right)
 		) {
 			const width = ctx.measureText(markers.right).width;
-			drawText(ctx, markers.right, clip.right - width, row, style.cell);
+			drawText(ctx, markers.right, clip.right - width, row, cell);
 		}
 	}
 }
@@ -1817,12 +1817,12 @@ function paintBox(
 	if (!style.visible) {
 		return;
 	}
+	const opacity = getOpacity(painter, element);
 	if (style.fill !== null && element !== painter.canvasElement) {
 		const joined = fragments.length === 1 && style.border !== null
 			? getJoinedSides(element, style.border)
 			: null;
 		const fill = style.field ? getFieldBackground(element) : style.fill;
-		const opacity = getOpacity(painter, element);
 		for (const fragment of fragments) {
 			drawRect(
 				ctx,
@@ -1848,6 +1848,7 @@ function paintBox(
 				fragment,
 				cell.height / cell.width,
 				getCellSize(painter.document),
+				opacity,
 			);
 		}
 	}

@@ -461,6 +461,7 @@ function resolveStops(
 	length: number,
 	perPx: number,
 	backdrop: number | null,
+	opacity: number,
 ): ResolvedStop[] {
 	const fraction = (px: number): number =>
 		length > 0 ? (px * perPx) / length : 0;
@@ -469,7 +470,7 @@ function resolveStops(
 	// A canvas stop is transparent where the backdrop is not known.
 	const resolved = stops.map((stop) => ({
 		color: stop.canvas && backdrop !== null ? backdrop & 0xffffff : stop.color,
-		alpha: stop.canvas && backdrop !== null ? 1 : stop.alpha,
+		alpha: (stop.canvas && backdrop !== null ? 1 : stop.alpha) * opacity,
 		position: stop.position === null
 			? NaN
 			: typeof stop.position === "number"
@@ -621,6 +622,7 @@ function renderRadialGradient(
 	rect: {left: number; top: number; cols: number; rows: number},
 	aspect: number,
 	cell: {width: number; height: number},
+	opacity: number,
 ): void {
 	const box = {width: rect.cols, height: rect.rows * aspect};
 	const perPx = {x: 1 / cell.width, y: aspect / cell.height};
@@ -632,7 +634,13 @@ function renderRadialGradient(
 	// With no size, every cell is past the edge and takes the last stop.
 	const radiusX = Math.max(radii.x, 1e-6);
 	const radiusY = Math.max(radii.y, 1e-6);
-	const stops = resolveStops(gradient.stops, radiusX, perPx.x, ctx.backdrop);
+	const stops = resolveStops(
+		gradient.stops,
+		radiusX,
+		perPx.x,
+		ctx.backdrop,
+		opacity,
+	);
 	const firstRow = Math.max(0, ctx.bandTop - ctx.viewportOffset - rect.top);
 	const lastRow = Math.min(
 		rect.rows,
@@ -665,6 +673,7 @@ export function renderGradient(
 	rect: {left: number; top: number; width: number; height: number},
 	aspect: number,
 	cell: {width: number; height: number},
+	opacity: number,
 ): void {
 	const cols = Math.round(rect.width);
 	const rows = Math.round(rect.height);
@@ -679,6 +688,7 @@ export function renderGradient(
 			{left: Math.round(rect.left), top: Math.round(rect.top), cols, rows},
 			aspect,
 			cell,
+			opacity,
 		);
 		return;
 	}
@@ -700,7 +710,13 @@ export function renderGradient(
 	// A pixel across is a column's share of a cell, and a pixel down a row's,
 	// which the line counts `aspect` times over.
 	const perPx = (dx * dx) / cell.width + (dy * dy * aspect) / cell.height;
-	const stops = resolveStops(gradient.stops, length, perPx, ctx.backdrop);
+	const stops = resolveStops(
+		gradient.stops,
+		length,
+		perPx,
+		ctx.backdrop,
+		opacity,
+	);
 	const left = Math.round(rect.left);
 	const top = Math.round(rect.top);
 	const colorAt = (x: number, y: number): number | null =>

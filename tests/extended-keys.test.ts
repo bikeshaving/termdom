@@ -183,6 +183,10 @@ test("Ctrl+C closes the window on a layout without a C", async () => {
 	});
 	expect(await press(dom, terminal, "\x1b[1089::99;5u")).toEqual([]);
 	expect(asked).toBe(1);
+	// Ctrl+Shift+C is the page's, as it is where C is typed.
+	expect(await press(dom, terminal, "\x1b[1089:1057:99;6u")).toHaveLength(1);
+	expect(await press(dom, terminal, "\x1b[99:67;6u")).toHaveLength(1);
+	expect(asked).toBe(1);
 	// On Dvorak the key that types j is on C, and is not Ctrl+C.
 	expect(await press(dom, terminal, "\x1b[106::99;5u")).toHaveLength(1);
 	expect(asked).toBe(1);
