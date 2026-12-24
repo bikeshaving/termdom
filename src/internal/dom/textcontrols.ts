@@ -1,11 +1,16 @@
 /**
  * The caret moves and edits a key makes in an input or a textarea.
  */
-import type {Element, HTMLInputElement, HTMLTextAreaElement, TextControlEditResult} from "../dom.ts";
+import type {
+	Element,
+	HTMLInputElement,
+	HTMLTextAreaElement,
+	TextControlEditResult,
+} from "../dom.ts";
 import type {Layout} from "../layout.ts";
 import {_} from "../slots.ts";
-import {getPreviousGraphemeBoundary, getNextGraphemeBoundary} from "../text.ts";
-import {isHTMLElementNamed, getAttachedDocument} from "../tree.ts";
+import {getNextGraphemeBoundary, getPreviousGraphemeBoundary} from "../text.ts";
+import {getAttachedDocument, isHTMLElementNamed} from "../tree.ts";
 
 /**
  * A text control's selection record, without the type check authors get.

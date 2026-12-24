@@ -1,9 +1,32 @@
 /**
  * DOMParser, and the XML parser under it.
  */
-import {Attr, CDATASection, type CharacterData, Comment, type Document, DocumentType, type Node, ProcessingInstruction, type Text, XMLDocument, XML_NAME_SOURCE, appendAttribute, createElementInternal, insertNode, parseHTMLDocument, removeNode, setNodeDocument} from "../dom.ts";
-import {getObject, _, declareSealedRoot} from "../slots.ts";
-import {getNodeType, TEXT_NODE, XML_NAMESPACE, XMLNS_NAMESPACE} from "../tree.ts";
+import {
+	appendAttribute,
+	Attr,
+	CDATASection,
+	type CharacterData,
+	Comment,
+	createElementInternal,
+	type Document,
+	DocumentType,
+	insertNode,
+	type Node,
+	parseHTMLDocument,
+	ProcessingInstruction,
+	removeNode,
+	setNodeDocument,
+	type Text,
+	XML_NAME_SOURCE,
+	XMLDocument,
+} from "../dom.ts";
+import {_, declareSealedRoot, getObject} from "../slots.ts";
+import {
+	getNodeType,
+	TEXT_NODE,
+	XML_NAMESPACE,
+	XMLNS_NAMESPACE,
+} from "../tree.ts";
 import {seal} from "../webidl.ts";
 import {getChildNodeArray} from "./collections.ts";
 

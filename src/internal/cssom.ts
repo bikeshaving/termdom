@@ -73,11 +73,56 @@ import {
 } from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {appendChildNode, beginReactions, dispatchAsUserAgent, Document as DOMDocument, type Element as DOMElement, HTMLElement as DOMHTMLElement, HTMLStyleElement as DOMHTMLStyleElement, MathMLElement as DOMMathMLElement, type Node as DOMNode, ShadowRoot as DOMShadowRoot, SVGElement as DOMSVGElement, dropPseudoElement, endReactions, ensurePseudoElement, flatChildren, flatParentElement, flushLayout, flushStyle, getAddedNodes, getClassTokens, getEarliestRevision, getFullscreenElement, getPseudoHost, getPseudoName, getRemovedNodes, getShadowRoot, getSlotOf, getTopLayer, getTracedAt, getValueTokens, hasStyleTrees, isButtonInput, isConnectedNode, isDocumentElement, isShadowRoot, isUAShadowTree, pseudoElement, pseudoElementCount, readingClassesBefore, reobserveShadowRoot, requestRender, setAttributeByName, takeStyleTrees, type Window} from "./dom.ts";
-import {releaseRemovedNodes} from "./dom/mutations.ts";
-import {getHighlightRegistry} from "./dom/highlights.ts";
-import {TransitionEvent} from "./dom/events.ts";
+import {
+	appendChildNode,
+	beginReactions,
+	dispatchAsUserAgent,
+	Document as DOMDocument,
+	type Element as DOMElement,
+	HTMLElement as DOMHTMLElement,
+	HTMLStyleElement as DOMHTMLStyleElement,
+	MathMLElement as DOMMathMLElement,
+	type Node as DOMNode,
+	ShadowRoot as DOMShadowRoot,
+	SVGElement as DOMSVGElement,
+	dropPseudoElement,
+	endReactions,
+	ensurePseudoElement,
+	flatChildren,
+	flatParentElement,
+	flushLayout,
+	flushStyle,
+	getAddedNodes,
+	getClassTokens,
+	getEarliestRevision,
+	getFullscreenElement,
+	getPseudoHost,
+	getPseudoName,
+	getRemovedNodes,
+	getShadowRoot,
+	getSlotOf,
+	getTopLayer,
+	getTracedAt,
+	getValueTokens,
+	hasStyleTrees,
+	isButtonInput,
+	isConnectedNode,
+	isDocumentElement,
+	isShadowRoot,
+	isUAShadowTree,
+	pseudoElement,
+	pseudoElementCount,
+	readingClassesBefore,
+	reobserveShadowRoot,
+	requestRender,
+	setAttributeByName,
+	takeStyleTrees,
+	type Window,
+} from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
+import {TransitionEvent} from "./dom/events.ts";
+import {getHighlightRegistry} from "./dom/highlights.ts";
+import {releaseRemovedNodes} from "./dom/mutations.ts";
 import {LINE_STYLES, type LineStyle} from "./framebuffer.ts";
 import {
 	getPresentationalHints,

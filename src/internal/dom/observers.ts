@@ -2,13 +2,31 @@
  * ResizeObserver and IntersectionObserver.
  */
 import * as CSSValues from "../cssvalues.ts";
-import type {AnyObserver, Document, Node, ObserverSlots, ObserverState} from "../dom.ts";
+import type {
+	AnyObserver,
+	Document,
+	Node,
+	ObserverSlots,
+	ObserverState,
+} from "../dom.ts";
 import type {Layout} from "../layout.ts";
-import {_, type internals, declareSealedRoot, type Step, type Slots, getOwner} from "../slots.ts";
-import {getAttachedDocument, getNodeType, ELEMENT_NODE} from "../tree.ts";
-import {getCellSize, UNIT_CELL, pxFromCells, getDevicePixelRatio} from "../units.ts";
+import {
+	_,
+	declareSealedRoot,
+	getOwner,
+	type internals,
+	type Slots,
+	type Step,
+} from "../slots.ts";
+import {ELEMENT_NODE, getAttachedDocument, getNodeType} from "../tree.ts";
+import {
+	getCellSize,
+	getDevicePixelRatio,
+	pxFromCells,
+	UNIT_CELL,
+} from "../units.ts";
 import {seal} from "../webidl.ts";
-import {internalConstruction, constructInternal} from "./conversions.ts";
+import {constructInternal, isInternalConstruction} from "./conversions.ts";
 import {domError} from "./errors.ts";
 import {DOMRect, DOMRectReadOnly} from "./geometry.ts";
 
@@ -101,7 +119,7 @@ export interface ResizeObserverSize {
 export class ResizeObserverSize {
 	constructor() {
 		seal(this, new.target, ResizeObserverSize);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}
@@ -146,7 +164,7 @@ export interface ResizeObserverEntry {
 export class ResizeObserverEntry {
 	constructor() {
 		seal(this, new.target, ResizeObserverEntry);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}

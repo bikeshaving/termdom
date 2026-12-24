@@ -5,7 +5,10 @@
 import {applyInRealm, getFunctionRealm} from "../webidl.ts";
 
 /** A dictionary argument per Web IDL: absent, null, or an object. */
-export function toDictionary<T extends object>(value: unknown, what: string): T {
+export function toDictionary<T extends object>(
+	value: unknown,
+	what: string,
+): T {
 	if (value == null) {
 		return {} as T;
 	}
@@ -20,7 +23,11 @@ export function toDictionary<T extends object>(value: unknown, what: string): T 
 // there is none. The tree's own creation path needs the same classes
 // without that check, and this flag tells the constructor which case it
 // is in. It also marks the events the engine fires itself.
-export let internalConstruction = false;
+let internalConstruction = false;
+
+export function isInternalConstruction(): boolean {
+	return internalConstruction;
+}
 
 /**
  * Build one of this file's objects whose constructor authors cannot call,

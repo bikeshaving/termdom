@@ -26,8 +26,30 @@ import {
 	type StyleGroup,
 } from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {flatIsConnected, flatParentElement, flowContent, forEachHighlightedText, getBackgroundBitmap, getCanvasTextRuns, getDocumentRange, getFocusedElement, getScrollOffset, getShadowRoot, getTextControlSelectionRange, getTopLayer, hasSystemFocus, HTMLElement, isDocumentElement, renderedTopLayer, takesTextCursor, type Window} from "./dom.ts";
-import {getSelectionRecord, getTextControlValueText} from "./dom/textcontrols.ts";
+import {
+	flatIsConnected,
+	flatParentElement,
+	flowContent,
+	forEachHighlightedText,
+	getBackgroundBitmap,
+	getCanvasTextRuns,
+	getDocumentRange,
+	getFocusedElement,
+	getScrollOffset,
+	getShadowRoot,
+	getTextControlSelectionRange,
+	getTopLayer,
+	hasSystemFocus,
+	HTMLElement,
+	isDocumentElement,
+	renderedTopLayer,
+	takesTextCursor,
+	type Window,
+} from "./dom.ts";
+import {
+	getSelectionRecord,
+	getTextControlValueText,
+} from "./dom/textcontrols.ts";
 import {getEditingCaretPoint} from "./editing.ts";
 import {
 	type BorderPaint,

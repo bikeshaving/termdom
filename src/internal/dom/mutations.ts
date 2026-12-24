@@ -1,12 +1,25 @@
 /**
  * MutationObserver, and the records queued for it.
  */
-import type {Document, Node, ObserverOptions, RegisteredObserver} from "../dom.ts";
-import {_, type Slots, getSlots, type internals, declareSealedRoot, getObject, _maybe} from "../slots.ts";
+import type {
+	Document,
+	Node,
+	ObserverOptions,
+	RegisteredObserver,
+} from "../dom.ts";
+import {
+	_,
+	_maybe,
+	declareSealedRoot,
+	getObject,
+	getSlots,
+	type internals,
+	type Slots,
+} from "../slots.ts";
 import {queueMicrotask} from "../timers.ts";
 import {getAttachedDocument} from "../tree.ts";
 import {seal} from "../webidl.ts";
-import {type NodeList, createStaticNodeList} from "./collections.ts";
+import {createStaticNodeList, type NodeList} from "./collections.ts";
 import {toDictionary, toStringSequence} from "./conversions.ts";
 
 interface MutationObserverInit {

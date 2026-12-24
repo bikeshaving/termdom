@@ -1,7 +1,7 @@
 // Type-level check that this DOM's classes match lib.dom member for member.
 // Compiled by tsc, never run. scripts/lib-dom-drift.mjs prints what each
 // Drift alias resolves to, and exits nonzero when any is not `never`.
-import type * as DOM from "../src/internal/dom.ts";
+import type * as DOM from "./dom-interfaces.ts";
 
 type Identical<A, B> =
 	(<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2)

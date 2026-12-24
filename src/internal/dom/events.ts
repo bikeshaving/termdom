@@ -1,13 +1,25 @@
 /**
  * Event, and the event interfaces that need nothing else of the DOM.
  */
-import type {DispatchState, EventInit, EventSlots, EventTarget, PathItem} from "../dom.ts";
+import type {
+	DispatchState,
+	EventInit,
+	EventSlots,
+	EventTarget,
+	PathItem,
+} from "../dom.ts";
 import type {TerminalTransport} from "../exchange.ts";
 import {defineFlags} from "../flags.ts";
-import {_, isSealed, type internals, declareSealedRoot} from "../slots.ts";
+import {_, declareSealedRoot, type internals, isSealed} from "../slots.ts";
 import {queueMicrotask} from "../timers.ts";
 import {seal} from "../webidl.ts";
-import {toDictionary, internalConstruction, toUnsignedLong, toUSVString, toUnsignedShort} from "./conversions.ts";
+import {
+	isInternalConstruction,
+	toDictionary,
+	toUnsignedLong,
+	toUnsignedShort,
+	toUSVString,
+} from "./conversions.ts";
 import {domError} from "./errors.ts";
 
 interface CustomEventInit<T = any> extends EventInit {
@@ -181,7 +193,7 @@ function convertEventInit(
 }
 
 function skipsRuntimeEvent(): boolean {
-	return runtimeEventSupport === "untrusted" && internalConstruction;
+	return runtimeEventSupport === "untrusted" && isInternalConstruction();
 }
 
 const writableTagTypes = new WeakSet<object>();
@@ -946,7 +958,7 @@ export class BeforeUnloadEvent extends Event {
 	) {
 		super(type, eventInitDict);
 		_(this).returnValue = "";
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}

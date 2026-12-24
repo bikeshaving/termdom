@@ -1,12 +1,37 @@
 /**
  * The CSS custom highlight API.
  */
-import {AbstractRange, type Document, Range, type Text, forEachCoveredText, getFlatTreeParent, highlightChanged, invalidateHighlights, joinHighlight, leaveHighlight} from "../dom.ts";
-import {requestFrame, invalidate} from "../framebuffer.ts";
-import {type internals, _, implementsInterface, declareSealedRoot} from "../slots.ts";
-import {getAttachedDocument, type AttachedDocument, getNodeType, TEXT_NODE} from "../tree.ts";
+import {
+	AbstractRange,
+	type Document,
+	forEachCoveredText,
+	getFlatTreeParent,
+	highlightChanged,
+	invalidateHighlights,
+	joinHighlight,
+	leaveHighlight,
+	Range,
+	type Text,
+} from "../dom.ts";
+import {invalidate, requestFrame} from "../framebuffer.ts";
+import {
+	_,
+	declareSealedRoot,
+	implementsInterface,
+	type internals,
+} from "../slots.ts";
+import {
+	type AttachedDocument,
+	getAttachedDocument,
+	getNodeType,
+	TEXT_NODE,
+} from "../tree.ts";
 import {seal} from "../webidl.ts";
-import {toLong, internalConstruction, constructInternal} from "./conversions.ts";
+import {
+	constructInternal,
+	isInternalConstruction,
+	toLong,
+} from "./conversions.ts";
 
 type HighlightType = "grammar-error" | "highlight" | "spelling-error";
 
@@ -162,7 +187,7 @@ export interface HighlightRegistry {
 export class HighlightRegistry {
 	constructor() {
 		seal(this, new.target, HighlightRegistry);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);

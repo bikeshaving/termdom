@@ -11,10 +11,59 @@ import {
 	setReducedMotion,
 	type UserAgentStyles,
 } from "./internal/cssom.ts";
-import {anchorOpenPickers, applyMutations, attachDocument, checkFormControls, clampScrollOffsets, clearHighlights, clearWindowTimers, createPTYEmbedEvent, discardFrames, disconnectObservers, dispatchAsUserAgent, dropFullscreen, EventTarget, type EventTargetSlots, findRuntimeFetchClasses, findRuntimeGlobals, flushLayout, flushObservers, focusInitialAutofocus, getDrawnFrameDocuments, getGraphicsSettings, getProcessTimers, type GraphicsSetting, hasEventListener, hasFrameCallbacks, hasObservers, hoverListenerCount, programsWantMotion, relayoutReplacedElements, requestRender, revealPendingCaret, revealPendingEditingCaret, revealTextControlCaret, runFocusFixup, runFrameCallbacks, runScrollSteps, scrollDocument, setDocumentVisible, syncFormControls, syncMediaQueries, takeScrollShift, traverseHistory, type Window} from "./internal/dom.ts";
-import {CellChangeEvent, HistoryChangeEvent, HistoryTraverseEvent, type PTYEmbedEvent} from "./internal/dom/events.ts";
+import {
+	anchorOpenPickers,
+	applyMutations,
+	attachDocument,
+	checkFormControls,
+	clampScrollOffsets,
+	clearHighlights,
+	clearWindowTimers,
+	createPTYEmbedEvent,
+	discardFrames,
+	disconnectObservers,
+	dispatchAsUserAgent,
+	dropFullscreen,
+	EventTarget,
+	type EventTargetSlots,
+	findRuntimeFetchClasses,
+	findRuntimeGlobals,
+	flushLayout,
+	flushObservers,
+	focusInitialAutofocus,
+	getDrawnFrameDocuments,
+	getGraphicsSettings,
+	getProcessTimers,
+	type GraphicsSetting,
+	hasEventListener,
+	hasFrameCallbacks,
+	hasObservers,
+	hoverListenerCount,
+	programsWantMotion,
+	relayoutReplacedElements,
+	requestRender,
+	revealPendingCaret,
+	revealPendingEditingCaret,
+	revealTextControlCaret,
+	runFocusFixup,
+	runFrameCallbacks,
+	runScrollSteps,
+	scrollDocument,
+	setDocumentVisible,
+	syncFormControls,
+	syncMediaQueries,
+	takeScrollShift,
+	traverseHistory,
+	type Window,
+} from "./internal/dom.ts";
 import {constructInternal} from "./internal/dom/conversions.ts";
 import {DOMException} from "./internal/dom/errors.ts";
+import {
+	CellChangeEvent,
+	HistoryChangeEvent,
+	HistoryTraverseEvent,
+	type PTYEmbedEvent,
+} from "./internal/dom/events.ts";
 import {installEditing} from "./internal/editing.ts";
 import {
 	abandonColorDepthQuery,
@@ -135,7 +184,15 @@ import {createWindow} from "./internal/window.ts";
 
 export type {CanvasCellGridContext} from "./internal/canvas.ts";
 export type {CellSize} from "./internal/units.ts";
-export {HistoryChangeEvent, type HistoryChangeEventInit, HistoryTraverseEvent, type HistoryTraverseEventInit, PTYClipboardReadEvent, PTYEmbedEvent, type PTYEmbedEventInit} from "./internal/dom/events.ts";
+export {
+	HistoryChangeEvent,
+	type HistoryChangeEventInit,
+	HistoryTraverseEvent,
+	type HistoryTraverseEventInit,
+	PTYClipboardReadEvent,
+	PTYEmbedEvent,
+	type PTYEmbedEventInit,
+} from "./internal/dom/events.ts";
 export {transportFromProcess, transportFromSSH} from "./internal/exchange.ts";
 export {
 	CellChangeEvent,

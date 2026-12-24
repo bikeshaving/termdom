@@ -1,6 +1,45 @@
 import * as CSSTree from "./csstree.ts";
 import {serializeCSSIdentifier, serializeCSSString} from "./cssvalues.ts";
-import {Document, DocumentFragment, Element, getClassTokens, getHeadingLevel, getMeterLevel, getPartNames, getRangeMatch, getShadowHost, getSlotOf, getUserValidityMatch, getValidityMatch, hasCustomState, hasFocus, hasFocusWithin, installMembers, isActive, isActuallyDisabled, isCheckedControl, isDefaultControl, isDefinedElement, isFocusVisible, isFormAssociatedCustom, isFullscreenElement, isHovered, isHTMLNode, isIndeterminateControl, isInQuirksMode, isMeterValue, isModalDialog, isOpenElement, isPlaceholderShown, isShadowRoot, isShowingPopover, isTargetElement, Node, READONLY_INPUT_TYPES, REQUIRED_INPUT_TYPES} from "./dom.ts";
+import {
+	Document,
+	DocumentFragment,
+	Element,
+	getClassTokens,
+	getHeadingLevel,
+	getMeterLevel,
+	getPartNames,
+	getRangeMatch,
+	getShadowHost,
+	getSlotOf,
+	getUserValidityMatch,
+	getValidityMatch,
+	hasCustomState,
+	hasFocus,
+	hasFocusWithin,
+	installMembers,
+	isActive,
+	isActuallyDisabled,
+	isCheckedControl,
+	isDefaultControl,
+	isDefinedElement,
+	isFocusVisible,
+	isFormAssociatedCustom,
+	isFullscreenElement,
+	isHovered,
+	isHTMLNode,
+	isIndeterminateControl,
+	isInQuirksMode,
+	isMeterValue,
+	isModalDialog,
+	isOpenElement,
+	isPlaceholderShown,
+	isShadowRoot,
+	isShowingPopover,
+	isTargetElement,
+	Node,
+	READONLY_INPUT_TYPES,
+	REQUIRED_INPUT_TYPES,
+} from "./dom.ts";
 import {createStaticNodeList} from "./dom/collections.ts";
 import {domError} from "./dom/errors.ts";
 import {splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";

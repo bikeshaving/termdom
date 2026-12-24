@@ -3,15 +3,30 @@
  * the NodeIterator and TreeWalker the DOM exposes.
  */
 import type {Element, Node, NodeFilterInput, ShadowRoot} from "../dom.ts";
-import {getSlots, rememberObject, type Slots, _, getObject, type internals, declareSealedRoot} from "../slots.ts";
-import {nextSlotsInTree, getNodeType, nextInTree, isInclusiveAncestor} from "../tree.ts";
+import {
+	_,
+	declareSealedRoot,
+	getObject,
+	getSlots,
+	type internals,
+	rememberObject,
+	type Slots,
+} from "../slots.ts";
+import {
+	getNodeType,
+	isInclusiveAncestor,
+	nextInTree,
+	nextSlotsInTree,
+} from "../tree.ts";
 import {seal} from "../webidl.ts";
 import {toUnsignedLong} from "./conversions.ts";
 import {domError} from "./errors.ts";
 
 // Shadow-including tree order: the node, then its shadow root's tree,
 // then its children's.
-export function *shadowIncludingInclusiveDescendants(node: Node): Generator<Node> {
+export function *shadowIncludingInclusiveDescendants(
+	node: Node,
+): Generator<Node> {
 	for (const slots of shadowIncludingInclusiveDescendantSlots(getSlots(node))) {
 		yield rememberObject(slots);
 	}

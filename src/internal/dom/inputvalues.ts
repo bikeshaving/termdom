@@ -2,7 +2,6 @@
  * Input values: the microsyntaxes each type reads, and its range and step.
  */
 
-
 export function parseWeekString(value: string): Date | null {
 	const match = /^(\d{4,})-W(\d{2})$/.exec(value);
 	if (match === null) {
@@ -63,7 +62,10 @@ export function parseFloatingPoint(value: string): number | null {
 // milliseconds, month in months, time in milliseconds since midnight. A
 // value that has been sanitized is in its canonical form, so each parses
 // by position.
-export function getInputValueNumber(type: string, value: string): number | null {
+export function getInputValueNumber(
+	type: string,
+	value: string,
+): number | null {
 	if (value === "") {
 		return null;
 	}

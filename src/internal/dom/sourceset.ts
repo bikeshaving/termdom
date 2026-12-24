@@ -78,7 +78,9 @@ const parsedSourceSets = new WeakMap<
 	{srcset: string; candidates: readonly SourceCandidate[]}
 >();
 
-export function getSourceSet(element: Element): readonly SourceCandidate[] | null {
+export function getSourceSet(
+	element: Element,
+): readonly SourceCandidate[] | null {
 	const srcset = getAttributeValue(element, "srcset");
 	if (srcset === null) {
 		return null;
@@ -144,7 +146,10 @@ function parseSourceDescriptors(
 
 // HTML's "parse a sizes attribute", in CSS pixels: the length of the
 // first entry whose media condition matches, 100vw when none does.
-export function parseSourceSize(sizes: string | null, cascade: Cascade): number {
+export function parseSourceSize(
+	sizes: string | null,
+	cascade: Cascade,
+): number {
 	const entries = sizes === null ? [] : CSSValues.splitMediaQueryList(sizes);
 	for (const entry of entries.slice(0, MAX_SOURCE_SIZES)) {
 		const text = entry.trim();

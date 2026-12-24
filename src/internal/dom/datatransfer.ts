@@ -1,10 +1,10 @@
 /**
  * DataTransfer, its items, and FileList.
  */
-import {type internals, _, declareSealedRoot} from "../slots.ts";
+import {_, declareSealedRoot, type internals} from "../slots.ts";
 import {queueMicrotask} from "../timers.ts";
 import {seal} from "../webidl.ts";
-import {toUnsignedLong, toLong} from "./conversions.ts";
+import {toLong, toUnsignedLong} from "./conversions.ts";
 import {domError} from "./errors.ts";
 
 // A transfer here carries text under format names, and files a script

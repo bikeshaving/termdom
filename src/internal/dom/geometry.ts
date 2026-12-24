@@ -1,9 +1,9 @@
 /**
  * The geometry interfaces: DOMRectReadOnly, DOMRect and DOMRectList.
  */
-import {type internals, _, declareSealedRoot} from "../slots.ts";
+import {_, declareSealedRoot, type internals} from "../slots.ts";
 import {seal} from "../webidl.ts";
-import {internalConstruction, toUnsignedLong} from "./conversions.ts";
+import {isInternalConstruction, toUnsignedLong} from "./conversions.ts";
 
 interface DOMRectReadOnlySlots {
 	rectValues: {x: number; y: number; width: number; height: number};
@@ -134,7 +134,7 @@ export class DOMRectList implements globalThis.DOMRectList {
 
 	constructor(rects: readonly globalThis.DOMRect[]) {
 		seal(this, new.target, DOMRectList);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).rects = [...rects];
