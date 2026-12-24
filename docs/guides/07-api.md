@@ -92,7 +92,8 @@ Options:
   See "Color depth" in the styling guide.
 - `colorScheme?: "auto" | "light" | "dark"`: whether the terminal's
   background is light or dark, as `prefers-color-scheme` reports it.
-  `"auto"` (default) asks the terminal, falling back to light.
+  `"auto"` (default) asks the terminal, and again when its theme changes
+  or it gains focus. Dark until something answers.
 - `failFast?: boolean`: whether an uncaught exception ends the session.
   With `false` (default), it's reported and the program continues. With
   `true`, the first one restores the terminal, prints the error, and

@@ -222,11 +222,11 @@ test("a fragment restyles every element :target matches where an id repeats", as
 	const spans = [...document.querySelectorAll("span")];
 	const colors = (): string[] =>
 		spans.map((span) => window.getComputedStyle(span).color);
-	expect(colors()).toEqual(["rgb(0, 0, 0)", "rgb(0, 0, 0)"]);
+	expect(colors()).toEqual(["rgb(255, 255, 255)", "rgb(255, 255, 255)"]);
 	window.location.hash = "z";
 	expect(spans.map((span) => span.matches(":target"))).toEqual([true, true]);
 	expect(colors()).toEqual(["rgb(255, 0, 0)", "rgb(255, 0, 0)"]);
 	window.location.hash = "";
-	expect(colors()).toEqual(["rgb(0, 0, 0)", "rgb(0, 0, 0)"]);
+	expect(colors()).toEqual(["rgb(255, 255, 255)", "rgb(255, 255, 255)"]);
 	dom.dispose();
 });

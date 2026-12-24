@@ -35,10 +35,10 @@ test("a :focus ~ rule follows the focus out and back", async () => {
 	(document.getElementById("a") as HTMLButtonElement).focus();
 	expect(color(first)).toBe("rgb(255, 0, 0)");
 	(document.getElementById("b") as HTMLButtonElement).focus();
-	expect(color(first)).toBe("rgb(0, 0, 0)");
+	expect(color(first)).toBe("rgb(255, 255, 255)");
 	expect(color(second)).toBe("rgb(255, 0, 0)");
 	(document.activeElement as HTMLElement).blur();
-	expect(color(second)).toBe("rgb(0, 0, 0)");
+	expect(color(second)).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 
@@ -61,7 +61,7 @@ test("a :hover + rule follows the pointer", async () => {
 	expect(color()).toBe("rgb(0, 0, 255)");
 	await send(proc, "\x1b[<35;2;3M");
 	await nextFrame(termdom);
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 
@@ -83,13 +83,13 @@ test("checking a box restyles what :checked reaches", () => {
 		"<section><p id=deep>p</p><input type=checkbox id=inner></section>",
 	);
 	const {document} = termdom;
-	expect(color("after")).toBe("rgb(0, 0, 0)");
+	expect(color("after")).toBe("rgb(255, 255, 255)");
 	(document.getElementById("box") as HTMLInputElement).checked = true;
 	expect(color("after")).toBe("rgb(255, 0, 0)");
 	(document.getElementById("inner") as HTMLInputElement).checked = true;
 	expect(color("deep")).toBe("rgb(0, 0, 255)");
 	(document.getElementById("inner") as HTMLInputElement).checked = false;
-	expect(color("deep")).toBe("rgb(0, 0, 0)");
+	expect(color("deep")).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 
@@ -109,7 +109,7 @@ test("defining an element restyles what :defined reaches", () => {
 		"<late-element></late-element><p id=next>p</p>",
 	);
 	const {window} = termdom as any;
-	expect(color("next")).toBe("rgb(0, 0, 0)");
+	expect(color("next")).toBe("rgb(255, 255, 255)");
 	window.customElements.define(
 		"late-element",
 		class extends window.HTMLElement {},
@@ -138,7 +138,7 @@ test("a custom state restyles what :state() reaches", () => {
 	internals.states.add("on");
 	expect(color("deep")).toBe("rgb(255, 0, 0)");
 	internals.states.delete("on");
-	expect(color("deep")).toBe("rgb(0, 0, 0)");
+	expect(color("deep")).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 
@@ -198,7 +198,7 @@ test("a state tested above its subject restyles the element's descendants", asyn
 	(document.getElementById("f") as HTMLInputElement).focus();
 	expect(color(".hint")).toBe("rgb(0, 0, 255)");
 	(document.getElementById("f") as HTMLInputElement).blur();
-	expect(color(".hint")).toBe("rgb(0, 0, 0)");
+	expect(color(".hint")).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 
@@ -227,7 +227,7 @@ test("a class tested above a subject restyles that subject, or all it inherits t
 	expect(display(".cursor")).toBe("block");
 	root.classList.add("lit");
 	expect(color(".text")).toBe("rgb(255, 0, 0)");
-	expect(color(".plain")).toBe("rgb(0, 0, 0)");
+	expect(color(".plain")).toBe("rgb(255, 255, 255)");
 	root.classList.add("warm");
 	expect(color(".plain")).toBe("rgb(255, 128, 0)");
 	root.classList.remove("on", "lit");
@@ -248,11 +248,11 @@ test("a state tested on a shadow host restyles the host's shadow tree", async ()
 	const mark = shadow.querySelector(".mark")!;
 	const color = (): string =>
 		termdom.window.getComputedStyle(mark).getPropertyValue("color");
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 	host.focus();
 	expect(color()).toBe("rgb(255, 0, 0)");
 	host.blur();
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 
@@ -267,8 +267,8 @@ test("a checkbox's state reaches only what its rules name", async () => {
 	expect(color("label")).toBe("rgb(255, 0, 0)");
 	expect(color(".deep")).toBe("rgb(0, 0, 255)");
 	(document.getElementById("c") as HTMLInputElement).click();
-	expect(color("label")).toBe("rgb(0, 0, 0)");
-	expect(color(".deep")).toBe("rgb(0, 0, 0)");
+	expect(color("label")).toBe("rgb(255, 255, 255)");
+	expect(color(".deep")).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 
@@ -298,7 +298,7 @@ test("removing the focused element restyles the ancestors it leaves", async () =
 	expect(color("#outer")).toBe("rgb(255, 0, 0)");
 	document.getElementById("inner")!.remove();
 	await nextFrame(termdom);
-	expect(color("#outer")).toBe("rgb(0, 0, 0)");
+	expect(color("#outer")).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 

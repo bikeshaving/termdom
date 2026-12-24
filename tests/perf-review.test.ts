@@ -145,14 +145,14 @@ test("a descendant rule follows a class set through every way an attribute is wr
 	div.setAttribute("data-x", "");
 	await nextFrame(dom);
 	expect(window.getComputedStyle(span).fontWeight).toBe("700");
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 	section.setAttributeNS(null, "class", "on");
 	expect(color()).toBe("rgb(255, 0, 0)");
 	await nextFrame(dom);
 	expect(color()).toBe("rgb(255, 0, 0)");
 	section.getAttributeNode("class")!.value = "off";
 	await nextFrame(dom);
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 	div.toggleAttribute("class");
 	div.classList.add("on");
 	div.setAttribute("title", "t");
@@ -161,7 +161,7 @@ test("a descendant rule follows a class set through every way an attribute is wr
 	div.removeAttribute("class");
 	section.id = "top";
 	await nextFrame(dom);
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 	expect(window.getComputedStyle(span).fontStyle).toBe("italic");
 	const attr = document.createAttribute("class");
 	attr.value = "on";
@@ -197,9 +197,9 @@ test("a shadow host's class reaches the rules its tree and its slotted children 
 		host.classList.remove("on");
 		root.querySelector("div")!.className = "";
 		await nextFrame(dom);
-		expect(window.getComputedStyle(b).color).toBe("rgb(0, 0, 0)");
+		expect(window.getComputedStyle(b).color).toBe("rgb(255, 255, 255)");
 		expect(window.getComputedStyle(b).fontStyle).toBe("normal");
-		expect(window.getComputedStyle(light).color).toBe("rgb(0, 0, 0)");
+		expect(window.getComputedStyle(light).color).toBe("rgb(255, 255, 255)");
 	}
 	dom.dispose();
 });
@@ -226,7 +226,7 @@ test("sibling positions follow children added in a shadow tree and beside attrib
 		[...parent.children].map((li) => window.getComputedStyle(li).color);
 	expect(colors(shadowList)).toEqual([
 		"rgb(255, 0, 0)",
-		"rgb(0, 0, 0)",
+		"rgb(255, 255, 255)",
 		"rgb(255, 0, 0)",
 	]);
 	shadowList.prepend(document.createElement("li"));
@@ -236,9 +236,9 @@ test("sibling positions follow children added in a shadow tree and beside attrib
 	await nextFrame(dom);
 	expect(colors(shadowList)).toEqual([
 		"rgb(255, 0, 0)",
-		"rgb(0, 0, 0)",
+		"rgb(255, 255, 255)",
 		"rgb(255, 0, 0)",
-		"rgb(0, 0, 0)",
+		"rgb(255, 255, 255)",
 	]);
 	expect(window.getComputedStyle(shadowList.children[3]).fontStyle)
 		.toBe("italic");
@@ -254,11 +254,11 @@ test("sibling positions follow children added in a shadow tree and beside attrib
 	list.children[0].className = "";
 	await nextFrame(dom);
 	expect(bold()).toEqual(["400", "700"]);
-	expect(colors(list)).toEqual(["rgb(0, 0, 0)", "rgb(0, 0, 255)"]);
+	expect(colors(list)).toEqual(["rgb(255, 255, 255)", "rgb(0, 0, 255)"]);
 	list.append(list.children[0]);
 	list.children[0].setAttribute("title", "t");
 	await nextFrame(dom);
-	expect(colors(list)).toEqual(["rgb(0, 0, 0)", "rgb(0, 0, 255)"]);
+	expect(colors(list)).toEqual(["rgb(255, 255, 255)", "rgb(0, 0, 255)"]);
 	expect(bold()).toEqual(["700", "400"]);
 	list.innerHTML = "<li>solo</li>";
 	await nextFrame(dom);

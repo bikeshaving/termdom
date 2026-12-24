@@ -322,7 +322,7 @@ test("Cascade auto-refresh on DOM changes", async () => {
 
 	// Initially no styles
 	let computedStyle = termdom.window.getComputedStyle(div);
-	expect(computedStyle.getPropertyValue("color")).toBe("rgb(0, 0, 0)"); // default
+	expect(computedStyle.getPropertyValue("color")).toBe("rgb(255, 255, 255)"); // default
 
 	// Add stylesheet dynamically
 	const style = document.createElement("style");
@@ -757,14 +757,14 @@ test("a class or id an ancestor gains or loses reaches the rules under it", asyn
 	shadow.innerHTML = "<style>:host(.on) span { color: blue }</style><span>x</span><slot></slot>";
 	const span = shadow.querySelector("span")!;
 	await nextFrame(termdom);
-	expect(window.getComputedStyle(p).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(p).color).toBe("rgb(255, 255, 255)");
 
 	section.className = "on";
 	section.id = "top";
 	await nextFrame(termdom);
 	expect(window.getComputedStyle(p).color).toBe("rgb(255, 0, 0)");
 	expect(window.getComputedStyle(p).fontWeight).toBe("700");
-	expect(window.getComputedStyle(span).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(span).color).toBe("rgb(255, 255, 255)");
 
 	host.className = "on";
 	await nextFrame(termdom);
@@ -774,9 +774,9 @@ test("a class or id an ancestor gains or loses reaches the rules under it", asyn
 	section.removeAttribute("id");
 	host.className = "";
 	await nextFrame(termdom);
-	expect(window.getComputedStyle(p).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(p).color).toBe("rgb(255, 255, 255)");
 	expect(window.getComputedStyle(p).fontWeight).toBe("400");
-	expect(window.getComputedStyle(span).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(span).color).toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 

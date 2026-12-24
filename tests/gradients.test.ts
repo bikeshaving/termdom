@@ -597,7 +597,7 @@ test("Canvas computes to the background the terminal reports", async () => {
 	});
 	quiet.document.body.style.backgroundColor = "Canvas";
 	expect(quiet.window.getComputedStyle(quiet.document.body).backgroundColor)
-		.toBe("rgb(255, 255, 255)");
+		.toBe("rgb(0, 0, 0)");
 	quiet.dispose();
 });
 

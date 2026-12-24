@@ -188,6 +188,7 @@ type WireItem =
 	{kind: "capability-report"; known: boolean} |
 	{kind: "secondary-attributes"; params: string} |
 	{kind: "background"; red: number; green: number; blue: number} |
+	{kind: "color-scheme"; scheme: "light" | "dark"} |
 	{kind: "device-attributes"} |
 	{kind: "kitty-graphics"; ok: boolean} |
 	{kind: "keyboard-flags"; flags: number} |
@@ -392,6 +393,11 @@ function decodeCSI(parser: Parser, final: string): WireItem | null {
 			return count === 0 ? null : {kind: "device-attributes"};
 		case "?u":
 			return count === 1 ? {kind: "keyboard-flags", flags: a} : null;
+		// Mode 2031's announcement that the terminal's theme is dark or light.
+		case "?n":
+			return count === 2 && a === 997 && (b === 1 || b === 2)
+				? {kind: "color-scheme", scheme: b === 1 ? "dark" : "light"}
+				: null;
 		case ">c":
 			return count === 0
 				? null
@@ -1111,11 +1117,11 @@ export class Exchange extends EventTarget {
 
 	/**
 	 * Whether the terminal's background is light or dark: what the terminal
-	 * said, or before it has, what the program stated, and light without
-	 * either.
+	 * said, or before it has, what the program stated, and dark, as most
+	 * terminals are, without either.
 	 */
 	get colorScheme(): "light" | "dark" {
-		return this.statedColorScheme ?? this.reportedColorScheme ?? "light";
+		return this.statedColorScheme ?? this.reportedColorScheme ?? "dark";
 	}
 
 	/**
@@ -1345,6 +1351,9 @@ const MODE_SPELLINGS = {
 	cursorHidden: {set: "\x1b[?25l", reset: "\x1b[?25h", panic: true},
 	bracketedPaste: {set: "\x1b[?2004h", reset: "\x1b[?2004l", panic: true},
 	focusReporting: {set: "\x1b[?1004h", reset: "\x1b[?1004l", panic: true},
+	// Announces the terminal's theme when it changes, and tmux when a
+	// terminal attaches.
+	schemeReporting: {set: "\x1b[?2031h", reset: "\x1b[?2031l", panic: true},
 	// XTWINOPS 22 and 23: push the title onto the terminal's stack and pop
 	// it back.
 	titleStack: {set: "\x1b[22;0t", reset: "\x1b[23;0t", panic: true},
@@ -1747,37 +1756,53 @@ function readCellPixels({width, height}: ReplyItem<"cell-size">): {
 /**
  * The terminal's default background, as light or dark. Asked before
  * the cursor's position, which a terminal answers after it, so the
- * first frame's wait for the cursor covers this answer too.
+ * first frame's wait for the cursor covers this answer too. Asked again
+ * when the terminal announces a theme, whose word stands if it does not
+ * say its background, and when it gains focus: a tmux session started
+ * detached has no terminal to answer until one attaches. A changed answer
+ * is announced as schemechange.
  */
 export async function negotiateColorScheme(
 	exchange: Exchange,
-): Promise<"light" | "dark" | null> {
-	if (!exchange.interactive) {
-		return null;
+	announced: "light" | "dark" | null = null,
+): Promise<void> {
+	if (!exchange.interactive || exchange.disposed) {
+		return;
 	}
-	return await nextReply<"background", "light" | "dark" | null>(
+	let changed = false;
+	const adopt = (scheme: "light" | "dark", background: number | null) => {
+		const before = exchange.colorScheme;
+		exchange.reportedColorScheme = scheme;
+		changed =
+			exchange.colorScheme !== before ||
+			exchange.terminalBackground !== background;
+		exchange.terminalBackground = background;
+	};
+	const answered = await nextReply<"background", boolean>(
 		exchange,
 		"background",
 		{
 			ask: BACKGROUND_QUERY,
 			timeoutMs: QUERY_TIMEOUT_MS,
-			absent: null,
+			absent: false,
 			read: ({red, green, blue}) => {
-				exchange.terminalBackground =
+				const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+				adopt(
+					luminance < 0.5 ? "dark" : "light",
 					(Math.round(red * 255) << 16) |
-					(Math.round(green * 255) << 8) |
-					Math.round(blue * 255);
-				return (
-					exchange.reportedColorScheme =
-						0.2126 * red +
-						0.7152 * green +
-						0.0722 * blue < 0.5
-							? "dark"
-							: "light"
+						(Math.round(green * 255) << 8) |
+						Math.round(blue * 255),
 				);
+				return true;
 			},
 		},
 	);
+	if (!answered && announced !== null) {
+		adopt(announced, null);
+	}
+	if (changed && !exchange.disposed) {
+		exchange.dispatchEvent(constructInternal(() => new Event("schemechange")));
+	}
 }
 
 /**
@@ -2802,6 +2827,13 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 			case "focus":
 				flushKeys();
 				dispatchInput(input, item);
+				if (item.kind === "focus" && item.focused) {
+					void negotiateColorScheme(session);
+				}
+				break;
+			case "color-scheme":
+				flushKeys();
+				void negotiateColorScheme(session, item.scheme);
 				break;
 			default:
 				flushKeys();

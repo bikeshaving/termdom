@@ -204,7 +204,7 @@ test("light-dark() works wherever a color goes, and inside other colors", async 
 test("a light-dark() color follows the terminal's scheme and an ancestor's color-scheme as they change", async () => {
 	const proc = new MockProcess({cols: 10, rows: 4});
 	scriptReplies(proc, [
-		{ask: "\x1b]11;?\x1b\\", reply: "\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\"},
+		{ask: "\x1b]11;?\x1b\\", reply: "\x1b]11;rgb:ffff/ffff/ffff\x1b\\"},
 	]);
 	const dom = new TermDOM({transport: proc.transport, colorDepth: "rgb"});
 	const {document} = dom;
@@ -214,18 +214,18 @@ test("a light-dark() color follows the terminal's scheme and an ancestor's color
 	document.body.innerHTML =
 		"<div id=\"w\"><p class=\"u\" style=\"margin:0\">u</p></div>" +
 		"<p id=\"v\" style=\"color: light-dark(red, blue)\">v</p>";
-	expect(computed(dom, ".u").backgroundColor).toBe("rgb(255, 0, 0)");
-	expect(computed(dom, "#v").color).toBe("rgb(255, 0, 0)");
+	expect(computed(dom, ".u").backgroundColor).toBe("rgb(0, 0, 255)");
+	expect(computed(dom, "#v").color).toBe("rgb(0, 0, 255)");
 	await dom.attach();
 	await nextFrame(dom);
 	await nextFrame(dom);
-	expect(computed(dom, ".u").backgroundColor).toBe("rgb(0, 0, 255)");
-	expect(computed(dom, "#v").color).toBe("rgb(0, 0, 255)");
-	expect(cell(proc, 0)[0]).toBe(0x0000ff);
-	document.getElementById("w")!.style.colorScheme = "light";
-	await nextFrame(dom);
 	expect(computed(dom, ".u").backgroundColor).toBe("rgb(255, 0, 0)");
+	expect(computed(dom, "#v").color).toBe("rgb(255, 0, 0)");
 	expect(cell(proc, 0)[0]).toBe(0xff0000);
+	document.getElementById("w")!.style.colorScheme = "dark";
+	await nextFrame(dom);
+	expect(computed(dom, ".u").backgroundColor).toBe("rgb(0, 0, 255)");
+	expect(cell(proc, 0)[0]).toBe(0x0000ff);
 	dom.dispose();
 });
 

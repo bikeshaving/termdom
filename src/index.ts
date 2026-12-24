@@ -1302,6 +1302,19 @@ function listenToExchange(term: TermDOM, exchange: Exchange): void {
 		slots.sealed = true;
 		slots.seals++;
 	});
+	exchange.addEventListener("schemechange", (event) => {
+		if (event.target !== exchange || !isAttached(term)) {
+			return;
+		}
+		slots.cascade.syncStylesheets();
+		syncMediaQueries(term.document);
+		// Translucent colors blend with the terminal's background, which no
+		// cell's own change says moved.
+		if (slots.renderCount > 0) {
+			repaintAll(slots.framebuffer);
+		}
+		void render(term);
+	});
 	exchange.addEventListener("terminalclose", (event) => {
 		if (event.target === exchange) {
 			closeTermDOM(term);
@@ -1315,6 +1328,7 @@ function startSession(term: TermDOM): void {
 	if (slots.transport.interactive) {
 		setDisplayType(slots.exchange, "bracketedPaste", true);
 		setDisplayType(slots.exchange, "focusReporting", true);
+		setDisplayType(slots.exchange, "schemeReporting", true);
 		ownAutowrap(slots.exchange);
 		// So dispose can restore the title.
 		setDisplayType(slots.exchange, "titleStack", true);
@@ -1326,14 +1340,7 @@ function startSession(term: TermDOM): void {
 	syncHoverReporting(term);
 	// The terminal's background, asked first so the first frame can
 	// wait for it.
-	const schemeBefore = slots.exchange.colorScheme;
-	void negotiateColorScheme(slots.exchange).then(() => {
-		if (isAttached(term) && slots.exchange.colorScheme !== schemeBefore) {
-			slots.cascade.syncStylesheets();
-			syncMediaQueries(term.document);
-			void render(term);
-		}
-	});
+	void negotiateColorScheme(slots.exchange);
 	// What colors the terminal shows, when the program leaves it to the
 	// terminal to say. Asked before DA1, like the background.
 	const depthSettled = slots.colorDepth === undefined
@@ -1495,6 +1502,7 @@ async function suspendTermDOM(termDOM: TermDOM): Promise<void> {
 		return;
 	}
 	reclaimModes(termDOMSlots.exchange);
+	void negotiateColorScheme(termDOMSlots.exchange);
 	if (termDOM.document.title) {
 		void termDOMSlots.exchange.setTitle(termDOM.document.title);
 	}
