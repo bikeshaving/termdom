@@ -7,25 +7,8 @@
  * iframe is in, and asks that one for a frame when it changes.
  */
 import {Cascade, dispose} from "./cssom.ts";
-import {
-	applyMutations,
-	attachDocument,
-	type BoxRenderer,
-	clampScrollOffsets,
-	constructInternal,
-	dispatchAsUserAgent,
-	type Document,
-	flushObservers,
-	revealPendingCaret,
-	revealPendingEditingCaret,
-	revealTextControlCaret,
-	runFocusFixup,
-	runFrameCallbacks,
-	runScrollSteps,
-	syncFormControls,
-	syncMediaQueries,
-	type Window,
-} from "./dom.ts";
+import {applyMutations, attachDocument, type BoxRenderer, clampScrollOffsets, dispatchAsUserAgent, type Document, flushObservers, revealPendingCaret, revealPendingEditingCaret, revealTextControlCaret, runFocusFixup, runFrameCallbacks, runScrollSteps, syncFormControls, syncMediaQueries, type Window} from "./dom.ts";
+import {constructInternal} from "./dom/conversions.ts";
 import {
 	adoptCellPixels,
 	type Caret,

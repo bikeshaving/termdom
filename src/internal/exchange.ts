@@ -1,15 +1,6 @@
 import type {Cascade} from "./cssom.ts";
-import {
-	applyMutations,
-	constructInternal,
-	dispatchAsUserAgent,
-	Event,
-	EventTarget,
-	focusTakesInterrupt,
-	requestRender,
-	syncMediaQueries,
-	type Window,
-} from "./dom.ts";
+import {applyMutations, dispatchAsUserAgent, Event, EventTarget, focusTakesInterrupt, requestRender, syncMediaQueries, type Window} from "./dom.ts";
+import {constructInternal} from "./dom/conversions.ts";
 import {
 	adoptCellPixels,
 	flushProbes,
