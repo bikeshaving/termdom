@@ -204,7 +204,7 @@ test("a rule inserted into the user-agent sheet sits beneath every author rule",
 	expect(color("b")).toBe("rgb(255, 0, 0)");
 	sheet.deleteRule(index);
 	await nextFrame(dom);
-	expect(color("b")).toBe("rgb(0, 0, 0)");
+	expect(color("b")).toBe("rgb(255, 255, 255)");
 	expect(dom.document.styleSheets.length).toBe(1);
 	expect(() => {
 		dom.document.adoptedStyleSheets = [sheet];
@@ -247,8 +247,8 @@ test("an edit to one TermDOM's user-agent sheet shows in no other", async () => 
 	const color = (dom: TermDOM) =>
 		dom.window.getComputedStyle(dom.document.getElementById("p")!).color;
 	expect(color(edited)).toBe("rgb(255, 0, 0)");
-	expect(color(other)).toBe("rgb(0, 0, 0)");
-	expect(color(later)).toBe("rgb(0, 0, 0)");
+	expect(color(other)).toBe("rgb(255, 255, 255)");
+	expect(color(later)).toBe("rgb(255, 255, 255)");
 	expect(other.userAgentStyleSheet.cssRules[0].cssText).not.toContain("255");
 	for (const dom of [edited, other, later]) {
 		dom.dispose();

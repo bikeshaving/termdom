@@ -146,7 +146,7 @@ test("an element under a running transition reads the moving values, and one mov
 	parent.style.color = "rgb(255, 255, 255)";
 	await nextFrame(dom);
 	const middle = window.getComputedStyle(parent).color;
-	expect(middle).not.toBe("rgb(0, 0, 0)");
+	expect(middle).not.toBe("rgb(255, 255, 255)");
 	expect(middle).not.toBe("rgb(255, 255, 255)");
 	const child = document.getElementById("child")!;
 	expect(window.getComputedStyle(child).color).toBe(middle);
@@ -161,7 +161,7 @@ test("an element under a running transition reads the moving values, and one mov
 	document.getElementById("other")!.append(moved);
 	await nextFrame(dom);
 	expect(getStyleKey(moved)).not.toBe(null);
-	expect(window.getComputedStyle(moved).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(moved).color).toBe("rgb(255, 255, 255)");
 	await dom.dispose();
 });
 

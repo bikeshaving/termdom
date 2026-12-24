@@ -150,7 +150,7 @@ test(":hover styles the element under the pointer and its ancestors", async () =
 	expect(first.matches(":hover")).toBe(false);
 	expect(second.matches(":hover")).toBe(true);
 	expect(termdom.window.getComputedStyle(first).getPropertyValue("color"))
-		.toBe("rgb(0, 0, 0)");
+		.toBe("rgb(255, 255, 255)");
 	termdom.dispose();
 });
 
@@ -362,7 +362,7 @@ test("@media (hover: none) rules never apply", async () => {
 	await nextFrame(termdom);
 	const div = document.querySelector("div")!;
 	expect(termdom.window.getComputedStyle(div).getPropertyValue("color")).toBe(
-		"rgb(0, 0, 0)",
+		"rgb(255, 255, 255)",
 	);
 	termdom.dispose();
 });

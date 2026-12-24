@@ -822,6 +822,6 @@ test("a rule inserted after a style's text is set outlives the record of the tex
 	style.textContent = ".other {}";
 	await nextFrame(dom);
 	expect(style.sheet!.cssRules.length).toBe(1);
-	expect(window.getComputedStyle(p).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(p).color).toBe("rgb(255, 255, 255)");
 	dom.dispose();
 });

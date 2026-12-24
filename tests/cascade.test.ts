@@ -26,7 +26,7 @@ describe("getComputedStyle - What We Support", () => {
 		expect(styles.getPropertyValue("background-color")).toBe(
 			"rgba(0, 0, 0, 0)",
 		);
-		expect(styles.getPropertyValue("color")).toBe("rgb(0, 0, 0)");
+		expect(styles.getPropertyValue("color")).toBe("rgb(255, 255, 255)");
 		expect(styles.getPropertyValue("font-size")).toBe("1px");
 		expect(styles.getPropertyValue("white-space")).toBe("normal");
 		expect(styles.getPropertyValue("position")).toBe("static");
@@ -146,7 +146,7 @@ describe("getComputedStyle - What We Support", () => {
 		const styles = dom.window.getComputedStyle(element);
 
 		// Should resolve to CSS spec defaults (computed values)
-		expect(styles.getPropertyValue("color")).toBe("rgb(0, 0, 0)");
+		expect(styles.getPropertyValue("color")).toBe("rgb(255, 255, 255)");
 		expect(styles.getPropertyValue("margin")).toBe("0px");
 	});
 
@@ -164,7 +164,7 @@ describe("getComputedStyle - What We Support", () => {
 		const styles = dom.window.getComputedStyle(element);
 
 		// Should resolve to defaults (we treat these the same as initial for now)
-		expect(styles.getPropertyValue("color")).toBe("rgb(0, 0, 0)");
+		expect(styles.getPropertyValue("color")).toBe("rgb(255, 255, 255)");
 		expect(styles.getPropertyValue("margin")).toBe("0px");
 		expect(styles.getPropertyValue("padding")).toBe("0px");
 	});
@@ -889,10 +889,10 @@ test("initial takes the property's initial value, not the parent's", () => {
 	const color = (id: string): string => dom.window
 		.getComputedStyle(dom.window.document.getElementById(id)!)
 		.getPropertyValue("color");
-	expect(color("a")).toBe("rgb(0, 0, 0)");
+	expect(color("a")).toBe("rgb(255, 255, 255)");
 	expect(color("b")).toBe("rgb(255, 0, 0)");
 	expect(color("c")).toBe("rgb(255, 0, 0)");
-	expect(color("d")).toBe("rgb(0, 0, 0)");
+	expect(color("d")).toBe("rgb(255, 255, 255)");
 });
 
 test("an important UA declaration beats an important author one", () => {
@@ -921,20 +921,20 @@ test("a child that came or went restyles only the children sibling rules could n
 	await nextFrame(dom);
 	const plain = document.getElementById("plain")!;
 	expect(dom.window.getComputedStyle(plain).getPropertyValue("color"))
-		.toBe("rgb(0, 0, 0)");
+		.toBe("rgb(255, 255, 255)");
 	const list = document.getElementById("list")!;
 	const first = document.createElement("div");
 	first.className = "item";
 	list.prepend(first);
 	await nextFrame(dom);
 	expect(dom.window.getComputedStyle(plain).getPropertyValue("color"))
-		.toBe("rgb(0, 0, 0)");
+		.toBe("rgb(255, 255, 255)");
 	expect(dom.window.getComputedStyle(first).getPropertyValue("color"))
 		.toBe("rgb(255, 0, 0)");
 	expect(
 		dom.window.getComputedStyle(document.getElementById("a")!)
 			.getPropertyValue("color"),
-	).toBe("rgb(0, 0, 0)");
+	).toBe("rgb(255, 255, 255)");
 });
 
 test("an inline style change reaches children only through what inherits", async () => {
@@ -946,10 +946,10 @@ test("an inline style change reaches children only through what inherits", async
 	const child = document.getElementById("child")!;
 	const color = (): string => dom.window.getComputedStyle(child).color;
 	await nextFrame(dom);
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 	box.style.height = "3px";
 	await nextFrame(dom);
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 	expect(dom.window.getComputedStyle(box).height).toBe("3px");
 	box.style.color = "red";
 	await nextFrame(dom);
@@ -959,7 +959,7 @@ test("an inline style change reaches children only through what inherits", async
 	expect(color()).toBe("rgb(255, 0, 0)");
 	box.style.color = "";
 	await nextFrame(dom);
-	expect(color()).toBe("rgb(0, 0, 0)");
+	expect(color()).toBe("rgb(255, 255, 255)");
 });
 
 test("inserting a child restyles the siblings and parent that selectors read", async () => {
@@ -975,7 +975,7 @@ test("inserting a child restyles the siblings and parent that selectors read", a
 		.getComputedStyle(document.getElementById(id)!)
 		.getPropertyValue(property);
 	await nextFrame(dom);
-	expect(style("a", "color")).toBe("rgb(0, 0, 0)");
+	expect(style("a", "color")).toBe("rgb(255, 255, 255)");
 	expect(style("a", "font-weight")).toBe("700");
 	expect(style("empty", "color")).toBe("rgb(0, 0, 255)");
 
@@ -988,11 +988,11 @@ test("inserting a child restyles the siblings and parent that selectors read", a
 	expect(style("a", "color")).toBe("rgb(255, 0, 0)");
 	expect(style("a", "font-weight")).toBe("400");
 	expect(style("first", "font-weight")).toBe("700");
-	expect(style("empty", "color")).toBe("rgb(0, 0, 0)");
+	expect(style("empty", "color")).toBe("rgb(255, 255, 255)");
 
 	first.remove();
 	await nextFrame(dom);
-	expect(style("a", "color")).toBe("rgb(0, 0, 0)");
+	expect(style("a", "color")).toBe("rgb(255, 255, 255)");
 	expect(style("a", "font-weight")).toBe("700");
 });
 

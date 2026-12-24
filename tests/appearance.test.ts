@@ -858,7 +858,11 @@ test("attr() in generated content reads the element's attribute, and follows it"
 // own background, the field steps off that, not off the terminal's.
 test("Field shades from the background a field stands on, and from the terminal's where the page paints none", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 6});
-	const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		colorDepth: "rgb",
+		colorScheme: "light",
+	});
 	dom.document.body.innerHTML =
 		"<input id=\"own\" size=6>" +
 		"<div style=\"background: #000; color: #eee\"><input id=\"dark\" size=6></div>" +

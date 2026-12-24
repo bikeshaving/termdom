@@ -16964,7 +16964,7 @@ function toUsedColorScheme(
 function getColorScheme(
 	document: globalThis.Document | null,
 ): "light" | "dark" {
-	return getDocumentExchange(document)?.colorScheme ?? "light";
+	return getDocumentExchange(document)?.colorScheme ?? "dark";
 }
 
 function getTerminalBackground(

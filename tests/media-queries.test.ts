@@ -20,9 +20,9 @@ test("a light and a dark color scheme block do not both apply", () => {
 			"</style><p>x</p>",
 	);
 	const p = termdom.document.querySelector("p")!;
-	expect(termdom.window.getComputedStyle(p).color).toBe("rgb(0, 0, 255)");
-	expect(matches(termdom, "(prefers-color-scheme: light)")).toBe(true);
-	expect(matches(termdom, "(prefers-color-scheme: dark)")).toBe(false);
+	expect(termdom.window.getComputedStyle(p).color).toBe("rgb(255, 0, 0)");
+	expect(matches(termdom, "(prefers-color-scheme: light)")).toBe(false);
+	expect(matches(termdom, "(prefers-color-scheme: dark)")).toBe(true);
 	termdom.dispose();
 });
 
@@ -144,11 +144,105 @@ test("the program's stated background stands whatever the terminal says", async 
 	termdom.dispose();
 
 	const silent = new MockProcess({cols: 20, rows: 5});
-	const light = new TermDOM({transport: silent.transport});
-	await light.attach();
-	await nextFrame(light);
-	expect(matches(light, "(prefers-color-scheme: light)")).toBe(true);
-	light.dispose();
+	const dark = new TermDOM({transport: silent.transport});
+	await dark.attach();
+	await nextFrame(dark);
+	expect(matches(dark, "(prefers-color-scheme: dark)")).toBe(true);
+	dark.dispose();
+});
+
+/** A terminal whose background can change, or that says nothing of it. */
+async function attachThemed(
+	background: string | null,
+): Promise<{
+	termdom: TermDOM;
+	terminal: {background: string | null; asked: number};
+	send: (data: string) => Promise<void>;
+	changes: boolean[];
+	color: () => string;
+}> {
+	const proc = new MockProcess({cols: 20, rows: 5});
+	const terminal = {background, asked: 0};
+	scriptReplies(proc, [
+		{
+			ask: "\x1b]11;?\x1b\\",
+			get reply() {
+				terminal.asked++;
+				return terminal.background &&
+					`\x1b]11;rgb:${terminal.background}\x1b\\`;
+			},
+		},
+		{ask: "\x1b[c", reply: "\x1b[?62c"},
+	]);
+	const termdom = new TermDOM({
+		transport: proc.transport,
+		html:
+			"<style>:root { color-scheme: light dark }" +
+			"p { color: light-dark(#ff0000, #0000ff) }</style><p>x</p>",
+	});
+	const changes: boolean[] = [];
+	termdom.window
+		.matchMedia("(prefers-color-scheme: dark)")
+		.addEventListener("change", (event) => changes.push(event.matches));
+	await termdom.attach();
+	await nextFrame(termdom);
+	return {
+		termdom,
+		terminal,
+		changes,
+		send: async (data) => {
+			(proc.stdin as any).simulateResponse(data);
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			await nextFrame(termdom);
+		},
+		color: () => {
+			const cell = (proc as any).terminal.buffer.active.getLine(0).getCell(0);
+			return cell.getFgColor().toString(16).padStart(6, "0");
+		},
+	};
+}
+
+const DARK = "1e1e/1e1e/2e2e";
+const LIGHT = "ffff/ffff/ffff";
+
+test("a theme the terminal announces is asked about and followed", async () => {
+	const {termdom, terminal, changes, send, color} = await attachThemed(DARK);
+	expect(color()).toBe("0000ff");
+	terminal.background = LIGHT;
+	await send("\x1b[?997;2n");
+	expect(changes).toEqual([false]);
+	expect(color()).toBe("ff0000");
+	// The background is what counts, as where a terminal has one theme.
+	await send("\x1b[?997;1n");
+	expect(changes).toEqual([false]);
+	terminal.background = DARK;
+	await send("\x1b[?997;1n");
+	expect(changes).toEqual([false, true]);
+	expect(color()).toBe("0000ff");
+	termdom.dispose();
+});
+
+test("a terminal that attaches later is asked when it gains focus", async () => {
+	const {termdom, terminal, changes, send, color} = await attachThemed(null);
+	expect(color()).toBe("0000ff");
+	terminal.background = LIGHT;
+	await send("\x1b[I");
+	expect(changes).toEqual([false]);
+	expect(color()).toBe("ff0000");
+	const {asked} = terminal;
+	await send("\x1b[O");
+	expect(terminal.asked).toBe(asked);
+	termdom.dispose();
+});
+
+test("an announced theme stands where the background is not told", async () => {
+	const {termdom, changes, send} = await attachThemed(null);
+	await send("\x1b[?997;2n");
+	for (let waited = 0; changes.length === 0 && waited < 5000; waited += 50) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	expect(changes).toEqual([false]);
+	termdom.dispose();
 });
 
 test("colorScheme takes auto, light or dark, and throws on anything else", () => {

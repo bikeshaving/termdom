@@ -241,10 +241,10 @@ test("components that adopt the same sheets style as each would alone, through e
 		const blue = sheets.includes(other);
 		const italic = sheets.includes(layered);
 		const t =
-			`${on ? "rgb(200, 0, 0)" : blue ? "rgb(0, 0, 200)" : "rgb(0, 0, 0)"} ` +
+			`${on ? "rgb(200, 0, 0)" : blue ? "rgb(0, 0, 200)" : "rgb(255, 255, 255)"} ` +
 			`${u.classList.contains("k") ? "700" : "400"} 0px normal "- "`;
 		const uStyle =
-			`${italic ? "rgb(0, 90, 0)" : "rgb(0, 0, 0)"} 400 1px ` +
+			`${italic ? "rgb(0, 90, 0)" : "rgb(255, 255, 255)"} 400 1px ` +
 			`${italic ? "italic" : "normal"} normal`;
 		return `${on} ${t} / ${uStyle}`;
 	}).join("\n");

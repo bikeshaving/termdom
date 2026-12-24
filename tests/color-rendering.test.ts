@@ -694,9 +694,9 @@ test("a color-mix() of currentcolor mixes a system color and the root's", () => 
 	});
 	const {document, window} = dom;
 	const p = document.querySelector("p")!;
-	const black = "rgb(128, 0, 0)";
-	expect(window.getComputedStyle(document.documentElement).color).toBe(black);
-	expect(window.getComputedStyle(p).backgroundColor).toBe(black);
+	const mixed = "rgb(255, 128, 128)";
+	expect(window.getComputedStyle(document.documentElement).color).toBe(mixed);
+	expect(window.getComputedStyle(p).backgroundColor).toBe(mixed);
 	dom.dispose();
 });
 

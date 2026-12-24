@@ -261,7 +261,7 @@ test("a transition declared and retargeted in one event still runs", async () =>
 	const {window} = dom;
 	// The read is what makes a before-change value: nothing transitions
 	// from a value nothing ever computed.
-	expect(window.getComputedStyle(box).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(box).color).toBe("rgb(255, 255, 255)");
 	const started = new Promise<{propertyName: string}>((resolve) =>
 		box.addEventListener("transitionstart", (event) =>
 			resolve(event as unknown as {propertyName: string}),

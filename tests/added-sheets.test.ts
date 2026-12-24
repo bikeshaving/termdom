@@ -91,7 +91,7 @@ test("a shadow tree built before its host connects takes its sheet", async () =>
 	const host = dom.document.createElement("div");
 	host.attachShadow({mode: "open"}).innerHTML =
 		"<style>span { color: green }</style><span>x</span>";
-	expect(color(dom, "main")).toBe("rgb(0, 0, 0)");
+	expect(color(dom, "main")).toBe("rgb(255, 255, 255)");
 	dom.document.querySelector("main")!.append(host);
 	await nextFrame(dom);
 	const span = host.shadowRoot!.querySelector("span")!;
@@ -195,7 +195,7 @@ test("the screen after a sheet puts a list's markers inside is what a fresh rend
 	style.textContent = ".l { list-style-position: inside }";
 	dom.document.head.append(style);
 	// Read before the observer delivers, which catches the sheet up first.
-	expect(color(dom, "p")).toBe("rgb(0, 0, 0)");
+	expect(color(dom, "p")).toBe("rgb(255, 255, 255)");
 	await nextFrame(dom);
 	const lines = (text: string): string[] =>
 		text
@@ -245,7 +245,7 @@ test("trees that adopt a sheet one after another each take its rules, and no oth
 		expect(style(root.querySelector("div")!).color).toBe("rgb(0, 0, 255)");
 		expect(style(root.querySelector("u")!, "::before").content).toBe("\"[\"");
 		expect(style(host).color).toBe(
-			index % 2 ? "rgb(0, 128, 0)" : "rgb(0, 0, 0)",
+			index % 2 ? "rgb(0, 128, 0)" : "rgb(255, 255, 255)",
 		);
 		expect(style(host.querySelector("b")!).color).toBe("rgb(255, 165, 0)");
 	}
@@ -258,7 +258,7 @@ test("trees that adopt a sheet one after another each take its rules, and no oth
 	hosts[0].shadowRoot!.adoptedStyleSheets = [];
 	hosts[1].shadowRoot!.adoptedStyleSheets = [other];
 	expect(style(hosts[0].shadowRoot!.querySelector("i")!).color)
-		.toBe("rgb(0, 0, 0)");
+		.toBe("rgb(255, 255, 255)");
 	expect(style(hosts[1].shadowRoot!.querySelector("i")!).color)
 		.toBe("rgb(0, 128, 128)");
 	expect(style(hosts[2].shadowRoot!.querySelector("i")!).color)
@@ -309,20 +309,20 @@ test("a :has() in a sheet trees share answers for each tree's own elements", asy
 	await nextFrame(dom);
 	const inner = (host: HTMLElement): string =>
 		window.getComputedStyle(host.shadowRoot!.querySelector("i")!).color;
-	expect(hosts.map(inner)).toEqual(Array(3).fill("rgb(0, 0, 0)"));
+	expect(hosts.map(inner)).toEqual(Array(3).fill("rgb(255, 255, 255)"));
 
 	hosts[1].shadowRoot!.querySelector("i")!.className = "on";
 	await nextFrame(dom);
 	expect(hosts.map(inner)).toEqual([
-		"rgb(0, 0, 0)",
+		"rgb(255, 255, 255)",
 		"rgb(0, 0, 255)",
-		"rgb(0, 0, 0)",
+		"rgb(255, 255, 255)",
 	]);
 
 	hosts[2].innerHTML = "<b class=\"lit\">b</b>";
 	await nextFrame(dom);
 	expect(window.getComputedStyle(hosts[2]).color).toBe("rgb(0, 128, 0)");
-	expect(window.getComputedStyle(hosts[0]).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(hosts[0]).color).toBe("rgb(255, 255, 255)");
 
 	// The document's own :has() still follows a change inside a tree's host.
 	document.getElementById("out")!.className = "flag";
@@ -339,14 +339,14 @@ test("a style element whose media changes applies or lets go of its rules", asyn
 	);
 	const {document, window} = dom;
 	await nextFrame(dom);
-	expect(color(dom, "p")).toBe("rgb(0, 0, 0)");
+	expect(color(dom, "p")).toBe("rgb(255, 255, 255)");
 	const style = document.getElementById("late") as HTMLStyleElement;
 	style.setAttribute("media", "all");
 	expect(color(dom, "p")).toBe("rgb(255, 0, 0)");
 	expect(style.sheet!.media.mediaText).toBe("all");
 	style.media = "print";
 	await nextFrame(dom);
-	expect(color(dom, "p")).toBe("rgb(0, 0, 0)");
+	expect(color(dom, "p")).toBe("rgb(255, 255, 255)");
 	style.removeAttribute("media");
 	await nextFrame(dom);
 	expect(color(dom, "p")).toBe("rgb(255, 0, 0)");
@@ -357,7 +357,7 @@ test("a style element whose media changes applies or lets go of its rules", asyn
 	await nextFrame(dom);
 	const inner =
 		(): string => window.getComputedStyle(root.querySelector("i")!).color;
-	expect(inner()).toBe("rgb(0, 0, 0)");
+	expect(inner()).toBe("rgb(255, 255, 255)");
 	root.querySelector("style")!.setAttribute("media", "screen");
 	await nextFrame(dom);
 	expect(inner()).toBe("rgb(0, 0, 255)");

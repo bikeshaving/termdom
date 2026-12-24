@@ -1341,7 +1341,7 @@ test("a class above a slot in a shadow tree restyles what the slot was given", a
 		"<div id=wrap><section><slot></slot></section></div>";
 	await nextFrame(dom);
 	const light = document.getElementById("light")!;
-	expect(window.getComputedStyle(light).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(light).color).toBe("rgb(255, 255, 255)");
 	root.getElementById("wrap")!.className = "on";
 	await nextFrame(dom);
 	expect(window.getComputedStyle(light).color).toBe("rgb(255, 0, 0)");

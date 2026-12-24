@@ -80,7 +80,7 @@ test("elements sharing a class value restyle alone when one's class changes", as
 	expect([...two.classList]).toEqual(["a", "b"]);
 	two.className = "b";
 	await nextFrame(dom);
-	expect(window.getComputedStyle(two).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(two).color).toBe("rgb(255, 255, 255)");
 	expect(window.getComputedStyle(three).color).toBe("rgb(255, 0, 0)");
 	expect([...one.classList]).toEqual(["a", "b", "c"]);
 	dom.dispose();
@@ -93,15 +93,15 @@ test("a no-break space inside a class value does not split it, before or after a
 	);
 	const {window} = dom;
 	const [one, two] = [...dom.document.querySelectorAll("p")];
-	expect(window.getComputedStyle(one).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(one).color).toBe("rgb(255, 255, 255)");
 	one.className = "a";
 	await nextFrame(dom);
 	expect(window.getComputedStyle(one).color).toBe("rgb(255, 0, 0)");
 	expect(window.getComputedStyle(two).color).toBe("rgb(0, 0, 255)");
 	one.className = "a b";
 	await nextFrame(dom);
-	expect(window.getComputedStyle(one).color).toBe("rgb(0, 0, 0)");
-	expect(window.getComputedStyle(two).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(one).color).toBe("rgb(255, 255, 255)");
+	expect(window.getComputedStyle(two).color).toBe("rgb(255, 255, 255)");
 	dom.dispose();
 });
 
@@ -119,7 +119,7 @@ test("a descendant rule follows an element moved under another ancestor", async 
 	expect(window.getComputedStyle(span).fontStyle).toBe("normal");
 	document.querySelectorAll("section")[1].append(p);
 	await nextFrame(dom);
-	expect(window.getComputedStyle(p).color).toBe("rgb(0, 0, 0)");
+	expect(window.getComputedStyle(p).color).toBe("rgb(255, 255, 255)");
 	expect(window.getComputedStyle(span).fontStyle).toBe("italic");
 	document.querySelectorAll("section")[1].id = "top";
 	await nextFrame(dom);
@@ -139,7 +139,7 @@ test("a style attribute's text shared by many resets on the one it is removed fr
 	expect(items.map((p) => window.getComputedStyle(p).color)).toEqual([
 		"rgb(255, 0, 0)",
 		"rgb(255, 0, 0)",
-		"rgb(0, 0, 0)",
+		"rgb(255, 255, 255)",
 		"rgb(255, 0, 0)",
 		"rgb(255, 0, 0)",
 	]);
