@@ -10,7 +10,10 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {parseSelectorList} from "../src/internal/cssselectors.ts";
+import {
+	parseSelectorList,
+	splitSelectorList,
+} from "../src/internal/cssselectors.ts";
 import {
 	type Document,
 	DOMException,
@@ -617,4 +620,15 @@ test("an escaped comma stays in its class name", async () => {
 	expect(color("p")).toBe("rgb(1, 0, 0)");
 	expect(color("b")).toBe("rgb(255, 255, 255)");
 	dom.dispose();
+});
+
+test("a selector list splits only at the commas that separate it", () => {
+	for (const [text, selectors] of [
+		[".a\\,b", [".a\\,b"]],
+		[".a\\(b, p", [".a\\(b", "p"]],
+		[".w-\\[calc\\(1px\\,2px\\)\\], p", [".w-\\[calc\\(1px\\,2px\\)\\]", "p"]],
+		['a[title="x,y"], b', ['a[title="x,y"]', "b"]],
+	] as Array<[string, string[]]>) {
+		expect(splitSelectorList(text)).toEqual(selectors);
+	}
 });
