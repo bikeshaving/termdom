@@ -10401,17 +10401,9 @@ export class DocumentFragment
 
 	getElementById(elementId: string): globalThis.HTMLElement | null {
 		const id = String(elementId);
-		if (id === "") {
-			return null;
-		}
-		for (const node of descendants(this)) {
-			if (getNodeType(node) === ELEMENT_NODE) {
-				if (getAttributeValue((node as Element), "id") === id) {
-					return node as unknown as globalThis.HTMLElement;
-				}
-			}
-		}
-		return null;
+		return id === ""
+			? null
+			: findElementById(this, id) as globalThis.HTMLElement | null;
 	}
 
 	override _cloneSingle(document: Document): Node {
@@ -20316,18 +20308,8 @@ export class HTMLInputElement extends HTMLElement {
 		if (id === null || id === "") {
 			return null;
 		}
-		const root = getRoot(this);
-		for (const node of descendants(root)) {
-			if (getNodeType(node) !== ELEMENT_NODE) {
-				continue;
-			}
-			const element = node as Element;
-			if (getAttributeValue(element, "id") !== id) {
-				continue;
-			}
-			return implementsInterface(element, HTMLDataListElement) ? element : null;
-		}
-		return null;
+		const element = findElementById(getRoot(this), id);
+		return implementsInterface(element, HTMLDataListElement) ? element : null;
 	}
 
 	get value(): string {
@@ -21578,18 +21560,10 @@ export class HTMLLabelElement extends HTMLElement {
 			if (id === "") {
 				return null;
 			}
-			const root = getRoot(this);
-			for (const node of descendants(root)) {
-				if (getNodeType(node) !== ELEMENT_NODE) {
-					continue;
-				}
-				const element = node as Element;
-				if (getAttributeValue(element, "id") !== id) {
-					continue;
-				}
-				return isLabelable(element) ? (element as HTMLElement) : null;
-			}
-			return null;
+			const element = findElementById(getRoot(this), id);
+			return element !== null && isLabelable(element)
+				? (element as HTMLElement)
+				: null;
 		}
 		for (const node of descendants(this)) {
 			if (getNodeType(node) !== ELEMENT_NODE) {
@@ -22134,6 +22108,21 @@ function getCanvasDirection(canvas: Element): "ltr" | "rtl" {
 
 // A full-width track holding a bar whose width is the fraction filled.
 // Both are painted by their backgrounds, as a browser paints a gauge.
+function ensureGauge(
+	slots: Slots<HTMLMeterElement> | Slots<HTMLProgressElement>,
+): void {
+	const element: Element = getOwner(slots as Slots<HTMLMeterElement>);
+	if (!slots.extra.upgraded) {
+		const attached = getAttachedDocument(element);
+		if (attached === undefined) {
+			return;
+		}
+		slots.extra.upgraded = true;
+		slots.extra.bar = buildGaugeRoot(element, attached);
+	}
+	syncUAShadowTree(element);
+}
+
 function buildGaugeRoot(
 	host: Element,
 	attached: AttachedDocument,
@@ -22267,18 +22256,7 @@ class HTMLMeterElement extends HTMLElement {
 	}
 
 	_ensureUAShadowTree?(this: Slots<HTMLMeterElement>): void {
-		const slots = this;
-		if (slots.extra.upgraded) {
-			syncUAShadowTree(getOwner(this));
-			return;
-		}
-		const attached = getAttachedDocument(getOwner(this));
-		if (attached === undefined) {
-			return;
-		}
-		slots.extra.upgraded = true;
-		slots.extra.bar = buildGaugeRoot(getOwner(this), attached);
-		syncUAShadowTree(getOwner(this));
+		ensureGauge(this);
 	}
 
 	_syncUAShadowTree?(this: Slots<HTMLMeterElement>): void {
@@ -22848,18 +22826,7 @@ class HTMLProgressElement extends HTMLElement {
 	}
 
 	_ensureUAShadowTree?(this: Slots<HTMLProgressElement>): void {
-		const slots = this;
-		if (slots.extra.upgraded) {
-			syncUAShadowTree(getOwner(this));
-			return;
-		}
-		const attached = getAttachedDocument(getOwner(this));
-		if (attached === undefined) {
-			return;
-		}
-		slots.extra.upgraded = true;
-		slots.extra.bar = buildGaugeRoot(getOwner(this), attached);
-		syncUAShadowTree(getOwner(this));
+		ensureGauge(this);
 	}
 
 	_syncUAShadowTree?(this: Slots<HTMLProgressElement>): void {
@@ -24081,19 +24048,67 @@ class HTMLTableElement extends HTMLElement {
 	}
 
 	deleteRow(index: number): void {
-		const rows = getTableRows(this);
-		let at = toLong(index);
-		if (at === -1) {
-			at = rows.length - 1;
-		}
-		if (at < 0 || at >= rows.length) {
-			throw indexSizeError("There is no row at that index");
-		}
-		removeNode(rows[at]);
+		removeMemberAt(getTableRows(this), index, "row");
 	}
 }
 
 declareExtraSlots(HTMLTableElement);
+
+function removeMemberAt(
+	members: readonly Element[],
+	index: number,
+	kind: string,
+): void {
+	const at = toLong(index);
+	const member = members[at === -1 ? members.length - 1 : at];
+	if (at !== -1 && member === undefined) {
+		throw indexSizeError(`There is no ${kind} at that index`);
+	}
+	if (member !== undefined) {
+		removeNode(member);
+	}
+}
+
+function findElementById(root: Node, id: string): Element | null {
+	for (const node of descendants(root)) {
+		if (
+			getNodeType(node) === ELEMENT_NODE &&
+			getAttributeValue((node as Element), "id") === id
+		) {
+			return node as Element;
+		}
+	}
+	return null;
+}
+
+function isSVGRoot(root: Element): boolean {
+	return _(root).namespace === SVG_NAMESPACE && _(root).localName === "svg";
+}
+
+// The first title anywhere in an HTML document, or that is a child of an
+// SVG document's root.
+function findTitle(document: Document): Element | null {
+	const root = document.documentElement as unknown as Element | null;
+	if (root !== null && isSVGRoot(root)) {
+		for (let slots = _(root).firstChild; slots !== null; slots = slots.next) {
+			const child = getObject(slots);
+			if (
+				getNodeType(child) === ELEMENT_NODE &&
+				_((child as Element)).namespace === SVG_NAMESPACE &&
+				_((child as Element)).localName === "title"
+			) {
+				return child as Element;
+			}
+		}
+		return null;
+	}
+	for (const node of descendants(document)) {
+		if (isHTMLElementNamed(node, "title")) {
+			return node as Element;
+		}
+	}
+	return null;
+}
 
 function isHTMLElementNamed(node: Node, localName: string): boolean {
 	return (
@@ -24215,15 +24230,7 @@ class HTMLTableRowElement extends HTMLElement {
 	}
 
 	deleteCell(index: number): void {
-		const cells = getRowCells(this);
-		let at = toLong(index);
-		if (at === -1) {
-			at = cells.length - 1;
-		}
-		if (at < 0 || at >= cells.length) {
-			throw indexSizeError("There is no cell at that index");
-		}
-		removeNode(cells[at]);
+		removeMemberAt(getRowCells(this), index, "cell");
 	}
 }
 
@@ -24309,15 +24316,7 @@ class HTMLTableSectionElement extends HTMLElement {
 	}
 
 	deleteRow(index: number): void {
-		const rows = getChildElementsNamed(this, "tr");
-		let at = toLong(index);
-		if (at === -1) {
-			at = rows.length - 1;
-		}
-		if (at < 0 || at >= rows.length) {
-			throw indexSizeError("There is no row at that index");
-		}
-		removeNode(rows[at]);
+		removeMemberAt(getChildElementsNamed(this, "tr"), index, "row");
 	}
 }
 
@@ -26171,17 +26170,8 @@ function getFormOwner(element: Element): HTMLFormElement | null {
 		if (getNodeType(root) !== DOCUMENT_NODE && !isShadowRoot(root)) {
 			return null;
 		}
-		for (const node of descendants(root)) {
-			if (getNodeType(node) !== ELEMENT_NODE) {
-				continue;
-			}
-			const candidate = node as Element;
-			if (getAttributeValue(candidate, "id") !== id) {
-				continue;
-			}
-			return implementsInterface(candidate, HTMLFormElement) ? candidate : null;
-		}
-		return null;
+		const form = findElementById(root, id);
+		return implementsInterface(form, HTMLFormElement) ? form : null;
 	}
 	for (
 		let nodeSlots = _(element).parent;
@@ -26689,15 +26679,9 @@ function getARIATargetsFromAttribute(
 	const root = getRoot(element);
 	const found: Element[] = [];
 	for (const id of splitOnASCIIWhitespace(value)) {
-		for (const node of descendants(root)) {
-			if (getNodeType(node) !== ELEMENT_NODE) {
-				continue;
-			}
-			if (getAttributeValue((node as Element), "id") !== id) {
-				continue;
-			}
-			found.push(node as Element);
-			break;
+		const target = findElementById(root, id);
+		if (target !== null) {
+			found.push(target);
 		}
 	}
 	return found;
@@ -29252,39 +29236,10 @@ export class Document extends Node implements globalThis.Document {
 	}
 
 	get title(): string {
-		const root = this.documentElement as unknown as Element | null;
-		let element: Element | null = null;
-		if (
-			root !== null &&
-			_(root).namespace === SVG_NAMESPACE &&
-			_(root).localName === "svg"
-		) {
-			for (const node of descendants(root)) {
-				if (
-					getNodeType(node) === ELEMENT_NODE &&
-					_((node as Element)).namespace === SVG_NAMESPACE &&
-					_((node as Element)).localName === "title"
-				) {
-					element = node as Element;
-					break;
-				}
-			}
-		} else {
-			for (const node of descendants(this)) {
-				if (
-					getNodeType(node) === ELEMENT_NODE &&
-					_((node as Element)).namespace === HTML_NAMESPACE &&
-					_((node as Element)).localName === "title"
-				) {
-					element = node as Element;
-					break;
-				}
-			}
-		}
-		if (element === null) {
-			return "";
-		}
-		return stripAndCollapseWhitespace(getDescendantText(element));
+		const element = findTitle(this);
+		return element === null
+			? ""
+			: stripAndCollapseWhitespace(getDescendantText(element));
 	}
 
 	set title(value: string) {
@@ -29292,36 +29247,13 @@ export class Document extends Node implements globalThis.Document {
 		if (root === null) {
 			return;
 		}
-		let element: Element | null = null;
-		if (_(root).namespace === SVG_NAMESPACE && _(root).localName === "svg") {
-			for (let nodeSlots = _(root).firstChild;
-				nodeSlots !== null;
-				nodeSlots = nodeSlots.next) {
-				const node = getObject(nodeSlots);
-				if (
-					getNodeType(node) === ELEMENT_NODE &&
-					(nodeSlots as Slots<Element>).namespace === SVG_NAMESPACE &&
-					(nodeSlots as Slots<Element>).localName === "title"
-				) {
-					element = node as Element;
-					break;
-				}
-			}
+		let element = findTitle(this);
+		if (isSVGRoot(root)) {
 			if (element === null) {
 				element = createElementInternal(this, "title", SVG_NAMESPACE);
 				insertNode(element, root, getObject(_(root).firstChild), false);
 			}
 		} else if (_(root).namespace === HTML_NAMESPACE) {
-			for (const node of descendants(this)) {
-				if (
-					getNodeType(node) === ELEMENT_NODE &&
-					_((node as Element)).namespace === HTML_NAMESPACE &&
-					_((node as Element)).localName === "title"
-				) {
-					element = node as Element;
-					break;
-				}
-			}
 			if (element === null) {
 				const head = this.head as unknown as Element | null;
 				if (head === null) {
@@ -32475,7 +32407,6 @@ function createFragment(document: Document): DocumentFragment {
 // The child the range starts inside, the children it contains whole,
 // and the child it ends inside.
 function getExtractionShape(range: Range): {
-	commonAncestor: Node;
 	firstPartiallyContained: Node | null;
 	lastPartiallyContained: Node | null;
 	containedChildren: Node[];
@@ -32528,12 +32459,7 @@ function getExtractionShape(range: Range): {
 		}
 		containedChildren.push(child);
 	}
-	return {
-		commonAncestor,
-		firstPartiallyContained,
-		lastPartiallyContained,
-		containedChildren,
-	};
+	return {firstPartiallyContained, lastPartiallyContained, containedChildren};
 }
 
 function getPointAfterExtraction(range: Range): [Node, number] {

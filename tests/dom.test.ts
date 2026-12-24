@@ -2369,3 +2369,31 @@ test("a late define upgrades its own window's elements when a newer window exist
 		expect(document.querySelector("x-late")).toBeInstanceOf(Late);
 	}
 });
+
+test("an SVG document's title is a child of its root", () => {
+	const {DOMParser} = createWindow("", "about:blank");
+	const document = new DOMParser().parseFromString(
+		"<svg xmlns='http://www.w3.org/2000/svg'><g><title>g</title></g></svg>",
+		"image/svg+xml",
+	);
+	expect(document.title).toBe("");
+	document.title = "drawing";
+	expect(document.title).toBe("drawing");
+	expect(document.documentElement.firstElementChild!.localName).toBe("title");
+});
+
+test("deleting the last row or cell of none does nothing", () => {
+	const table =
+		createHTMLDocument().createElement("table") as unknown as HTMLTableElement;
+	table.deleteRow(-1);
+	expect(() => table.deleteRow(0)).toThrow();
+	const row = table.insertRow();
+	row.deleteCell(-1);
+	row.insertCell();
+	expect(() => row.deleteCell(1)).toThrow();
+	expect(() => row.deleteCell(-2)).toThrow();
+	row.deleteCell(-1);
+	expect(row.cells.length).toBe(0);
+	table.deleteRow(-1);
+	expect(table.rows.length).toBe(0);
+});

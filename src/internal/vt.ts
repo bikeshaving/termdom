@@ -724,7 +724,6 @@ export class Terminal {
 	shift: number;
 
 	applicationCursor: boolean;
-	applicationKeypad: boolean;
 	originMode: boolean;
 	autowrap: boolean;
 	cursorVisible: boolean;
@@ -810,7 +809,6 @@ export class Terminal {
 		this.charsets = ["B", "B", "B", "B"];
 		this.shift = 0;
 		this.applicationCursor = false;
-		this.applicationKeypad = false;
 		this.originMode = false;
 		this.autowrap = true;
 		this.cursorVisible = true;
@@ -1353,7 +1351,6 @@ export class Terminal {
 		this.autowrap = true;
 		this.insertMode = false;
 		this.applicationCursor = false;
-		this.applicationKeypad = false;
 		this.scrollTop = 0;
 		this.scrollBottom = this.rows - 1;
 		this.fg = DEFAULT_COLOR;
@@ -1418,12 +1415,6 @@ export class Terminal {
 					return;
 				case "c":
 					this.fullReset();
-					return;
-				case "=":
-					this.applicationKeypad = true;
-					return;
-				case ">":
-					this.applicationKeypad = false;
 					return;
 			}
 			return;

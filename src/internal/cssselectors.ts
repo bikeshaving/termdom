@@ -920,14 +920,7 @@ type Specificity = [number, number, number];
 
 // Their weight is their most specific argument's. The name itself
 // counts nothing.
-const ARGUMENT_WEIGHTED_PSEUDO_CLASSES = new Set([
-	"has",
-	"is",
-	"matches",
-	"not",
-	"-moz-any",
-	"-webkit-any",
-]);
+const ARGUMENT_WEIGHTED_PSEUDO_CLASSES = new Set(["has", "is", "not"]);
 
 // Weigh as a class AND add their most specific argument's weight.
 const COMPOUND_WEIGHTED_PSEUDO_CLASSES = new Set([
@@ -1633,8 +1626,7 @@ function compilePseudoClass(
 	}
 	switch (name) {
 		case "is":
-		case "where":
-		case "matches": {
+		case "where": {
 			const inner = compileForgiving(args, compiling);
 			pseudoClass.args = inner;
 			compound.tests.push((element, state) =>
@@ -2397,14 +2389,7 @@ export const THROUGH_SLOTTED = 8192;
 
 // The pseudo-classes whose arguments are asked of the element itself, an
 // argument of one compound with the compound's own keys.
-const ASKED_OF_ELEMENT = new Set([
-	"is",
-	"where",
-	"matches",
-	"not",
-	"-moz-any",
-	"-webkit-any",
-]);
+const ASKED_OF_ELEMENT = new Set(["is", "where", "not"]);
 
 const SIBLING_READS: Readonly<Record<string, number>> = {
 	"first-child": SIBLING_BEFORE,
@@ -2529,9 +2514,6 @@ export interface PlacedRead {
 const ARGUMENTS_READ = new Set([
 	"is",
 	"where",
-	"matches",
-	"-moz-any",
-	"-webkit-any",
 	"not",
 	"host",
 	"host-context",
@@ -3077,9 +3059,6 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 		if (
 			name === "is" ||
 			name === "where" ||
-			name === "matches" ||
-			name === "-moz-any" ||
-			name === "-webkit-any" ||
 			name === "nth-child" ||
 			name === "nth-last-child"
 		) {
