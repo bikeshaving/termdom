@@ -3777,6 +3777,15 @@ interface CSSStyleSheetSlots {
 // The batches of mutation records delivered to any cascade.
 let deliveredBatches = 0;
 
+function countDeliveredBatch(): void {
+	deliveredBatches++;
+}
+
+// Whether the sheet read its text after the last batch was delivered.
+function hasReadSinceBatch(sheet: CSSStyleSheet): boolean {
+	return _(sheet).textReadAfter === deliveredBatches;
+}
+
 let sheetSerial = 0;
 
 interface CSSStyleSheet {
@@ -4109,6 +4118,16 @@ let sharedSheetTrees: Map<
 	string,
 	{children: {toArray(): CSSTree.StyleSheetNode[]}}
 > | null = null;
+
+function shareSheetTrees(parse: () => void): void {
+	const outer = sharedSheetTrees;
+	sharedSheetTrees ??= new Map();
+	try {
+		parse();
+	} finally {
+		sharedSheetTrees = outer;
+	}
+}
 
 function parseRules(
 	text: string,
@@ -8786,7 +8805,7 @@ export class Cascade {
 					this.layout.invalidate(body);
 				}
 			}
-			deliveredBatches++;
+			countDeliveredBatch();
 		} finally {
 			this.batching = false;
 			this.answersCurrent = false;
@@ -9085,8 +9104,7 @@ function noteStyleText(batch: MutationBatch, style: Element): void {
 	// A sheet that read this text since the last batch read it after the
 	// change this record is of, and may hold rules inserted since.
 	if (
-		_(sheet).textReadAfter !== deliveredBatches ||
-		_(sheet).text !== (style.textContent ?? "")
+		!hasReadSinceBatch(sheet) || _(sheet).text !== (style.textContent ?? "")
 	) {
 		reparseOwnerText(sheet);
 	}
@@ -16301,13 +16319,7 @@ function parseStylesheets(cascade: Cascade): void {
 }
 
 function parseStylesheetsNow(cascade: Cascade): void {
-	const outer = sharedSheetTrees;
-	sharedSheetTrees ??= new Map();
-	try {
-		parseAllStylesheets(cascade);
-	} finally {
-		sharedSheetTrees = outer;
-	}
+	shareSheetTrees(() => parseAllStylesheets(cascade));
 }
 
 const rankedLayers = new WeakMap<Cascade, string>();
