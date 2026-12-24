@@ -59,7 +59,8 @@ trusted markup. Experimental; see the images and canvas guide.</p></li><li><p><c
 <code>&quot;rgb&quot;</code>, <code>&quot;256&quot;</code>, or <code>&quot;ansi&quot;</code>. <code>&quot;auto&quot;</code> (default) asks the terminal.
 See &quot;Color depth&quot; in the styling guide.</p></li><li><p><code>colorScheme?: &quot;auto&quot; | &quot;light&quot; | &quot;dark&quot;</code>: whether the terminal&#039;s
 background is light or dark, as <code>prefers-color-scheme</code> reports it.
-<code>&quot;auto&quot;</code> (default) asks the terminal, falling back to light.</p></li><li><p><code>failFast?: boolean</code>: whether an uncaught exception ends the session.
+<code>&quot;auto&quot;</code> (default) asks the terminal, and again when its theme changes
+or it gains focus. Dark until something answers.</p></li><li><p><code>failFast?: boolean</code>: whether an uncaught exception ends the session.
 With <code>false</code> (default), it&#039;s reported and the program continues. With
 <code>true</code>, the first one restores the terminal, prints the error, and
 closes the transport with status 1. See &quot;Errors&quot; in the events guide.</p></li><li><p><code>userAgentStyles?: string</code>: the user-agent stylesheet, as CSS text,

@@ -85,7 +85,13 @@ the listeners. Only <code>http:</code> and <code>https:</code> targets are follo
 20. A listener that responds with <code>fetch(event.request)</code> follows
 redirects itself, and the response is checked against its final URL.
 Violation reports always name the original URL.</p><p>To block images selectively, such as remote images in quoted mail,
-edit the markup before inserting it.</p><p>Requests start after the script that set <code>src</code> finishes, so a listener
+edit the markup before inserting it.</p><p>With <code>scripting: &quot;enabled&quot;</code>, an image with <code>loading=&quot;lazy&quot;</code> waits until
+it&#039;s within a screen of the viewport, and doesn&#039;t load while it&#039;s
+<code>display: none</code>. Give it a <code>width</code> and <code>height</code> so the page doesn&#039;t move
+when it arrives. One that never came near shows as still loading in what
+is printed on exit. Without scripting, lazy images load at once, as in a
+browser, since waiting would tell a server how far the reader scrolled.
+They also load at once when the output isn&#039;t a terminal.</p><p>Requests start after the script that set <code>src</code> finishes, so a listener
 added right after inserting markup still sees its images.</p><p>Only a <code>file:</code> document can load <code>file:</code> URLs, whatever the policy
 says. Node&#039;s <code>fetch</code> can&#039;t read files; Bun&#039;s and Deno&#039;s can. To load
 local files on every runtime, answer those requests in a listener.</p><p>The page&#039;s <code>window.fetch</code> resolves relative URLs against the document
