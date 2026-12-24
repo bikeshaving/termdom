@@ -9,16 +9,8 @@
  */
 import {expect, test} from "@b9g/libuild/test";
 
-import {
-	type Document,
-	CustomEvent as DOMCustomEvent,
-	Event as DOMEvent,
-	HTMLElement,
-	MutationObserver,
-	NodeFilter,
-	Text,
-	Window,
-} from "../src/internal/dom.ts";
+import {type Document, CustomEvent as DOMCustomEvent, Event as DOMEvent, HTMLElement, MutationObserver, Text, Window} from "../src/internal/dom.ts";
+import {NodeFilter} from "../src/internal/dom/walkers.ts";
 import {createWindow} from "../src/internal/window.ts";
 
 // The door a test document comes through. The parser is the one that hands
