@@ -1,39 +1,277 @@
-import {WINDOW_EVENT_HANDLERS, GLOBAL_EVENT_HANDLERS, HTML_TAG_INTERFACES, ARIA_STRING_REFLECTIONS, ARIA_ELEMENT_REFLECTIONS, DOCUMENT_EVENT_HANDLERS} from "../generated/htmlidl.ts";
-import {CanvasRenderingContext2D, CanvasCellGridContext, registerDrawable, createContext2D, createCellGridContext, clearCanvasText, resetContextState, getCanvasText, createImageBitmapFrom, ImageBitmap, ImageData} from "./canvas.ts";
+import * as Parse5 from "parse5";
+
+import {
+	ARIA_ELEMENT_REFLECTIONS,
+	ARIA_STRING_REFLECTIONS,
+	DOCUMENT_EVENT_HANDLERS,
+	GLOBAL_EVENT_HANDLERS,
+	HTML_TAG_INTERFACES,
+	WINDOW_EVENT_HANDLERS,
+} from "../generated/htmlidl.ts";
+import {
+	CanvasCellGridContext,
+	CanvasRenderingContext2D,
+	clearCanvasText,
+	createCellGridContext,
+	createContext2D,
+	createImageBitmapFrom,
+	getCanvasText,
+	ImageBitmap,
+	ImageData,
+	registerDrawable,
+	resetContextState,
+} from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {NodeList, HTMLCollection, createChildNodeList, getChildNodeArray, LiveList, ensureList, getCollectionCache, createMatchingHTMLCollection, initLiveList, anyAttribute, createStaticNodeList, getDescendantElements, defineListProperties, createTagNameCollection, createTagNameNSCollection} from "./dom/collections.ts";
-import {constructInternal, toDictionary, toLong, toUnsignedLong, toShort, toUnsignedShort, internalConstruction, toDouble, callInRealm, toStringSequenceStrict} from "./dom/conversions.ts";
-import {type DataTransfer, FileList, type DataTransferItem, type DataTransferItemList} from "./dom/datatransfer.ts";
-import {indexSizeError, domError, hierarchyRequestError, notFoundError, type DOMException} from "./dom/errors.ts";
-import {Event, CustomEvent, FetchEvent, PTYEmbedEvent, BeforeUnloadEvent, HashChangeEvent, MessageEvent, StorageEvent, ErrorEvent, setCanceledFlag, NO_PATH, RuntimeEvent, AT_TARGET, CAPTURING_PHASE, BUBBLING_PHASE, NONE, CloseEvent, PTYClipboardReadEvent, PopStateEvent} from "./dom/events.ts";
+import {
+	ANY_ATTRIBUTE,
+	createChildNodeList,
+	createMatchingHTMLCollection,
+	createStaticNodeList,
+	createTagNameCollection,
+	createTagNameNSCollection,
+	defineListProperties,
+	ensureList,
+	getChildNodeArray,
+	getCollectionCache,
+	getDescendantElements,
+	HTMLCollection,
+	initLiveList,
+	LiveList,
+	NodeList,
+} from "./dom/collections.ts";
+import {
+	callInRealm,
+	constructInternal,
+	isInternalConstruction,
+	toDictionary,
+	toDouble,
+	toLong,
+	toShort,
+	toStringSequenceStrict,
+	toUnsignedLong,
+	toUnsignedShort,
+} from "./dom/conversions.ts";
+import {
+	type DataTransfer,
+	type DataTransferItem,
+	type DataTransferItemList,
+	FileList,
+} from "./dom/datatransfer.ts";
+import {
+	domError,
+	type DOMException,
+	hierarchyRequestError,
+	indexSizeError,
+	notFoundError,
+} from "./dom/errors.ts";
+import {
+	AT_TARGET,
+	BeforeUnloadEvent,
+	BUBBLING_PHASE,
+	CAPTURING_PHASE,
+	CloseEvent,
+	CustomEvent,
+	ErrorEvent,
+	Event,
+	FetchEvent,
+	HashChangeEvent,
+	MessageEvent,
+	NO_PATH,
+	NONE,
+	PopStateEvent,
+	PTYClipboardReadEvent,
+	PTYEmbedEvent,
+	RuntimeEvent,
+	setCanceledFlag,
+	StorageEvent,
+} from "./dom/events.ts";
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./dom/geometry.ts";
-import type {HighlightRegistry, Highlight} from "./dom/highlights.ts";
-import {getInputValueMode, parseFloatingPoint, parseWeekString, VALID_FLOAT, VALID_DATE, VALID_MONTH, VALID_WEEK, VALID_TIME, VALID_DATETIME_LOCAL, VALID_SIMPLE_COLOR, STEP_RULES, getInputValueNumber} from "./dom/inputvalues.ts";
-import {MutationObserver, type MutationRecord, addTransientObservers, pendingMutationObservers, queueMutationObserverMicrotask, queueMutationRecord, removeTransientObservers, setMutationObserverNotifier, transientNodes} from "./dom/mutations.ts";
-import {IntersectionObserver, observeTarget, unobserveTarget} from "./dom/observers.ts";
+import type {Highlight, HighlightRegistry} from "./dom/highlights.ts";
+import {
+	getInputValueMode,
+	getInputValueNumber,
+	parseFloatingPoint,
+	parseWeekString,
+	STEP_RULES,
+	VALID_DATE,
+	VALID_DATETIME_LOCAL,
+	VALID_FLOAT,
+	VALID_MONTH,
+	VALID_SIMPLE_COLOR,
+	VALID_TIME,
+	VALID_WEEK,
+} from "./dom/inputvalues.ts";
+import {
+	addTransientObservers,
+	MutationObserver,
+	type MutationRecord,
+	pendingMutationObservers,
+	queueMutationObserverMicrotask,
+	queueMutationRecord,
+	removeTransientObservers,
+	setMutationObserverNotifier,
+	transientNodes,
+} from "./dom/mutations.ts";
+import {
+	IntersectionObserver,
+	observeTarget,
+	unobserveTarget,
+} from "./dom/observers.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";
 import {getSourceSet, parseSourceSize} from "./dom/sourceset.ts";
-import {getSelectionRecord, getTextControlValueText, createCollapsedEdit, applySharedTextControlEdit, printableTextControlEdit, moveTextControlSelection, getTextareaVisualLines, getTextareaLine, getWordEnd, getWordStart} from "./dom/textcontrols.ts";
-import {NodeIterator, shadowIncludingInclusiveDescendants, shadowIncludingInclusiveDescendantSlots, descendants, inclusiveDescendants, TreeWalker} from "./dom/walkers.ts";
-import type {TerminalTransport, Exchange} from "./exchange.ts";
+import {
+	applySharedTextControlEdit,
+	createCollapsedEdit,
+	getSelectionRecord,
+	getTextareaLine,
+	getTextareaVisualLines,
+	getTextControlValueText,
+	getWordEnd,
+	getWordStart,
+	moveTextControlSelection,
+	printableTextControlEdit,
+} from "./dom/textcontrols.ts";
+import {
+	descendants,
+	inclusiveDescendants,
+	NodeIterator,
+	shadowIncludingInclusiveDescendants,
+	shadowIncludingInclusiveDescendantSlots,
+	TreeWalker,
+} from "./dom/walkers.ts";
+import type {Exchange, TerminalTransport} from "./exchange.ts";
 import {defineFlags} from "./flags.ts";
-import {invalidate, CellContext, CellGrid, drawGrid, type Caret, type Framebuffer, requestFrame, scrollTo} from "./framebuffer.ts";
+import {
+	type Caret,
+	CellContext,
+	CellGrid,
+	drawGrid,
+	type Framebuffer,
+	invalidate,
+	requestFrame,
+	scrollTo,
+} from "./framebuffer.ts";
 import {isScriptedDocument, markScriptedDocument} from "./hints.ts";
-import {type ReflectSpec, getReflections, getInterface} from "./htmlreflection.ts";
-import {type Bitmap, registerReplacedContent, loadImageCodecs, MAX_IMAGE_PIXELS, createBitmap, unregisterReplacedContent, getNaturalWidth, getNaturalHeight, resolveImageURL, IMAGE_ACCEPT, readImageResponse, decodeImageOffThread} from "./images.ts";
+import {
+	getInterface,
+	getReflections,
+	type ReflectSpec,
+} from "./htmlreflection.ts";
+import {
+	type Bitmap,
+	createBitmap,
+	decodeImageOffThread,
+	getNaturalHeight,
+	getNaturalWidth,
+	IMAGE_ACCEPT,
+	loadImageCodecs,
+	MAX_IMAGE_PIXELS,
+	readImageResponse,
+	registerReplacedContent,
+	resolveImageURL,
+	unregisterReplacedContent,
+} from "./images.ts";
 import type {Layout} from "./layout.ts";
 import {PTYSession, type PTYSpawner} from "./pty.ts";
 import {rehomeClone} from "./realms.ts";
 import type {ResourceLoader} from "./resources.ts";
-import {_, _maybe, getObject, declareSealedParent, type internals, implementsInterface, type Step, declareSealedRoot, isSealed, type Slots, getSlots, rememberObject, getOwner, declareExtraSlots, defineFamilies, defineHiddenMember, superStep, declareExtraFlags, getSlotClass} from "./slots.ts";
-import {getStringWidth, toASCIILowercase, splitOnASCIIWhitespace, ASCII_WHITESPACE, trimASCIIWhitespace, getNextGraphemeBoundary, getPreviousGraphemeBoundary} from "./text.ts";
-import {queueMicrotask, setTimeout, clearTimeout} from "./timers.ts";
-import {getAttachedDocument, getHTMLLocalName, getNodeType, ELEMENT_NODE, getLocalName, getOwnerDocument, type AttachedDocument, XML_NAMESPACE, XMLNS_NAMESPACE, getRoot, DOCUMENT_NODE, hasAttributeByName, getAttributeValue, HTML_NAMESPACE, ATTRIBUTE_NODE, TEXT_NODE, CDATA_SECTION_NODE, ENTITY_REFERENCE_NODE, ENTITY_NODE, PROCESSING_INSTRUCTION_NODE, COMMENT_NODE, DOCUMENT_TYPE_NODE, DOCUMENT_FRAGMENT_NODE, NOTATION_NODE, nextInTree, isInclusiveAncestor, nextSlotsInTree, getAttributeByName, isHTMLDocument, getNamespace, MATHML_NAMESPACE, SVG_NAMESPACE, isElement, getDirectionality, isHTMLElementNamed, nodeContains, getElementChildren} from "./tree.ts";
-import {pxFromCells, getCellSize, UNIT_CELL, getImageCellSize, getDevicePixelRatio, type CellSizeSetting, type PixelRatioSetting} from "./units.ts";
+import {
+	_,
+	_maybe,
+	declareExtraFlags,
+	declareExtraSlots,
+	declareSealedParent,
+	declareSealedRoot,
+	defineFamilies,
+	defineHiddenMember,
+	getObject,
+	getOwner,
+	getSlotClass,
+	getSlots,
+	implementsInterface,
+	type internals,
+	isSealed,
+	rememberObject,
+	type Slots,
+	type Step,
+	superStep,
+} from "./slots.ts";
+import {
+	ASCII_WHITESPACE,
+	getNextGraphemeBoundary,
+	getPreviousGraphemeBoundary,
+	getStringWidth,
+	splitOnASCIIWhitespace,
+	toASCIILowercase,
+	trimASCIIWhitespace,
+} from "./text.ts";
+import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
+import {
+	type AttachedDocument,
+	ATTRIBUTE_NODE,
+	CDATA_SECTION_NODE,
+	COMMENT_NODE,
+	DOCUMENT_FRAGMENT_NODE,
+	DOCUMENT_NODE,
+	DOCUMENT_TYPE_NODE,
+	ELEMENT_NODE,
+	ENTITY_NODE,
+	ENTITY_REFERENCE_NODE,
+	getAttachedDocument,
+	getAttributeByName,
+	getAttributeValue,
+	getDirectionality,
+	getElementChildren,
+	getHTMLLocalName,
+	getLocalName,
+	getNamespace,
+	getNodeType,
+	getOwnerDocument,
+	getRoot,
+	hasAttributeByName,
+	HTML_NAMESPACE,
+	isElement,
+	isHTMLDocument,
+	isHTMLElementNamed,
+	isInclusiveAncestor,
+	MATHML_NAMESPACE,
+	nextInTree,
+	nextSlotsInTree,
+	nodeContains,
+	NOTATION_NODE,
+	PROCESSING_INSTRUCTION_NODE,
+	SVG_NAMESPACE,
+	TEXT_NODE,
+	XML_NAMESPACE,
+	XMLNS_NAMESPACE,
+} from "./tree.ts";
+import {
+	type CellSizeSetting,
+	getCellSize,
+	getDevicePixelRatio,
+	getImageCellSize,
+	type PixelRatioSetting,
+	pxFromCells,
+	UNIT_CELL,
+} from "./units.ts";
 import type {DefaultColors} from "./vt.ts";
-import {seal, getFunctionRealm, type Realm, getDocumentRealm, runInRealm, hasRealms, placeInRealm, getActiveRealm, createDocumentIn, forgetClasses, findRuntimeTypes, getCallerRealm, getIncumbentRealm, getInterfaceName} from "./webidl.ts";
-import * as Parse5 from "parse5";
+import {
+	createDocumentIn,
+	findRuntimeTypes,
+	forgetClasses,
+	getActiveRealm,
+	getCallerRealm,
+	getDocumentRealm,
+	getFunctionRealm,
+	getIncumbentRealm,
+	getInterfaceName,
+	hasRealms,
+	placeInRealm,
+	type Realm,
+	runInRealm,
+	seal,
+} from "./webidl.ts";
 
 // A document nothing draws has no cascade, and its elements no values.
 function getComputedValue(element: Element, property: string): string {
@@ -1760,7 +1998,7 @@ export class TextEvent extends UIEvent {
 	constructor(type = "", eventInitDict: UIEventInit = {}) {
 		super(type, eventInitDict);
 		_(this).data = "";
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}
@@ -2474,7 +2712,7 @@ export class SealedAbortSignal extends EventTarget {
 
 	constructor() {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -8798,7 +9036,7 @@ export class HTMLElement extends Element {
 	// Installed on the prototype, where the engine that measures them is.
 
 	constructor() {
-		if (internalConstruction) {
+		if (isInternalConstruction()) {
 			super();
 			return;
 		}
@@ -10346,7 +10584,7 @@ export class CustomElementRegistry {
 	constructor() {
 		seal(this, new.target, CustomElementRegistry);
 		const slots = _(this);
-		slots.scoped = !internalConstruction;
+		slots.scoped = !isInternalConstruction();
 		slots.definitions = [];
 		slots.definitionIsRunning = false;
 		slots.windowDocument = null;
@@ -10917,7 +11155,7 @@ export class ShadowRoot
 		slots.extra.declarative = false;
 		slots.extra.availableToInternals = false;
 		slots.extra.keepRegistryNull = false;
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}
@@ -14779,7 +15017,7 @@ export class HTMLFormControlsCollection
 		// The form attribute can associate a control anywhere in the tree, and
 		// what counts as a control depends on its attributes, so the list is
 		// document-wide and any attribute is an input to it.
-		super(compute, owner, null, anyAttribute, true);
+		super(compute, owner, null, ANY_ATTRIBUTE, true);
 		_(this).owner = owner;
 	}
 
@@ -14865,7 +15103,7 @@ export class RadioNodeList extends NodeList {
 	declare values: () => ArrayIterator<globalThis.HTMLInputElement>;
 	declare entries: () => ArrayIterator<[number, globalThis.HTMLInputElement]>;
 	constructor(compute: () => Node[], owner: Node | null = null) {
-		super(compute, true, owner, null, anyAttribute, true);
+		super(compute, true, owner, null, ANY_ATTRIBUTE, true);
 	}
 
 	get value(): string {
@@ -22275,7 +22513,7 @@ export class ValidityState {
 	declare readonly valueMissing: boolean;
 	constructor(flags: () => ValidityFlags) {
 		seal(this, new.target, ValidityState);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).flags = flags;
@@ -22324,7 +22562,7 @@ export class CustomStateSet {
 		const slots = _(this);
 		slots.states = new Set<string>();
 		slots.stateOwner = null;
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}
@@ -22483,7 +22721,7 @@ export class ElementInternals {
 		slots.validityFlags = noValidityFlags();
 		slots.validationMessage = "";
 		slots.states = null;
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		slots.elementInternalsTarget = target;
@@ -25418,7 +25656,7 @@ export class HTMLAllCollection {
 
 	constructor(document: Document) {
 		seal(this, new.target, HTMLAllCollection);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		initLiveList(this, true, document);
@@ -25468,7 +25706,7 @@ export class HTMLAllCollection {
 			new HTMLCollection(() =>
 				getDescendantElements(document, []).filter((element) =>
 					isAllNamed(element, key),
-				), document, null, anyAttribute),
+				), document, null, ANY_ATTRIBUTE),
 		);
 	}
 
@@ -25731,7 +25969,7 @@ export class CaretPosition {
 		rangeOffset?: number,
 	) {
 		seal(this, new.target, CaretPosition);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -31372,7 +31610,7 @@ export interface MediaQueryList {
 export class MediaQueryList extends EventTarget {
 	constructor(document?: Document, media = "") {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -32325,7 +32563,7 @@ export interface Clipboard {
 export class Clipboard extends EventTarget {
 	constructor(document?: Document) {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).clipboardDocument = document as Document;
@@ -32459,7 +32697,7 @@ export class PermissionStatus extends EventTarget {
 	declare onchange: globalThis.PermissionStatus["onchange"];
 	constructor(name?: string, document?: Document) {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -32504,7 +32742,7 @@ export interface Permissions {
 export class Permissions extends EventTarget {
 	constructor(document?: Document) {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).permissionDocument = document as Document;
@@ -32546,7 +32784,7 @@ export class DOMStringList {
 	[index: number]: string;
 	constructor(strings: readonly string[]) {
 		seal(this, new.target, DOMStringList);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).strings = strings;
@@ -32586,7 +32824,7 @@ export interface Location {
 export class Location {
 	constructor(window: Window) {
 		seal(this, new.target, Location);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).locationWindow = window;
@@ -32812,7 +33050,7 @@ export class Storage {
 	[name: string]: any;
 	constructor() {
 		seal(this, new.target, Storage);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).storageItems = new Map();
@@ -33259,7 +33497,7 @@ export interface History {
 export class History {
 	constructor(window: Window) {
 		seal(this, new.target, History);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).historyWindow = window;
@@ -33843,7 +34081,7 @@ export class Navigation extends EventTarget {
 	declare onnavigatesuccess: globalThis.Navigation["onnavigatesuccess"];
 	constructor(window?: Window) {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -34138,7 +34376,7 @@ export class NavigationHistoryEntry extends EventTarget {
 	declare ondispose: globalThis.NavigationHistoryEntry["ondispose"];
 	constructor(window?: Window, entry?: SessionHistoryEntry) {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -34198,7 +34436,7 @@ export interface NavigationDestination {
 export class NavigationDestination {
 	constructor() {
 		seal(this, new.target, NavigationDestination);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}
@@ -34261,7 +34499,7 @@ export class NavigationTransition {
 		to?: NavigationDestination,
 	) {
 		seal(this, new.target, NavigationTransition);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -34309,7 +34547,7 @@ export interface NavigationActivation {
 export class NavigationActivation {
 	constructor(entry?: NavigationHistoryEntry) {
 		seal(this, new.target, NavigationActivation);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).activationEntry = entry!;
@@ -34351,7 +34589,7 @@ export interface Screen {
 export class Screen {
 	constructor(window?: Window) {
 		seal(this, new.target, Screen);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -34418,7 +34656,7 @@ export interface ScreenOrientation {
 export class ScreenOrientation extends EventTarget {
 	constructor(screen?: Screen) {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -34489,7 +34727,7 @@ export interface VisualViewport {
 export class VisualViewport extends EventTarget {
 	constructor(window?: Window) {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -34834,7 +35072,7 @@ export interface PerformanceMeasure {
 export class PerformanceMeasure extends PerformanceEntry {
 	constructor() {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}
@@ -34859,7 +35097,7 @@ export interface Performance {
 export class Performance extends EventTarget {
 	constructor() {
 		super();
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		_(this).entries = [];
@@ -35042,7 +35280,7 @@ const RANDOM_VALUE_ARRAYS = [
 export class Crypto {
 	constructor() {
 		seal(this, new.target, Crypto);
-		if (!internalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 	}

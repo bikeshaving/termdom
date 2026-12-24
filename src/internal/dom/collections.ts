@@ -1,10 +1,33 @@
 /**
  * NodeList, HTMLCollection, and the live lists under them.
  */
-import type {Document, Element, HTMLCollectionSlots, LiveCollection, LiveListSlots, Node} from "../dom.ts";
-import {_, getObject, type internals, type Slots, getOwner, type Step, declareSealedRoot} from "../slots.ts";
+import type {
+	Document,
+	Element,
+	HTMLCollectionSlots,
+	LiveCollection,
+	LiveListSlots,
+	Node,
+} from "../dom.ts";
+import {
+	_,
+	declareSealedRoot,
+	getObject,
+	getOwner,
+	type internals,
+	type Slots,
+	type Step,
+} from "../slots.ts";
 import {toASCIILowercase} from "../text.ts";
-import {isInclusiveAncestor, getAttributeValue, getNamespace, HTML_NAMESPACE, getNodeType, ELEMENT_NODE, nextInTree} from "../tree.ts";
+import {
+	ELEMENT_NODE,
+	getAttributeValue,
+	getNamespace,
+	getNodeType,
+	HTML_NAMESPACE,
+	isInclusiveAncestor,
+	nextInTree,
+} from "../tree.ts";
 import {seal} from "../webidl.ts";
 import {toUnsignedLong} from "./conversions.ts";
 
@@ -52,7 +75,7 @@ export function getChildNodeArray(parent: Node): Node[] {
 	return nodes;
 }
 
-export const anyAttribute = Symbol("any attribute");
+export const ANY_ATTRIBUTE = "*";
 
 export interface LiveList {
 	readonly [internals]: LiveListSlots;
@@ -152,7 +175,7 @@ export abstract class LiveList implements LiveCollection {
 	): void {
 		const slots = this;
 		const watched = slots.watched;
-		if (watched === localName || watched === anyAttribute) {
+		if (watched === localName || watched === ANY_ATTRIBUTE) {
 			slots._sync();
 		}
 	}
@@ -163,7 +186,7 @@ export abstract class LiveList implements LiveCollection {
 // draws only from the owner's direct children, so a change anywhere
 // deeper in the owner's tree leaves it untouched, and the children a
 // change carries are exactly the members it carries. watched: the
-// attribute the list reads, `anyAttribute` if it reads any, null if
+// attribute the list reads, `ANY_ATTRIBUTE` if it reads any, null if
 // none. wide: the members come from anywhere in the document rather
 // than from under the owner.
 export function initLiveList(

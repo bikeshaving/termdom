@@ -13,10 +13,27 @@ import {
 	Path2D,
 } from "./canvas.ts";
 import {CSSOM_INTERFACES} from "./cssom.ts";
-import {cloneStructured, constructOnto, createWindowRegistry, type CustomElementRegistry, type Document, HTMLAudioElement, type HTMLIFrameElement, HTMLImageElement, parseHTMLDocument, reportError, runtime, setAttributeByName, setDocumentURL, startPendingImages, toImageDimension, Window} from "./dom.ts";
-import {parseXMLDocument} from "./dom/parser.ts";
-import {platform} from "./dom/interfaces.ts";
+import {
+	cloneStructured,
+	constructOnto,
+	createWindowRegistry,
+	type CustomElementRegistry,
+	type Document,
+	HTMLAudioElement,
+	type HTMLIFrameElement,
+	HTMLImageElement,
+	parseHTMLDocument,
+	reportError,
+	runtime,
+	setAttributeByName,
+	setDocumentURL,
+	startPendingImages,
+	toImageDimension,
+	Window,
+} from "./dom.ts";
 import {DOMException} from "./dom/errors.ts";
+import {platform} from "./dom/interfaces.ts";
+import {parseXMLDocument} from "./dom/parser.ts";
 import {createRealm, rehomeClone} from "./realms.ts";
 import {
 	createWindowFetch,

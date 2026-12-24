@@ -25,6 +25,7 @@ import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 import type {Document} from "../src/internal/dom.ts";
 import type * as DOM from "../src/internal/dom.ts";
+import {Event} from "../src/internal/dom/events.ts";
 import type * as TermDOM from "../src/index.ts";
 import type {TerminalTransport} from "../src/internal/exchange.ts";
 import {TESTDRIVER_VENDOR} from "./wpt-testdriver.ts";
@@ -1159,12 +1160,8 @@ async function runMountedFile(
 			// The engine runs no page scripts, so this harness runs them in the
 			// parser's place, and ends the parse as HTML does once they have
 			// run: DOMContentLoaded at the document, then load at the window.
-			document.dispatchEvent(
-				new dom.Event("DOMContentLoaded", {bubbles: true}),
-			);
-			(scope.dispatchEvent as (event: object) => boolean)(
-				new dom.Event("load"),
-			);
+			document.dispatchEvent(new Event("DOMContentLoaded", {bubbles: true}));
+			(scope.dispatchEvent as (event: object) => boolean)(new Event("load"));
 		} catch (error) {
 			return {
 				file,

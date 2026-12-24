@@ -2,15 +2,121 @@
  * Every interface a window shows its scripts. A class not listed here is
  * not visible to script, whatever its module exports.
  */
-import {AbortController, AbortSignal, AbstractRange, Attr, CDATASection, CaretPosition, CharacterData, Clipboard, ClipboardEvent, ClipboardItem, CommandEvent, Comment, CompositionEvent, Crypto, CustomElementRegistry, CustomStateSet, DOMImplementation, DOMStringList, DOMStringMap, DOMTokenList, Document, DocumentFragment, DocumentType, DragEvent, Element, ElementInternals, EventTarget, FocusEvent, FormData, FormDataEvent, HTMLAllCollection, HTMLElement, HTMLFormControlsCollection, HTMLOptionsCollection, HTMLSlotElement, HTMLTemplateElement, HTMLUnknownElement, HTML_INTERFACE_CLASSES, History, InputEvent, KeyboardEvent, Location, MathMLElement, MediaQueryList, MouseEvent, NamedNodeMap, NavigateEvent, Navigation, NavigationActivation, NavigationCurrentEntryChangeEvent, NavigationDestination, NavigationHistoryEntry, NavigationTransition, Node, Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PermissionStatus, Permissions, PointerEvent, ProcessingInstruction, RadioNodeList, Range, SVGElement, Screen, ScreenOrientation, Selection, ShadowRoot, StaticRange, SubmitEvent, Text, TextEvent, ToggleEvent, UIEvent, ValidityState, VisualViewport, WheelEvent, Window, XMLDocument} from "../dom.ts";
-import {MutationObserver, MutationRecord} from "./mutations.ts";
-import {Highlight, HighlightRegistry} from "./highlights.ts";
-import {DOMParser} from "./parser.ts";
+import {
+	AbortController,
+	AbortSignal,
+	AbstractRange,
+	Attr,
+	CaretPosition,
+	CDATASection,
+	CharacterData,
+	Clipboard,
+	ClipboardEvent,
+	ClipboardItem,
+	CommandEvent,
+	Comment,
+	CompositionEvent,
+	Crypto,
+	CustomElementRegistry,
+	CustomStateSet,
+	Document,
+	DocumentFragment,
+	DocumentType,
+	DOMImplementation,
+	DOMStringList,
+	DOMStringMap,
+	DOMTokenList,
+	DragEvent,
+	Element,
+	ElementInternals,
+	EventTarget,
+	FocusEvent,
+	FormData,
+	FormDataEvent,
+	History,
+	HTML_INTERFACE_CLASSES,
+	HTMLAllCollection,
+	HTMLElement,
+	HTMLFormControlsCollection,
+	HTMLOptionsCollection,
+	HTMLSlotElement,
+	HTMLTemplateElement,
+	HTMLUnknownElement,
+	InputEvent,
+	KeyboardEvent,
+	Location,
+	MathMLElement,
+	MediaQueryList,
+	MouseEvent,
+	NamedNodeMap,
+	NavigateEvent,
+	Navigation,
+	NavigationActivation,
+	NavigationCurrentEntryChangeEvent,
+	NavigationDestination,
+	NavigationHistoryEntry,
+	NavigationTransition,
+	Node,
+	Performance,
+	PerformanceEntry,
+	PerformanceMark,
+	PerformanceMeasure,
+	Permissions,
+	PermissionStatus,
+	PointerEvent,
+	ProcessingInstruction,
+	RadioNodeList,
+	Range,
+	Screen,
+	ScreenOrientation,
+	Selection,
+	ShadowRoot,
+	StaticRange,
+	SubmitEvent,
+	SVGElement,
+	Text,
+	TextEvent,
+	ToggleEvent,
+	UIEvent,
+	ValidityState,
+	VisualViewport,
+	WheelEvent,
+	Window,
+	XMLDocument,
+} from "../dom.ts";
 import {HTMLCollection, NodeList} from "./collections.ts";
-import {DataTransfer, DataTransferItem, DataTransferItemList, FileList} from "./datatransfer.ts";
-import {AnimationEvent, BeforeUnloadEvent, CloseEvent, CustomEvent, Event, HashChangeEvent, ErrorEvent, PromiseRejectionEvent, MessageEvent, PopStateEvent, SecurityPolicyViolationEvent, StorageEvent, TransitionEvent} from "./events.ts";
+import {
+	DataTransfer,
+	DataTransferItem,
+	DataTransferItemList,
+	FileList,
+} from "./datatransfer.ts";
+import {
+	AnimationEvent,
+	BeforeUnloadEvent,
+	CloseEvent,
+	CustomEvent,
+	ErrorEvent,
+	Event,
+	HashChangeEvent,
+	MessageEvent,
+	PopStateEvent,
+	PromiseRejectionEvent,
+	SecurityPolicyViolationEvent,
+	StorageEvent,
+	TransitionEvent,
+} from "./events.ts";
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./geometry.ts";
-import {IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, ResizeObserverSize} from "./observers.ts";
+import {Highlight, HighlightRegistry} from "./highlights.ts";
+import {MutationObserver, MutationRecord} from "./mutations.ts";
+import {
+	IntersectionObserver,
+	IntersectionObserverEntry,
+	ResizeObserver,
+	ResizeObserverEntry,
+	ResizeObserverSize,
+} from "./observers.ts";
+import {DOMParser} from "./parser.ts";
 import {NodeFilter, NodeIterator, TreeWalker} from "./walkers.ts";
 
 // The one place an interface joins the window. A class not listed here

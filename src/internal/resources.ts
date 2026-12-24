@@ -91,7 +91,13 @@ function networkFetch(request: Request): Promise<Response> {
 	return isWindowFetch(current) ? runtimeFetch(request) : current(request);
 }
 
-export {CellChangeEvent, type CellChangeEventInit, ExtendableEvent, FetchEvent, type FetchEventInit} from "./dom/events.ts";
+export {
+	CellChangeEvent,
+	type CellChangeEventInit,
+	ExtendableEvent,
+	FetchEvent,
+	type FetchEventInit,
+} from "./dom/events.ts";
 
 /** What a load knows of what asked for it. */
 interface RequestContext {

@@ -30,7 +30,35 @@ import {
 	usedValuesChanged,
 } from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {flatChildren, flatDescendants, flatIsConnected, flatParentElement, flowContent, flowNext, getAddedNodes, getDocumentRange, getFormerSlot, getPseudoHost, getRemovedNodes, getScrollOffset, getShadowRoot, getSlotOf, getUnlinkCount, getUnslotCount, isConnectedNode, isDocumentElement, isEarlierFlatSibling, isInFlatTree, isModalDialog, isShadowIncludingAncestor, isUAShadowTree, pseudoElementCount, renderedTopLayer, setScrollOffset, type Window} from "./dom.ts";
+import {
+	flatChildren,
+	flatDescendants,
+	flatIsConnected,
+	flatParentElement,
+	flowContent,
+	flowNext,
+	getAddedNodes,
+	getDocumentRange,
+	getFormerSlot,
+	getPseudoHost,
+	getRemovedNodes,
+	getScrollOffset,
+	getShadowRoot,
+	getSlotOf,
+	getUnlinkCount,
+	getUnslotCount,
+	isConnectedNode,
+	isDocumentElement,
+	isEarlierFlatSibling,
+	isInFlatTree,
+	isModalDialog,
+	isShadowIncludingAncestor,
+	isUAShadowTree,
+	pseudoElementCount,
+	renderedTopLayer,
+	setScrollOffset,
+	type Window,
+} from "./dom.ts";
 import {DOMRectList} from "./dom/geometry.ts";
 import {defineFlags} from "./flags.ts";
 import {

@@ -1,9 +1,32 @@
 /**
  * The HTML fragment serialization algorithm.
  */
-import type {Attr, CharacterData, DocumentType, Element, HTMLTemplateElement, Node, ProcessingInstruction, ShadowRoot} from "../dom.ts";
+import type {
+	Attr,
+	CharacterData,
+	DocumentType,
+	Element,
+	HTMLTemplateElement,
+	Node,
+	ProcessingInstruction,
+	ShadowRoot,
+} from "../dom.ts";
 import {_, getObject} from "../slots.ts";
-import {XML_NAMESPACE, XMLNS_NAMESPACE, XLINK_NAMESPACE, getNodeType, ELEMENT_NODE, HTML_NAMESPACE, MATHML_NAMESPACE, SVG_NAMESPACE, TEXT_NODE, CDATA_SECTION_NODE, COMMENT_NODE, PROCESSING_INSTRUCTION_NODE, DOCUMENT_TYPE_NODE} from "../tree.ts";
+import {
+	CDATA_SECTION_NODE,
+	COMMENT_NODE,
+	DOCUMENT_TYPE_NODE,
+	ELEMENT_NODE,
+	getNodeType,
+	HTML_NAMESPACE,
+	MATHML_NAMESPACE,
+	PROCESSING_INSTRUCTION_NODE,
+	SVG_NAMESPACE,
+	TEXT_NODE,
+	XLINK_NAMESPACE,
+	XML_NAMESPACE,
+	XMLNS_NAMESPACE,
+} from "../tree.ts";
 
 const VOID_ELEMENTS = new Set([
 	"area",

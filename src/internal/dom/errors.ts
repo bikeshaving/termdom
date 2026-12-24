@@ -2,7 +2,6 @@
  * DOMException and the errors the algorithms throw by name.
  */
 
-
 export const DOMException = globalThis.DOMException;
 
 export type DOMException = globalThis.DOMException;
