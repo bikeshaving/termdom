@@ -352,6 +352,12 @@ test("clicking anything in a label but a link focuses the label's control", asyn
 	await press("a", document);
 	expect(document.activeElement!.localName).toBe("a");
 
+	// So does another field.
+	document.querySelector("a")!.outerHTML = "<textarea></textarea>";
+	await nextFrame(termdom);
+	await press("textarea", document);
+	expect(document.activeElement!.localName).toBe("textarea");
+
 	// A script's click is no user's, and a canceled one activates nothing.
 	(document.activeElement as HTMLElement).blur();
 	document.querySelector("label")!.click();

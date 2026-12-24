@@ -353,3 +353,31 @@ test("a host's ::before and shadow tree follow the focus within that host alone"
 	expect(read()).toEqual([away, away]);
 	termdom.dispose();
 });
+
+test("roots sharing an adopted sheet each follow their own states", async () => {
+	const {termdom, document} = await makeStyled("<x-a></x-a><x-a></x-a>");
+	const {window} = termdom;
+	const sheet = new window.CSSStyleSheet();
+	sheet.replaceSync(
+		"div:focus-within i { color: rgb(1, 0, 0) }" +
+			":host(:focus-within) b { color: rgb(2, 0, 0) }",
+	);
+	const roots = [...document.querySelectorAll("x-a")].map((host) => {
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [sheet];
+		root.innerHTML = "<div><button>x</button><i>i</i></div><b>b</b>";
+		return root;
+	});
+	await nextFrame(termdom);
+	const read = (): string[] => roots.map((root) =>
+		["i", "b"].map((name) =>
+			window.getComputedStyle(root.querySelector(name)!).color).join(" "));
+	const on = "rgb(1, 0, 0) rgb(2, 0, 0)";
+	const off = "rgb(255, 255, 255) rgb(255, 255, 255)";
+	expect(read()).toEqual([off, off]);
+	roots[1].querySelector("button")!.focus();
+	expect(read()).toEqual([off, on]);
+	roots[0].querySelector("button")!.focus();
+	expect(read()).toEqual([on, off]);
+	termdom.dispose();
+});

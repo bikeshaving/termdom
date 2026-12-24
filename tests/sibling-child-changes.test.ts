@@ -272,3 +272,57 @@ test("a :has() anchor answers otherwise for what is added in it", async () => {
 		);
 	}
 });
+
+test("two conditions that come true one after the other restyle what is under both", async () => {
+	for (const [rule, inner] of [
+		[".q:first-child > .c:first-child i", "<u></u>"],
+		["section:first-child .c:first-child i", "<u></u>"],
+		[".q:first-child > .c:not(:has(u)) i", ""],
+		[".q:first-child > .c + .c i", "<u></u><p class=c></p>"],
+		[":is(.q:first-child, .r) > .c:first-child i", "<u></u>"],
+	]) {
+		const dom = new TermDOM({transport: new MockProcess().transport});
+		const {document, window} = dom;
+		document.body.innerHTML =
+			`<style>${rule} { color: rgb(1, 0, 0) }</style>` +
+			`<main><s></s><section class=q>${inner}<div class=c><i>i</i><u></u></div></section></main>`;
+		await dom.attach();
+		await nextFrame(dom);
+		const color = (): string =>
+			window.getComputedStyle(document.querySelector("i")!).color;
+		for (const away of document.querySelectorAll("u")) {
+			away.remove();
+			await nextFrame(dom);
+		}
+		expect([rule, color()]).toEqual([rule, "rgb(255, 255, 255)"]);
+		document.querySelector("s")!.remove();
+		await nextFrame(dom);
+		expect([rule, color()]).toEqual([rule, "rgb(1, 0, 0)"]);
+		dom.dispose();
+	}
+});
+
+test("a shadow root's own children restyle by where they stand", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = dom;
+	document.body.innerHTML = "<x-a class=on></x-a>";
+	const root = document.querySelector("x-a")!.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<style>div:last-child i { color: rgb(1, 0, 0) }" +
+		":host(.on) > :nth-child(2) { margin-left: 3px }</style>" +
+		"<u></u><div><i>i</i></div><u></u>";
+	await dom.attach();
+	await nextFrame(dom);
+	const read = (): string[] => [
+		window.getComputedStyle(root.querySelector("i")!).color,
+		window.getComputedStyle(root.querySelector("div")!).marginLeft,
+	];
+	expect(read()).toEqual(["rgb(255, 255, 255)", "0px"]);
+	root.lastElementChild!.remove();
+	await nextFrame(dom);
+	expect(read()).toEqual(["rgb(1, 0, 0)", "0px"]);
+	root.querySelector("u")!.remove();
+	await nextFrame(dom);
+	expect(read()).toEqual(["rgb(1, 0, 0)", "3px"]);
+	dom.dispose();
+});

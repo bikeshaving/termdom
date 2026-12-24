@@ -3388,7 +3388,8 @@ function hasMatch(
 /**
  * Whether any answer the element gave is another now: those of its
  * `:has()` arguments, or of its heads. The answers kept are then the ones
- * it gives now. `added` is what came, where nothing changed since but
+ * it gives now, with those asking came to need, of it or of an element
+ * above it. `added` is what came, where nothing changed since but
  * children that came and went.
  */
 export function answersChanged(
