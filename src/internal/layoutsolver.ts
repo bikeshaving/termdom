@@ -2493,23 +2493,37 @@ function layoutFlexbox(
 		);
 	}
 
-	// `position: relative` moves a box after flow placement, without moving
-	// anything else.
 	const innerWidthFinal = node.result.width - paddingBorderRow;
 	const innerHeightFinal = node.result.height - paddingBorderColumn;
 
 	for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
 		const line = lines[lineIndex];
 		for (let childIndex = 0; childIndex < line.items.length; childIndex++) {
-			const child = line.items[childIndex];
-			if (child.style.positionType !== "relative") {
-				continue;
-			}
-			child.result.left += getRelativeOffset(child, "row", innerWidthFinal);
-			child.result.top += getRelativeOffset(child, "column", innerHeightFinal);
+			offsetRelative(line.items[childIndex], innerWidthFinal, innerHeightFinal);
 		}
 	}
 
+	placeOutOfFlow(node, ownerWidth, ownerHeight);
+}
+
+// `position: relative` moves a box after flow placement, without moving
+// anything else.
+function offsetRelative(
+	child: LayoutNode,
+	innerWidth: number,
+	innerHeight: number,
+): void {
+	if (child.style.positionType === "relative") {
+		child.result.left += getRelativeOffset(child, "row", innerWidth);
+		child.result.top += getRelativeOffset(child, "column", innerHeight);
+	}
+}
+
+function placeOutOfFlow(
+	node: LayoutNode,
+	ownerWidth: number,
+	ownerHeight: number,
+): void {
 	const absolute = getOutOfFlowDescendants(node, false);
 	for (let childIndex = 0; childIndex < absolute.length; childIndex++) {
 		const child = absolute[childIndex];
@@ -3746,25 +3760,6 @@ function isAnonymousRowContent(node: LayoutNode): boolean {
 		isAnonymousCellContent(node);
 }
 
-function placeAnonymousCellContent(
-	node: LayoutNode,
-	cellWidth: number,
-	cellLeft: number,
-): void {
-	resolveNodeMargins(node, cellWidth);
-	layoutBlockChild(node, cellWidth, true, cellWidth, NaN, true);
-	const leading = node.result.marginLeft;
-	const free =
-		cellWidth - node.result.width - leading - node.result.marginRight;
-	const leadingAuto = node.style.margin.left.unit === "auto";
-	const trailingAuto = node.style.margin.right.unit === "auto";
-	const offset = leadingAuto && trailingAuto
-		? Math.max(free, 0) / 2
-		: leadingAuto ? Math.max(free, 0) : 0;
-	node.result.left = cellLeft + leading + offset;
-	node.result.top = node.result.marginTop;
-}
-
 // The blocks an anonymous cell wraps, one below another, with the
 // margins that meet between them collapsed as a block's children's do.
 // Measured, or placed at the cell's left and top. Returns the height they
@@ -3779,11 +3774,10 @@ function stackAnonymousCell(
 	let height = 0;
 	let below = 0;
 	run.forEach((node, index) => {
+		resolveNodeMargins(node, cellWidth);
+		layoutBlockChild(node, cellWidth, true, cellWidth, NaN, placing);
 		if (placing) {
-			placeAnonymousCellContent(node, cellWidth, cellLeft);
-		} else {
-			resolveNodeMargins(node, cellWidth);
-			layoutBlockChild(node, cellWidth, true, cellWidth, NaN, false);
+			node.result.left = cellLeft + getBlockLeft(node, cellWidth);
 		}
 		const top = node.result.marginTop;
 		const gap = index === 0 ? top : Math.max(below, top);
@@ -6794,12 +6788,7 @@ function layoutGrid(
 	alignGridBaselines(node, items, ownerWidth);
 
 	for (const item of items) {
-		const child = item.node;
-		if (child.style.positionType !== "relative") {
-			continue;
-		}
-		child.result.left += getRelativeOffset(child, "row", usedInnerWidth);
-		child.result.top += getRelativeOffset(child, "column", usedInnerHeight);
+		offsetRelative(item.node, usedInnerWidth, usedInnerHeight);
 	}
 
 	for (const child of getOutOfFlowDescendants(node, false)) {
@@ -8219,26 +8208,10 @@ function layoutBlock(
 	const innerWidthFinal = node.result.width - paddingBorderRow;
 	const innerHeightFinal = node.result.height - paddingBorderColumn;
 	for (let childIndex = 0; childIndex < inFlow.length; childIndex++) {
-		const child = inFlow[childIndex];
-		if (child.style.positionType !== "relative") {
-			continue;
-		}
-		child.result.left += getRelativeOffset(child, "row", innerWidthFinal);
-		child.result.top += getRelativeOffset(child, "column", innerHeightFinal);
+		offsetRelative(inFlow[childIndex], innerWidthFinal, innerHeightFinal);
 	}
 
-	const absolute = getOutOfFlowDescendants(node, false);
-	for (let childIndex = 0; childIndex < absolute.length; childIndex++) {
-		const child = absolute[childIndex];
-		layoutAbsoluteChild(node, child, ownerWidth, ownerHeight);
-	}
-	if (node.parent === null) {
-		const fixed = getOutOfFlowDescendants(node, true);
-		for (let childIndex = 0; childIndex < fixed.length; childIndex++) {
-			const child = fixed[childIndex];
-			layoutAbsoluteChild(node, child, ownerWidth, ownerHeight);
-		}
-	}
+	placeOutOfFlow(node, ownerWidth, ownerHeight);
 }
 
 // What a layout writes into its cache entry, filled just before the
@@ -8840,24 +8813,10 @@ function layoutNodeImpl(
 		return;
 	}
 
-	if (node.style.displayType === "table") {
-		layoutTable(
-			node,
-			availableWidth,
-			availableHeight,
-			widthSpace,
-			heightSpace,
-			ownerWidth,
-			ownerHeight,
-			placing,
-		);
-		return;
-	}
-
 	// A row group or a row whose parent cannot hold it is wrapped in an
 	// anonymous table (CSS 2.1 §17.2.1, rule 3). That table has no style of
 	// its own, so the box lays out as the table it would be wrapped in.
-	if (isStrayTablePart(node)) {
+	if (node.style.displayType === "table" || isStrayTablePart(node)) {
 		layoutTable(
 			node,
 			availableWidth,

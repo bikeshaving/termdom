@@ -18,6 +18,7 @@ import {
 	hasCustomState,
 	hasFocus,
 	hasFocusWithin,
+	installMembers,
 	isActive,
 	isActuallyDisabled,
 	isCheckedControl,
@@ -37,7 +38,7 @@ import {
 	isShadowRoot,
 	isShowingPopover,
 	isTargetElement,
-	type Node,
+	Node,
 	READONLY_INPUT_TYPES,
 	REQUIRED_INPUT_TYPES,
 } from "./dom.ts";
@@ -597,20 +598,23 @@ function closeAtEndOfInput(text: string): string {
 // the empty one and parses the rest, but a selector list that cannot be
 // parsed is not a selector list.
 function hasEmptySelector(text: string): boolean {
+	return splitAtCommas(text).includes("");
+}
+
+// The parts between commas outside brackets and strings, empty ones too.
+function splitAtCommas(text: string): string[] {
+	const parts: string[] = [];
 	let depth = 0;
 	let quote = "";
 	let start = 0;
-	const empty = (end: number): boolean => text.slice(start, end).trim() === "";
 	for (let index = 0; index < text.length; index++) {
 		const char = text[index];
-		if (quote !== "") {
-			if (char === "\\") {
-				index++;
-			} else if (char === quote) {
+		if (char === "\\") {
+			index++;
+		} else if (quote !== "") {
+			if (char === quote) {
 				quote = "";
 			}
-		} else if (char === "\\") {
-			index++;
 		} else if (char === '"' || char === "'") {
 			quote = char;
 		} else if (char === "(" || char === "[") {
@@ -618,13 +622,12 @@ function hasEmptySelector(text: string): boolean {
 		} else if (char === ")" || char === "]") {
 			depth--;
 		} else if (char === "," && depth === 0) {
-			if (empty(index)) {
-				return true;
-			}
+			parts.push(text.slice(start, index).trim());
 			start = index + 1;
 		}
 	}
-	return empty(text.length);
+	parts.push(text.slice(start).trim());
+	return parts;
 }
 
 interface CompileOptions {
@@ -4129,31 +4132,7 @@ export function resolveNestedSelector(
 }
 
 export function splitSelectorList(text: string): string[] {
-	const selectors: string[] = [];
-	let depth = 0;
-	let start = 0;
-	let quote = "";
-	for (let index = 0; index < text.length; index++) {
-		const char = text[index];
-		if (quote) {
-			if (char === "\\") {
-				index++;
-			} else if (char === quote) {
-				quote = "";
-			}
-		} else if (char === '"' || char === "'") {
-			quote = char;
-		} else if (char === "(" || char === "[") {
-			depth++;
-		} else if (char === ")" || char === "]") {
-			depth--;
-		} else if (char === "," && depth === 0) {
-			selectors.push(text.slice(start, index).trim());
-			start = index + 1;
-		}
-	}
-	selectors.push(text.slice(start).trim());
-	return selectors.filter(Boolean);
+	return splitAtCommas(text).filter(Boolean);
 }
 
 // A prefix no `@namespace` declared names no namespace, and a selector
@@ -4194,90 +4173,46 @@ function getQueryOptions(node: Node): MatchOptions {
 	return {scope: node, shadow: isShadowRoot(root) ? root : null};
 }
 
-/** A selector the matcher rejects becomes a SyntaxError, per the DOM. */
-function asSyntaxError(error: unknown): unknown {
-	return error instanceof SelectorError
-		? domError("SyntaxError", error.message)
-		: error;
-}
-
-function elementMatches(this: Element, selectors: string): boolean {
-	if (arguments.length < 1) {
-		throw new TypeError("matches needs a selector");
-	}
+// A selector the matcher rejects becomes a SyntaxError, per the DOM.
+function runQuery<N extends Node, T>(
+	run: (node: N, selectors: string, options: MatchOptions) => T,
+	node: Node,
+	selectors: string,
+): T {
 	try {
-		return matchesSelector(this, String(selectors), getQueryOptions(this));
+		return run(node as N, String(selectors), getQueryOptions(node));
 	} catch (error) {
-		throw asSyntaxError(error);
+		throw error instanceof SelectorError
+			? domError("SyntaxError", error.message)
+			: error;
 	}
 }
 
-Object.defineProperties(Element.prototype, {
-	matches: {
-		value: elementMatches,
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	webkitMatchesSelector: {
-		value: elementMatches,
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	closest: {
-		value(this: Element, selectors: string): Element | null {
-			if (arguments.length < 1) {
-				throw new TypeError("closest needs a selector");
-			}
-			try {
-				// `:scope` refers to the element closest() was called on, for
-				// every ancestor it tries.
-				return closestSelector(this, String(selectors), getQueryOptions(this));
-			} catch (error) {
-				throw asSyntaxError(error);
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-});
+class ElementSelectorMembers extends Node {
+	matches(selectors: string): boolean {
+		return runQuery(matchesSelector, this, selectors);
+	}
 
-const queryMembers: PropertyDescriptorMap = {
-	querySelector: {
-		value(this: Node, selectors: string): Element | null {
-			if (arguments.length < 1) {
-				throw new TypeError("querySelector needs a selector");
-			}
-			try {
-				return selectFirst(this, String(selectors), getQueryOptions(this));
-			} catch (error) {
-				throw asSyntaxError(error);
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	querySelectorAll: {
-		value(this: Node, selectors: string): globalThis.NodeList {
-			if (arguments.length < 1) {
-				throw new TypeError("querySelectorAll needs a selector");
-			}
-			try {
-				return createStaticNodeList(
-					selectAll(this, String(selectors), getQueryOptions(this)),
-				);
-			} catch (error) {
-				throw asSyntaxError(error);
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-};
+	webkitMatchesSelector(selectors: string): boolean {
+		return runQuery(matchesSelector, this, selectors);
+	}
+
+	closest(selectors: string): Element | null {
+		return runQuery(closestSelector, this, selectors);
+	}
+}
+
+class ParentSelectorMembers extends Node {
+	querySelector(selectors: string): Element | null {
+		return runQuery(selectFirst, this, selectors);
+	}
+
+	querySelectorAll(selectors: string): globalThis.NodeList {
+		return createStaticNodeList(runQuery(selectAll, this, selectors));
+	}
+}
+
+installMembers(Element.prototype, ElementSelectorMembers);
 for (const type of [Document, DocumentFragment, Element]) {
-	Object.defineProperties(type.prototype, queryMembers);
+	installMembers(type.prototype, ParentSelectorMembers);
 }
