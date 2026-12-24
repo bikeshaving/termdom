@@ -644,6 +644,15 @@ export function renderTextFragment(
 	return visualBase ? toVisualOrder(text, visualBase) : text;
 }
 
+// Text is as large as its font makes it, and at font-size 0 that is
+// nothing. Pages hide a label's text with it, and mail the spaces between
+// its inline-block columns.
+function isZeroSized(text: Text): boolean {
+	const parent = flatParentElement(text);
+	return parent !== null &&
+		parseFloat(getComputedValue(parent, "font-size")) === 0;
+}
+
 // White space renders nothing where the run it would open has no
 // content to sit beside (css2 §9.4.2 with css-text-3 §4.1.1).
 function shouldCollapseWhitespaceTextNode(textNode: Text): boolean {
@@ -666,13 +675,6 @@ function shouldCollapseWhitespaceTextNode(textNode: Text): boolean {
 	}
 	if (whiteSpace === "pre-line" && textNode.textContent.includes("\n")) {
 		return false;
-	}
-
-	// A space is as wide as its font makes it, and at font-size 0 that is
-	// nothing (css-text-3 §4.1.1). Mail sets it on a row of inline-block
-	// columns so the spaces between them take no room.
-	if (parseFloat(getComputedValue(parent, "font-size")) === 0) {
-		return true;
 	}
 
 	// Inside an inline box the space is on a line with content, and is a
@@ -4946,12 +4948,12 @@ function collectLeaves(
 			const textNode = node as Text;
 
 			const content = getCharacterData(textNode);
-			if (content) {
-				const isWhitespaceOnly = COLLAPSIBLE_ONLY.test(content);
-
-				if (!isWhitespaceOnly || !shouldCollapseWhitespaceTextNode(textNode)) {
-					leafNodes.push({type: "text", node: textNode, content});
-				}
+			if (
+				content &&
+				!shouldCollapseWhitespaceTextNode(textNode) &&
+				!isZeroSized(textNode)
+			) {
+				leafNodes.push({type: "text", node: textNode, content});
 			}
 		} else if (getNodeType(node) === node.ELEMENT_NODE) {
 			const element = node as Element;

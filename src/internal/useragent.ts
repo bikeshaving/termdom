@@ -91,6 +91,7 @@ export const UA_STYLES = `
 	button:-termdom-native-appearance:-termdom-blank-button[title]::before { content: "[ " attr(title); }
 	button:-termdom-native-appearance:-termdom-blank-button[aria-label]::before { content: "[ " attr(aria-label); }
 	button { cursor: pointer; }
+	button, input, select, textarea, button::before, button::after, input::part(glyph), input::part(label)::before, input::part(label)::after { font-size: initial; line-height: normal; }
 	input, select, progress, meter { white-space: pre; }
 	input, select, textarea { text-align: initial; }
 	input[type="checkbox" i], input[type="radio" i] { width: 3ch; }
