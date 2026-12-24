@@ -50,6 +50,7 @@ import {
 } from "./dom.ts";
 import {getEditingCaretPoint} from "./editing.ts";
 import {
+	type BorderPaint,
 	type Caret,
 	CellContext,
 	CellGrid,
@@ -183,17 +184,6 @@ interface PaintStyle {
 	// The counters the element sets, which number markers and content
 	// after it, not its own cells.
 	counters: string;
-}
-
-interface BorderPaint {
-	top?: LineStyle;
-	right?: LineStyle;
-	bottom?: LineStyle;
-	left?: LineStyle;
-	topLeft?: "round";
-	topRight?: "round";
-	bottomRight?: "round";
-	bottomLeft?: "round";
 }
 
 const PAINTED_ELSEWHERE = [
@@ -1409,6 +1399,18 @@ function paintBlock(
 		afterOwnBox();
 	}
 
+	paintInside(painter, element, style, rect, ctx, node);
+}
+
+/** What a box holds, then the outline over it. */
+function paintInside(
+	painter: Painter,
+	element: Element,
+	style: PaintStyle,
+	rect: Rect,
+	ctx: CellContext,
+	content: LayoutNode | InlineBlockLeaf,
+): void {
 	if (isReplacedBox(element)) {
 		paintReplaced(element, style, rect, ctx);
 		paintOutline(element, style, rect, ctx);
@@ -1423,7 +1425,7 @@ function paintBlock(
 		paintOutline(element, style, rect, ctx);
 		return;
 	}
-	paintContent(painter, element, style, rect, ctx, node);
+	paintContent(painter, element, style, rect, ctx, content);
 	strokeSharedBorders(element, style, rect, ctx);
 	paintOutline(element, style, rect, ctx);
 }
@@ -2311,21 +2313,7 @@ function paintAtomic(
 	}
 	paintCaret(painter, element, style, ctx);
 
-	if (isReplacedBox(element)) {
-		paintReplaced(element, style, rect, ctx);
-		paintOutline(element, style, rect, ctx);
-		return;
-	}
-	if (isMathRoot(element)) {
-		if (style.visible) {
-			renderMath(painter, element, rect, ctx);
-		}
-		paintOutline(element, style, rect, ctx);
-		return;
-	}
-	paintContent(painter, element, style, rect, ctx, leaf);
-	strokeSharedBorders(element, style, rect, ctx);
-	paintOutline(element, style, rect, ctx);
+	paintInside(painter, element, style, rect, ctx, leaf);
 }
 
 // Most nodes in a run are not moved by relative positioning, and share

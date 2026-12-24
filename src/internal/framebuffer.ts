@@ -1667,22 +1667,24 @@ export function drawLine(
 	}
 }
 
+export interface BorderPaint {
+	top?: LineStyle;
+	right?: LineStyle;
+	bottom?: LineStyle;
+	left?: LineStyle;
+	topLeft?: "round";
+	topRight?: "round";
+	bottomRight?: "round";
+	bottomLeft?: "round";
+}
+
 export function drawBox(
 	context: CellContext,
 	x: number,
 	y: number,
 	width: number,
 	height: number,
-	sides: {
-		top?: LineStyle;
-		right?: LineStyle;
-		bottom?: LineStyle;
-		left?: LineStyle;
-		topLeft?: "round";
-		topRight?: "round";
-		bottomRight?: "round";
-		bottomLeft?: "round";
-	},
+	sides: BorderPaint,
 ): void {
 	if (width < 1 || height < 1) {
 		return;

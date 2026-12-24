@@ -83,12 +83,7 @@ export function getNaturalSize(
 		// inside one when there is none.
 		return {width: Math.max(1, textWidth(content.text)) + 2, height: 3};
 	}
-	const {width, height} = content.kind === "blank" || content.kind === "grid"
-		? content
-		: {
-			width: getNaturalWidth(content.bitmap),
-			height: getNaturalHeight(content.bitmap),
-		};
+	const {width, height} = getNaturalPixels(content);
 	if (width === 0 || height === 0) {
 		return {width: 0, height: 0};
 	}
@@ -98,6 +93,18 @@ export function getNaturalSize(
 		width: Math.max(1, Math.round(width / density / cell.width)),
 		height: Math.max(1, Math.round(height / density / cell.height)),
 	};
+}
+
+function getNaturalPixels(content: Exclude<
+	ReplacedContent,
+	{kind: "text"} | null
+>): {width: number; height: number} {
+	return content.kind === "bitmap"
+		? {
+			width: getNaturalWidth(content.bitmap),
+			height: getNaturalHeight(content.bitmap),
+		}
+		: content;
 }
 
 /** Width over height in cells, unrounded, or NaN for content with none. */
@@ -110,12 +117,7 @@ export function getNaturalRatio(
 	) {
 		return NaN;
 	}
-	const {width, height} = content.kind === "blank" || content.kind === "grid"
-		? content
-		: {
-			width: getNaturalWidth(content.bitmap),
-			height: getNaturalHeight(content.bitmap),
-		};
+	const {width, height} = getNaturalPixels(content);
 	if (width === 0 || height === 0) {
 		return NaN;
 	}
