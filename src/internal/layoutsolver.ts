@@ -1091,28 +1091,9 @@ function layOutRoot(
 	}
 	const availableHeight = !Number.isNaN(height) ? height : ownerHeight;
 
-	layoutNode(
-		node,
-		availableWidth,
-		availableHeight,
-		widthSpace,
-		!Number.isNaN(availableHeight) ? "definite" : "indefinite",
-		ownerWidth,
-		ownerHeight,
-		true,
-	);
-
 	// Text measured at an edge it did not land on breaks again where it
 	// landed. A box placed at a whole cell, as most are, never does.
 	for (let pass = 0; pass < 3; pass++) {
-		const misplaced: LayoutNode[] = [];
-		roundToGrid(node, 0, 0, misplaced);
-		if (misplaced.length === 0 || pass === 2) {
-			break;
-		}
-		for (const box of misplaced) {
-			box.invalidate();
-		}
 		layoutNode(
 			node,
 			availableWidth,
@@ -1123,6 +1104,16 @@ function layOutRoot(
 			ownerHeight,
 			true,
 		);
+		const misplaced: LayoutNode[] = [];
+		roundToGrid(node, 0, 0, misplaced);
+		if (misplaced.length === 0) {
+			break;
+		}
+		if (pass < 2) {
+			for (const box of misplaced) {
+				box.invalidate();
+			}
+		}
 	}
 	node.stale = false;
 	node.selfStale = false;
@@ -1790,6 +1781,28 @@ function constrainMaxSizeForMode(
 	}
 }
 
+function layoutWithinMax(
+	child: LayoutNode,
+	width: {value: number; mode: AvailableSpace},
+	height: {value: number; mode: AvailableSpace},
+	ownerWidth: number,
+	ownerHeight: number,
+	placing: boolean,
+): void {
+	constrainMaxSizeForMode(child, "row", ownerWidth, width);
+	constrainMaxSizeForMode(child, "column", ownerHeight, height);
+	layoutNode(
+		child,
+		width.value,
+		height.value,
+		width.mode,
+		height.mode,
+		ownerWidth,
+		ownerHeight,
+		placing,
+	);
+}
+
 function resolveNodeMargins(node: LayoutNode, ownerWidth: number): void {
 	node.result.marginLeft = resolveMargin(node.style.margin.left, ownerWidth);
 	node.result.marginTop = resolveMargin(node.style.margin.top, ownerWidth);
@@ -2059,15 +2072,10 @@ function computeFlexBasisForChild(
 		childHeight.mode = "definite";
 	}
 
-	constrainMaxSizeForMode(child, "row", ownerWidth, childWidth);
-	constrainMaxSizeForMode(child, "column", ownerHeight, childHeight);
-
-	layoutNode(
+	layoutWithinMax(
 		child,
-		childWidth.value,
-		childHeight.value,
-		childWidth.mode,
-		childHeight.mode,
+		childWidth,
+		childHeight,
 		ownerWidth,
 		ownerHeight,
 		false,
@@ -3022,15 +3030,10 @@ function layoutFlexItem(
 		}
 	}
 
-	constrainMaxSizeForMode(child, "row", ownerWidth, childWidth);
-	constrainMaxSizeForMode(child, "column", ownerHeight, childHeight);
-
-	layoutNode(
+	layoutWithinMax(
 		child,
-		childWidth.value,
-		childHeight.value,
-		childWidth.mode,
-		childHeight.mode,
+		childWidth,
+		childHeight,
 		ownerWidth,
 		ownerHeight,
 		placing,
@@ -3114,34 +3117,11 @@ function positionMainAxis(
 	if (autoMarginCount > 0 && free > 0) {
 		// Handled per-child below.
 	} else {
-		const count = line.items.length;
-		switch (node.style.justifyContent) {
-			case "center":
-				leading = free / 2;
-				break;
-			case "flex-end":
-				leading = free;
-				break;
-			case "space-between":
-				if (count > 1) {
-					between = Math.max(free, 0) / (count - 1);
-				}
-				break;
-			case "space-around":
-				if (count > 0) {
-					between = Math.max(free, 0) / count;
-					leading = between / 2;
-				}
-				break;
-			case "space-evenly":
-				if (count > 0) {
-					between = Math.max(free, 0) / (count + 1);
-					leading = between;
-				}
-				break;
-			default:
-				leading = 0;
-		}
+		({leading, between} = distributeSpace(
+			getContentAlign(node.style.justifyContent),
+			free,
+			line.items.length,
+		));
 	}
 
 	const autoShare = autoMarginCount > 0 && free > 0
@@ -5619,16 +5599,8 @@ function getGridItemContribution(
 	);
 }
 
-// css-grid-2 §10.1, over this engine's baseline (getBaselineWithinBorderBox).
-function measureBaselineShims(
-	node: LayoutNode,
-	items: GridItem[],
-	columnSizes: number[],
-	columnGap: number,
-	ownerWidth: number,
-	ownerHeight: number,
-): Map<LayoutNode, number> {
-	const shims = new Map<LayoutNode, number>();
+/** The items of each row that align by baseline, where two or more do. */
+function getBaselineGroups(node: LayoutNode, items: GridItem[]): GridItem[][] {
 	const rows = new Map<number, GridItem[]>();
 	for (const item of items) {
 		if (getGridSelfAlign(node, item.node, false) !== "baseline") {
@@ -5641,11 +5613,20 @@ function measureBaselineShims(
 			rows.set(item.rowStart, [item]);
 		}
 	}
+	return [...rows.values()].filter((group) => group.length > 1);
+}
 
-	for (const group of rows.values()) {
-		if (group.length < 2) {
-			continue;
-		}
+// css-grid-2 §10.1, over this engine's baseline (getBaselineWithinBorderBox).
+function measureBaselineShims(
+	node: LayoutNode,
+	items: GridItem[],
+	columnSizes: number[],
+	columnGap: number,
+	ownerWidth: number,
+	ownerHeight: number,
+): Map<LayoutNode, number> {
+	const shims = new Map<LayoutNode, number>();
+	for (const group of getBaselineGroups(node, items)) {
 		const baselines = new Map<GridItem, number>();
 		let furthest = 0;
 		for (const item of group) {
@@ -6176,43 +6157,46 @@ type ContentAlign =
 	"space-evenly" |
 	"stretch";
 
-function getInlineContentAlign(node: LayoutNode): ContentAlign {
-	switch (node.style.justifyContent) {
-		case "center":
-			return "center";
+function getContentAlign(value: Justify | Align): ContentAlign {
+	switch (value) {
 		case "flex-end":
 			return "end";
+		case "center":
 		case "space-between":
-			return "space-between";
 		case "space-around":
-			return "space-around";
 		case "space-evenly":
-			return "space-evenly";
-		case "normal":
 		case "stretch":
+			return value;
+		case "normal":
 			return "stretch";
 		default:
 			return "start";
 	}
 }
 
-function getBlockContentAlign(node: LayoutNode): ContentAlign {
-	switch (node.style.alignContent) {
+/** The room before the first of `count` things, and that added between. */
+function distributeSpace(
+	align: ContentAlign,
+	free: number,
+	count: number,
+): {leading: number; between: number} {
+	const shared = Math.max(free, 0);
+	switch (align) {
 		case "center":
-			return "center";
-		case "flex-end":
-			return "end";
+			return {leading: free / 2, between: 0};
+		case "end":
+			return {leading: free, between: 0};
 		case "space-between":
-			return "space-between";
+			return {leading: 0, between: count > 1 ? shared / (count - 1) : 0};
 		case "space-around":
-			return "space-around";
+			return {
+				leading: count > 0 ? shared / count / 2 : 0,
+				between: count > 0 ? shared / count : 0,
+			};
 		case "space-evenly":
-			return "space-evenly";
-		case "normal":
-		case "stretch":
-			return "stretch";
+			return {leading: shared / (count + 1), between: shared / (count + 1)};
 		default:
-			return "start";
+			return {leading: 0, between: 0};
 	}
 }
 
@@ -6236,36 +6220,11 @@ function positionTracks(
 	gap: number,
 	align: ContentAlign,
 ): void {
-	const count = tracks.filter((track) => !track.collapsed).length;
-	let leading = 0;
-	let between = 0;
-	switch (align) {
-		case "center":
-			leading = free / 2;
-			break;
-		case "end":
-			leading = free;
-			break;
-		case "space-between":
-			if (count > 1) {
-				between = Math.max(free, 0) / (count - 1);
-			}
-			break;
-		case "space-around":
-			if (count > 0) {
-				between = Math.max(free, 0) / count;
-				leading = between / 2;
-			}
-			break;
-		case "space-evenly":
-			if (count > 0) {
-				between = Math.max(free, 0) / (count + 1);
-				leading = between;
-			}
-			break;
-		default:
-			leading = 0;
-	}
+	const {leading, between} = distributeSpace(
+		align,
+		free,
+		tracks.filter((track) => !track.collapsed).length,
+	);
 
 	let cursor = leading;
 	for (const track of tracks) {
@@ -6340,15 +6299,10 @@ function layoutGridItem(
 		childHeight.mode = "shrink-to-fit";
 	}
 
-	constrainMaxSizeForMode(child, "row", ownerWidth, childWidth);
-	constrainMaxSizeForMode(child, "column", ownerHeight, childHeight);
-
-	layoutNode(
+	layoutWithinMax(
 		child,
-		childWidth.value,
-		childHeight.value,
-		childWidth.mode,
-		childHeight.mode,
+		childWidth,
+		childHeight,
 		ownerWidth,
 		ownerHeight,
 		placing,
@@ -6403,22 +6357,7 @@ function alignGridBaselines(
 	items: GridItem[],
 	ownerWidth: number,
 ): void {
-	const rows = new Map<number, GridItem[]>();
-	for (const item of items) {
-		if (getGridSelfAlign(node, item.node, false) !== "baseline") {
-			continue;
-		}
-		const group = rows.get(item.rowStart);
-		if (group) {
-			group.push(item);
-		} else {
-			rows.set(item.rowStart, [item]);
-		}
-	}
-	for (const group of rows.values()) {
-		if (group.length < 2) {
-			continue;
-		}
+	for (const group of getBaselineGroups(node, items)) {
 		let furthest = 0;
 		for (const item of group) {
 			furthest = Math.max(
@@ -6679,8 +6618,8 @@ function layoutGrid(
 		}
 	}
 
-	const inlineAlign = getInlineContentAlign(node);
-	const blockAlign = getBlockContentAlign(node);
+	const inlineAlign = getContentAlign(node.style.justifyContent);
+	const blockAlign = getContentAlign(node.style.alignContent);
 
 	const sizeColumns = (space: number): GridTrack[] => {
 		const tracks = buildTracks(
@@ -7430,15 +7369,10 @@ function layoutBlockChild(
 		childHeight.mode = "definite";
 	}
 
-	constrainMaxSizeForMode(child, "row", ownerWidth, childWidth);
-	constrainMaxSizeForMode(child, "column", ownerHeight, childHeight);
-
-	layoutNode(
+	layoutWithinMax(
 		child,
-		childWidth.value,
-		childHeight.value,
-		childWidth.mode,
-		childHeight.mode,
+		childWidth,
+		childHeight,
 		ownerWidth,
 		ownerHeight,
 		placing,

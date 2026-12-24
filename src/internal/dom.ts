@@ -4957,6 +4957,33 @@ export interface EventTargetSlots {
 	_getTheParent: Step<EventTarget["_getTheParent"]>;
 }
 
+// How lib.dom types the listeners of an interface with events of its own.
+interface AddListener<Target, Events> {
+	<K extends keyof Events>(
+		type: K,
+		listener: (this: Target, ev: Events[K]) => any,
+		options?: boolean | globalThis.AddEventListenerOptions,
+	): void;
+	(
+		type: string,
+		listener: globalThis.EventListenerOrEventListenerObject,
+		options?: boolean | globalThis.AddEventListenerOptions,
+	): void;
+}
+
+interface RemoveListener<Target, Events> {
+	<K extends keyof Events>(
+		type: K,
+		listener: (this: Target, ev: Events[K]) => any,
+		options?: boolean | globalThis.EventListenerOptions,
+	): void;
+	(
+		type: string,
+		listener: globalThis.EventListenerOrEventListenerObject,
+		options?: boolean | globalThis.EventListenerOptions,
+	): void;
+}
+
 export interface EventTarget {
 	readonly [internals]: EventTargetSlots;
 }
@@ -11347,6 +11374,12 @@ export interface Element {
 }
 
 export class Element extends Node implements globalThis.Element {
+	declare addEventListener: AddListener<Element, globalThis.ElementEventMap>;
+	declare removeEventListener: RemoveListener<
+		Element,
+		globalThis.ElementEventMap
+	>;
+
 	declare remove: globalThis.Element["remove"];
 	declare after: globalThis.Element["after"];
 	declare before: globalThis.Element["before"];
@@ -11605,43 +11638,6 @@ export class Element extends Node implements globalThis.Element {
 		return slots.prefix === null
 			? slots.localName
 			: `${slots.prefix}:${slots.localName}`;
-	}
-
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<K extends keyof globalThis.ElementEventMap>(
-		type: K,
-		listener: (this: Element, ev: globalThis.ElementEventMap[K]) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<K extends keyof globalThis.ElementEventMap>(
-		type: K,
-		listener: (this: Element, ev: globalThis.ElementEventMap[K]) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
 	}
 
 	attachShadow(init: globalThis.ShadowRootInit): globalThis.ShadowRoot {
@@ -12688,6 +12684,16 @@ export interface HTMLElement {
 }
 
 export class HTMLElement extends Element {
+	declare addEventListener: AddListener<
+		HTMLElement,
+		globalThis.HTMLElementEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		HTMLElement,
+		globalThis.HTMLElementEventMap
+	>;
+
 	declare style: globalThis.CSSStyleDeclaration;
 	declare onfullscreenchange: globalThis.HTMLElement["onfullscreenchange"];
 	declare onfullscreenerror: globalThis.HTMLElement["onfullscreenerror"];
@@ -13117,43 +13123,6 @@ export class HTMLElement extends Element {
 
 	get attributeStyleMap(): globalThis.StylePropertyMap {
 		throw domError("NotSupportedError", "Typed OM is not implemented");
-	}
-
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<K extends keyof globalThis.HTMLElementEventMap>(
-		type: K,
-		listener: (this: HTMLElement, ev: globalThis.HTMLElementEventMap[K]) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<K extends keyof globalThis.HTMLElementEventMap>(
-		type: K,
-		listener: (this: HTMLElement, ev: globalThis.HTMLElementEventMap[K]) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
 	}
 
 	click(): void {
@@ -13864,6 +13833,16 @@ Object.defineProperty(HTMLUnknownElement.prototype, Symbol.toStringTag, {
 });
 
 export class SVGElement extends Element {
+	declare addEventListener: AddListener<
+		SVGElement,
+		globalThis.SVGElementEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		SVGElement,
+		globalThis.SVGElementEventMap
+	>;
+
 	declare style: globalThis.CSSStyleDeclaration;
 	declare onabort: globalThis.SVGElement["onabort"];
 	declare onanimationcancel: globalThis.SVGElement["onanimationcancel"];
@@ -14000,43 +13979,6 @@ export class SVGElement extends Element {
 	get viewportElement(): globalThis.SVGElement | null {
 		return this.ownerSVGElement;
 	}
-
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<K extends keyof globalThis.SVGElementEventMap>(
-		type: K,
-		listener: (this: SVGElement, ev: globalThis.SVGElementEventMap[K]) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<K extends keyof globalThis.SVGElementEventMap>(
-		type: K,
-		listener: (this: SVGElement, ev: globalThis.SVGElementEventMap[K]) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
-	}
 }
 
 Object.defineProperty(SVGElement.prototype, Symbol.toStringTag, {
@@ -14045,6 +13987,16 @@ Object.defineProperty(SVGElement.prototype, Symbol.toStringTag, {
 });
 
 export class MathMLElement extends Element {
+	declare addEventListener: AddListener<
+		MathMLElement,
+		globalThis.MathMLElementEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		MathMLElement,
+		globalThis.MathMLElementEventMap
+	>;
+
 	declare style: globalThis.CSSStyleDeclaration;
 	declare onabort: globalThis.MathMLElement["onabort"];
 	declare onanimationcancel: globalThis.MathMLElement["onanimationcancel"];
@@ -14156,51 +14108,6 @@ export class MathMLElement extends Element {
 
 	get attributeStyleMap(): globalThis.StylePropertyMap {
 		throw domError("NotSupportedError", "Typed OM is not implemented");
-	}
-
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<K extends keyof globalThis.MathMLElementEventMap>(
-		type: K,
-		listener: (
-			this: MathMLElement,
-			ev: globalThis.MathMLElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<
-		K extends keyof globalThis.MathMLElementEventMap,
-	>(
-		type: K,
-		listener: (
-			this: MathMLElement,
-			ev: globalThis.MathMLElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
 	}
 }
 
@@ -15230,6 +15137,16 @@ export interface ShadowRoot {
 export class ShadowRoot
 	extends DocumentFragment
 	implements globalThis.ShadowRoot {
+	declare addEventListener: AddListener<
+		ShadowRoot,
+		globalThis.ShadowRootEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		ShadowRoot,
+		globalThis.ShadowRootEventMap
+	>;
+
 	declare styleSheets: globalThis.StyleSheetList;
 	declare adoptedStyleSheets: globalThis.CSSStyleSheet[];
 	declare readonly childElementCount: globalThis.ShadowRoot["childElementCount"];
@@ -15338,43 +15255,6 @@ export class ShadowRoot
 
 	get pictureInPictureElement(): globalThis.Element | null {
 		return null;
-	}
-
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<K extends keyof globalThis.ShadowRootEventMap>(
-		type: K,
-		listener: (this: ShadowRoot, ev: globalThis.ShadowRootEventMap[K]) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<K extends keyof globalThis.ShadowRootEventMap>(
-		type: K,
-		listener: (this: ShadowRoot, ev: globalThis.ShadowRootEventMap[K]) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
 	}
 
 	getHTML(options?: globalThis.GetHTMLOptions): string {
@@ -16603,6 +16483,16 @@ class HTMLBaseElement extends HTMLElement {
 }
 
 class HTMLBodyElement extends HTMLElement {
+	declare addEventListener: AddListener<
+		HTMLBodyElement,
+		globalThis.HTMLBodyElementEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		HTMLBodyElement,
+		globalThis.HTMLBodyElementEventMap
+	>;
+
 	declare aLink: globalThis.HTMLBodyElement["aLink"];
 	declare background: globalThis.HTMLBodyElement["background"];
 	declare bgColor: globalThis.HTMLBodyElement["bgColor"];
@@ -16629,50 +16519,6 @@ class HTMLBodyElement extends HTMLElement {
 	declare onstorage: globalThis.HTMLBodyElement["onstorage"];
 	declare onunhandledrejection: globalThis.HTMLBodyElement["onunhandledrejection"];
 	declare onunload: globalThis.HTMLBodyElement["onunload"];
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<K extends keyof globalThis.HTMLBodyElementEventMap>(
-		type: K,
-		listener: (
-			this: HTMLBodyElement,
-			ev: globalThis.HTMLBodyElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<
-		K extends keyof globalThis.HTMLBodyElementEventMap,
-	>(
-		type: K,
-		listener: (
-			this: HTMLBodyElement,
-			ev: globalThis.HTMLBodyElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
-	}
 }
 
 class HTMLBRElement extends HTMLElement {
@@ -16688,7 +16534,49 @@ const BUTTON_COMMANDS = new Set([
 	"show-modal",
 ]);
 
+/** What every element that takes part in constraint validation declares. */
+class ConstraintValidation extends HTMLElement {
+	get willValidate(): boolean {
+		return willValidate(this);
+	}
+
+	get validity(): ValidityState {
+		return getValidityState(this);
+	}
+
+	get validationMessage(): string {
+		return getValidationMessage(this);
+	}
+
+	checkValidity(): boolean {
+		return checkValidity(this);
+	}
+
+	reportValidity(): boolean {
+		return checkValidity(this);
+	}
+
+	setCustomValidity(error: string): void {
+		if (arguments.length < 1) {
+			throw new TypeError("setCustomValidity needs a message");
+		}
+		setCustomValidity(this, error);
+	}
+}
+
+function installConstraintValidation(prototype: HTMLElement): void {
+	const {constructor: _constructor, ...members} =
+		Object.getOwnPropertyDescriptors(ConstraintValidation.prototype);
+	Object.defineProperties(prototype, members);
+}
+
 class HTMLButtonElement extends HTMLElement {
+	declare readonly willValidate: ConstraintValidation["willValidate"];
+	declare readonly validity: ConstraintValidation["validity"];
+	declare readonly validationMessage: ConstraintValidation["validationMessage"];
+	declare checkValidity: ConstraintValidation["checkValidity"];
+	declare reportValidity: ConstraintValidation["reportValidity"];
+	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
 	declare disabled: globalThis.HTMLButtonElement["disabled"];
 	declare name: globalThis.HTMLButtonElement["name"];
 	declare value: globalThis.HTMLButtonElement["value"];
@@ -16740,34 +16628,9 @@ class HTMLButtonElement extends HTMLElement {
 	set commandForElement(value: Element | null) {
 		setAttributeElement(this, "commandfor", value);
 	}
-
-	get willValidate(): boolean {
-		return willValidate(this);
-	}
-
-	get validity(): ValidityState {
-		return getValidityState(this);
-	}
-
-	get validationMessage(): string {
-		return getValidationMessage(this);
-	}
-
-	checkValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	reportValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	setCustomValidity(error: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setCustomValidity needs a message");
-		}
-		setCustomValidity(this, error);
-	}
 }
+
+installConstraintValidation(HTMLButtonElement.prototype);
 
 // A change to what a replaced element shows. A new size reflows the
 // element; new pixels only repaint it. Neither is a DOM mutation, so the
@@ -18181,6 +18044,12 @@ interface HTMLFieldSetElement {
 }
 
 class HTMLFieldSetElement extends HTMLElement {
+	declare readonly willValidate: ConstraintValidation["willValidate"];
+	declare readonly validity: ConstraintValidation["validity"];
+	declare readonly validationMessage: ConstraintValidation["validationMessage"];
+	declare checkValidity: ConstraintValidation["checkValidity"];
+	declare reportValidity: ConstraintValidation["reportValidity"];
+	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
 	declare disabled: globalThis.HTMLFieldSetElement["disabled"];
 	declare name: globalThis.HTMLFieldSetElement["name"];
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
@@ -18218,34 +18087,9 @@ class HTMLFieldSetElement extends HTMLElement {
 		}
 		return elements;
 	}
-
-	get willValidate(): boolean {
-		return willValidate(this);
-	}
-
-	get validity(): ValidityState {
-		return getValidityState(this);
-	}
-
-	get validationMessage(): string {
-		return getValidationMessage(this);
-	}
-
-	checkValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	reportValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	setCustomValidity(error: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setCustomValidity needs a message");
-		}
-		setCustomValidity(this, error);
-	}
 }
+
+installConstraintValidation(HTMLFieldSetElement.prototype);
 
 declareExtraSlots(HTMLFieldSetElement);
 
@@ -19448,6 +19292,16 @@ class HTMLFrameElement extends HTMLElement {
 }
 
 class HTMLFrameSetElement extends HTMLElement {
+	declare addEventListener: AddListener<
+		HTMLFrameSetElement,
+		globalThis.HTMLFrameSetElementEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		HTMLFrameSetElement,
+		globalThis.HTMLFrameSetElementEventMap
+	>;
+
 	declare cols: globalThis.HTMLFrameSetElement["cols"];
 	declare rows: globalThis.HTMLFrameSetElement["rows"];
 	declare onafterprint: globalThis.HTMLFrameSetElement["onafterprint"];
@@ -19470,52 +19324,6 @@ class HTMLFrameSetElement extends HTMLElement {
 	declare onstorage: globalThis.HTMLFrameSetElement["onstorage"];
 	declare onunhandledrejection: globalThis.HTMLFrameSetElement["onunhandledrejection"];
 	declare onunload: globalThis.HTMLFrameSetElement["onunload"];
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<
-		K extends keyof globalThis.HTMLFrameSetElementEventMap,
-	>(
-		type: K,
-		listener: (
-			this: HTMLFrameSetElement,
-			ev: globalThis.HTMLFrameSetElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<
-		K extends keyof globalThis.HTMLFrameSetElementEventMap,
-	>(
-		type: K,
-		listener: (
-			this: HTMLFrameSetElement,
-			ev: globalThis.HTMLFrameSetElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
-	}
 }
 
 class HTMLHeadElement extends HTMLElement {}
@@ -21069,6 +20877,12 @@ export interface HTMLInputElement {
 }
 
 export class HTMLInputElement extends HTMLElement {
+	declare readonly willValidate: ConstraintValidation["willValidate"];
+	declare readonly validity: ConstraintValidation["validity"];
+	declare readonly validationMessage: ConstraintValidation["validationMessage"];
+	declare checkValidity: ConstraintValidation["checkValidity"];
+	declare reportValidity: ConstraintValidation["reportValidity"];
+	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
 	declare alt: globalThis.HTMLInputElement["alt"];
 	declare disabled: globalThis.HTMLInputElement["disabled"];
 	declare name: globalThis.HTMLInputElement["name"];
@@ -21320,18 +21134,6 @@ export class HTMLInputElement extends HTMLElement {
 		setAttributeElement(this, "popovertarget", value);
 	}
 
-	get willValidate(): boolean {
-		return willValidate(this);
-	}
-
-	get validity(): ValidityState {
-		return getValidityState(this);
-	}
-
-	get validationMessage(): string {
-		return getValidationMessage(this);
-	}
-
 	get files(): FileList | null {
 		if (this.type !== "file") {
 			return null;
@@ -21442,21 +21244,6 @@ export class HTMLInputElement extends HTMLElement {
 	}
 
 	showPicker(): void {}
-
-	checkValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	reportValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	setCustomValidity(error: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setCustomValidity needs a message");
-		}
-		setCustomValidity(this, error);
-	}
 
 	stepUp(n = 1): void {
 		stepInput(this, Math.trunc(Number(n)));
@@ -21743,6 +21530,8 @@ export class HTMLInputElement extends HTMLElement {
 		}
 	}
 }
+
+installConstraintValidation(HTMLInputElement.prototype);
 
 declareExtraFlags(HTMLInputElement, [
 	"dirtyValue",
@@ -22657,6 +22446,16 @@ class HTMLMediaElement extends HTMLElement {
 	static readonly HAVE_CURRENT_DATA = HAVE_CURRENT_DATA;
 	static readonly HAVE_FUTURE_DATA = HAVE_FUTURE_DATA;
 	static readonly HAVE_ENOUGH_DATA = HAVE_ENOUGH_DATA;
+	declare addEventListener: AddListener<
+		HTMLMediaElement,
+		globalThis.HTMLMediaElementEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		HTMLMediaElement,
+		globalThis.HTMLMediaElementEventMap
+	>;
+
 	declare readonly NETWORK_EMPTY: 0;
 	declare readonly NETWORK_IDLE: 1;
 	declare readonly NETWORK_LOADING: 2;
@@ -22808,53 +22607,6 @@ class HTMLMediaElement extends HTMLElement {
 		_(this).extra.preservesPitch = Boolean(value);
 	}
 
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<
-		K extends keyof globalThis.HTMLMediaElementEventMap,
-	>(
-		type: K,
-		listener: (
-			this: HTMLMediaElement,
-			ev: globalThis.HTMLMediaElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<
-		K extends keyof globalThis.HTMLMediaElementEventMap,
-	>(
-		type: K,
-		listener: (
-			this: HTMLMediaElement,
-			ev: globalThis.HTMLMediaElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
-	}
-
 	addTextTrack(
 		_kind: globalThis.TextTrackKind,
 		_label?: string,
@@ -22917,6 +22669,16 @@ Object.defineProperties(HTMLMediaElement.prototype, {
 export class HTMLAudioElement extends HTMLMediaElement {}
 
 class HTMLVideoElement extends HTMLMediaElement {
+	declare addEventListener: AddListener<
+		HTMLVideoElement,
+		globalThis.HTMLVideoElementEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		HTMLVideoElement,
+		globalThis.HTMLVideoElementEventMap
+	>;
+
 	declare playsInline: globalThis.HTMLVideoElement["playsInline"];
 	declare poster: globalThis.HTMLVideoElement["poster"];
 	declare height: globalThis.HTMLVideoElement["height"];
@@ -22963,52 +22725,6 @@ class HTMLVideoElement extends HTMLMediaElement {
 		_callback: globalThis.VideoFrameRequestCallback,
 	): number {
 		return 0;
-	}
-
-	override addEventListener<
-		K extends keyof globalThis.HTMLVideoElementEventMap,
-	>(
-		type: K,
-		listener: (
-			this: HTMLVideoElement,
-			ev: globalThis.HTMLVideoElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<
-		K extends keyof globalThis.HTMLVideoElementEventMap,
-	>(
-		type: K,
-		listener: (
-			this: HTMLVideoElement,
-			ev: globalThis.HTMLVideoElementEventMap[K],
-		) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
 	}
 }
 
@@ -23296,6 +23012,12 @@ class HTMLModElement extends HTMLElement {
 }
 
 class HTMLObjectElement extends HTMLElement {
+	declare readonly willValidate: ConstraintValidation["willValidate"];
+	declare readonly validity: ConstraintValidation["validity"];
+	declare readonly validationMessage: ConstraintValidation["validationMessage"];
+	declare checkValidity: ConstraintValidation["checkValidity"];
+	declare reportValidity: ConstraintValidation["reportValidity"];
+	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
 	declare name: globalThis.HTMLObjectElement["name"];
 	declare height: globalThis.HTMLObjectElement["height"];
 	declare width: globalThis.HTMLObjectElement["width"];
@@ -23324,37 +23046,12 @@ class HTMLObjectElement extends HTMLElement {
 		return null;
 	}
 
-	get willValidate(): boolean {
-		return willValidate(this);
-	}
-
-	get validity(): ValidityState {
-		return getValidityState(this);
-	}
-
-	get validationMessage(): string {
-		return getValidationMessage(this);
-	}
-
-	checkValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	reportValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	setCustomValidity(error: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setCustomValidity needs a message");
-		}
-		setCustomValidity(this, error);
-	}
-
 	getSVGDocument(): Document | null {
 		return null;
 	}
 }
+
+installConstraintValidation(HTMLObjectElement.prototype);
 
 class HTMLOListElement extends HTMLElement {
 	declare compact: globalThis.HTMLOListElement["compact"];
@@ -23665,6 +23362,12 @@ interface HTMLOutputElement {
 }
 
 class HTMLOutputElement extends HTMLElement {
+	declare readonly willValidate: ConstraintValidation["willValidate"];
+	declare readonly validity: ConstraintValidation["validity"];
+	declare readonly validationMessage: ConstraintValidation["validationMessage"];
+	declare checkValidity: ConstraintValidation["checkValidity"];
+	declare reportValidity: ConstraintValidation["reportValidity"];
+	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
 	declare name: globalThis.HTMLOutputElement["name"];
 	declare htmlFor: globalThis.HTMLOutputElement["htmlFor"];
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
@@ -23713,33 +23416,6 @@ class HTMLOutputElement extends HTMLElement {
 		setDescendantText(this, String(value));
 	}
 
-	get willValidate(): boolean {
-		return willValidate(this);
-	}
-
-	get validity(): ValidityState {
-		return getValidityState(this);
-	}
-
-	get validationMessage(): string {
-		return getValidationMessage(this);
-	}
-
-	checkValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	reportValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	setCustomValidity(error: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setCustomValidity needs a message");
-		}
-		setCustomValidity(this, error);
-	}
-
 	_resetControl?(this: Slots<HTMLOutputElement>): void {
 		const slots = this;
 		if (slots.extra.dirty) {
@@ -23748,6 +23424,8 @@ class HTMLOutputElement extends HTMLElement {
 		slots.extra.dirty = false;
 	}
 }
+
+installConstraintValidation(HTMLOutputElement.prototype);
 
 declareExtraSlots(HTMLOutputElement);
 
@@ -23956,6 +23634,12 @@ export interface HTMLSelectElement {
 
 export class HTMLSelectElement extends HTMLElement {
 	[index: number]: HTMLOptionElement | HTMLOptGroupElement;
+	declare readonly willValidate: ConstraintValidation["willValidate"];
+	declare readonly validity: ConstraintValidation["validity"];
+	declare readonly validationMessage: ConstraintValidation["validationMessage"];
+	declare checkValidity: ConstraintValidation["checkValidity"];
+	declare reportValidity: ConstraintValidation["reportValidity"];
+	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
 	declare disabled: globalThis.HTMLSelectElement["disabled"];
 	declare name: globalThis.HTMLSelectElement["name"];
 	declare multiple: globalThis.HTMLSelectElement["multiple"];
@@ -24073,18 +23757,6 @@ export class HTMLSelectElement extends HTMLElement {
 		syncUAShadowTree(this);
 	}
 
-	get willValidate(): boolean {
-		return willValidate(this);
-	}
-
-	get validity(): ValidityState {
-		return getValidityState(this);
-	}
-
-	get validationMessage(): string {
-		return getValidationMessage(this);
-	}
-
 	get _uaValueText(): globalThis.Text | null {
 		return (this as unknown as Slots<HTMLSelectElement>).extra.valueText;
 	}
@@ -24105,21 +23777,6 @@ export class HTMLSelectElement extends HTMLElement {
 		if (slots.extra.pickerHighlight == null) {
 			openPicker(this);
 		}
-	}
-
-	checkValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	reportValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	setCustomValidity(error: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setCustomValidity needs a message");
-		}
-		setCustomValidity(this, error);
 	}
 
 	item(index: number): HTMLOptionElement | null {
@@ -24244,6 +23901,8 @@ export class HTMLSelectElement extends HTMLElement {
 		getTopLayer(slots.document).add(picker as unknown as Element);
 	}
 }
+
+installConstraintValidation(HTMLSelectElement.prototype);
 
 declareExtraSlots(HTMLSelectElement);
 
@@ -25361,6 +25020,12 @@ export interface HTMLTextAreaElement {
 }
 
 export class HTMLTextAreaElement extends HTMLElement {
+	declare readonly willValidate: ConstraintValidation["willValidate"];
+	declare readonly validity: ConstraintValidation["validity"];
+	declare readonly validationMessage: ConstraintValidation["validationMessage"];
+	declare checkValidity: ConstraintValidation["checkValidity"];
+	declare reportValidity: ConstraintValidation["reportValidity"];
+	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
 	declare cols: globalThis.HTMLTextAreaElement["cols"];
 	declare rows: globalThis.HTMLTextAreaElement["rows"];
 	declare autocomplete: globalThis.HTMLTextAreaElement["autocomplete"];
@@ -25472,18 +25137,6 @@ export class HTMLTextAreaElement extends HTMLElement {
 		);
 	}
 
-	get willValidate(): boolean {
-		return willValidate(this);
-	}
-
-	get validity(): ValidityState {
-		return getValidityState(this);
-	}
-
-	get validationMessage(): string {
-		return getValidationMessage(this);
-	}
-
 	get _uaValue(): string {
 		const slots = this as unknown as Slots<HTMLTextAreaElement>;
 		return slots.extra.dirty
@@ -25493,21 +25146,6 @@ export class HTMLTextAreaElement extends HTMLElement {
 
 	get _uaValueText(): globalThis.Text | null {
 		return (this as unknown as Slots<HTMLTextAreaElement>).extra.valueText;
-	}
-
-	checkValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	reportValidity(): boolean {
-		return checkValidity(this);
-	}
-
-	setCustomValidity(error: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setCustomValidity needs a message");
-		}
-		setCustomValidity(this, error);
 	}
 
 	select(): void {
@@ -25688,6 +25326,8 @@ export class HTMLTextAreaElement extends HTMLElement {
 		_(attached).extra.layout.invalidate(getOwner(this));
 	}
 }
+
+installConstraintValidation(HTMLTextAreaElement.prototype);
 
 declareExtraFlags(HTMLTextAreaElement, ["dirty", "upgraded"]);
 
@@ -29969,6 +29609,12 @@ export interface Document {
 }
 
 export class Document extends Node implements globalThis.Document {
+	declare addEventListener: AddListener<Document, globalThis.DocumentEventMap>;
+	declare removeEventListener: RemoveListener<
+		Document,
+		globalThis.DocumentEventMap
+	>;
+
 	declare styleSheets: globalThis.StyleSheetList;
 	declare adoptedStyleSheets: globalThis.CSSStyleSheet[];
 	declare readonly childElementCount: globalThis.Document["childElementCount"];
@@ -30663,43 +30309,6 @@ export class Document extends Node implements globalThis.Document {
 	/** Parses declarative shadow roots too. */
 	static parseHTMLUnsafe(html: string): Document {
 		return parseHTMLDocument(String(html), "about:blank", true, null);
-	}
-
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<K extends keyof globalThis.DocumentEventMap>(
-		type: K,
-		listener: (this: Document, ev: globalThis.DocumentEventMap[K]) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<K extends keyof globalThis.DocumentEventMap>(
-		type: K,
-		listener: (this: Document, ev: globalThis.DocumentEventMap[K]) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
 	}
 
 	/** Whether the terminal has the system focus, as far as it reports. */
@@ -34038,11 +33647,11 @@ class Range extends AbstractRange implements globalThis.Range {
 	}
 
 	extractContents(): DocumentFragment {
-		return extractRange(this);
+		return copyRange(this, true);
 	}
 
 	cloneContents(): DocumentFragment {
-		return cloneRangeContents(this);
+		return copyRange(this, false);
 	}
 
 	insertNode(node: Node): void {
@@ -34110,7 +33719,7 @@ class Range extends AbstractRange implements globalThis.Range {
 				"That node cannot be the parent of a range's contents",
 			);
 		}
-		const fragment = extractRange(this);
+		const fragment = copyRange(this, true);
 		if (_(newParent).firstChild !== null) {
 			replaceAll(null, newParent);
 		}
@@ -34279,7 +33888,8 @@ function selectNodeWithin(range: Range, node: Node): void {
 	setRangePoints(range, parent, index, parent, index + 1);
 }
 
-function extractRange(range: Range): DocumentFragment {
+/** The range's contents, copied, or with `extract` moved out of the tree. */
+function copyRange(range: Range, extract: boolean): DocumentFragment {
 	const rangeSlots = _(range);
 	const fragment = createFragment(_(rangeSlots.startNode).document);
 	if (range.collapsed) {
@@ -34295,18 +33905,24 @@ function extractRange(range: Range): DocumentFragment {
 			cloneCharacterDataSlice(data, startOffset, endOffset - startOffset),
 			fragment,
 		);
-		replaceData(data, startOffset, endOffset - startOffset, "");
+		if (extract) {
+			replaceData(data, startOffset, endOffset - startOffset, "");
+		}
 		return fragment;
 	}
 	const shape = getExtractionShape(range);
-	const [newNode, newOffset] = getPointAfterExtraction(range);
-	setRangePoints(range, newNode, newOffset, newNode, newOffset);
+	if (extract) {
+		const [newNode, newOffset] = getPointAfterExtraction(range);
+		setRangePoints(range, newNode, newOffset, newNode, newOffset);
+	}
 	const first = shape.firstPartiallyContained;
 	if (first !== null && isCharacterData(first)) {
 		const data = startNode as CharacterData;
 		const count = _(data).data.length - startOffset;
 		appendNode(cloneCharacterDataSlice(data, startOffset, count), fragment);
-		replaceData(data, startOffset, count, "");
+		if (extract) {
+			replaceData(data, startOffset, count, "");
+		}
 	} else if (first !== null) {
 		const clone = cloneNode(first, undefined, false);
 		appendNode(clone, fragment);
@@ -34318,79 +33934,25 @@ function extractRange(range: Range): DocumentFragment {
 			first,
 			getNodeLength(first),
 		);
-		appendNode(extractRange(subrange), clone);
+		appendNode(copyRange(subrange, extract), clone);
 		releaseLiveRange(subrange);
 	}
 	for (const child of shape.containedChildren) {
-		appendNode(child, fragment);
+		appendNode(extract ? child : cloneNode(child, undefined, true), fragment);
 	}
 	const last = shape.lastPartiallyContained;
 	if (last !== null && isCharacterData(last)) {
 		const data = endNode as CharacterData;
 		appendNode(cloneCharacterDataSlice(data, 0, endOffset), fragment);
-		replaceData(data, 0, endOffset, "");
+		if (extract) {
+			replaceData(data, 0, endOffset, "");
+		}
 	} else if (last !== null) {
 		const clone = cloneNode(last, undefined, false);
 		appendNode(clone, fragment);
 		const subrange = new Range();
 		setRangePoints(subrange, last, 0, endNode, endOffset);
-		appendNode(extractRange(subrange), clone);
-		releaseLiveRange(subrange);
-	}
-	return fragment;
-}
-
-function cloneRangeContents(range: Range): DocumentFragment {
-	const rangeSlots = _(range);
-	const fragment = createFragment(_(rangeSlots.startNode).document);
-	if (range.collapsed) {
-		return fragment;
-	}
-	const startNode = rangeSlots.startNode;
-	const startOffset = rangeSlots.startOffset;
-	const endNode = rangeSlots.endNode;
-	const endOffset = rangeSlots.endOffset;
-	if (startNode === endNode && isCharacterData(startNode)) {
-		const data = startNode as CharacterData;
-		appendNode(
-			cloneCharacterDataSlice(data, startOffset, endOffset - startOffset),
-			fragment,
-		);
-		return fragment;
-	}
-	const shape = getExtractionShape(range);
-	const first = shape.firstPartiallyContained;
-	if (first !== null && isCharacterData(first)) {
-		const data = startNode as CharacterData;
-		const count = _(data).data.length - startOffset;
-		appendNode(cloneCharacterDataSlice(data, startOffset, count), fragment);
-	} else if (first !== null) {
-		const clone = cloneNode(first, undefined, false);
-		appendNode(clone, fragment);
-		const subrange = new Range();
-		setRangePoints(
-			subrange,
-			startNode,
-			startOffset,
-			first,
-			getNodeLength(first),
-		);
-		appendNode(cloneRangeContents(subrange), clone);
-		releaseLiveRange(subrange);
-	}
-	for (const child of shape.containedChildren) {
-		appendNode(cloneNode(child, undefined, true), fragment);
-	}
-	const last = shape.lastPartiallyContained;
-	if (last !== null && isCharacterData(last)) {
-		const data = endNode as CharacterData;
-		appendNode(cloneCharacterDataSlice(data, 0, endOffset), fragment);
-	} else if (last !== null) {
-		const clone = cloneNode(last, undefined, false);
-		appendNode(clone, fragment);
-		const subrange = new Range();
-		setRangePoints(subrange, last, 0, endNode, endOffset);
-		appendNode(cloneRangeContents(subrange), clone);
+		appendNode(copyRange(subrange, extract), clone);
 		releaseLiveRange(subrange);
 	}
 	return fragment;
@@ -40644,6 +40206,16 @@ interface PermissionStatus {
 }
 
 class PermissionStatus extends EventTarget {
+	declare addEventListener: AddListener<
+		PermissionStatus,
+		globalThis.PermissionStatusEventMap
+	>;
+
+	declare removeEventListener: RemoveListener<
+		PermissionStatus,
+		globalThis.PermissionStatusEventMap
+	>;
+
 	declare onchange: globalThis.PermissionStatus["onchange"];
 	constructor(name?: string, document?: Document) {
 		super();
@@ -40674,53 +40246,6 @@ class PermissionStatus extends EventTarget {
 			return "denied";
 		}
 		return isUserActive(document) ? "granted" : "prompt";
-	}
-
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<
-		K extends keyof globalThis.PermissionStatusEventMap,
-	>(
-		type: K,
-		listener: (
-			this: PermissionStatus,
-			ev: globalThis.PermissionStatusEventMap[K],
-		) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<
-		K extends keyof globalThis.PermissionStatusEventMap,
-	>(
-		type: K,
-		listener: (
-			this: PermissionStatus,
-			ev: globalThis.PermissionStatusEventMap[K],
-		) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
 	}
 }
 
@@ -43446,6 +42971,12 @@ export interface Window {
  */
 export class Window extends EventTarget {
 	[index: number]: Window;
+	declare addEventListener: AddListener<Window, globalThis.WindowEventMap>;
+	declare removeEventListener: RemoveListener<
+		Window,
+		globalThis.WindowEventMap
+	>;
+
 	declare getComputedStyle: (
 		element: globalThis.Element,
 		pseudoElement?: string | null,
@@ -44058,43 +43589,6 @@ export class Window extends EventTarget {
 		const slots = _(this);
 		slots.performance ??= constructInternal(() => new Performance());
 		return slots.performance as unknown as globalThis.Performance;
-	}
-
-	// lib.dom's overloads for this interface: the keyed one first.
-	override addEventListener<K extends keyof globalThis.WindowEventMap>(
-		type: K,
-		listener: (this: Window, ev: globalThis.WindowEventMap[K]) => any,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void;
-	override addEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.AddEventListenerOptions,
-	): void {
-		super.addEventListener(type, listener, options);
-	}
-
-	override removeEventListener<K extends keyof globalThis.WindowEventMap>(
-		type: K,
-		listener: (this: Window, ev: globalThis.WindowEventMap[K]) => any,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void;
-	override removeEventListener(
-		type: string,
-		listener: globalThis.EventListenerOrEventListenerObject,
-		options?: boolean | globalThis.EventListenerOptions,
-	): void {
-		super.removeEventListener(type, listener, options);
 	}
 
 	scrollTo(options?: globalThis.ScrollToOptions): void;

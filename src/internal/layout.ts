@@ -6483,40 +6483,24 @@ function getBreakResultTextIndex(
 	let ord = 0;
 	const visit = (segments: any[], baseX: number, lineIndex: number): void => {
 		for (const segment of segments) {
-			if (segment.leaf.type === "text" || segment.leaf.type === "br") {
-				const node = segment.leaf.node as Node;
-				let entries = index!.get(node);
+			const {leaf} = segment;
+			const edge = leaf.type === "edge";
+			if (edge || leaf.type === "text" || leaf.type === "br") {
+				let entries = index!.get(leaf.node);
 				if (!entries) {
-					index!.set(node, (entries = []));
+					index!.set(leaf.node, (entries = []));
 				}
 				entries.push({
 					line: lineIndex,
 					x: baseX + segment.x,
 					column: segment.x,
 					width: segment.width,
-					text: segment.processedText,
-					startOffset: segment.dataStart,
-					endOffset: segment.dataEnd,
-					visualBase: segment.visualBase,
+					text: edge ? "" : segment.processedText,
+					startOffset: edge ? 0 : segment.dataStart,
+					endOffset: edge ? 0 : segment.dataEnd,
+					visualBase: edge ? null : segment.visualBase,
 					ord: ord++,
-				});
-			} else if (segment.leaf.type === "edge") {
-				const node = segment.leaf.node as Node;
-				let entries = index!.get(node);
-				if (!entries) {
-					index!.set(node, (entries = []));
-				}
-				entries.push({
-					line: lineIndex,
-					x: baseX + segment.x,
-					column: segment.x,
-					width: segment.width,
-					text: "",
-					startOffset: 0,
-					endOffset: 0,
-					visualBase: null,
-					ord: ord++,
-					edge: segment.leaf,
+					edge: edge ? leaf : undefined,
 				});
 			} else if (
 				segment.leaf.type === "inline-block" && segment.leaf.breakResult
@@ -7563,19 +7547,7 @@ export class Layout {
 
 		const synced = syncDirtyRuns(this);
 		this.touched = new Set<Node>();
-		// A formatting context a box lays out for itself hangs off that box's
-		// measure, not off the tree, so a sync that changed one leaves the
-		// tree clean. Its box is measured again, and the tree with it.
-		for (const container of synced) {
-			const host = getEnclosingIndependentFormattingContext(this, container);
-			if (
-				host !== null &&
-				host.isConnected &&
-				this.boxes.get(host)!.independentFormattingContext!.stale
-			) {
-				invalidateEnclosingMeasure(this, host);
-			}
-		}
+		invalidateStaleMeasures(this, synced);
 
 		// The boxes added above may have joined a box's own formatting
 		// context, whose box is measured again in the runs around it.
@@ -7619,16 +7591,7 @@ export class Layout {
 					again = true;
 				}
 			}
-			for (const container of syncDirtyRuns(this)) {
-				const host = getEnclosingIndependentFormattingContext(this, container);
-				if (
-					host !== null &&
-					host.isConnected &&
-					this.boxes.get(host)!.independentFormattingContext!.stale
-				) {
-					invalidateEnclosingMeasure(this, host);
-				}
-			}
+			invalidateStaleMeasures(this, syncDirtyRuns(this));
 			if (!again && !root.stale) {
 				break;
 			}
@@ -9288,6 +9251,25 @@ function describeOwner(node: LayoutNode): string {
 	return owner !== null && getNodeType(owner) === owner.ELEMENT_NODE
 		? (owner as Element).localName
 		: "box";
+}
+
+// A formatting context a box lays out for itself hangs off that box's
+// measure, not off the tree, so a sync that changed one leaves the tree
+// clean. Its box is measured again, and the tree with it.
+function invalidateStaleMeasures(
+	layout: Layout,
+	synced: ReturnType<typeof syncDirtyRuns>,
+): void {
+	for (const container of synced) {
+		const host = getEnclosingIndependentFormattingContext(layout, container);
+		if (
+			host !== null &&
+			host.isConnected &&
+			layout.boxes.get(host)!.independentFormattingContext!.stale
+		) {
+			invalidateEnclosingMeasure(layout, host);
+		}
+	}
 }
 
 // A box whose own formatting context went stale lays it out again in its
