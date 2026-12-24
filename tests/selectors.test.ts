@@ -14,15 +14,8 @@ import {
 	parseSelectorList,
 	splitSelectorList,
 } from "../src/internal/cssselectors.ts";
-import {
-	type Document,
-	DOMException,
-	type Element,
-	getFocusHolder,
-	type Node,
-	setDocumentFocusVisible,
-	setHoveredElement,
-} from "../src/internal/dom.ts";
+import {type Document, type Element, getFocusHolder, type Node, setDocumentFocusVisible, setHoveredElement} from "../src/internal/dom.ts";
+import {DOMException} from "../src/internal/dom/errors.ts";
 import {_} from "../src/internal/slots.ts";
 import {createWindow} from "../src/internal/window.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";

@@ -1,162 +1,26 @@
-import * as Parse5 from "parse5";
-
-import {
-	ARIA_ELEMENT_REFLECTIONS,
-	ARIA_STRING_REFLECTIONS,
-	DOCUMENT_EVENT_HANDLERS,
-	GLOBAL_EVENT_HANDLERS,
-	HTML_TAG_INTERFACES,
-	WINDOW_EVENT_HANDLERS,
-} from "../generated/htmlidl.ts";
-import {
-	CanvasCellGridContext,
-	CanvasRenderingContext2D,
-	clearCanvasText,
-	createCellGridContext,
-	createContext2D,
-	createImageBitmapFrom,
-	getCanvasText,
-	ImageBitmap,
-	ImageData,
-	registerDrawable,
-	resetContextState,
-} from "./canvas.ts";
+import {WINDOW_EVENT_HANDLERS, GLOBAL_EVENT_HANDLERS, HTML_TAG_INTERFACES, ARIA_STRING_REFLECTIONS, ARIA_ELEMENT_REFLECTIONS, DOCUMENT_EVENT_HANDLERS} from "../generated/htmlidl.ts";
+import {CanvasRenderingContext2D, CanvasCellGridContext, registerDrawable, createContext2D, createCellGridContext, clearCanvasText, resetContextState, getCanvasText, createImageBitmapFrom, ImageBitmap, ImageData} from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import type {Exchange, TerminalTransport} from "./exchange.ts";
+import {type DOMException, domError, hierarchyRequestError, indexSizeError, notFoundError} from "./dom/errors.ts";
+import type {TerminalTransport, Exchange} from "./exchange.ts";
 import {defineFlags} from "./flags.ts";
-import {
-	type Caret,
-	CellContext,
-	CellGrid,
-	drawGrid,
-	type Framebuffer,
-	invalidate,
-	requestFrame,
-	scrollTo,
-} from "./framebuffer.ts";
+import {invalidate, CellContext, CellGrid, drawGrid, type Caret, type Framebuffer, requestFrame, scrollTo} from "./framebuffer.ts";
 import {isScriptedDocument, markScriptedDocument} from "./hints.ts";
-import {
-	getInterface,
-	getReflections,
-	type ReflectSpec,
-} from "./htmlreflection.ts";
-import {
-	type Bitmap,
-	createBitmap,
-	decodeImageOffThread,
-	getNaturalHeight,
-	getNaturalWidth,
-	IMAGE_ACCEPT,
-	loadImageCodecs,
-	MAX_IMAGE_PIXELS,
-	readImageResponse,
-	registerReplacedContent,
-	resolveImageURL,
-	unregisterReplacedContent,
-} from "./images.ts";
+import {type ReflectSpec, getReflections, getInterface} from "./htmlreflection.ts";
+import {type Bitmap, registerReplacedContent, loadImageCodecs, MAX_IMAGE_PIXELS, createBitmap, unregisterReplacedContent, getNaturalWidth, getNaturalHeight, resolveImageURL, IMAGE_ACCEPT, readImageResponse, decodeImageOffThread} from "./images.ts";
 import type {Layout} from "./layout.ts";
 import {PTYSession, type PTYSpawner} from "./pty.ts";
 import {rehomeClone} from "./realms.ts";
 import type {ResourceLoader} from "./resources.ts";
-import {
-	_,
-	_maybe,
-	declareExtraFlags,
-	declareExtraSlots,
-	declareSealedParent,
-	declareSealedRoot,
-	defineFamilies,
-	defineHiddenMember,
-	getObject,
-	getOwner,
-	getSlotClass,
-	getSlots,
-	implementsInterface,
-	type internals,
-	isSealed,
-	rememberObject,
-	type Slots,
-	type Step,
-	superStep,
-} from "./slots.ts";
-import {
-	ASCII_WHITESPACE,
-	getNextGraphemeBoundary,
-	getPreviousGraphemeBoundary,
-	getStringWidth,
-	splitOnASCIIWhitespace,
-	toASCIILowercase,
-	trimASCIIWhitespace,
-} from "./text.ts";
-import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
-import {
-	type AttachedDocument,
-	ATTRIBUTE_NODE,
-	CDATA_SECTION_NODE,
-	COMMENT_NODE,
-	DOCUMENT_FRAGMENT_NODE,
-	DOCUMENT_NODE,
-	DOCUMENT_TYPE_NODE,
-	ELEMENT_NODE,
-	ENTITY_NODE,
-	ENTITY_REFERENCE_NODE,
-	getAttachedDocument,
-	getAttributeByName,
-	getAttributeValue,
-	getDirectionality,
-	getElementChildren,
-	getHTMLLocalName,
-	getLocalName,
-	getNamespace,
-	getNodeType,
-	getOwnerDocument,
-	getRoot,
-	hasAttributeByName,
-	HTML_NAMESPACE,
-	isElement,
-	isHTMLDocument,
-	isHTMLElementNamed,
-	isInclusiveAncestor,
-	MATHML_NAMESPACE,
-	nextInTree,
-	nextSlotsInTree,
-	nodeContains,
-	NOTATION_NODE,
-	PROCESSING_INSTRUCTION_NODE,
-	SVG_NAMESPACE,
-	TEXT_NODE,
-	XLINK_NAMESPACE,
-	XML_NAMESPACE,
-	XMLNS_NAMESPACE,
-} from "./tree.ts";
-import {
-	type CellSizeSetting,
-	getCellSize,
-	getDevicePixelRatio,
-	getImageCellSize,
-	type PixelRatioSetting,
-	pxFromCells,
-	UNIT_CELL,
-} from "./units.ts";
+import {_, _maybe, getObject, isSealed, type internals, declareSealedRoot, declareSealedParent, implementsInterface, type Step, type Slots, getSlots, rememberObject, getOwner, declareExtraSlots, defineFamilies, defineHiddenMember, superStep, declareExtraFlags, getSlotClass} from "./slots.ts";
+import {getStringWidth, getPreviousGraphemeBoundary, getNextGraphemeBoundary, toASCIILowercase, splitOnASCIIWhitespace, ASCII_WHITESPACE, trimASCIIWhitespace} from "./text.ts";
+import {queueMicrotask, setTimeout, clearTimeout} from "./timers.ts";
+import {getAttachedDocument, getHTMLLocalName, getNodeType, ELEMENT_NODE, getLocalName, getOwnerDocument, isHTMLElementNamed, type AttachedDocument, XML_NAMESPACE, XMLNS_NAMESPACE, getRoot, DOCUMENT_NODE, hasAttributeByName, getAttributeValue, HTML_NAMESPACE, ATTRIBUTE_NODE, TEXT_NODE, CDATA_SECTION_NODE, ENTITY_REFERENCE_NODE, ENTITY_NODE, PROCESSING_INSTRUCTION_NODE, COMMENT_NODE, DOCUMENT_TYPE_NODE, DOCUMENT_FRAGMENT_NODE, NOTATION_NODE, nextInTree, isInclusiveAncestor, nextSlotsInTree, getNamespace, getAttributeByName, isHTMLDocument, MATHML_NAMESPACE, SVG_NAMESPACE, isElement, getDirectionality, nodeContains, getElementChildren, XLINK_NAMESPACE} from "./tree.ts";
+import {pxFromCells, getCellSize, UNIT_CELL, getImageCellSize, getDevicePixelRatio, type CellSizeSetting, type PixelRatioSetting} from "./units.ts";
 import type {DefaultColors} from "./vt.ts";
-import {
-	applyInRealm,
-	createDocumentIn,
-	findRuntimeTypes,
-	forgetClasses,
-	getActiveRealm,
-	getCallerRealm,
-	getDocumentRealm,
-	getFunctionRealm,
-	getIncumbentRealm,
-	getInterfaceName,
-	hasRealms,
-	placeInRealm,
-	type Realm,
-	runInRealm,
-	seal,
-} from "./webidl.ts";
+import {seal, getFunctionRealm, type Realm, getDocumentRealm, runInRealm, applyInRealm, hasRealms, placeInRealm, getActiveRealm, createDocumentIn, forgetClasses, findRuntimeTypes, getCallerRealm, getIncumbentRealm, getInterfaceName} from "./webidl.ts";
+import * as Parse5 from "parse5";
 
 // A document nothing draws has no cascade, and its elements no values.
 function getComputedValue(element: Element, property: string): string {
@@ -1071,26 +935,6 @@ function replaceTextRange(
 		default:
 			throw new TypeError(`${selectMode} is not a selection mode`);
 	}
-}
-
-export const DOMException = globalThis.DOMException;
-
-export type DOMException = globalThis.DOMException;
-
-export function domError(name: string, message: string): DOMException {
-	return new DOMException(message, name);
-}
-
-function hierarchyRequestError(message: string): DOMException {
-	return domError("HierarchyRequestError", message);
-}
-
-function notFoundError(message: string): DOMException {
-	return domError("NotFoundError", message);
-}
-
-function indexSizeError(message: string): DOMException {
-	return domError("IndexSizeError", message);
 }
 
 // The DOM Standard's name productions, from strictest to loosest. A
