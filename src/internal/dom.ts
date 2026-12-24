@@ -13663,15 +13663,12 @@ function buildElement(
 	is: string | null,
 ): Element {
 	const previousDocument = currentDocumentForConstruction;
-	const previousInternal = internalConstruction;
 	currentDocumentForConstruction = document;
-	internalConstruction = true;
 	let element: Element;
 	try {
-		element = new constructor();
+		element = constructInternal(() => new constructor());
 	} finally {
 		currentDocumentForConstruction = previousDocument;
-		internalConstruction = previousInternal;
 	}
 	setNodeDocument(element, document);
 	_(element).namespace = namespace;
