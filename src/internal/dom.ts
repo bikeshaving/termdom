@@ -1,265 +1,38 @@
-import {
-	ARIA_ELEMENT_REFLECTIONS,
-	ARIA_STRING_REFLECTIONS,
-	DOCUMENT_EVENT_HANDLERS,
-	GLOBAL_EVENT_HANDLERS,
-	HTML_TAG_INTERFACES,
-	WINDOW_EVENT_HANDLERS,
-} from "../generated/htmlidl.ts";
-import {
-	CanvasCellGridContext,
-	CanvasRenderingContext2D,
-	clearCanvasText,
-	createCellGridContext,
-	createContext2D,
-	createImageBitmapFrom,
-	getCanvasText,
-	ImageBitmap,
-	ImageData,
-	registerDrawable,
-	resetContextState,
-} from "./canvas.ts";
+import {WINDOW_EVENT_HANDLERS, GLOBAL_EVENT_HANDLERS, HTML_TAG_INTERFACES, ARIA_STRING_REFLECTIONS, ARIA_ELEMENT_REFLECTIONS, DOCUMENT_EVENT_HANDLERS} from "../generated/htmlidl.ts";
+import {CanvasRenderingContext2D, CanvasCellGridContext, registerDrawable, createContext2D, createCellGridContext, clearCanvasText, resetContextState, getCanvasText, createImageBitmapFrom, ImageBitmap, ImageData} from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {
-	anyAttribute,
-	createChildNodeList,
-	createMatchingHTMLCollection,
-	createStaticNodeList,
-	createTagNameCollection,
-	createTagNameNSCollection,
-	defineListProperties,
-	ensureList,
-	getChildNodeArray,
-	getCollectionCache,
-	getDescendantElements,
-	HTMLCollection,
-	initLiveList,
-	LiveList,
-	NodeList,
-} from "./dom/collections.ts";
-import {
-	callInRealm,
-	constructInternal,
-	internalConstruction,
-	toDictionary,
-	toDouble,
-	toLong,
-	toShort,
-	toStringSequence,
-	toStringSequenceStrict,
-	toUnsignedLong,
-	toUnsignedShort,
-} from "./dom/conversions.ts";
-import {
-	type DataTransfer,
-	type DataTransferItem,
-	type DataTransferItemList,
-	FileList,
-} from "./dom/datatransfer.ts";
-import {
-	domError,
-	type DOMException,
-	hierarchyRequestError,
-	indexSizeError,
-	notFoundError,
-} from "./dom/errors.ts";
-import {
-	AT_TARGET,
-	BeforeUnloadEvent,
-	BUBBLING_PHASE,
-	CAPTURING_PHASE,
-	CloseEvent,
-	CustomEvent,
-	ErrorEvent,
-	Event,
-	FetchEvent,
-	HashChangeEvent,
-	MessageEvent,
-	NO_PATH,
-	NONE,
-	PopStateEvent,
-	PTYClipboardReadEvent,
-	PTYEmbedEvent,
-	RuntimeEvent,
-	setCanceledFlag,
-	StorageEvent,
-} from "./dom/events.ts";
+import {NodeList, HTMLCollection, createChildNodeList, getChildNodeArray, LiveList, ensureList, getCollectionCache, createMatchingHTMLCollection, initLiveList, anyAttribute, createStaticNodeList, getDescendantElements, defineListProperties, createTagNameCollection, createTagNameNSCollection} from "./dom/collections.ts";
+import {constructInternal, toDictionary, toLong, toUnsignedLong, toShort, toUnsignedShort, internalConstruction, toDouble, callInRealm, toStringSequenceStrict} from "./dom/conversions.ts";
+import {type DataTransfer, FileList, type DataTransferItem, type DataTransferItemList} from "./dom/datatransfer.ts";
+import {indexSizeError, domError, hierarchyRequestError, notFoundError, type DOMException} from "./dom/errors.ts";
+import {Event, CustomEvent, FetchEvent, PTYEmbedEvent, BeforeUnloadEvent, HashChangeEvent, MessageEvent, StorageEvent, ErrorEvent, setCanceledFlag, NO_PATH, RuntimeEvent, AT_TARGET, CAPTURING_PHASE, BUBBLING_PHASE, NONE, CloseEvent, PTYClipboardReadEvent, PopStateEvent} from "./dom/events.ts";
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./dom/geometry.ts";
-import type {Highlight, HighlightRegistry} from "./dom/highlights.ts";
-import {
-	getInputValueMode,
-	getInputValueNumber,
-	parseFloatingPoint,
-	parseWeekString,
-	STEP_RULES,
-	VALID_DATE,
-	VALID_DATETIME_LOCAL,
-	VALID_FLOAT,
-	VALID_MONTH,
-	VALID_SIMPLE_COLOR,
-	VALID_TIME,
-	VALID_WEEK,
-} from "./dom/inputvalues.ts";
-import {
-	IntersectionObserver,
-	observeTarget,
-	unobserveTarget,
-} from "./dom/observers.ts";
+import type {HighlightRegistry, Highlight} from "./dom/highlights.ts";
+import {getInputValueMode, parseFloatingPoint, parseWeekString, VALID_FLOAT, VALID_DATE, VALID_MONTH, VALID_WEEK, VALID_TIME, VALID_DATETIME_LOCAL, VALID_SIMPLE_COLOR, STEP_RULES, getInputValueNumber} from "./dom/inputvalues.ts";
+import {MutationObserver, type MutationRecord, addTransientObservers, pendingMutationObservers, queueMutationObserverMicrotask, queueMutationRecord, removeTransientObservers, setMutationObserverNotifier, transientNodes} from "./dom/mutations.ts";
+import {IntersectionObserver, observeTarget, unobserveTarget} from "./dom/observers.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";
 import {getSourceSet, parseSourceSize} from "./dom/sourceset.ts";
-import {
-	applySharedTextControlEdit,
-	createCollapsedEdit,
-	getSelectionRecord,
-	getTextareaLine,
-	getTextareaVisualLines,
-	getTextControlValueText,
-	getWordEnd,
-	getWordStart,
-	moveTextControlSelection,
-	printableTextControlEdit,
-} from "./dom/textcontrols.ts";
-import {
-	descendants,
-	inclusiveDescendants,
-	NodeIterator,
-	shadowIncludingInclusiveDescendants,
-	shadowIncludingInclusiveDescendantSlots,
-	TreeWalker,
-} from "./dom/walkers.ts";
-import type {Exchange, TerminalTransport} from "./exchange.ts";
+import {getSelectionRecord, getTextControlValueText, createCollapsedEdit, applySharedTextControlEdit, printableTextControlEdit, moveTextControlSelection, getTextareaVisualLines, getTextareaLine, getWordEnd, getWordStart} from "./dom/textcontrols.ts";
+import {NodeIterator, shadowIncludingInclusiveDescendants, shadowIncludingInclusiveDescendantSlots, descendants, inclusiveDescendants, TreeWalker} from "./dom/walkers.ts";
+import type {TerminalTransport, Exchange} from "./exchange.ts";
 import {defineFlags} from "./flags.ts";
-import {
-	type Caret,
-	CellContext,
-	CellGrid,
-	drawGrid,
-	type Framebuffer,
-	invalidate,
-	requestFrame,
-	scrollTo,
-} from "./framebuffer.ts";
+import {invalidate, CellContext, CellGrid, drawGrid, type Caret, type Framebuffer, requestFrame, scrollTo} from "./framebuffer.ts";
 import {isScriptedDocument, markScriptedDocument} from "./hints.ts";
-import {
-	getInterface,
-	getReflections,
-	type ReflectSpec,
-} from "./htmlreflection.ts";
-import {
-	type Bitmap,
-	createBitmap,
-	decodeImageOffThread,
-	getNaturalHeight,
-	getNaturalWidth,
-	IMAGE_ACCEPT,
-	loadImageCodecs,
-	MAX_IMAGE_PIXELS,
-	readImageResponse,
-	registerReplacedContent,
-	resolveImageURL,
-	unregisterReplacedContent,
-} from "./images.ts";
+import {type ReflectSpec, getReflections, getInterface} from "./htmlreflection.ts";
+import {type Bitmap, registerReplacedContent, loadImageCodecs, MAX_IMAGE_PIXELS, createBitmap, unregisterReplacedContent, getNaturalWidth, getNaturalHeight, resolveImageURL, IMAGE_ACCEPT, readImageResponse, decodeImageOffThread} from "./images.ts";
 import type {Layout} from "./layout.ts";
 import {PTYSession, type PTYSpawner} from "./pty.ts";
 import {rehomeClone} from "./realms.ts";
 import type {ResourceLoader} from "./resources.ts";
-import {
-	_,
-	_maybe,
-	declareExtraFlags,
-	declareExtraSlots,
-	declareSealedParent,
-	declareSealedRoot,
-	defineFamilies,
-	defineHiddenMember,
-	getObject,
-	getOwner,
-	getSlotClass,
-	getSlots,
-	implementsInterface,
-	type internals,
-	isSealed,
-	rememberObject,
-	type Slots,
-	type Step,
-	superStep,
-} from "./slots.ts";
-import {
-	ASCII_WHITESPACE,
-	getNextGraphemeBoundary,
-	getPreviousGraphemeBoundary,
-	getStringWidth,
-	splitOnASCIIWhitespace,
-	toASCIILowercase,
-	trimASCIIWhitespace,
-} from "./text.ts";
-import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
-import {
-	type AttachedDocument,
-	ATTRIBUTE_NODE,
-	CDATA_SECTION_NODE,
-	COMMENT_NODE,
-	DOCUMENT_FRAGMENT_NODE,
-	DOCUMENT_NODE,
-	DOCUMENT_TYPE_NODE,
-	ELEMENT_NODE,
-	ENTITY_NODE,
-	ENTITY_REFERENCE_NODE,
-	getAttachedDocument,
-	getAttributeByName,
-	getAttributeValue,
-	getDirectionality,
-	getElementChildren,
-	getHTMLLocalName,
-	getLocalName,
-	getNamespace,
-	getNodeType,
-	getOwnerDocument,
-	getRoot,
-	hasAttributeByName,
-	HTML_NAMESPACE,
-	isElement,
-	isHTMLDocument,
-	isHTMLElementNamed,
-	isInclusiveAncestor,
-	MATHML_NAMESPACE,
-	nextInTree,
-	nextSlotsInTree,
-	nodeContains,
-	NOTATION_NODE,
-	PROCESSING_INSTRUCTION_NODE,
-	SVG_NAMESPACE,
-	TEXT_NODE,
-	XML_NAMESPACE,
-	XMLNS_NAMESPACE,
-} from "./tree.ts";
-import {
-	type CellSizeSetting,
-	getCellSize,
-	getDevicePixelRatio,
-	getImageCellSize,
-	type PixelRatioSetting,
-	pxFromCells,
-	UNIT_CELL,
-} from "./units.ts";
+import {_, _maybe, getObject, declareSealedParent, type internals, implementsInterface, type Step, declareSealedRoot, isSealed, type Slots, getSlots, rememberObject, getOwner, declareExtraSlots, defineFamilies, defineHiddenMember, superStep, declareExtraFlags, getSlotClass} from "./slots.ts";
+import {getStringWidth, toASCIILowercase, splitOnASCIIWhitespace, ASCII_WHITESPACE, trimASCIIWhitespace, getNextGraphemeBoundary, getPreviousGraphemeBoundary} from "./text.ts";
+import {queueMicrotask, setTimeout, clearTimeout} from "./timers.ts";
+import {getAttachedDocument, getHTMLLocalName, getNodeType, ELEMENT_NODE, getLocalName, getOwnerDocument, type AttachedDocument, XML_NAMESPACE, XMLNS_NAMESPACE, getRoot, DOCUMENT_NODE, hasAttributeByName, getAttributeValue, HTML_NAMESPACE, ATTRIBUTE_NODE, TEXT_NODE, CDATA_SECTION_NODE, ENTITY_REFERENCE_NODE, ENTITY_NODE, PROCESSING_INSTRUCTION_NODE, COMMENT_NODE, DOCUMENT_TYPE_NODE, DOCUMENT_FRAGMENT_NODE, NOTATION_NODE, nextInTree, isInclusiveAncestor, nextSlotsInTree, getAttributeByName, isHTMLDocument, getNamespace, MATHML_NAMESPACE, SVG_NAMESPACE, isElement, getDirectionality, isHTMLElementNamed, nodeContains, getElementChildren} from "./tree.ts";
+import {pxFromCells, getCellSize, UNIT_CELL, getImageCellSize, getDevicePixelRatio, type CellSizeSetting, type PixelRatioSetting} from "./units.ts";
 import type {DefaultColors} from "./vt.ts";
-import {
-	createDocumentIn,
-	findRuntimeTypes,
-	forgetClasses,
-	getActiveRealm,
-	getCallerRealm,
-	getDocumentRealm,
-	getFunctionRealm,
-	getIncumbentRealm,
-	getInterfaceName,
-	hasRealms,
-	placeInRealm,
-	type Realm,
-	runInRealm,
-	seal,
-} from "./webidl.ts";
+import {seal, getFunctionRealm, type Realm, getDocumentRealm, runInRealm, hasRealms, placeInRealm, getActiveRealm, createDocumentIn, forgetClasses, findRuntimeTypes, getCallerRealm, getIncumbentRealm, getInterfaceName} from "./webidl.ts";
 import * as Parse5 from "parse5";
 
 // A document nothing draws has no cascade, and its elements no values.
@@ -5913,25 +5686,10 @@ function adoptNode(node: Node, document: Document): void {
 	}
 }
 
-interface MutationObserverInit {
-	childList?: boolean;
-	attributes?: boolean;
-	characterData?: boolean;
-	subtree?: boolean;
-	attributeOldValue?: boolean;
-	characterDataOldValue?: boolean;
-	attributeFilter?: Iterable<string>;
-}
-
-type MutationCallback = (
-	records: MutationRecord[],
-	observer: MutationObserver,
-) => void;
-
 // attributes, characterData and their old-value members stay tri-state.
 // A member never given is different from one given as false, and both the
 // defaulting rules and the record filter depend on the difference.
-interface ObserverOptions {
+export interface ObserverOptions {
 	childList: boolean;
 	attributes: boolean | undefined;
 	characterData: boolean | undefined;
@@ -5945,42 +5703,10 @@ interface ObserverOptions {
 // the node was removed from a tree an observer was watching with subtree,
 // so mutations inside the removed subtree still reach that observer until
 // it is next notified.
-interface RegisteredObserver {
+export interface RegisteredObserver {
 	observer: MutationObserver;
 	options: ObserverOptions;
 	source: RegisteredObserver | null;
-}
-
-// While this is zero, the three queueing call sites return before
-// walking any ancestors, so an unobserved tree pays nothing.
-let registeredObserverCount = 0;
-
-let mutationObserverMicrotaskQueued = false;
-
-const pendingMutationObservers = new Set<MutationObserver>();
-
-// Held until the observers that would report on them have been notified.
-// The list turns over every checkpoint.
-const transientNodes: Node[] = [];
-
-let notifyMutationObservers: () => void = () => {};
-
-/** What the microtask runs: it fires events too, which the DOM dispatches. */
-function setMutationObserverNotifier(notify: () => void): void {
-	notifyMutationObservers = notify;
-}
-
-function runMutationObserverMicrotask(): void {
-	mutationObserverMicrotaskQueued = false;
-	notifyMutationObservers();
-}
-
-function queueMutationObserverMicrotask(): void {
-	if (mutationObserverMicrotaskQueued) {
-		return;
-	}
-	mutationObserverMicrotaskQueued = true;
-	queueMicrotask(runMutationObserverMicrotask);
 }
 
 // slotchange is signalled here rather than fired. The spec fires it from
@@ -6031,176 +5757,6 @@ setMutationObserverNotifier(() => {
 	}
 });
 
-function getRegisteredObserverList(node: Node): RegisteredObserver[] {
-	const nodeSlots = _(node);
-	let list = nodeSlots.registeredObservers;
-	if (list === null) {
-		list = [];
-		nodeSlots.registeredObservers = list;
-	}
-	return list;
-}
-
-// One transient entry per source is enough. Two with the same source
-// would report the same mutation to the same observer, and the record
-// queue collapses that anyway. The document's own observer takes none: a
-// tree that has left the document holds no boxes or styles, and the
-// record that inserts it again has it derived whole.
-function addTransientObservers(node: Node, parent: Node): void {
-	if (registeredObserverCount === 0) {
-		return;
-	}
-	const engine = _(_(parent).document).extra.engineObserver;
-	for (
-		let ancestorSlots: Slots<Node> | null = getSlots(parent);
-		ancestorSlots !== null;
-		ancestorSlots = ancestorSlots.parent
-	) {
-		const list = ancestorSlots.registeredObservers;
-		if (list === null) {
-			continue;
-		}
-		for (const registered of list) {
-			if (
-				registered.options.subtree !== true || registered.observer === engine
-			) {
-				continue;
-			}
-			appendTransientObserver(node, registered);
-		}
-	}
-}
-
-function appendTransientObserver(node: Node, source: RegisteredObserver): void {
-	const list = getRegisteredObserverList(node);
-	for (const existing of list) {
-		if (existing.source === source) {
-			return;
-		}
-	}
-	list.push({observer: source.observer, options: source.options, source});
-	registeredObserverCount++;
-	// The ancestor walk adds every source of one node consecutively, so the
-	// node is already last here whenever it has more than one transient
-	// entry.
-	if (transientNodes[transientNodes.length - 1] !== node) {
-		transientNodes.push(node);
-	}
-	queueMutationObserverMicrotask();
-}
-
-function removeTransientObservers(
-	node: Node,
-	matches: (registered: RegisteredObserver) => boolean,
-): void {
-	const list = _(node).registeredObservers;
-	if (list === null) {
-		return;
-	}
-	for (let index = list.length - 1; index >= 0; index--) {
-		const registered = list[index];
-		if (registered.source === null || !matches(registered)) {
-			continue;
-		}
-		list.splice(index, 1);
-		registeredObserverCount--;
-	}
-}
-
-interface MutationRecordSlots {
-	type: string;
-	target: Node;
-	addedNodes: Node[];
-	removedNodes: Node[];
-	addedNodeList: NodeList | null;
-	removedNodeList: NodeList | null;
-	previousSibling: Node | null;
-	nextSibling: Node | null;
-	attributeName: string | null;
-	attributeNamespace: string | null;
-	oldValue: string | null;
-	// The cascade's revision as of the write, or 0 with no cascade to
-	// count it.
-	revision: number;
-	// When, by the clock of a cascade tracing matches under test.
-	tracedAt?: number;
-}
-
-export interface MutationRecord {
-	readonly [internals]: MutationRecordSlots;
-}
-
-export class MutationRecord implements globalThis.MutationRecord {
-	constructor(
-		type: string,
-		target: Node,
-		attributeName: string | null,
-		attributeNamespace: string | null,
-		oldValue: string | null,
-		addedNodes: Node[],
-		removedNodes: Node[],
-		previousSibling: Node | null,
-		nextSibling: Node | null,
-	) {
-		seal(this, new.target, MutationRecord);
-		const slots = _(this);
-		slots.type = type;
-		slots.target = target;
-		slots.attributeName = attributeName;
-		slots.attributeNamespace = attributeNamespace;
-		slots.oldValue = oldValue;
-		slots.addedNodes = addedNodes;
-		slots.removedNodes = removedNodes;
-		slots.addedNodeList = null;
-		slots.removedNodeList = null;
-		slots.previousSibling = previousSibling;
-		slots.nextSibling = nextSibling;
-		slots.revision = 0;
-	}
-
-	get type(): globalThis.MutationRecordType {
-		return _(this).type as globalThis.MutationRecordType;
-	}
-
-	get target(): globalThis.Node {
-		return _(this).target as unknown as globalThis.Node;
-	}
-
-	get addedNodes(): globalThis.NodeList {
-		const slots = _(this);
-		slots.addedNodeList ??= createStaticNodeList(slots.addedNodes);
-		return slots.addedNodeList as unknown as globalThis.NodeList;
-	}
-
-	get removedNodes(): globalThis.NodeList {
-		const slots = _(this);
-		slots.removedNodeList ??= createStaticNodeList(slots.removedNodes);
-		return slots.removedNodeList as unknown as globalThis.NodeList;
-	}
-
-	get previousSibling(): globalThis.Node | null {
-		return _(this).previousSibling as unknown as globalThis.Node | null;
-	}
-
-	get nextSibling(): globalThis.Node | null {
-		return _(this).nextSibling as unknown as globalThis.Node | null;
-	}
-
-	get attributeName(): string | null {
-		return _(this).attributeName;
-	}
-
-	get attributeNamespace(): string | null {
-		return _(this).attributeNamespace;
-	}
-
-	get oldValue(): string | null {
-		return _(this).oldValue;
-	}
-}
-
-declareSealedRoot(MutationRecord);
-
 /** A record's added nodes, without the NodeList a page reads them as. */
 export function getAddedNodes(
 	record: globalThis.MutationRecord,
@@ -6215,158 +5771,6 @@ export function getRemovedNodes(
 ): readonly globalThis.Node[] {
 	return _(record as unknown as MutationRecord).removedNodes as
 		unknown as readonly globalThis.Node[];
-}
-
-export interface MutationObserverSlots {
-	callback: MutationCallback;
-	// Held strongly. Each node's registered observer list holds MutationObserver
-	// observer too, and the cycle is collected once both sides are
-	// unreachable.
-	nodes: Set<Node>;
-	records: MutationRecord[];
-}
-
-export interface MutationObserver {
-	readonly [internals]: MutationObserverSlots;
-}
-
-/** Observes a tree and delivers mutation records. */
-export class MutationObserver implements globalThis.MutationObserver {
-	constructor(callback: MutationCallback) {
-		seal(this, new.target, MutationObserver);
-		const slots = _(this);
-		slots.nodes = new Set();
-		slots.records = [];
-		slots.callback = callback;
-	}
-
-	observe(target: Node, options: globalThis.MutationObserverInit = {}): void {
-		const normalized = normalizeObserverOptions(options);
-		const list = getRegisteredObserverList(target);
-		const slots = _(this);
-		for (const registered of list) {
-			if (registered.observer !== this || registered.source !== null) {
-				continue;
-			}
-			for (const node of [...slots.nodes, ...transientNodes]) {
-				removeTransientObservers(node, (entry) => entry.source === registered);
-			}
-			registered.options = normalized;
-			return;
-		}
-		list.push({observer: this, options: normalized, source: null});
-		registeredObserverCount++;
-		slots.nodes.add(target);
-	}
-
-	disconnect(): void {
-		const slots = _(this);
-		for (const node of [...slots.nodes, ...transientNodes]) {
-			const list = _(node).registeredObservers;
-			if (list === null) {
-				continue;
-			}
-			for (let index = list.length - 1; index >= 0; index--) {
-				if (list[index].observer !== this) {
-					continue;
-				}
-				list.splice(index, 1);
-				registeredObserverCount--;
-			}
-		}
-		slots.nodes.clear();
-		slots.records.length = 0;
-	}
-
-	takeRecords(): MutationRecord[] {
-		const slots = _(this);
-		const records = slots.records;
-		slots.records = [];
-		return records;
-	}
-}
-
-declareSealedRoot(MutationObserver);
-
-// Asking for an old value or a filter implies observing that kind of
-// mutation, so it turns that observation on. Asking for an old value of
-// something explicitly not observed is a contradiction and throws.
-function normalizeObserverOptions(
-	options: MutationObserverInit,
-): ObserverOptions {
-	const init = toDictionary<MutationObserverInit>(options, "Observe options");
-	const attributeFilter = init.attributeFilter === undefined
-		? undefined
-		: toStringSequence(init.attributeFilter);
-	const attributeOldValue = init.attributeOldValue === undefined
-		? undefined
-		: Boolean(init.attributeOldValue);
-	const characterDataOldValue = init.characterDataOldValue === undefined
-		? undefined
-		: Boolean(init.characterDataOldValue);
-	let attributes = init.attributes === undefined
-		? undefined
-		: Boolean(init.attributes);
-	let characterData = init.characterData === undefined
-		? undefined
-		: Boolean(init.characterData);
-	const childList = Boolean(init.childList);
-	if (
-		(attributeOldValue !== undefined || attributeFilter !== undefined) &&
-		attributes === undefined
-	) {
-		attributes = true;
-	}
-	if (characterDataOldValue !== undefined && characterData === undefined) {
-		characterData = true;
-	}
-	if (!childList && attributes !== true && characterData !== true) {
-		throw new TypeError("observe needs childList, attributes or characterData");
-	}
-	if (attributeOldValue === true && attributes === false) {
-		throw new TypeError("attributeOldValue needs attributes");
-	}
-	if (attributeFilter !== undefined && attributes === false) {
-		throw new TypeError("attributeFilter needs attributes");
-	}
-	if (characterDataOldValue === true && characterData === false) {
-		throw new TypeError("characterDataOldValue needs characterData");
-	}
-	return {
-		childList,
-		attributes,
-		characterData,
-		subtree: Boolean(init.subtree),
-		attributeOldValue,
-		characterDataOldValue,
-		attributeFilter,
-	};
-}
-
-/**
- * The document's own observer lets go of what it watches that has left the
- * document. It lives as long as the document does.
- */
-export function releaseRemovedNodes(document: globalThis.Document): void {
-	const observer = _(document as unknown as Document).extra.engineObserver;
-	if (observer === undefined) {
-		return;
-	}
-	for (const node of [..._(observer).nodes]) {
-		if (node.isConnected) {
-			continue;
-		}
-		const list = _(node).registeredObservers;
-		if (list !== null) {
-			for (let index = list.length - 1; index >= 0; index--) {
-				if (list[index].observer === observer) {
-					list.splice(index, 1);
-					registeredObserverCount--;
-				}
-			}
-		}
-		_(observer).nodes.delete(node);
-	}
 }
 
 /** A shadow root whose host came back is watched again. */
@@ -6407,101 +5811,6 @@ function notifyObserver(observer: MutationObserver): void {
 	} catch (error) {
 		reportError(error, _((records[0].target as Node)).document);
 	}
-}
-
-// A registration on the node itself always matches. One further up
-// matches only if it was made with subtree. An observer that matches more
-// than once still gets one record, with an old value if any matching
-// registration asked for one.
-function queueMutationRecord(
-	type: string,
-	target: Node,
-	name: string | null,
-	namespace: string | null,
-	oldValue: string | null,
-	addedNodes: Node[],
-	removedNodes: Node[],
-	previousSibling: Node | null,
-	nextSibling: Node | null,
-): void {
-	if (registeredObserverCount === 0) {
-		return;
-	}
-	let interested: Map<MutationObserver, string | null> | null = null;
-	for (let nodeSlots: Slots<Node> | null = getSlots(target);
-		nodeSlots !== null;
-		nodeSlots = nodeSlots.parent) {
-		const node = getObject(nodeSlots);
-		const list = nodeSlots.registeredObservers;
-		if (list === null) {
-			continue;
-		}
-		for (let index = 0; index < list.length; index++) {
-			const registered = list[index];
-			const options = registered.options;
-			if (node !== target && options.subtree !== true) {
-				continue;
-			}
-			if (type === "attributes") {
-				if (options.attributes !== true) {
-					continue;
-				}
-				if (
-					options.attributeFilter !== undefined &&
-					(namespace !== null ||
-						!options.attributeFilter.includes(name as string))
-				) {
-					continue;
-				}
-			} else if (type === "characterData") {
-				if (options.characterData !== true) {
-					continue;
-				}
-			} else if (!options.childList) {
-				continue;
-			}
-			const observer = registered.observer;
-			if (interested === null) {
-				interested = new Map();
-			}
-			if (!interested.has(observer)) {
-				interested.set(observer, null);
-			}
-			if (
-				(type === "attributes" && options.attributeOldValue === true) ||
-				(type === "characterData" && options.characterDataOldValue === true)
-			) {
-				interested.set(observer, oldValue);
-			}
-		}
-	}
-	if (interested === null) {
-		return;
-	}
-	const cascade = _maybe(getAttachedDocument(target))?.extra.cascade;
-	const revision = cascade === undefined ? 0 : ++cascade.revision;
-	for (const [observer, mappedOldValue] of interested) {
-		const record = new MutationRecord(
-			type,
-			target,
-			name,
-			namespace,
-			mappedOldValue,
-			addedNodes,
-			removedNodes,
-			previousSibling,
-			nextSibling,
-		);
-		_(record).revision = revision;
-		if (import.meta.litest) {
-			if (cascade !== undefined && cascade.trace !== null) {
-				_(record).tracedAt = ++cascade.trace.clock;
-			}
-		}
-		_(observer).records.push(record);
-		pendingMutationObservers.add(observer);
-	}
-	queueMutationObserverMicrotask();
 }
 
 function queueTreeMutationRecord(
