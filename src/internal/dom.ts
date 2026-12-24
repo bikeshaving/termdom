@@ -1,37 +1,265 @@
-import {WINDOW_EVENT_HANDLERS, GLOBAL_EVENT_HANDLERS, HTML_TAG_INTERFACES, ARIA_STRING_REFLECTIONS, ARIA_ELEMENT_REFLECTIONS, DOCUMENT_EVENT_HANDLERS} from "../generated/htmlidl.ts";
-import {CanvasRenderingContext2D, CanvasCellGridContext, registerDrawable, createContext2D, createCellGridContext, clearCanvasText, resetContextState, getCanvasText, createImageBitmapFrom, ImageBitmap, ImageData} from "./canvas.ts";
+import {
+	ARIA_ELEMENT_REFLECTIONS,
+	ARIA_STRING_REFLECTIONS,
+	DOCUMENT_EVENT_HANDLERS,
+	GLOBAL_EVENT_HANDLERS,
+	HTML_TAG_INTERFACES,
+	WINDOW_EVENT_HANDLERS,
+} from "../generated/htmlidl.ts";
+import {
+	CanvasCellGridContext,
+	CanvasRenderingContext2D,
+	clearCanvasText,
+	createCellGridContext,
+	createContext2D,
+	createImageBitmapFrom,
+	getCanvasText,
+	ImageBitmap,
+	ImageData,
+	registerDrawable,
+	resetContextState,
+} from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {NodeList, HTMLCollection, createChildNodeList, getChildNodeArray, createStaticNodeList, LiveList, ensureList, getCollectionCache, createMatchingHTMLCollection, initLiveList, anyAttribute, getDescendantElements, defineListProperties, createTagNameCollection, createTagNameNSCollection} from "./dom/collections.ts";
-import {constructInternal, toDictionary, toLong, toUnsignedLong, toShort, toUnsignedShort, internalConstruction, toDouble, callInRealm, toStringSequence, toStringSequenceStrict} from "./dom/conversions.ts";
-import {type DataTransfer, FileList, type DataTransferItem, type DataTransferItemList} from "./dom/datatransfer.ts";
-import {indexSizeError, domError, hierarchyRequestError, notFoundError, type DOMException} from "./dom/errors.ts";
-import {Event, CustomEvent, FetchEvent, PTYEmbedEvent, BeforeUnloadEvent, HashChangeEvent, MessageEvent, StorageEvent, ErrorEvent, setCanceledFlag, NO_PATH, RuntimeEvent, AT_TARGET, CAPTURING_PHASE, BUBBLING_PHASE, NONE, CloseEvent, PTYClipboardReadEvent, PopStateEvent} from "./dom/events.ts";
+import {
+	anyAttribute,
+	createChildNodeList,
+	createMatchingHTMLCollection,
+	createStaticNodeList,
+	createTagNameCollection,
+	createTagNameNSCollection,
+	defineListProperties,
+	ensureList,
+	getChildNodeArray,
+	getCollectionCache,
+	getDescendantElements,
+	HTMLCollection,
+	initLiveList,
+	LiveList,
+	NodeList,
+} from "./dom/collections.ts";
+import {
+	callInRealm,
+	constructInternal,
+	internalConstruction,
+	toDictionary,
+	toDouble,
+	toLong,
+	toShort,
+	toStringSequence,
+	toStringSequenceStrict,
+	toUnsignedLong,
+	toUnsignedShort,
+} from "./dom/conversions.ts";
+import {
+	type DataTransfer,
+	type DataTransferItem,
+	type DataTransferItemList,
+	FileList,
+} from "./dom/datatransfer.ts";
+import {
+	domError,
+	type DOMException,
+	hierarchyRequestError,
+	indexSizeError,
+	notFoundError,
+} from "./dom/errors.ts";
+import {
+	AT_TARGET,
+	BeforeUnloadEvent,
+	BUBBLING_PHASE,
+	CAPTURING_PHASE,
+	CloseEvent,
+	CustomEvent,
+	ErrorEvent,
+	Event,
+	FetchEvent,
+	HashChangeEvent,
+	MessageEvent,
+	NO_PATH,
+	NONE,
+	PopStateEvent,
+	PTYClipboardReadEvent,
+	PTYEmbedEvent,
+	RuntimeEvent,
+	setCanceledFlag,
+	StorageEvent,
+} from "./dom/events.ts";
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./dom/geometry.ts";
 import type {Highlight, HighlightRegistry} from "./dom/highlights.ts";
-import {getInputValueMode, parseFloatingPoint, parseWeekString, VALID_FLOAT, VALID_DATE, VALID_MONTH, VALID_WEEK, VALID_TIME, VALID_DATETIME_LOCAL, VALID_SIMPLE_COLOR, STEP_RULES, getInputValueNumber} from "./dom/inputvalues.ts";
-import {IntersectionObserver, observeTarget, unobserveTarget} from "./dom/observers.ts";
+import {
+	getInputValueMode,
+	getInputValueNumber,
+	parseFloatingPoint,
+	parseWeekString,
+	STEP_RULES,
+	VALID_DATE,
+	VALID_DATETIME_LOCAL,
+	VALID_FLOAT,
+	VALID_MONTH,
+	VALID_SIMPLE_COLOR,
+	VALID_TIME,
+	VALID_WEEK,
+} from "./dom/inputvalues.ts";
+import {
+	IntersectionObserver,
+	observeTarget,
+	unobserveTarget,
+} from "./dom/observers.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";
 import {getSourceSet, parseSourceSize} from "./dom/sourceset.ts";
-import {getSelectionRecord, getTextControlValueText, createCollapsedEdit, applySharedTextControlEdit, printableTextControlEdit, moveTextControlSelection, getTextareaVisualLines, getTextareaLine, getWordEnd, getWordStart} from "./dom/textcontrols.ts";
-import {NodeIterator, shadowIncludingInclusiveDescendants, shadowIncludingInclusiveDescendantSlots, descendants, inclusiveDescendants, TreeWalker} from "./dom/walkers.ts";
-import type {TerminalTransport, Exchange} from "./exchange.ts";
+import {
+	applySharedTextControlEdit,
+	createCollapsedEdit,
+	getSelectionRecord,
+	getTextareaLine,
+	getTextareaVisualLines,
+	getTextControlValueText,
+	getWordEnd,
+	getWordStart,
+	moveTextControlSelection,
+	printableTextControlEdit,
+} from "./dom/textcontrols.ts";
+import {
+	descendants,
+	inclusiveDescendants,
+	NodeIterator,
+	shadowIncludingInclusiveDescendants,
+	shadowIncludingInclusiveDescendantSlots,
+	TreeWalker,
+} from "./dom/walkers.ts";
+import type {Exchange, TerminalTransport} from "./exchange.ts";
 import {defineFlags} from "./flags.ts";
-import {invalidate, CellContext, CellGrid, drawGrid, type Caret, type Framebuffer, requestFrame, scrollTo} from "./framebuffer.ts";
+import {
+	type Caret,
+	CellContext,
+	CellGrid,
+	drawGrid,
+	type Framebuffer,
+	invalidate,
+	requestFrame,
+	scrollTo,
+} from "./framebuffer.ts";
 import {isScriptedDocument, markScriptedDocument} from "./hints.ts";
-import {type ReflectSpec, getReflections, getInterface} from "./htmlreflection.ts";
-import {type Bitmap, registerReplacedContent, loadImageCodecs, MAX_IMAGE_PIXELS, createBitmap, unregisterReplacedContent, getNaturalWidth, getNaturalHeight, resolveImageURL, IMAGE_ACCEPT, readImageResponse, decodeImageOffThread} from "./images.ts";
+import {
+	getInterface,
+	getReflections,
+	type ReflectSpec,
+} from "./htmlreflection.ts";
+import {
+	type Bitmap,
+	createBitmap,
+	decodeImageOffThread,
+	getNaturalHeight,
+	getNaturalWidth,
+	IMAGE_ACCEPT,
+	loadImageCodecs,
+	MAX_IMAGE_PIXELS,
+	readImageResponse,
+	registerReplacedContent,
+	resolveImageURL,
+	unregisterReplacedContent,
+} from "./images.ts";
 import type {Layout} from "./layout.ts";
 import {PTYSession, type PTYSpawner} from "./pty.ts";
 import {rehomeClone} from "./realms.ts";
 import type {ResourceLoader} from "./resources.ts";
-import {_, _maybe, getObject, declareSealedParent, type internals, implementsInterface, type Step, declareSealedRoot, isSealed, type Slots, getSlots, rememberObject, getOwner, declareExtraSlots, defineFamilies, defineHiddenMember, superStep, declareExtraFlags, getSlotClass} from "./slots.ts";
-import {getStringWidth, toASCIILowercase, splitOnASCIIWhitespace, ASCII_WHITESPACE, trimASCIIWhitespace, getNextGraphemeBoundary, getPreviousGraphemeBoundary} from "./text.ts";
-import {queueMicrotask, setTimeout, clearTimeout} from "./timers.ts";
-import {getAttachedDocument, getHTMLLocalName, getNodeType, ELEMENT_NODE, getLocalName, getOwnerDocument, type AttachedDocument, XML_NAMESPACE, XMLNS_NAMESPACE, getRoot, DOCUMENT_NODE, hasAttributeByName, getAttributeValue, HTML_NAMESPACE, ATTRIBUTE_NODE, TEXT_NODE, CDATA_SECTION_NODE, ENTITY_REFERENCE_NODE, ENTITY_NODE, PROCESSING_INSTRUCTION_NODE, COMMENT_NODE, DOCUMENT_TYPE_NODE, DOCUMENT_FRAGMENT_NODE, NOTATION_NODE, nextInTree, isInclusiveAncestor, nextSlotsInTree, getAttributeByName, isHTMLDocument, getNamespace, MATHML_NAMESPACE, SVG_NAMESPACE, isElement, getDirectionality, isHTMLElementNamed, nodeContains, getElementChildren} from "./tree.ts";
-import {pxFromCells, getCellSize, UNIT_CELL, getImageCellSize, getDevicePixelRatio, type CellSizeSetting, type PixelRatioSetting} from "./units.ts";
+import {
+	_,
+	_maybe,
+	declareExtraFlags,
+	declareExtraSlots,
+	declareSealedParent,
+	declareSealedRoot,
+	defineFamilies,
+	defineHiddenMember,
+	getObject,
+	getOwner,
+	getSlotClass,
+	getSlots,
+	implementsInterface,
+	type internals,
+	isSealed,
+	rememberObject,
+	type Slots,
+	type Step,
+	superStep,
+} from "./slots.ts";
+import {
+	ASCII_WHITESPACE,
+	getNextGraphemeBoundary,
+	getPreviousGraphemeBoundary,
+	getStringWidth,
+	splitOnASCIIWhitespace,
+	toASCIILowercase,
+	trimASCIIWhitespace,
+} from "./text.ts";
+import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
+import {
+	type AttachedDocument,
+	ATTRIBUTE_NODE,
+	CDATA_SECTION_NODE,
+	COMMENT_NODE,
+	DOCUMENT_FRAGMENT_NODE,
+	DOCUMENT_NODE,
+	DOCUMENT_TYPE_NODE,
+	ELEMENT_NODE,
+	ENTITY_NODE,
+	ENTITY_REFERENCE_NODE,
+	getAttachedDocument,
+	getAttributeByName,
+	getAttributeValue,
+	getDirectionality,
+	getElementChildren,
+	getHTMLLocalName,
+	getLocalName,
+	getNamespace,
+	getNodeType,
+	getOwnerDocument,
+	getRoot,
+	hasAttributeByName,
+	HTML_NAMESPACE,
+	isElement,
+	isHTMLDocument,
+	isHTMLElementNamed,
+	isInclusiveAncestor,
+	MATHML_NAMESPACE,
+	nextInTree,
+	nextSlotsInTree,
+	nodeContains,
+	NOTATION_NODE,
+	PROCESSING_INSTRUCTION_NODE,
+	SVG_NAMESPACE,
+	TEXT_NODE,
+	XML_NAMESPACE,
+	XMLNS_NAMESPACE,
+} from "./tree.ts";
+import {
+	type CellSizeSetting,
+	getCellSize,
+	getDevicePixelRatio,
+	getImageCellSize,
+	type PixelRatioSetting,
+	pxFromCells,
+	UNIT_CELL,
+} from "./units.ts";
 import type {DefaultColors} from "./vt.ts";
-import {seal, getFunctionRealm, type Realm, getDocumentRealm, runInRealm, hasRealms, placeInRealm, getActiveRealm, createDocumentIn, forgetClasses, findRuntimeTypes, getCallerRealm, getIncumbentRealm, getInterfaceName} from "./webidl.ts";
+import {
+	createDocumentIn,
+	findRuntimeTypes,
+	forgetClasses,
+	getActiveRealm,
+	getCallerRealm,
+	getDocumentRealm,
+	getFunctionRealm,
+	getIncumbentRealm,
+	getInterfaceName,
+	hasRealms,
+	placeInRealm,
+	type Realm,
+	runInRealm,
+	seal,
+} from "./webidl.ts";
 import * as Parse5 from "parse5";
 
 // A document nothing draws has no cascade, and its elements no values.
@@ -5735,12 +5963,24 @@ const pendingMutationObservers = new Set<MutationObserver>();
 // The list turns over every checkpoint.
 const transientNodes: Node[] = [];
 
+let notifyMutationObservers: () => void = () => {};
+
+/** What the microtask runs: it fires events too, which the DOM dispatches. */
+function setMutationObserverNotifier(notify: () => void): void {
+	notifyMutationObservers = notify;
+}
+
+function runMutationObserverMicrotask(): void {
+	mutationObserverMicrotaskQueued = false;
+	notifyMutationObservers();
+}
+
 function queueMutationObserverMicrotask(): void {
 	if (mutationObserverMicrotaskQueued) {
 		return;
 	}
 	mutationObserverMicrotaskQueued = true;
-	queueMicrotask(notifyMutationObservers);
+	queueMicrotask(runMutationObserverMicrotask);
 }
 
 // slotchange is signalled here rather than fired. The spec fires it from
@@ -5750,8 +5990,7 @@ const signalSlots: HTMLSlotElement[] = [];
 
 // Runs as a microtask, so a script sees the records for everything it
 // did before yielding, in one callback per observer.
-function notifyMutationObservers(): void {
-	mutationObserverMicrotaskQueued = false;
+setMutationObserverNotifier(() => {
 	const notifySet = [...pendingMutationObservers];
 	pendingMutationObservers.clear();
 	const signalSet = signalSlots.splice(0, signalSlots.length);
@@ -5790,7 +6029,7 @@ function notifyMutationObservers(): void {
 		);
 		dispatch(slot, event);
 	}
-}
+});
 
 function getRegisteredObserverList(node: Node): RegisteredObserver[] {
 	const nodeSlots = _(node);
@@ -30242,7 +30481,10 @@ export function clearHighlights(document: globalThis.Document): void {
 const highlightsByRange = new WeakMap<AbstractRange, Set<Highlight>>();
 let highlightedRangesEver = 0;
 
-export function joinHighlight(range: AbstractRange, highlight: Highlight): void {
+export function joinHighlight(
+	range: AbstractRange,
+	highlight: Highlight,
+): void {
 	let highlights = highlightsByRange.get(range);
 	if (highlights === undefined) {
 		highlights = new Set<Highlight>();
@@ -30252,7 +30494,10 @@ export function joinHighlight(range: AbstractRange, highlight: Highlight): void 
 	highlightedRangesEver++;
 }
 
-export function leaveHighlight(range: AbstractRange, highlight: Highlight): void {
+export function leaveHighlight(
+	range: AbstractRange,
+	highlight: Highlight,
+): void {
 	highlightsByRange.get(range)?.delete(highlight);
 }
 
