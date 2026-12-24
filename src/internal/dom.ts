@@ -104,18 +104,16 @@ import {
 } from "./dom/inputvalues.ts";
 import {
 	addTransientObservers,
+	IntersectionObserver,
 	MutationObserver,
 	type MutationRecord,
+	observeTarget,
 	pendingMutationObservers,
 	queueMutationObserverMicrotask,
 	queueMutationRecord,
 	removeTransientObservers,
 	setMutationObserverNotifier,
 	transientNodes,
-} from "./dom/mutations.ts";
-import {
-	IntersectionObserver,
-	observeTarget,
 	unobserveTarget,
 } from "./dom/observers.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";

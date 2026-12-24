@@ -182,7 +182,7 @@ import {
 import {constructInternal} from "./dom/conversions.ts";
 import {TransitionEvent} from "./dom/events.ts";
 import {getHighlightRegistry} from "./dom/highlights.ts";
-import {releaseRemovedNodes} from "./dom/mutations.ts";
+import {releaseRemovedNodes} from "./dom/observers.ts";
 import {LINE_STYLES, type LineStyle} from "./framebuffer.ts";
 import {
 	getPresentationalHints,

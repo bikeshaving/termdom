@@ -108,10 +108,11 @@ import {
 } from "./events.ts";
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./geometry.ts";
 import {Highlight, HighlightRegistry} from "./highlights.ts";
-import {MutationObserver, MutationRecord} from "./mutations.ts";
 import {
 	IntersectionObserver,
 	IntersectionObserverEntry,
+	MutationObserver,
+	MutationRecord,
 	ResizeObserver,
 	ResizeObserverEntry,
 	ResizeObserverSize,
