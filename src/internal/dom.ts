@@ -2,10 +2,11 @@ import {WINDOW_EVENT_HANDLERS, GLOBAL_EVENT_HANDLERS, HTML_TAG_INTERFACES, ARIA_
 import {CanvasRenderingContext2D, CanvasCellGridContext, registerDrawable, createContext2D, createCellGridContext, clearCanvasText, resetContextState, getCanvasText, createImageBitmapFrom, ImageBitmap, ImageData} from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
+import {HTMLCollection, LiveList, NodeList, anyAttribute, createChildNodeList, createMatchingHTMLCollection, createStaticNodeList, createTagNameCollection, createTagNameNSCollection, defineListProperties, ensureList, getChildNodeArray, getCollectionCache, getDescendantElements, initLiveList} from "./dom/collections.ts";
 import {constructInternal, toDictionary, toLong, toUnsignedLong, toShort, toUnsignedShort, internalConstruction, toDouble, callInRealm, toStringSequence, toStringSequenceStrict} from "./dom/conversions.ts";
 import {DataTransfer, FileList, DataTransferItem, DataTransferItemList} from "./dom/datatransfer.ts";
 import {indexSizeError, domError, hierarchyRequestError, notFoundError, type DOMException} from "./dom/errors.ts";
-import {AT_TARGET, AnimationEvent, BUBBLING_PHASE, BeforeUnloadEvent, CAPTURING_PHASE, CloseEvent, CustomEvent, ErrorEvent, Event, FetchEvent, HashChangeEvent, MessageEvent, NONE, NO_PATH, PTYClipboardReadEvent, PTYEmbedEvent, PopStateEvent, PromiseRejectionEvent, RuntimeEvent, SecurityPolicyViolationEvent, StorageEvent, TransitionEvent, setCanceledFlag} from "./dom/events.ts";
+import {Event, CustomEvent, FetchEvent, PTYEmbedEvent, BeforeUnloadEvent, HashChangeEvent, MessageEvent, StorageEvent, ErrorEvent, setCanceledFlag, NO_PATH, RuntimeEvent, AT_TARGET, CAPTURING_PHASE, BUBBLING_PHASE, NONE, CloseEvent, PTYClipboardReadEvent, PopStateEvent, AnimationEvent, PromiseRejectionEvent, SecurityPolicyViolationEvent, TransitionEvent} from "./dom/events.ts";
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./dom/geometry.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";
 import {NodeIterator, shadowIncludingInclusiveDescendants, shadowIncludingInclusiveDescendantSlots, descendants, inclusiveDescendants, TreeWalker, NodeFilter} from "./dom/walkers.ts";
@@ -22,7 +23,7 @@ import type {ResourceLoader} from "./resources.ts";
 import {_, _maybe, getObject, declareSealedParent, type internals, implementsInterface, type Step, declareSealedRoot, isSealed, type Slots, getSlots, rememberObject, getOwner, declareExtraSlots, defineFamilies, defineHiddenMember, superStep, declareExtraFlags, getSlotClass} from "./slots.ts";
 import {getStringWidth, getPreviousGraphemeBoundary, getNextGraphemeBoundary, toASCIILowercase, splitOnASCIIWhitespace, ASCII_WHITESPACE, trimASCIIWhitespace} from "./text.ts";
 import {queueMicrotask, setTimeout, clearTimeout} from "./timers.ts";
-import {getAttachedDocument, getHTMLLocalName, getNodeType, ELEMENT_NODE, getLocalName, getOwnerDocument, isHTMLElementNamed, type AttachedDocument, XML_NAMESPACE, XMLNS_NAMESPACE, getRoot, DOCUMENT_NODE, hasAttributeByName, getAttributeValue, HTML_NAMESPACE, ATTRIBUTE_NODE, TEXT_NODE, CDATA_SECTION_NODE, ENTITY_REFERENCE_NODE, ENTITY_NODE, PROCESSING_INSTRUCTION_NODE, COMMENT_NODE, DOCUMENT_TYPE_NODE, DOCUMENT_FRAGMENT_NODE, NOTATION_NODE, nextInTree, isInclusiveAncestor, nextSlotsInTree, getNamespace, getAttributeByName, isHTMLDocument, MATHML_NAMESPACE, SVG_NAMESPACE, isElement, getDirectionality, nodeContains, getElementChildren} from "./tree.ts";
+import {getAttachedDocument, getHTMLLocalName, getNodeType, ELEMENT_NODE, getLocalName, getOwnerDocument, isHTMLElementNamed, type AttachedDocument, XML_NAMESPACE, XMLNS_NAMESPACE, getRoot, DOCUMENT_NODE, hasAttributeByName, getAttributeValue, HTML_NAMESPACE, ATTRIBUTE_NODE, TEXT_NODE, CDATA_SECTION_NODE, ENTITY_REFERENCE_NODE, ENTITY_NODE, PROCESSING_INSTRUCTION_NODE, COMMENT_NODE, DOCUMENT_TYPE_NODE, DOCUMENT_FRAGMENT_NODE, NOTATION_NODE, nextInTree, isInclusiveAncestor, nextSlotsInTree, getAttributeByName, isHTMLDocument, getNamespace, MATHML_NAMESPACE, SVG_NAMESPACE, isElement, getDirectionality, nodeContains, getElementChildren} from "./tree.ts";
 import {pxFromCells, getCellSize, UNIT_CELL, getImageCellSize, getDevicePixelRatio, type CellSizeSetting, type PixelRatioSetting} from "./units.ts";
 import type {DefaultColors} from "./vt.ts";
 import {seal, getFunctionRealm, type Realm, getDocumentRealm, runInRealm, hasRealms, placeInRealm, getActiveRealm, createDocumentIn, forgetClasses, findRuntimeTypes, getCallerRealm, getIncumbentRealm, getInterfaceName} from "./webidl.ts";
@@ -4421,7 +4422,7 @@ function getEventTargetDocument(target: EventTarget): Document | null {
 	return null;
 }
 
-interface LiveCollection {
+export interface LiveCollection {
 	_sync(): void;
 	_childrenChangedSteps(
 		point: Node,
@@ -4429,39 +4430,6 @@ interface LiveCollection {
 		added: boolean,
 	): void;
 	_attributeSync(element: Element, localName: string): void;
-}
-
-// A collection's indexed and named properties are own properties rather
-// than proxy traps, so they are observable without reading the
-// collection. So once a collection has been read, every relevant change
-// must notify it, and each collection updates as cheaply as it can. A
-// collection listing what one node contains registers in that node's
-// liveLists. A collection whose members can be anywhere in the document
-// (a form's controls, for example) registers in the document's
-// documentWideLists.
-
-function registerLiveCollection(collection: LiveCollection, owner: Node): void {
-	const ownerSlots = _(owner);
-	_(ownerSlots.document).extra.heldLists = true;
-	const held = ownerSlots.liveLists;
-	if (held === null) {
-		ownerSlots.liveLists = new Set([collection]);
-	} else {
-		held.add(collection);
-	}
-}
-
-function registerDocumentWide(
-	collection: LiveCollection,
-	document: Document,
-): void {
-	const documentSlots = _(document);
-	const held = documentSlots.extra.documentWideLists;
-	if (held === null) {
-		documentSlots.extra.documentWideLists = new Set([collection]);
-	} else {
-		held.add(collection);
-	}
 }
 
 // Walking the change's inclusive ancestors reaches exactly the
@@ -5650,17 +5618,6 @@ function noteFlatParentChange(node: Node): void {
 	}
 }
 
-function getChildNodeArray(parent: Node): Node[] {
-	const nodes: Node[] = [];
-	for (let nodeSlots = _(parent).firstChild;
-		nodeSlots !== null;
-		nodeSlots = nodeSlots.next) {
-		const node = getObject(nodeSlots);
-		nodes.push(node);
-	}
-	return nodes;
-}
-
 function appendNode(node: Node, parent: Node): Node {
 	return preInsert(node, parent, null);
 }
@@ -6566,8 +6523,6 @@ function queueTreeMutationRecord(
 	);
 }
 
-const anyAttribute = Symbol("any attribute");
-
 // Copies an internal base's methods onto an interface's prototype, where
 // the interface does not define its own, so the base shares its code
 // without standing in the interface's prototype chain.
@@ -6594,7 +6549,7 @@ function shareMethods(
 // collection. The own properties themselves (which indices and names are
 // defined) are what a change resynchronizes, because they are observable
 // without a read.
-interface LiveListSlots {
+export interface LiveListSlots {
 	items: Node[];
 	defined: number;
 	registered: Node | null;
@@ -6618,372 +6573,6 @@ interface LiveListSlots {
 	_attributeSync(element: Element, localName: string): void;
 }
 
-export interface LiveList {
-	readonly [internals]: LiveListSlots;
-}
-
-// The methods every live list shares. It is never in a prototype chain,
-// where a page would see it: shareMethods() copies its methods onto each
-// list interface.
-export abstract class LiveList implements LiveCollection {
-	abstract _listMembers(): Node[];
-
-	_listNames(_items: Node[]): Map<string, Node> | null {
-		return null;
-	}
-
-	// The members the changed nodes carry, if the collection can determine
-	// that from those nodes alone and knows its named properties did not
-	// move. Null if the list has to be recomputed to find out.
-	_changedMembers(
-		this: Slots<LiveList>,
-		changed: readonly Node[],
-	): Node[] | null {
-		const member = this.childMember;
-		if (member === null) {
-			return null;
-		}
-		const members: Node[] = [];
-		for (const node of changed) {
-			if (member(node)) {
-				members.push(node);
-			}
-		}
-		return members;
-	}
-
-	// The list cannot tell its members moved, because a splice moves them
-	// within the one array the collection holds.
-	_membersMoved(): void {}
-
-	_sync(this: Slots<LiveList>): void {
-		const slots = this;
-		if (slots.registered === null) {
-			return;
-		}
-		if (slots.documentWide) {
-			dropList(getOwner(this));
-			return;
-		}
-		recomputeList(getOwner(this));
-	}
-
-	// A collection over one node's children is unaffected by a change to
-	// some other node's children. A collection that can tell what the changed
-	// nodes carry is unaffected if they carry none of its members. In both
-	// cases the list stays. Members the change carried are spliced in or out
-	// if the collection can place them, which costs proportional to what
-	// moved rather than the tree size. Otherwise the list is recomputed,
-	// except for a document-wide list, which is dropped and recomputed on the
-	// next read, because a document sees far more changes than reads of such
-	// a list.
-	_childrenChangedSteps(
-		this: Slots<LiveList>,
-		point: Node,
-		changed: readonly Node[] | null,
-		added: boolean,
-	): void {
-		const slots = this;
-		if (slots.registered === null) {
-			return;
-		}
-		if (slots.documentWide) {
-			dropList(getOwner(this));
-			return;
-		}
-		if (slots.exact) {
-			if (slots.childMember !== null && point !== slots.owner) {
-				return;
-			}
-			if (changed !== null) {
-				const members = slots._changedMembers(changed);
-				if (
-					members !== null &&
-					splice(getOwner(this), point, changed, members, added)
-				) {
-					return;
-				}
-			}
-		}
-		recomputeList(getOwner(this));
-	}
-
-	// A list that reads none of the element's attributes is unaffected.
-	_attributeSync(
-		this: Slots<LiveList>,
-		_element: Element,
-		localName: string,
-	): void {
-		const slots = this;
-		const watched = slots.watched;
-		if (watched === localName || watched === anyAttribute) {
-			slots._sync();
-		}
-	}
-}
-
-// The fields a live list starts with. Each list interface calls this
-// where it would call a base class constructor. childMember: the list
-// draws only from the owner's direct children, so a change anywhere
-// deeper in the owner's tree leaves it untouched, and the children a
-// change carries are exactly the members it carries. watched: the
-// attribute the list reads, `anyAttribute` if it reads any, null if
-// none. wide: the members come from anywhere in the document rather
-// than from under the owner.
-function initLiveList(
-	list: LiveList,
-	live: boolean,
-	owner: Node | null = null,
-	childMember: ((node: Node) => boolean) | null = null,
-	watched: string | symbol | null = null,
-	wide = false,
-): void {
-	const listSlots = _(list);
-	listSlots.items = [];
-	listSlots.defined = 0;
-	listSlots.registered = null;
-	listSlots.exact = false;
-	listSlots.names = [];
-	listSlots.live = live;
-	listSlots.owner = owner;
-	listSlots.childMember = childMember;
-	listSlots.watched = watched;
-	listSlots.documentWide = wide;
-}
-
-// The own properties stay defined. An index reads through to the list
-// the next read computes, and that read fixes the count.
-function dropList(list: LiveList): void {
-	const listSlots = _(list);
-	if (!listSlots.exact) {
-		return;
-	}
-	listSlots.exact = false;
-	listSlots._membersMoved();
-}
-
-function recomputeList(list: LiveList): void {
-	const listSlots = _(list);
-	listSlots.items = listSlots._listMembers();
-	listSlots.exact = true;
-	listSlots._membersMoved();
-	defineListProperties(list);
-}
-
-// Returns whether the members' position could be determined from the
-// change alone. Arriving members go where the sibling they were placed
-// before is. Members placed last among their parent's children go after
-// every member the list holds, as long as the last of those is under that
-// parent. Any other case requires asking the tree. Leaving members are
-// contiguous, so finding the first locates the run.
-function splice(
-	list: LiveList,
-	point: Node,
-	changed: readonly Node[],
-	members: readonly Node[],
-	added: boolean,
-): boolean {
-	const listSlots = _(list);
-	const items = listSlots.items;
-	if (members.length === 0) {
-		return true;
-	}
-	if (added) {
-		const next = getObject(_(changed[changed.length - 1]).next);
-		if (next !== null) {
-			const at = items.indexOf(next);
-			if (at === -1) {
-				return false;
-			}
-			// One member at a time. A change can carry any number of nodes, and
-			// a spread would put them all in an argument list.
-			const rest = items.splice(at);
-			for (const member of members) {
-				items.push(member);
-			}
-			for (const node of rest) {
-				items.push(node);
-			}
-		} else {
-			const last = items[items.length - 1];
-			if (last !== undefined && !isInclusiveAncestor(point, last)) {
-				return false;
-			}
-			for (const member of members) {
-				items.push(member);
-			}
-		}
-	} else {
-		const at = items.indexOf(members[0]);
-		if (at === -1) {
-			return false;
-		}
-		for (let i = 1; i < members.length; i++) {
-			if (items[at + i] !== members[i]) {
-				return false;
-			}
-		}
-		items.splice(at, members.length);
-	}
-	listSlots._membersMoved();
-	defineIndices(list, items.length);
-	return true;
-}
-
-function defineIndices(list: LiveList, length: number): void {
-	const indexed = list as unknown as Record<number | string, unknown>;
-	const listSlots = _(list);
-	for (let index = listSlots.defined; index < length; index++) {
-		const at = index;
-		Object.defineProperty(indexed, at, {
-			// Calls the recompute through the captured method, not through the
-			// prototype. A caller may replace the prototype, and an indexed
-			// property must survive that.
-			get(): unknown {
-				return ensureList(list)[at] ?? undefined;
-			},
-			enumerable: true,
-			configurable: true,
-		});
-	}
-	for (let index = length; index < listSlots.defined; index++) {
-		delete indexed[index];
-	}
-	listSlots.defined = length;
-}
-
-// A name that is an array index, `0` to `4294967294` spelled as a
-// number, is an index of the list, so no member's id or name claims it.
-function isArrayIndex(name: string): boolean {
-	return /^(?:0|[1-9]\d{0,9})$/.test(name) && Number(name) < 4294967295;
-}
-
-function defineListProperties(list: LiveList): void {
-	const listSlots = _(list);
-	const items = listSlots.items;
-	const record = list as unknown as Record<number | string, unknown>;
-	defineIndices(list, items.length);
-	for (const name of listSlots.names) {
-		delete record[name];
-	}
-	listSlots.names = [];
-	const named = listSlots._listNames(items);
-	if (named !== null) {
-		for (const [name, node] of named) {
-			if (
-				name === "" ||
-				isArrayIndex(name) ||
-				Object.prototype.hasOwnProperty.call(list, name)
-			) {
-				continue;
-			}
-			if (name in (list.constructor as {prototype: object}).prototype) {
-				continue;
-			}
-			listSlots.names.push(name);
-			Object.defineProperty(record, name, {
-				value: node,
-				enumerable: false,
-				configurable: true,
-				writable: false,
-			});
-		}
-	}
-}
-
-// The indices a collection defines are observable without reading it, so
-// this runs when the collection is created rather than on first read.
-function ensureList(list: LiveList): Node[] {
-	const listSlots = _(list);
-	if (!listSlots.live) {
-		if (!listSlots.exact) {
-			recomputeList(list);
-		}
-		return listSlots.items;
-	}
-	const owner = listSlots.owner;
-	if (owner === null) {
-		// A list with nowhere to register is never notified of changes, so it
-		// keeps only what it computes for this read.
-		recomputeList(list);
-		return listSlots.items;
-	}
-	if (listSlots.documentWide) {
-		// A list's document is the one its owner belongs to. Adopting the owner
-		// moves the list to the other document.
-		const document = _(owner).document;
-		const registered = listSlots.registered as Document | null;
-		if (registered !== document) {
-			if (registered !== null) {
-				_(registered).extra.documentWideLists?.delete(list);
-			}
-			listSlots.registered = document;
-			registerDocumentWide(list, document);
-		}
-	} else if (listSlots.registered === null) {
-		listSlots.registered = owner;
-		registerLiveCollection(list, owner);
-	}
-	if (!listSlots.exact) {
-		recomputeList(list);
-	}
-	return listSlots.items;
-}
-
-export interface NodeListSlots extends LiveListSlots {
-	compute: () => Node[];
-	_listMembers: Step<NodeList["_listMembers"]>;
-}
-
-export interface NodeList extends LiveList {
-	readonly [internals]: NodeListSlots;
-}
-
-export class NodeList {
-	[index: number]: globalThis.Node;
-	declare [Symbol.iterator]: () => ArrayIterator<globalThis.Node>;
-	declare forEach: (
-		callback: (
-			node: globalThis.Node,
-			index: number,
-			list: globalThis.NodeList,
-		) => void,
-		thisArg?: any,
-	) => void;
-
-	declare keys: () => ArrayIterator<number>;
-	declare values: () => ArrayIterator<globalThis.Node>;
-	declare entries: () => ArrayIterator<[number, globalThis.Node]>;
-	constructor(
-		compute: () => Node[],
-		live: boolean,
-		owner: Node | null = null,
-		childMember: ((node: Node) => boolean) | null = null,
-		watched: string | symbol | null = null,
-		wide = false,
-	) {
-		seal(this, new.target, NodeList);
-		initLiveList(this, live, owner, childMember, watched, wide);
-		_(this).compute = compute;
-	}
-
-	get length(): number {
-		return ensureList(this).length;
-	}
-
-	item(index: number): globalThis.Node | null {
-		const items = ensureList(this);
-		const at = toUnsignedLong(index);
-		return at < items.length ? (items[at] as unknown as globalThis.Node) : null;
-	}
-
-	_listMembers(this: Slots<NodeList>): Node[] {
-		return this.compute();
-	}
-}
-
-declareSealedRoot(NodeList);
-
 shareMethods(NodeList, LiveList);
 
 // lib.dom's NodeListOf: the members are known, so `item` never returns
@@ -7004,7 +6593,7 @@ export interface NodeListOf<T extends globalThis.Node> extends NodeList {
 // A collection that selects by a test per element, as getElementsBy*
 // do, keeps the test, so an attribute change checks the one element it
 // touched instead of walking the tree again.
-interface HTMLCollectionSlots extends LiveListSlots {
+export interface HTMLCollectionSlots extends LiveListSlots {
 	compute: () => Element[];
 	root?: Node;
 	matches?: (element: Element) => boolean;
@@ -7015,134 +6604,6 @@ interface HTMLCollectionSlots extends LiveListSlots {
 	_attributeSync: Step<HTMLCollection["_attributeSync"]>;
 	_membersMoved: Step<HTMLCollection["_membersMoved"]>;
 }
-
-export interface HTMLCollection extends LiveList {
-	readonly [internals]: HTMLCollectionSlots;
-}
-
-export class HTMLCollection {
-	[index: number]: Element;
-	declare [Symbol.iterator]: () => ArrayIterator<Element>;
-
-	constructor(
-		compute: () => Element[],
-		owner: Node | null = null,
-		childMember: ((node: Node) => boolean) | null = null,
-		watched: string | symbol | null = null,
-		wide = false,
-	) {
-		seal(this, new.target, HTMLCollection);
-		initLiveList(this, true, owner, childMember, watched, wide);
-		_(this).compute = compute;
-	}
-
-	get length(): number {
-		return ensureList(this).length;
-	}
-
-	item(index: number): Element | null {
-		const items = ensureList(this);
-		const at = toUnsignedLong(index);
-		return at < items.length ? (items[at] as Element) : null;
-	}
-
-	namedItem(name: string): Element | null {
-		if (name === "") {
-			return null;
-		}
-		const key = String(name);
-		for (const item of ensureList(this)) {
-			const element = item as Element;
-			if (getAttributeValue(element, "id") === key) {
-				return element;
-			}
-			if (
-				getNamespace(element) === HTML_NAMESPACE &&
-				getAttributeValue(element, "name") === key
-			) {
-				return element;
-			}
-		}
-		return null;
-	}
-
-	_listMembers(this: Slots<HTMLCollection>): Node[] {
-		return this.compute();
-	}
-
-	_changedMembers(
-		this: Slots<HTMLCollection>,
-		changed: readonly Node[],
-	): Node[] | null {
-		const matches = this.matches;
-		if (matches !== undefined) {
-			return matchingChangedMembers(matches, changed);
-		}
-		const members = LiveList.prototype._changedMembers.call(this, changed);
-		if (members === null || isNameless(members)) {
-			return members;
-		}
-		return null;
-	}
-
-	_listNames(items: Node[]): Map<string, Node> {
-		const named = new Map<string, Node>();
-		for (const item of items) {
-			const element = item as Element;
-			const id = getAttributeValue(element, "id");
-			if (id !== null && id !== "" && !named.has(id)) {
-				named.set(id, element);
-			}
-			if (getNamespace(element) === HTML_NAMESPACE) {
-				const name = getAttributeValue(element, "name");
-				if (name !== null && name !== "" && !named.has(name)) {
-					named.set(name, element);
-				}
-			}
-		}
-		return named;
-	}
-
-	// A collection is addressable by the id and name of its members, so a
-	// change to either moves its named properties. No collection here selects
-	// members by id or name, so the members stay and only the names are
-	// rebuilt.
-	_attributeSync(
-		this: Slots<HTMLCollection>,
-		element: Element,
-		localName: string,
-	): void {
-		const slots = this;
-		const matches = slots.matches;
-		if (matches !== undefined && localName === slots.watched) {
-			matchingAttributeSync(getOwner(this), matches, element);
-			return;
-		}
-		if (localName !== "id" && localName !== "name") {
-			LiveList.prototype._attributeSync.call(this, element, localName);
-			return;
-		}
-		if (
-			slots.childMember !== null && getObject(_(element).parent) !== slots.owner
-		) {
-			return;
-		}
-		if (slots.documentWide) {
-			dropList(getOwner(this));
-		} else if (slots.exact) {
-			defineListProperties(getOwner(this));
-		}
-	}
-
-	_membersMoved(this: Slots<HTMLCollection>): void {
-		const slots = this;
-		if (slots.members !== undefined) {
-			slots.members = null;
-		}
-	}
-}
-
-declareSealedRoot(HTMLCollection);
 
 shareMethods(HTMLCollection, LiveList);
 
@@ -7164,182 +6625,6 @@ export interface HTMLCollectionOf<T>
 function live<T extends LiveList>(list: T): T {
 	ensureList(list);
 	return list;
-}
-
-function createChildNodeList(node: Node): NodeList {
-	const list =
-		new NodeList(() => getChildNodeArray(node), true, node, () => true);
-	ensureList(list);
-	return list;
-}
-
-export function createStaticNodeList(nodes: Node[]): NodeList {
-	const list = new NodeList(() => nodes, false);
-	ensureList(list);
-	return list;
-}
-
-// Keyed by kind and name, so identity is stable across calls. Document
-// collections use their bare kind, which has no colon; the other keys
-// start with a prefix and a colon.
-function getCollectionCache(node: Node): Map<string, HTMLCollection> {
-	const slots = _(node);
-	let cache = slots.collectionCaches;
-	if (cache === undefined) {
-		cache = new Map();
-		slots.collectionCaches = cache;
-	}
-	return cache;
-}
-
-// A name belongs to the first member in tree order that carries it,
-// which depends on the whole list. So a collection splices members in and
-// out only when no name is affected.
-function isNameless(members: readonly Node[]): boolean {
-	for (const member of members) {
-		if (getNodeType(member) !== ELEMENT_NODE) {
-			continue;
-		}
-		for (const attribute of _((member as Element)).attributeList) {
-			const name = attribute.extra.localName;
-			if (name === "id" || name === "name") {
-				return false;
-			}
-		}
-	}
-	return true;
-}
-
-// watched: the attribute the test reads, if any.
-function createMatchingHTMLCollection(
-	root: Node,
-	watched: string | null,
-	matches: (element: Element) => boolean,
-): HTMLCollection {
-	const collection = new HTMLCollection(() => {
-		const found: Element[] = [];
-		for (const element of getDescendantElements(root, [])) {
-			if (matches(element)) {
-				found.push(element);
-			}
-		}
-		return found;
-	}, root, null, watched);
-	const collectionSlots = _(collection);
-	collectionSlots.members = null;
-	collectionSlots.root = root;
-	collectionSlots.matches = matches;
-	return collection;
-}
-
-// Runs the test over the changed subtree rather than over the tree it
-// moved in or out of.
-function matchingChangedMembers(
-	matches: (element: Element) => boolean,
-	changed: readonly Node[],
-): Node[] | null {
-	const members: Node[] = [];
-	for (const node of changed) {
-		const elements = getNodeType(node) === ELEMENT_NODE
-			? getDescendantElements(node, [node as Element])
-			: getDescendantElements(node, []);
-		for (const element of elements) {
-			if (matches(element)) {
-				members.push(element);
-			}
-		}
-	}
-	return isNameless(members) ? members : null;
-}
-
-function matchingAttributeSync(
-	collection: HTMLCollection,
-	matches: (element: Element) => boolean,
-	element: Element,
-): void {
-	const items = computed(collection);
-	const collectionSlots = _(collection);
-	if (items !== null) {
-		let members = collectionSlots.members ?? null;
-		if (members === null) {
-			members = new Set(items);
-			collectionSlots.members = members;
-		}
-		if (
-			matches(element) === members.has(element) ||
-			!isInclusiveAncestor(collectionSlots.root!, element)
-		) {
-			return;
-		}
-	}
-	collectionSlots._sync();
-}
-
-function getDescendantElements(root: Node, into: Element[]): Element[] {
-	let current: Node | null = getObject(_(root).firstChild);
-	while (current !== null) {
-		if (getNodeType(current) === ELEMENT_NODE) {
-			into.push(current as Element);
-		}
-		current = nextInTree(current, root);
-	}
-	return into;
-}
-
-// Null if the tree has changed since the list was last computed.
-function computed(list: LiveList): Node[] | null {
-	const listSlots = _(list);
-	return listSlots.exact ? listSlots.items : null;
-}
-
-function createTagNameCollection(
-	root: Node,
-	qualifiedName: string,
-): HTMLCollection {
-	const cache = getCollectionCache(root);
-	const key = `tag:${qualifiedName}`;
-	let collection = cache.get(key);
-	if (collection === undefined) {
-		const lowered = toASCIILowercase(qualifiedName);
-		collection = createMatchingHTMLCollection(root, null, (element) => {
-			if (qualifiedName === "*") {
-				return true;
-			}
-			const elementSlots = _(element);
-			const name = elementSlots.prefix === null
-				? elementSlots.localName
-				: `${elementSlots.prefix}:${elementSlots.localName}`;
-			return elementSlots.namespace === HTML_NAMESPACE
-				? name === lowered
-				: name === qualifiedName;
-		});
-		ensureList(collection);
-		cache.set(key, collection);
-	}
-	return collection;
-}
-
-function createTagNameNSCollection(
-	root: Node,
-	namespace: string | null,
-	localName: string,
-): HTMLCollection {
-	const ns = namespace === "" || namespace == null ? null : String(namespace);
-	const cache = getCollectionCache(root);
-	const key = `tagns:${ns}:${localName}`;
-	let collection = cache.get(key);
-	if (collection === undefined) {
-		collection = createMatchingHTMLCollection(
-			root,
-			null,
-			(element) =>
-				(ns === "*" || _(element).namespace === ns) &&
-				(localName === "*" || _(element).localName === localName),
-		);
-		ensureList(collection);
-		cache.set(key, collection);
-	}
-	return collection;
 }
 
 // The one set every element without classes shares.
