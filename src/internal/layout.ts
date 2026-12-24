@@ -12102,33 +12102,19 @@ function hitTestContext(
 			)
 			: hit;
 	};
-	if (bucket) {
-		for (let i = bucket.pos.length - 1; i >= 0; i--) {
-			const hit = probeMember(bucket.pos[i]);
+	// Topmost first, the reverse of the order they paint in.
+	const probeMembers = (members: readonly Element[]): Element | null => {
+		for (let i = members.length - 1; i >= 0; i--) {
+			const hit = probeMember(members[i]);
 			if (hit) {
 				return hit;
 			}
 		}
-		for (let i = bucket.zero.length - 1; i >= 0; i--) {
-			const hit = probeMember(bucket.zero[i]);
-			if (hit) {
-				return hit;
-			}
-		}
-	}
-	const inFlow = hitTestInFlow(layout, root, x, y, true);
-	if (inFlow) {
-		return inFlow;
-	}
-	if (bucket) {
-		for (let i = bucket.neg.length - 1; i >= 0; i--) {
-			const hit = probeMember(bucket.neg[i]);
-			if (hit) {
-				return hit;
-			}
-		}
-	}
-	return null;
+		return null;
+	};
+	return (bucket && (probeMembers(bucket.pos) ?? probeMembers(bucket.zero))) ??
+		hitTestInFlow(layout, root, x, y, true) ??
+		(bucket && probeMembers(bucket.neg));
 }
 
 // Nothing outside layout may reason about processed text. Geometry

@@ -932,12 +932,12 @@ function deliverMouseReport(input: Input, {
 			);
 	};
 
-	if (wheelDeltaY !== null) {
-		const notCanceled = dispatchAsUserAgent(
+	const dispatchWheel = (delta: {deltaX?: number; deltaY?: number}): boolean =>
+		dispatchAsUserAgent(
 			hit,
 			constructInternal(() =>
 				new (getEventWindow(input, hit).WheelEvent)("wheel", {
-					deltaY: wheelDeltaY,
+					...delta,
 					deltaMode: 1,
 					...clientPoint(),
 					...getScreenPoint(input, x, y),
@@ -950,6 +950,9 @@ function deliverMouseReport(input: Input, {
 				}),
 			),
 		);
+
+	if (wheelDeltaY !== null) {
+		const notCanceled = dispatchWheel({deltaY: wheelDeltaY});
 		if (!notCanceled || sendToProgram()) {
 			return;
 		}
@@ -969,23 +972,7 @@ function deliverMouseReport(input: Input, {
 	}
 
 	if (wheelDeltaX !== null) {
-		const notCanceled = dispatchAsUserAgent(
-			hit,
-			constructInternal(() =>
-				new (getEventWindow(input, hit).WheelEvent)("wheel", {
-					deltaX: wheelDeltaX,
-					deltaMode: 1,
-					...clientPoint(),
-					...getScreenPoint(input, x, y),
-					shiftKey,
-					altKey,
-					ctrlKey,
-					bubbles: true,
-					cancelable: true,
-					composed: true,
-				}),
-			),
-		);
+		const notCanceled = dispatchWheel({deltaX: wheelDeltaX});
 		// The document never scrolls sideways, so a notch no box takes
 		// goes nowhere.
 		const scroller = notCanceled && !sendToProgram()
@@ -1244,21 +1231,8 @@ function deliverPaste(input: Input, text: string): void {
 		program.paste(text);
 		return;
 	}
-	const tag = getHTMLLocalName(target);
-	if (proceed && (tag === "input" || tag === "textarea")) {
-		const event = constructInternal(() =>
-			new (getEventWindow(input, target).InputEvent)("beforeinput", {
-				inputType: "insertFromPaste",
-				data: text,
-				bubbles: true,
-				composed: true,
-				cancelable: true,
-			}),
-		);
-		dispatchAsUserAgent(target, event);
-		runControlDefaultAction(target, event);
-	} else if (proceed) {
-		requestEditingInsert(target, "insertFromPaste", text);
+	if (proceed) {
+		insertText(input, target, text, "insertFromPaste");
 	}
 	requestRender(input.document);
 }
@@ -1989,15 +1963,20 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 	dispatchKeyup();
 }
 
-function insertText(input: Input, target: Element, text: string): void {
+function insertText(
+	input: Input,
+	target: Element,
+	text: string,
+	inputType: "insertFromPaste" | "insertText" = "insertText",
+): void {
 	const tag = getHTMLLocalName(target);
 	if (tag !== "input" && tag !== "textarea") {
-		requestEditingInsert(target, "insertText", text);
+		requestEditingInsert(target, inputType, text);
 		return;
 	}
 	const event = constructInternal(() =>
 		new (getEventWindow(input, target).InputEvent)("beforeinput", {
-			inputType: "insertText",
+			inputType,
 			data: text,
 			bubbles: true,
 			composed: true,

@@ -815,11 +815,12 @@ export function getPseudoStyleGroup<T extends object>(
 	return value;
 }
 
-function readUnsharedGroup<T extends object>(
+function readGroup<T extends object>(
 	element: Element,
 	group: StyleGroup<T>,
+	reads: Parameters<typeof beginStyleReads>[0],
 ): T {
-	const outer = beginStyleReads(UNRECORDED_READS);
+	const outer = beginStyleReads(reads);
 	let value: T;
 	try {
 		value = group.read(element);
@@ -829,24 +830,24 @@ function readUnsharedGroup<T extends object>(
 	return internGroup(group, value);
 }
 
+function readUnsharedGroup<T extends object>(
+	element: Element,
+	group: StyleGroup<T>,
+): T {
+	return readGroup(element, group, UNRECORDED_READS);
+}
+
 function readSharedGroup<T extends object>(
 	element: Element,
 	group: StyleGroup<T>,
 ): T {
-	const outer = beginStyleReads({
+	return readGroup(element, group, {
 		reads: null,
 		runStart: 0,
 		sharedElement: element,
 		sharedDepth: valueDepth,
 		sharedGroup: group.name,
 	});
-	let value: T;
-	try {
-		value = group.read(element);
-	} finally {
-		endStyleReads(outer);
-	}
-	return internGroup(group, value);
 }
 
 // Fields alike when they serialize alike, with NaN, the infinities and
