@@ -2,7 +2,8 @@ import {WINDOW_EVENT_HANDLERS, GLOBAL_EVENT_HANDLERS, HTML_TAG_INTERFACES, ARIA_
 import {CanvasRenderingContext2D, CanvasCellGridContext, registerDrawable, createContext2D, createCellGridContext, clearCanvasText, resetContextState, getCanvasText, createImageBitmapFrom, ImageBitmap, ImageData} from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {type DOMException, domError, hierarchyRequestError, indexSizeError, notFoundError} from "./dom/errors.ts";
+import {callInRealm, constructInternal, internalConstruction, toDictionary, toDouble, toLong, toShort, toStringSequence, toStringSequenceStrict, toUSVString, toUnsignedLong, toUnsignedShort} from "./dom/conversions.ts";
+import {indexSizeError, domError, hierarchyRequestError, notFoundError, type DOMException} from "./dom/errors.ts";
 import type {TerminalTransport, Exchange} from "./exchange.ts";
 import {defineFlags} from "./flags.ts";
 import {invalidate, CellContext, CellGrid, drawGrid, type Caret, type Framebuffer, requestFrame, scrollTo} from "./framebuffer.ts";
@@ -19,7 +20,7 @@ import {queueMicrotask, setTimeout, clearTimeout} from "./timers.ts";
 import {getAttachedDocument, getHTMLLocalName, getNodeType, ELEMENT_NODE, getLocalName, getOwnerDocument, isHTMLElementNamed, type AttachedDocument, XML_NAMESPACE, XMLNS_NAMESPACE, getRoot, DOCUMENT_NODE, hasAttributeByName, getAttributeValue, HTML_NAMESPACE, ATTRIBUTE_NODE, TEXT_NODE, CDATA_SECTION_NODE, ENTITY_REFERENCE_NODE, ENTITY_NODE, PROCESSING_INSTRUCTION_NODE, COMMENT_NODE, DOCUMENT_TYPE_NODE, DOCUMENT_FRAGMENT_NODE, NOTATION_NODE, nextInTree, isInclusiveAncestor, nextSlotsInTree, getNamespace, getAttributeByName, isHTMLDocument, MATHML_NAMESPACE, SVG_NAMESPACE, isElement, getDirectionality, nodeContains, getElementChildren, XLINK_NAMESPACE} from "./tree.ts";
 import {pxFromCells, getCellSize, UNIT_CELL, getImageCellSize, getDevicePixelRatio, type CellSizeSetting, type PixelRatioSetting} from "./units.ts";
 import type {DefaultColors} from "./vt.ts";
-import {seal, getFunctionRealm, type Realm, getDocumentRealm, runInRealm, applyInRealm, hasRealms, placeInRealm, getActiveRealm, createDocumentIn, forgetClasses, findRuntimeTypes, getCallerRealm, getIncumbentRealm, getInterfaceName} from "./webidl.ts";
+import {seal, getFunctionRealm, type Realm, getDocumentRealm, runInRealm, hasRealms, placeInRealm, getActiveRealm, createDocumentIn, forgetClasses, findRuntimeTypes, getCallerRealm, getIncumbentRealm, getInterfaceName} from "./webidl.ts";
 import * as Parse5 from "parse5";
 
 // A document nothing draws has no cascade, and its elements no values.
@@ -1124,17 +1125,6 @@ const LEGACY_EVENT_TYPES = new Map([
 	["transitionend", "webkitTransitionEnd"],
 ]);
 
-/** A dictionary argument per Web IDL: absent, null, or an object. */
-function toDictionary<T extends object>(value: unknown, what: string): T {
-	if (value == null) {
-		return {} as T;
-	}
-	if (typeof value !== "object" && typeof value !== "function") {
-		throw new TypeError(`${what} must be an object`);
-	}
-	return value as T;
-}
-
 // One accessor shared by every event and installed as an own property on
 // each. The interface declares isTrusted unforgeable, so it cannot live on
 // the prototype or be redefined.
@@ -1147,13 +1137,6 @@ const isTrustedProperty: PropertyDescriptor = {
 	enumerable: true,
 	configurable: false,
 };
-
-// The HTML element constructor is an author-facing algorithm: it looks
-// up which custom element definition `new.target` names and throws if
-// there is none. The tree's own creation path needs the same classes
-// without that check, and this flag tells the constructor which case it
-// is in. It also marks the events the engine fires itself.
-let internalConstruction = false;
 
 const RuntimeEvent = globalThis.Event;
 
@@ -2148,20 +2131,6 @@ export class BeforeUnloadEvent extends Event {
 	}
 }
 
-/**
- * Build one of this file's objects whose constructor authors cannot call,
- * or an event the engine fires.
- */
-export function constructInternal<T>(build: () => T): T {
-	const previous = internalConstruction;
-	internalConstruction = true;
-	try {
-		return build();
-	} finally {
-		internalConstruction = previous;
-	}
-}
-
 interface MessageEventInit<T = any> extends EventInit {
 	data?: T;
 	origin?: string;
@@ -2849,24 +2818,6 @@ interface WheelEventInit extends MouseEventInit {
 	deltaMode?: number;
 }
 
-/** Convert to a WebIDL long: truncate and wrap into 32 signed bits. */
-function toLong(value: unknown): number {
-	const number = Number(value);
-	if (!Number.isFinite(number)) {
-		return 0;
-	}
-	return Math.trunc(number) | 0;
-}
-
-/** Convert to a WebIDL double: any finite number; throw for the rest. */
-function toDouble(value: unknown): number {
-	const number = Number(value);
-	if (!Number.isFinite(number)) {
-		throw new TypeError("That value is not a finite double");
-	}
-	return number;
-}
-
 /** Convert an EventTarget? argument per Web IDL: null or an event target. */
 function toEventTarget(value: unknown): EventTarget | null {
 	if (value == null) {
@@ -3186,11 +3137,6 @@ export class MouseEvent extends UIEvent implements globalThis.MouseEvent {
 	}
 }
 
-/** Convert to a WebIDL short: the long, wrapped into 16 signed bits. */
-function toShort(value: unknown): number {
-	return (toLong(value) << 16) >> 16;
-}
-
 /** Fired when focus moves. relatedTarget is the element on the other side. */
 export class FocusEvent extends UIEvent {
 	constructor(type: string, eventInitDict: FocusEventInit = {}) {
@@ -3456,14 +3402,6 @@ export class InputEvent extends UIEvent {
 	getTargetRanges(): globalThis.StaticRange[] {
 		return [];
 	}
-}
-
-// WebIDL's USVString: a lone surrogate becomes U+FFFD.
-function toUSVString(value: unknown): string {
-	return String(value).replace(
-		/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
-		"\uFFFD",
-	);
 }
 
 interface SecurityPolicyViolation {
@@ -6376,16 +6314,6 @@ function callListener(
 	callInRealm(handleEvent as (event: Event) => void, callback, event);
 }
 
-// A callback runs in the realm it was made in, a frame's or the engine's,
-// and so does the work it starts, as HTML prepares to run a callback.
-function callInRealm<Args extends unknown[]>(
-	callback: (...args: Args) => unknown,
-	thisArg: unknown,
-	...args: Args
-): void {
-	applyInRealm(getFunctionRealm(callback), callback, thisArg, args);
-}
-
 // HTML's "report an exception": the document's window hears an error
 // event first, and a handler that cancels it has handled the error. An
 // unhandled one goes to the engine rendering the document, which owns
@@ -8360,19 +8288,6 @@ export function getRemovedNodes(
 		unknown as readonly globalThis.Node[];
 }
 
-/** Convert a sequence<DOMString> argument per Web IDL: anything iterable. */
-function toStringSequence(value: Iterable<string>): string[] {
-	if (
-		value === null ||
-		typeof value !== "object" ||
-		typeof (value as {[Symbol.iterator]?: unknown})[Symbol.iterator] !==
-		"function"
-	) {
-		throw new TypeError("That is not a sequence of strings");
-	}
-	return [...value].map((entry) => String(entry));
-}
-
 export interface MutationObserverSlots {
 	callback: MutationCallback;
 	// Held strongly. Each node's registered observer list holds MutationObserver
@@ -9269,22 +9184,6 @@ export interface HTMLCollectionOf<T>
 	namedItem(name: string): T | null;
 	[index: number]: T;
 	[Symbol.iterator](): ArrayIterator<T>;
-}
-
-function toUnsignedLong(value: unknown): number {
-	const number = Number(value);
-	if (!Number.isFinite(number)) {
-		return 0;
-	}
-	const truncated = Math.trunc(number);
-	return ((truncated % 4294967296) + 4294967296) % 4294967296;
-}
-
-/**
- * Convert to a WebIDL unsigned short: the unsigned long, wrapped into 16 bits.
- */
-function toUnsignedShort(value: unknown): number {
-	return toUnsignedLong(value) % 65536;
 }
 
 // A collection's indexed properties are defined when it first computes
@@ -14146,21 +14045,6 @@ function isConstructor(value: unknown): boolean {
 	} catch (_err) {
 		return false;
 	}
-}
-
-function toStringSequenceStrict(value: unknown, what: string): string[] {
-	if (value === null || typeof value !== "object") {
-		throw new TypeError(`${what} is not a list`);
-	}
-	const iterator = (value as Iterable<unknown>)[Symbol.iterator];
-	if (typeof iterator !== "function") {
-		throw new TypeError(`${what} is not a list`);
-	}
-	const strings: string[] = [];
-	for (const entry of value as Iterable<unknown>) {
-		strings.push(String(entry));
-	}
-	return strings;
 }
 
 function toCallback(

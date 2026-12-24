@@ -8,15 +8,8 @@
  */
 
 import {getWhiteSpace} from "./cssom.ts";
-import {
-	appendChildNode,
-	constructInternal,
-	dispatchAsUserAgent,
-	getEditingHost,
-	getFocusedElement,
-	insertChildNode,
-	revealEditingCaret,
-} from "./dom.ts";
+import {appendChildNode, dispatchAsUserAgent, getEditingHost, getFocusedElement, insertChildNode, revealEditingCaret} from "./dom.ts";
+import {constructInternal} from "./dom/conversions.ts";
 import {getNextGraphemeBoundary, getPreviousGraphemeBoundary} from "./text.ts";
 import {
 	ELEMENT_NODE,
