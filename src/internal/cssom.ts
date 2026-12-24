@@ -9052,10 +9052,10 @@ interface MutationBatch {
 	// Each parent whose children came or went, with the first child a
 	// forward sibling test could see differently: the one after the
 	// change, null for every child, or undefined for none.
-	changedParents: Map<Element, Element | null | undefined>;
+	changedParents: Map<Element | ShadowRoot, Element | null | undefined>;
 	// For each parent, the records of children that came or went, read
 	// only when a sibling rule asks.
-	changedChildren: Map<Element, MutationRecord[]>;
+	changedChildren: Map<Element | ShadowRoot, MutationRecord[]>;
 
 	// Every record describes the tree as the batch left it, so a subtree
 	// invalidated once is not walked again for a later record, as a page
@@ -9649,11 +9649,11 @@ function handleChildListMutation(
 	if (getNodeType(mutation.target) === ELEMENT_NODE) {
 		restyleAcrossTrees(cascade, mutation.target as Element, {batch});
 	}
+	const parent = mutation.target as Element | ShadowRoot;
 	if (
-		getNodeType(mutation.target) === ELEMENT_NODE &&
-		getSiblingRuleIndex(cascade, mutation.target as Element)?.reachesSiblings
+		(getNodeType(parent) === ELEMENT_NODE || isShadowRoot(parent)) &&
+		getSiblingRuleIndex(cascade, parent)?.reachesSiblings
 	) {
-		const parent = mutation.target as Element;
 		const from = getFirstChildAfterChange(mutation);
 		batch.changedParents.set(
 			parent,
@@ -9770,12 +9770,12 @@ function handleAttributeMutation(
 				if (
 					subjects.some(
 						(anchor) =>
-							couldAnchor(descendant, anchor) ||
+							couldAnchor(cascade, descendant, anchor) ||
 							// A display change blockifies the changed element's
 							// own children, and those of anyone else it anchors.
 							(anchor.children === true &&
 								parent !== null &&
-								(parent === element || couldAnchor(parent, anchor))),
+								(parent === element || couldAnchor(cascade, parent, anchor))),
 					)
 				) {
 					if (getDeclaredDisplay(descendant) === "contents") {
@@ -10573,6 +10573,7 @@ function answersOtherwise(
 		cascade.asked,
 		of,
 		{
+			asked: cascade.asked,
 			hasResults: (cascade.hasResults ??= new WeakMap()),
 			siblings: (cascade.siblingIndexesForMatching ??= new WeakMap()),
 			filteredSiblings: (cascade.filteredSiblingsForMatching ??= new WeakMap()),
@@ -11283,7 +11284,7 @@ function getStateSubjects(
 		for (const anchor of cascade.summary.descendantPseudoClasses.get(state) ??
 			[]) {
 			if (
-				couldAnchor(element, anchor) &&
+				couldAnchor(cascade, element, anchor) &&
 				(anchor.ancestorBits === undefined ||
 					hasAncestorBits(
 						getAncestorFilter(cascade, element),
@@ -11323,10 +11324,10 @@ function restyleSubjectsUnder(
 				const parent = flatParentElement(node);
 				const named = subjects.filter(
 					(subject) =>
-						couldAnchor(node!, subject) ||
+						couldAnchor(cascade, node!, subject) ||
 					(subject.children === true &&
 						parent !== null &&
-						(parent === root || couldAnchor(parent, subject))),
+						(parent === root || couldAnchor(cascade, parent, subject))),
 				);
 				if (named.some((subject) =>
 					subject.subtree === true && subject.selects === true)) {
@@ -11370,7 +11371,7 @@ function getSiblingTargets(
 	for (const state of states) {
 		for (const anchor of cascade.summary.siblingPseudoClasses.get(state) ??
 			[]) {
-			if (couldAnchor(element, anchor)) {
+			if (couldAnchor(cascade, element, anchor)) {
 				if (anchor.siblingTarget === undefined) {
 					return null;
 				}
@@ -11774,7 +11775,7 @@ function classChangeSubjects(
 	}
 	const anchors: StateAnchor[] = [];
 	for (const reach of cascade.summary.attributeReaches.get("class") ?? []) {
-		if (couldAnchor(element, reach.anchor)) {
+		if (couldAnchor(cascade, element, reach.anchor)) {
 			if (reach.subjects === null) {
 				return null;
 			}
@@ -15189,19 +15190,24 @@ function recordRestyle(
 // what comes before a child, so a child appended changes none of them.
 function invalidateChildren(
 	cascade: Cascade,
-	element: Element,
+	parent: Element | ShadowRoot,
 	from: Element | null | undefined,
 	records: readonly MutationRecord[],
 ): void {
-	const index = getSiblingRuleIndex(cascade, element);
-	if (index !== undefined && namesSibling(index.empty, element)) {
+	const index = getSiblingRuleIndex(cascade, parent);
+	const element = (isShadowRoot(parent) ? parent.host : parent) as Element;
+	if (
+		index !== undefined &&
+		element === parent &&
+		namesSibling(index.empty, element)
+	) {
 		invalidateSibling(cascade, element);
 		if (namesSibling(index.emptyBeside, element)) {
 			invalidateLaterSiblings(cascade, element);
 		}
 	}
 	let child = from === null || index !== undefined
-		? element.firstElementChild
+		? parent.firstElementChild
 		: from ?? null;
 	if (from !== null && index !== undefined) {
 		const fromEnd = index.fromEnd;
@@ -15220,7 +15226,7 @@ function invalidateChildren(
 				}
 			}
 			before = from === undefined
-				? element.lastElementChild
+				? parent.lastElementChild
 				: from.previousElementSibling;
 			while (before !== null && added.has(before)) {
 				before = before.previousElementSibling;
@@ -15462,7 +15468,7 @@ interface SiblingRuleIndex {
 // each tree's index starts from theirs.
 function getSiblingRuleIndex(
 	cascade: Cascade,
-	element: Element,
+	element: Element | ShadowRoot,
 ): SiblingRuleIndex | undefined {
 	const root = element.getRootNode();
 	return cascade.summary.siblingRuleIndexes.get(
@@ -15623,12 +15629,20 @@ function changeReachesLaterSiblings(
 function namesSibling(
 	keys: SiblingKeys,
 	element: Element,
-	parent: Element | null = element.parentElement,
+	parent: Element | null = getElementAbove(element),
 ): boolean {
 	if (keys.universal || hasSiblingKey(keys.keys, element)) {
 		return true;
 	}
 	return parent !== null && namesUnder(keys, parent);
+}
+
+// A :host compound names what is above the children of a shadow root.
+function getElementAbove(element: Element): Element | null {
+	const parent = element.parentNode as Node | null;
+	return parent !== null && isShadowRoot(parent)
+		? parent.host as Element
+		: element.parentElement;
 }
 
 // Whether the keys could name a child of `parent` through the parent or
@@ -15641,7 +15655,7 @@ function namesUnder(keys: SiblingKeys, parent: Element): boolean {
 		for (
 			let ancestor: Element | null = parent;
 			ancestor !== null;
-			ancestor = ancestor.parentElement
+			ancestor = getElementAbove(ancestor)
 		) {
 			if (hasSiblingKey(keys.ancestorKeys, ancestor)) {
 				return true;
@@ -16842,8 +16856,11 @@ function parseRule(
 		// have no moment to stop applying and would style the box
 		// permanently, so it never reaches the cascade.
 		return;
-	} else if (implementsInterface(rule, CSSGroupingRule)) {
-		parseStyleSheet(cascade, rule, scope, uaOrigin, context, parent);
+	} else if (
+		implementsInterface(rule, CSSGroupingRule) && parent === undefined
+	) {
+		// @container, whose condition nothing tests.
+		parseStyleSheet(cascade, rule, scope, uaOrigin, context);
 	}
 }
 
@@ -17439,9 +17456,9 @@ interface StateAnchor {
 	// The keys of each way the compound can match: the element has every
 	// key of one.
 	ways: ElementKeys[];
-	// The shadow tree of the rule, which one tested by its keys alone is in
-	// or hosts.
-	scope?: Node;
+	// What the shadow trees holding the rule share. An element tested by its
+	// keys alone is in one of them or hosts it.
+	trees?: ScopeRules;
 	// The ancestor filter bits of the compounds left of it in the rule.
 	ancestorBits?: Uint32Array;
 	// For a state before a sibling combinator, the keys of each way the
@@ -17632,16 +17649,21 @@ function addStateAnchor(
 	}
 }
 
-function couldAnchor(element: Element, anchor: StateAnchor): boolean {
-	if (anchor.anyElement) {
+function couldAnchor(cascade: Cascade, element: Element, {
+	anyElement,
+	ways,
+	trees,
+}: StateAnchor): boolean {
+	if (anyElement) {
 		return true;
 	}
-	const ways = anchor.ways;
 	for (let index = 0; index < ways.length; index++) {
 		if (hasRequiredKeys(element, ways[index])) {
-			return anchor.scope === undefined ||
-				anchor.scope === getShadowRoot(element) ||
-				anchor.scope === element.getRootNode();
+			const {scopeRules} = cascade.summary;
+			const hosted = getShadowRoot(element);
+			return trees === undefined ||
+				(hosted !== null && trees === scopeRules.get(hosted)) ||
+				trees === scopeRules.get(element.getRootNode());
 		}
 	}
 	return false;
@@ -17752,7 +17774,6 @@ function fileSiblingReads(
 				...complex,
 				compounds: complex.compounds.slice(0, at + 1),
 				combinators: complex.combinators.slice(0, at),
-				heads: null,
 			};
 		}
 		if (subject && inherits) {
@@ -18011,6 +18032,7 @@ function indexReachingKeys(
 		}
 	}
 	const last = inherits ? count : count - 1;
+	const trees = scope === undefined ? undefined : getScopeRules(cascade, scope);
 	// The descendants a state above the subject can restyle: those the
 	// subject's keys name, or any when they cannot tell.
 	const subjectCompound = complex.compounds[count - 1];
@@ -18043,7 +18065,7 @@ function indexReachingKeys(
 				combinators: complex.combinators.slice(0, i),
 			})
 			: undefined;
-		const anchor = {...getStateAnchor(complex, i, read), scope};
+		const anchor = {...getStateAnchor(complex, i, read), trees};
 		const ownAnchor = inner
 			? {
 				...anchor,
@@ -18246,7 +18268,7 @@ function attributeReaches(
 	}
 	const reaches = cascade.summary.attributeReaches.get(name);
 	return reaches !== undefined &&
-		reaches.some(({anchor}) => couldAnchor(element, anchor));
+		reaches.some(({anchor}) => couldAnchor(cascade, element, anchor));
 }
 
 // What a rule adds to the summary pseudoContentReached reads.

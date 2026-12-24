@@ -6148,6 +6148,12 @@ function dispatch(target: EventTarget, event: Event, trusted = true): boolean {
 	}
 	state.eventPhase = NONE;
 	state.currentTarget = null;
+	if (
+		implementsInterface(activationTarget, HTMLLabelElement) &&
+		usesContentOfLabel(state.path, activationTarget)
+	) {
+		activationTarget = null;
+	}
 	releasePath(state);
 	state.dispatch = false;
 	state.stopPropagation = false;
@@ -6435,24 +6441,48 @@ function activateInput(input: HTMLInputElement, event: Event): void {
 	popoverTargetActivationBehavior(input, event.target);
 }
 
-// A click on a label is a click on its control, and a user's focuses it,
-// unless the click was on that control or another thing to use inside the
-// label, such as a link.
+const INTERACTIVE_TAGS = new Set([
+	"a",
+	"button",
+	"details",
+	"embed",
+	"iframe",
+	"input",
+	"select",
+	"textarea",
+]);
+
+// Whether a click was on the label's control, or another thing to use in
+// the label, such as a link or a field, which keep the click from it.
+function usesContentOfLabel(
+	path: readonly PathItem[],
+	label: HTMLLabelElement,
+): boolean {
+	const control = label.control;
+	for (const {invocationTarget: target} of path) {
+		if (target === label) {
+			return false;
+		}
+		if (!implementsInterface(target, Element)) {
+			continue;
+		}
+		if (
+			target === control ||
+			(isHTMLTag(target, INTERACTIVE_TAGS) &&
+				(_(target).localName !== "a" || hasAttributeByName(target, "href"))) ||
+			(getAttributeValue(target, "contenteditable") ?? "false") !== "false"
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// A click on a label is a click on its control, and a user's focuses it.
 function activateLabel(label: HTMLLabelElement, event: Event): void {
 	const control = label.control;
 	if (control === null) {
 		return;
-	}
-	for (const target of event.composedPath()) {
-		if (target === label) {
-			break;
-		}
-		if (
-			target === control ||
-			(implementsInterface(target, Element) && isFocusableArea(target))
-		) {
-			return;
-		}
 	}
 	if (_(control).clickInProgress) {
 		return;

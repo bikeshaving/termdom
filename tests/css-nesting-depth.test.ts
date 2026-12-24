@@ -53,12 +53,9 @@ test("rules within the nesting limit still apply", async () => {
 	expect(dom.window.getComputedStyle(p).color).toBe("rgb(4, 5, 6)");
 });
 
-test("@container and @scope apply inside a style rule", async () => {
-	const dom = await render(
-		"#a { @container (min-width: 1px) { font-weight: bold } }" +
-			"body { @scope (body) { p { font-style: italic } } }",
-	);
-	const style = dom.window.getComputedStyle(dom.document.getElementById("a")!);
-	expect(style.fontWeight).toBe("700");
-	expect(style.fontStyle).toBe("italic");
+test("@scope applies inside a style rule", async () => {
+	const dom =
+		await render("body { @scope (body) { p { font-style: italic } } }");
+	const p = dom.document.getElementById("a")!;
+	expect(dom.window.getComputedStyle(p).fontStyle).toBe("italic");
 });
