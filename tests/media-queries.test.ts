@@ -222,6 +222,46 @@ test("a theme the terminal announces is asked about and followed", async () => {
 	termdom.dispose();
 });
 
+test("a frame follows the terminal's theme with the page", async () => {
+	const {termdom, terminal, send, color} = await attachThemed(DARK);
+	termdom.document.body.innerHTML =
+		"<iframe style='display: block; border: 0; width: 10ch; height: 2em' srcdoc=\"" +
+		"<style>body { margin: 0; color: #0000ff }" +
+		"@media (prefers-color-scheme: light) { body { color: #ff0000 } }</style>x\"></iframe>";
+	const frame = termdom.document.querySelector("iframe")!;
+	await new Promise((resolve) => frame.addEventListener("load", resolve));
+	await nextFrame(termdom);
+	const changes: boolean[] = [];
+	frame.contentWindow!
+		.matchMedia("(prefers-color-scheme: dark)")
+		.addEventListener("change", (event) => changes.push(event.matches));
+	expect(color()).toBe("0000ff");
+	terminal.background = LIGHT;
+	await send("\x1b[?997;2n");
+	expect(color()).toBe("ff0000");
+	expect(changes).toEqual([false]);
+	termdom.dispose();
+});
+
+test("a background asked for on focus is waited for before the terminal is let go", async () => {
+	const proc = new MockProcess({cols: 20, rows: 5});
+	const reply = "\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\";
+	const replies = [{ask: "\x1b]11;?\x1b\\", reply: reply as string | null}];
+	scriptReplies(proc, replies);
+	const termdom = new TermDOM({transport: proc.transport});
+	await termdom.attach();
+	await nextFrame(termdom);
+	replies[0].reply = null;
+	(proc.stdin as any).simulateResponse("\x1b[I");
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	let done = false;
+	const disposed = Promise.resolve(termdom.dispose()).then(() => done = true);
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	expect(done).toBe(false);
+	(proc.stdin as any).simulateResponse(reply);
+	await disposed;
+});
+
 test("a terminal that attaches later is asked when it gains focus", async () => {
 	const {termdom, terminal, changes, send, color} = await attachThemed(null);
 	expect(color()).toBe("0000ff");

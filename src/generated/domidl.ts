@@ -2619,6 +2619,16 @@ export const DOM_INTERFACES: Readonly<Record<string, IdlInterface>> = {
 			["toString", "o0"],
 		],
 	},
+	MediaQueryList: {
+		parent: "EventTarget",
+		members: [
+			["matches", "r"],
+			["media", "r"],
+			["onchange", "a"],
+			["addListener", "o1"],
+			["removeListener", "o1"],
+		],
+	},
 	MessageEvent: {
 		parent: "Event",
 		constructible: 1,

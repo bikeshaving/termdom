@@ -130,24 +130,46 @@ function getCSSTimeMs(token: string): number | null {
 // Whitespace inside parentheses separates a function's own arguments,
 // not components.
 export function splitComponents(value: string): string[] {
-	const components: string[] = [];
+	return splitTopLevel(value, " \t\n\r\f");
+}
+
+export function splitCommaList(value: string): string[] {
+	return splitTopLevel(value, ",");
+}
+
+// The parts between separators outside parentheses and strings.
+function splitTopLevel(value: string, separators: string): string[] {
+	const parts: string[] = [];
 	let depth = 0;
 	let start = 0;
-	for (let i = 0; i <= value.length; i++) {
+	let quote = "";
+	for (let i = 0; i < value.length; i++) {
 		const char = value[i];
-		if (char === "(") {
+		if (char === "\\") {
+			i++;
+		} else if (quote !== "") {
+			if (char === quote) {
+				quote = "";
+			}
+		} else if (char === '"' || char === "'") {
+			quote = char;
+		} else if (char === "(") {
 			depth++;
 		} else if (char === ")") {
 			depth--;
-		} else if ((i === value.length || /\s/.test(char)) && depth === 0) {
-			const component = value.slice(start, i).trim();
-			if (component) {
-				components.push(component);
+		} else if (depth === 0 && separators.includes(char)) {
+			const part = value.slice(start, i).trim();
+			if (part) {
+				parts.push(part);
 			}
 			start = i + 1;
 		}
 	}
-	return components;
+	const last = value.slice(start).trim();
+	if (depth === 0 && last) {
+		parts.push(last);
+	}
+	return parts;
 }
 
 /** The functions a value lists, each with its arguments as written. */
@@ -167,27 +189,6 @@ export function parseFunctionList(
 		}
 	}
 	return functions;
-}
-
-export function splitCommaList(value: string): string[] {
-	const items: string[] = [];
-	let depth = 0;
-	let start = 0;
-	for (let i = 0; i <= value.length; i++) {
-		const char = value[i];
-		if (char === "(") {
-			depth++;
-		} else if (char === ")") {
-			depth--;
-		} else if ((i === value.length || char === ",") && depth === 0) {
-			const item = value.slice(start, i).trim();
-			if (item) {
-				items.push(item);
-			}
-			start = i + 1;
-		}
-	}
-	return items;
 }
 
 // A declared value in its CSSOM spelling. The property's grammar decides

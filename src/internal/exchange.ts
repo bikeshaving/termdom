@@ -1245,7 +1245,8 @@ export class Exchange extends EventTarget {
 	/**
 	 * Hand the transport back. Cursor replies still owed are read for a
 	 * while first, because a reply after the tty is handed back is typed
-	 * into the shell. Mode queries are not waited on. Their stragglers are
+	 * into the shell, and so is the background's from a terminal known to
+	 * tell it. Mode queries are not waited on. Their stragglers are
 	 * scrubbed. Resolves once the reader is let go.
 	 */
 	dispose(): Promise<void> {
@@ -1254,9 +1255,11 @@ export class Exchange extends EventTarget {
 		}
 		this.disposed = true;
 		const owed =
-			this.widths.pending.length +
-			this.pendingReplies.filter((entry) => entry.sequence !== undefined)
-				.length;
+			this.widths.pending.length + this.pendingReplies.filter(
+				(entry) =>
+					entry.sequence !== undefined ||
+					(entry.kind === "background" && this.terminalBackground !== null),
+			).length;
 		this.probingEnded = true;
 		const widths = this.widths;
 		clearTimeout(this.resizeTimer ?? undefined);
@@ -2763,11 +2766,11 @@ function routeChunk(session: Exchange, chunk: string): void {
 	}
 }
 
-// After dispose, only the cursor replies still owed are read, and the
-// reader is let go once they are in.
+// After dispose, only the replies still owed are read, and the reader is
+// let go once they are in.
 function drainChunk(session: Exchange, chunk: string): void {
 	for (const item of session.wireReader.feed(chunk, true)) {
-		if (item.kind === "cursor-report") {
+		if (item.kind === "cursor-report" || item.kind === "background") {
 			session.owedReplies--;
 		}
 	}
@@ -2800,6 +2803,7 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 				// program's embed takes it as a key, for its own program.
 				if (
 					item.ctrlKey &&
+					!item.shiftKey &&
 					getChordKey(item) === "c" &&
 					!focusTakesInterrupt(session.window.document)
 				) {

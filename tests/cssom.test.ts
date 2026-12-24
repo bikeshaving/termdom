@@ -825,3 +825,12 @@ test("a rule inserted after a style's text is set outlives the record of the tex
 	expect(window.getComputedStyle(p).color).toBe("rgb(255, 255, 255)");
 	dom.dispose();
 });
+
+test("a parenthesis or comma in a quoted url() does not split a background", () => {
+	const {dom} = makeDOM();
+	const {style} = dom.document.createElement("div");
+	style.background = 'url("a(b,c.png") red';
+	expect(style.backgroundImage).toBe('url("a(b,c.png")');
+	expect(style.backgroundColor).toBe("red");
+	dom.dispose();
+});

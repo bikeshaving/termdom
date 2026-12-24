@@ -839,6 +839,26 @@ test("a translucent fill tints the text it covers", async () => {
 	}
 });
 
+test("opacity fades a gradient, and what an ellipsis stands on", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 3});
+	const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
+	dom.document.body.innerHTML =
+		"<style>body { background: #fff } div { opacity: 0.5; width: 8ch }</style>" +
+		"<div style=\"background: linear-gradient(#000, #000)\">&nbsp;</div>" +
+		"<div style=\"background: radial-gradient(#000, #000)\">&nbsp;</div>" +
+		"<div style=\"background: #000; overflow: hidden; text-overflow: ellipsis; " +
+		"white-space: nowrap\">long text in here</div>";
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("long te\u2026");
+	for (const row of [0, 1, 2]) {
+		for (const col of [0, 7]) {
+			const channel = backgroundAt(terminal, row, col) & 0xff;
+			expect(Math.abs(channel - 0x80)).toBeLessThanOrEqual(3);
+		}
+	}
+	dom.dispose();
+});
+
 test("opacity fades the backgrounds of what the box holds, and changes with it", async () => {
 	const terminal = new MockProcess({cols: 20, rows: 3});
 	const dom = new TermDOM({transport: terminal.transport, colorDepth: "rgb"});
