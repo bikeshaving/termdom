@@ -116,6 +116,7 @@ import {
 	HTML_NAMESPACE,
 	isElement,
 	isHTMLDocument,
+	isHTMLElementNamed,
 	isInclusiveAncestor,
 	MATHML_NAMESPACE,
 	nextInTree,
@@ -24105,14 +24106,6 @@ function findTitle(document: Document): Element | null {
 		}
 	}
 	return null;
-}
-
-function isHTMLElementNamed(node: Node, localName: string): boolean {
-	return (
-		getNodeType(node) === ELEMENT_NODE &&
-		_((node as Element)).namespace === HTML_NAMESPACE &&
-		_((node as Element)).localName === localName
-	);
 }
 
 function getChildElementsNamed(parent: Node, localName: string): Element[] {

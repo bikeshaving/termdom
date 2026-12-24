@@ -427,3 +427,11 @@ function getTextUnder(element: Element, all: boolean): string {
 	}
 	return text;
 }
+
+export function isHTMLElementNamed(node: Node, localName: string): boolean {
+	return (
+		getNodeType(node) === ELEMENT_NODE &&
+		_((node as Element)).namespace === HTML_NAMESPACE &&
+		_((node as Element)).localName === localName
+	);
+}
