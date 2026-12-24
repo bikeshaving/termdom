@@ -624,8 +624,10 @@ function applySharedTextControlEdit(
 	const caret = backward ? start : end;
 	const anchor = backward ? end : start;
 	const hasSelection = start !== end;
-	const withoutSelection = (): TextControlEditResult =>
-		createCollapsedEdit(value.slice(0, start) + value.slice(end), start);
+	const deleteSelectionOr = (from: number, to: number): TextControlEditResult =>
+		hasSelection
+			? createCollapsedEdit(value.slice(0, start) + value.slice(end), start)
+			: createCollapsedEdit(value.slice(0, from) + value.slice(to), from);
 
 	// A word at a time: Ctrl with an arrow, Backspace or Delete, as on
 	// Linux and Windows, or Option, as on a Mac, which a terminal sends as
@@ -642,19 +644,11 @@ function applySharedTextControlEdit(
 			: getWordEnd(value, caret);
 		return moveTextControlSelection(value, anchor, target, false);
 	}
-	if (altKey && key === "Backspace") {
-		if (hasSelection) {
-			return withoutSelection();
-		}
-		const from = getWordStart(value, caret);
-		return createCollapsedEdit(value.slice(0, from) + value.slice(caret), from);
+	if ((altKey && key === "Backspace") || (ctrlKey && key === "w")) {
+		return deleteSelectionOr(getWordStart(value, caret), caret);
 	}
 	if (((ctrlKey || altKey) && key === "Delete") || (altKey && key === "d")) {
-		if (hasSelection) {
-			return withoutSelection();
-		}
-		const to = getWordEnd(value, caret);
-		return createCollapsedEdit(value.slice(0, caret) + value.slice(to), caret);
+		return deleteSelectionOr(caret, getWordEnd(value, caret));
 	}
 
 	// The readline chords a terminal user expects: caret motion or deletion,
@@ -702,63 +696,11 @@ function applySharedTextControlEdit(
 			false,
 		);
 	}
-	if (ctrlKey && key === "d") {
-		if (hasSelection) {
-			return createCollapsedEdit(
-				value.slice(0, start) + value.slice(end),
-				start,
-			);
-		}
-		if (caret < value.length) {
-			const to = getNextGraphemeBoundary(value, caret);
-			return createCollapsedEdit(
-				value.slice(0, caret) + value.slice(to),
-				caret,
-			);
-		}
-		return {value, start, end, direction: "none"};
-	}
-	if (ctrlKey && key === "w") {
-		if (hasSelection) {
-			return createCollapsedEdit(
-				value.slice(0, start) + value.slice(end),
-				start,
-			);
-		}
-		const from = getWordStart(value, caret);
-		return createCollapsedEdit(value.slice(0, from) + value.slice(caret), from);
-	}
 	if (key === "Backspace") {
-		if (hasSelection) {
-			return createCollapsedEdit(
-				value.slice(0, start) + value.slice(end),
-				start,
-			);
-		}
-		if (caret > 0) {
-			const from = getPreviousGraphemeBoundary(value, caret);
-			return createCollapsedEdit(
-				value.slice(0, from) + value.slice(caret),
-				from,
-			);
-		}
-		return {value, start, end, direction: "none"};
+		return deleteSelectionOr(getPreviousGraphemeBoundary(value, caret), caret);
 	}
-	if (key === "Delete") {
-		if (hasSelection) {
-			return createCollapsedEdit(
-				value.slice(0, start) + value.slice(end),
-				start,
-			);
-		}
-		if (caret < value.length) {
-			const to = getNextGraphemeBoundary(value, caret);
-			return createCollapsedEdit(
-				value.slice(0, caret) + value.slice(to),
-				caret,
-			);
-		}
-		return {value, start, end, direction: "none"};
+	if (key === "Delete" || (ctrlKey && key === "d")) {
+		return deleteSelectionOr(caret, getNextGraphemeBoundary(value, caret));
 	}
 	if (key === "ArrowLeft") {
 		if (shiftKey) {
@@ -1724,9 +1666,6 @@ export class Event extends EventBase {
 	}
 
 	initEvent(type: string, bubbles = false, cancelable = false): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initEvent needs a type");
-		}
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
@@ -1932,9 +1871,6 @@ export class CustomEvent<T = any>
 		cancelable = false,
 		detail?: T,
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initCustomEvent needs a type");
-		}
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
@@ -1943,11 +1879,6 @@ export class CustomEvent<T = any>
 		slots.detail = detail ?? null;
 	}
 }
-
-Object.defineProperty(CustomEvent.prototype, Symbol.toStringTag, {
-	value: "CustomEvent",
-	configurable: true,
-});
 
 mirrorEvent(CustomEvent);
 
@@ -2372,11 +2303,6 @@ class BeforeUnloadEvent extends Event {
 	}
 }
 
-Object.defineProperty(BeforeUnloadEvent.prototype, Symbol.toStringTag, {
-	value: "BeforeUnloadEvent",
-	configurable: true,
-});
-
 /**
  * Build one of this file's objects whose constructor authors cannot call,
  * or an event the engine fires.
@@ -2456,11 +2382,6 @@ class ErrorEvent extends Event {
 	}
 }
 
-Object.defineProperty(ErrorEvent.prototype, Symbol.toStringTag, {
-	value: "ErrorEvent",
-	configurable: true,
-});
-
 interface PromiseRejectionEventSlots extends EventSlots {
 	rejectedPromise: Promise<unknown>;
 	rejectionReason: unknown;
@@ -2494,11 +2415,6 @@ class PromiseRejectionEvent extends Event {
 		return _(this).rejectionReason;
 	}
 }
-
-Object.defineProperty(PromiseRejectionEvent.prototype, Symbol.toStringTag, {
-	value: "PromiseRejectionEvent",
-	configurable: true,
-});
 
 // Nothing in a terminal posts one yet, but the interface is a constructor
 // authors can call and createEvent can name, so it is implemented fully.
@@ -2588,9 +2504,6 @@ class MessageEvent<T = any> extends Event {
 		source: globalThis.MessageEventSource | null = null,
 		ports: Iterable<globalThis.MessagePort> = [],
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initMessageEvent needs a type");
-		}
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
@@ -2603,11 +2516,6 @@ class MessageEvent<T = any> extends Event {
 		slots.ports = Object.freeze([...ports]);
 	}
 }
-
-Object.defineProperty(MessageEvent.prototype, Symbol.toStringTag, {
-	value: "MessageEvent",
-	configurable: true,
-});
 
 interface HashChangeEventInit extends EventInit {
 	oldURL?: string;
@@ -2645,11 +2553,6 @@ class HashChangeEvent extends Event {
 	}
 }
 
-Object.defineProperty(HashChangeEvent.prototype, Symbol.toStringTag, {
-	value: "HashChangeEvent",
-	configurable: true,
-});
-
 interface PopStateEventInit extends EventInit {
 	state?: any;
 	hasUAVisualTransition?: boolean;
@@ -2685,11 +2588,6 @@ class PopStateEvent extends Event {
 		return _(this).hasUAVisualTransition;
 	}
 }
-
-Object.defineProperty(PopStateEvent.prototype, Symbol.toStringTag, {
-	value: "PopStateEvent",
-	configurable: true,
-});
 
 const NAVIGATION_TYPES = new Set(["push", "replace", "reload", "traverse"]);
 
@@ -2854,11 +2752,6 @@ class NavigateEvent extends Event {
 	}
 }
 
-Object.defineProperty(NavigateEvent.prototype, Symbol.toStringTag, {
-	value: "NavigateEvent",
-	configurable: true,
-});
-
 // HTML's perform shared checks for intercept() and scroll().
 function checkNavigateEvent(event: NavigateEvent): void {
 	const slots = _(event);
@@ -2924,12 +2817,6 @@ class NavigationCurrentEntryChangeEvent extends Event {
 	}
 }
 
-Object.defineProperty(
-	NavigationCurrentEntryChangeEvent.prototype,
-	Symbol.toStringTag,
-	{value: "NavigationCurrentEntryChangeEvent", configurable: true},
-);
-
 interface CloseEventInit extends EventInit {
 	wasClean?: boolean;
 	code?: number;
@@ -2969,11 +2856,6 @@ class CloseEvent extends Event {
 		return _(this).reason;
 	}
 }
-
-Object.defineProperty(CloseEvent.prototype, Symbol.toStringTag, {
-	value: "CloseEvent",
-	configurable: true,
-});
 
 interface StorageEventInit extends EventInit {
 	key?: string | null;
@@ -3043,9 +2925,6 @@ class StorageEvent extends Event {
 		url: string | URL = "",
 		storageArea: globalThis.Storage | null = null,
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initStorageEvent needs a type");
-		}
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
@@ -3058,11 +2937,6 @@ class StorageEvent extends Event {
 		slots.storageArea = storageArea ?? null;
 	}
 }
-
-Object.defineProperty(StorageEvent.prototype, Symbol.toStringTag, {
-	value: "StorageEvent",
-	configurable: true,
-});
 
 interface UIEventInit extends EventInit {
 	view?: globalThis.Window | null;
@@ -3256,9 +3130,6 @@ class UIEvent extends Event {
 		view: globalThis.Window | null = null,
 		detail = 0,
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initUIEvent needs a type");
-		}
 		const window = toWindowOrNull(view);
 		const slots = _(this);
 		if (slots.state.dispatch) {
@@ -3269,11 +3140,6 @@ class UIEvent extends Event {
 		slots.detail = toLong(detail);
 	}
 }
-
-Object.defineProperty(UIEvent.prototype, Symbol.toStringTag, {
-	value: "UIEvent",
-	configurable: true,
-});
 
 /** The pointerId of the mouse, the one pointer a terminal reports. */
 export const MOUSE_POINTER_ID = 1;
@@ -3440,9 +3306,6 @@ class MouseEvent extends UIEvent implements globalThis.MouseEvent {
 	}
 
 	getModifierState(keyArg: string): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("getModifierState needs a key");
-		}
 		return _(this).modifiers.has(String(keyArg));
 	}
 
@@ -3463,9 +3326,6 @@ class MouseEvent extends UIEvent implements globalThis.MouseEvent {
 		button: number,
 		relatedTarget: globalThis.EventTarget | null,
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initMouseEvent needs a type");
-		}
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
@@ -3486,11 +3346,6 @@ function toShort(value: unknown): number {
 	return (toLong(value) << 16) >> 16;
 }
 
-Object.defineProperty(MouseEvent.prototype, Symbol.toStringTag, {
-	value: "MouseEvent",
-	configurable: true,
-});
-
 /** Fired when focus moves. relatedTarget is the element on the other side. */
 export class FocusEvent extends UIEvent {
 	constructor(type: string, eventInitDict: FocusEventInit = {}) {
@@ -3503,11 +3358,6 @@ export class FocusEvent extends UIEvent {
 		return _(this).state.relatedTarget;
 	}
 }
-
-Object.defineProperty(FocusEvent.prototype, Symbol.toStringTag, {
-	value: "FocusEvent",
-	configurable: true,
-});
 
 const DOM_KEY_LOCATION_STANDARD = 0;
 const DOM_KEY_LOCATION_LEFT = 1;
@@ -3606,9 +3456,6 @@ class KeyboardEvent extends UIEvent implements globalThis.KeyboardEvent {
 	}
 
 	getModifierState(keyArg: string): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("getModifierState needs a key");
-		}
 		return _(this).modifiers.has(String(keyArg));
 	}
 
@@ -3624,9 +3471,6 @@ class KeyboardEvent extends UIEvent implements globalThis.KeyboardEvent {
 		shiftKey = false,
 		metaKey = false,
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initKeyboardEvent needs a type");
-		}
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
@@ -3679,9 +3523,6 @@ class CompositionEvent extends UIEvent {
 		view: globalThis.Window | null = null,
 		data = "",
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initCompositionEvent needs a type");
-		}
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
@@ -3690,11 +3531,6 @@ class CompositionEvent extends UIEvent {
 		slots.data = String(data);
 	}
 }
-
-Object.defineProperty(CompositionEvent.prototype, Symbol.toStringTag, {
-	value: "CompositionEvent",
-	configurable: true,
-});
 
 // DOM Level 3's legacy text-input event. The interface declares no
 // constructor, so createEvent("TextEvent") is the only way to make one.
@@ -3726,9 +3562,6 @@ class TextEvent extends UIEvent {
 		view: globalThis.Window | null = null,
 		data = "",
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("initTextEvent needs a type");
-		}
 		const slots = _(this);
 		if (slots.state.dispatch) {
 			return;
@@ -3737,11 +3570,6 @@ class TextEvent extends UIEvent {
 		slots.data = String(data);
 	}
 }
-
-Object.defineProperty(TextEvent.prototype, Symbol.toStringTag, {
-	value: "TextEvent",
-	configurable: true,
-});
 
 interface InputEventSlots extends UIEventSlots {
 	data: string | null;
@@ -3784,11 +3612,6 @@ class InputEvent extends UIEvent {
 		return [];
 	}
 }
-
-Object.defineProperty(InputEvent.prototype, Symbol.toStringTag, {
-	value: "InputEvent",
-	configurable: true,
-});
 
 // WebIDL's USVString: a lone surrogate becomes U+FFFD.
 function toUSVString(value: unknown): string {
@@ -3907,12 +3730,6 @@ class SecurityPolicyViolationEvent extends Event {
 	}
 }
 
-Object.defineProperty(
-	SecurityPolicyViolationEvent.prototype,
-	Symbol.toStringTag,
-	{value: "SecurityPolicyViolationEvent", configurable: true},
-);
-
 // A transfer here carries text under format names, and files a script
 // adds. There is no drag and drop in a terminal, so `dropEffect`,
 // `effectAllowed` and `setDragImage()` exist, return what the interface
@@ -3989,11 +3806,6 @@ function setListedFiles(list: FileList, files: globalThis.File[]): void {
 
 declareSealedRoot(FileList);
 
-Object.defineProperty(FileList.prototype, Symbol.toStringTag, {
-	value: "FileList",
-	configurable: true,
-});
-
 /** An entry of a transfer: a string or a file, under its type. */
 interface TransferEntry {
 	type: string;
@@ -4056,11 +3868,6 @@ class DataTransferItem {
 }
 
 declareSealedRoot(DataTransferItem);
-
-Object.defineProperty(DataTransferItem.prototype, Symbol.toStringTag, {
-	value: "DataTransferItem",
-	configurable: true,
-});
 
 /** The entries of a transfer, as an indexed, mutable list. */
 interface DataTransferItemListSlots {
@@ -4143,11 +3950,6 @@ class DataTransferItemList {
 }
 
 declareSealedRoot(DataTransferItemList);
-
-Object.defineProperty(DataTransferItemList.prototype, Symbol.toStringTag, {
-	value: "DataTransferItemList",
-	configurable: true,
-});
 
 /** The index of the string entry under `format`, or -1. */
 function findTextEntry(entries: TransferEntry[], format: string): number {
@@ -4333,11 +4135,6 @@ class DataTransfer {
 
 declareSealedRoot(DataTransfer);
 
-Object.defineProperty(DataTransfer.prototype, Symbol.toStringTag, {
-	value: "DataTransfer",
-	configurable: true,
-});
-
 /**
  * Put a transfer into the read-only mode `paste` gives its listeners.
  * Listeners can read the text but cannot change the clipboard through the
@@ -4390,11 +4187,6 @@ class ClipboardEvent extends Event {
 	}
 }
 
-Object.defineProperty(ClipboardEvent.prototype, Symbol.toStringTag, {
-	value: "ClipboardEvent",
-	configurable: true,
-});
-
 interface TransitionEventInit extends EventInit {
 	propertyName?: string;
 	elapsedTime?: number;
@@ -4443,11 +4235,6 @@ export class TransitionEvent extends Event {
 		return _(this).eventPseudoElement;
 	}
 }
-
-Object.defineProperty(TransitionEvent.prototype, Symbol.toStringTag, {
-	value: "TransitionEvent",
-	configurable: true,
-});
 
 interface AnimationEventInit extends EventInit {
 	animationName?: string;
@@ -4498,11 +4285,6 @@ class AnimationEvent extends Event {
 		return _(this).eventPseudoElement;
 	}
 }
-
-Object.defineProperty(AnimationEvent.prototype, Symbol.toStringTag, {
-	value: "AnimationEvent",
-	configurable: true,
-});
 
 const DOM_DELTA_PIXEL = 0x00;
 const DOM_DELTA_LINE = 0x01;
@@ -4724,11 +4506,6 @@ class PointerEvent extends MouseEvent {
 	}
 }
 
-Object.defineProperty(PointerEvent.prototype, Symbol.toStringTag, {
-	value: "PointerEvent",
-	configurable: true,
-});
-
 interface DragEventInit extends MouseEventInit {
 	dataTransfer?: DataTransfer | null;
 }
@@ -4753,11 +4530,6 @@ class DragEvent extends MouseEvent {
 		return _(this).eventDataTransfer;
 	}
 }
-
-Object.defineProperty(DragEvent.prototype, Symbol.toStringTag, {
-	value: "DragEvent",
-	configurable: true,
-});
 
 /** Convert a pen's altitude and azimuth to tilt angles in degrees. */
 function tiltFromSpherical(
@@ -5010,9 +4782,6 @@ export class EventTarget
 		callback: globalThis.EventListenerOrEventListenerObject | null,
 		options?: boolean | globalThis.AddEventListenerOptions,
 	): void {
-		if (arguments.length < 2) {
-			throw new TypeError("addEventListener needs a type and a callback");
-		}
 		const name = String(type);
 		const listenerCallback = toEventListener(callback);
 		const flat = flattenMore(options);
@@ -5061,9 +4830,6 @@ export class EventTarget
 		callback: globalThis.EventListenerOrEventListenerObject | null,
 		options?: boolean | globalThis.EventListenerOptions,
 	): void {
-		if (arguments.length < 2) {
-			throw new TypeError("removeEventListener needs a type and a callback");
-		}
 		const name = String(type);
 		const listenerCallback = toEventListener(callback);
 		const capture = flattenCapture(options);
@@ -5437,11 +5203,6 @@ function getEventHandlerMap(
 	}
 	return targetSlots.handlers;
 }
-
-Object.defineProperty(EventTarget.prototype, Symbol.toStringTag, {
-	value: "EventTarget",
-	configurable: true,
-});
 
 function addListener(target: EventTarget, listener: Listener): void {
 	const targetSlots = _(target);
@@ -7387,9 +7148,6 @@ export class Node extends EventTarget implements globalThis.Node {
 		node: T,
 		child: globalThis.Node | null,
 	): T {
-		if (arguments.length < 2) {
-			throw new TypeError("insertBefore needs a node and a child");
-		}
 		return preInsert(
 			node as unknown as Node,
 			this,
@@ -7398,16 +7156,10 @@ export class Node extends EventTarget implements globalThis.Node {
 	}
 
 	appendChild<T extends globalThis.Node>(node: T): T {
-		if (arguments.length < 1) {
-			throw new TypeError("appendChild needs a node");
-		}
 		return preInsert(node as unknown as Node, this, null) as unknown as T;
 	}
 
 	replaceChild<T extends globalThis.Node>(node: globalThis.Node, child: T): T {
-		if (arguments.length < 2) {
-			throw new TypeError("replaceChild needs a node and a child");
-		}
 		return replaceChild(
 			child as unknown as Node,
 			node as unknown as Node,
@@ -7416,9 +7168,6 @@ export class Node extends EventTarget implements globalThis.Node {
 	}
 
 	removeChild<T extends globalThis.Node>(child: T): T {
-		if (arguments.length < 1) {
-			throw new TypeError("removeChild needs a child");
-		}
 		return preRemove(child as unknown as Node, this) as unknown as T;
 	}
 
@@ -7469,11 +7218,6 @@ for (const [name, value] of [
 ] as Array<[string, number]>) {
 	Object.defineProperty(Node.prototype, name, {value, enumerable: true});
 }
-
-Object.defineProperty(Node.prototype, Symbol.toStringTag, {
-	value: "Node",
-	configurable: true,
-});
 
 function isHostIncludingInclusiveAncestor(ancestor: Node, node: Node): boolean {
 	let root = node;
@@ -8771,11 +8515,6 @@ export function getRemovedNodes(
 		unknown as readonly globalThis.Node[];
 }
 
-Object.defineProperty(MutationRecord.prototype, Symbol.toStringTag, {
-	value: "MutationRecord",
-	configurable: true,
-});
-
 /** Convert a sequence<DOMString> argument per Web IDL: anything iterable. */
 function toStringSequence(value: Iterable<string>): string[] {
 	if (
@@ -8809,22 +8548,10 @@ export class MutationObserver implements globalThis.MutationObserver {
 		const slots = _(this);
 		slots.nodes = new Set();
 		slots.records = [];
-		if (arguments.length < 1) {
-			throw new TypeError("MutationObserver needs a callback");
-		}
-		if (typeof callback !== "function") {
-			throw new TypeError("A MutationObserver callback must be a function");
-		}
 		slots.callback = callback;
 	}
 
 	observe(target: Node, options: globalThis.MutationObserverInit = {}): void {
-		if (arguments.length < 1) {
-			throw new TypeError("observe needs a target");
-		}
-		if (!(implementsInterface(target, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		const normalized = normalizeObserverOptions(options);
 		const list = getRegisteredObserverList(target);
 		const slots = _(this);
@@ -8992,11 +8719,6 @@ function notifyObserver(observer: MutationObserver): void {
 		reportError(error, _((records[0].target as Node)).document);
 	}
 }
-
-Object.defineProperty(MutationObserver.prototype, Symbol.toStringTag, {
-	value: "MutationObserver",
-	configurable: true,
-});
 
 // A registration on the node itself always matches. One further up
 // matches only if it was made with subtree. An observer that matches more
@@ -9531,10 +9253,6 @@ export class NodeList {
 
 declareSealedRoot(NodeList);
 
-Object.defineProperty(NodeList.prototype, Symbol.toStringTag, {
-	value: "NodeList",
-	configurable: true,
-});
 shareMethods(NodeList, LiveList);
 
 // lib.dom's NodeListOf: the members are known, so `item` never returns
@@ -9695,10 +9413,6 @@ class HTMLCollection {
 
 declareSealedRoot(HTMLCollection);
 
-Object.defineProperty(HTMLCollection.prototype, Symbol.toStringTag, {
-	value: "HTMLCollection",
-	configurable: true,
-});
 shareMethods(HTMLCollection, LiveList);
 
 interface HTMLCollectionOf<T>
@@ -10212,11 +9926,6 @@ function writeTokenList(list: DOMTokenList, tokens: string[]): void {
 	setAttributeByName(listSlots.element, listSlots.attribute, tokens.join(" "));
 }
 
-Object.defineProperty(DOMTokenList.prototype, Symbol.toStringTag, {
-	value: "DOMTokenList",
-	configurable: true,
-});
-
 // An interface with an indexed property getter and a length gets
 // %Array.prototype%'s own functions, the same function objects rather
 // than copies, so comparing them finds them equal. Iteration reads length
@@ -10322,9 +10031,6 @@ class CharacterData extends Node implements globalThis.CharacterData {
 	}
 
 	substringData(offset: number, count: number): string {
-		if (arguments.length < 2) {
-			throw new TypeError("substringData needs an offset and a count");
-		}
 		const slots = _(this);
 		const length = slots.data.length;
 		const start = toUnsignedLong(offset);
@@ -10339,30 +10045,18 @@ class CharacterData extends Node implements globalThis.CharacterData {
 	}
 
 	appendData(data: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("appendData needs data");
-		}
 		replaceData(this, _(this).data.length, 0, String(data));
 	}
 
 	insertData(offset: number, data: string): void {
-		if (arguments.length < 2) {
-			throw new TypeError("insertData needs an offset and data");
-		}
 		replaceData(this, toUnsignedLong(offset), 0, String(data));
 	}
 
 	deleteData(offset: number, count: number): void {
-		if (arguments.length < 2) {
-			throw new TypeError("deleteData needs an offset and a count");
-		}
 		replaceData(this, toUnsignedLong(offset), toUnsignedLong(count), "");
 	}
 
 	replaceData(offset: number, count: number, data: string): void {
-		if (arguments.length < 3) {
-			throw new TypeError("replaceData needs an offset, a count and data");
-		}
 		replaceData(
 			this,
 			toUnsignedLong(offset),
@@ -10371,11 +10065,6 @@ class CharacterData extends Node implements globalThis.CharacterData {
 		);
 	}
 }
-
-Object.defineProperty(CharacterData.prototype, Symbol.toStringTag, {
-	value: "CharacterData",
-	configurable: true,
-});
 
 function nullableString(value: string | null | undefined): string {
 	return value == null ? "" : String(value);
@@ -10463,9 +10152,6 @@ export class Text extends CharacterData implements globalThis.Text {
 	}
 
 	splitText(offset: number): Text {
-		if (arguments.length < 1) {
-			throw new TypeError("splitText needs an offset");
-		}
 		const start = toUnsignedLong(offset);
 		const slots = _(this);
 		const length = slots.data.length;
@@ -10499,11 +10185,6 @@ export class Text extends CharacterData implements globalThis.Text {
 
 declareExtraSlots(Text);
 
-Object.defineProperty(Text.prototype, Symbol.toStringTag, {
-	value: "Text",
-	configurable: true,
-});
-
 interface CDATASectionSlots extends TextSlots {
 }
 
@@ -10526,11 +10207,6 @@ class CDATASection extends Text {
 		return copy;
 	}
 }
-
-Object.defineProperty(CDATASection.prototype, Symbol.toStringTag, {
-	value: "CDATASection",
-	configurable: true,
-});
 
 export interface CommentSlots extends CharacterDataSlots {
 }
@@ -10559,11 +10235,6 @@ export class Comment extends CharacterData implements globalThis.Comment {
 		return copy;
 	}
 }
-
-Object.defineProperty(Comment.prototype, Symbol.toStringTag, {
-	value: "Comment",
-	configurable: true,
-});
 
 interface ProcessingInstructionExtra extends NodeExtra {
 	target: string;
@@ -10613,11 +10284,6 @@ class ProcessingInstruction extends CharacterData {
 }
 
 declareExtraSlots(ProcessingInstruction);
-
-Object.defineProperty(ProcessingInstruction.prototype, Symbol.toStringTag, {
-	value: "ProcessingInstruction",
-	configurable: true,
-});
 
 interface DocumentTypeExtra extends NodeExtra {
 	name: string;
@@ -10682,11 +10348,6 @@ class DocumentType extends Node {
 }
 
 declareExtraSlots(DocumentType);
-
-Object.defineProperty(DocumentType.prototype, Symbol.toStringTag, {
-	value: "DocumentType",
-	configurable: true,
-});
 
 export interface DocumentFragmentExtra extends NodeExtra {
 	host: Element | null;
@@ -10761,11 +10422,6 @@ export class DocumentFragment
 }
 
 declareExtraSlots(DocumentFragment);
-
-Object.defineProperty(DocumentFragment.prototype, Symbol.toStringTag, {
-	value: "DocumentFragment",
-	configurable: true,
-});
 
 function getDescendantText(node: Node): string {
 	let text: string | null = null;
@@ -10905,11 +10561,6 @@ class Attr extends Node implements globalThis.Attr {
 }
 
 declareExtraSlots(Attr);
-
-Object.defineProperty(Attr.prototype, Symbol.toStringTag, {
-	value: "Attr",
-	configurable: true,
-});
 
 function setExistingAttributeValue(attribute: Attr, value: string): void {
 	const attributeSlots = _(attribute);
@@ -11187,11 +10838,6 @@ declareSealedRoot(NamedNodeMap);
 
 shareMethods(NamedNodeMap, LiveList);
 
-Object.defineProperty(NamedNodeMap.prototype, Symbol.toStringTag, {
-	value: "NamedNodeMap",
-	configurable: true,
-});
-
 installArrayIteration(NodeList.prototype, true);
 installArrayIteration(DOMTokenList.prototype, true);
 installArrayIteration(HTMLCollection.prototype, false);
@@ -11414,6 +11060,9 @@ export interface Element {
 }
 
 export class Element extends Node implements globalThis.Element {
+	declare getElementsByTagName: globalThis.Element["getElementsByTagName"];
+	declare getElementsByTagNameNS: globalThis.Element["getElementsByTagNameNS"];
+	declare getElementsByClassName: globalThis.Element["getElementsByClassName"];
 	declare addEventListener: AddListener<Element, globalThis.ElementEventMap>;
 	declare removeEventListener: RemoveListener<
 		Element,
@@ -11442,14 +11091,6 @@ export class Element extends Node implements globalThis.Element {
 	declare onfullscreenchange: globalThis.Element["onfullscreenchange"];
 	declare onfullscreenerror: globalThis.Element["onfullscreenerror"];
 	declare part: globalThis.Element["part"];
-	declare checkVisibility: globalThis.Element["checkVisibility"];
-	declare readonly clientWidth: globalThis.Element["clientWidth"];
-	declare readonly clientHeight: globalThis.Element["clientHeight"];
-	declare readonly scrollWidth: globalThis.Element["scrollWidth"];
-	declare readonly scrollHeight: globalThis.Element["scrollHeight"];
-	declare readonly clientLeft: globalThis.Element["clientLeft"];
-	declare readonly clientTop: globalThis.Element["clientTop"];
-	declare scrollIntoView: globalThis.Element["scrollIntoView"];
 	declare ariaActiveDescendantElement: globalThis.Element["ariaActiveDescendantElement"];
 	declare ariaAtomic: globalThis.Element["ariaAtomic"];
 	declare ariaAutoComplete: globalThis.Element["ariaAutoComplete"];
@@ -11503,13 +11144,8 @@ export class Element extends Node implements globalThis.Element {
 	declare ariaValueText: globalThis.Element["ariaValueText"];
 	declare role: globalThis.Element["role"];
 	// Installed on the prototype, where the engine that implements them is.
-	declare getBoundingClientRect: () => globalThis.DOMRect;
-	declare getClientRects: () => globalThis.DOMRectList;
-	declare scrollLeft: number;
-	declare scrollTop: number;
 	declare scroll: ScrollMethod;
 	declare scrollTo: ScrollMethod;
-	declare scrollBy: ScrollMethod;
 	constructor() {
 		super();
 		const slots = _(this);
@@ -11680,6 +11316,83 @@ export class Element extends Node implements globalThis.Element {
 			: `${slots.prefix}:${slots.localName}`;
 	}
 
+	// How far a box is scrolled from its content origin. html and body scroll
+	// the document itself, so their offset is the document scroll's. On a
+	// headless document a write is stored and read back but moves nothing.
+	get scrollLeft(): number {
+		if (isDocumentScroller(this)) {
+			return 0;
+		}
+		if (getAttachedDocument(this) === undefined) {
+			return _(this).scrollOffsets?.left ?? 0;
+		}
+		settleScrollOffset(this);
+		return pxFromCells(_(this).scrollOffsets?.left ?? 0, false, this);
+	}
+
+	set scrollLeft(value: number) {
+		requestScrollOffset(this, "left", value);
+	}
+
+	get scrollTop(): number {
+		const attached = isDocumentScroller(this)
+			? getAttachedDocument(this)
+			: undefined;
+		if (attached) {
+			return pxFromCells(_(attached).extra.framebuffer.scrollTop, true, this);
+		}
+		if (getAttachedDocument(this) === undefined) {
+			return _(this).scrollOffsets?.top ?? 0;
+		}
+		settleScrollOffset(this);
+		return pxFromCells(_(this).scrollOffsets?.top ?? 0, true, this);
+	}
+
+	set scrollTop(value: number) {
+		requestScrollOffset(this, "top", value);
+	}
+
+	get clientWidth(): number {
+		return pxFromCells(
+			getSettledLayout(this)?.clientSize(this).width ?? 0,
+			false,
+			this,
+		);
+	}
+
+	get clientHeight(): number {
+		return pxFromCells(
+			getSettledLayout(this)?.clientSize(this).height ?? 0,
+			true,
+			this,
+		);
+	}
+
+	// The border widths, which only the cascade decides.
+	get clientLeft(): number {
+		return pxFromCells(getBoxModel(this)?.borderLeftWidth ?? 0, false, this);
+	}
+
+	get clientTop(): number {
+		return pxFromCells(getBoxModel(this)?.borderTopWidth ?? 0, true, this);
+	}
+
+	get scrollWidth(): number {
+		return pxFromCells(
+			getSettledLayout(this)?.scrollSize(this).width ?? 0,
+			false,
+			this,
+		);
+	}
+
+	get scrollHeight(): number {
+		return pxFromCells(
+			getSettledLayout(this)?.scrollSize(this).height ?? 0,
+			true,
+			this,
+		);
+	}
+
 	attachShadow(init: globalThis.ShadowRootInit): globalThis.ShadowRoot {
 		const options = toDictionary<ShadowRootInit>(init, "A ShadowRootInit");
 		const mode = String(options.mode);
@@ -11781,9 +11494,6 @@ export class Element extends Node implements globalThis.Element {
 	}
 
 	setAttribute(qualifiedName: string, value: string): void {
-		if (arguments.length < 2) {
-			throw new TypeError("setAttribute needs a name and a value");
-		}
 		setAttributeByName(this, qualifiedName, value);
 	}
 
@@ -11792,9 +11502,6 @@ export class Element extends Node implements globalThis.Element {
 		qualifiedName: string,
 		value: string,
 	): void {
-		if (arguments.length < 3) {
-			throw new TypeError("setAttributeNS needs a namespace, name and value");
-		}
 		const extracted = validateAndExtract(
 			namespace == null ? null : String(namespace),
 			String(qualifiedName),
@@ -11889,68 +11596,6 @@ export class Element extends Node implements globalThis.Element {
 		}
 		removeAttributeNode(this, attr);
 		return attr as unknown as globalThis.Attr;
-	}
-
-	getElementsByTagName<K extends keyof globalThis.HTMLElementTagNameMap>(
-		qualifiedName: K,
-	): HTMLCollectionOf<globalThis.HTMLElementTagNameMap[K]>;
-	getElementsByTagName<K extends keyof globalThis.SVGElementTagNameMap>(
-		qualifiedName: K,
-	): HTMLCollectionOf<globalThis.SVGElementTagNameMap[K]>;
-	getElementsByTagName<K extends keyof globalThis.MathMLElementTagNameMap>(
-		qualifiedName: K,
-	): HTMLCollectionOf<globalThis.MathMLElementTagNameMap[K]>;
-	getElementsByTagName<
-		K extends keyof globalThis.HTMLElementDeprecatedTagNameMap,
-	>(
-		qualifiedName: K,
-	): HTMLCollectionOf<globalThis.HTMLElementDeprecatedTagNameMap[K]>;
-	getElementsByTagName(qualifiedName: string): HTMLCollectionOf<
-		globalThis.Element
-	>;
-	getElementsByTagName(
-		qualifiedName: string,
-	): HTMLCollectionOf<globalThis.Element> {
-		return createTagNameCollection(
-			this,
-			String(qualifiedName),
-		) as unknown as HTMLCollectionOf<globalThis.Element>;
-	}
-
-	getElementsByTagNameNS(
-		namespaceURI: "http://www.w3.org/1999/xhtml",
-		localName: string,
-	): HTMLCollectionOf<globalThis.HTMLElement>;
-	getElementsByTagNameNS(
-		namespaceURI: "http://www.w3.org/2000/svg",
-		localName: string,
-	): HTMLCollectionOf<globalThis.SVGElement>;
-	getElementsByTagNameNS(
-		namespaceURI: "http://www.w3.org/1998/Math/MathML",
-		localName: string,
-	): HTMLCollectionOf<globalThis.MathMLElement>;
-	getElementsByTagNameNS(
-		namespace: string | null,
-		localName: string,
-	): HTMLCollectionOf<globalThis.Element>;
-	getElementsByTagNameNS(
-		namespace: string | null,
-		localName: string,
-	): HTMLCollectionOf<globalThis.Element> {
-		return createTagNameNSCollection(
-			this,
-			namespace,
-			String(localName),
-		) as unknown as HTMLCollectionOf<globalThis.Element>;
-	}
-
-	getElementsByClassName(
-		classNames: string,
-	): HTMLCollectionOf<globalThis.Element> {
-		return createClassNameCollection(
-			this,
-			String(classNames),
-		) as unknown as HTMLCollectionOf<globalThis.Element>;
 	}
 
 	getHTML(options?: globalThis.GetHTMLOptions): string {
@@ -12277,6 +11922,124 @@ export class Element extends Node implements globalThis.Element {
 		}
 		return copy;
 	}
+
+	scrollBy(options?: globalThis.ScrollToOptions): void;
+	scrollBy(x: number, y: number): void;
+	scrollBy(xOrOptions?: number | globalThis.ScrollToOptions, y?: number): void {
+		const target = getScrollTarget(xOrOptions, y);
+		if (target.left) {
+			this.scrollLeft = this.scrollLeft + target.left;
+		}
+		if (target.top) {
+			this.scrollTop = this.scrollTop + target.top;
+		}
+	}
+
+	getBoundingClientRect(): globalThis.DOMRect {
+		const attached = getAttachedDocument(this);
+		if (attached === undefined || !this.isConnected) {
+			return new DOMRect(0, 0, 0, 0);
+		}
+		flushLayout(this);
+		return toViewportRect(
+			attached,
+			_(attached).extra.layout.getRect(this) ?? new DOMRect(),
+			this,
+		);
+	}
+
+	getClientRects(): globalThis.DOMRectList {
+		const attached = getAttachedDocument(this);
+		if (attached === undefined || !this.isConnected) {
+			return createRectList([]);
+		}
+		flushLayout(this);
+		return createRectList(
+			_(attached).extra.layout
+				.getRects(this).map((rect) => toViewportRect(attached, rect, this)),
+		);
+	}
+
+	// Reveals the element: every scroll box between it and the document
+	// scrolls it into view, and so does the screen. A headless document shows
+	// nothing, so there is nothing to reveal. As in CSSOM View, true means
+	// block "start", false block "end", and a dictionary's block defaults to
+	// "start" and its inline to "nearest".
+	scrollIntoView(arg?: boolean | globalThis.ScrollIntoViewOptions): void {
+		let block: ScrollLogicalPosition = "start";
+		let inline: ScrollLogicalPosition = "nearest";
+		if (arg === false) {
+			block = "end";
+		} else if (typeof arg === "object" && arg !== null) {
+			block = arg.block ?? "start";
+			inline = arg.inline ?? "nearest";
+		}
+		const attached = getAttachedDocument(this);
+		if (attached === undefined || !this.isConnected) {
+			return;
+		}
+		flushLayout(this);
+		_(attached).extra.layout.revealInScrollPorts(this, block, inline);
+		// A fixed box, as a fullscreen one is, does not move with the
+		// document scroll, so scrolling the document reveals nothing.
+		if (_(attached).extra.layout.isInFixedSpace(this)) {
+			return;
+		}
+		// The scroll boxes around the element have already revealed it
+		// within themselves. What remains is the document scroll, which
+		// shows [scrollTop, scrollTop + region). The rect is
+		// document-relative, so it compares directly against the document
+		// scroll offset.
+		const rect = _(attached).extra.layout.getRect(this);
+		if (!rect) {
+			return;
+		}
+		const slots = _(this);
+		const regionHeight = getScrollingRegionHeight(slots.document);
+		const top = _(attached).extra.framebuffer.scrollTop;
+		const delta = Math.round(
+			_(attached).extra.layout.alignmentDelta(
+				rect.top,
+				rect.bottom,
+				top,
+				top + regionHeight,
+				block,
+			),
+		);
+		if (delta !== 0) {
+			scrollDocumentTo(slots.document, top + delta);
+		}
+	}
+
+	// Uses the same definition as the focus walk: a rendered element
+	// (nothing on its flat chain is display:none, and it produced boxes),
+	// plus the visibility check the options ask for. Nothing in a headless
+	// document is rendered.
+	checkVisibility(options?: globalThis.CheckVisibilityOptions): boolean {
+		const attached = getAttachedDocument(this);
+		if (attached === undefined || !this.isConnected) {
+			return false;
+		}
+		const view = this.ownerDocument!.defaultView as unknown as {
+			getComputedStyle(element: object): {display: string; visibility: string};
+		};
+		for (
+			let ancestor: Element | null = this;
+			ancestor !== null;
+			ancestor = getFlatTreeParent(ancestor)
+		) {
+			if (view.getComputedStyle(ancestor).display === "none") {
+				return false;
+			}
+		}
+		if (
+			(options?.checkVisibilityCSS || options?.visibilityProperty) &&
+			view.getComputedStyle(this).visibility !== "visible"
+		) {
+			return false;
+		}
+		return _(attached).extra.layout.getRects(this).length > 0;
+	}
 }
 
 defineFamilies("extra", [Node, CharacterData, Element]);
@@ -12362,56 +12125,7 @@ export function getScrollOffset(
 	return _(element as unknown as Element).scrollOffsets?.[axis] ?? 0;
 }
 
-Object.defineProperty(Element.prototype, Symbol.toStringTag, {
-	value: "Element",
-	configurable: true,
-});
-
 Object.defineProperties(Element.prototype, {
-	// How far a box is scrolled from its content origin. html and body scroll
-	// the document itself, so their offset is the document scroll's. On a
-	// headless document a write is stored and read back but moves nothing.
-	scrollLeft: {
-		get(this: Element): number {
-			if (isDocumentScroller(this)) {
-				return 0;
-			}
-			if (getAttachedDocument(this) === undefined) {
-				return _(this).scrollOffsets?.left ?? 0;
-			}
-			settleScrollOffset(this);
-			return pxFromCells(_(this).scrollOffsets?.left ?? 0, false, this);
-		},
-		set(this: Element, value: number) {
-			requestScrollOffset(this, "left", value);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	scrollTop: {
-		get(this: Element): number {
-			const attached = isDocumentScroller(this)
-				? getAttachedDocument(this)
-				: undefined;
-			if (attached) {
-				return pxFromCells(_(attached).extra.framebuffer.scrollTop, true, this);
-			}
-			if (getAttachedDocument(this) === undefined) {
-				return _(this).scrollOffsets?.top ?? 0;
-			}
-			settleScrollOffset(this);
-			return pxFromCells(_(this).scrollOffsets?.top ?? 0, true, this);
-		},
-		set(this: Element, value: number) {
-			requestScrollOffset(this, "top", value);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	// scrollTo/scroll/scrollBy, in both argument forms. Assignment through the
-	// accessors above does the rounding, clamping and repainting. html and
-	// body's scrollTop maps to the terminal's document scroll, so scrolling
-	// them scrolls the document.
 	scrollTo: {
 		value: scrollElementTo,
 		configurable: true,
@@ -12420,24 +12134,6 @@ Object.defineProperties(Element.prototype, {
 	},
 	scroll: {
 		value: scrollElementTo,
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	scrollBy: {
-		value(
-			this: Element,
-			xOrOptions?: number | globalThis.ScrollToOptions,
-			y?: number,
-		): void {
-			const target = getScrollTarget(xOrOptions, y);
-			if (target.left) {
-				this.scrollLeft = this.scrollLeft + target.left;
-			}
-			if (target.top) {
-				this.scrollTop = this.scrollTop + target.top;
-			}
-		},
 		configurable: true,
 		enumerable: true,
 		writable: true,
@@ -12512,43 +12208,6 @@ function toPixelRect(
 		rect.height * cell.height,
 	);
 }
-
-// The geometry surface. The APIs are the DOM's, the measurements come from the
-// layout, and the document scroll converts between them. Writable so a
-// test can stub a measurement, as on the platform.
-Object.defineProperties(Element.prototype, {
-	getBoundingClientRect: {
-		value(this: Element): globalThis.DOMRect {
-			const attached = getAttachedDocument(this);
-			if (attached === undefined || !this.isConnected) {
-				return new DOMRect(0, 0, 0, 0);
-			}
-			flushLayout(this);
-			return toViewportRect(
-				attached,
-				_(attached).extra.layout.getRect(this) ?? new DOMRect(),
-				this,
-			);
-		},
-		writable: true,
-		configurable: true,
-	},
-	getClientRects: {
-		value(this: Element): globalThis.DOMRectList {
-			const attached = getAttachedDocument(this);
-			if (attached === undefined || !this.isConnected) {
-				return createRectList([]);
-			}
-			flushLayout(this);
-			return createRectList(
-				_(attached).extra.layout
-					.getRects(this).map((rect) => toViewportRect(attached, rect, this)),
-			);
-		},
-		writable: true,
-		configurable: true,
-	},
-});
 
 // The HTML Standard's rendered text collection. A string is text, and a
 // number is a count of line breaks a block or paragraph needs around it:
@@ -12852,18 +12511,6 @@ export class HTMLElement extends Element {
 	declare autofocus: globalThis.HTMLElement["autofocus"];
 	declare nonce: globalThis.HTMLElement["nonce"];
 	// Installed on the prototype, where the engine that measures them is.
-	declare readonly offsetWidth: number;
-	declare readonly offsetHeight: number;
-	declare readonly offsetTop: number;
-	declare readonly offsetLeft: number;
-	declare readonly offsetParent: globalThis.Element | null;
-	declare readonly clientWidth: number;
-	declare readonly clientHeight: number;
-	declare readonly scrollWidth: number;
-	declare readonly scrollHeight: number;
-	declare checkVisibility: (
-		options?: globalThis.CheckVisibilityOptions,
-	) => boolean;
 
 	constructor() {
 		if (internalConstruction) {
@@ -13163,6 +12810,48 @@ export class HTMLElement extends Element {
 
 	get attributeStyleMap(): globalThis.StylePropertyMap {
 		throw domError("NotSupportedError", "Typed OM is not implemented");
+	}
+
+	get offsetWidth(): number {
+		return pxFromCells(
+			getSettledLayout(this)?.offsetSize(this).width ?? 0,
+			false,
+			this,
+		);
+	}
+
+	get offsetHeight(): number {
+		return pxFromCells(
+			getSettledLayout(this)?.offsetSize(this).height ?? 0,
+			true,
+			this,
+		);
+	}
+
+	get offsetTop(): number {
+		return pxFromCells(
+			getSettledLayout(this)?.offsetPosition(this).top ?? 0,
+			true,
+			this,
+		);
+	}
+
+	get offsetLeft(): number {
+		return pxFromCells(
+			getSettledLayout(this)?.offsetPosition(this).left ?? 0,
+			false,
+			this,
+		);
+	}
+
+	// This walk reads style, not geometry, so it does not flush layout,
+	// unlike every other member around it.
+	get offsetParent(): Element | null {
+		const attached = getAttachedDocument(this);
+		if (attached === undefined) {
+			return null;
+		}
+		return _(attached).extra.layout.offsetParent(this) as Element | null;
 	}
 
 	click(): void {
@@ -13553,11 +13242,6 @@ function isFocusableArea(element: Element): boolean {
 	return getDefaultTabIndex(element) >= 0;
 }
 
-Object.defineProperty(HTMLElement.prototype, Symbol.toStringTag, {
-	value: "HTMLElement",
-	configurable: true,
-});
-
 // Settles everything a geometry read must see: pending mutation records
 // are delivered and the layout they invalidated is recomputed. Returns
 // undefined when there is nothing to measure (a headless document, or an
@@ -13571,224 +13255,6 @@ function getSettledLayout(element: Element): Layout | undefined {
 	flushLayout(element);
 	return _(attached).extra.layout;
 }
-
-Object.defineProperties(HTMLElement.prototype, {
-	offsetWidth: {
-		get(this: HTMLElement): number {
-			return pxFromCells(
-				getSettledLayout(this)?.offsetSize(this).width ?? 0,
-				false,
-				this,
-			);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	offsetHeight: {
-		get(this: HTMLElement): number {
-			return pxFromCells(
-				getSettledLayout(this)?.offsetSize(this).height ?? 0,
-				true,
-				this,
-			);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	offsetTop: {
-		get(this: HTMLElement): number {
-			return pxFromCells(
-				getSettledLayout(this)?.offsetPosition(this).top ?? 0,
-				true,
-				this,
-			);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	offsetLeft: {
-		get(this: HTMLElement): number {
-			return pxFromCells(
-				getSettledLayout(this)?.offsetPosition(this).left ?? 0,
-				false,
-				this,
-			);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	// This walk reads style, not geometry, so it does not flush layout,
-	// unlike every other member around it.
-	offsetParent: {
-		get(this: HTMLElement): Element | null {
-			const attached = getAttachedDocument(this);
-			if (attached === undefined) {
-				return null;
-			}
-			return _(attached).extra.layout.offsetParent(this) as Element | null;
-		},
-		configurable: true,
-		enumerable: true,
-	},
-});
-
-// Element's own, so an SVG or MathML element answers them too.
-Object.defineProperties(Element.prototype, {
-	clientWidth: {
-		get(this: Element): number {
-			return pxFromCells(
-				getSettledLayout(this)?.clientSize(this).width ?? 0,
-				false,
-				this,
-			);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	clientHeight: {
-		get(this: Element): number {
-			return pxFromCells(
-				getSettledLayout(this)?.clientSize(this).height ?? 0,
-				true,
-				this,
-			);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	// The border widths, which only the cascade decides.
-	clientLeft: {
-		get(this: Element): number {
-			return pxFromCells(getBoxModel(this)?.borderLeftWidth ?? 0, false, this);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	clientTop: {
-		get(this: Element): number {
-			return pxFromCells(getBoxModel(this)?.borderTopWidth ?? 0, true, this);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	scrollWidth: {
-		get(this: Element): number {
-			return pxFromCells(
-				getSettledLayout(this)?.scrollSize(this).width ?? 0,
-				false,
-				this,
-			);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	scrollHeight: {
-		get(this: Element): number {
-			return pxFromCells(
-				getSettledLayout(this)?.scrollSize(this).height ?? 0,
-				true,
-				this,
-			);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	// Reveals the element: every scroll box between it and the document
-	// scrolls it into view, and so does the screen. A headless document shows
-	// nothing, so there is nothing to reveal. As in CSSOM View, true means
-	// block "start", false block "end", and a dictionary's block defaults to
-	// "start" and its inline to "nearest".
-	scrollIntoView: {
-		value(
-			this: Element,
-			arg?: boolean | globalThis.ScrollIntoViewOptions,
-		): void {
-			let block: ScrollLogicalPosition = "start";
-			let inline: ScrollLogicalPosition = "nearest";
-			if (arg === false) {
-				block = "end";
-			} else if (typeof arg === "object" && arg !== null) {
-				block = arg.block ?? "start";
-				inline = arg.inline ?? "nearest";
-			}
-			const attached = getAttachedDocument(this);
-			if (attached === undefined || !this.isConnected) {
-				return;
-			}
-			flushLayout(this);
-			_(attached).extra.layout.revealInScrollPorts(this, block, inline);
-			// A fixed box, as a fullscreen one is, does not move with the
-			// document scroll, so scrolling the document reveals nothing.
-			if (_(attached).extra.layout.isInFixedSpace(this)) {
-				return;
-			}
-			// The scroll boxes around the element have already revealed it
-			// within themselves. What remains is the document scroll, which
-			// shows [scrollTop, scrollTop + region). The rect is
-			// document-relative, so it compares directly against the document
-			// scroll offset.
-			const rect = _(attached).extra.layout.getRect(this);
-			if (!rect) {
-				return;
-			}
-			const slots = _(this);
-			const regionHeight = getScrollingRegionHeight(slots.document);
-			const top = _(attached).extra.framebuffer.scrollTop;
-			const delta = Math.round(
-				_(attached).extra.layout.alignmentDelta(
-					rect.top,
-					rect.bottom,
-					top,
-					top + regionHeight,
-					block,
-				),
-			);
-			if (delta !== 0) {
-				scrollDocumentTo(slots.document, top + delta);
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	// Uses the same definition as the focus walk: a rendered element
-	// (nothing on its flat chain is display:none, and it produced boxes),
-	// plus the visibility check the options ask for. Nothing in a headless
-	// document is rendered.
-	checkVisibility: {
-		value(this: Element, options?: globalThis.CheckVisibilityOptions): boolean {
-			const attached = getAttachedDocument(this);
-			if (attached === undefined || !this.isConnected) {
-				return false;
-			}
-			const view = this.ownerDocument!.defaultView as unknown as {
-				getComputedStyle(element: object): {
-					display: string;
-					visibility: string;
-				};
-			};
-			for (
-				let ancestor: Element | null = this;
-				ancestor !== null;
-				ancestor = getFlatTreeParent(ancestor)
-			) {
-				if (view.getComputedStyle(ancestor).display === "none") {
-					return false;
-				}
-			}
-			if (
-				(options?.checkVisibilityCSS || options?.visibilityProperty) &&
-				view.getComputedStyle(this).visibility !== "visible"
-			) {
-				return false;
-			}
-			return _(attached).extra.layout.getRects(this).length > 0;
-		},
-		writable: true,
-		configurable: true,
-		enumerable: true,
-	},
-});
 
 // Inert removes an element from every focusable area, so focus() refuses
 // it and the focus walk skips it, wherever in a shadow tree it is.
@@ -13866,11 +13332,6 @@ function getFirstChildElement(parent: Node, localName: string): Element | null {
 }
 
 class HTMLUnknownElement extends HTMLElement {}
-
-Object.defineProperty(HTMLUnknownElement.prototype, Symbol.toStringTag, {
-	value: "HTMLUnknownElement",
-	configurable: true,
-});
 
 export class SVGElement extends Element {
 	declare addEventListener: AddListener<
@@ -14021,11 +13482,6 @@ export class SVGElement extends Element {
 	}
 }
 
-Object.defineProperty(SVGElement.prototype, Symbol.toStringTag, {
-	value: "SVGElement",
-	configurable: true,
-});
-
 export class MathMLElement extends Element {
 	declare addEventListener: AddListener<
 		MathMLElement,
@@ -14150,11 +13606,6 @@ export class MathMLElement extends Element {
 		throw domError("NotSupportedError", "Typed OM is not implemented");
 	}
 }
-
-Object.defineProperty(MathMLElement.prototype, Symbol.toStringTag, {
-	value: "MathMLElement",
-	configurable: true,
-});
 
 function getMarkupHost(element: Element): Node {
 	return implementsInterface(element, HTMLTemplateElement)
@@ -14631,9 +14082,6 @@ class CustomElementRegistry {
 		constructor: CustomElementConstructor,
 		options?: globalThis.ElementDefinitionOptions,
 	): void {
-		if (arguments.length < 2) {
-			throw new TypeError("define needs a name and a constructor");
-		}
 		if (!isConstructor(constructor)) {
 			throw new TypeError("That is not a constructor");
 		}
@@ -14771,12 +14219,6 @@ class CustomElementRegistry {
 	}
 
 	getName(constructor: CustomElementConstructor): string | null {
-		if (arguments.length < 1) {
-			throw new TypeError("getName needs a constructor");
-		}
-		if (typeof constructor !== "function") {
-			throw new TypeError("That is not a constructor");
-		}
 		const definition = _(this).definitions.find(
 			(entry) => entry.constructor === constructor,
 		);
@@ -14927,11 +14369,6 @@ function lookUpCustomElementDefinition(
 	}
 	return null;
 }
-
-Object.defineProperty(CustomElementRegistry.prototype, Symbol.toStringTag, {
-	value: "CustomElementRegistry",
-	configurable: true,
-});
 
 // HTML's element constructors look the constructor up in the registry
 // whose upgrade is in flight, and otherwise in the current global
@@ -15381,11 +14818,6 @@ declareExtraFlags(ShadowRoot, [
 ]);
 
 installEventHandler(ShadowRoot.prototype, "onslotchange");
-
-Object.defineProperty(ShadowRoot.prototype, Symbol.toStringTag, {
-	value: "ShadowRoot",
-	configurable: true,
-});
 
 function attachShadowRoot(
 	element: Element,
@@ -15897,11 +15329,6 @@ function findFlattenedSlottables(slot: HTMLSlotElement): Slottable[] {
 	return result;
 }
 
-Object.defineProperty(HTMLSlotElement.prototype, Symbol.toStringTag, {
-	value: "HTMLSlotElement",
-	configurable: true,
-});
-
 builtinRegistry.define(HTML_NAMESPACE, "slot", HTMLSlotElement);
 
 interface HTMLTemplateElementExtra extends NodeExtra {
@@ -16039,11 +15466,6 @@ function getTemplateContentsOwner(document: Document): Document {
 	}
 	return owner;
 }
-
-Object.defineProperty(HTMLTemplateElement.prototype, Symbol.toStringTag, {
-	value: "HTMLTemplateElement",
-	configurable: true,
-});
 
 builtinRegistry.define(HTML_NAMESPACE, "template", HTMLTemplateElement);
 
@@ -16354,18 +15776,30 @@ class HTMLAnchorElement extends HTMLElement {
 	}
 }
 
+const HYPERLINK_PARTS = [
+	"protocol",
+	"username",
+	"password",
+	"host",
+	"hostname",
+	"port",
+	"pathname",
+	"search",
+	"hash",
+] as const;
+
 function createHyperlinkPart(
-	read: (url: URL) => string,
-	write: (url: URL, value: string) => void,
-	absent: string,
+	part: (typeof HYPERLINK_PARTS)[number],
 ): PropertyDescriptor {
 	return {
 		get(this: Element): string {
 			const url = getAttributeURL(this, "href");
-			return url === null ? absent : read(url);
+			return url === null ? (part === "protocol" ? ":" : "") : url[part];
 		},
 		set(this: Element, value: string): void {
-			writeHyperlink(this, (url) => write(url, String(value)));
+			writeHyperlink(this, (url) => {
+				url[part] = String(value);
+			});
 		},
 		enumerable: true,
 		configurable: true,
@@ -16391,69 +15825,6 @@ const hyperlinkMembers: PropertyDescriptorMap = {
 		enumerable: true,
 		configurable: true,
 	},
-	protocol: createHyperlinkPart(
-		(url) => url.protocol,
-		(url, value) => {
-			url.protocol = value;
-		},
-		":",
-	),
-	username: createHyperlinkPart(
-		(url) => url.username,
-		(url, value) => {
-			url.username = value;
-		},
-		"",
-	),
-	password: createHyperlinkPart(
-		(url) => url.password,
-		(url, value) => {
-			url.password = value;
-		},
-		"",
-	),
-	host: createHyperlinkPart(
-		(url) => url.host,
-		(url, value) => {
-			url.host = value;
-		},
-		"",
-	),
-	hostname: createHyperlinkPart(
-		(url) => url.hostname,
-		(url, value) => {
-			url.hostname = value;
-		},
-		"",
-	),
-	port: createHyperlinkPart(
-		(url) => url.port,
-		(url, value) => {
-			url.port = value;
-		},
-		"",
-	),
-	pathname: createHyperlinkPart(
-		(url) => url.pathname,
-		(url, value) => {
-			url.pathname = value;
-		},
-		"",
-	),
-	search: createHyperlinkPart(
-		(url) => (url.search === "?" ? "" : url.search),
-		(url, value) => {
-			url.search = value;
-		},
-		"",
-	),
-	hash: createHyperlinkPart(
-		(url) => (url.hash === "#" ? "" : url.hash),
-		(url, value) => {
-			url.hash = value;
-		},
-		"",
-	),
 	toString: {
 		value: function toString(this: Element): string {
 			return getURLAttribute(this, "href");
@@ -16463,6 +15834,10 @@ const hyperlinkMembers: PropertyDescriptorMap = {
 		configurable: true,
 	},
 };
+
+for (const part of HYPERLINK_PARTS) {
+	hyperlinkMembers[part] = createHyperlinkPart(part);
+}
 
 function writeHyperlink(element: Element, change: (url: URL) => void): void {
 	const url = getAttributeURL(element, "href");
@@ -16604,9 +15979,10 @@ class ConstraintValidation extends HTMLElement {
 	}
 }
 
-function installConstraintValidation(prototype: HTMLElement): void {
+/** Copies the members a class declares onto another class's prototype. */
+function installMembers(prototype: object, source: {prototype: object}): void {
 	const {constructor: _constructor, ...members} =
-		Object.getOwnPropertyDescriptors(ConstraintValidation.prototype);
+		Object.getOwnPropertyDescriptors(source.prototype);
 	Object.defineProperties(prototype, members);
 }
 
@@ -16670,7 +16046,7 @@ class HTMLButtonElement extends HTMLElement {
 	}
 }
 
-installConstraintValidation(HTMLButtonElement.prototype);
+installMembers(HTMLButtonElement.prototype, ConstraintValidation);
 
 // A change to what a replaced element shows. A new size reflows the
 // element; new pixels only repaint it. Neither is a DOM mutation, so the
@@ -16796,9 +16172,6 @@ class HTMLCanvasElement extends HTMLElement {
 	getContext(
 		contextId: string,
 	): globalThis.RenderingContext | CanvasCellGridContext | null {
-		if (arguments.length < 1) {
-			throw new TypeError("getContext needs a context id");
-		}
 		const id = String(contextId);
 		const slots = _(this);
 		const current = slots.extra.canvasContext;
@@ -16863,9 +16236,6 @@ class HTMLCanvasElement extends HTMLElement {
 		_type?: string,
 		_quality?: number,
 	): void {
-		if (typeof callback !== "function") {
-			throw new TypeError("toBlob needs a callback");
-		}
 		const bitmap = _(this).extra.canvasContext instanceof CanvasCellGridContext
 			? null
 			: getCanvasBitmap(this);
@@ -17283,11 +16653,6 @@ class ToggleEvent extends Event {
 	}
 }
 
-Object.defineProperty(ToggleEvent.prototype, Symbol.toStringTag, {
-	value: "ToggleEvent",
-	configurable: true,
-});
-
 interface CommandEventInit extends EventInit {
 	source?: Element | null;
 	command?: string;
@@ -17323,11 +16688,6 @@ class CommandEvent extends Event {
 		return _(this).command;
 	}
 }
-
-Object.defineProperty(CommandEvent.prototype, Symbol.toStringTag, {
-	value: "CommandEvent",
-	configurable: true,
-});
 
 // showModal() puts the dialog in the document's top layer, above every
 // stacking context and outside the flow it was written in, and makes the
@@ -18129,7 +17489,7 @@ class HTMLFieldSetElement extends HTMLElement {
 	}
 }
 
-installConstraintValidation(HTMLFieldSetElement.prototype);
+installMembers(HTMLFieldSetElement.prototype, ConstraintValidation);
 
 declareExtraSlots(HTMLFieldSetElement);
 
@@ -18545,11 +17905,6 @@ class SubmitEvent extends Event {
 	}
 }
 
-Object.defineProperty(SubmitEvent.prototype, Symbol.toStringTag, {
-	value: "SubmitEvent",
-	configurable: true,
-});
-
 type FormDataEntry = [string, string | globalThis.File];
 
 const LONE_SURROGATE = /\p{Surrogate}/gu;
@@ -18704,9 +18059,6 @@ class FormData extends (
 	override append(name: string, value: string): void;
 	override append(name: string, blobValue: Blob, filename?: string): void;
 	override append(name: string, value: string | Blob, filename?: string): void {
-		if (arguments.length < 2) {
-			throw new TypeError("append needs a name and a value");
-		}
 		const [key, entryValue] = createEntry(name, value, filename);
 		super.append(key, entryValue);
 		_(this).filenames.push({
@@ -18716,9 +18068,6 @@ class FormData extends (
 	}
 
 	override delete(name: string): void {
-		if (arguments.length < 1) {
-			throw new TypeError("delete needs a name");
-		}
 		const wanted = toScalarValueString(String(name));
 		super.delete(wanted);
 		const slots = _(this);
@@ -18726,9 +18075,6 @@ class FormData extends (
 	}
 
 	override get(name: string): globalThis.FormDataEntryValue | null {
-		if (arguments.length < 1) {
-			throw new TypeError("get needs a name");
-		}
 		const wanted = toScalarValueString(String(name));
 		const found = super.get(wanted);
 		if (found === null) {
@@ -18739,9 +18085,6 @@ class FormData extends (
 	}
 
 	override getAll(name: string): globalThis.FormDataEntryValue[] {
-		if (arguments.length < 1) {
-			throw new TypeError("getAll needs a name");
-		}
 		const wanted = toScalarValueString(String(name));
 		const at = _(this).filenames
 			.map((entry, index) => (entry.key === wanted ? index : -1))
@@ -18751,9 +18094,6 @@ class FormData extends (
 	}
 
 	override has(name: string): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("has needs a name");
-		}
 		return super.has(toScalarValueString(String(name)));
 	}
 
@@ -18761,9 +18101,6 @@ class FormData extends (
 	override set(name: string, value: string): void;
 	override set(name: string, blobValue: Blob, filename?: string): void;
 	override set(name: string, value: string | Blob, filename?: string): void {
-		if (arguments.length < 2) {
-			throw new TypeError("set needs a name and a value");
-		}
 		const [key, entryValue] = createEntry(name, value, filename);
 		super.set(key, entryValue);
 		const held = {
@@ -18863,11 +18200,6 @@ function readEntry(
 	return fileNamed(value, name);
 }
 
-Object.defineProperty(FormData.prototype, Symbol.toStringTag, {
-	value: "FormData",
-	configurable: true,
-});
-
 /** A FormData holding the entries, for a caller that built them itself. */
 function formDataFromEntries(entries: FormDataEntry[]): FormData {
 	const data = new FormData();
@@ -18935,11 +18267,6 @@ class FormDataEvent extends Event {
 		return _(this).eventFormData;
 	}
 }
-
-Object.defineProperty(FormDataEvent.prototype, Symbol.toStringTag, {
-	value: "FormDataEvent",
-	configurable: true,
-});
 
 const SUBMITTABLE_TAGS = new Set([
 	"button",
@@ -19260,12 +18587,6 @@ function createMatchingCollection(
 	return matches;
 }
 
-Object.defineProperty(
-	HTMLFormControlsCollection.prototype,
-	Symbol.toStringTag,
-	{value: "HTMLFormControlsCollection", configurable: true},
-);
-
 class RadioNodeList extends NodeList {
 	[index: number]: HTMLInputElement;
 	declare item: (index: number) => HTMLInputElement;
@@ -19307,11 +18628,6 @@ class RadioNodeList extends NodeList {
 		}
 	}
 }
-
-Object.defineProperty(RadioNodeList.prototype, Symbol.toStringTag, {
-	value: "RadioNodeList",
-	configurable: true,
-});
 
 class HTMLFrameElement extends HTMLElement {
 	declare name: globalThis.HTMLFrameElement["name"];
@@ -21305,9 +20621,6 @@ export class HTMLInputElement extends HTMLElement {
 		end: number | null,
 		direction?: SelectionDirection,
 	): void {
-		if (arguments.length < 2) {
-			throw new TypeError("setSelectionRange needs a start and an end");
-		}
 		requireSelectable(this);
 		_(this)._setUASelection!(start ?? 0, end ?? 0, direction);
 	}
@@ -21325,9 +20638,6 @@ export class HTMLInputElement extends HTMLElement {
 		end?: number,
 		selectMode?: globalThis.SelectionMode,
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setRangeText needs a replacement");
-		}
 		requireSelectable(this);
 		const slots = _(this);
 		slots.extra.dirtyValue = true;
@@ -21571,7 +20881,7 @@ export class HTMLInputElement extends HTMLElement {
 	}
 }
 
-installConstraintValidation(HTMLInputElement.prototype);
+installMembers(HTMLInputElement.prototype, ConstraintValidation);
 
 declareExtraFlags(HTMLInputElement, [
 	"dirtyValue",
@@ -22676,9 +21986,6 @@ class HTMLMediaElement extends HTMLElement {
 	}
 
 	canPlayType(type: string): globalThis.CanPlayTypeResult {
-		if (arguments.length < 1) {
-			throw new TypeError("canPlayType needs a type");
-		}
 		void type;
 		return "";
 	}
@@ -23091,7 +22398,7 @@ class HTMLObjectElement extends HTMLElement {
 	}
 }
 
-installConstraintValidation(HTMLObjectElement.prototype);
+installMembers(HTMLObjectElement.prototype, ConstraintValidation);
 
 class HTMLOListElement extends HTMLElement {
 	declare compact: globalThis.HTMLOListElement["compact"];
@@ -23382,11 +22689,6 @@ class HTMLOptionsCollection extends HTMLCollection {
 	}
 }
 
-Object.defineProperty(HTMLOptionsCollection.prototype, Symbol.toStringTag, {
-	value: "HTMLOptionsCollection",
-	configurable: true,
-});
-
 interface HTMLOutputElementExtra extends NodeExtra {
 	dirty: boolean;
 	stored: string;
@@ -23465,7 +22767,7 @@ class HTMLOutputElement extends HTMLElement {
 	}
 }
 
-installConstraintValidation(HTMLOutputElement.prototype);
+installMembers(HTMLOutputElement.prototype, ConstraintValidation);
 
 declareExtraSlots(HTMLOutputElement);
 
@@ -23674,6 +22976,7 @@ export interface HTMLSelectElement {
 
 export class HTMLSelectElement extends HTMLElement {
 	[index: number]: HTMLOptionElement | HTMLOptGroupElement;
+	declare remove: globalThis.HTMLSelectElement["remove"];
 	declare readonly willValidate: ConstraintValidation["willValidate"];
 	declare readonly validity: ConstraintValidation["validity"];
 	declare readonly validationMessage: ConstraintValidation["validationMessage"];
@@ -23685,7 +22988,6 @@ export class HTMLSelectElement extends HTMLElement {
 	declare multiple: globalThis.HTMLSelectElement["multiple"];
 	declare required: globalThis.HTMLSelectElement["required"];
 	declare size: globalThis.HTMLSelectElement["size"];
-	declare remove: globalThis.HTMLSelectElement["remove"];
 	declare autocomplete: globalThis.HTMLSelectElement["autocomplete"];
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
@@ -23942,7 +23244,7 @@ export class HTMLSelectElement extends HTMLElement {
 	}
 }
 
-installConstraintValidation(HTMLSelectElement.prototype);
+installMembers(HTMLSelectElement.prototype, ConstraintValidation);
 
 declareExtraSlots(HTMLSelectElement);
 
@@ -25197,9 +24499,6 @@ export class HTMLTextAreaElement extends HTMLElement {
 		end: number | null,
 		direction?: SelectionDirection,
 	): void {
-		if (arguments.length < 2) {
-			throw new TypeError("setSelectionRange needs a start and an end");
-		}
 		_(this)._setUASelection!(start ?? 0, end ?? 0, direction);
 	}
 
@@ -25216,9 +24515,6 @@ export class HTMLTextAreaElement extends HTMLElement {
 		end?: number,
 		selectMode?: globalThis.SelectionMode,
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setRangeText needs a replacement");
-		}
 		const slots = _(this);
 		const result = replaceTextRange(
 			this.value,
@@ -25367,7 +24663,7 @@ export class HTMLTextAreaElement extends HTMLElement {
 	}
 }
 
-installConstraintValidation(HTMLTextAreaElement.prototype);
+installMembers(HTMLTextAreaElement.prototype, ConstraintValidation);
 
 declareExtraFlags(HTMLTextAreaElement, ["dirty", "upgraded"]);
 
@@ -26295,7 +25591,7 @@ function isFlatInclusiveAncestor(ancestor: Node, node: Node): boolean {
 	return false;
 }
 
-const HTML_INTERFACE_CLASSES: Record<string, typeof HTMLElement> = {
+const HTML_INTERFACE_CLASSES = {
 	HTMLAnchorElement,
 	HTMLAreaElement,
 	HTMLAudioElement,
@@ -26371,10 +25667,6 @@ for (const [name, constructor] of Object.entries(HTML_INTERFACE_CLASSES)) {
 	for (const reflection of getReflections(name)) {
 		installReflection(constructor.prototype, reflection);
 	}
-	Object.defineProperty(constructor.prototype, Symbol.toStringTag, {
-		value: name,
-		configurable: true,
-	});
 }
 
 // postMessage is enumerable, as an operation Web IDL defines would be.
@@ -26413,7 +25705,7 @@ for (const tag of Object.keys(HTML_TAG_INTERFACES)) {
 	builtinRegistry.define(
 		HTML_NAMESPACE,
 		tag,
-		HTML_INTERFACE_CLASSES[name] ??
+		(HTML_INTERFACE_CLASSES as Record<string, typeof HTMLElement>)[name] ??
 		(name === "HTMLUnknownElement" ? HTMLUnknownElement : HTMLElement),
 	);
 }
@@ -26689,11 +25981,6 @@ function syncDataset(map: DOMStringMap): void {
 	}
 	mapSlots.datasetNames = names;
 }
-
-Object.defineProperty(DOMStringMap.prototype, Symbol.toStringTag, {
-	value: "DOMStringMap",
-	configurable: true,
-});
 
 /** The elements a form can own. */
 const FORM_ASSOCIATED_TAGS = new Set([
@@ -27040,11 +26327,6 @@ for (const name of VALIDITY_FLAG_NAMES) {
 	});
 }
 
-Object.defineProperty(ValidityState.prototype, Symbol.toStringTag, {
-	value: "ValidityState",
-	configurable: true,
-});
-
 function customStatesChanged(set: CustomStateSet): void {
 	const owner = _(set).stateOwner;
 	if (owner !== null) {
@@ -27148,11 +26430,6 @@ class CustomStateSet {
 }
 
 declareSealedRoot(CustomStateSet);
-
-Object.defineProperty(CustomStateSet.prototype, Symbol.toStringTag, {
-	value: "CustomStateSet",
-	configurable: true,
-});
 
 // A custom element's handle on the parts of it the platform owns: its
 // shadow root, its form owner, the value it submits, its validity and the
@@ -27289,9 +26566,6 @@ class ElementInternals {
 		value: string | globalThis.File | globalThis.FormData | null,
 		state?: string | globalThis.File | globalThis.FormData | null,
 	): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setFormValue needs a value");
-		}
 		requireFormAssociated(this);
 		_(this).submissionValue = value == null
 			? null
@@ -27359,11 +26633,6 @@ function requireFormAssociated(internals: ElementInternals): void {
 		);
 	}
 }
-
-Object.defineProperty(ElementInternals.prototype, Symbol.toStringTag, {
-	value: "ElementInternals",
-	configurable: true,
-});
 
 for (const [property, attribute] of ARIA_STRING_REFLECTIONS) {
 	Object.defineProperty(ElementInternals.prototype, property, {
@@ -28554,11 +27823,6 @@ class DOMRectReadOnly {
 
 declareSealedRoot(DOMRectReadOnly);
 
-Object.defineProperty(DOMRectReadOnly.prototype, Symbol.toStringTag, {
-	value: "DOMRectReadOnly",
-	configurable: true,
-});
-
 export class DOMRect extends DOMRectReadOnly {
 	override get x(): number {
 		return _(this).rectValues.x;
@@ -28596,11 +27860,6 @@ export class DOMRect extends DOMRectReadOnly {
 		return new DOMRect(other.x, other.y, other.width, other.height);
 	}
 }
-
-Object.defineProperty(DOMRect.prototype, Symbol.toStringTag, {
-	value: "DOMRect",
-	configurable: true,
-});
 
 export interface DOMRectListSlots {
 	rects: readonly globalThis.DOMRect[];
@@ -29649,6 +28908,9 @@ export interface Document {
 }
 
 export class Document extends Node implements globalThis.Document {
+	declare getElementsByTagName: globalThis.Document["getElementsByTagName"];
+	declare getElementsByTagNameNS: globalThis.Document["getElementsByTagNameNS"];
+	declare getElementsByClassName: globalThis.Document["getElementsByClassName"];
 	declare addEventListener: AddListener<Document, globalThis.DocumentEventMap>;
 	declare removeEventListener: RemoveListener<
 		Document,
@@ -29775,9 +29037,6 @@ export class Document extends Node implements globalThis.Document {
 	declare onreadystatechange: globalThis.Document["onreadystatechange"];
 	declare onvisibilitychange: globalThis.Document["onvisibilitychange"];
 	// Installed on the prototype, where the engine that implements them is.
-	declare elementFromPoint: (x: number, y: number) => globalThis.Element | null;
-
-	declare elementsFromPoint: (x: number, y: number) => globalThis.Element[];
 
 	constructor(...args: ConstructorParameters<typeof Node>) {
 		super(...args);
@@ -30383,68 +29642,6 @@ export class Document extends Node implements globalThis.Document {
 		);
 	}
 
-	getElementsByTagName<K extends keyof globalThis.HTMLElementTagNameMap>(
-		qualifiedName: K,
-	): HTMLCollectionOf<globalThis.HTMLElementTagNameMap[K]>;
-	getElementsByTagName<K extends keyof globalThis.SVGElementTagNameMap>(
-		qualifiedName: K,
-	): HTMLCollectionOf<globalThis.SVGElementTagNameMap[K]>;
-	getElementsByTagName<K extends keyof globalThis.MathMLElementTagNameMap>(
-		qualifiedName: K,
-	): HTMLCollectionOf<globalThis.MathMLElementTagNameMap[K]>;
-	getElementsByTagName<
-		K extends keyof globalThis.HTMLElementDeprecatedTagNameMap,
-	>(
-		qualifiedName: K,
-	): HTMLCollectionOf<globalThis.HTMLElementDeprecatedTagNameMap[K]>;
-	getElementsByTagName(
-		qualifiedName: string,
-	): HTMLCollectionOf<globalThis.Element>;
-	getElementsByTagName(
-		qualifiedName: string,
-	): HTMLCollectionOf<globalThis.Element> {
-		return createTagNameCollection(
-			this,
-			String(qualifiedName),
-		) as unknown as HTMLCollectionOf<globalThis.Element>;
-	}
-
-	getElementsByTagNameNS(
-		namespaceURI: "http://www.w3.org/1999/xhtml",
-		localName: string,
-	): HTMLCollectionOf<globalThis.HTMLElement>;
-	getElementsByTagNameNS(
-		namespaceURI: "http://www.w3.org/2000/svg",
-		localName: string,
-	): HTMLCollectionOf<globalThis.SVGElement>;
-	getElementsByTagNameNS(
-		namespaceURI: "http://www.w3.org/1998/Math/MathML",
-		localName: string,
-	): HTMLCollectionOf<globalThis.MathMLElement>;
-	getElementsByTagNameNS(
-		namespace: string | null,
-		localName: string,
-	): HTMLCollectionOf<globalThis.Element>;
-	getElementsByTagNameNS(
-		namespace: string | null,
-		localName: string,
-	): HTMLCollectionOf<globalThis.Element> {
-		return createTagNameNSCollection(
-			this,
-			namespace,
-			String(localName),
-		) as unknown as HTMLCollectionOf<globalThis.Element>;
-	}
-
-	getElementsByClassName(
-		classNames: string,
-	): HTMLCollectionOf<globalThis.Element> {
-		return createClassNameCollection(
-			this,
-			String(classNames),
-		) as unknown as HTMLCollectionOf<globalThis.Element>;
-	}
-
 	getElementsByName(
 		elementName: string,
 	): globalThis.NodeListOf<globalThis.HTMLElement> {
@@ -30516,9 +29713,6 @@ export class Document extends Node implements globalThis.Document {
 		localName: string,
 		options?: {is?: string; customElementRegistry?: unknown} | string,
 	): globalThis.HTMLElement {
-		if (arguments.length < 1) {
-			throw new TypeError("createElement needs a name");
-		}
 		let name = String(localName);
 		validateElementLocalName(name);
 		if (isHTMLDocument(this)) {
@@ -30576,9 +29770,6 @@ export class Document extends Node implements globalThis.Document {
 		qualifiedName: string,
 		options?: {is?: string; customElementRegistry?: unknown} | string,
 	): globalThis.Element {
-		if (arguments.length < 2) {
-			throw new TypeError("createElementNS needs a namespace and a name");
-		}
 		const extracted = validateAndExtract(
 			namespace == null ? null : String(namespace),
 			String(qualifiedName),
@@ -30602,9 +29793,6 @@ export class Document extends Node implements globalThis.Document {
 	}
 
 	createTextNode(data: string): globalThis.Text {
-		if (arguments.length < 1) {
-			throw new TypeError("createTextNode needs data");
-		}
 		const text = new Text(String(data));
 		setNodeDocument(text, this);
 		return text as unknown as globalThis.Text;
@@ -30630,9 +29818,6 @@ export class Document extends Node implements globalThis.Document {
 	}
 
 	createComment(data: string): globalThis.Comment {
-		if (arguments.length < 1) {
-			throw new TypeError("createComment needs data");
-		}
 		const comment = new Comment(String(data));
 		setNodeDocument(comment, this);
 		return comment as unknown as globalThis.Comment;
@@ -30642,11 +29827,6 @@ export class Document extends Node implements globalThis.Document {
 		target: string,
 		data: string,
 	): globalThis.ProcessingInstruction {
-		if (arguments.length < 2) {
-			throw new TypeError(
-				"createProcessingInstruction needs a target and data",
-			);
-		}
 		const name = String(target);
 		validateXMLName(name);
 		const string = String(data);
@@ -30669,9 +29849,6 @@ export class Document extends Node implements globalThis.Document {
 		if (typeof options === "object" && options.customElementRegistry === null) {
 			throw new TypeError("customElementRegistry cannot be null");
 		}
-		if (!(implementsInterface(node, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		if (getNodeType(node) === DOCUMENT_NODE) {
 			throw domError("NotSupportedError", "A document cannot be imported");
 		}
@@ -30686,9 +29863,6 @@ export class Document extends Node implements globalThis.Document {
 	}
 
 	adoptNode<T extends globalThis.Node>(node: T): T {
-		if (!(implementsInterface(node, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		if (getNodeType(node) === DOCUMENT_NODE) {
 			throw domError("NotSupportedError", "A document cannot be adopted");
 		}
@@ -30700,9 +29874,6 @@ export class Document extends Node implements globalThis.Document {
 	}
 
 	createAttribute(localName: string): globalThis.Attr {
-		if (arguments.length < 1) {
-			throw new TypeError("createAttribute needs a name");
-		}
 		let name = String(localName);
 		validateAttributeLocalName(name);
 		if (isHTMLDocument(this)) {
@@ -30717,9 +29888,6 @@ export class Document extends Node implements globalThis.Document {
 		namespace: string | null,
 		qualifiedName: string,
 	): globalThis.Attr {
-		if (arguments.length < 2) {
-			throw new TypeError("createAttributeNS needs a namespace and a name");
-		}
 		const extracted = validateAndExtract(
 			namespace == null ? null : String(namespace),
 			String(qualifiedName),
@@ -30816,9 +29984,6 @@ export class Document extends Node implements globalThis.Document {
 	createEvent(eventInterface: "WheelEvent"): globalThis.WheelEvent;
 	createEvent(eventInterface: string): globalThis.Event;
 	createEvent(interfaceName: string): globalThis.Event {
-		if (arguments.length < 1) {
-			throw new TypeError("createEvent needs an interface name");
-		}
 		const name = toASCIILowercase(String(interfaceName));
 		const factory = LEGACY_EVENT_INTERFACES.get(name);
 		if (factory === undefined) {
@@ -30861,9 +30026,6 @@ export class Document extends Node implements globalThis.Document {
 		whatToShow = 0xffffffff,
 		filter: globalThis.NodeFilter | null = null,
 	): globalThis.NodeIterator {
-		if (!(implementsInterface(root, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		const iterator = new NodeIterator(
 			root as Node,
 			toUnsignedLong(whatToShow),
@@ -30880,9 +30042,6 @@ export class Document extends Node implements globalThis.Document {
 		whatToShow = 0xffffffff,
 		filter: globalThis.NodeFilter | null = null,
 	): globalThis.TreeWalker {
-		if (!(implementsInterface(root, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		return new TreeWalker(
 			root as Node,
 			toUnsignedLong(whatToShow),
@@ -31072,6 +30231,44 @@ export class Document extends Node implements globalThis.Document {
 		);
 		copyDocumentState(getOwner(this), copy);
 		return copy;
+	}
+
+	elementFromPoint(x: number, y: number): globalThis.Element | null {
+		const attached = getAttachedDocument(this);
+		if (attached === undefined) {
+			return null;
+		}
+		// Per CSSOM View, x/y are viewport-relative. Convert to the
+		// document-relative space hit testing works in, the same conversion
+		// getBoundingClientRect makes in the other direction.
+		const cell = getCellSize(this);
+		return elementAtDocumentPoint(
+			this,
+			x / cell.width,
+			y / cell.height + _(attached).extra.framebuffer.scrollTop,
+		);
+	}
+
+	// CSSOM View asks for the full stack. This approximates it as the hit
+	// element and its flat-tree ancestors. Content that overlaps without
+	// containing (an absolutely placed box over a sibling) reports only the
+	// winner's chain. The divergence is declared here rather than hidden.
+	elementsFromPoint(x: number, y: number): globalThis.Element[] {
+		const stack: globalThis.Element[] = [];
+		const attached = getAttachedDocument(this);
+		const cell = getCellSize(this);
+		let hit = attached === undefined
+			? null
+			: elementAtDocumentPoint(
+				this,
+				x / cell.width,
+				y / cell.height + _(attached).extra.framebuffer.scrollTop,
+			);
+		while (hit !== null) {
+			stack.push(hit as globalThis.Element);
+			hit = getFlatTreeParent(hit as unknown as Element);
+		}
+		return stack;
 	}
 }
 
@@ -31306,16 +30503,6 @@ class HTMLAllCollection {
 declareSealedRoot(HTMLAllCollection);
 
 shareMethods(HTMLAllCollection, LiveList);
-
-Object.defineProperty(HTMLAllCollection.prototype, Symbol.toStringTag, {
-	value: "HTMLAllCollection",
-	configurable: true,
-});
-
-Object.defineProperty(Document.prototype, Symbol.toStringTag, {
-	value: "Document",
-	configurable: true,
-});
 
 /**
  * The last entry in the top layer is topmost, and only `showModal` ever
@@ -31559,57 +30746,6 @@ class CaretPosition {
 
 declareSealedRoot(CaretPosition);
 
-// Hit testing. The point is viewport-relative, and the engine tests it.
-// A headless document renders nothing, so nothing is under any point.
-Object.defineProperties(Document.prototype, {
-	elementFromPoint: {
-		value(this: Document, x: number, y: number): globalThis.Element | null {
-			const attached = getAttachedDocument(this);
-			if (attached === undefined) {
-				return null;
-			}
-			// Per CSSOM View, x/y are viewport-relative. Convert to the
-			// document-relative space hit testing works in, the same conversion
-			// getBoundingClientRect makes in the other direction.
-			const cell = getCellSize(this);
-			return elementAtDocumentPoint(
-				this,
-				x / cell.width,
-				y / cell.height + _(attached).extra.framebuffer.scrollTop,
-			);
-		},
-		writable: true,
-		configurable: true,
-		enumerable: true,
-	},
-	// CSSOM View asks for the full stack. This approximates it as the hit
-	// element and its flat-tree ancestors. Content that overlaps without
-	// containing (an absolutely placed box over a sibling) reports only the
-	// winner's chain. The divergence is declared here rather than hidden.
-	elementsFromPoint: {
-		value(this: Document, x: number, y: number): globalThis.Element[] {
-			const stack: globalThis.Element[] = [];
-			const attached = getAttachedDocument(this);
-			const cell = getCellSize(this);
-			let hit = attached === undefined
-				? null
-				: elementAtDocumentPoint(
-					this,
-					x / cell.width,
-					y / cell.height + _(attached).extra.framebuffer.scrollTop,
-				);
-			while (hit !== null) {
-				stack.push(hit as globalThis.Element);
-				hit = getFlatTreeParent(hit as unknown as Element);
-			}
-			return stack;
-		},
-		writable: true,
-		configurable: true,
-		enumerable: true,
-	},
-});
-
 interface XMLDocumentSlots extends DocumentSlots {
 }
 
@@ -31626,11 +30762,6 @@ class XMLDocument extends Document {
 		return copy;
 	}
 }
-
-Object.defineProperty(XMLDocument.prototype, Symbol.toStringTag, {
-	value: "XMLDocument",
-	configurable: true,
-});
 
 function stripAndCollapseWhitespace(value: string): string {
 	return value.replace(/[\t\n\f\r ]+/g, " ").replace(/^ | $/g, "");
@@ -31801,9 +30932,6 @@ class DOMImplementation {
 		publicId: string,
 		systemId: string,
 	): DocumentType {
-		if (arguments.length < 3) {
-			throw new TypeError("createDocumentType needs three arguments");
-		}
 		const name = String(qualifiedName);
 		validateDoctypeName(name);
 		const doctype = new DocumentType(name, String(publicId), String(systemId));
@@ -31816,9 +30944,6 @@ class DOMImplementation {
 		qualifiedName: string | null,
 		doctype: globalThis.DocumentType | null = null,
 	): XMLDocument {
-		if (arguments.length < 2) {
-			throw new TypeError("createDocument needs a namespace and a name");
-		}
 		const document = createDocumentIn(getDocumentRealm(_(this).document), () =>
 			new XMLDocument(),
 		);
@@ -31872,11 +30997,6 @@ function validateDoctypeName(name: string): void {
 		);
 	}
 }
-
-Object.defineProperty(DOMImplementation.prototype, Symbol.toStringTag, {
-	value: "DOMImplementation",
-	configurable: true,
-});
 
 // The one document of a realm that no parser builds. It carries the
 // realm's registry, exactly as a parsed document does. The
@@ -31957,237 +31077,206 @@ function convertNodesIntoNode(nodes: Insertable[], document: Document): Node {
 	return fragment;
 }
 
-const parentNodeMembers = {
-	children: {
-		get(this: Node): HTMLCollection {
-			const slots = _(this);
-			let collection = slots.children;
-			if (collection == null) {
-				collection = new HTMLCollection(() => getElementChildren(this), this, (
-					node,
-				) => getNodeType(node) === ELEMENT_NODE);
-				ensureList(collection);
-				slots.children = collection;
-			}
-			return collection;
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	firstElementChild: {
-		get(this: Node): Element | null {
-			for (let nodeSlots = _(this).firstChild;
-				nodeSlots !== null;
-				nodeSlots = nodeSlots.next) {
-				const node = getObject(nodeSlots);
-				if (getNodeType(node) === ELEMENT_NODE) {
-					return node as Element;
-				}
-			}
-			return null;
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	lastElementChild: {
-		get(this: Node): Element | null {
-			for (let nodeSlots = _(this).lastChild;
-				nodeSlots !== null;
-				nodeSlots = nodeSlots.previous) {
-				const node = getObject(nodeSlots);
-				if (getNodeType(node) === ELEMENT_NODE) {
-					return node as Element;
-				}
-			}
-			return null;
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	childElementCount: {
-		get(this: Node): number {
-			return countChildren(this, ELEMENT_NODE);
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	prepend: {
-		value(this: Node, ...nodes: Insertable[]): void {
-			const slots = _(this);
-			const node = convertNodesIntoNode(nodes, slots.document);
-			preInsert(node, this, getObject(slots.firstChild));
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	append: {
-		value(this: Node, ...nodes: Insertable[]): void {
-			const node = convertNodesIntoNode(nodes, _(this).document);
-			preInsert(node, this, null);
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	moveBefore: {
-		value(this: Node, node: Node, child: Node | null): void {
-			if (arguments.length < 2) {
-				throw new TypeError("moveBefore needs a node and a child");
-			}
-			if (!(implementsInterface(node, Node))) {
-				throw new TypeError("That is not a node");
-			}
-			if (child != null && !(implementsInterface(child, Node))) {
-				throw new TypeError("That is not a node");
-			}
-			let reference = child ?? null;
-			if (reference === node) {
-				reference = getObject(_(node).next);
-			}
-			moveNode(node, this, reference);
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	replaceChildren: {
-		value(this: Node, ...nodes: Insertable[]): void {
-			const node = convertNodesIntoNode(nodes, _(this).document);
-			ensurePreInsertionValidity(node, this, null, true);
-			replaceAll(node, this);
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-};
+/** The collections a document and an element both make of their elements. */
+class ElementCollections extends Node {
+	getElementsByTagName(qualifiedName: string): HTMLCollection {
+		return createTagNameCollection(this, String(qualifiedName));
+	}
 
-const childNodeMembers = {
-	before: {
-		value(this: Node, ...nodes: Insertable[]): void {
-			const slots = _(this);
-			const parent = getObject(slots.parent);
-			if (parent === null) {
-				return;
+	getElementsByTagNameNS(
+		namespace: string | null,
+		localName: string,
+	): HTMLCollection {
+		return createTagNameNSCollection(this, namespace, String(localName));
+	}
+
+	getElementsByClassName(classNames: string): HTMLCollection {
+		return createClassNameCollection(this, String(classNames));
+	}
+}
+
+class ParentNodeMembers extends Node {
+	get children(): HTMLCollection {
+		const slots = _(this);
+		let collection = slots.children;
+		if (collection == null) {
+			collection = new HTMLCollection(() => getElementChildren(this), this, (
+				node,
+			) => getNodeType(node) === ELEMENT_NODE);
+			ensureList(collection);
+			slots.children = collection;
+		}
+		return collection;
+	}
+
+	get firstElementChild(): Element | null {
+		for (let nodeSlots = _(this).firstChild;
+			nodeSlots !== null;
+			nodeSlots = nodeSlots.next) {
+			const node = getObject(nodeSlots);
+			if (getNodeType(node) === ELEMENT_NODE) {
+				return node as Element;
 			}
-			let viable = getObject(slots.previous);
-			while (viable !== null && nodes.includes(viable)) {
-				viable = getObject(_(viable).previous);
+		}
+		return null;
+	}
+
+	get lastElementChild(): Element | null {
+		for (let nodeSlots = _(this).lastChild;
+			nodeSlots !== null;
+			nodeSlots = nodeSlots.previous) {
+			const node = getObject(nodeSlots);
+			if (getNodeType(node) === ELEMENT_NODE) {
+				return node as Element;
 			}
-			const node = convertNodesIntoNode(nodes, slots.document);
-			if (viable === null) {
-				preInsert(node, parent, getObject(_(parent).firstChild));
-			} else {
-				preInsert(node, parent, getObject(_(viable).next));
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	after: {
-		value(this: Node, ...nodes: Insertable[]): void {
-			const slots = _(this);
-			const parent = getObject(slots.parent);
-			if (parent === null) {
-				return;
-			}
-			let viable = getObject(slots.next);
-			while (viable !== null && nodes.includes(viable)) {
-				viable = getObject(_(viable).next);
-			}
-			const node = convertNodesIntoNode(nodes, slots.document);
+		}
+		return null;
+	}
+
+	get childElementCount(): number {
+		return countChildren(this, ELEMENT_NODE);
+	}
+
+	prepend(...nodes: Insertable[]): void {
+		const slots = _(this);
+		const node = convertNodesIntoNode(nodes, slots.document);
+		preInsert(node, this, getObject(slots.firstChild));
+	}
+
+	append(...nodes: Insertable[]): void {
+		const node = convertNodesIntoNode(nodes, _(this).document);
+		preInsert(node, this, null);
+	}
+
+	moveBefore(node: Node, child: Node | null): void {
+		if (arguments.length < 2) {
+			throw new TypeError("moveBefore needs a node and a child");
+		}
+		if (!(implementsInterface(node, Node))) {
+			throw new TypeError("That is not a node");
+		}
+		if (child != null && !(implementsInterface(child, Node))) {
+			throw new TypeError("That is not a node");
+		}
+		let reference = child ?? null;
+		if (reference === node) {
+			reference = getObject(_(node).next);
+		}
+		moveNode(node, this, reference);
+	}
+
+	replaceChildren(...nodes: Insertable[]): void {
+		const node = convertNodesIntoNode(nodes, _(this).document);
+		ensurePreInsertionValidity(node, this, null, true);
+		replaceAll(node, this);
+	}
+}
+
+class ChildNodeMembers extends Node {
+	before(...nodes: Insertable[]): void {
+		const slots = _(this);
+		const parent = getObject(slots.parent);
+		if (parent === null) {
+			return;
+		}
+		let viable = getObject(slots.previous);
+		while (viable !== null && nodes.includes(viable)) {
+			viable = getObject(_(viable).previous);
+		}
+		const node = convertNodesIntoNode(nodes, slots.document);
+		if (viable === null) {
+			preInsert(node, parent, getObject(_(parent).firstChild));
+		} else {
+			preInsert(node, parent, getObject(_(viable).next));
+		}
+	}
+
+	after(...nodes: Insertable[]): void {
+		const slots = _(this);
+		const parent = getObject(slots.parent);
+		if (parent === null) {
+			return;
+		}
+		let viable = getObject(slots.next);
+		while (viable !== null && nodes.includes(viable)) {
+			viable = getObject(_(viable).next);
+		}
+		const node = convertNodesIntoNode(nodes, slots.document);
+		preInsert(node, parent, viable);
+	}
+
+	replaceWith(...nodes: Insertable[]): void {
+		const slots = _(this);
+		const parent = getObject(slots.parent);
+		if (parent === null) {
+			return;
+		}
+		let viable = getObject(slots.next);
+		while (viable !== null && nodes.includes(viable)) {
+			viable = getObject(_(viable).next);
+		}
+		const node = convertNodesIntoNode(nodes, slots.document);
+		if (getObject(slots.parent) === parent) {
+			replaceChild(this, node, parent);
+		} else {
 			preInsert(node, parent, viable);
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	replaceWith: {
-		value(this: Node, ...nodes: Insertable[]): void {
-			const slots = _(this);
-			const parent = getObject(slots.parent);
-			if (parent === null) {
-				return;
-			}
-			let viable = getObject(slots.next);
-			while (viable !== null && nodes.includes(viable)) {
-				viable = getObject(_(viable).next);
-			}
-			const node = convertNodesIntoNode(nodes, slots.document);
-			if (getObject(slots.parent) === parent) {
-				replaceChild(this, node, parent);
-			} else {
-				preInsert(node, parent, viable);
-			}
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-	remove: {
-		value(this: Node): void {
-			if (_(this).parent === null) {
-				return;
-			}
-			removeNode(this);
-		},
-		configurable: true,
-		enumerable: true,
-		writable: true,
-	},
-};
+		}
+	}
 
-const nonDocumentTypeChildNodeMembers = {
-	previousElementSibling: {
-		get(this: Node): Element | null {
-			for (let nodeSlots = _(this).previous;
-				nodeSlots !== null;
-				nodeSlots = nodeSlots.previous) {
-				const node = getObject(nodeSlots);
-				if (getNodeType(node) === ELEMENT_NODE) {
-					return node as Element;
-				}
+	remove(): void {
+		if (_(this).parent === null) {
+			return;
+		}
+		removeNode(this);
+	}
+}
+
+class SiblingElementMembers extends Node {
+	get previousElementSibling(): Element | null {
+		for (let nodeSlots = _(this).previous;
+			nodeSlots !== null;
+			nodeSlots = nodeSlots.previous) {
+			const node = getObject(nodeSlots);
+			if (getNodeType(node) === ELEMENT_NODE) {
+				return node as Element;
 			}
-			return null;
-		},
-		configurable: true,
-		enumerable: true,
-	},
-	nextElementSibling: {
-		get(this: Node): Element | null {
-			for (let nodeSlots = _(this).next;
-				nodeSlots !== null;
-				nodeSlots = nodeSlots.next) {
-				const node = getObject(nodeSlots);
-				if (getNodeType(node) === ELEMENT_NODE) {
-					return node as Element;
-				}
+		}
+		return null;
+	}
+
+	get nextElementSibling(): Element | null {
+		for (let nodeSlots = _(this).next;
+			nodeSlots !== null;
+			nodeSlots = nodeSlots.next) {
+			const node = getObject(nodeSlots);
+			if (getNodeType(node) === ELEMENT_NODE) {
+				return node as Element;
 			}
-			return null;
-		},
-		configurable: true,
-		enumerable: true,
-	},
-};
+		}
+		return null;
+	}
+}
 
 for (const prototype of [
 	Document.prototype,
 	DocumentFragment.prototype,
 	Element.prototype,
 ]) {
-	Object.defineProperties(prototype, parentNodeMembers);
+	installMembers(prototype, ParentNodeMembers);
 }
 for (const prototype of [
 	DocumentType.prototype,
 	Element.prototype,
 	CharacterData.prototype,
 ]) {
-	Object.defineProperties(prototype, childNodeMembers);
+	installMembers(prototype, ChildNodeMembers);
 }
 for (const prototype of [Element.prototype, CharacterData.prototype]) {
-	Object.defineProperties(prototype, nonDocumentTypeChildNodeMembers);
+	installMembers(prototype, SiblingElementMembers);
+}
+
+for (const prototype of [Document.prototype, Element.prototype]) {
+	installMembers(prototype, ElementCollections);
 }
 
 // Marked [Unscopable] in the IDL, so a `with` statement over a node does
@@ -33179,11 +32268,6 @@ class AbstractRange {
 
 declareSealedRoot(AbstractRange);
 
-Object.defineProperty(AbstractRange.prototype, Symbol.toStringTag, {
-	value: "AbstractRange",
-	configurable: true,
-});
-
 interface StaticRangeInit {
 	startContainer: Node;
 	startOffset: number;
@@ -33236,11 +32320,6 @@ function getStaticRangePoints(init: unknown): [Node, number, Node, number] {
 		toUnsignedLong(dictionary.endOffset),
 	];
 }
-
-Object.defineProperty(StaticRange.prototype, Symbol.toStringTag, {
-	value: "StaticRange",
-	configurable: true,
-});
 
 const START_TO_START = 0;
 const START_TO_END = 1;
@@ -33507,8 +32586,6 @@ class Range extends AbstractRange implements globalThis.Range {
 	declare readonly END_TO_START: globalThis.Range["END_TO_START"];
 
 	// Installed on the prototype, where the engine that measures them is.
-	declare getBoundingClientRect: () => globalThis.DOMRect;
-	declare getClientRects: () => globalThis.DOMRectList;
 	constructor() {
 		const document = getCurrentDocument();
 		super(document, 0, document, 0);
@@ -33525,47 +32602,29 @@ class Range extends AbstractRange implements globalThis.Range {
 	}
 
 	setStart(node: Node, offset: number): void {
-		if (arguments.length < 2) {
-			throw new TypeError("setStart needs a node and an offset");
-		}
 		setRangeBoundary(this, node, offset, true);
 	}
 
 	setEnd(node: Node, offset: number): void {
-		if (arguments.length < 2) {
-			throw new TypeError("setEnd needs a node and an offset");
-		}
 		setRangeBoundary(this, node, offset, false);
 	}
 
 	setStartBefore(node: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setStartBefore needs a node");
-		}
 		const parent = getBoundaryParent(node);
 		setRangeBoundary(this, parent, getNodeIndex(node), true);
 	}
 
 	setStartAfter(node: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setStartAfter needs a node");
-		}
 		const parent = getBoundaryParent(node);
 		setRangeBoundary(this, parent, getNodeIndex(node) + 1, true);
 	}
 
 	setEndBefore(node: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setEndBefore needs a node");
-		}
 		const parent = getBoundaryParent(node);
 		setRangeBoundary(this, parent, getNodeIndex(node), false);
 	}
 
 	setEndAfter(node: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setEndAfter needs a node");
-		}
 		const parent = getBoundaryParent(node);
 		setRangeBoundary(this, parent, getNodeIndex(node) + 1, false);
 	}
@@ -33592,27 +32651,15 @@ class Range extends AbstractRange implements globalThis.Range {
 	}
 
 	selectNode(node: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("selectNode needs a node");
-		}
 		selectNodeWithin(this, node);
 	}
 
 	selectNodeContents(node: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("selectNodeContents needs a node");
-		}
 		assertBoundaryNode(node);
 		setRangePoints(this, node, 0, node, getNodeLength(node));
 	}
 
 	compareBoundaryPoints(how: number, sourceRange: Range): number {
-		if (arguments.length < 2) {
-			throw new TypeError("compareBoundaryPoints needs a how and a range");
-		}
-		if (!(implementsInterface(sourceRange, Range))) {
-			throw new TypeError("That is not a range");
-		}
 		const which = toUnsignedShort(how);
 		if (
 			which !== START_TO_START &&
@@ -33695,9 +32742,6 @@ class Range extends AbstractRange implements globalThis.Range {
 	}
 
 	insertNode(node: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("insertNode needs a node");
-		}
 		insertIntoRange(this, node);
 	}
 
@@ -33726,12 +32770,6 @@ class Range extends AbstractRange implements globalThis.Range {
 	}
 
 	surroundContents(newParent: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("surroundContents needs a node");
-		}
-		if (!(implementsInterface(newParent, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		const slots = _(this);
 		for (const node of [slots.startNode, slots.endNode]) {
 			let current: Node | null = node;
@@ -33786,12 +32824,6 @@ class Range extends AbstractRange implements globalThis.Range {
 	}
 
 	isPointInRange(node: Node, offset: number): boolean {
-		if (arguments.length < 2) {
-			throw new TypeError("isPointInRange needs a node and an offset");
-		}
-		if (!(implementsInterface(node, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		if (getRoot(node) !== rangeRoot(this)) {
 			return false;
 		}
@@ -33813,12 +32845,6 @@ class Range extends AbstractRange implements globalThis.Range {
 	}
 
 	comparePoint(node: Node, offset: number): number {
-		if (arguments.length < 2) {
-			throw new TypeError("comparePoint needs a node and an offset");
-		}
-		if (!(implementsInterface(node, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		if (getRoot(node) !== rangeRoot(this)) {
 			throw domError(
 				"WrongDocumentError",
@@ -33848,12 +32874,6 @@ class Range extends AbstractRange implements globalThis.Range {
 	}
 
 	intersectsNode(node: Node): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("intersectsNode needs a node");
-		}
-		if (!(implementsInterface(node, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		if (getRoot(node) !== rangeRoot(this)) {
 			return false;
 		}
@@ -33894,6 +32914,14 @@ class Range extends AbstractRange implements globalThis.Range {
 			string += _(endNode).data.slice(0, slots.endOffset);
 		}
 		return string;
+	}
+
+	getBoundingClientRect(): globalThis.DOMRect {
+		return getBoundingRect(getRangeClientRects(this));
+	}
+
+	getClientRects(): globalThis.DOMRectList {
+		return createRectList(getRangeClientRects(this));
 	}
 }
 
@@ -34070,11 +33098,6 @@ ceReactions(Range.prototype, [
 	"surroundContents",
 ]);
 
-Object.defineProperty(Range.prototype, Symbol.toStringTag, {
-	value: "Range",
-	configurable: true,
-});
-
 // The start container, or the element containing it when it is a text
 // node. Whether to subtract the document scroll depends on the box the range is
 // in, not on the range.
@@ -34084,26 +33107,6 @@ function rangeAnchor(range: Range): Element | null {
 		? (container as unknown as Element)
 		: ((container as unknown as Node).parentElement as Element | null);
 }
-
-// Range geometry reads the same layout the element members read, and
-// converts the same way. The caret and selection painters read the
-// layout's document-relative rects directly, as scrollIntoView does.
-Object.defineProperties(Range.prototype, {
-	getBoundingClientRect: {
-		value(this: Range): globalThis.DOMRect {
-			return getBoundingRect(getRangeClientRects(this));
-		},
-		writable: true,
-		configurable: true,
-	},
-	getClientRects: {
-		value(this: Range): globalThis.DOMRectList {
-			return createRectList(getRangeClientRects(this));
-		},
-		writable: true,
-		configurable: true,
-	},
-});
 
 // In tree order, as CSSOM View lists them: the border boxes of each
 // element the range contains whose parent it does not, and the selected
@@ -34446,9 +33449,6 @@ class Selection implements globalThis.Selection {
 	}
 
 	getRangeAt(index: number): Range {
-		if (arguments.length < 1) {
-			throw new TypeError("getRangeAt needs an index");
-		}
 		const range = getSelectionDocumentRange(this);
 		if (toUnsignedLong(index) !== 0 || range === null) {
 			throw indexSizeError("The selection has no range at that index");
@@ -34458,12 +33458,6 @@ class Selection implements globalThis.Selection {
 	}
 
 	addRange(range: Range): void {
-		if (arguments.length < 1) {
-			throw new TypeError("addRange needs a range");
-		}
-		if (!(implementsInterface(range, Range))) {
-			throw new TypeError("That is not a range");
-		}
 		const rangeSlots = _(range);
 		if (!isInDocument(this, rangeSlots.startNode)) {
 			return;
@@ -34481,12 +33475,6 @@ class Selection implements globalThis.Selection {
 	}
 
 	removeRange(range: Range): void {
-		if (arguments.length < 1) {
-			throw new TypeError("removeRange needs a range");
-		}
-		if (!(implementsInterface(range, Range))) {
-			throw new TypeError("That is not a range");
-		}
 		if (range !== _(this).range) {
 			throw notFoundError("That range is not the selection's range");
 		}
@@ -34584,9 +33572,6 @@ class Selection implements globalThis.Selection {
 	}
 
 	collapse(node: Node | null, offset = 0): void {
-		if (arguments.length < 1) {
-			throw new TypeError("collapse needs a node");
-		}
 		if (node == null) {
 			this.removeAllRanges();
 			return;
@@ -34611,9 +33596,6 @@ class Selection implements globalThis.Selection {
 	}
 
 	setPosition(node: Node | null, offset = 0): void {
-		if (arguments.length < 1) {
-			throw new TypeError("setPosition needs a node");
-		}
 		this.collapse(node, offset);
 	}
 
@@ -34626,12 +33608,6 @@ class Selection implements globalThis.Selection {
 	}
 
 	extend(node: Node, offset = 0): void {
-		if (arguments.length < 1) {
-			throw new TypeError("extend needs a node");
-		}
-		if (!(implementsInterface(node, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		const slots = _(this);
 		if (!isShadowIncludingInclusiveAncestor(slots.document, node)) {
 			return;
@@ -34661,15 +33637,6 @@ class Selection implements globalThis.Selection {
 		focusNode: Node,
 		focusOffset: number,
 	): void {
-		if (arguments.length < 4) {
-			throw new TypeError("setBaseAndExtent needs two boundary points");
-		}
-		if (
-			!(implementsInterface(anchorNode, Node)) ||
-			!(implementsInterface(focusNode, Node))
-		) {
-			throw new TypeError("That is not a node");
-		}
 		const anchorAt = toUnsignedLong(anchorOffset);
 		const focusAt = toUnsignedLong(focusOffset);
 		if (
@@ -34701,9 +33668,6 @@ class Selection implements globalThis.Selection {
 	}
 
 	selectAllChildren(node: Node): void {
-		if (arguments.length < 1) {
-			throw new TypeError("selectAllChildren needs a node");
-		}
 		assertBoundaryNode(node);
 		if (getRoot(node) !== _(this).document) {
 			return;
@@ -34734,12 +33698,6 @@ class Selection implements globalThis.Selection {
 	}
 
 	containsNode(node: Node, allowPartialContainment = false): boolean {
-		if (arguments.length < 1) {
-			throw new TypeError("containsNode needs a node");
-		}
-		if (!(implementsInterface(node, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		const slots = _(this);
 		const range = slots.range;
 		if (range === null || getRoot(node) !== slots.document) {
@@ -35734,11 +34692,6 @@ function getComposedOrder(point: Range, other: Range): number {
 
 ceReactions(Selection.prototype, ["deleteFromDocument"]);
 
-Object.defineProperty(Selection.prototype, Symbol.toStringTag, {
-	value: "Selection",
-	configurable: true,
-});
-
 /**
  * The document's fonts, which a terminal has none of: an empty set that
  * is already loaded, so code that waits on `fonts.ready` goes on.
@@ -35952,11 +34905,6 @@ class Highlight {
 
 declareSealedRoot(Highlight);
 
-Object.defineProperty(Highlight.prototype, Symbol.toStringTag, {
-	value: "Highlight",
-	configurable: true,
-});
-
 let registryUnderConstruction: Document | null = null;
 
 interface HighlightRegistrySlots {
@@ -36085,11 +35033,6 @@ class HighlightRegistry {
 }
 
 declareSealedRoot(HighlightRegistry);
-
-Object.defineProperty(HighlightRegistry.prototype, Symbol.toStringTag, {
-	value: "HighlightRegistry",
-	configurable: true,
-});
 
 /** The document's registry, built on the first `CSS.highlights` read. */
 export function getHighlightRegistry(
@@ -36590,11 +35533,6 @@ function preRemoveFromIterator(
 	iteratorSlots.reference = last;
 }
 
-Object.defineProperty(NodeIterator.prototype, Symbol.toStringTag, {
-	value: "NodeIterator",
-	configurable: true,
-});
-
 export interface TreeWalkerSlots {
 	root: Node;
 	current: Node;
@@ -36635,9 +35573,6 @@ export class TreeWalker implements globalThis.TreeWalker {
 	}
 
 	set currentNode(node: globalThis.Node) {
-		if (!(implementsInterface(node, Node))) {
-			throw new TypeError("That is not a node");
-		}
 		_(this).current = node as Node;
 	}
 
@@ -36845,11 +35780,6 @@ function walkPrevious(walk: TreeWalker): Node | null {
 	}
 	return null;
 }
-
-Object.defineProperty(TreeWalker.prototype, Symbol.toStringTag, {
-	value: "TreeWalker",
-	configurable: true,
-});
 
 /** Record the element a mouse button is held down on, for `:active`. */
 export function setActiveElement(
@@ -38698,11 +37628,6 @@ export function parseXMLDocument(
 	return document;
 }
 
-Object.defineProperty(DOMParser.prototype, Symbol.toStringTag, {
-	value: "DOMParser",
-	configurable: true,
-});
-
 const VOID_ELEMENTS = new Set([
 	"area",
 	"base",
@@ -39033,31 +37958,8 @@ ceReactions(HTMLElement.prototype, [
 	"tabIndex",
 	"translate",
 ]);
-ceReactions(HTMLAnchorElement.prototype, [
-	"hash",
-	"host",
-	"hostname",
-	"href",
-	"password",
-	"pathname",
-	"port",
-	"protocol",
-	"search",
-	"text",
-	"username",
-]);
-ceReactions(HTMLAreaElement.prototype, [
-	"hash",
-	"host",
-	"hostname",
-	"href",
-	"password",
-	"pathname",
-	"port",
-	"protocol",
-	"search",
-	"username",
-]);
+ceReactions(HTMLAnchorElement.prototype, ["href", "text", ...HYPERLINK_PARTS]);
+ceReactions(HTMLAreaElement.prototype, ["href", ...HYPERLINK_PARTS]);
 ceReactions(HTMLBaseElement.prototype, ["href"]);
 ceReactions(HTMLFormElement.prototype, ["requestSubmit", "reset", "submit"]);
 ceReactions(HTMLInputElement.prototype, ["checked", "setRangeText", "value"]);
@@ -39219,11 +38121,6 @@ class MediaQueryList extends EventTarget {
 		trackMediaQueryListeners(this);
 	}
 }
-
-Object.defineProperty(MediaQueryList.prototype, Symbol.toStringTag, {
-	value: "MediaQueryList",
-	configurable: true,
-});
 
 function syncMediaQuery(mediaQueryList: MediaQueryList): void {
 	const now = mediaQueryList.matches;
@@ -40097,11 +38994,6 @@ function normalizeMediaType(type: unknown): string {
 	return String(type).trim().toLowerCase();
 }
 
-Object.defineProperty(ClipboardItem.prototype, Symbol.toStringTag, {
-	value: "ClipboardItem",
-	configurable: true,
-});
-
 // writeText() sends the text to the system clipboard over OSC 52, which
 // travels in-band, including across SSH. Terminals without OSC 52 ignore
 // it, and there is no way to detect that, so the promise resolves when
@@ -40196,11 +39088,6 @@ function reachClipboard(document: Document, what: string): Exchange {
 	return _(attached).extra.exchange;
 }
 
-Object.defineProperty(Clipboard.prototype, Symbol.toStringTag, {
-	value: "Clipboard",
-	configurable: true,
-});
-
 // The permission names the clipboard handles. The other names the
 // Permissions API defines have nothing behind them in a terminal (no
 // document scroll, microphone, location or notification surface), so they are
@@ -40292,11 +39179,6 @@ class PermissionStatus extends EventTarget {
 // The one event handler attribute a permission status has.
 installEventHandler(PermissionStatus.prototype, "onchange");
 
-Object.defineProperty(PermissionStatus.prototype, Symbol.toStringTag, {
-	value: "PermissionStatus",
-	configurable: true,
-});
-
 // Exposes the gate above by permission name.
 interface PermissionsSlots extends EventTargetSlots {
 	permissionDocument: Document;
@@ -40337,11 +39219,6 @@ class Permissions extends EventTarget {
 	}
 }
 
-Object.defineProperty(Permissions.prototype, Symbol.toStringTag, {
-	value: "Permissions",
-	configurable: true,
-});
-
 // Only Location.ancestorOrigins makes one, and it is always empty, since
 // a terminal document is not in a frame.
 interface DOMStringListSlots {
@@ -40378,11 +39255,6 @@ class DOMStringList {
 }
 
 declareSealedRoot(DOMStringList);
-
-Object.defineProperty(DOMStringList.prototype, Symbol.toStringTag, {
-	value: "DOMStringList",
-	configurable: true,
-});
 
 // Every reading member is live. It re-reads the document's URL instead
 // of caching the value it was built with, because the document's URL is
@@ -40512,11 +39384,6 @@ class Location {
 }
 
 declareSealedRoot(Location);
-
-Object.defineProperty(Location.prototype, Symbol.toStringTag, {
-	value: "Location",
-	configurable: true,
-});
 
 // A caller can give a document any string as its URL, so this returns
 // null when the URL Standard cannot parse it, and each member above falls
@@ -41135,11 +40002,6 @@ class History {
 }
 
 declareSealedRoot(History);
-
-Object.defineProperty(History.prototype, Symbol.toStringTag, {
-	value: "History",
-	configurable: true,
-});
 
 function getHistoryDocument(history: History): Document {
 	return _(history).historyWindow.document as unknown as Document;
@@ -41889,11 +40751,6 @@ installEventHandlers(Navigation.prototype, [
 	"onnavigatesuccess",
 ]);
 
-Object.defineProperty(Navigation.prototype, Symbol.toStringTag, {
-	value: "Navigation",
-	configurable: true,
-});
-
 // HTML's maybe set the upcoming non-traverse API method tracker.
 function setUpcomingTracker(
 	navigation: Navigation,
@@ -42013,11 +40870,6 @@ class NavigationHistoryEntry extends EventTarget {
 
 installEventHandler(NavigationHistoryEntry.prototype, "ondispose");
 
-Object.defineProperty(NavigationHistoryEntry.prototype, Symbol.toStringTag, {
-	value: "NavigationHistoryEntry",
-	configurable: true,
-});
-
 interface NavigationDestinationSlots {
 	url: URL;
 	entry: NavigationHistoryEntry | null;
@@ -42064,11 +40916,6 @@ class NavigationDestination {
 }
 
 declareSealedRoot(NavigationDestination);
-
-Object.defineProperty(NavigationDestination.prototype, Symbol.toStringTag, {
-	value: "NavigationDestination",
-	configurable: true,
-});
 
 function createDestination(
 	url: URL,
@@ -42137,11 +40984,6 @@ class NavigationTransition {
 
 declareSealedRoot(NavigationTransition);
 
-Object.defineProperty(NavigationTransition.prototype, Symbol.toStringTag, {
-	value: "NavigationTransition",
-	configurable: true,
-});
-
 interface NavigationActivationSlots {
 	activationEntry: NavigationHistoryEntry;
 }
@@ -42174,11 +41016,6 @@ class NavigationActivation {
 }
 
 declareSealedRoot(NavigationActivation);
-
-Object.defineProperty(NavigationActivation.prototype, Symbol.toStringTag, {
-	value: "NavigationActivation",
-	configurable: true,
-});
 
 // The runtime's own navigator's count, kept from when the module loaded,
 // before installGlobals() can put a window's navigator in its place.
@@ -42304,16 +41141,6 @@ class ScreenOrientation extends EventTarget {
 	unlock(): void {}
 }
 
-Object.defineProperty(Screen.prototype, Symbol.toStringTag, {
-	value: "Screen",
-	configurable: true,
-});
-
-Object.defineProperty(ScreenOrientation.prototype, Symbol.toStringTag, {
-	value: "ScreenOrientation",
-	configurable: true,
-});
-
 // After a resize: a window that turned from wide to tall, or back, fires
 // change at its screen's orientation.
 function syncScreenOrientation(window: Window): void {
@@ -42410,11 +41237,6 @@ class VisualViewport extends EventTarget {
 		setEventHandler(this, "scrollend", value);
 	}
 }
-
-Object.defineProperty(VisualViewport.prototype, Symbol.toStringTag, {
-	value: "VisualViewport",
-	configurable: true,
-});
 
 // After a resize: the visual viewport is the window's, and fires resize
 // when it is.
@@ -43880,9 +42702,6 @@ export class Window extends EventTarget {
 		callback: globalThis.IdleRequestCallback,
 		options?: globalThis.IdleRequestOptions,
 	): number {
-		if (typeof callback !== "function") {
-			throw new TypeError("requestIdleCallback needs a callback");
-		}
 		const slots = _(this);
 		let timers = slots.idleTimers;
 		if (timers === undefined) {
@@ -43951,6 +42770,7 @@ Object.defineProperty(HTMLFormElement.prototype, Symbol.iterator, {
 // The one place an interface joins the window. A class not listed here
 // is not visible to script, whatever this module exports.
 export const platform = {
+	...HTML_INTERFACE_CLASSES,
 	AbortController,
 	AbortSignal,
 	AbstractRange,
@@ -43994,81 +42814,14 @@ export const platform = {
 	FocusEvent,
 	FormData,
 	FormDataEvent,
-	HTMLAnchorElement,
-	HTMLAreaElement,
-	HTMLAudioElement,
-	HTMLBRElement,
 	HTMLAllCollection,
-	HTMLBaseElement,
-	HTMLBodyElement,
-	HTMLButtonElement,
-	HTMLCanvasElement,
 	HTMLCollection,
-	HTMLDListElement,
-	HTMLDataElement,
-	HTMLDataListElement,
-	HTMLDetailsElement,
-	HTMLDialogElement,
-	HTMLDirectoryElement,
-	HTMLDivElement,
 	HTMLElement,
-	HTMLEmbedElement,
-	HTMLFieldSetElement,
-	HTMLFontElement,
 	HTMLFormControlsCollection,
-	HTMLFormElement,
-	HTMLFrameElement,
-	HTMLFrameSetElement,
-	HTMLHRElement,
-	HTMLHeadElement,
-	HTMLHeadingElement,
-	HTMLHtmlElement,
-	HTMLIFrameElement,
-	HTMLImageElement,
-	HTMLInputElement,
-	HTMLLIElement,
-	HTMLLabelElement,
-	HTMLLegendElement,
-	HTMLLinkElement,
-	HTMLMapElement,
-	HTMLMarqueeElement,
-	HTMLMediaElement,
-	HTMLMenuElement,
-	HTMLMetaElement,
-	HTMLMeterElement,
-	HTMLModElement,
-	HTMLOListElement,
-	HTMLObjectElement,
-	HTMLOptGroupElement,
-	HTMLOptionElement,
 	HTMLOptionsCollection,
-	HTMLOutputElement,
-	HTMLParagraphElement,
-	HTMLParamElement,
-	HTMLPictureElement,
-	HTMLPreElement,
-	HTMLProgressElement,
-	HTMLQuoteElement,
-	HTMLScriptElement,
-	HTMLSelectElement,
 	HTMLSlotElement,
-	HTMLSourceElement,
-	HTMLSpanElement,
-	HTMLStyleElement,
-	HTMLTableCaptionElement,
-	HTMLTableCellElement,
-	HTMLTableColElement,
-	HTMLTableElement,
-	HTMLTableRowElement,
-	HTMLTableSectionElement,
 	HTMLTemplateElement,
-	HTMLTextAreaElement,
-	HTMLTimeElement,
-	HTMLTitleElement,
-	HTMLTrackElement,
-	HTMLUListElement,
 	HTMLUnknownElement,
-	HTMLVideoElement,
 	HashChangeEvent,
 	Highlight,
 	HighlightRegistry,
