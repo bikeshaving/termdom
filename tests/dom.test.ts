@@ -9,7 +9,8 @@
  */
 import {expect, test} from "@b9g/libuild/test";
 
-import {type Document, HTMLElement, MutationObserver, Text, Window} from "../src/internal/dom.ts";
+import {type Document, HTMLElement, Text, Window} from "../src/internal/dom.ts";
+import {MutationObserver} from "../src/internal/dom/mutations.ts";
 import {CustomEvent as DOMCustomEvent, Event as DOMEvent} from "../src/internal/dom/events.ts";
 import {NodeFilter} from "../src/internal/dom/walkers.ts";
 import {createWindow} from "../src/internal/window.ts";
