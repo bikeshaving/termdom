@@ -1,26 +1,237 @@
-import {CSS_PROPERTIES, CSS_AT_RULE_DESCRIPTORS, CSS_SHORTHANDS, CSS_LONGHANDS, CSS_INITIAL_VALUES} from "../generated/cssproperties.ts";
-import {typeError, CSSSupportsRule, CSSStyleDeclaration, CSSRule, CSSStyleProperties, DESCRIPTOR_BLOCKS, CSSStyleSheet, sheetNotifiers, constructedSheets, domException, toAuthorValue, PARSED_STYLE_TEXTS, countDeliveredBatch, hasReadSinceBatch, parseMediaText, CSSGroupingRule, CSSLayerBlockRule, CSSStyleRule, CSSMediaRule, CSSContainerRule, CSSNestedDeclarations, shareSheetTrees, getSheetNamespaces, CSSLayerStatementRule, CSSScopeRule, CSSStartingStyleRule, StyleSheetList, CSSRuleList, CSSConditionRule, CSSImportRule, CSSKeyframesRule, CSSKeyframeRule, CSSNamespaceRule, CSSPageRule, CSSFontFaceRule, CSSCounterStyleRule, CSSPropertyRule, CSSFontPaletteValuesRule, CSSFontFeatureValuesRule, MediaList, syncIndexed} from "./css/cssrules.ts";
-import {getColorScheme, mediaQueryNodeMatches, resolveMediaLength, reducedMotionDocuments} from "./css/mediaqueries.ts";
-import {FILTER_WORDS, addElementKey, addFilterKey, compareRules, getAncestorBits, getAttributeKey, getCandidateReads, getCandidateRules, getComplex, getIdValue, getRequiredKeys, getRuleFiling, isOfPart, isOfSlotted, narrowings, reachesHost, ruleIndexes, shiftRuleIndex} from "./css/ruleindex.ts";
-import {parseSelectorList, namesInternalPseudoClass, type CompiledSelector, type CompiledCompound, matchesCompiled, matchesCompound, type HasResults, type SiblingIndexes, type FilteredSiblingIndexes, type Answers, isBlankButton, type CompiledComplex, getAskedPlaces, getSiblingPlaces, isSiblingCombinator, answersChanged, beginMatchReads, takePlacesRead, addPlacesRead, endMatchReads, parsePseudoElementArgument, THROUGH_SLOTTED, readingAttributesBefore, setUsedAppearanceReader, setPageFocusStyleReader, splitSelectorList, compileSelectors, resolveNestedSelector, SIBLING_BEFORE, SIBLINGS_BEFORE, SIBLING_AFTER, SIBLINGS_AFTER, NO_CHILDREN, ARGUMENT_SIBLING, HAS_SIBLING, COUNTS_MATCHING, copySiblingPlaces, COUNTS_IN_ARGUMENT, ARGUMENT_COMBINATOR, type SiblingPlaces, COUNTS_MATCHING_FROM_END, type NamesRead, getNamingKeys, countOwnKeys, HAS_COMBINATOR, THROUGH_PSEUDO_ELEMENT, type SelectorNamespaces, compileSelector, opensWithCombinator, getOwnReads, READ_FILTERED, READ_SIBLINGS, READ_UNDER, READ_AFTER, READ_BEFORE, READ_ABOVE, READ_ELSEWHERE, selectAllCompiled} from "./cssselectors.ts";
+import {
+	CSS_AT_RULE_DESCRIPTORS,
+	CSS_INITIAL_VALUES,
+	CSS_LONGHANDS,
+	CSS_PROPERTIES,
+	CSS_SHORTHANDS,
+} from "../generated/cssproperties.ts";
+import {
+	constructedSheets,
+	countDeliveredBatch,
+	CSSConditionRule,
+	CSSContainerRule,
+	CSSCounterStyleRule,
+	CSSFontFaceRule,
+	CSSFontFeatureValuesRule,
+	CSSFontPaletteValuesRule,
+	CSSGroupingRule,
+	CSSImportRule,
+	CSSKeyframeRule,
+	CSSKeyframesRule,
+	CSSLayerBlockRule,
+	CSSLayerStatementRule,
+	CSSMediaRule,
+	CSSNamespaceRule,
+	CSSNestedDeclarations,
+	CSSPageRule,
+	CSSPropertyRule,
+	CSSRule,
+	CSSRuleList,
+	CSSScopeRule,
+	CSSStartingStyleRule,
+	CSSStyleDeclaration,
+	CSSStyleProperties,
+	CSSStyleRule,
+	CSSStyleSheet,
+	CSSSupportsRule,
+	DESCRIPTOR_BLOCKS,
+	domException,
+	getSheetNamespaces,
+	hasReadSinceBatch,
+	MediaList,
+	PARSED_STYLE_TEXTS,
+	parseMediaText,
+	shareSheetTrees,
+	sheetNotifiers,
+	StyleSheetList,
+	syncIndexed,
+	toAuthorValue,
+	typeError,
+} from "./css/cssrules.ts";
+import {
+	getColorScheme,
+	mediaQueryNodeMatches,
+	reducedMotionDocuments,
+	resolveMediaLength,
+} from "./css/mediaqueries.ts";
+import {
+	addElementKey,
+	addFilterKey,
+	compareRules,
+	FILTER_WORDS,
+	getAncestorBits,
+	getAttributeKey,
+	getCandidateReads,
+	getCandidateRules,
+	getComplex,
+	getIdValue,
+	getRequiredKeys,
+	getRuleFiling,
+	isOfPart,
+	isOfSlotted,
+	narrowings,
+	reachesHost,
+	ruleIndexes,
+	shiftRuleIndex,
+} from "./css/ruleindex.ts";
+import {
+	addPlacesRead,
+	type Answers,
+	answersChanged,
+	ARGUMENT_COMBINATOR,
+	ARGUMENT_SIBLING,
+	beginMatchReads,
+	type CompiledComplex,
+	type CompiledCompound,
+	type CompiledSelector,
+	compileSelector,
+	compileSelectors,
+	copySiblingPlaces,
+	countOwnKeys,
+	COUNTS_IN_ARGUMENT,
+	COUNTS_MATCHING,
+	COUNTS_MATCHING_FROM_END,
+	endMatchReads,
+	type FilteredSiblingIndexes,
+	getAskedPlaces,
+	getNamingKeys,
+	getOwnReads,
+	getSiblingPlaces,
+	HAS_COMBINATOR,
+	HAS_SIBLING,
+	type HasResults,
+	isBlankButton,
+	isSiblingCombinator,
+	matchesCompiled,
+	matchesCompound,
+	namesInternalPseudoClass,
+	type NamesRead,
+	NO_CHILDREN,
+	opensWithCombinator,
+	parsePseudoElementArgument,
+	parseSelectorList,
+	READ_ABOVE,
+	READ_AFTER,
+	READ_BEFORE,
+	READ_ELSEWHERE,
+	READ_FILTERED,
+	READ_SIBLINGS,
+	READ_UNDER,
+	readingAttributesBefore,
+	resolveNestedSelector,
+	selectAllCompiled,
+	type SelectorNamespaces,
+	setPageFocusStyleReader,
+	setUsedAppearanceReader,
+	SIBLING_AFTER,
+	SIBLING_BEFORE,
+	type SiblingIndexes,
+	type SiblingPlaces,
+	SIBLINGS_AFTER,
+	SIBLINGS_BEFORE,
+	splitSelectorList,
+	takePlacesRead,
+	THROUGH_PSEUDO_ELEMENT,
+	THROUGH_SLOTTED,
+} from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {getFullscreenElement, isButtonInput, flatParentElement, getPseudoHost, getPseudoName, isShadowRoot, getTopLayer, type Element as DOMElement, isDocumentElement, pseudoElement, type Node as DOMNode, pseudoElementCount, getAddedNodes, getRemovedNodes, type Window, getShadowRoot, getEarliestRevision, hasStyleTrees, Document as DOMDocument, getValueTokens, getClassTokens, flatChildren, isConnectedNode, isUAShadowTree, reobserveShadowRoot, flushStyle, flushLayout, dispatchAsUserAgent, takeStyleTrees, readingClassesBefore, getSlotOf, getTracedAt, ensurePseudoElement, appendChildNode, dropPseudoElement, requestRender, HTMLElement as DOMHTMLElement, SVGElement as DOMSVGElement, MathMLElement as DOMMathMLElement, ShadowRoot as DOMShadowRoot, HTMLStyleElement as DOMHTMLStyleElement} from "./dom.ts";
+import {
+	appendChildNode,
+	dispatchAsUserAgent,
+	Document as DOMDocument,
+	type Element as DOMElement,
+	HTMLElement as DOMHTMLElement,
+	HTMLStyleElement as DOMHTMLStyleElement,
+	MathMLElement as DOMMathMLElement,
+	type Node as DOMNode,
+	ShadowRoot as DOMShadowRoot,
+	SVGElement as DOMSVGElement,
+	dropPseudoElement,
+	ensurePseudoElement,
+	flatChildren,
+	flatParentElement,
+	flushLayout,
+	flushStyle,
+	getAddedNodes,
+	getClassTokens,
+	getEarliestRevision,
+	getFullscreenElement,
+	getPseudoHost,
+	getPseudoName,
+	getRemovedNodes,
+	getShadowRoot,
+	getSlotOf,
+	getTopLayer,
+	getTracedAt,
+	getValueTokens,
+	hasStyleTrees,
+	isButtonInput,
+	isConnectedNode,
+	isDocumentElement,
+	isShadowRoot,
+	isUAShadowTree,
+	pseudoElement,
+	pseudoElementCount,
+	readingClassesBefore,
+	reobserveShadowRoot,
+	requestRender,
+	takeStyleTrees,
+	type Window,
+} from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
 import {TransitionEvent} from "./dom/events.ts";
 import {getHighlightRegistry} from "./dom/highlights.ts";
 import {releaseRemovedNodes} from "./dom/mutations.ts";
-import {type LineStyle, LINE_STYLES} from "./framebuffer.ts";
-import {getPresentationalHints, isHintAttribute, isLayoutHintAttribute} from "./hints.ts";
+import {LINE_STYLES, type LineStyle} from "./framebuffer.ts";
+import {
+	getPresentationalHints,
+	isHintAttribute,
+	isLayoutHintAttribute,
+} from "./hints.ts";
 import type {Layout} from "./layout.ts";
-import {createInvariantError, getElementLabel, getEnvVar, writeTraceFile} from "./litest.ts";
-import {_, type Step, implementsInterface, type internals, type Slots, getOwner, _maybe, adopt as adoptSlots} from "./slots.ts";
-import {getStringWidth, toASCIILowercase, splitOnASCIIWhitespace} from "./text.ts";
-import {setTimeout, clearTimeout, queueMicrotask} from "./timers.ts";
-import {getNamespace, MATHML_NAMESPACE, HTML_NAMESPACE, getLocalName, getOwnerDocument, getDefaultView, getAttributeValue, hasAttributeByName, getHTMLLocalName, getNodeType, nextInTree, ELEMENT_NODE, getAttributeList, getDocumentExchange, nodeContains} from "./tree.ts";
-import {getCellSize, cellsFromPx, pxFromCells, UNIT_CELL} from "./units.ts";
-import {UA_STYLES, UA_CONTROL_STYLES} from "./useragent.ts";
-import {seal, isInRealm, runInRealm, windowMember} from "./webidl.ts";
+import {
+	createInvariantError,
+	getElementLabel,
+	getEnvVar,
+	writeTraceFile,
+} from "./litest.ts";
+import {
+	_,
+	_maybe,
+	adopt as adoptSlots,
+	getOwner,
+	implementsInterface,
+	type internals,
+	type Slots,
+	type Step,
+} from "./slots.ts";
+import {
+	getStringWidth,
+	splitOnASCIIWhitespace,
+	toASCIILowercase,
+} from "./text.ts";
+import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
+import {
+	ELEMENT_NODE,
+	getAttributeList,
+	getAttributeValue,
+	getDefaultView,
+	getDocumentExchange,
+	getHTMLLocalName,
+	getLocalName,
+	getNamespace,
+	getNodeType,
+	getOwnerDocument,
+	hasAttributeByName,
+	HTML_NAMESPACE,
+	MATHML_NAMESPACE,
+	nextInTree,
+	nodeContains,
+} from "./tree.ts";
+import {cellsFromPx, getCellSize, pxFromCells, UNIT_CELL} from "./units.ts";
+import {UA_CONTROL_STYLES, UA_STYLES} from "./useragent.ts";
+import {isInRealm, runInRealm, seal, windowMember} from "./webidl.ts";
 
 // Per-element defaults that are STATE, not stylesheet: the fullscreen
 // element's viewport block, a select sized to its widest option label so
