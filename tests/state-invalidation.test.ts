@@ -325,3 +325,31 @@ test("removing the pressed element leaves :active with its parent, as a full res
 	expect(incremental).toBe("rgb(255, 0, 0)");
 	dom.dispose();
 });
+
+test("a host's ::before and shadow tree follow the focus within that host alone", async () => {
+	const {termdom, document} = await makeStyled(
+		"<x-a id=a><button id=in>x</button></x-a><x-a id=b><button>y</button></x-a>",
+	);
+	for (const host of document.querySelectorAll("x-a")) {
+		host.attachShadow({mode: "open"}).innerHTML =
+			"<style>" +
+			":host(:not(:focus-within))::before { content: '-'; color: rgb(1, 0, 0) }" +
+			":host(:focus-within)::before { content: '+'; color: rgb(2, 0, 0) }" +
+			":host(:focus-within) i { color: rgb(3, 0, 0) }</style><i>i</i><slot></slot>";
+	}
+	await nextFrame(termdom);
+	const {window} = termdom;
+	const read = (): string[] =>
+		[...document.querySelectorAll("x-a")].map((host) => {
+			const {content, color} = window.getComputedStyle(host, "::before");
+			const inner = host.shadowRoot!.querySelector("i")!;
+			return `${content} ${color} ${window.getComputedStyle(inner).color}`;
+		});
+	const away = "\"-\" rgb(1, 0, 0) rgb(255, 255, 255)";
+	expect(read()).toEqual([away, away]);
+	document.getElementById("in")!.focus();
+	expect(read()).toEqual(["\"+\" rgb(2, 0, 0) rgb(3, 0, 0)", away]);
+	document.getElementById("in")!.blur();
+	expect(read()).toEqual([away, away]);
+	termdom.dispose();
+});

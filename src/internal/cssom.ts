@@ -7,6 +7,8 @@ import {
 } from "../generated/cssproperties.ts";
 import {
 	addPlacesRead,
+	type Answers,
+	answersChanged,
 	ARGUMENT_COMBINATOR,
 	ARGUMENT_SIBLING,
 	beginMatchReads,
@@ -28,9 +30,7 @@ import {
 	getOwnReads,
 	getSiblingPlaces,
 	HAS_COMBINATOR,
-	HAS_NOT_KEPT,
 	HAS_SIBLING,
-	hasArgumentMatches,
 	type HasResults,
 	isBlankButton,
 	isSiblingCombinator,
@@ -2640,6 +2640,20 @@ function getPreludeStage(rule: CSSRule): number {
 	return PRELUDE_OVER;
 }
 
+function addNamespace(
+	namespaces: SelectorNamespaces,
+	rule: CSSNamespaceRule,
+): void {
+	if (rule.prefix === "") {
+		namespaces.default = rule.namespaceURI;
+	} else {
+		namespaces.prefixes.set(
+			CSSTree.ident.decode(rule.prefix),
+			rule.namespaceURI,
+		);
+	}
+}
+
 function getSheetNamespaces(
 	sheet: CSSStyleSheet | null,
 ): SelectorNamespaces | undefined {
@@ -2656,14 +2670,7 @@ function getSheetNamespaces(
 		if (!(implementsInterface(rule, CSSNamespaceRule))) {
 			continue;
 		}
-		if (rule.prefix === "") {
-			namespaces.default = rule.namespaceURI;
-		} else {
-			namespaces.prefixes.set(
-				CSSTree.ident.decode(rule.prefix),
-				rule.namespaceURI,
-			);
-		}
+		addNamespace(namespaces, rule);
 	}
 	return namespaces;
 }
@@ -4243,14 +4250,7 @@ function convertRules(
 			stage = PRELUDE_OVER;
 		}
 		if (implementsInterface(rule, CSSNamespaceRule)) {
-			if (rule.prefix === "") {
-				namespaces.default = rule.namespaceURI;
-			} else {
-				namespaces.prefixes.set(
-					CSSTree.ident.decode(rule.prefix),
-					rule.namespaceURI,
-				);
-			}
+			addNamespace(namespaces, rule);
 		}
 		rules.push(rule);
 	}
@@ -7961,7 +7961,7 @@ function isSelectedBy(
 		hasResults: cascade === undefined
 			? null
 			: (cascade.hasResults ??= new WeakMap()),
-		hasAsked: cascade === undefined ? null : cascade.hasAsked,
+		asked: cascade === undefined ? null : cascade.asked,
 		siblings: cascade === undefined
 			? null
 			: (cascade.siblingIndexesForMatching ??= new WeakMap()),
@@ -8439,10 +8439,10 @@ export class Cascade {
 	// change, so they are dropped with any change.
 	filteredSiblingsForMatching: FilteredSiblingIndexes | null;
 
-	// What each anchor answered the :has() compounds last, as a string of
-	// 0s and 1s in their order, so a change under an anchor that leaves
-	// every answer the same restyles nothing.
-	hasAsked: HasResults;
+	// What each element last answered the :has() arguments and the heads of
+	// selectors that keep their answers, so a change that leaves every
+	// answer the same restyles nothing by them.
+	asked: Answers;
 
 	// Set by the layout engine when geometry changed under the used values.
 	usedStale: boolean;
@@ -8539,7 +8539,7 @@ export class Cascade {
 		this.uncheckedCounters = new Set();
 		this.flatTree = null;
 		this.listNumberings = new WeakMap();
-		this.hasAsked = new WeakMap();
+		this.asked = new WeakMap();
 		this.documentSheets = null;
 		this.flushing = false;
 		this.usedValues = new WeakMap();
@@ -8753,6 +8753,7 @@ export class Cascade {
 		this.answersCurrent = false;
 		try {
 			this.changedSince = getEarliestRevision(mutations);
+			this.hasResults = null;
 			this.listNumberings = new WeakMap();
 			this.flatTree = null;
 			this.steadyElements = new WeakMap();
@@ -9208,9 +9209,24 @@ function noteSheetMoved(batch: MutationBatch, style: Element | null): void {
 function invalidateHasAnchors(
 	cascade: Cascade,
 	batch: MutationBatch,
-	mutations: MutationRecord[],
+	records: MutationRecord[],
 ): void {
-	const walk = createHasAnchorWalk(cascade, batch);
+	const named = getHasNames(cascade);
+	const mutations = records.filter(
+		(record) =>
+			record.type !== "attributes" ||
+		named === null ||
+		changesHasAnswer(record, named),
+	);
+	const added = mutations.some((record) => record.type === "attributes")
+		? null
+		: mutations.flatMap((record) => getAddedNodes(record)).filter((node) =>
+			getNodeType(node) === ELEMENT_NODE);
+	const walk = createHasAnchorWalk(
+		cascade,
+		batch,
+		added as unknown as DOMElement[] | null,
+	);
 	if (walk === null) {
 		return;
 	}
@@ -9218,17 +9234,10 @@ function invalidateHasAnchors(
 	// all before it, so a later walk that reaches it stops: n children
 	// appended one at a time walked n squared siblings.
 	const walkedBack = new Set<Element>();
-	let named: HasNames | null | undefined;
 	for (const mutation of mutations) {
 		const start = getNodeType(mutation.target) === ELEMENT_NODE
 			? (mutation.target as Element)
 			: mutation.target.parentElement;
-		if (mutation.type === "attributes") {
-			named = named === undefined ? getHasNames(cascade) : named;
-			if (named !== null && !changesHasAnswer(mutation, named)) {
-				continue;
-			}
-		}
 		// The anchors under the change are not checked one by one, so the
 		// answers they last gave are dropped with their styles.
 		if (
@@ -9334,6 +9343,7 @@ interface HasAnchorWalk {
 function createHasAnchorWalk(
 	cascade: Cascade,
 	batch: MutationBatch,
+	added: readonly DOMElement[] | null,
 ): HasAnchorWalk | null {
 	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
 		return null;
@@ -9361,7 +9371,7 @@ function createHasAnchorWalk(
 			return;
 		}
 		anchors.add(element);
-		if (hasAnswersChanged(cascade, element)) {
+		if (hasAnswersChanged(cascade, element, added)) {
 			invalidateOnce(cascade, batch, element);
 			// What a slot's ::slotted() styles is what it was given.
 			if (getHTMLLocalName(element) === "slot") {
@@ -10525,7 +10535,7 @@ function couldAnchorHas(
 // page, and restyling for each first answer, was half of a large page's
 // load.
 function forgetHasAnswers(cascade: Cascade): void {
-	cascade.hasAsked = new WeakMap();
+	cascade.asked = new WeakMap();
 	// An answer kept here is given again without being filed there.
 	cascade.hasResults = null;
 }
@@ -10540,7 +10550,7 @@ function forgetHasAnswersUnder(cascade: Cascade, top: Element): void {
 		node !== null;
 		node = nextElementUnder(node, top)
 	) {
-		cascade.hasAsked.delete(node as unknown as DOMElement);
+		cascade.asked.delete(node as unknown as DOMElement);
 		const shadow = getShadowRoot(node);
 		for (
 			let child = shadow?.firstElementChild ?? null;
@@ -10552,33 +10562,41 @@ function forgetHasAnswersUnder(cascade: Cascade, top: Element): void {
 	}
 }
 
+function answersOtherwise(
+	cascade: Cascade,
+	element: Element,
+	of: "has" | "heads",
+	added: readonly DOMElement[] | null = null,
+): boolean {
+	return answersChanged(
+		element as unknown as DOMElement,
+		cascade.asked,
+		of,
+		{
+			hasResults: (cascade.hasResults ??= new WeakMap()),
+			siblings: (cascade.siblingIndexesForMatching ??= new WeakMap()),
+			filteredSiblings: (cascade.filteredSiblingsForMatching ??= new WeakMap()),
+		},
+		added,
+	);
+}
+
 // Whether the element answers any :has() otherwise than it last did.
-function hasAnswersChanged(cascade: Cascade, element: Element): boolean {
+function hasAnswersChanged(
+	cascade: Cascade,
+	element: Element,
+	added: readonly DOMElement[] | null,
+): boolean {
 	if (getReachingScopeRules(cascade, element).some((rules) =>
 		rules.hasUntestable)) {
 		return true;
 	}
-	const asked = cascade.hasAsked.get(element as unknown as DOMElement);
-	if (asked === undefined) {
-		return false;
-	}
 	if (import.meta.litest) {
-		if (cascade.trace !== null) {
+		if (cascade.trace !== null && cascade.asked.has(element as never)) {
 			cascade.trace.asked.set(element, ++cascade.trace.clock);
 		}
 	}
-	let changed = false;
-	for (const [inner, answer] of asked) {
-		if (inner === HAS_NOT_KEPT) {
-			changed = true;
-		} else if (
-			hasArgumentMatches(inner, element as unknown as DOMElement) !== answer
-		) {
-			asked.set(inner, !answer);
-			changed = true;
-		}
-	}
-	return changed;
+	return answersOtherwise(cascade, element, "has", added);
 }
 
 // In place rather than by a full parse, which renews every rule's id and
@@ -11627,7 +11645,7 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 		droppedStyles: cascade.droppedStyles,
 		unsettled: cascade.unsettled,
 		hasResults: cascade.hasResults,
-		hasAsked: cascade.hasAsked,
+		asked: cascade.asked,
 		pseudoElementStyleCache: cascade.pseudoElementStyleCache,
 		listNumberings: cascade.listNumberings,
 		counterSets: cascade.counterSets,
@@ -11649,7 +11667,7 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
 	// The answers this styling is given are not ones the page's was.
-	cascade.hasAsked = new WeakMap();
+	cascade.asked = new WeakMap();
 	clearLastRead();
 	try {
 		read();
@@ -11861,7 +11879,7 @@ function restyleHasStateAnchors(
 	cascade: Cascade,
 	changed: Iterable<Element>,
 ): void {
-	const walk = createHasAnchorWalk(cascade, createMutationBatch());
+	const walk = createHasAnchorWalk(cascade, createMutationBatch(), null);
 	if (walk === null) {
 		return;
 	}
@@ -14569,7 +14587,7 @@ function restyleForClassChanges(
 				const match = (): boolean =>
 					matchesCompound(element as unknown as DOMElement, compound, {
 						hasResults: null,
-						hasAsked: cascade.hasAsked,
+						asked: cascade.asked,
 					});
 				otherwise = match() !== asBefore(match);
 				answers.set(compound, otherwise);
@@ -15208,23 +15226,15 @@ function invalidateChildren(
 				before = before.previousElementSibling;
 			}
 		}
-		const restyle = (element: Element): void => {
-			restyleSibling(
-				cascade,
-				index,
-				element,
-				namesSibling(index.fromEndDescendants, element),
-			);
-		};
 		if (before !== null && namesSibling(index.lastChild, before as Element)) {
-			restyle(before as Element);
+			invalidateSibling(cascade, before as Element);
 		}
 		if (!counts) {
 			child = from ?? null;
 		}
 		for (; child && child !== from; child = child.nextElementSibling) {
 			if (namesSibling(fromEnd, child as Element)) {
-				restyle(child as Element);
+				invalidateSibling(cascade, child as Element);
 			}
 		}
 	}
@@ -15238,15 +15248,11 @@ function invalidateChildren(
 		: null;
 	if (index !== undefined && after !== null) {
 		for (; child; child = child.nextElementSibling) {
-			if (after.has(child as Element)) {
+			if (
+				after.has(child as Element) ||
+				namesSibling(index.structural, child as Element)
+			) {
 				invalidateSibling(cascade, child as Element);
-			} else if (namesSibling(index.structural, child as Element)) {
-				restyleSibling(
-					cascade,
-					index,
-					child as Element,
-					namesSibling(index.structuralDescendants, child as Element),
-				);
 			}
 		}
 		return;
@@ -15385,29 +15391,18 @@ function invalidateSibling(cascade: Cascade, element: Element): void {
 	if (index === undefined || !namesSibling(index.tested, element)) {
 		return;
 	}
-	restyleSibling(
-		cascade,
-		index,
-		element,
-		namesSibling(index.descendants, element),
-	);
-}
-
-// A sibling-tested compound could name the element, whose own names are
-// as they were: it is matched again, and restyles when that comes to
-// another style. With `under`, a rule of such a compound reaches what is
-// under the element, by selecting there or through what the element
-// passes down.
-function restyleSibling(
-	cascade: Cascade,
-	index: SiblingRuleIndex,
-	element: Element,
-	under: boolean,
-): void {
-	if (under && namesSibling(index.selectsUnder, element)) {
+	// What is under the element may match other rules than it did, or only
+	// inherit from it.
+	if (
+		answersOtherwise(cascade, element, "heads") ||
+		namesSibling(index.unasked, element)
+	) {
 		invalidateSubtree(cascade, element);
 	} else {
-		restyleInherited(cascade, element, {soft: true, under});
+		restyleInherited(cascade, element, {
+			soft: true,
+			under: namesSibling(index.descendants, element),
+		});
 	}
 }
 
@@ -15418,33 +15413,26 @@ interface SiblingRuleIndex {
 	reachesSiblings: boolean;
 	// The elements a sibling-tested compound could name, so a change among
 	// an element's children restyles only the children such a compound
-	// could name. Of those, the ones whose subtree restyles with them: the
-	// compound is not the subject, or its rule sets a property descendants
-	// inherit. And the ones a rule counting from the end tests, as
+	// could name. Of those, the ones that pass down what a rule declares,
+	// and the ones a rule selects under without keeping their answers to
+	// compare. And the ones a rule counting from the end tests, as
 	// :last-child does, whose match changes when a child after them comes
 	// or goes.
 	tested: SiblingKeys;
 	descendants: SiblingKeys;
-	// Of those, the ones a rule selects under, where the rest only pass
-	// down what the rule declares.
-	selectsUnder: SiblingKeys;
+	unasked: SiblingKeys;
 	fromEnd: SiblingKeys;
 	// Compounds testing only whether nothing follows them, :last-child and
 	// :only-child: of the children before a change, only the one right
 	// before it can change.
 	lastChild: SiblingKeys;
-	// Of the compounds counting from the end, those whose subtree restyles
-	// with them.
-	fromEndDescendants: SiblingKeys;
-	// Of those, the ones tested by where they stand among their siblings,
-	// as :first-child and :nth-child() test, or by an argument reading
-	// them, and the ones of those whose subtree restyles with them. Every
-	// other compound is tested through a sibling combinator, and a child
-	// that comes or goes changes it only if it could be the compound
-	// before that combinator, which `anchors` describes, or if it comes
-	// right after the change.
+	// Of those tested, the ones tested by where they stand among their
+	// siblings, as :first-child and :nth-child() test, or by an argument
+	// reading them. Every other compound is tested through a sibling
+	// combinator, and a child that comes or goes changes it only if it
+	// could be the compound before that combinator, which `anchors`
+	// describes, or if it comes right after the change.
 	structural: SiblingKeys;
-	structuralDescendants: SiblingKeys;
 	anchors: SiblingKeys;
 	// The class, id and attribute keys of every compound before a sibling
 	// combinator, the `.on` of `.on ~ .light`, whose change on one element
@@ -15503,12 +15491,10 @@ function copySiblingRuleIndex(
 		reachesSiblings: index?.reachesSiblings ?? false,
 		tested: copySiblingKeys(index?.tested),
 		descendants: copySiblingKeys(index?.descendants),
-		selectsUnder: copySiblingKeys(index?.selectsUnder),
+		unasked: copySiblingKeys(index?.unasked),
 		fromEnd: copySiblingKeys(index?.fromEnd),
 		lastChild: copySiblingKeys(index?.lastChild),
-		fromEndDescendants: copySiblingKeys(index?.fromEndDescendants),
 		structural: copySiblingKeys(index?.structural),
-		structuralDescendants: copySiblingKeys(index?.structuralDescendants),
 		anchors: copySiblingKeys(index?.anchors),
 		anchorKeys: new Set(index?.anchorKeys),
 		anchorsUniversal: index?.anchorsUniversal ?? false,
@@ -16777,6 +16763,7 @@ function parseStyleSheet(
 	scope?: Node,
 	uaOrigin?: boolean,
 	context: CSSValues.RuleContext = UNCONDITIONAL,
+	parent?: string,
 ): void {
 	if (implementsInterface(container, CSSStyleSheet)) {
 		if (container.disabled) {
@@ -16787,7 +16774,7 @@ function parseStyleSheet(
 		}
 	}
 	for (const rule of container.cssRules) {
-		parseRule(cascade, rule, scope, uaOrigin, context);
+		parseRule(cascade, rule, scope, uaOrigin, context, parent);
 	}
 }
 
@@ -16797,47 +16784,66 @@ function parseRule(
 	scope: Node | undefined,
 	uaOrigin: boolean | undefined,
 	context: CSSValues.RuleContext,
+	// The selectors of the style rule this one is nested in.
+	parent?: string,
 ): void {
-	{
-		if (implementsInterface(rule, CSSStyleRule)) {
-			parseStyleRule(cascade, rule, scope, uaOrigin, context);
-		} else if (implementsInterface(rule, CSSMediaRule)) {
-			if (readMedia(cascade, rule.conditionText)) {
-				parseStyleSheet(cascade, rule, scope, uaOrigin, context);
-			}
-		} else if (implementsInterface(rule, CSSSupportsRule)) {
-			if (supportsRuleMatches(rule)) {
-				parseStyleSheet(cascade, rule, scope, uaOrigin, context);
-			}
-		} else if (implementsInterface(rule, CSSLayerStatementRule)) {
-			// `@layer a, b;` declares layer order and nothing else.
-			for (const name of rule.nameList) {
-				declareLayer(cascade, context.layer, name);
-			}
-		} else if (implementsInterface(rule, CSSLayerBlockRule)) {
-			// An unnamed block opens a layer nothing else can name or reach.
-			const layer = rule.name
-				? declareLayer(cascade, context.layer, rule.name)
-				: declareLayer(
+	if (rule instanceof CSSNestedDeclarations) {
+		if (parent !== undefined) {
+			const block = getDeclarationBlock(rule.style);
+			const namespaces = getSheetNamespaces(rule.parentStyleSheet);
+			for (const selector of splitSelectorList(parent)) {
+				parseSelector(
 					cascade,
-					context.layer,
-					`\0${cascade.anonymousLayers++}`,
+					selector,
+					block,
+					scope,
+					uaOrigin,
+					namespaces,
+					context,
 				);
-			parseStyleSheet(cascade, rule, scope, uaOrigin, {...context, layer});
-		} else if (implementsInterface(rule, CSSScopeRule)) {
-			parseStyleSheet(cascade, rule, scope, uaOrigin, {
-				...context,
-				scopes: [...context.scopes, readScopeCondition(rule)],
-			});
-		} else if (implementsInterface(rule, CSSStartingStyleRule)) {
-			// `@starting-style` declares the style a box starts a transition
-			// FROM, a moment nothing here gives a rule. A rule inside it would
-			// have no moment to stop applying and would style the box
-			// permanently, so it never reaches the cascade.
-			return;
-		} else if (implementsInterface(rule, CSSGroupingRule)) {
-			parseStyleSheet(cascade, rule, scope, uaOrigin, context);
+			}
 		}
+	} else if (implementsInterface(rule, CSSStyleRule)) {
+		parseStyleRule(cascade, rule, scope, uaOrigin, context, parent);
+	} else if (implementsInterface(rule, CSSMediaRule)) {
+		if (readMedia(cascade, rule.conditionText)) {
+			parseStyleSheet(cascade, rule, scope, uaOrigin, context, parent);
+		}
+	} else if (implementsInterface(rule, CSSSupportsRule)) {
+		if (supportsRuleMatches(rule)) {
+			parseStyleSheet(cascade, rule, scope, uaOrigin, context, parent);
+		}
+	} else if (implementsInterface(rule, CSSLayerStatementRule)) {
+		// `@layer a, b;` declares layer order and nothing else.
+		for (const name of rule.nameList) {
+			declareLayer(cascade, context.layer, name);
+		}
+	} else if (implementsInterface(rule, CSSLayerBlockRule)) {
+		// An unnamed block opens a layer nothing else can name or reach.
+		const layer = rule.name
+			? declareLayer(cascade, context.layer, rule.name)
+			: declareLayer(cascade, context.layer, `\0${cascade.anonymousLayers++}`);
+		parseStyleSheet(
+			cascade,
+			rule,
+			scope,
+			uaOrigin,
+			{...context, layer},
+			parent,
+		);
+	} else if (implementsInterface(rule, CSSScopeRule)) {
+		parseStyleSheet(cascade, rule, scope, uaOrigin, {
+			...context,
+			scopes: [...context.scopes, readScopeCondition(rule)],
+		});
+	} else if (implementsInterface(rule, CSSStartingStyleRule)) {
+		// `@starting-style` declares the style a box starts a transition
+		// FROM, a moment nothing here gives a rule. A rule inside it would
+		// have no moment to stop applying and would style the box
+		// permanently, so it never reaches the cascade.
+		return;
+	} else if (implementsInterface(rule, CSSGroupingRule)) {
+		parseStyleSheet(cascade, rule, scope, uaOrigin, context, parent);
 	}
 }
 
@@ -17377,7 +17383,7 @@ function parseStyleRule(
 	scope?: Node,
 	uaOriginSheet?: boolean,
 	context: CSSValues.RuleContext = UNCONDITIONAL,
-	parent: string | null = null,
+	parent?: string,
 ): void {
 	// Each selector of the list is matched and weighed on its own.
 	// `#a::before, #b` is one pseudo rule and one ordinary rule.
@@ -17385,7 +17391,7 @@ function parseStyleRule(
 	const namespaces = getSheetNamespaces(styleRule.parentStyleSheet);
 	const selectors = splitSelectorList(styleRule.selectorText)
 		.map((selector) =>
-			parent === null ? selector : resolveNestedSelector(selector, parent),
+			parent === undefined ? selector : resolveNestedSelector(selector, parent),
 		);
 	// One selector a page may not write makes its whole list invalid.
 	const internal = uaOriginSheet || (scope != null && isUAShadowTree(scope));
@@ -17403,64 +17409,9 @@ function parseStyleRule(
 			context,
 		);
 	}
-	parseNestedRules(
-		cascade,
-		styleRule,
-		selectors.join(", "),
-		scope,
-		uaOriginSheet,
-		context,
-	);
-}
-
-// The rules nested in a style rule, and in the conditional rules nested
-// in it, resolved against the style rule's selectors.
-function parseNestedRules(
-	cascade: Cascade,
-	container: CSSGroupingRule,
-	parent: string,
-	scope: Node | undefined,
-	uaOriginSheet: boolean | undefined,
-	context: CSSValues.RuleContext,
-): void {
-	for (const rule of container.cssRules) {
-		if (rule instanceof CSSNestedDeclarations) {
-			const block = getDeclarationBlock(rule.style);
-			const namespaces = getSheetNamespaces(rule.parentStyleSheet);
-			for (const selector of splitSelectorList(parent)) {
-				parseSelector(
-					cascade,
-					selector,
-					block,
-					scope,
-					uaOriginSheet,
-					namespaces,
-					context,
-				);
-			}
-		} else if (implementsInterface(rule, CSSStyleRule)) {
-			parseStyleRule(cascade, rule, scope, uaOriginSheet, context, parent);
-		} else if (implementsInterface(rule, CSSMediaRule)) {
-			if (readMedia(cascade, rule.conditionText)) {
-				parseNestedRules(cascade, rule, parent, scope, uaOriginSheet, context);
-			}
-		} else if (implementsInterface(rule, CSSSupportsRule)) {
-			if (supportsRuleMatches(rule)) {
-				parseNestedRules(cascade, rule, parent, scope, uaOriginSheet, context);
-			}
-		} else if (implementsInterface(rule, CSSLayerBlockRule)) {
-			const layer = rule.name
-				? declareLayer(cascade, context.layer, rule.name)
-				: declareLayer(
-					cascade,
-					context.layer,
-					`\0${cascade.anonymousLayers++}`,
-				);
-			parseNestedRules(cascade, rule, parent, scope, uaOriginSheet, {
-				...context,
-				layer,
-			});
-		}
+	const list = selectors.join(", ");
+	for (const rule of styleRule.cssRules) {
+		parseRule(cascade, rule, scope, uaOriginSheet, context, list);
 	}
 }
 
@@ -17488,6 +17439,9 @@ interface StateAnchor {
 	// The keys of each way the compound can match: the element has every
 	// key of one.
 	ways: ElementKeys[];
+	// The shadow tree of the rule, which one tested by its keys alone is in
+	// or hosts.
+	scope?: Node;
 	// The ancestor filter bits of the compounds left of it in the rule.
 	ancestorBits?: Uint32Array;
 	// For a state before a sibling combinator, the keys of each way the
@@ -17685,7 +17639,9 @@ function couldAnchor(element: Element, anchor: StateAnchor): boolean {
 	const ways = anchor.ways;
 	for (let index = 0; index < ways.length; index++) {
 		if (hasRequiredKeys(element, ways[index])) {
-			return true;
+			return anchor.scope === undefined ||
+				anchor.scope === getShadowRoot(element) ||
+				anchor.scope === element.getRootNode();
 		}
 	}
 	return false;
@@ -17721,8 +17677,14 @@ function fileSiblingReads(
 	complex: CompiledComplex,
 	inherits: boolean,
 	throughPseudo: boolean,
+	scoped: boolean,
 ): void {
 	const count = complex.compounds.length;
+	// One read from a scoping root or a host, or that names another element
+	// than it describes, is not asked again of the element alone.
+	const keepsAnswers =
+		!scoped && !complex.host && complex.compounds.every((compound) =>
+			compound.origin === null && !testsScope(compound));
 	index.reachesSiblings = true;
 	const places = complex.compounds.map((compound, at) => {
 		const own = copySiblingPlaces(getSiblingPlaces(compound));
@@ -17778,14 +17740,23 @@ function fileSiblingReads(
 				add(index.emptyBeside);
 			}
 		}
-		const selectsUnder =
-			at < count - 1 || throughPseudo || (bits & ARGUMENT_COMBINATOR) !== 0;
-		const reachesUnder = selectsUnder || inherits;
-		if (reachesUnder) {
-			add(index.descendants);
+		const subject = at === count - 1;
+		if (
+			(bits & ARGUMENT_COMBINATOR) !== 0 ||
+			(subject ? throughPseudo : !keepsAnswers)
+		) {
+			add(index.unasked);
+		} else if (!subject && !isSiblingCombinator(complex.combinators[at])) {
+			complex.heads ??= [];
+			complex.heads[at] ??= {
+				...complex,
+				compounds: complex.compounds.slice(0, at + 1),
+				combinators: complex.combinators.slice(0, at),
+				heads: null,
+			};
 		}
-		if (selectsUnder) {
-			add(index.selectsUnder);
+		if (subject && inherits) {
+			add(index.descendants);
 		}
 		const chained =
 			at > 0 &&
@@ -17794,17 +17765,41 @@ function fileSiblingReads(
 				(at > 1 && isSiblingCombinator(complex.combinators[at - 2])));
 		if (chained || stands) {
 			add(index.structural);
-			if (reachesUnder) {
-				add(index.structuralDescendants);
-			}
 		}
 		if (countsFromEnd) {
 			add(lastOnly ? index.lastChild : index.fromEnd);
-			if (reachesUnder) {
-				add(index.fromEndDescendants);
+		}
+	}
+}
+
+// An element that comes to be a scoping root or limit, or is one no
+// longer, by where it stands or what it holds changes what the rule
+// matches under it.
+function fileScopeReads(
+	cascade: Cascade,
+	scopes: readonly CSSValues.ScopeCondition[],
+	scope: Node | undefined,
+): void {
+	for (const {roots, rootsInOuter, limits} of scopes) {
+		for (const selector of [...roots ?? [], ...rootsInOuter, ...limits]) {
+			for (const complex of selector.list) {
+				fileHasRules(getScopeRules(cascade, scope), complex);
+				if (complex.compounds.some((_compound, at) =>
+					readsSiblings(complex, at, getCompoundRead(complex, at)))) {
+					const index = getOrCreateSiblingRuleIndex(cascade, scope);
+					fileSiblingReads(index, complex, true, true, true);
+				}
 			}
 		}
 	}
+}
+
+function testsScope(compound: CompiledCompound): boolean {
+	return compound.pseudoClasses.some(
+		({name, args}) =>
+			name === "scope" ||
+		args.some((complex) => complex.compounds.some(testsScope)),
+	);
 }
 
 // What a rule asks of an attribute change on an element before a
@@ -17965,6 +17960,7 @@ function indexReachingKeys(
 	reads: CompoundRead[],
 	declarations: Record<string, string>,
 	scope: Node | undefined,
+	scoped: boolean,
 ): void {
 	let inherits = false;
 	let blockifies = false;
@@ -17984,13 +17980,21 @@ function indexReachingKeys(
 			paintsOnly = false;
 		}
 	}
+	// What ::before and its like pass down stays inside them.
+	const {pseudoElement} = complex;
+	if (
+		pseudoElement !== null &&
+		PSEUDO_ELEMENT_NAMES.includes(`::${pseudoElement.name}`)
+	) {
+		inherits = blockifies = false;
+	}
 	const subjectInherits = inherits;
 	inherits ||= blockifies;
 	const count = reads.length;
 	const throughPseudo = styledThroughPseudo(complex);
 	if (reads.some((read, at) => readsSiblings(complex, at, read))) {
 		const index = getOrCreateSiblingRuleIndex(cascade, scope);
-		fileSiblingReads(index, complex, inherits, throughPseudo);
+		fileSiblingReads(index, complex, inherits, throughPseudo, scoped);
 	}
 	if (!paintsOnly) {
 		const summary = cascade.summary;
@@ -18039,7 +18043,7 @@ function indexReachingKeys(
 				combinators: complex.combinators.slice(0, i),
 			})
 			: undefined;
-		const anchor = getStateAnchor(complex, i, read);
+		const anchor = {...getStateAnchor(complex, i, read), scope};
 		const ownAnchor = inner
 			? {
 				...anchor,
@@ -18512,8 +18516,16 @@ function parseSelector(
 	if (context.scopes.length > 0) {
 		scopes = context.scopes;
 		cascade.summary.scopedRulesExist = true;
+		fileScopeReads(cascade, scopes, scope);
 	}
-	indexReachingKeys(cascade, complex, reads, block.declarations, scope);
+	indexReachingKeys(
+		cascade,
+		complex,
+		reads,
+		block.declarations,
+		scope,
+		context.scopes.length > 0,
+	);
 	indexPseudoContentKeys(
 		cascade,
 		complex,
@@ -19436,8 +19448,8 @@ function traceFilteredRule(
 ): void {
 	const reads = cascade.trace!.reads!;
 	const from = reads.length;
-	const kept = {hasAsked: cascade.hasAsked, hasResults: cascade.hasResults};
-	cascade.hasAsked = new WeakMap();
+	const kept = {asked: cascade.asked, hasResults: cascade.hasResults};
+	cascade.asked = new WeakMap();
 	cascade.hasResults = null;
 	// What this match reads is no place the page's match read.
 	const places = takePlacesRead();
@@ -19477,11 +19489,11 @@ function traceFilteredRule(
 // kept.
 function matchUntraced(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	const trace = cascade.trace!;
-	const kept = {hasAsked: cascade.hasAsked, hasResults: cascade.hasResults};
+	const kept = {asked: cascade.asked, hasResults: cascade.hasResults};
 	const reads = trace.reads;
 	trace.reads = null;
 	const outer = beginMatchReads(null);
-	cascade.hasAsked = new WeakMap();
+	cascade.asked = new WeakMap();
 	cascade.hasResults = null;
 	try {
 		return getMatchingRules(cascade, element);
@@ -20577,10 +20589,11 @@ function selectForRule(root: Node, rule: ParsedCSSRule): Element[] {
 	const document = getNodeType(root) === root.DOCUMENT_NODE
 		? root
 		: getOwnerDocument(root as unknown as Element);
+	const cascade = documentCascades.get(document as object);
 	return selectAllCompiled(root as unknown as DOMNode, rule.selector, {
 		scope: root as unknown as DOMNode,
 		shadow: ruleShadow(rule) as DOMNode | null,
-		hasAsked: documentCascades.get(document as object)?.hasAsked ?? null,
+		asked: cascade?.asked ?? null,
 	}) as unknown as Element[];
 }
 

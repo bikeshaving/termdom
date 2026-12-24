@@ -352,77 +352,23 @@ export function isLegacyPseudoElement(name: string): boolean {
 	return LEGACY_PSEUDO_ELEMENTS.has(name);
 }
 
-const ARGUMENTLESS_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
-	"-moz-meter-optimum",
-	"-moz-meter-sub-optimum",
-	"-moz-meter-sub-sub-optimum",
-	"-termdom-blank-button",
-	"-termdom-native-appearance",
-	"-termdom-page-focus-style",
-	"-termdom-primitive-appearance",
-	"active",
-	"any-link",
-	"autofill",
-	"blank",
-	"buffering",
-	"checked",
-	"closed",
-	"current",
-	"default",
-	"defined",
-	"disabled",
-	"empty",
-	"enabled",
-	"first",
-	"first-child",
-	"first-of-type",
-	"focus",
-	"focus-visible",
-	"focus-within",
-	"fullscreen",
-	"future",
-	"hover",
-	"in-range",
-	"high-value",
-	"indeterminate",
-	"invalid",
-	"last-child",
-	"last-of-type",
-	"left",
-	"low-value",
-	"link",
-	"local-link",
-	"modal",
-	"muted",
-	"only-child",
-	"only-of-type",
-	"open",
-	"optimal-value",
-	"optional",
-	"out-of-range",
-	"past",
-	"paused",
-	"picture-in-picture",
-	"placeholder-shown",
-	"playing",
-	"popover-open",
-	"read-only",
-	"read-write",
-	"required",
-	"right",
-	"root",
-	"scope",
-	"seeking",
-	"stalled",
-	"target",
-	"target-current",
-	"target-within",
-	"user-invalid",
-	"user-valid",
-	"valid",
-	"visited",
-	"volume-locked",
-	"window-inactive",
+const FUNCTIONAL_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
+	"dir",
+	"has",
+	"heading",
+	"host",
+	"host-context",
+	"is",
+	"lang",
+	"not",
+	"nth-child",
+	"nth-col",
+	"nth-last-child",
+	"nth-last-col",
+	"nth-last-of-type",
+	"nth-of-type",
+	"state",
+	"where",
 ]);
 
 export function getChildren(
@@ -481,16 +427,29 @@ interface MatchState {
 	// The caller's store of `:has()` answers, by anchor and argument.
 	hasResults: HasResults | null;
 
-	// Every answer given, kept by a caller that asks each again when the
-	// document changes to learn whether it changed.
-	hasAsked: HasResults | null;
+	// Every answer given that is kept, for a caller that asks each again
+	// when the document changes to learn whether it changed.
+	asked: Answers | null;
 }
-
-/** Filed in `hasAsked` for an anchor given an answer that cannot be asked again alone. */
-export const HAS_NOT_KEPT: object = {};
 
 /** `:has()` answers, kept by a caller that knows when they go stale. */
 export type HasResults = WeakMap<Element, Map<object, boolean>>;
+
+/**
+ * What each `:has()` argument, and each head of a complex selector that
+ * keeps its answers, answered of an element since it was last asked
+ * again: whether one matched, whether one did not.
+ */
+export type Answers = WeakMap<
+	Element,
+	Map<CompiledComplex[] | CompiledComplex, number>
+>;
+
+const DID_NOT_MATCH = 1;
+const DID_MATCH = 2;
+
+// Filed for an anchor given an answer that cannot be asked again alone.
+const NOT_KEPT: CompiledComplex[] = [];
 
 /** Each parent's element children, as a caller keeps them across matches. */
 export type SiblingIndexes = WeakMap<Node, SiblingIndex>;
@@ -580,6 +539,14 @@ export interface CompiledComplex {
 	// Whether `:host` or `:host-context()` is written in it, at any depth,
 	// which only matches with the shadow root it was written in.
 	host: boolean;
+
+	// Whether it asks only the names of an element and of those above it,
+	// so children that come and go change it for none but what is in them.
+	namesOnly: boolean;
+
+	// The selector up to each compound that keeps the answers it gives: one
+	// a rule tests by where an element stands, to style what is under it.
+	heads: CompiledComplex[] | null;
 }
 
 /** A compiled selector list, ready to match against an element. */
@@ -935,6 +902,12 @@ function compileComplex(
 			(compound) => compound.pseudoClasses.some(({name, args}) =>
 				name.startsWith("host") || args.some((inner) => inner.host)),
 		),
+		namesOnly:
+			pseudoElement === null &&
+			!combinators.some(isSiblingCombinator) &&
+			compounds.every((compound) =>
+				compound.pseudoClasses.length === 0 && compound.origin === null),
+		heads: null,
 	};
 }
 
@@ -1647,13 +1620,11 @@ function compilePseudoClass(
 	) {
 		throw new SelectorError(`unknown pseudo-class :${name}`);
 	}
-	if (ARGUMENTLESS_PSEUDO_CLASSES.has(name) && args.length !== 0) {
+	if (!FUNCTIONAL_PSEUDO_CLASSES.has(name) && args.length !== 0) {
 		throw new SelectorError(`:${name} takes no argument`);
 	}
 	if (
-		!ARGUMENTLESS_PSEUDO_CLASSES.has(name) &&
-		args.length === 0 &&
-		name !== "host"
+		FUNCTIONAL_PSEUDO_CLASSES.has(name) && args.length === 0 && name !== "host"
 	) {
 		throw new SelectorError(`:${name} takes an argument`);
 	}
@@ -1921,57 +1892,39 @@ function compilePseudoElement(
 		after: null,
 		selects: null,
 	};
-	if (name === "slotted") {
-		const inner = compileArgumentList(args, compiling, false);
-		pseudoElement.selects = {list: inner};
-		if (!compiling.pseudoElements) {
-			compound.tests.push(matchNothing);
-			return pseudoElement;
-		}
-		// The slotted element is what the compound selects. Everything written
-		// before `::slotted()` describes the slot it landed in.
-		compound.originTests = compound.tests;
-		compound.tests = [];
-		if (import.meta.litest) {
-			compound.originReads = compound.reads;
-			compound.reads = [];
-		}
-		compound.pseudoElement = pseudoElement;
-		compound.origin = (element) => getSlotOf(element);
-		compound.tests.push(
-			(element, state) =>
+	if (name === "slotted" || name === "part") {
+		let test: Predicate;
+		if (name === "slotted") {
+			const inner = compileArgumentList(args, compiling, false);
+			pseudoElement.selects = {list: inner};
+			test = (element, state) =>
 				getSlotOf(element) !== null &&
-				inner.some((complex) => matchComplex(complex, element, state, false)),
-		);
-		return pseudoElement;
-	}
-	if (name === "part") {
-		const wanted = getIdentifierListArgument(args, "part");
-		pseudoElement.argument = wanted.join(" ");
+				inner.some((complex) => matchComplex(complex, element, state, false));
+		} else {
+			const wanted = getIdentifierListArgument(args, "part");
+			pseudoElement.argument = wanted.join(" ");
+			test = (element) => {
+				const names = getPartNames(element);
+				return wanted.every((part) => names.includes(part));
+			};
+		}
 		if (!compiling.pseudoElements) {
 			compound.tests.push(matchNothing);
 			return pseudoElement;
 		}
-		// The part is what the compound selects. What is written before
-		// `::part()` describes the host whose tree the part lives in.
+		// The slotted element, or the part, is what the compound selects. What
+		// is written before it describes the slot it landed in, or the host
+		// whose tree the part lives in.
 		compound.originTests = compound.tests;
-		compound.tests = [];
+		compound.tests = [test];
 		if (import.meta.litest) {
 			compound.originReads = compound.reads;
 			compound.reads = [];
 		}
 		compound.pseudoElement = pseudoElement;
-		compound.origin = (element) => getShadowHost(getRoot(element));
-		compound.tests.push((element) => {
-			const names = getPartNames(element);
-			for (let index = 0; index < wanted.length; index++) {
-				const name = wanted[index];
-				if (!names.includes(name)) {
-					return false;
-				}
-			}
-			return true;
-		});
+		compound.origin = name === "slotted"
+			? (element) => getSlotOf(element)
+			: (element) => getShadowHost(getRoot(element));
 		return pseudoElement;
 	}
 	if (FUNCTIONAL_PSEUDO_ELEMENTS.has(name)) {
@@ -3233,6 +3186,43 @@ function matchFrom(
 	state: MatchState,
 	featureless: boolean,
 ): MatchResult {
+	const result = matchStep(complex, index, element, state, featureless);
+	const head = complex.heads?.[index];
+	if (head !== undefined && !featureless) {
+		fileAnswer(state, element, head, result === MATCHES);
+	}
+	return result;
+}
+
+function fileAnswer(
+	state: MatchState,
+	element: Element,
+	key: CompiledComplex[] | CompiledComplex,
+	matched: boolean,
+): void {
+	const {asked} = state;
+	// An answer about the document as it was is not one it gives now.
+	if (asked === null || attributesBefore !== null) {
+		return;
+	}
+	let answers = asked.get(element);
+	if (answers === undefined) {
+		answers = new Map();
+		asked.set(element, answers);
+	}
+	answers.set(
+		key,
+		(answers.get(key) ?? 0) | (matched ? DID_MATCH : DID_NOT_MATCH),
+	);
+}
+
+function matchStep(
+	complex: CompiledComplex,
+	index: number,
+	element: Element,
+	state: MatchState,
+	featureless: boolean,
+): MatchResult {
 	const subject = matchCompound(
 		complex.compounds[index],
 		element,
@@ -3379,24 +3369,12 @@ function hasMatch(
 		return known;
 	}
 	const result = findHasMatch(inner, element, state);
-	// An answer about the document as it was is not one it gives now.
-	if (state.hasAsked !== null && attributesBefore === null) {
-		let asked = state.hasAsked.get(element);
-		if (asked === undefined) {
-			asked = new Map();
-			state.hasAsked.set(element, asked);
-		}
-		// The first answer stays until the anchor is asked again for a
-		// change, so one given between a change and that asking, to style
-		// the changed element, does not pass for the answer before it.
-		if (cacheable && !hostOfShadow) {
-			if (!asked.has(inner)) {
-				asked.set(inner, result);
-			}
-		} else {
-			asked.set(HAS_NOT_KEPT, true);
-		}
-	}
+	fileAnswer(
+		state,
+		element,
+		cacheable && !hostOfShadow ? inner : NOT_KEPT,
+		result,
+	);
 	if (store) {
 		if (answers === undefined) {
 			answers = new Map();
@@ -3407,12 +3385,61 @@ function hasMatch(
 	return result;
 }
 
-/** Asks a kept `:has()` argument of its anchor again. */
-export function hasArgumentMatches(inner: object, element: Element): boolean {
-	return findHasMatch(
-		inner as CompiledComplex[],
-		element,
-		createMatchState({}),
+/**
+ * Whether any answer the element gave is another now: those of its
+ * `:has()` arguments, or of its heads. The answers kept are then the ones
+ * it gives now. `added` is what came, where nothing changed since but
+ * children that came and went.
+ */
+export function answersChanged(
+	element: Element,
+	asked: Answers,
+	of: "has" | "heads",
+	options: MatchOptions,
+	added: readonly Element[] | null = null,
+): boolean {
+	const state = createMatchState(options);
+	const answers = asked.get(element);
+	let changed = false;
+	for (const [key, given] of answers ?? []) {
+		const isHas = Array.isArray(key);
+		if (isHas !== (of === "has")) {
+			continue;
+		}
+		if (key === NOT_KEPT) {
+			changed = true;
+			continue;
+		}
+		const matches = !isHas
+			? matchComplex(key, element, state, false)
+			: given === DID_NOT_MATCH &&
+				added !== null &&
+				key.every((complex) => complex.namesOnly)
+				? matchesAdded(key, element, state, added)
+				: findHasMatch(key, element, state);
+		const now = matches ? DID_MATCH : DID_NOT_MATCH;
+		if (given !== now) {
+			answers!.set(key, now);
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+function matchesAdded(
+	inner: CompiledComplex[],
+	anchor: Element,
+	state: MatchState,
+	added: readonly Element[],
+): boolean {
+	const inside: MatchState = {...state, anchor};
+	return added.some(
+		(root) =>
+			root !== anchor && anchor.contains(root) && inner.some(
+				(complex) =>
+					matchComplex(complex, root, inside, false) ||
+			matchesUnder(root, complex, inside),
+			),
 	);
 }
 
@@ -3440,14 +3467,23 @@ function findHasMatch(
 				return true;
 			}
 		} else if (leading === "+" || leading === "~") {
+			// Each + takes one step, and a ~ any number, before the argument
+			// steps down, if it does.
+			const down = complex.combinators.findIndex((combinator) =>
+				!isSiblingCombinator(combinator));
+			const across = down === -1
+				? complex.combinators
+				: complex.combinators.slice(0, down);
+			let steps = across.includes("~") ? Infinity : across.length;
 			for (
 				let sibling = getNextElement(element);
-				sibling !== null;
-				sibling = getNextElement(sibling)
+				sibling !== null && steps > 0;
+				sibling = getNextElement(sibling), steps--
 			) {
 				if (
-					matchComplex(complex, sibling, inside, false) ||
-					matchesUnder(sibling, complex, inside)
+					down === -1
+						? matchComplex(complex, sibling, inside, false)
+						: matchesUnder(sibling, complex, inside)
 				) {
 					return true;
 				}
@@ -3640,8 +3676,8 @@ export interface MatchOptions {
 	// drops them whenever the document changes.
 	hasResults?: HasResults | null;
 
-	// Where every `:has()` answer given is kept.
-	hasAsked?: HasResults | null;
+	// Where every answer given that is kept is filed.
+	asked?: Answers | null;
 
 	// Where each parent's children are kept between matches, by a caller
 	// that drops them whenever the tree changes.
@@ -3664,7 +3700,7 @@ function createMatchState(options: MatchOptions): MatchState {
 		siblings: options.siblings ?? new WeakMap(),
 		filteredSiblings: options.filteredSiblings ?? new WeakMap(),
 		hasResults: options.hasResults ?? null,
-		hasAsked: options.hasAsked ?? null,
+		asked: options.asked ?? null,
 	};
 }
 
