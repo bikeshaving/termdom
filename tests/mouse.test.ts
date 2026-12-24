@@ -328,6 +328,40 @@ test("clicking a label toggles its associated checkbox and moves focus to it", a
 	termdom.dispose();
 });
 
+test("clicking anything in a label but a link focuses the label's control", async () => {
+	const proc = new MockProcess();
+	const termdom = new TermDOM({transport: transportFromProcess(proc as any)});
+	const {document} = termdom;
+	const field = (id: string): string =>
+		`<label><div><span>text</span> <a href="#x">link</a></div><input id=${id}></label>`;
+	document.body.innerHTML = `${field("light")}<x-field></x-field>`;
+	const shadow =
+		document.querySelector("x-field")!.attachShadow({mode: "open"});
+	shadow.innerHTML = field("dark");
+	await nextFrame(termdom);
+	const press = async (selector: string, root: ParentNode): Promise<void> => {
+		const {left, top} = root.querySelector(selector)!.getBoundingClientRect();
+		await send(proc, `\x1b[<0;${left + 1};${top + 1}M`);
+		await send(proc, `\x1b[<0;${left + 1};${top + 1}m`);
+	};
+
+	await press("span", document);
+	expect(document.activeElement!.id).toBe("light");
+	await press("span", shadow);
+	expect(shadow.activeElement!.id).toBe("dark");
+	await press("a", document);
+	expect(document.activeElement!.localName).toBe("a");
+
+	// A script's click is no user's, and a canceled one activates nothing.
+	(document.activeElement as HTMLElement).blur();
+	document.querySelector("label")!.click();
+	expect(document.activeElement).toBe(document.body);
+	document.addEventListener("click", (event) => event.preventDefault());
+	await press("span", document);
+	expect(document.activeElement).toBe(document.body);
+	termdom.dispose();
+});
+
 test("two quick clicks on the same target fire dblclick in addition to two clicks", async () => {
 	const proc = new MockProcess();
 	const termdom = new TermDOM({transport: transportFromProcess(proc as any)});

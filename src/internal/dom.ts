@@ -6435,20 +6435,30 @@ function activateInput(input: HTMLInputElement, event: Event): void {
 	popoverTargetActivationBehavior(input, event.target);
 }
 
-// A click on a label is a click on its control, unless the click
-// originated inside that control.
+// A click on a label is a click on its control, and a user's focuses it,
+// unless the click was on that control or another thing to use inside the
+// label, such as a link.
 function activateLabel(label: HTMLLabelElement, event: Event): void {
 	const control = label.control;
 	if (control === null) {
 		return;
 	}
 	for (const target of event.composedPath()) {
-		if (target === control) {
+		if (target === label) {
+			break;
+		}
+		if (
+			target === control ||
+			(implementsInterface(target, Element) && isFocusableArea(target))
+		) {
 			return;
 		}
 	}
 	if (_(control).clickInProgress) {
 		return;
+	}
+	if (event.isTrusted) {
+		control.focus({preventScroll: true});
 	}
 	control.click();
 }
