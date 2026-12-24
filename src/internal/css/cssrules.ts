@@ -4,14 +4,27 @@
  */
 import {CSS_AT_RULE_DESCRIPTORS} from "../../generated/cssproperties.ts";
 import type {CSSStyleDeclarationSlots} from "../cssom.ts";
-import {serializeSelectorList, parseSelectorList, type SelectorNamespaces, namespacePrefixesDeclared} from "../cssselectors.ts";
+import {
+	namespacePrefixesDeclared,
+	parseSelectorList,
+	type SelectorNamespaces,
+	serializeSelectorList,
+} from "../cssselectors.ts";
 import * as CSSTree from "../csstree.ts";
 import * as CSSValues from "../cssvalues.ts";
-import {beginReactions, setAttributeByName, endReactions} from "../dom.ts";
-import {type internals, _, type Slots, getOwner, declareSealedRoot, implementsInterface, type Step} from "../slots.ts";
+import {beginReactions, endReactions, setAttributeByName} from "../dom.ts";
+import {
+	_,
+	declareSealedRoot,
+	getOwner,
+	implementsInterface,
+	type internals,
+	type Slots,
+	type Step,
+} from "../slots.ts";
 import {toASCIILowercase} from "../text.ts";
 import {getAttributeValue, getHTMLLocalName} from "../tree.ts";
-import {seal, getActiveRealm} from "../webidl.ts";
+import {getActiveRealm, seal} from "../webidl.ts";
 
 const NO_DECLARATIONS: CSSValues.CSSDeclaration[] =
 	Object.freeze([]) as unknown as CSSValues.CSSDeclaration[];
@@ -596,7 +609,10 @@ function getSheetView(
 	return document === null ? undefined : (document.defaultView ?? undefined);
 }
 
-export function typeError(message: string, sheet?: CSSStyleSheet | null): TypeError {
+export function typeError(
+	message: string,
+	sheet?: CSSStyleSheet | null,
+): TypeError {
 	const view = getSheetView(sheet) ?? getActiveRealm()?.global;
 	const Constructor =
 		(view as unknown as {TypeError?: typeof TypeError} | undefined)
@@ -619,7 +635,10 @@ export function domException(
 // Registered per sheet rather than exposed on it, so a rule can reach
 // its sheet's consumer without the sheet exposing a method authors
 // should not see.
-export const sheetNotifiers = new WeakMap<CSSStyleSheet, (added?: CSSRule) => void>();
+export const sheetNotifiers = new WeakMap<
+	CSSStyleSheet,
+	(added?: CSSRule) => void
+>();
 
 // A rule tells its sheet when it changes, and a rule being built changes
 // as it is filled in. Those changes are the sheet's own construction, so
@@ -692,7 +711,10 @@ function indexedSlots(list: object): IndexedSlots {
 // Provides `list[0]` alongside `list.item(0)`, reading through item() so
 // the values stay live. Accessors beat a Proxy: every non-index read of
 // a proxied list pays the get trap, and each method read pays a bind.
-export function syncIndexed(collection: object, items?: readonly unknown[]): void {
+export function syncIndexed(
+	collection: object,
+	items?: readonly unknown[],
+): void {
 	const list = collection as IndexedCollection;
 	const previous = indexedSlots(list).indexCount ?? 0;
 	const length = items ? items.length : list.length;

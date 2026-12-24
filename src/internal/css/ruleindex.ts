@@ -2,9 +2,29 @@
  * Filing rules by the id, class, attribute or tag their subject names, and
  * finding an element's candidates.
  */
-import type {CandidateReads, CandidateRules, Cascade, ElementKeys, Narrowing, ParsedCSSRule, RequiredKeys, RuleBuckets, TreeFiling, TreeRules} from "../cssom.ts";
-import {type CompiledComplex, type CompiledCompound, getSiblingPlaces, type ReadPlace, placeSelectorReads, type PlacedRead, composePlaces, isSiblingCombinator} from "../cssselectors.ts";
-import {getShadowRoot, getClassTokens, isDocumentElement} from "../dom.ts";
+import type {
+	CandidateReads,
+	CandidateRules,
+	Cascade,
+	ElementKeys,
+	Narrowing,
+	ParsedCSSRule,
+	RequiredKeys,
+	RuleBuckets,
+	TreeFiling,
+	TreeRules,
+} from "../cssom.ts";
+import {
+	type CompiledComplex,
+	type CompiledCompound,
+	composePlaces,
+	getSiblingPlaces,
+	isSiblingCombinator,
+	type PlacedRead,
+	placeSelectorReads,
+	type ReadPlace,
+} from "../cssselectors.ts";
+import {getClassTokens, getShadowRoot, isDocumentElement} from "../dom.ts";
 import {createInvariantError} from "../litest.ts";
 import {toASCIILowercase} from "../text.ts";
 import {getAttributeList, getLocalName} from "../tree.ts";
@@ -763,7 +783,9 @@ function hashFilterKey(key: string): number {
 // ancestor of the compound after it, and that compound is the subject,
 // one of its ancestors, or a sibling of one, so an ancestor of the
 // subject either way. One followed by a sibling combinator need not be.
-export function getAncestorBits(complex: CompiledComplex): Uint32Array | undefined {
+export function getAncestorBits(
+	complex: CompiledComplex,
+): Uint32Array | undefined {
 	const bits = new Uint32Array(FILTER_WORDS);
 	let any = false;
 	for (let i = 0; i < complex.compounds.length - 1; i++) {
