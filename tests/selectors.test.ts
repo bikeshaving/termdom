@@ -632,3 +632,41 @@ test("a selector list splits only at the commas that separate it", () => {
 		expect(splitSelectorList(text)).toEqual(selectors);
 	}
 });
+
+test("a selector with a combinator after a pseudo-element is invalid", () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = dom;
+	const isRuleKept = (selector: string): boolean => {
+		document.body.innerHTML =
+			`<style>.x, ${selector} { text-transform: uppercase }</style>` +
+			"<p class=\"x\">x</p>";
+		return window.getComputedStyle(document.querySelector(".x")!)
+			.textTransform === "uppercase";
+	};
+	for (const selector of [
+		"x::part(a) > b",
+		"x::part(a) b",
+		"x::part(a) + b",
+		"::slotted(p) i",
+		"::slotted(p) > i",
+		"p::before i",
+		"::before > i",
+	]) {
+		expect(() => document.querySelector(selector)).toThrow();
+		// One invalid selector drops the whole rule.
+		expect(isRuleKept(selector)).toBe(false);
+	}
+	for (const selector of [
+		"x > y::part(a)",
+		"x::part(a):hover",
+		"x::part(a)::before",
+		"i ::slotted(p)",
+		"i > p::before",
+		// :is() skips the selectors in its list that are invalid.
+		":is(i, ::slotted(p) i)",
+	]) {
+		document.querySelector(selector);
+		expect(isRuleKept(selector)).toBe(true);
+	}
+	dom.dispose();
+});
