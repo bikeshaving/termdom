@@ -108,6 +108,14 @@ const AHEAD_OF_LIB_DOM: Record<string, Record<string, string>> = {
 	VisualViewport: {
 		onscrollend: "https://drafts.csswg.org/cssom-view/#dom-visualviewport-onscrollend",
 	},
+	Document: {parseHTML: "https://html.spec.whatwg.org/#dom-parsehtml"},
+	Element: {setHTML: "https://html.spec.whatwg.org/#dom-element-sethtml"},
+	ShadowRoot: {setHTML: "https://html.spec.whatwg.org/#dom-shadowroot-sethtml"},
+	Sanitizer: {
+		allowProcessingInstruction: "https://html.spec.whatwg.org/#dom-sanitizer-allowprocessinginstruction",
+		removeProcessingInstruction: "https://html.spec.whatwg.org/#dom-sanitizer-removeprocessinginstruction",
+		setJavascriptURLs: "https://html.spec.whatwg.org/#dom-sanitizer-setjavascripturls",
+	},
 	HTMLElement: {
 		headingOffset: "https://html.spec.whatwg.org/#dom-headingoffset",
 		headingReset: "https://html.spec.whatwg.org/#dom-headingreset",
@@ -303,7 +311,8 @@ for (const key of Object.getOwnPropertyNames(window)) {
 				"caller",
 				"arguments",
 			].includes(member) &&
-			!allowedStatics.has(member)
+			!allowedStatics.has(member) &&
+			!(member in (AHEAD_OF_LIB_DOM[key] ?? {}))
 		) {
 			extras.push(`${key}.${member} (static)`);
 		}

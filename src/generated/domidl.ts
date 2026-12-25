@@ -3032,6 +3032,24 @@ export const DOM_INTERFACES: Readonly<Record<string, IdlInterface>> = {
 		],
 	},
 	ResizeObserverSize: {members: [["blockSize", "r"], ["inlineSize", "r"]]},
+	Sanitizer: {
+		constructible: 1,
+		constructorArguments: "o0",
+		members: [
+			["allowAttribute", "o1"],
+			["allowElement", "o1"],
+			["allowProcessingInstruction", "o1"],
+			["get", "o0"],
+			["removeAttribute", "o1"],
+			["removeElement", "o1"],
+			["removeProcessingInstruction", "o1"],
+			["removeUnsafe", "o0"],
+			["replaceElementWithChildren", "o1"],
+			["setComments", "o1"],
+			["setDataAttributes", "o1"],
+			["setJavascriptURLs", "o1"],
+		],
+	},
 	Screen: {
 		members: [
 			["availHeight", "r"],

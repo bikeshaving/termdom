@@ -645,13 +645,15 @@ type MappedMemberDrift<A, B> = [A] extends [Fn]
 			: true
 		: true
 	: Identical<ToPlatform<A>, B> extends true ? false : true;
+// Methods with newer parameters than this TypeScript's lib.dom has.
+type AheadOfLibDOM = "setHTMLUnsafe";
 export type Drift<C, G, Allowed extends string = never> = Exclude<
 	{
 		[K in Keys<G>]: K extends keyof C
 			? (MemberDrift<C[K], G[K]> extends true ? K : never)
 			: K;
 	}[Keys<G>],
-	Allowed
+	Allowed | AheadOfLibDOM
 >;
 
 export type Extra<C, G> = Exclude<Exclude<keyof C, symbol>, keyof G>;

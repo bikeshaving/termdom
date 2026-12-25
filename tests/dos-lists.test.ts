@@ -95,3 +95,13 @@ test("hundreds of custom properties set on the root one at a time restyle the pa
 	expect(performance.now() - start).toBeLessThan(500);
 	dom.dispose();
 });
+
+test("sanitizing the ids off thousands of elements is fast", () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const div = dom.document.createElement("div") as any;
+	const start = performance.now();
+	div.setHTML("<p id=x>x</p>".repeat(10000));
+	expect(div.childNodes.length).toBe(10000);
+	expect(div.querySelector("[id]")).toBe(null);
+	expect(performance.now() - start).toBeLessThan(5000);
+});

@@ -33,6 +33,7 @@ import {DOMException} from "./dom/errors.ts";
 import {constructOnto, reportError} from "./dom/events.ts";
 import {platform} from "./dom/interfaces.ts";
 import {parseXMLDocument} from "./dom/parser.ts";
+import {Sanitizer} from "./dom/sanitizer.ts";
 import {createRealm, rehomeClone} from "./realms.ts";
 import {
 	createWindowFetch,
@@ -59,6 +60,7 @@ export const WINDOW_CLASSES = {
 	ImageBitmap,
 	ImageData,
 	Path2D,
+	Sanitizer,
 } as unknown as Readonly<Record<string, Constructor>>;
 
 // The properties ECMAScript gives a global object, but for globalThis.
