@@ -1,6 +1,5 @@
 /**
- * Walking a tree: the shadow-including orders the algorithms ask for, and
- * the NodeIterator and TreeWalker the DOM exposes.
+ * Tree traversal: shadow-including walks, NodeIterator and TreeWalker.
  */
 import type {Element, Node, NodeFilterInput, ShadowRoot} from "../dom.ts";
 import {

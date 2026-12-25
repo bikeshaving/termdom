@@ -3576,9 +3576,6 @@ function adoptNode(node: Node, document: Document): void {
 	}
 }
 
-// attributes, characterData and their old-value members stay tri-state.
-// A member never given is different from one given as false, and both the
-// defaulting rules and the record filter depend on the difference.
 /** A shadow root whose host came back is watched again. */
 export function reobserveShadowRoot(root: globalThis.ShadowRoot): void {
 	observeShadowRoot(_((root.host as Element)).document, root);
@@ -7094,8 +7091,8 @@ export class HTMLElement extends Element {
 		return isDetailsSummary(getOwner(this));
 	}
 
-	// Of the elements with no class of their own, only a details' summary
-	// has one.
+	// Only a details' summary gets here. Other elements without a class of
+	// their own have no activation behavior.
 	override _activationBehavior(
 		this: Slots<HTMLElement>,
 		_event: Event,

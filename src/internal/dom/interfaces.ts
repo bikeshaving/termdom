@@ -1,6 +1,6 @@
 /**
- * Every interface a window shows its scripts. A class not listed here is
- * not visible to script, whatever its module exports.
+ * The interfaces a window exposes. A class must be listed here for scripts to
+ * see it.
  */
 import {
 	AbortController,

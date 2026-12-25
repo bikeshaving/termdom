@@ -1,5 +1,5 @@
 /**
- * Input values: the microsyntaxes each type reads, and its range and step.
+ * Parsing, ranges and steps for input values.
  */
 
 export function parseWeekString(value: string): Date | null {

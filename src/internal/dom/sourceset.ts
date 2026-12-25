@@ -1,5 +1,5 @@
 /**
- * Reading srcset and sizes, and choosing the source an image loads.
+ * Parses srcset and sizes, and selects an image source.
  */
 import type {Cascade} from "../cssom.ts";
 import * as CSSValues from "../cssvalues.ts";
