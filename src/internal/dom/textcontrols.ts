@@ -20,7 +20,7 @@ import {getAttachedDocument, isHTMLElementNamed} from "../tree.ts";
 export function getSelectionRecord(
 	control: globalThis.Element,
 ): {start: number; end: number; direction: string} | null {
-	return _(control as Element)._uaSelection?.() ?? null;
+	return _(control as Element).uaSelection?.() ?? null;
 }
 
 /**
@@ -32,7 +32,7 @@ export function getSelectionRecord(
 export function getTextControlValueText(
 	textControl: globalThis.Element,
 ): globalThis.Text | null {
-	return _(textControl as Element)._uaValueText ?? null;
+	return _(textControl as Element).uaValueText ?? null;
 }
 
 // With Shift the selection extends from the fixed anchor, like the
@@ -63,7 +63,7 @@ function getTextControlLineBounds(
 	textControl: HTMLInputElement | HTMLTextAreaElement,
 	caret: number,
 ): {lineStart: number; lineEnd: number} {
-	const value = _(textControl)._uaValue;
+	const value = _(textControl).uaValue;
 	if (!isHTMLElementNamed(textControl, "textarea")) {
 		return {lineStart: 0, lineEnd: value.length};
 	}
@@ -91,7 +91,7 @@ export function applySharedTextControlEdit(
 	ctrlKey: boolean,
 	altKey: boolean,
 ): TextControlEditResult | null {
-	const value = _(textControl)._uaValue;
+	const value = _(textControl).uaValue;
 	const {start, end, direction} = getSelectionRecord(textControl)!;
 	const backward = direction === "backward";
 	const caret = backward ? start : end;
@@ -213,7 +213,7 @@ export function printableTextControlEdit(
 	textControl: HTMLInputElement | HTMLTextAreaElement,
 	text: string,
 ): TextControlEditResult {
-	const value = _(textControl)._uaValue;
+	const value = _(textControl).uaValue;
 	const {start, end} = getSelectionRecord(textControl)!;
 	return createCollapsedEdit(
 		value.slice(0, start) + text + value.slice(end),

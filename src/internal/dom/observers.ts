@@ -15,12 +15,12 @@ import {
 	_,
 	_maybe,
 	declareSealedRoot,
+	defineSteps,
 	getObject,
 	getOwner,
 	getSlots,
 	type internals,
 	type Slots,
-	type Step,
 } from "../slots.ts";
 import {queueMicrotask} from "../timers.ts";
 import {ELEMENT_NODE, getAttachedDocument, getNodeType} from "../tree.ts";
@@ -826,7 +826,9 @@ interface ResizeObserverSlots
 		ResizeObserverEntry,
 		ResizeObserverOptions
 	> {
-	_measure: Step<ResizeObserver["_measure"]>;
+	measure(target: globalThis.Element, last: ResizeSize |
+		null, layout: Layout, viewport: globalThis.DOMRect, frame: number, options: ResizeObserverOptions |
+		undefined): {state: ResizeSize; entry: ResizeObserverEntry} | null;
 }
 
 export interface ResizeObserver
@@ -869,8 +871,10 @@ export class ResizeObserver {
 	disconnect(): void {
 		disconnectObserver(this as unknown as AnyObserver);
 	}
+}
 
-	_measure(
+defineSteps(ResizeObserver, {
+	measure(
 		target: globalThis.Element,
 		last: ResizeSize | null,
 		layout: Layout,
@@ -935,8 +939,8 @@ export class ResizeObserver {
 				]),
 			}),
 		};
-	}
-}
+	},
+});
 
 declareSealedRoot(ResizeObserver);
 
@@ -1109,7 +1113,12 @@ function checkObserverMargin(margin: string, what: string): string {
 interface IntersectionObserverSlots
 	extends ObserverSlots<number, IntersectionObserverEntry, void> {
 	intersectionRoot: globalThis.Element | globalThis.Document | null;
-	_measure: Step<IntersectionObserver["_measure"]>;
+	measure(target: globalThis.Element, last: number |
+		null, layout: Layout, viewport: globalThis.DOMRect, frame: number): {
+			state: number;
+			entry: IntersectionObserverEntry;
+		} |
+		null;
 }
 
 export interface IntersectionObserver {
@@ -1169,9 +1178,10 @@ export class IntersectionObserver {
 	takeRecords(): globalThis.IntersectionObserverEntry[] {
 		return [];
 	}
+}
 
-	_measure(
-		this: Slots<IntersectionObserver>,
+defineSteps(IntersectionObserver, {
+	measure(
 		target: globalThis.Element,
 		last: number | null,
 		layout: Layout,
@@ -1259,8 +1269,8 @@ export class IntersectionObserver {
 				time: frame,
 			}),
 		};
-	}
-}
+	},
+});
 
 declareSealedRoot(IntersectionObserver);
 

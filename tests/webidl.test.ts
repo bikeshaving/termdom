@@ -9,7 +9,6 @@ import "./test-utils.js";
 
 import {expect, test} from "@b9g/libuild/test";
 
-import {DOM_INTERFACES} from "../src/generated/domidl.ts";
 import {TermDOM} from "../src/index.ts";
 
 function setup(): {window: any; document: any} {
@@ -301,13 +300,6 @@ test("a page's own class keeps the members it names with an underscore", () => {
 	const widget = document.createElement("fancy-widget");
 	document.body.append(widget);
 	expect(widget._fancy()).toBe(2);
-});
-
-test("no member the specs name starts with an underscore, which internal steps use", () => {
-	const named = Object.entries(DOM_INTERFACES).flatMap(([name, idl]) =>
-		idl.members.map(([key]) => `${name}.${key}`))
-		.filter((member) => member.split(".")[1].startsWith("_"));
-	expect(named).toEqual([]);
 });
 
 test("an attribute that forwards assignment takes a string, whatever its own type", () => {

@@ -166,7 +166,7 @@ import {
 	type RequestPolicy,
 	setDocumentLoader,
 } from "./internal/resources.ts";
-import {_, type internals, moveLateMembers} from "./internal/slots.ts";
+import {_, type internals} from "./internal/slots.ts";
 import {showControlBytes} from "./internal/text.ts";
 import {queueMicrotask, queueTask, setTimeout} from "./internal/timers.ts";
 import {getCellSizeSetting} from "./internal/tree.ts";
@@ -2666,5 +2666,3 @@ export function installGlobals(termDOM: TermDOM): () => void {
 		delete global[kGlobalsInstalled];
 	};
 }
-
-moveLateMembers();

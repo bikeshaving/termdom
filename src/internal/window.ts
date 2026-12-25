@@ -39,7 +39,7 @@ import {
 	getDocumentLoader,
 	setDocumentLoader,
 } from "./resources.ts";
-import {_, prepareClasses} from "./slots.ts";
+import {_} from "./slots.ts";
 import type {setTimeout} from "./timers.ts";
 import {
 	type Constructor,
@@ -328,7 +328,6 @@ export function buildWindow(
 			});
 		}
 	}
-	prepareClasses(Object.values(WINDOW_CLASSES));
 	startPendingImages(document as unknown as globalThis.Document);
 	return window as unknown as Window;
 }

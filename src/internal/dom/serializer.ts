@@ -96,7 +96,7 @@ function getAttributeSerializedName(attribute: Attr): string {
 	if (namespace === XLINK_NAMESPACE) {
 		return `xlink:${attributeSlots.extra.localName}`;
 	}
-	return attributeSlots._qualifiedName;
+	return attributeSlots.qualifiedName;
 }
 
 // Serializes a node's children. A shadow root is written as a declarative
@@ -181,7 +181,7 @@ export function serializeNode(
 				namespace === MATHML_NAMESPACE ||
 				namespace === SVG_NAMESPACE
 					? _(element).localName
-					: _(element)._qualifiedName;
+					: _(element).qualifiedName;
 			let html = `<${tagName}`;
 			for (const attribute of _(element).attributeList) {
 				html += ` ${getAttributeSerializedName(getObject(attribute))}="${escapeAttribute(attribute.extra.value)}"`;

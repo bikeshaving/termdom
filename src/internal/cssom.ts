@@ -200,11 +200,11 @@ import {
 	_,
 	_maybe,
 	adopt as adoptSlots,
+	defineSteps,
 	getOwner,
 	implementsInterface,
 	type internals,
 	type Slots,
-	type Step,
 } from "./slots.ts";
 import {
 	getStringWidth,
@@ -823,7 +823,7 @@ function readPseudoGroup<T extends object>(
 		getPseudoDeclaration(cascade, host, getPseudoName(element) as string),
 	);
 	if (!cascade.currentDeclarations.has(slots)) {
-		slots._syncResolved();
+		slots.syncResolved();
 	}
 	let value = slots.resolved.getGroup(group);
 	if (value === undefined) {
@@ -857,7 +857,7 @@ export function getPseudoStyleGroup<T extends object>(
 	}
 	const slots = _(getPseudoDeclaration(cascade, element, pseudoElement));
 	if (!cascade.currentDeclarations.has(slots)) {
-		slots._syncResolved();
+		slots.syncResolved();
 	}
 	let value = slots.resolved.getGroup(group);
 	if (value === undefined) {
@@ -1341,7 +1341,7 @@ export interface CSSStyleDeclarationSlots {
 	block: CSSValues.DeclarationBlock | null;
 	// How many numeric index properties currently name a declaration.
 	indexed: number;
-	_sync: Step<CSSStyleDeclaration["_sync"]>;
+	sync(): void;
 }
 
 const EMPTY_DECLARATIONS: CSSValues.DeclarationBlock = Object.freeze({
@@ -1354,7 +1354,7 @@ function getDeclarationBlock(
 	style: CSSStyleDeclaration,
 ): CSSValues.DeclarationBlock {
 	const styleSlots = _(style);
-	styleSlots._sync!();
+	styleSlots.sync!();
 	if (styleSlots.declarations.length === 0) {
 		return EMPTY_DECLARATIONS;
 	}
@@ -1856,7 +1856,7 @@ let readingOtherUASheet = false;
 interface MeasuredSlots {
 	element: Element;
 	cascade: Cascade | null;
-	_computedValue(property: string): string;
+	computedValue(property: string): string;
 }
 
 interface MeasuredDeclaration {
@@ -1957,7 +1957,7 @@ function readComputedValue(
 				);
 			}
 		}
-		return lastRead.slots!._computedValue(property);
+		return lastRead.slots!.computedValue(property);
 	}
 	// A pseudo-element node matches no selectors. Its style is its host's
 	// declaration for that pseudo-element.
@@ -1983,13 +1983,13 @@ function readComputedValue(
 	if (pseudoElement) {
 		return _(
 			getPseudoDeclaration(cascade, element, pseudoElement),
-		)._computedValue(property);
+		).computedValue(property);
 	}
 	const slots = computedSlotsFor(cascade, element);
 	lastRead.element = element;
 	lastRead.cache = cascade.computedStyleCache;
 	lastRead.slots = slots;
-	return slots._computedValue(property);
+	return slots.computedValue(property);
 }
 
 // Displays that can't be contained or transformed because they generate no
@@ -2544,7 +2544,7 @@ function getPassedValues(
 		const names = getDeclaredInheritedNames(slots);
 		let declared = "";
 		for (const name of names) {
-			declared += `\0${name}=${slots._baseValue(name)}`;
+			declared += `\0${name}=${slots.baseValue(name)}`;
 		}
 		if (scope !== null && isShadowRoot(scope)) {
 			token = {id: ++nextPassedId, signature: declared, base};
@@ -2774,10 +2774,10 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	// style.
 	own: ResolvedValues;
 	custom: string[] | null;
-	_usedValue: Step<ComputedStyleDeclaration["_usedValue"]>;
-	_baseValue: Step<ComputedStyleDeclaration["_baseValue"]>;
-	_syncResolved: Step<ComputedStyleDeclaration["_syncResolved"]>;
-	_computedValue: Step<ComputedStyleDeclaration["_computedValue"]>;
+	usedValue(property: string): string;
+	baseValue(property: string): string;
+	syncResolved(): void;
+	computedValue(property: string): string;
 }
 
 // A placeholder for a cascade declaration's values until its shared values
@@ -2867,15 +2867,15 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		}
 		const current = slots.cascade?.currentDeclarations;
 		if (current !== undefined && !current.has(slots)) {
-			slots._syncResolved();
+			slots.syncResolved();
 		}
 		// A flow-relative longhand resolves as the physical longhand it maps to.
 		property = toPhysicalProperty(this, property);
 		if (slots.cascade && USED_VALUE_PROPERTIES.has(property)) {
-			return slots._usedValue(property);
+			return slots.usedValue(property);
 		}
 		if (slots.cascade && MIN_SIZE_PROPERTIES.has(property)) {
-			return getResolvedMinSize(this, slots._computedValue(property));
+			return getResolvedMinSize(this, slots.computedValue(property));
 		}
 		if (slots.cascade && USED_TRACK_PROPERTIES.has(property)) {
 			const tracks = usedGridTracks(
@@ -2895,14 +2895,14 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 				this.getPropertyValue(longhand),
 			);
 		}
-		let computed = slots._computedValue(property);
+		let computed = slots.computedValue(property);
 		if (import.meta.litest) {
 			if (slots.cascade) {
 				checkReadFromScratch(slots.cascade, slots.element, property, computed);
 			}
 		}
 		if (AUTO_COLOR_PROPERTIES.has(property) && computed === "auto") {
-			computed = slots._computedValue("color");
+			computed = slots.computedValue("color");
 		}
 		// A system color computes to its keyword, but reads back as the actual
 		// color.
@@ -2945,11 +2945,13 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 	override [Symbol.iterator](): IterableIterator<string> {
 		return [...CSS_LONGHANDS, ...getCustomNames(this)][Symbol.iterator]();
 	}
+}
 
+defineSteps(ComputedStyleDeclaration, {
 	// Measured after the same flush that geometry reads use, and memoized so a
 	// caller reading many properties measures once per layout. The memo is
 	// stored on the cascade so a flush can drop every entry at once.
-	_usedValue(this: Slots<ComputedStyleDeclaration>, property: string): string {
+	usedValue(property: string): string {
 		const slots = this;
 		const cascade = slots.cascade!;
 		const used = getUsedValues(cascade, getOwner(this));
@@ -2958,16 +2960,16 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 			return memoized;
 		}
 
-		const computed = slots._computedValue(property);
+		const computed = slots.computedValue(property);
 		const value = measureUsedValue(getOwner(this), property, computed);
 		used.set(property, value);
 		return value;
-	}
+	},
 
 	// Returns the cascade's value before any running transition overrides it
 	// (the after-change style). Interpolated values change every frame and must
 	// never be memoized here.
-	_baseValue(this: Slots<ComputedStyleDeclaration>, property: string): string {
+	baseValue(property: string): string {
 		const place = propertyPlaces.get(property);
 		const values = (place === undefined || OWN_PLACES === -1
 			? isOwnProperty(property)
@@ -2985,11 +2987,11 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 			}
 		}
 		return value;
-	}
+	},
 
 	// Resolves the declaration again. Reads call this only when the declaration
 	// isn't in currentDeclarations.
-	_syncResolved(this: Slots<ComputedStyleDeclaration>): void {
+	syncResolved(): void {
 		const slots = this;
 		if (!slots.cascade) {
 			return;
@@ -3018,18 +3020,15 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		// Re-resolving is a style change event. Any value that differs from the
 		// last snapshot starts, retargets or cancels a transition.
 		processTransitionStyle(slots.cascade, slots.element, slots, "");
-	}
+	},
 
-	_computedValue(
-		this: Slots<ComputedStyleDeclaration>,
-		property: string,
-	): string {
+	computedValue(property: string): string {
 		const slots = this;
 		const current = slots.cascade?.currentDeclarations;
 		if (current !== undefined && !current.has(this)) {
-			slots._syncResolved();
+			slots.syncResolved();
 		}
-		const value = slots._baseValue(property);
+		const value = slots.baseValue(property);
 		const cascade = slots.cascade;
 		if (cascade !== null && cascade.activeTransitions.size > 0) {
 			const transitional = getTransitionValue(
@@ -3043,8 +3042,8 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 			}
 		}
 		return value;
-	}
-}
+	},
+});
 
 function getDeclaredCustomNames(
 	slots: Slots<ComputedStyleDeclaration>,
@@ -3130,7 +3129,7 @@ function getLengthContext(
 	const font = CSSValues.getFontSize(
 		own
 			? parent ? getComputedValue(parent, "font-size") : ""
-			: declarationSlots._computedValue("font-size"),
+			: declarationSlots.computedValue("font-size"),
 		initial,
 	);
 	const root = getRootFontSize(declaration, own);
@@ -3223,7 +3222,7 @@ function getRootFontSize(
 		!root || (ownFontSize && root === declarationSlots.element)
 			? ""
 			: root === declarationSlots.element
-				? declarationSlots._computedValue("font-size")
+				? declarationSlots.computedValue("font-size")
 				: getComputedValue(root, "font-size"),
 		getCellSize(declarationSlots.element).height,
 	);
@@ -3239,7 +3238,7 @@ function toPhysicalProperty(
 	return (
 		CSSValues.getPhysicalProperty(
 			property,
-			_(declaration)._computedValue("direction"),
+			_(declaration).computedValue("direction"),
 		) ?? property
 	);
 }
@@ -3254,7 +3253,7 @@ function measureUsedValue(
 	// A border with no style draws nothing and takes no space, regardless of
 	// its declared width.
 	if (property.startsWith("border-") && property.endsWith("-width")) {
-		const style = _(declaration)._computedValue(
+		const style = _(declaration).computedValue(
 			`${property.slice(0, -"-width".length)}-style`,
 		);
 		if (!style || style === "none" || style === "hidden") {
@@ -3285,7 +3284,7 @@ function measureUsedValue(
 		const border = vertical ? rect.height : rect.width;
 		// The used width is that of the box named by box-sizing, so a border-box
 		// element returns its border box (css-sizing-3 §3.1).
-		if (_(declaration)._computedValue("box-sizing") === "border-box") {
+		if (_(declaration).computedValue("box-sizing") === "border-box") {
 			return CSSValues.getUsedLength(Math.max(0, border));
 		}
 		const edges =
@@ -3358,7 +3357,7 @@ function getUsedInset(
 
 	const opposite = OPPOSITE_INSET[property];
 	const other = CSSValues.getInsetLength(
-		_(declaration)._computedValue(opposite),
+		_(declaration).computedValue(opposite),
 		basis,
 	);
 	// A relatively positioned box is offset from its normal position, so an
@@ -3516,7 +3515,7 @@ function getResolvedMinSize(
 			return "0px";
 		}
 	}
-	if (declarationSlots._computedValue("aspect-ratio") !== "auto") {
+	if (declarationSlots.computedValue("aspect-ratio") !== "auto") {
 		return "auto";
 	}
 	const parent = flatParentElement(declarationSlots.element);
@@ -3753,7 +3752,7 @@ function substituteVar(
 			const at = substitutingProperties.findIndex((entry) =>
 				entry.declaration === declaration && entry.name === name);
 			if (at === -1) {
-				const base = _(declaration)._baseValue(name);
+				const base = _(declaration).baseValue(name);
 				resolved = base === CSSValues.EMPTY_CUSTOM_VALUE ? "" : base || null;
 			} else {
 				for (let k = at; k < substitutingProperties.length; k++) {
@@ -3937,7 +3936,7 @@ function resolveCascadedValue(
 		// flush while layout is waiting on this style.
 		const current = property === "color"
 			? (resolveFromParent(declaration, "color") ?? "")
-			: _(declaration)._computedValue("color");
+			: _(declaration).computedValue("color");
 		if (toASCIILowercase(value) === "currentcolor") {
 			return current;
 		}
@@ -4028,7 +4027,7 @@ function fillsSlot(
 	return name === property ||
 		CSSValues.getPhysicalProperty(
 			name,
-			declarationSlots._computedValue("direction"),
+			declarationSlots.computedValue("direction"),
 		) === property;
 }
 
@@ -4252,7 +4251,7 @@ function getCustomNames(computed: ComputedStyleDeclaration): string[] {
 	}
 	const current = computedSlots.cascade?.currentDeclarations;
 	if (current !== undefined && !current.has(computedSlots)) {
-		computedSlots._syncResolved();
+		computedSlots.syncResolved();
 	}
 	if (computedSlots.custom) {
 		return computedSlots.custom;
@@ -4287,10 +4286,10 @@ interface PseudoStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	cascade: Cascade | null;
 	nodeResolved: ResolvedValues;
 	boxView: MeasuredDeclaration | null;
-	_syncResolved: Step<PseudoStyleDeclaration["_syncResolved"]>;
-	_baseValue: Step<PseudoStyleDeclaration["_baseValue"]>;
-	_usedValue: Step<PseudoStyleDeclaration["_usedValue"]>;
-	_computedValue: Step<PseudoStyleDeclaration["_computedValue"]>;
+	syncResolved(): void;
+	baseValue(property: string): string;
+	usedValue(property: string, computed: string): string;
+	computedValue(property: string): string;
 }
 
 interface PseudoStyleDeclaration {
@@ -4336,12 +4335,12 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		const slots = _(this);
 		const current = slots.cascade?.currentDeclarations;
 		if (current !== undefined && !current.has(slots)) {
-			slots._syncResolved();
+			slots.syncResolved();
 		}
 		let value = slots.nodeResolved.get(property);
 		if (value === undefined) {
 			value =
-				slots._baseValue(property) ||
+				slots.baseValue(property) ||
 				CSSValues.getComputedValueEntry(
 					property,
 					getInitialStyle(null, property),
@@ -4361,13 +4360,13 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 			}
 		}
 		const computed =
-			slots._computedValue(property) ||
+			slots.computedValue(property) ||
 			CSSValues.getComputedValueEntry(
 				property,
 				getInitialStyle(null, property),
 			);
 		if (slots.cascade && USED_VALUE_PROPERTIES.has(property)) {
-			return slots._usedValue(property, computed);
+			return slots.usedValue(property, computed);
 		}
 		return computed;
 	}
@@ -4387,8 +4386,10 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	override item(index: number): string {
 		return CSS_LONGHANDS[index] ?? "";
 	}
+}
 
-	_syncResolved(this: Slots<PseudoStyleDeclaration>): void {
+defineSteps(PseudoStyleDeclaration, {
+	syncResolved(): void {
 		// Do this first, because resolving below reads back through this
 		// declaration.
 		const slots = this;
@@ -4417,10 +4418,10 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 				slots.pseudoElement,
 			);
 		}
-	}
+	},
 
 	// Returns the cascade's value, without any transition override.
-	_baseValue(this: Slots<PseudoStyleDeclaration>, property: string): string {
+	baseValue(property: string): string {
 		let value = this.resolved.get(property);
 		if (value === undefined) {
 			const cuts = substitutionCuts;
@@ -4430,16 +4431,12 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 			}
 		}
 		return value;
-	}
+	},
 
 	// Measured from the pseudo-element's node, created by the composition pass,
 	// with the same arithmetic as an element. A pseudo-element with no node
 	// uses the percentage resolution below, against the box it would be in.
-	_usedValue(
-		this: Slots<PseudoStyleDeclaration>,
-		property: string,
-		computed: string,
-	): string {
+	usedValue(property: string, computed: string): string {
 		const slots = this;
 		const originating = slots.element;
 		const cascade = slots.cascade;
@@ -4480,24 +4477,21 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 			property === "height" || property === "top" || property === "bottom";
 		const basis = vertical ? box.height : box.width;
 		return CSSValues.getUsedLength((parseFloat(computed) / 100) * basis);
-	}
+	},
 
 	// The engine's read. The ::selection and ::marker painters rely on an empty
 	// result meaning that no rule matched the pseudo-element.
-	_computedValue(
-		this: Slots<PseudoStyleDeclaration>,
-		property: string,
-	): string {
+	computedValue(property: string): string {
 		const slots = this;
 		const current = slots.cascade?.currentDeclarations;
 		if (current !== undefined && !current.has(this)) {
-			slots._syncResolved();
+			slots.syncResolved();
 		}
-		const value = slots._baseValue(property);
+		const value = slots.baseValue(property);
 		const transitional = getPseudoTransitionValue(getOwner(this), property);
 		return transitional ?? value;
-	}
-}
+	},
+});
 
 // Returns a view of the same declaration with the pseudo-element's own node
 // as its element. The view is remade when the node changes, because
@@ -4516,7 +4510,7 @@ function getBoxView(
 		adoptSlots(measured, {
 			element: node,
 			cascade: declarationSlots.cascade,
-			_computedValue: (property: string): string =>
+			computedValue: (property: string): string =>
 				declaration.nodeValue(property),
 		});
 		view = measured as MeasuredDeclaration;
@@ -4710,7 +4704,7 @@ function resolveBaseValue(
 	try {
 		return longhands
 			? CSSValues.resolveShorthand(property, longhands, (longhand) =>
-				slots._baseValue(longhand),
+				slots.baseValue(longhand),
 			)
 			: getAbsolutizedValue(
 				getOwner(slots),
@@ -4728,7 +4722,7 @@ function resolvePseudoBaseValue(
 	const longhands = CSSValues.getLonghands(property);
 	return longhands && slots.pseudoDeclarations[property] === undefined
 		? CSSValues.serializeShorthandValue(property, longhands, (longhand) =>
-			slots._baseValue(longhand) || CSS_INITIAL_VALUES[longhand] || "")
+			slots.baseValue(longhand) || CSS_INITIAL_VALUES[longhand] || "")
 		: getPseudoComputedValue(slots, property);
 }
 
@@ -4776,7 +4770,7 @@ function readPseudoDeclared(
 		return declared;
 	}
 	return _(slots.cascade.declarationFor(slots.element))
-		._computedValue(property) || declared;
+		.computedValue(property) || declared;
 }
 
 // One selector of a style rule, compiled, with the rule's declarations and
@@ -4917,8 +4911,8 @@ const NO_RULES: readonly ParsedCSSRule[] = Object.freeze([]);
 // outside marker is painted in the gutter and has none.
 function hasInsideMarker(cascade: Cascade, element: Element): boolean {
 	const style = _(cascade.declarationFor(element));
-	return style._computedValue("display") === "list-item" &&
-		(style._computedValue("list-style-position") || "outside") !== "outside";
+	return style.computedValue("display") === "list-item" &&
+		(style.computedValue("list-style-position") || "outside") !== "outside";
 }
 
 // The pseudo-elements this engine creates nodes for.
@@ -5170,9 +5164,10 @@ export class Cascade {
 	recentRuleLists: CascadedRule[][];
 	nextRecentRuleList: number;
 
-	// The slots of every declaration that is up to date with the current
-	// cascade. A declaration not in this set runs _syncResolved on its next
-	// read. Weak, so unused declarations can be collected.
+	// The slots of every declaration resolved against the current cascade.
+	// Dropping one, or replacing the set, sends it back through
+	// syncResolved on its next read. Weak, so a declaration nobody holds
+	// costs nothing.
 	currentDeclarations: WeakSet<object>;
 
 	// The shadow roots whose sheets a parse must read. Nothing else tracks
@@ -5882,7 +5877,7 @@ export class Cascade {
 		}
 		const declarationSlots = computedSlotsFor(this, element);
 		if (!this.currentDeclarations.has(declarationSlots)) {
-			declarationSlots._syncResolved();
+			declarationSlots.syncResolved();
 		}
 		return declarationSlots.own;
 	}
@@ -7129,8 +7124,8 @@ function installComputedSlots(
 			break;
 		}
 	}
-	// Building a new declaration is a style change event, as re-resolving one
-	// in _syncResolved is.
+	// Building a fresh declaration is the other form of the style change
+	// event syncResolved sees.
 	processTransitionStyle(cascade, element, fresh, "");
 }
 
@@ -7162,7 +7157,7 @@ export function getMarkerContent(
 	}
 
 	const computedStyle = cascade.declarationFor(hostElement);
-	const display = _(computedStyle)._computedValue("display");
+	const display = _(computedStyle).computedValue("display");
 
 	if (display !== "list-item") {
 		return null;
@@ -8246,7 +8241,7 @@ function pseudoDeclarationsFor(
 	const hostStyleSlots = _(cascade.declarationFor(element));
 	// A pseudo-element of a flex or grid container is one of its items, so its
 	// display is blockified, including the initial `inline`.
-	if (ITEM_DISPLAYS.has(hostStyleSlots._computedValue("display"))) {
+	if (ITEM_DISPLAYS.has(hostStyleSlots.computedValue("display"))) {
 		declarations.display = CSSValues.getBlockifiedDisplay(
 			declarations.display || getInitialStyle(null, "display"),
 		);
@@ -9083,7 +9078,7 @@ function readCounterInputs(cascade: Cascade, element: Element): CounterInputs {
 		: null;
 	return {
 		hidden:
-			_(cascade.declarationFor(element))._computedValue("display") === "none",
+			_(cascade.declarationFor(element)).computedValue("display") === "none",
 		own: getElementCounterEffects(cascade, element),
 		before: getPseudoCounterEffects(cascade, element, "::before", candidates),
 		after: getPseudoCounterEffects(cascade, element, "::after", candidates),
@@ -9690,7 +9685,7 @@ function getElementCounterEffects(
 	const declares =
 		cascade.summary.counterRulesExist || usesCounters(readInlineBlock(element));
 	const effects = readCounterEffects((property) =>
-		declares ? (slots._computedValue(property) ?? undefined) : undefined,
+		declares ? (slots.computedValue(property) ?? undefined) : undefined,
 	);
 	const names = (pairs: Array<[string, number]>) => pairs.map(([name]) => name);
 	const tag = getHTMLLocalName(element);
@@ -11592,7 +11587,7 @@ function computeChangedStyle(
 	try {
 		for (const property of OWN_LONGHANDS) {
 			const was = before.own.get(property);
-			if (was !== undefined && fresh._baseValue(property) !== was) {
+			if (was !== undefined && fresh.baseValue(property) !== was) {
 				same = false;
 				break;
 			}
@@ -11627,7 +11622,7 @@ function changesDisplay(
 	// one before it and used to make boxes.
 	return was === undefined
 		? !holdSameValues(before.resolved, fresh.resolved)
-		: fresh._baseValue("display") !== was;
+		: fresh.baseValue("display") !== was;
 }
 
 // Visits the elements that inherit from the element: its children that aren't
@@ -11864,7 +11859,7 @@ function restyleInheritor(
 		if (fresh === null) {
 			if (
 				!display ||
-				computedSlotsFor(cascade, element)._baseValue("display") !== "contents"
+				computedSlotsFor(cascade, element).baseValue("display") !== "contents"
 			) {
 				return;
 			}
@@ -11875,7 +11870,7 @@ function restyleInheritor(
 				installComputedSlots(cascade, element, fresh);
 				passesDisplay =
 					changesDisplay(before, fresh) ||
-					(display && fresh._baseValue("display") === "contents");
+					(display && fresh.baseValue("display") === "contents");
 			}
 			reattachInheritor(cascade, element, restyle);
 		}
@@ -12534,7 +12529,7 @@ function hasSiblingKey(keys: KeySet, element: Element): boolean {
 	if (keys.attributes.size > 0) {
 		const attributes = getAttributeList(element);
 		for (let index = 0; index < attributes.length; index++) {
-			const name = attributes[index]._qualifiedName;
+			const name = attributes[index].qualifiedName;
 			if (keys.attributes.has(name.slice(name.indexOf(":") + 1))) {
 				return true;
 			}
@@ -12775,7 +12770,7 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 		}
 	}
 	const read = (): string => _(new ComputedStyleDeclaration(element, rules))
-		._computedValue("appearance");
+		.computedValue("appearance");
 	const appearance = isInRealm(null) ? read() : runInRealm(null, read);
 	// An empty button keeps its brackets, as an image the terminal can't draw
 	// keeps its alt text.
@@ -16531,7 +16526,7 @@ function computePseudoElementStyle(
 				continue;
 			}
 			direction ??= computedSlotsFor(cascade, element)
-				._computedValue("direction");
+				.computedValue("direction");
 			for (const other of CSSValues.getSlotNames(name, direction)) {
 				computedStyle[other] = value;
 			}
@@ -16736,9 +16731,10 @@ function markerMayBeInside(cascade: Cascade, element: Element): boolean {
 	if (!cascade.summary.insideMarkerRulesExist) {
 		return mayInheritInsideMarker(parent);
 	}
-	return _(cascade.declarationFor(parent))._computedValue(
-		"list-style-position",
-	) !== "outside";
+	return _(
+		cascade.declarationFor(parent),
+	).computedValue("list-style-position") !==
+		"outside";
 }
 
 // Whether an inside marker position may be inherited when no author rule sets

@@ -5,18 +5,18 @@ import type {
 	Document,
 	Element,
 	HTMLCollectionSlots,
-	LiveCollection,
 	LiveListSlots,
+	LiveListSteps,
 	Node,
 } from "../dom.ts";
 import {
 	_,
 	declareSealedRoot,
+	defineSteps,
 	getObject,
 	getOwner,
 	type internals,
 	type Slots,
-	type Step,
 } from "../slots.ts";
 import {toASCIILowercase} from "../text.ts";
 import {
@@ -40,7 +40,7 @@ import {toUnsignedLong} from "./conversions.ts";
 // (a form's controls, for example) registers in the document's
 // documentWideLists.
 
-function registerLiveCollection(collection: LiveCollection, owner: Node): void {
+function registerLiveList(collection: LiveList, owner: Node): void {
 	const ownerSlots = _(owner);
 	_(ownerSlots.document).extra.heldLists = true;
 	const held = ownerSlots.liveLists;
@@ -51,10 +51,7 @@ function registerLiveCollection(collection: LiveCollection, owner: Node): void {
 	}
 }
 
-function registerDocumentWide(
-	collection: LiveCollection,
-	document: Document,
-): void {
+function registerDocumentWide(collection: LiveList, document: Document): void {
 	const documentSlots = _(document);
 	const held = documentSlots.extra.documentWideLists;
 	if (held === null) {
@@ -81,102 +78,92 @@ export interface LiveList {
 	readonly [internals]: LiveListSlots;
 }
 
-// The methods shared by every live list. shareMethods() copies them onto each
-// list interface, so that pages don't see this class in a prototype chain.
-export abstract class LiveList implements LiveCollection {
-	abstract _listMembers(): Node[];
-
-	_listNames(_items: Node[]): Map<string, Node> | null {
-		return null;
-	}
-
-	// Returns the list members among the changed nodes. Returns null if the
-	// list has to be recomputed, because the nodes alone don't determine the
-	// members or because named properties may have changed.
-	_changedMembers(
-		this: Slots<LiveList>,
-		changed: readonly Node[],
-	): Node[] | null {
-		const member = this.childMember;
-		if (member === null) {
+/** Steps shared by the live lists. Each list spreads these into its own. */
+export const liveListSteps: Omit<LiveListSteps, "listMembers"> &
+	ThisType<Slots<LiveList>> = {
+		listNames(_items: Node[]): Map<string, Node> | null {
 			return null;
-		}
-		const members: Node[] = [];
-		for (const node of changed) {
-			if (member(node)) {
-				members.push(node);
+		},
+
+		// Returns the list members among the changed nodes. Returns null if the
+		// list has to be recomputed, because the nodes alone don't determine the
+		// members or because named properties may have changed.
+		changedMembers(changed: readonly Node[]): Node[] | null {
+			const member = this.childMember;
+			if (member === null) {
+				return null;
 			}
-		}
-		return members;
-	}
-
-	// Called when the list's members change. Splicing changes the items array
-	// in place, so comparing arrays wouldn't detect it.
-	_membersMoved(): void {}
-
-	_sync(this: Slots<LiveList>): void {
-		const slots = this;
-		if (slots.registered === null) {
-			return;
-		}
-		if (slots.documentWide) {
-			dropList(getOwner(this));
-			return;
-		}
-		recomputeList(getOwner(this));
-	}
-
-	// Updates the list after children are added or removed. A document-wide
-	// list is dropped and recomputed on the next read, because a document
-	// changes far more often than such a list is read. A list over one node's
-	// children ignores changes to other nodes. Otherwise, if the changed nodes
-	// determine the affected members, those are spliced in or out, at a cost
-	// proportional to the change and not to the tree. If not, the list is
-	// recomputed.
-	_childrenChangedSteps(
-		this: Slots<LiveList>,
-		point: Node,
-		changed: readonly Node[] | null,
-		added: boolean,
-	): void {
-		const slots = this;
-		if (slots.registered === null) {
-			return;
-		}
-		if (slots.documentWide) {
-			dropList(getOwner(this));
-			return;
-		}
-		if (slots.exact) {
-			if (slots.childMember !== null && point !== slots.owner) {
-				return;
-			}
-			if (changed !== null) {
-				const members = slots._changedMembers(changed);
-				if (
-					members !== null &&
-					splice(getOwner(this), point, changed, members, added)
-				) {
-					return;
+			const members: Node[] = [];
+			for (const node of changed) {
+				if (member(node)) {
+					members.push(node);
 				}
 			}
-		}
-		recomputeList(getOwner(this));
-	}
+			return members;
+		},
 
-	// A list that reads none of the element's attributes is unaffected.
-	_attributeSync(
-		this: Slots<LiveList>,
-		_element: Element,
-		localName: string,
-	): void {
-		const slots = this;
-		const watched = slots.watched;
-		if (watched === localName || watched === ANY_ATTRIBUTE) {
-			slots._sync();
-		}
-	}
-}
+		// Called when the list's members change. Splicing changes the items array
+		// in place, so comparing arrays wouldn't detect it.
+		membersMoved(): void {},
+
+		sync(): void {
+			const slots = this;
+			if (slots.registered === null) {
+				return;
+			}
+			if (slots.documentWide) {
+				dropList(getOwner(this));
+				return;
+			}
+			recomputeList(getOwner(this));
+		},
+
+		// Updates the list after children are added or removed. A document-wide
+		// list is dropped and recomputed on the next read, because a document
+		// changes far more often than such a list is read. A list over one node's
+		// children ignores changes to other nodes. Otherwise, if the changed
+		// nodes determine the affected members, those are spliced in or out, at a
+		// cost proportional to the change and not to the tree. If not, the list
+		// is recomputed.
+		childrenChangedSteps(
+			point: Node,
+			changed: readonly Node[] | null,
+			added: boolean,
+		): void {
+			const slots = this;
+			if (slots.registered === null) {
+				return;
+			}
+			if (slots.documentWide) {
+				dropList(getOwner(this));
+				return;
+			}
+			if (slots.exact) {
+				if (slots.childMember !== null && point !== slots.owner) {
+					return;
+				}
+				if (changed !== null) {
+					const members = slots.changedMembers(changed);
+					if (
+						members !== null &&
+					splice(getOwner(this), point, changed, members, added)
+					) {
+						return;
+					}
+				}
+			}
+			recomputeList(getOwner(this));
+		},
+
+		// A list that reads none of the element's attributes is unaffected.
+		attributeSync(_element: Element, localName: string): void {
+			const slots = this;
+			const watched = slots.watched;
+			if (watched === localName || watched === ANY_ATTRIBUTE) {
+				slots.sync();
+			}
+		},
+	};
 
 // Initializes a live list's fields. List interfaces call this in place of a
 // base class constructor. childMember: set if the list only holds direct
@@ -213,14 +200,14 @@ function dropList(list: LiveList): void {
 		return;
 	}
 	listSlots.exact = false;
-	listSlots._membersMoved();
+	listSlots.membersMoved();
 }
 
 function recomputeList(list: LiveList): void {
 	const listSlots = _(list);
-	listSlots.items = listSlots._listMembers();
+	listSlots.items = listSlots.listMembers();
 	listSlots.exact = true;
-	listSlots._membersMoved();
+	listSlots.membersMoved();
 	defineListProperties(list);
 }
 
@@ -278,7 +265,7 @@ function splice(
 		}
 		items.splice(at, members.length);
 	}
-	listSlots._membersMoved();
+	listSlots.membersMoved();
 	defineIndices(list, items.length);
 	return true;
 }
@@ -319,7 +306,7 @@ export function defineListProperties(list: LiveList): void {
 		delete record[name];
 	}
 	listSlots.names = [];
-	const named = listSlots._listNames(items);
+	const named = listSlots.listNames(items);
 	if (named !== null) {
 		for (const [name, node] of named) {
 			if (
@@ -375,7 +362,7 @@ export function ensureList(list: LiveList): Node[] {
 		}
 	} else if (listSlots.registered === null) {
 		listSlots.registered = owner;
-		registerLiveCollection(list, owner);
+		registerLiveList(list, owner);
 	}
 	if (!listSlots.exact) {
 		recomputeList(list);
@@ -385,7 +372,7 @@ export function ensureList(list: LiveList): Node[] {
 
 export interface NodeListSlots extends LiveListSlots {
 	compute: () => Node[];
-	_listMembers: Step<NodeList["_listMembers"]>;
+	listMembers(): Node[];
 }
 
 export interface NodeList extends LiveList {
@@ -429,11 +416,15 @@ export class NodeList {
 		const at = toUnsignedLong(index);
 		return at < items.length ? (items[at] as unknown as globalThis.Node) : null;
 	}
-
-	_listMembers(this: Slots<NodeList>): Node[] {
-		return this.compute();
-	}
 }
+
+defineSteps(NodeList, {
+	...liveListSteps,
+
+	listMembers(): Node[] {
+		return this.compute();
+	},
+});
 
 declareSealedRoot(NodeList);
 
@@ -486,27 +477,28 @@ export class HTMLCollection {
 		}
 		return null;
 	}
+}
 
-	_listMembers(this: Slots<HTMLCollection>): Node[] {
+defineSteps(HTMLCollection, {
+	...liveListSteps,
+
+	listMembers(): Node[] {
 		return this.compute();
-	}
+	},
 
-	_changedMembers(
-		this: Slots<HTMLCollection>,
-		changed: readonly Node[],
-	): Node[] | null {
+	changedMembers(changed: readonly Node[]): Node[] | null {
 		const matches = this.matches;
 		if (matches !== undefined) {
 			return matchingChangedMembers(matches, changed);
 		}
-		const members = LiveList.prototype._changedMembers.call(this, changed);
+		const members = liveListSteps.changedMembers.call(this, changed);
 		if (members === null || isNameless(members)) {
 			return members;
 		}
 		return null;
-	}
+	},
 
-	_listNames(items: Node[]): Map<string, Node> {
+	listNames(items: Node[]): Map<string, Node> {
 		const named = new Map<string, Node>();
 		for (const item of items) {
 			const element = item as Element;
@@ -522,17 +514,13 @@ export class HTMLCollection {
 			}
 		}
 		return named;
-	}
+	},
 
 	// A collection is addressable by the id and name of its members, so a
 	// change to either moves its named properties. No collection here selects
 	// members by id or name, so the members stay and only the names are
 	// rebuilt.
-	_attributeSync(
-		this: Slots<HTMLCollection>,
-		element: Element,
-		localName: string,
-	): void {
+	attributeSync(element: Element, localName: string): void {
 		const slots = this;
 		const matches = slots.matches;
 		if (matches !== undefined && localName === slots.watched) {
@@ -540,7 +528,7 @@ export class HTMLCollection {
 			return;
 		}
 		if (localName !== "id" && localName !== "name") {
-			LiveList.prototype._attributeSync.call(this, element, localName);
+			liveListSteps.attributeSync.call(this, element, localName);
 			return;
 		}
 		if (
@@ -553,15 +541,15 @@ export class HTMLCollection {
 		} else if (slots.exact) {
 			defineListProperties(getOwner(this));
 		}
-	}
+	},
 
-	_membersMoved(this: Slots<HTMLCollection>): void {
+	membersMoved(): void {
 		const slots = this;
 		if (slots.members !== undefined) {
 			slots.members = null;
 		}
-	}
-}
+	},
+});
 
 declareSealedRoot(HTMLCollection);
 
@@ -671,7 +659,7 @@ function matchingAttributeSync(
 			return;
 		}
 	}
-	collectionSlots._sync();
+	collectionSlots.sync();
 }
 
 export function getDescendantElements(root: Node, into: Element[]): Element[] {

@@ -194,7 +194,7 @@ export function getAttributeByName(
 	// here.
 	const attributes = elementSlots.attributeList;
 	for (let index = 0; index < attributes.length; index++) {
-		if (attributes[index]._qualifiedName === name) {
+		if (attributes[index].qualifiedName === name) {
 			return getObject(attributes[index]);
 		}
 	}

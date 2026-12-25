@@ -6237,7 +6237,7 @@ const TRANSITIONABLE_ALL = [
 
 /** Where a transition reads the values it transitions between. */
 export interface BaseValues {
-	_baseValue(property: string): string;
+	baseValue(property: string): string;
 }
 
 export function getTransitionBase(
@@ -6245,7 +6245,7 @@ export function getTransitionBase(
 	property: string,
 ): string {
 	return (
-		values._baseValue(property) ||
+		values.baseValue(property) ||
 		getComputedValueEntry(property, CSS_INITIAL_VALUES[property] ?? "")
 	);
 }
