@@ -1,6 +1,5 @@
 /**
- * Event targets, event dispatch, abort signals, and the event interfaces
- * that need nothing else of the DOM.
+ * EventTarget, dispatch, abort signals and most event interfaces.
  */
 import type {
 	Document,
@@ -2842,7 +2841,7 @@ export interface Listener {
 export interface EventTargetSlots {
 	listeners: Listener[];
 
-	/** The document a node or a window belongs to. */
+	/** The document, for nodes and windows. */
 	document?: Document;
 
 	/** Null until EventTarget target is given an event handler. Most never are. */
@@ -2964,7 +2963,7 @@ export class EventTarget
 		return false;
 	}
 
-	/** Run after a click's dispatch, with the path the click took. */
+	/** Runs after a click is dispatched. `path` is the click's event path. */
 	_activationBehavior(_event: Event, _path: readonly PathItem[]): void {}
 
 	_legacyPreActivationBehavior(): void {}

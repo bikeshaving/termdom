@@ -1,6 +1,5 @@
 /**
- * The CSSOM's style sheets, rules and declaration blocks, and the parser
- * that builds them.
+ * CSSOM style sheets, rules and declaration blocks, and the CSS parser.
  */
 import {CSS_AT_RULE_DESCRIPTORS} from "../../generated/cssproperties.ts";
 import type {CSSStyleDeclarationSlots} from "../cssom.ts";
@@ -2252,7 +2251,7 @@ export function countDeliveredBatch(): void {
 	deliveredBatches++;
 }
 
-// Whether the sheet read its text after the last batch was delivered.
+// Whether the sheet's text was read since the last batch was delivered.
 export function hasReadSinceBatch(sheet: CSSStyleSheet): boolean {
 	return _(sheet).textReadAfter === deliveredBatches;
 }

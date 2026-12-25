@@ -1,5 +1,4 @@
-// The DOM's interfaces from every module that declares some, for the
-// lib.dom check.
+// Collects the DOM's interfaces from every module, for the lib.dom check.
 export type * from "../src/internal/dom.ts";
 export type * from "../src/internal/dom/collections.ts";
 export type * from "../src/internal/dom/datatransfer.ts";

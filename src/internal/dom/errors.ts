@@ -1,5 +1,5 @@
 /**
- * DOMException and the errors the algorithms throw by name.
+ * DOMException, and helpers that create the common ones.
  */
 
 export const DOMException = globalThis.DOMException;

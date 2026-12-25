@@ -62,7 +62,7 @@ export function isInclusiveAncestor(ancestor: Node, node: Node): boolean {
 	return false;
 }
 
-/** Whether `value` is a node, told by its slots. */
+/** Whether `value` is a node. */
 export function isNode(value: unknown): value is Node {
 	return (
 		typeof value === "object" &&
@@ -73,8 +73,8 @@ export function isNode(value: unknown): value is Node {
 }
 
 /**
- * Whether `value` is a shadow root. A template's contents are a fragment
- * with a host too, but have no mode.
+ * Whether `value` is a shadow root. Template contents also have a host, but
+ * no shadowMode.
  */
 export function isShadowRoot(value: unknown): value is ShadowRoot {
 	return (
@@ -338,8 +338,8 @@ export function getAttachedDocument(
 		: undefined;
 }
 
-// The document last attached to a window here, or else one made for
-// constructors called before any was.
+// The last document attached to a window, or one created for a constructor
+// called before that.
 let ambientDocument: Document | null = null;
 
 export function setAmbientDocument(document: Document): void {
@@ -347,8 +347,8 @@ export function setAmbientDocument(document: Document): void {
 }
 
 /**
- * The document a bare constructor makes its nodes in: the active realm's,
- * or else the ambient one.
+ * The document for nodes made with `new`: the active realm's, or the ambient
+ * one.
  */
 export function getAmbientDocument(): Document | null {
 	return (getActiveRealm()?.document as Document | null | undefined) ??

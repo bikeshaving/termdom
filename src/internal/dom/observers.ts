@@ -1,6 +1,5 @@
 /**
- * MutationObserver and the records queued for it, ResizeObserver and
- * IntersectionObserver.
+ * MutationObserver, ResizeObserver and IntersectionObserver.
  */
 import * as CSSValues from "../cssvalues.ts";
 import type {
@@ -59,6 +58,9 @@ type MutationCallback = (
 	observer: MutationObserver,
 ) => void;
 
+// attributes, characterData and their old-value members stay tri-state.
+// A member never given is different from one given as false, and both the
+// defaulting rules and the record filter depend on the difference.
 interface ObserverOptions {
 	childList: boolean;
 	attributes: boolean | undefined;

@@ -47,8 +47,7 @@ async function open(
 	return {terminal, dom};
 }
 
-// The fastest of three, so one slow run, a collection or a busy machine,
-// does not decide a comparison of two sizes.
+// The fastest of three runs, so one slow run doesn't fail the test.
 async function fastest(
 	time: (n: number) => Promise<number>,
 	n: number,
@@ -950,8 +949,8 @@ timed(
 			await dom.dispose();
 			return elapsed;
 		};
-		// Linear, four times the elements take three to four times as long;
-		// swapped, nine to thirteen.
+		// For 4x the elements, linear code takes 3-4x as long and quadratic code
+		// 9-13x.
 		await time(250);
 		const small = await fastest(time, 1000);
 		const large = await fastest(time, 4000);

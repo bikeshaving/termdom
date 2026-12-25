@@ -1,6 +1,6 @@
 /**
- * Web IDL conversions of the arguments the bindings pass on, and the flag
- * that tells an engine's construction from a page's.
+ * Web IDL argument conversions, and the flag set while the engine, not a
+ * page, is constructing an object.
  */
 import {applyInRealm, getFunctionRealm} from "../webidl.ts";
 

@@ -1,5 +1,5 @@
 /**
- * NodeList, HTMLCollection, and the live lists under them.
+ * NodeList, HTMLCollection and the live list code they share.
  */
 import type {
 	Document,

@@ -1,5 +1,5 @@
 /**
- * The caret moves and edits a key makes in an input or a textarea.
+ * Caret movement and editing in inputs and textareas.
  */
 import type {
 	Element,

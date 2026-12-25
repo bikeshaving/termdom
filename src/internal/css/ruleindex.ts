@@ -1,6 +1,6 @@
 /**
- * Filing rules by the id, class, attribute or tag their subject names, and
- * finding an element's candidates.
+ * Indexes rules by the id, class, attribute or tag in their subject, and
+ * looks up the rules that could match an element.
  */
 import type {
 	CandidateReads,

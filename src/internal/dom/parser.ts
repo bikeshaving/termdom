@@ -1,5 +1,5 @@
 /**
- * DOMParser, and the XML parser under it.
+ * DOMParser and the XML parser.
  */
 import {
 	appendAttribute,

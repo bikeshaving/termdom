@@ -1,6 +1,6 @@
 /**
- * Whether a media query matches: the terminal's size, colors and
- * preferences against each feature.
+ * Evaluates media queries against the terminal's size, colors and
+ * preferences.
  */
 import type {Cascade} from "../cssom.ts";
 import * as CSSTree from "../csstree.ts";
