@@ -12,7 +12,6 @@ import {
 	attachDocument,
 	type BoxRenderer,
 	clampScrollOffsets,
-	dispatchAsUserAgent,
 	type Document,
 	flushObservers,
 	revealPendingCaret,
@@ -26,6 +25,7 @@ import {
 	type Window,
 } from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
+import {dispatchAsUserAgent} from "./dom/events.ts";
 import {
 	adoptCellPixels,
 	type Caret,

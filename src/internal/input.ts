@@ -1,7 +1,6 @@
 import {type Cascade, getComputedValue, getViewportOverflow} from "./cssom.ts";
 import {
 	commitRangeThumb,
-	dispatchAsUserAgent,
 	elementAtDocumentPoint,
 	elementAtPointThroughFrames,
 	flatParentElement,
@@ -54,6 +53,7 @@ import {
 	type Window,
 } from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
+import {dispatchAsUserAgent} from "./dom/events.ts";
 import {getTextControlValueText} from "./dom/textcontrols.ts";
 import {requestEditingInsert} from "./editing.ts";
 import type {WireFocus, WireKey, WireMouse, WirePaste} from "./exchange.ts";

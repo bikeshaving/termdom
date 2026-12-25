@@ -11,6 +11,7 @@ import type {
 	Document,
 	Element,
 	Node,
+	ShadowRoot,
 } from "./dom.ts";
 import type {Exchange} from "./exchange.ts";
 import {
@@ -18,11 +19,13 @@ import {
 	_maybe,
 	getObject,
 	getSlots,
+	isSealed,
 	rememberObject,
 	type Slots,
 } from "./slots.ts";
 import {getParagraphDirection, toASCIILowercase} from "./text.ts";
 import type {CellSizeSetting, PixelRatioSetting} from "./units.ts";
+import {getActiveRealm} from "./webidl.ts";
 
 export const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 export const MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
@@ -57,6 +60,49 @@ export function isInclusiveAncestor(ancestor: Node, node: Node): boolean {
 		current = getObject(_(current).parent);
 	}
 	return false;
+}
+
+/** Whether `value` is a node, told by its slots. */
+export function isNode(value: unknown): value is Node {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		isSealed(value) &&
+		_(value as Node).nodeType !== undefined
+	);
+}
+
+/**
+ * Whether `value` is a shadow root. A template's contents are a fragment
+ * with a host too, but have no mode.
+ */
+export function isShadowRoot(value: unknown): value is ShadowRoot {
+	return (
+		isNode(value) &&
+		_(value).nodeType === DOCUMENT_FRAGMENT_NODE &&
+		_(value as ShadowRoot).extra.shadowMode !== undefined
+	);
+}
+
+export function isShadowIncludingInclusiveAncestor(
+	ancestor: Node,
+	node: Node,
+): boolean {
+	if (isInclusiveAncestor(ancestor, node)) {
+		return true;
+	}
+	const root = getRoot(node);
+	if (isShadowRoot(root)) {
+		return isShadowIncludingInclusiveAncestor(
+			ancestor,
+			_((root as ShadowRoot)).extra.host as Element,
+		);
+	}
+	return false;
+}
+
+export function isSlottable(node: Node): boolean {
+	return getNodeType(node) === ELEMENT_NODE || getNodeType(node) === TEXT_NODE;
 }
 
 /** The next node in tree order, or null once the walk leaves the root. */
@@ -290,6 +336,23 @@ export function getAttachedDocument(
 	return _(document).extra.exchange !== undefined
 		? (document as AttachedDocument)
 		: undefined;
+}
+
+// The document last attached to a window here, or else one made for
+// constructors called before any was.
+let ambientDocument: Document | null = null;
+
+export function setAmbientDocument(document: Document): void {
+	ambientDocument = document;
+}
+
+/**
+ * The document a bare constructor makes its nodes in: the active realm's,
+ * or else the ambient one.
+ */
+export function getAmbientDocument(): Document | null {
+	return (getActiveRealm()?.document as Document | null | undefined) ??
+		ambientDocument;
 }
 
 /** The cellSize option of the TermDOM drawing the node's document. */

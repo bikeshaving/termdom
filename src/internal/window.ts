@@ -15,7 +15,6 @@ import {
 import {CSSOM_INTERFACES} from "./cssom.ts";
 import {
 	cloneStructured,
-	constructOnto,
 	createWindowRegistry,
 	type CustomElementRegistry,
 	type Document,
@@ -23,7 +22,6 @@ import {
 	type HTMLIFrameElement,
 	HTMLImageElement,
 	parseHTMLDocument,
-	reportError,
 	runtime,
 	setAttributeByName,
 	setDocumentURL,
@@ -32,6 +30,7 @@ import {
 	Window,
 } from "./dom.ts";
 import {DOMException} from "./dom/errors.ts";
+import {constructOnto, reportError} from "./dom/events.ts";
 import {platform} from "./dom/interfaces.ts";
 import {parseXMLDocument} from "./dom/parser.ts";
 import {createRealm, rehomeClone} from "./realms.ts";

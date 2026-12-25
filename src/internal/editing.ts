@@ -10,13 +10,13 @@
 import {getWhiteSpace} from "./cssom.ts";
 import {
 	appendChildNode,
-	dispatchAsUserAgent,
 	getEditingHost,
 	getFocusedElement,
 	insertChildNode,
 	revealEditingCaret,
 } from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
+import {dispatchAsUserAgent} from "./dom/events.ts";
 import {getNextGraphemeBoundary, getPreviousGraphemeBoundary} from "./text.ts";
 import {
 	ELEMENT_NODE,
