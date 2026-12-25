@@ -2555,6 +2555,14 @@ export interface EventTargetSlots {
 	/** Null until EventTarget target is given an event handler. Most never are. */
 	handlers: Map<string, EventHandlerRecord> | null;
 	_getTheParent: Step<EventTarget["_getTheParent"]>;
+	_hasActivationBehavior: Step<EventTarget["_hasActivationBehavior"]>;
+	_activationBehavior: Step<EventTarget["_activationBehavior"]>;
+	_legacyPreActivationBehavior: Step<
+		EventTarget["_legacyPreActivationBehavior"]
+	>;
+	_legacyCanceledActivationBehavior: Step<
+		EventTarget["_legacyCanceledActivationBehavior"]
+	>;
 }
 
 // How lib.dom types the listeners of an interface with events of its own.
@@ -2685,6 +2693,17 @@ export class EventTarget
 	_getTheParent(_event: Event): EventTarget | null {
 		return null;
 	}
+
+	_hasActivationBehavior(): boolean {
+		return false;
+	}
+
+	/** Run after a click's dispatch, with the path the click took. */
+	_activationBehavior(_event: Event, _path: readonly PathItem[]): void {}
+
+	_legacyPreActivationBehavior(): void {}
+
+	_legacyCanceledActivationBehavior(): void {}
 }
 
 declareSealedRoot(EventTarget);
@@ -3442,8 +3461,7 @@ function appendToPath(
 	state.path.push(item);
 }
 
-function releasePath(state: DispatchState): void {
-	const path = state.path;
+function recyclePath(path: PathItem[]): void {
 	for (let index = 0; index < path.length; index++) {
 		const item = path[index];
 		item.invocationTarget = null as unknown as EventTarget;
@@ -3451,7 +3469,6 @@ function releasePath(state: DispatchState): void {
 		item.relatedTarget = null;
 		spareItems.push(item);
 	}
-	state.path = NO_PATH;
 }
 
 // The one place an event's trust is decided. dispatchEvent() is never
@@ -3641,7 +3658,7 @@ function dispatch(target: EventTarget, event: Event, trusted = true): boolean {
 			? (eventTarget as Node)
 			: null;
 		let slotInClosedTree = false;
-		if (isActivationEvent && hasActivationBehavior(eventTarget)) {
+		if (isActivationEvent && _(eventTarget)._hasActivationBehavior()) {
 			activationTarget = eventTarget;
 		}
 		let parent = _(eventTarget)._getTheParent(event);
@@ -3671,7 +3688,7 @@ function dispatch(target: EventTarget, event: Event, trusted = true): boolean {
 					isActivationEvent &&
 					event.bubbles &&
 					activationTarget === null &&
-					hasActivationBehavior(parent)
+					_(parent)._hasActivationBehavior()
 				) {
 					activationTarget = parent;
 				}
@@ -3683,7 +3700,7 @@ function dispatch(target: EventTarget, event: Event, trusted = true): boolean {
 				if (
 					isActivationEvent &&
 					activationTarget === null &&
-					hasActivationBehavior(eventTarget)
+					_(eventTarget)._hasActivationBehavior()
 				) {
 					activationTarget = eventTarget;
 				}
@@ -3712,8 +3729,8 @@ function dispatch(target: EventTarget, event: Event, trusted = true): boolean {
 				break;
 			}
 		}
-		if (implementsInterface(activationTarget, HTMLInputElement)) {
-			legacyPreActivationBehavior(activationTarget);
+		if (activationTarget !== null) {
+			_(activationTarget)._legacyPreActivationBehavior();
 		}
 		for (let index = state.path.length - 1; index >= 0; index--) {
 			const struct = state.path[index];
@@ -3737,23 +3754,19 @@ function dispatch(target: EventTarget, event: Event, trusted = true): boolean {
 	}
 	state.eventPhase = NONE;
 	state.currentTarget = null;
-	if (
-		implementsInterface(activationTarget, HTMLLabelElement) &&
-		usesContentOfLabel(state.path, activationTarget)
-	) {
-		activationTarget = null;
-	}
-	releasePath(state);
+	const path = state.path;
+	state.path = NO_PATH;
 	state.dispatch = false;
 	state.stopPropagation = false;
 	state.stopImmediate = false;
 	if (activationTarget !== null) {
-		if (!state.canceled) {
-			runActivationBehavior(activationTarget, event);
-		} else if (implementsInterface(activationTarget, HTMLInputElement)) {
-			legacyCanceledActivationBehavior(activationTarget);
+		if (state.canceled) {
+			_(activationTarget)._legacyCanceledActivationBehavior();
+		} else {
+			_(activationTarget)._activationBehavior(event, path);
 		}
 	}
+	recyclePath(path);
 	protectClipboardData(event);
 	if (exchange !== null) {
 		// The exchange's listeners get the original targets; the retargeted
@@ -3776,38 +3789,6 @@ function dispatch(target: EventTarget, event: Event, trusted = true): boolean {
 /** Whether a target is a node inside a shadow tree. */
 function isShadowRootTarget(target: EventTarget | null): boolean {
 	return implementsInterface(target, Node) && isShadowRoot(getRoot(target));
-}
-
-// Dispatch walks the path looking for a target with activation
-// behavior, then runs it after the walk.
-function hasActivationBehavior(target: EventTarget): boolean {
-	return (
-		implementsInterface(target, HTMLAnchorElement) ||
-		implementsInterface(target, HTMLAreaElement) ||
-		implementsInterface(target, HTMLButtonElement) ||
-		implementsInterface(target, HTMLInputElement) ||
-		implementsInterface(target, HTMLLabelElement) ||
-		isDetailsSummary(target)
-	);
-}
-
-// A hyperlink's activation behavior is to follow it.
-function runActivationBehavior(target: EventTarget, event: Event): void {
-	if (
-		(implementsInterface(target, HTMLAnchorElement) ||
-			implementsInterface(target, HTMLAreaElement)) &&
-		hasAttributeByName(target, "href")
-	) {
-		followHyperlink(target, event);
-	} else if (implementsInterface(target, HTMLButtonElement)) {
-		activateButton(target, event);
-	} else if (implementsInterface(target, HTMLInputElement)) {
-		activateInput(target, event);
-	} else if (implementsInterface(target, HTMLLabelElement)) {
-		activateLabel(target, event);
-	} else if (isDetailsSummary(target)) {
-		toggleTheDetails(target);
-	}
 }
 
 // HTML's follow the hyperlink, and download the hyperlink for one with a
@@ -9434,6 +9415,20 @@ export class HTMLElement extends Element {
 		state.previouslyFocused = null;
 		popoverStateChanged(getOwner(this));
 	}
+
+	override _hasActivationBehavior(this: Slots<HTMLElement>): boolean {
+		return isDetailsSummary(getOwner(this));
+	}
+
+	// Of the elements with no class of their own, only a details' summary
+	// has one.
+	override _activationBehavior(
+		this: Slots<HTMLElement>,
+		_event: Event,
+		_path: readonly PathItem[],
+	): void {
+		toggleTheDetails(getOwner(this));
+	}
 }
 
 // HTML's focusing steps: the focus moves and its events fire. focus()
@@ -12145,6 +12140,20 @@ export class HTMLAnchorElement extends HTMLElement {
 	set text(value: string) {
 		setDescendantText(this, String(value));
 	}
+
+	override _hasActivationBehavior(): boolean {
+		return true;
+	}
+
+	override _activationBehavior(
+		this: Slots<HTMLAnchorElement>,
+		event: Event,
+	): void {
+		const link = getOwner(this);
+		if (hasAttributeByName(link, "href")) {
+			followHyperlink(link, event);
+		}
+	}
 }
 
 const HYPERLINK_PARTS = [
@@ -12248,6 +12257,20 @@ export class HTMLAreaElement extends HTMLElement {
 	declare target: globalThis.HTMLAreaElement["target"];
 	declare toString: globalThis.HTMLAreaElement["toString"];
 	declare username: globalThis.HTMLAreaElement["username"];
+
+	override _hasActivationBehavior(): boolean {
+		return true;
+	}
+
+	override _activationBehavior(
+		this: Slots<HTMLAreaElement>,
+		event: Event,
+	): void {
+		const link = getOwner(this);
+		if (hasAttributeByName(link, "href")) {
+			followHyperlink(link, event);
+		}
+	}
 }
 
 Object.defineProperties(HTMLAreaElement.prototype, hyperlinkMembers);
@@ -12417,6 +12440,17 @@ export class HTMLButtonElement extends HTMLElement {
 
 	set commandForElement(value: Element | null) {
 		setAttributeElement(this, "commandfor", value);
+	}
+
+	override _hasActivationBehavior(): boolean {
+		return true;
+	}
+
+	override _activationBehavior(
+		this: Slots<HTMLButtonElement>,
+		event: Event,
+	): void {
+		activateButton(getOwner(this), event);
 	}
 }
 
@@ -17045,6 +17079,66 @@ export class HTMLInputElement extends HTMLElement {
 			);
 		}
 	}
+
+	override _hasActivationBehavior(): boolean {
+		return true;
+	}
+
+	override _activationBehavior(
+		this: Slots<HTMLInputElement>,
+		event: Event,
+	): void {
+		activateInput(getOwner(this), event);
+	}
+
+	// A checkbox or radio button changes before the click is dispatched, so
+	// a listener sees the new state, and changes back if the click is
+	// canceled.
+	override _legacyPreActivationBehavior(this: Slots<HTMLInputElement>): void {
+		const input = getOwner(this);
+		// The canceled half restores this click's reference, so a click that
+		// records none leaves none behind.
+		this.extra.previousRadio = null;
+		if (input.type === "checkbox") {
+			this.extra.previouslyChecked = this.extra.checked;
+			this.extra.previouslyIndeterminate = this.extra.indeterminate;
+			this.extra.indeterminate = false;
+			this.extra.dirtyChecked = true;
+			setCheckedness(input, !this.extra.checked);
+		} else if (input.type === "radio") {
+			this.extra.previousRadio = getCheckedRadio(input) ?? null;
+			this.extra.dirtyChecked = true;
+			setCheckedness(input, true);
+		}
+	}
+
+	// Reads the type again rather than remembering it. A listener may have
+	// changed it during the click, and the state to restore is the state the
+	// current type keeps. A radio button's reference belongs to this click
+	// and is honored only while the button it names is still in the group
+	// this element has now.
+	override _legacyCanceledActivationBehavior(
+		this: Slots<HTMLInputElement>,
+	): void {
+		const input = getOwner(this);
+		if (input.type === "checkbox") {
+			this.extra.indeterminate = this.extra.previouslyIndeterminate;
+			this.extra.checked = this.extra.previouslyChecked;
+			syncUAShadowTree(input);
+			return;
+		}
+		if (input.type !== "radio") {
+			return;
+		}
+		const previous = this.extra.previousRadio;
+		this.extra.previousRadio = null;
+		this.extra.checked = false;
+		syncUAShadowTree(input);
+		if (previous !== null && getRadioGroup(input).includes(previous)) {
+			_(previous).extra.checked = true;
+			syncUAShadowTree(previous);
+		}
+	}
 }
 
 installMembers(HTMLInputElement.prototype, ConstraintValidation);
@@ -17206,53 +17300,6 @@ function insertTextControlText(
 		createCollapsedEdit(next, start + text.length),
 		{inputType, data: text, asked: true},
 	);
-}
-
-// A checkbox or radio button changes before the click is dispatched, so
-// a listener sees the new state, and changes back if the click is
-// canceled.
-function legacyPreActivationBehavior(input: HTMLInputElement): void {
-	// The canceled half restores this click's reference, so a click that
-	// records none leaves none behind.
-	const inputSlots = _(input);
-	inputSlots.extra.previousRadio = null;
-	if (input.type === "checkbox") {
-		inputSlots.extra.previouslyChecked = inputSlots.extra.checked;
-		inputSlots.extra.previouslyIndeterminate = inputSlots.extra.indeterminate;
-		inputSlots.extra.indeterminate = false;
-		inputSlots.extra.dirtyChecked = true;
-		setCheckedness(input, !inputSlots.extra.checked);
-	} else if (input.type === "radio") {
-		inputSlots.extra.previousRadio = getCheckedRadio(input) ?? null;
-		inputSlots.extra.dirtyChecked = true;
-		setCheckedness(input, true);
-	}
-}
-
-// Reads the type again rather than remembering it. A listener may have
-// changed it during the click, and the state to restore is the state the
-// current type keeps. A radio button's reference belongs to this click
-// and is honored only while the button it names is still in the group
-// this element has now.
-function legacyCanceledActivationBehavior(input: HTMLInputElement): void {
-	const inputSlots = _(input);
-	if (input.type === "checkbox") {
-		inputSlots.extra.indeterminate = inputSlots.extra.previouslyIndeterminate;
-		inputSlots.extra.checked = inputSlots.extra.previouslyChecked;
-		syncUAShadowTree(input);
-		return;
-	}
-	if (input.type !== "radio") {
-		return;
-	}
-	const previous = inputSlots.extra.previousRadio;
-	inputSlots.extra.previousRadio = null;
-	inputSlots.extra.checked = false;
-	syncUAShadowTree(input);
-	if (previous !== null && getRadioGroup(input).includes(previous)) {
-		_(previous).extra.checked = true;
-		syncUAShadowTree(previous);
-	}
 }
 
 function setCheckedness(input: HTMLInputElement, checked: boolean): void {
@@ -17718,6 +17765,21 @@ export class HTMLLabelElement extends HTMLElement {
 			}
 		}
 		return null;
+	}
+
+	override _hasActivationBehavior(): boolean {
+		return true;
+	}
+
+	override _activationBehavior(
+		this: Slots<HTMLLabelElement>,
+		event: Event,
+		path: readonly PathItem[],
+	): void {
+		const label = getOwner(this);
+		if (!usesContentOfLabel(path, label)) {
+			activateLabel(label, event);
+		}
 	}
 }
 
