@@ -7,12 +7,8 @@
  * Each redirect is checked against the policy again and followed on the
  * network. Only a document that is itself a file: URL loads file: URLs.
  */
-import {
-	createFetchEvent,
-	getFetchResponse,
-	getMetaPolicyTexts,
-	setRequestDestination,
-} from "./dom.ts";
+import {getMetaPolicyTexts, setRequestDestination} from "./dom.ts";
+import {createFetchEvent, getFetchResponse} from "./dom/events.ts";
 import {splitOnASCIIWhitespace} from "./text.ts";
 import {runInRealm} from "./webidl.ts";
 

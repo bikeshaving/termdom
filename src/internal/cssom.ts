@@ -138,7 +138,6 @@ import * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {
 	appendChildNode,
-	dispatchAsUserAgent,
 	Document as DOMDocument,
 	type Element as DOMElement,
 	HTMLElement as DOMHTMLElement,
@@ -167,7 +166,6 @@ import {
 	isButtonInput,
 	isConnectedNode,
 	isDocumentElement,
-	isShadowRoot,
 	isUAShadowTree,
 	pseudoElement,
 	pseudoElementCount,
@@ -178,7 +176,7 @@ import {
 	type Window,
 } from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
-import {TransitionEvent} from "./dom/events.ts";
+import {dispatchAsUserAgent, TransitionEvent} from "./dom/events.ts";
 import {getHighlightRegistry} from "./dom/highlights.ts";
 import {
 	getAddedNodes,
@@ -227,6 +225,7 @@ import {
 	getOwnerDocument,
 	hasAttributeByName,
 	HTML_NAMESPACE,
+	isShadowRoot,
 	MATHML_NAMESPACE,
 	nextInTree,
 	nodeContains,

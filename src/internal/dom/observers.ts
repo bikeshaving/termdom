@@ -41,6 +41,7 @@ import {
 	toStringSequence,
 } from "./conversions.ts";
 import {domError} from "./errors.ts";
+import {dispatch, Event, reportError} from "./events.ts";
 import {DOMRect, DOMRectReadOnly} from "./geometry.ts";
 
 interface MutationObserverInit {
@@ -147,7 +148,10 @@ function notifyMutationObservers(): void {
 	}
 	transientNodes.length = write;
 	for (const slot of signalSet) {
-		_(slot)._fireSlotChange();
+		const event = constructInternal(() =>
+			new Event("slotchange", {bubbles: true}),
+		);
+		dispatch(slot, event);
 	}
 }
 
@@ -175,8 +179,7 @@ function notifyObserver(observer: MutationObserver): void {
 	try {
 		callInRealm(observerSlots.callback, observer, records, observer);
 	} catch (error) {
-		const {document} = _((records[0].target as Node));
-		_(document)._reportError(error);
+		reportError(error, _((records[0].target as Node)).document);
 	}
 }
 
