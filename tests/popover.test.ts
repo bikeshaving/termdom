@@ -166,6 +166,45 @@ test("a dialog showing modally cannot also show as a popover", async () => {
 	dom.dispose();
 });
 
+test("a dialog shown as a popover is not modal", async () => {
+	const {terminal, document, dom} =
+		await open("<button>under</button><dialog popover=\"manual\">hi</dialog>");
+	const button = document.querySelector("button")!;
+	const dialog = document.querySelector("dialog") as HTMLDialogElement;
+	let clicks = 0;
+	button.addEventListener("click", () => clicks++);
+
+	dialog.showPopover();
+	await nextFrame(dom);
+	expect(dialog.matches(":popover-open")).toBe(true);
+	expect(dialog.matches(":modal")).toBe(false);
+	await click(terminal, 2, 1);
+	expect(clicks).toBe(1);
+	expect(() => dialog.showModal()).toThrow(/popover/);
+
+	dialog.hidePopover();
+	expect(dialog.matches(":popover-open")).toBe(false);
+	dialog.showModal();
+	expect(dialog.matches(":modal")).toBe(true);
+	dom.dispose();
+});
+
+test("removing open from a dialog shown as a popover leaves it on top", async () => {
+	const {document, dom} = await open(
+		"<div style=\"position: fixed; inset: 0; z-index: 1\"></div>" +
+		"<dialog popover>the popover</dialog>",
+	);
+	const dialog = document.querySelector("dialog") as HTMLDialogElement;
+	dialog.showPopover();
+	dialog.setAttribute("open", "");
+	dialog.removeAttribute("open");
+	await nextFrame(dom);
+	expect(dialog.matches(":popover-open")).toBe(true);
+	const {x, y} = dialog.getBoundingClientRect();
+	expect(document.elementFromPoint(x + 1, y + 1)).toBe(dialog);
+	dom.dispose();
+});
+
 test("togglePopover flips the state, and force names the half to run", async () => {
 	const {dom, popover} = await open("<div popover>hi</div>");
 	expect(popover.togglePopover()).toBe(true);

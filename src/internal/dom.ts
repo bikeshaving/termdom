@@ -10680,9 +10680,12 @@ export class HTMLDialogElement extends HTMLElement {
 				"A dialog must be connected to show modally",
 			);
 		}
-		// A dialog is modal while it is in the top layer. Everything else
-		// (`:modal`, the backdrop, the hit testing that stops clicks reaching the
-		// page) checks that instead of a separate flag.
+		if (isShowingPopover(this)) {
+			throw domError(
+				"InvalidStateError",
+				"That dialog is showing as a popover",
+			);
+		}
 		getTopLayer(_(this).document).add(this);
 		stateChanged(this, ["modal"]);
 		setAttributeByName(this, "open", "");
@@ -10741,9 +10744,8 @@ export class HTMLDialogElement extends HTMLElement {
 		) {
 			return;
 		}
-		const topLayer = getTopLayer(this.document);
-		if (topLayer.has(getOwner(this))) {
-			topLayer.delete(getOwner(this));
+		if (isModalDialog(getOwner(this))) {
+			getTopLayer(this.document).delete(getOwner(this));
 			stateChanged(getOwner(this), ["modal"]);
 		}
 	}
@@ -10801,8 +10803,8 @@ function closeDialog(
 	const document = dialogSlots.document;
 	const wasModal = isModalDialog(dialog);
 	removeAttributeByName(dialog, "open");
-	getTopLayer(document).delete(dialog);
 	if (wasModal) {
+		getTopLayer(document).delete(dialog);
 		stateChanged(dialog, ["modal"]);
 	}
 	// Restore the previous focus if the dialog was modal or contains the focus.
@@ -10856,14 +10858,14 @@ export function renderedTopLayer(
 }
 
 /**
- * The state `:modal` matches. A dialog is modal exactly while it is in its
- * document's top layer. `show()` never adds it and `closeDialog()` removes it,
- * so no second flag needs to be kept in sync.
+ * The state `:modal` matches. A dialog is modal while it is in its document's
+ * top layer, unless it is there as a popover.
  */
 export function isModalDialog(node: globalThis.Node): boolean {
 	return (
 		implementsInterface(node, HTMLDialogElement) &&
-		getTopLayer(_(node).document).has(node as Element)
+		getTopLayer(_(node).document).has(node as Element) &&
+		!isShowingPopover(node)
 	);
 }
 
