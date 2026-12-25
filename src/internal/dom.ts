@@ -5915,8 +5915,15 @@ export class Element extends Node implements globalThis.Element {
 		) {
 			updateSlotName(owner, oldValue, value);
 		}
-		if (namespace === null && (localName === "form" || localName === "id")) {
-			resetFormOwners(getRoot(getOwner(this)));
+		if (namespace === null && localName === "form") {
+			resetTheFormOwner(getOwner(this));
+		}
+		// A form attribute finds its form by id only in these trees.
+		if (namespace === null && localName === "id") {
+			const root = getRoot(getOwner(this));
+			if (getNodeType(root) === DOCUMENT_NODE || isShadowRoot(root)) {
+				resetFormOwners(root);
+			}
 		}
 		if (namespace === null && localName === "disabled") {
 			syncFormDisabled(getOwner(this));
@@ -8034,6 +8041,10 @@ const LIFECYCLE_CALLBACK_NAMES = [
 	"attributeChangedCallback",
 ];
 
+// Whether any registry ever defined a form-associated element. The walks
+// that report a change of form or of disabledness are for those alone.
+let hasFormAssociatedCustom = false;
+
 const FORM_CALLBACK_NAMES = [
 	"formAssociatedCallback",
 	"formResetCallback",
@@ -8167,6 +8178,7 @@ export class CustomElementRegistry {
 			}
 			formAssociated = Boolean(source.formAssociated);
 			if (formAssociated) {
+				hasFormAssociatedCustom = true;
 				for (const callbackName of FORM_CALLBACK_NAMES) {
 					lifecycleCallbacks.set(
 						callbackName,
@@ -9999,7 +10011,7 @@ export class HTMLButtonElement extends HTMLElement {
 	declare formNoValidate: globalThis.HTMLButtonElement["formNoValidate"];
 	declare formTarget: globalThis.HTMLButtonElement["formTarget"];
 	declare popoverTargetAction: globalThis.HTMLButtonElement["popoverTargetAction"];
-	// Installed from the reflection table.
+	// Installed from the element table and read by the algorithms below.
 	declare type: "submit" | "reset" | "button";
 
 	get form(): HTMLFormElement | null {
@@ -15164,8 +15176,7 @@ export function moveRangeThumb(
 		return false;
 	}
 	const track = _(element).extra.sliderFill?.parentElement;
-	// The pointer's position refers to the last painted frame, so measure
-	// against that.
+	// The point is where the pointer was on the frame painted.
 	const layout = _maybe(getAttachedDocument(element))?.extra.layout;
 	const rect = track
 		? layout?.readAsPainted(() => layout.getRect(track))
@@ -19848,6 +19859,9 @@ function resetTheFormOwner(element: Element): void {
 }
 
 function resetFormOwners(node: Node): void {
+	if (!hasFormAssociatedCustom) {
+		return;
+	}
 	for (const candidate of shadowIncludingInclusiveDescendants(node)) {
 		if (getNodeType(candidate) !== ELEMENT_NODE) {
 			continue;
@@ -21750,6 +21764,7 @@ export class Document extends Node implements globalThis.Document {
 	declare onpointerlockerror: globalThis.Document["onpointerlockerror"];
 	declare onreadystatechange: globalThis.Document["onreadystatechange"];
 	declare onvisibilitychange: globalThis.Document["onvisibilitychange"];
+	// Installed on the prototype, where the engine that implements them is.
 
 	constructor(...args: ConstructorParameters<typeof Node>) {
 		super(...args);

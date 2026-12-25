@@ -118,3 +118,36 @@ test("a canceled reset and a custom element that is not form-associated call no 
 	form.reset();
 	expect(calls).toEqual(["associated"]);
 });
+
+test("a form-associated custom element hears when an id or its form attribute changes its form", () => {
+	const window = createWindow(
+		"<!doctype html><body><form id=a></form><form id=b></form><div id=box></div></body>",
+	) as any;
+	const {document} = window;
+	const calls: Array<string | null> = [];
+
+	class Field extends window.HTMLElement {
+		static formAssociated = true;
+
+		constructor() {
+			super();
+			this.attachInternals();
+		}
+
+		formAssociatedCallback(form: any): void {
+			calls.push(form === null ? null : form.id);
+		}
+	}
+
+	window.customElements.define("x-field", Field);
+	const field = document.createElement("x-field");
+	field.setAttribute("form", "a");
+	document.getElementById("box").append(field);
+	expect(calls.splice(0)).toEqual(["a"]);
+	field.setAttribute("form", "b");
+	expect(calls.splice(0)).toEqual(["b"]);
+	document.getElementById("b").id = "c";
+	expect(calls.splice(0)).toEqual([null]);
+	document.getElementById("a").id = "b";
+	expect(calls.splice(0)).toEqual(["b"]);
+});
