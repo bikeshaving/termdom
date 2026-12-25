@@ -102,9 +102,10 @@ export function applySharedTextControlEdit(
 			? createCollapsedEdit(value.slice(0, start) + value.slice(end), start)
 			: createCollapsedEdit(value.slice(0, from) + value.slice(to), from);
 
-	// A word at a time: Ctrl with an arrow, Backspace or Delete, as on
-	// Linux and Windows, or Option, as on a Mac, which a terminal sends as
-	// Alt. Alt+B, Alt+F and Alt+D are readline's.
+	// Moves or deletes by word: Ctrl with an arrow or Delete, as on Linux and
+	// Windows, or Option with an arrow, Backspace or Delete, as on a Mac.
+	// Terminals send Option as Alt. Alt+B, Alt+F, Alt+D and Ctrl+W are
+	// readline's.
 	if ((ctrlKey || altKey) && (key === "ArrowLeft" || key === "ArrowRight")) {
 		const target = key === "ArrowLeft"
 			? getWordStart(value, caret)
@@ -220,8 +221,8 @@ export function printableTextControlEdit(
 	);
 }
 
-// Whitespace before the caret is consumed with the word, so a chord at
-// the end of "one two " lands where "two" began.
+// Returns the start of the word before the caret. Whitespace before the caret
+// is skipped, so at the end of "one two " this returns the start of "two".
 export function getWordStart(value: string, caret: number): number {
 	let at = caret;
 	while (at > 0 && /\s/.test(value[at - 1])) {
@@ -233,7 +234,9 @@ export function getWordStart(value: string, caret: number): number {
 	return at;
 }
 
-/** The mirror of getWordStart: where a forward word move lands. */
+/**
+ * Returns the end of the word after the caret, skipping whitespace before it.
+ */
 export function getWordEnd(value: string, caret: number): number {
 	let at = caret;
 	while (at < value.length && /\s/.test(value[at])) {

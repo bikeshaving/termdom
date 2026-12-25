@@ -1,8 +1,7 @@
 /**
- * The node tree as the engine reads it: node types, namespaces, the links
- * between nodes and an element's attributes, read straight from their
- * slots. Nothing here builds or changes a tree, so every module that walks
- * one can import it without importing the DOM.
+ * Reads the node tree straight from slots: node types, namespaces, links
+ * between nodes and an element's attributes. Nothing here creates or changes
+ * nodes, so any module can import this without importing the DOM.
  */
 import type {
 	Attr,
@@ -111,8 +110,8 @@ export function nextInTree(node: Node, root: Node): Node | null {
 	if (nodeSlots.firstChild !== null) {
 		return rememberObject(nodeSlots.firstChild);
 	}
-	// The root is compared, not looked up, so a walk that calls this for
-	// every node keeps the node it is on in the lookup cache.
+	// Compares against the root instead of looking up its slots, so a walk that
+	// calls this for every node keeps the current node in the lookup cache.
 	let current: Slots<Node> | null = nodeSlots;
 	while (current !== null && getObject(current) !== root) {
 		if (current.next !== null) {
@@ -170,8 +169,8 @@ export function getElementChildren(parent: Node): Element[] {
 }
 
 /**
- * An element's attributes, as their slots, for engine code that reads
- * them. `attributes` would build a live NamedNodeMap to hand out.
+ * Returns the slots of an element's attributes, for engine code. Reading
+ * `attributes` would create a live NamedNodeMap.
  */
 export function getAttributeList(
 	element: globalThis.Element,
@@ -191,7 +190,8 @@ export function getAttributeByName(
 	) {
 		name = toASCIILowercase(name);
 	}
-	// Indexed: every attribute read in the engine comes through here.
+	// An indexed loop, because every attribute read in the engine goes through
+	// here.
 	const attributes = elementSlots.attributeList;
 	for (let index = 0; index < attributes.length; index++) {
 		if (attributes[index]._qualifiedName === name) {
@@ -247,9 +247,9 @@ export function nodeContains(
 		isInclusiveAncestor(node as unknown as Node, other as unknown as Node);
 }
 
-// The attribute in no namespace with the local name, which is the one
-// an element's own behavior reads: a namespaced `style` or `open` is
-// data, not the element's style or state.
+// Returns the attribute with the local name and no namespace. An element's
+// own behavior only reads these: a namespaced `style` or `open` doesn't
+// affect its style or state.
 function getOwnAttribute(element: Element, localName: string): Attr | null {
 	let name = localName;
 	const elementSlots = _(element);
@@ -287,9 +287,9 @@ export function hasAttributeByName(
 }
 
 /**
- * The element's localName when it is an HTML element, or null. Engine
- * checks of an element's kind read this rather than tagName, which is
- * lowercase in an XML document and names a foreign element the same.
+ * Returns the localName of an HTML element, or null for any other element.
+ * Engine code uses this instead of tagName, because tagName is lowercase in
+ * an XML document and a foreign element can have the same name.
  */
 export function getHTMLLocalName(element: globalThis.Element): string | null {
 	const slots = _(element as Element);
@@ -314,7 +314,10 @@ export function parentElement(node: Node): Element | null {
 	return parent !== null && isElement(parent) ? parent : null;
 }
 
-/** The terminal behind a document, while it is attached to one. */
+/**
+ * Returns the exchange with the terminal the document is attached to, or null
+ * if it isn't attached.
+ */
 export function getDocumentExchange(
 	document: globalThis.Document | null,
 ): Exchange | null {
@@ -325,8 +328,7 @@ export function getDocumentExchange(
 	return attached === undefined ? null : _(attached).extra.exchange;
 }
 
-// A document that has been adopted. It renders, and knows what it
-// renders through.
+// A document attached to a terminal, which can render.
 export type AttachedDocument = Document;
 
 export function getAttachedDocument(
@@ -399,14 +401,13 @@ const AUTO_INPUT_TYPES = new Set([
 	"url",
 ]);
 
-// Elements whose text a `dir=auto` scan above them never reads.
+// Elements whose text is skipped when resolving `dir=auto` on an ancestor.
 const OPAQUE_TO_AUTO = new Set(["bdi", "script", "style", "textarea"]);
 
-// Per HTML: the element's own `dir`, the first strong character under a
-// `dir=auto`, or the inherited direction. The first-strong scan is the
-// bidirectional algorithm's own paragraph rule, so a run of spaces,
-// digits or punctuation before the first letter decides nothing, which
-// is the point of `dir=auto`.
+// Returns an element's directionality, per HTML: its own `dir`, the first
+// strong character under a `dir=auto`, or the inherited direction. The
+// first-strong scan follows the bidirectional algorithm's paragraph rule, so
+// spaces, digits and punctuation before the first letter are ignored.
 export function getDirectionality(element: Element): "ltr" | "rtl" {
 	for (
 		let node: Element | null = element;
@@ -434,8 +435,7 @@ function getDeclaredDirection(element: Element): "ltr" | "rtl" | "auto" | null {
 	if (html && (value === "ltr" || value === "rtl" || value === "auto")) {
 		return value;
 	}
-	// A bdi with no direction of its own is what `dir=auto` was invented
-	// for. It isolates its content and reads the direction from it.
+	// A bdi without a valid `dir` behaves as `dir=auto`.
 	return html && getLocalName(element) === "bdi" ? "auto" : null;
 }
 
@@ -478,8 +478,8 @@ function getTextUnder(element: Element, all: boolean): string {
 		if (!isElement(child) || all) {
 			continue;
 		}
-		// A child that states its own direction, and one that isolates its
-		// content, both keep their text out of the scan above them.
+		// Skip children that declare their own direction or isolate their
+		// content.
 		if (
 			OPAQUE_TO_AUTO.has(getLocalName(child)) ||
 			getDeclaredDirection(child) !== null

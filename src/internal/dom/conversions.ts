@@ -18,11 +18,10 @@ export function toDictionary<T extends object>(
 	return value as T;
 }
 
-// The HTML element constructor is an author-facing algorithm: it looks
-// up which custom element definition `new.target` names and throws if
-// there is none. The tree's own creation path needs the same classes
-// without that check, and this flag tells the constructor which case it
-// is in. It also marks the events the engine fires itself.
+// Set while the engine constructs an object. The HTML element constructor
+// looks up the custom element definition for `new.target` and throws if there
+// is none. The engine creates elements with the same classes, and this flag
+// skips that check. It also marks events the engine fires.
 let internalConstruction = false;
 
 export function isInternalConstruction(): boolean {
@@ -30,8 +29,8 @@ export function isInternalConstruction(): boolean {
 }
 
 /**
- * Build one of this file's objects whose constructor authors cannot call,
- * or an event the engine fires.
+ * Calls `build` with the internal construction flag set, to create an object
+ * whose constructor authors can't call, or an event the engine fires.
  */
 export function constructInternal<T>(build: () => T): T {
 	const previous = internalConstruction;
@@ -74,8 +73,8 @@ export function toUSVString(value: unknown): string {
 	);
 }
 
-// A callback runs in the realm it was made in, a frame's or the engine's,
-// and so does the work it starts, as HTML prepares to run a callback.
+// Calls a callback in the realm it was created in (a frame's or the
+// engine's), per HTML's "prepare to run a callback".
 export function callInRealm<Args extends unknown[]>(
 	callback: (...args: Args) => unknown,
 	thisArg: unknown,

@@ -120,8 +120,6 @@ import {
 import {DOMParser} from "./parser.ts";
 import {NodeFilter, NodeIterator, TreeWalker} from "./walkers.ts";
 
-// The one place an interface joins the window. A class not listed here
-// is not visible to script, whatever this module exports.
 export const platform = {
 	...HTML_INTERFACE_CLASSES,
 	AbortController,

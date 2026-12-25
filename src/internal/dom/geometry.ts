@@ -160,8 +160,8 @@ declareSealedRoot(DOMRectList);
 
 Object.defineProperties(DOMRectList.prototype, {
 	[Symbol.toStringTag]: {value: "DOMRectList", configurable: true},
-	// An interface with an indexed getter and a length iterates its
-	// indices, with Array.prototype's own iterator, as Web IDL says.
+	// Per Web IDL, an interface with an indexed getter and a length uses
+	// Array.prototype's iterator.
 	[Symbol.iterator]: {
 		value: Array.prototype.values,
 		writable: true,

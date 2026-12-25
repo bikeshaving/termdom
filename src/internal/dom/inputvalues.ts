@@ -57,11 +57,10 @@ export function parseFloatingPoint(value: string): number | null {
 	return Number.isFinite(number) ? number : null;
 }
 
-// The number a value stands for, on the scale its type steps in: number
-// and range as themselves, date and datetime-local and week in
-// milliseconds, month in months, time in milliseconds since midnight. A
-// value that has been sanitized is in its canonical form, so each parses
-// by position.
+// Converts an input's value to the number its steps are counted in:
+// milliseconds for date, datetime-local and week, months for month,
+// milliseconds since midnight for time. number and range are used as they
+// are. The value must be sanitized, since each type is parsed by position.
 export function getInputValueNumber(
 	type: string,
 	value: string,

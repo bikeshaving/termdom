@@ -32,7 +32,9 @@ import {getChildNodeArray} from "./collections.ts";
 
 const XML_NAME_TOKEN = new RegExp(XML_NAME_SOURCE, "y");
 
-/** Becomes a parsererror document. */
+/**
+ * Thrown for malformed XML. DOMParser turns it into a parsererror document.
+ */
 export class XMLWellFormednessError extends Error {}
 
 // The namespace Firefox coined for the error document, which the spec's

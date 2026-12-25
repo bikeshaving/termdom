@@ -28,9 +28,10 @@ import {getActiveRealm, seal} from "../webidl.ts";
 const NO_DECLARATIONS: CSSValues.CSSDeclaration[] =
 	Object.freeze([]) as unknown as CSSValues.CSSDeclaration[];
 
-// A page repeats its style attributes, a mail client's in the hundreds,
-// and what one parses to follows from its text alone. Each element gets
-// its own copies, which setProperty writes to.
+// Limits the cache of declarations parsed from `style` attribute text. Pages
+// repeat the same text, sometimes hundreds of times in an HTML email. Each
+// element gets its own copy of the declarations, because setProperty changes
+// them.
 export const PARSED_STYLE_TEXTS = 1024;
 const parsedStyleTexts = new Map<string, readonly CSSValues.CSSDeclaration[]>();
 
@@ -273,8 +274,8 @@ export class CSSStyleDeclaration {
 
 declareSealedRoot(CSSStyleDeclaration);
 
-// Reconstructs shorthands and keeps priority.
-// An empty custom property, held as a space, reads as the empty string.
+// Returns the empty string for an empty custom property, which is stored as a
+// space.
 export function toAuthorValue(value: string): string {
 	return value === CSSValues.EMPTY_CUSTOM_VALUE ? "" : value;
 }
@@ -282,14 +283,13 @@ export function toAuthorValue(value: string): string {
 function serializeDeclarations(block: CSSStyleDeclaration): string {
 	const parts: string[] = [];
 	const serialized = new Set<string>();
-	// A shorthand this block cannot express is unexpressible at every one
-	// of its longhands, because the declarations do not change during the
-	// walk.
+	// Shorthands that can't be serialized from this block. The declarations
+	// don't change during the loop, so each is only tried once.
 	const unserializable = new Set<string>();
 	const blockSlots = _(block);
-	// A longhand pending its shorthand's substitution has no value of its
-	// own to write, so the shorthand is written where its first longhand
-	// is, and the longhands declared since, which override it, after it.
+	// A longhand waiting for var() substitution in its shorthand has no value
+	// of its own. The shorthand is written at the position of its first
+	// longhand, followed by any longhands declared later, which override it.
 	const pendingShorthands = new Map<string, string>();
 	for (const declaration of blockSlots.declarations) {
 		const pending = CSSValues.readPendingValue(declaration.value);
@@ -336,8 +336,9 @@ function serializeDeclarations(block: CSSStyleDeclaration): string {
 				continue;
 			}
 			const longhands = CSSValues.getLonghands(shorthand)!;
-			// A shorthand covering more properties than the block holds cannot
-			// be serialized from it, and `all` covers hundreds.
+			// A shorthand with more longhands than the block has declarations can't
+			// be serialized. Checking the count first avoids looping over the
+			// hundreds of longhands of `all`.
 			if (longhands.length > blockSlots.declarations.length) {
 				continue;
 			}
@@ -395,9 +396,9 @@ function flushStyleAttribute(declaration: CSSStyleDeclaration): void {
 	declarationSlots.onChange?.();
 }
 
-// Whether the block is what it last serialized with one declaration after,
-// and that declaration serializes the same at the end of a block as on its
-// own: no shorthand covers it and it waits on no shorthand's value.
+// Whether the only change since the block was last serialized is one appended
+// declaration that can be serialized on its own. It can't if a shorthand
+// covers it, or if it's waiting on a shorthand's value.
 function appendsToSerialized(declaration: CSSStyleDeclaration): boolean {
 	const {declarations, serializedLength, serializedLast} = _(declaration);
 	const last = declarations.at(-1);
@@ -445,16 +446,16 @@ function isSupportedDeclaration(
 	declaration: CSSStyleDeclaration,
 	name: string,
 ): boolean {
-	// A keyframe's block is one step of an animation, and the animation's
-	// own properties describe the whole rather than the step.
+	// A keyframe can't set animation properties, which describe the whole
+	// animation.
 	const declarationSlots = _(declaration);
 	if (declarationSlots.keyframe && KEYFRAME_EXCLUDED.test(name)) {
 		return false;
 	}
 	if (declarationSlots.descriptors) {
-		// An at-rule's block holds its own descriptors. One this engine has no
-		// descriptor list for accepts whatever it is given, which keeps
-		// @font-feature-values' feature blocks working.
+		// An at-rule's block holds its own descriptors. If there's no descriptor
+		// list for the at-rule, accept any name, which @font-feature-values'
+		// feature blocks need.
 		const names = DESCRIPTOR_NAMES.get(declarationSlots.descriptors);
 		return names ? names.has(name) : name !== "";
 	}
@@ -473,8 +474,8 @@ function storeDeclaration(
 ): boolean {
 	const declared = findDeclaration(declaration, name);
 	if (declared) {
-		// Parsing a block is a cascade in miniature. A normal declaration does
-		// not displace an important one already there.
+		// When parsing a block, a normal declaration doesn't replace an earlier
+		// important one.
 		if (cascade && declared.important && !important) {
 			return false;
 		}
@@ -523,9 +524,9 @@ function applyDeclaration(
 		return false;
 	}
 	const expanded = CSSValues.expandShorthandValue(name, value);
-	// A shorthand this engine does not decompose (`font: menu`, a system
-	// font) is stored whole, and still covers its longhands: any declared
-	// on their own are dropped, as the standard's set-a-declaration does.
+	// A shorthand that can't be expanded (`font: menu`, a system font) is
+	// stored whole. It still replaces any of its longhands declared earlier,
+	// per CSSOM's "set a CSS declaration".
 	let changed = false;
 	if (!expanded) {
 		for (const longhand of CSSValues.getLonghands(name) ?? []) {
@@ -591,15 +592,14 @@ function getShorthandValue(
 	);
 }
 
-// Reflects every property in the index as an IDL attribute, which is
-// what separates it from an at-rule's descriptor blocks. `cssFloat`
-// exists on a style rule's block and not on an @page's.
+// The declaration block of a style rule, which has an IDL attribute for every
+// property. At-rule descriptor blocks don't. `cssFloat` exists here but not
+// on an @page rule's block.
 export class CSSStyleProperties extends CSSStyleDeclaration {}
 
-// An error thrown out of a stylesheet has to be the document's own
-// DOMException. A sheet reaches its document through its owner node. A
-// constructed sheet has none, and uses the realm whose bindings are
-// running, the one its methods came from.
+// Finds the window whose DOMException a stylesheet error should use. A sheet
+// reaches its document through its owner node. A constructed sheet has no
+// owner node, so the realm whose bindings are running is used.
 function getSheetView(
 	sheet: CSSStyleSheet | null | undefined,
 ): object | undefined {
@@ -631,24 +631,22 @@ export function domException(
 	return new Exception(message, name);
 }
 
-// Registered per sheet rather than exposed on it, so a rule can reach
-// its sheet's consumer without the sheet exposing a method authors
-// should not see.
+// Called when a sheet changes. Kept in a map so that rules can notify the
+// sheet's owner without the sheet exposing a method to authors.
 export const sheetNotifiers = new WeakMap<
 	CSSStyleSheet,
 	(added?: CSSRule) => void
 >();
 
-// A rule tells its sheet when it changes, and a rule being built changes
-// as it is filled in. Those changes are the sheet's own construction, so
-// they reach no one: told per rule, a shadow root's sheet re-ran its
-// root's restyle once for every rule, from inside the parse that restyle
-// had started.
+// Sheets whose rules are being built. Building a rule changes it, but these
+// changes must not notify anyone: otherwise a shadow root's sheet would
+// restyle its root once per rule, from inside the parse that the restyle
+// started.
 const sheetsBeingBuilt = new WeakSet<CSSStyleSheet>();
 
-// The rules no style is read from: a page that adds its @keyframes one
-// at a time had every sheet parsed again, and the document restyled,
-// for each.
+// Whether the rule never affects computed style. Adding or removing one skips
+// reparsing every sheet and restyling the document, which matters for pages
+// that add @keyframes one at a time.
 function stylesNothing(rule: CSSRule): boolean {
 	return (
 		implementsInterface(rule, CSSKeyframesRule) ||
@@ -661,8 +659,8 @@ function stylesNothing(rule: CSSRule): boolean {
 	);
 }
 
-// `added` is the rule the change put among the sheet's others, when
-// that is all the change was.
+// Marks a sheet as changed. `added` is the inserted rule, if inserting it was
+// the only change.
 function sheetChanged(
 	sheet: CSSStyleSheet | null | undefined,
 	added?: CSSRule,
@@ -707,9 +705,10 @@ function indexedSlots(list: object): IndexedSlots {
 	return _(list) as IndexedSlots;
 }
 
-// Provides `list[0]` alongside `list.item(0)`, reading through item() so
-// the values stay live. Accessors beat a Proxy: every non-index read of
-// a proxied list pays the get trap, and each method read pays a bind.
+// Defines index properties so that `list[0]` works like `list.item(0)`. They
+// read through item() so the values stay live. Accessors are cheaper than a
+// Proxy, where every non-index read goes through the get trap and every
+// method read needs a bind.
 export function syncIndexed(
 	collection: object,
 	items?: readonly unknown[],
@@ -835,9 +834,9 @@ export function parseMediaText(list: MediaList, text: string): void {
 	syncIndexed(list);
 }
 
-// Stored beside the rule so deleting one can cut the link. A removed
-// rule belongs to no stylesheet, and reports that. The removed rule
-// itself has no parent rule either. The rules inside it keep theirs.
+// The stylesheet each rule belongs to, or null once the rule is removed.
+// Removing a rule also clears its own parentRule, but the rules inside it
+// keep theirs.
 const ruleSheets = new WeakMap<CSSRule, CSSStyleSheet | null>();
 
 function detachRule(rule: CSSRule): void {
@@ -1017,8 +1016,9 @@ export abstract class CSSConditionRule extends CSSGroupingRule {
 	abstract get conditionText(): string;
 }
 
-// Avoids the serialize-and-reparse a cssText assignment would run. The
-// filters are the cssText setter's.
+// Applies parsed declarations to a block without serializing and reparsing
+// them, as setting cssText would. Filters declarations the same way the
+// cssText setter does.
 function assignDeclarations(
 	block: CSSStyleDeclaration,
 	declarations: readonly CSSValues.CSSDeclaration[],
@@ -1115,9 +1115,9 @@ export class CSSStyleRule extends CSSGroupingRule {
 	}
 }
 
-// A sheet opens with @layer statements, then @import rules, then
-// @namespace rules, and either of the last two anywhere else is dropped,
-// as css-cascade-5 and css-namespaces-3 place them.
+// The order of rules at the start of a sheet: @layer statements, then @import
+// rules, then @namespace rules. An @import or @namespace anywhere else is
+// dropped, per css-cascade-5 and css-namespaces-3.
 const PRELUDE_LAYERS = 0;
 const PRELUDE_IMPORTS = 1;
 const PRELUDE_NAMESPACES = 2;
@@ -1185,9 +1185,9 @@ interface CSSDeclarationBlockOwner extends CSSRule {
 	readonly [internals]: CSSDeclarationBlockOwnerSlots;
 }
 
-// The block an at-rule with descriptors holds: @font-face, @page, a
-// keyframe, @counter-style, @property and @font-palette-values each call
-// this from their constructor.
+// Creates the declaration block of an at-rule. Called by the constructors of
+// @font-face, @page, keyframe, @counter-style, @property and
+// @font-palette-values rules.
 function initDeclarationBlock(
 	rule: CSSDeclarationBlockOwner,
 	atRule: string,
@@ -1223,7 +1223,7 @@ export interface CSSFontFaceRule {
 	readonly [internals]: CSSDeclarationBlockOwnerSlots;
 }
 
-/** `@font-face`: the descriptors of a font this terminal will never load. */
+/** `@font-face`: parsed, but fonts are never loaded. */
 export class CSSFontFaceRule extends CSSRule {
 	constructor(
 		block: string | readonly CSSValues.CSSDeclaration[],
@@ -1587,7 +1587,7 @@ export class CSSMediaRule extends CSSConditionRule {
 		_(this).media.mediaText = String(text);
 	}
 
-	/** Read-only. The media list behind it is what an author sets. */
+	/** Read-only. Authors change it through `media`. */
 	get conditionText(): string {
 		return _(this).media.mediaText;
 	}
@@ -1597,8 +1597,8 @@ export class CSSMediaRule extends CSSConditionRule {
 	}
 }
 
-// The text of a condition rule this engine keeps as authored:
-// `@supports` and `@container`.
+// Serializes a condition rule whose condition is kept as authored:
+// `@supports` or `@container`.
 function conditionRuleText(
 	atKeyword: string,
 	conditionText: string,
@@ -1608,7 +1608,7 @@ function conditionRuleText(
 	return `${atKeyword}${condition} {${serializeGroupRules(rule)}\n}`;
 }
 
-/** `@supports`: its rules apply, since what this engine supports it renders. */
+/** `@supports`: its rules apply if its condition is supported. */
 interface CSSSupportsRuleSlots extends CSSGroupingRuleSlots {
 	conditionText: string;
 }
@@ -1651,7 +1651,10 @@ export interface CSSContainerRule {
 	readonly [internals]: CSSContainerRuleSlots;
 }
 
-/** `@container`: parsed, with no container query engine behind it. */
+/**
+ * `@container`: parsed, but its condition is never evaluated. Its rules
+ * always apply, unless it is nested in a style rule, where they are ignored.
+ */
 export class CSSContainerRule extends CSSConditionRule {
 	constructor(
 		conditionText: string,
@@ -1700,7 +1703,7 @@ export interface CSSScopeRule {
 	readonly [internals]: CSSScopeRuleSlots;
 }
 
-/** `@scope`: parsed, and its rules apply unscoped. */
+/** `@scope`: its rules apply between its scoping roots and limits. */
 export class CSSScopeRule extends CSSGroupingRule {
 	constructor(
 		prelude: string,
@@ -1737,7 +1740,7 @@ export class CSSScopeRule extends CSSGroupingRule {
 	}
 }
 
-/** `@starting-style`: parsed, and its rules never apply. */
+/** `@starting-style`: parsed, but its rules never apply. */
 export class CSSStartingStyleRule extends CSSGroupingRule {
 	get type(): number {
 		return 0;
@@ -1756,7 +1759,10 @@ export interface CSSLayerBlockRule {
 	readonly [internals]: CSSLayerBlockRuleSlots;
 }
 
-/** `@layer name { ... }`: its rules cascade in source order. */
+/**
+ * `@layer name { ... }`: its rules cascade in the named layer, or in an
+ * anonymous one if it has no name.
+ */
 export class CSSLayerBlockRule extends CSSGroupingRule {
 	constructor(
 		name: string,
@@ -1856,8 +1862,8 @@ export class CSSNamespaceRule extends CSSRule {
 	}
 }
 
-// There is no network behind a terminal document. Nothing is fetched,
-// the rule declares nothing, and its styleSheet is null.
+// `@import`: parsed, but nothing is fetched, so it adds no rules and its
+// styleSheet is always null.
 interface CSSImportRuleSlots extends CSSRuleSlots {
 	href: string;
 	media: MediaList;
@@ -2090,7 +2096,7 @@ export class CSSKeyframesRule extends CSSRule {
 		return `@keyframes ${name} {${frames}\n}`;
 	}
 
-	// Text that is not one keyframe appends nothing, and throws nothing.
+	// Ignores text that isn't exactly one keyframe.
 	appendRule(text: string): void {
 		let rule: CSSRule;
 		try {
@@ -2213,9 +2219,9 @@ declareSealedRoot(StyleSheetList);
 /** Only a constructed sheet may be adopted, per spec. */
 export const constructedSheets = new WeakSet<CSSStyleSheet>();
 
-// The rules belong to this object. The cascade reads them rather than
-// re-parsing text, so every mutation path reaches the render through the
-// same invalidation a `<style>` text change does.
+// The cascade reads these rules directly instead of reparsing text, so every
+// change to them must trigger the same invalidation as changing a `<style>`'s
+// text.
 interface CSSStyleSheetSlots {
 	rules: CSSRule[];
 	ruleList: CSSRuleList;
@@ -2226,25 +2232,27 @@ interface CSSStyleSheetSlots {
 	disabled: boolean;
 	href: string | null;
 	title: string | null;
-	// The owner node's text CSSStyleSheet sheet last parsed.
+	// The owner node's text when this sheet last parsed it.
 	text: string | null;
-	// Text whose rules this sheet takes on first being read, so a copy
-	// of a shared sheet costs a parse only once it is used.
+	// Text to parse when the rules are first read, so a copy of a shared sheet
+	// costs a parse only if it is used.
 	pendingText: string | null;
-	// How many batches of records had been delivered when it was parsed.
+	// The value of `deliveredBatches` when the text was last parsed.
 	textReadAfter: number;
-	// Tells the sheet apart in the key of the roots that hold it.
+	// Identifies the sheet in cache keys for shadow roots that hold the same
+	// sheets.
 	serial: number;
-	// Counts changes to its rules, and to those of the sheets it imports,
-	// so what was read of it is known to be what it holds.
+	// Incremented when the sheet's rules change, so data derived from them can
+	// be checked for staleness.
 	version: number;
-	// Whether its rules are the same in every root, as of `sharedAt`.
+	// Whether the rules are the same in every shadow root that holds the sheet.
+	// Computed at version `sharedAt`.
 	shared: boolean;
 	sharedAt: number;
 	_sync: Step<CSSStyleSheet["_sync"]>;
 }
 
-// The batches of mutation records delivered to any cascade.
+// The number of mutation record batches delivered to any cascade.
 let deliveredBatches = 0;
 
 export function countDeliveredBatch(): void {
@@ -2263,10 +2271,10 @@ export interface CSSStyleSheet {
 }
 
 export class CSSStyleSheet {
-	// A sheet with an owner element is one the document parsed:
-	// replace(Sync) is refused on it, and its rules follow the element's
-	// text. The exposed constructor takes options only, so authors can only
-	// make the constructed kind.
+	// A sheet with an owner element belongs to the document. replace() and
+	// replaceSync() throw on it, and its rules follow the element's text. The
+	// exposed constructor only takes options, so authors can only make
+	// constructed sheets.
 	constructor(
 		options: {media?: string; title?: string; disabled?: boolean} = {},
 		ownerNode: Element | null = null,
@@ -2320,7 +2328,7 @@ export class CSSStyleSheet {
 		return _(this).title;
 	}
 
-	// A <style> taken out of the document takes its sheet with it.
+	// Null once the owner element is disconnected.
 	get ownerNode(): Element | null {
 		const owner = _(this).ownerNode;
 		return owner !== null && !owner.isConnected ? null : owner;
@@ -2437,7 +2445,7 @@ export class CSSStyleSheet {
 		}
 	}
 
-	// The legacy IE spellings, defined in terms of the modern pair.
+	// Legacy IE equivalents of insertRule() and deleteRule().
 	addRule(selector = "undefined", block = "", index?: number): number {
 		this.insertRule(`${selector} { ${block} }`, index ?? this.cssRules.length);
 		return -1;
@@ -2464,8 +2472,8 @@ export class CSSStyleSheet {
 				this,
 			);
 		}
-		// An adopted sheet cannot import another. `@import` is dropped rather
-		// than parsed, per the constructable-stylesheet rules.
+		// `@import` rules are dropped, because a constructed sheet can't contain
+		// them.
 		for (const rule of slots.rules) {
 			detachRule(rule);
 		}
@@ -2567,10 +2575,10 @@ function checkRuleOrder(
 		}
 		return;
 	}
-	// An @import or @namespace stands only among a sheet's first rules,
-	// with nothing but @layer statements between them. Reading every rule
-	// after the index cost a sheet of thousands its length at each insert
-	// near its start.
+	// Only @layer statements can come before or between @import and @namespace
+	// rules, so stop at the first other rule. Scanning to the end would make
+	// inserting near the start of a sheet with thousands of rules linear in its
+	// length.
 	for (let at = index; at < rules.length; at++) {
 		if (prelude(rules[at])) {
 			hierarchy();
@@ -2581,9 +2589,9 @@ function checkRuleOrder(
 	}
 }
 
-// While the cascade parses every sheet, the trees of the texts it has
-// read, which building rules only reads, so a page that links a sheet
-// more than once parses its text once. Dropped when the parse ends.
+// Syntax trees by sheet text, kept only while the cascade parses every sheet,
+// so a page that links the same sheet more than once parses it once. Building
+// rules doesn't change the trees, so they can be shared.
 let sharedSheetTrees: Map<
 	string,
 	{children: {toArray(): CSSTree.StyleSheetNode[]}}
@@ -2607,11 +2615,10 @@ function parseRules(
 	let ast = sharedSheetTrees?.get(text);
 	if (ast === undefined) {
 		try {
-			// Values parse to nodes in this one pass. A value outside its
-			// grammar falls back to a Raw node rather than an error, so the
-			// sheet keeps what a raw-text parse would keep. Positions are on
-			// because the value TEXT serializes from the authored source, not
-			// from the parsed spelling.
+			// Parses values in the same pass. A value that doesn't match its
+			// grammar becomes a Raw node instead of an error, so no text is lost.
+			// Positions are needed because values are serialized from the authored
+			// source text.
 			ast = CSSTree.syntax.parse(text, {
 				parseValue: true,
 				parseAtrulePrelude: false,
@@ -2629,7 +2636,7 @@ function parseRules(
 	);
 }
 
-// The rule a text is, or null when it is not one rule alone.
+// Parses text that contains exactly one rule. Returns null for anything else.
 function parseOnlyRule(text: string): CSSTree.StyleSheetNode | null {
 	try {
 		const ast = CSSTree.syntax.parse(text, {
@@ -2677,8 +2684,8 @@ function convertRules(
 	namespaces: SelectorNamespaces = {default: null, prefixes: new Map()},
 ): CSSRule[] {
 	const rules: CSSRule[] = [];
-	// Declarations among rules nested in a style rule, directly or in a
-	// conditional rule inside one, are gathered into runs.
+	// Inside a style rule, or a conditional rule nested in one, consecutive
+	// declarations are grouped into one nested declarations rule.
 	const nestedContext = isInStyleRule(parentRule);
 	let run: CSSTree.StyleSheetNode[] = [];
 	const closeRun = (): void => {
@@ -2724,8 +2731,7 @@ function convertRules(
 	return rules;
 }
 
-// Rules nested deeper than this are dropped, so a sheet cannot recurse
-// the converter off the stack.
+// Rules nested deeper than this are dropped, to prevent a stack overflow.
 const MAX_RULE_DEPTH = 32;
 
 function isTooDeep(parentRule: CSSRule | null): boolean {
@@ -2763,8 +2769,7 @@ function convertRule(
 		if (!selectors) {
 			return null;
 		}
-		// A prefix no @namespace declared names no namespace, and a selector
-		// using one does not parse.
+		// A selector that uses an undeclared namespace prefix is invalid.
 		if (
 			prelude.includes("|") && !namespacePrefixesDeclared(prelude, namespaces)
 		) {
@@ -2852,7 +2857,7 @@ function convertRule(
 				return null;
 			}
 			if (!node.block) {
-				// `@layer;` orders nothing and names nothing to order.
+				// `@layer;` without names is invalid.
 				return names.length === 0
 					? null
 					: new CSSLayerStatementRule(names, sheet, parentRule);
@@ -2897,9 +2902,8 @@ function convertRule(
 	}
 }
 
-// A prefix keeps its authored spelling, which is what it serializes
-// back as and what a selector's prefix is decoded against. Null drops
-// the at-rule.
+// Returns null for an invalid prelude. The prefix is kept as authored, for
+// serializing and because selector prefixes are decoded against it.
 function convertNamespaceRule(
 	prelude: string,
 	sheet: CSSStyleSheet | null,
@@ -2977,9 +2981,9 @@ function convertImportRule(
 		node.type === "Function" &&
 		toASCIILowercase(node.name ?? "") === "supports"
 	) {
-		// The slice spans the function: its name, its parentheses and the
-		// condition between them. A function whose parenthesis never closes is
-		// recovered ending at the text, with no `)` to leave off.
+		// The slice covers the whole function, including its name and
+		// parentheses. If the closing parenthesis is missing, the slice ends with
+		// the text.
 		const spelled = getSlice(node);
 		const opened = (node.name ?? "").length + 1;
 		supportsText = (
@@ -3041,7 +3045,7 @@ for (const type of [
 	Object.defineProperty(type.prototype, "cssText", {...descriptor, set() {}});
 }
 
-// Every CSSOM interface names itself, as any platform object does.
+// Sets Symbol.toStringTag on every CSSOM interface.
 for (const [name, type] of Object.entries({
 	CSSStyleSheet,
 	StyleSheetList,

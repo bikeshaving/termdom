@@ -6,16 +6,15 @@ import * as CSSValues from "../cssvalues.ts";
 import type {Element, SourceCandidate} from "../dom.ts";
 import {getAttributeValue} from "../tree.ts";
 
-// A srcset, a sizes or a <picture>'s children are read only this far.
+// Limits on how many srcset candidates and sizes entries are read.
 const MAX_SOURCE_CANDIDATES = 1024;
 const MAX_SOURCE_SIZES = 64;
 
 const SOURCE_SET_SPACE = /[\t\n\f\r ]/;
 
-// HTML's "parse a srcset attribute". A URL is a run without whitespace,
-// so a data: URL's commas stay in it.
-// Every candidate counts toward the limit, an invalid one too, so a page
-// cannot make one read as long as it likes.
+// HTML's "parse a srcset attribute". A URL runs up to the next whitespace, so
+// commas in a data: URL are kept. Invalid candidates count toward the limit
+// too, so a page can't make parsing arbitrarily long.
 function parseSourceSet(srcset: string): SourceCandidate[] {
 	const candidates: SourceCandidate[] = [];
 	let at = 0;
@@ -70,9 +69,9 @@ function parseSourceSet(srcset: string): SourceCandidate[] {
 	return candidates;
 }
 
-// What each <source>'s and <img>'s srcset parsed to, as long as it reads
-// the same. A <picture> asks again of every source before each of its
-// images, whenever one of them changes.
+// The parsed srcset of each <source> and <img>, reused until its text
+// changes. When a source in a <picture> changes, its images read the srcset
+// of every source before them again.
 const parsedSourceSets = new WeakMap<
 	Element,
 	{srcset: string; candidates: readonly SourceCandidate[]}
