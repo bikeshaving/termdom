@@ -879,6 +879,9 @@ function compileComplex(
 		if (pending.length === 0) {
 			throw new SelectorError("two combinators in a row");
 		}
+		if (pending.some((part) => part.type === "PseudoElementSelector")) {
+			throw new SelectorError("no combinator follows a pseudo-element");
+		}
 		compounds.push(compileCompound(pending, compiling));
 		combinators.push(combinator as Combinator);
 		pending = [];
