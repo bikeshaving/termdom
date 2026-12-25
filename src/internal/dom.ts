@@ -139,6 +139,13 @@ import {
 	signalASlotChange,
 	unobserveTarget,
 } from "./dom/observers.ts";
+import {
+	createMarkupFilter,
+	judgeNode,
+	keepsAttribute,
+	type MarkupFilter,
+	type SetHTMLOptions,
+} from "./dom/sanitizer.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";
 import {getSourceSet, parseSourceSize} from "./dom/sourceset.ts";
 import {
@@ -5650,9 +5657,12 @@ export class Element extends Node implements globalThis.Element {
 		);
 	}
 
-	setHTMLUnsafe(html: string): void {
-		const fragment = parseHTMLFragment(String(html ?? ""), this, true);
-		replaceAll(fragment, getMarkupHost(this));
+	setHTML(html: string, options?: SetHTMLOptions): void {
+		setMarkup(getMarkupHost(this), this, String(html), options, true);
+	}
+
+	setHTMLUnsafe(html: string, options?: SetHTMLOptions): void {
+		setMarkup(getMarkupHost(this), this, String(html), options, false);
 	}
 
 	insertAdjacentElement(
@@ -8748,13 +8758,12 @@ export class ShadowRoot
 		);
 	}
 
-	setHTMLUnsafe(html: string): void {
-		const fragment = parseHTMLFragment(
-			String(html ?? ""),
-			_(this).extra.host as Element,
-			true,
-		);
-		replaceAll(fragment, this);
+	setHTML(html: string, options?: SetHTMLOptions): void {
+		setMarkup(this, this.host, String(html), options, true);
+	}
+
+	setHTMLUnsafe(html: string, options?: SetHTMLOptions): void {
+		setMarkup(this, this.host, String(html), options, false);
 	}
 
 	elementFromPoint(x: number, y: number): Element | null {
@@ -22280,9 +22289,27 @@ export class Document extends Node implements globalThis.Document {
 		);
 	}
 
+	static parseHTML(html: string, options?: SetHTMLOptions): Document {
+		return parseHTMLDocument(
+			String(html),
+			"about:blank",
+			true,
+			null,
+			false,
+			readMarkupFilter(options, true),
+		);
+	}
+
 	/** Also parses declarative shadow roots. */
-	static parseHTMLUnsafe(html: string): Document {
-		return parseHTMLDocument(String(html), "about:blank", true, null);
+	static parseHTMLUnsafe(html: string, options?: SetHTMLOptions): Document {
+		return parseHTMLDocument(
+			String(html),
+			"about:blank",
+			true,
+			null,
+			false,
+			readMarkupFilter(options, false),
+		);
 	}
 
 	/** Whether the terminal has the system focus, as far as it reports. */
@@ -28625,13 +28652,18 @@ function dropRegistry(node: Node): void {
 	}
 }
 
-// Converts declarative shadow root templates into shadow roots. The HTML
-// parser does this as soon as it sees a template with a valid shadowrootmode,
-// but parse5 does not, so this walks the parsed tree afterwards. It walks
-// each shadow tree it creates too, to reach nested declarative roots. A
-// template whose parent cannot host a shadow tree, or already hosts one,
-// stays a template, as in the HTML parser.
-function attachDeclarativeShadowRoots(root: Node): void {
+// The HTML parser attaches a shadow root as soon as it sees a template
+// whose shadowrootmode names a mode. parse5 has no such step, so the
+// templates land as templates and this walk converts them afterwards. It
+// goes depth-first over the given tree and then over each shadow tree it
+// creates, which reaches a nested declarative root. A template whose
+// parent cannot host a shadow tree, or already hosts one, stays a
+// template, which is the parser's own error handling. So does one that
+// sanitizing `lifted` out of its parent.
+function attachDeclarativeShadowRoots(
+	root: Node,
+	lifted: ReadonlySet<Node> = new Set(),
+): void {
 	const childNodes = getChildNodeArray(root);
 	for (let index = 0; index < childNodes.length; index++) {
 		const child = childNodes[index];
@@ -28643,12 +28675,15 @@ function attachDeclarativeShadowRoots(root: Node): void {
 			_(element).namespace === HTML_NAMESPACE &&
 			_(element).localName === "template"
 		) {
-			if (!attachDeclarativeShadowRoot(element as HTMLTemplateElement)) {
-				attachDeclarativeShadowRoots((element as HTMLTemplateElement).content);
+			const template = element as HTMLTemplateElement;
+			if (
+				lifted.has(template) || !attachDeclarativeShadowRoot(template, lifted)
+			) {
+				attachDeclarativeShadowRoots(template.content, lifted);
 			}
 			continue;
 		}
-		attachDeclarativeShadowRoots(element);
+		attachDeclarativeShadowRoots(element, lifted);
 	}
 }
 
@@ -28680,7 +28715,10 @@ function getDeclaredSlotAssignment(
 		: "named";
 }
 
-function attachDeclarativeShadowRoot(template: HTMLTemplateElement): boolean {
+function attachDeclarativeShadowRoot(
+	template: HTMLTemplateElement,
+	lifted: ReadonlySet<Node>,
+): boolean {
 	const named = getAttributeValue(template, "shadowrootmode");
 	if (named === null) {
 		return false;
@@ -28725,7 +28763,7 @@ function attachDeclarativeShadowRoot(template: HTMLTemplateElement): boolean {
 			insertNode(child, shadow, null, true);
 		}
 	}
-	attachDeclarativeShadowRoots(shadow);
+	attachDeclarativeShadowRoots(shadow, lifted);
 	connectShadowRoot(shadow);
 	return true;
 }
@@ -28741,17 +28779,22 @@ export function parseHTMLDocument(
 	allowDeclarativeShadowRoots = true,
 	registry: CustomElementRegistry | null = null,
 	scripting = false,
+	filter: MarkupFilter | null = null,
 ): Document {
 	const adapter = createTreeAdapter(null);
 	const outerRegistry = parseRegistry;
 	parseRegistry = registry;
 	let document: Document;
+	let lifted: ReadonlySet<Node> | undefined;
 	try {
 		document = Parse5.parse(html, {
 			treeAdapter: adapter as never,
 			scriptingEnabled: scripting,
 		}) as unknown as Document;
 		adapter.finishParse();
+		if (filter !== null) {
+			lifted = filterChildren(document, filter);
+		}
 	} finally {
 		parseRegistry = outerRegistry;
 	}
@@ -28761,24 +28804,136 @@ export function parseHTMLDocument(
 	_(document).registry = registry;
 	setDocumentURL(document, url);
 	if (allowDeclarativeShadowRoots) {
-		attachDeclarativeShadowRoots(document);
+		attachDeclarativeShadowRoots(document, lifted);
 	}
 	return document;
 }
 
-// Converts declarative shadow roots only if the caller allows it. innerHTML
-// does not, and setHTMLUnsafe and parseHTMLUnsafe do.
+// Removes what `filter` does not keep from the tree under `parent`, and
+// returns the templates it lifted out of the element they were written in.
+function filterChildren(
+	parent: Node,
+	filter: MarkupFilter,
+	lifted = new Set<Node>(),
+): Set<Node> {
+	for (const node of getChildNodeArray(parent)) {
+		const judgment = judgeNode(filter, node);
+		if (judgment === "remove") {
+			removeNode(node, true);
+			continue;
+		}
+		filterChildren(node, filter, lifted);
+		if (implementsInterface(node, HTMLTemplateElement)) {
+			filterChildren(node.content, filter, lifted);
+		}
+		if (judgment === "replace") {
+			for (const child of getChildNodeArray(node)) {
+				if (implementsInterface(child, HTMLTemplateElement)) {
+					lifted.add(child);
+				}
+				removeNode(child, true);
+				insertNode(child, parent, node, true);
+			}
+			removeNode(node, true);
+		} else if (implementsInterface(node, Element)) {
+			for (const attributeSlots of [..._(node).attributeList]) {
+				const attribute = getObject(attributeSlots);
+				if (!keepsAttribute(filter, node, attribute)) {
+					removeAttributeNode(node, attribute);
+				}
+			}
+		}
+	}
+	joinChildText(parent);
+	return lifted;
+}
+
+// A parser that never saw what the filter removed makes one node of the
+// text around it.
+function joinChildText(parent: Node): void {
+	const children = getChildNodeArray(parent);
+	for (let index = 0; index < children.length; index++) {
+		const first = children[index];
+		if (getNodeType(first) !== TEXT_NODE) {
+			continue;
+		}
+		let data = "";
+		while (
+			index + 1 < children.length &&
+			getNodeType(children[index + 1]) === TEXT_NODE
+		) {
+			index++;
+			const text = children[index];
+			data += _((text as CharacterData)).data;
+			removeNode(text, true);
+		}
+		if (data !== "") {
+			const {length} = _((first as CharacterData)).data;
+			replaceData(first as CharacterData, length, 0, data);
+		}
+	}
+}
+
+function readMarkupFilter(
+	options: SetHTMLOptions | undefined,
+	safe: boolean,
+): MarkupFilter | null {
+	return createMarkupFilter(
+		toDictionary<SetHTMLOptions>(options, "The options").sanitizer,
+		safe,
+	);
+}
+
+// HTML's "filter and set HTML", for setHTML() and setHTMLUnsafe().
+function setMarkup(
+	target: Node,
+	context: Element,
+	html: string,
+	options: SetHTMLOptions | undefined,
+	safe: boolean,
+): void {
+	const {localName, namespace} = _(context);
+	if (
+		safe &&
+		localName === "script" &&
+		(namespace === HTML_NAMESPACE || namespace === SVG_NAMESPACE)
+	) {
+		return;
+	}
+	const fragment = parseHTMLFragment(
+		html,
+		context,
+		true,
+		readMarkupFilter(options, safe),
+		// A template's contents have no registry, and a shadow root its own.
+		implementsInterface(context, HTMLTemplateElement)
+			? null
+			: _(target).registry,
+	);
+	replaceAll(fragment, target);
+}
+
+// A declarative shadow root becomes one only if the caller allowed it.
+// innerHTML does not; setHTML, setHTMLUnsafe and their kin do.
+//
+// A sanitized parse builds its nodes in an inert document, with no custom
+// element registry, so an element the configuration drops loads nothing
+// and runs no constructor. What it keeps then moves to the context's.
 function parseHTMLFragment(
 	markup: string,
 	context: Element,
 	allowDeclarativeShadowRoots = false,
+	filter: MarkupFilter | null = null,
+	registry = _(context).registry,
 ): DocumentFragment {
-	const contextSlots = _(context);
-	const document = contextSlots.document;
-	const adapter = createTreeAdapter(document);
+	const document = _(context).document;
+	const adapter = createTreeAdapter(
+		filter === null ? document : getTemplateContentsOwner(document),
+	);
 	const outerRegistry = parseRegistry;
-	parseRegistry = contextSlots.registry;
+	parseRegistry = filter === null ? registry : null;
 	let parsed: DocumentFragment;
+	let lifted: ReadonlySet<Node> | undefined;
 	try {
 		parsed = Parse5.parseFragment(context as never, markup, {
 			treeAdapter: adapter as never,
@@ -28787,16 +28942,33 @@ function parseHTMLFragment(
 			),
 		}) as unknown as DocumentFragment;
 		adapter.finishParse();
+		if (filter !== null) {
+			lifted = filterChildren(parsed, filter);
+		}
 	} finally {
 		parseRegistry = outerRegistry;
+	}
+	if (filter !== null && registry !== null) {
+		associateRegistry(parsed, registry, []);
 	}
 	const fragment =
 		document.createDocumentFragment() as unknown as DocumentFragment;
 	for (const child of getChildNodeArray(parsed)) {
 		insertNode(child, fragment, null, true);
 	}
+	// Moving into the context's document gave each its registry.
+	if (filter !== null && registry === null) {
+		dropRegistry(fragment);
+	}
 	if (allowDeclarativeShadowRoots) {
-		attachDeclarativeShadowRoots(fragment);
+		attachDeclarativeShadowRoots(fragment, lifted);
+	}
+	if (filter !== null) {
+		for (const node of shadowIncludingInclusiveDescendants(fragment)) {
+			if (getNodeType(node) === ELEMENT_NODE) {
+				tryToUpgrade(node as Element);
+			}
+		}
 	}
 	return fragment;
 }
@@ -28840,11 +29012,12 @@ ceReactions(Element.prototype, [
 	"setAttributeNS",
 	"setAttributeNode",
 	"setAttributeNodeNS",
+	"setHTML",
 	"setHTMLUnsafe",
 	"slot",
 	"toggleAttribute",
 ]);
-ceReactions(ShadowRoot.prototype, ["innerHTML", "setHTMLUnsafe"]);
+ceReactions(ShadowRoot.prototype, ["innerHTML", "setHTML", "setHTMLUnsafe"]);
 ceReactions(HTMLSlotElement.prototype, ["assign", "name"]);
 ceReactions(DocumentFragment.prototype, [
 	"append",
