@@ -47,6 +47,19 @@ async function open(
 	return {terminal, dom};
 }
 
+// The fastest of three, so one slow run, a collection or a busy machine,
+// does not decide a comparison of two sizes.
+async function fastest(
+	time: (n: number) => Promise<number>,
+	n: number,
+): Promise<number> {
+	let best = Infinity;
+	for (let run = 0; run < 3; run++) {
+		best = Math.min(best, await time(n));
+	}
+	return best;
+}
+
 // A test of what something costs, which the match trace's own cost
 // drowns out.
 const timed = process.env.TERMDOM_TRACE ? test.skip : test;
@@ -937,19 +950,11 @@ timed(
 			await dom.dispose();
 			return elapsed;
 		};
-		// The fastest of three, so one slow run, a collection or a busy
-		// machine, does not decide it. Linear, four times the elements take
-		// three to four times as long; swapped, nine to thirteen.
-		const fastest = async (n: number): Promise<number> => {
-			let best = Infinity;
-			for (let run = 0; run < 3; run++) {
-				best = Math.min(best, await time(n));
-			}
-			return best;
-		};
+		// Linear, four times the elements take three to four times as long;
+		// swapped, nine to thirteen.
 		await time(250);
-		const small = await fastest(1000);
-		const large = await fastest(4000);
+		const small = await fastest(time, 1000);
+		const large = await fastest(time, 4000);
 		expect(large).toBeLessThan(small * 6 + 100);
 	},
 );
@@ -1018,8 +1023,8 @@ test("a sheet edit restyling every button in a run costs in proportion to how ma
 		return elapsed;
 	};
 	await time(250);
-	const small = await time(1000);
-	const large = await time(4000);
+	const small = await fastest(time, 1000);
+	const large = await fastest(time, 4000);
 	expect(large).toBeLessThan(small * 8 + 1000);
 });
 
