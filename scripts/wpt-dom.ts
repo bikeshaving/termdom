@@ -25,7 +25,7 @@ import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 import type {Document} from "../src/internal/dom.ts";
 import type * as DOM from "../src/internal/dom.ts";
-import {Event} from "../src/internal/dom/events.ts";
+import type * as Events from "../src/internal/dom/events.ts";
 import type * as TermDOM from "../src/index.ts";
 import type {TerminalTransport} from "../src/internal/exchange.ts";
 import {TESTDRIVER_VENDOR} from "./wpt-testdriver.ts";
@@ -48,6 +48,7 @@ type EngineModule = typeof TermDOM;
 
 interface Realm {
 	dom: DOMModule;
+	events: typeof Events;
 	termdom: EngineModule;
 }
 
@@ -61,7 +62,10 @@ async function freshRealm(): Promise<Realm> {
 	const dom = (await import(
 		`../src/internal/dom.ts?wpt=${generation}`,
 	)) as DOMModule;
-	return {dom, termdom};
+	const events = (await import(
+		`../src/internal/dom/events.ts?wpt=${generation}`,
+	)) as typeof Events;
+	return {dom, events, termdom};
 }
 
 interface MockTransport extends TerminalTransport {
@@ -990,7 +994,8 @@ async function runFile(file: string): Promise<Outcome> {
 		: source;
 	const url = `http://web-platform.test/${file}`;
 
-	const {dom, termdom} = await freshRealm();
+	const realm = await freshRealm();
+	const {termdom} = realm;
 	const transport = mockTransport();
 	let engine: InstanceType<EngineModule["TermDOM"]>;
 	try {
@@ -1011,20 +1016,16 @@ async function runFile(file: string): Promise<Outcome> {
 	}
 	await engine.attach();
 	try {
-		return await runMountedFile(dom, engine, transport, file, html);
+		return await runMountedFile(realm, engine, transport, file, html);
 	} finally {
 		engine.dispose();
 	}
 }
 
 /** Run one test file against its attached engine; the caller disposes. */
-async function runMountedFile(
-	dom: DOMModule,
-	engine: InstanceType<EngineModule["TermDOM"]>,
-	transport: MockTransport,
-	file: string,
-	html: string,
-): Promise<Outcome> {
+async function runMountedFile({dom, events}: Realm, engine: InstanceType<
+	EngineModule["TermDOM"]
+>, transport: MockTransport, file: string, html: string): Promise<Outcome> {
 	const document = engine.document as unknown as Document;
 
 	const sources: string[] = [];
@@ -1160,8 +1161,12 @@ async function runMountedFile(
 			// The engine runs no page scripts, so this harness runs them in the
 			// parser's place, and ends the parse as HTML does once they have
 			// run: DOMContentLoaded at the document, then load at the window.
-			document.dispatchEvent(new Event("DOMContentLoaded", {bubbles: true}));
-			(scope.dispatchEvent as (event: object) => boolean)(new Event("load"));
+			document.dispatchEvent(
+				new events.Event("DOMContentLoaded", {bubbles: true}),
+			);
+			(scope.dispatchEvent as (event: object) => boolean)(
+				new events.Event("load"),
+			);
 		} catch (error) {
 			return {
 				file,
