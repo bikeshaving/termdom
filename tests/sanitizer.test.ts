@@ -1,7 +1,7 @@
 /**
- * The HTML Sanitizer API: configurations and their validity, the methods
- * that change one, and what setHTML() and its kin let into the tree.
- * Many cases are from web-platform-tests' sanitizer-api suite.
+ * Tests for the HTML Sanitizer API: configs, the methods that modify them,
+ * and what setHTML() and related methods keep. Many cases come from
+ * web-platform-tests' sanitizer-api suite.
  */
 import {expect, test} from "@b9g/libuild/test";
 
@@ -16,7 +16,7 @@ const HTML = "http://www.w3.org/1999/xhtml";
 const SVG = "http://www.w3.org/2000/svg";
 const MATHML = "http://www.w3.org/1998/Math/MathML";
 
-// Everything a config leaves out is allowed, but for what is unsafe.
+// Allows everything except unsafe content.
 const OPEN = {comments: true, processingInstructions: []};
 
 function set(html: string, sanitizer?: unknown, context = "div"): string {
@@ -151,7 +151,7 @@ test("what a config leaves out is allowed by the unsafe methods alone", () => {
 	const config = {attributes: ["id"]};
 	expect(setUnsafe(html, config)).toBe(html);
 	expect(set(html, config)).toBe("<p id=\"a\">x</p>");
-	// A Sanitizer filled itself in when it was made.
+	// A Sanitizer fills in missing options when it's created.
 	expect(set(html, new Sanitizer(config))).toBe(html);
 });
 
@@ -168,7 +168,7 @@ test("the default configuration is the standard's", () => {
 	expect(config.javascriptURLs).toBe(false);
 	expect(config.processingInstructions).toEqual([]);
 	expect(new Sanitizer().removeUnsafe()).toBe(false);
-	// It stands as a configuration of its own.
+	// The output of get() is itself a valid config.
 	expect(new Sanitizer(config).get()).toEqual(config);
 });
 
@@ -423,7 +423,7 @@ test("comments and data attributes follow their flags", () => {
 	sanitizer.setComments(true);
 	sanitizer.setDataAttributes(true);
 	expect(set(html, sanitizer)).toBe(html);
-	// What surrounds something dropped is one text node.
+	// Text around removed nodes is merged.
 	const div = document.createElement("div");
 	div.setHTML("a<!--x-->b<script></script>c<img>d");
 	expect(div.childNodes.length).toBe(1);
@@ -455,7 +455,7 @@ test("a javascript: URL is dropped from what navigates to it", () => {
 		expect(setUnsafe(script, OPEN)).toBe(script);
 		expect(setUnsafe(script, {javascriptURLs: false})).not.toContain("alert");
 	}
-	// Nothing navigates to a data-href or a title.
+	// data-href and title don't navigate.
 	expect(set("<p title=\"javascript:x\"></p>"))
 		.toBe("<p title=\"javascript:x\"></p>");
 });
@@ -496,7 +496,7 @@ test("a replaced element's children go where it would have been", () => {
 	const config = {replaceWithChildrenElements: ["div", "table", "b"]};
 	expect(set("1<div>2<p>3</p>4</div>5", config)).toBe("12<p>3</p>45");
 	expect(set("<div><div>a</div></div>", config)).toBe("a");
-	// Foster parenting still runs, though the table is not in the tree.
+	// Foster parenting still happens even though the table is replaced.
 	expect(set("<table>a<tr><td>c</td></tr></table>", config))
 		.toBe("a<tbody><tr><td>c</td></tr></tbody>");
 	expect(set("<b>1<p>foo</b>bar", config)).toBe("1<p>foobar</p>");
@@ -729,7 +729,7 @@ test("a dropped embed, frame, image or style sheet starts nothing", async () => 
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(body.innerHTML).toBe("<p>x</p>");
 		expect(started).toEqual([]);
-		// The same markup starts them when nothing is dropped.
+		// The same markup does load them when nothing is removed.
 		body.setHTMLUnsafe(html, {sanitizer: {}});
 		body.querySelector("p").click();
 		await until(() => started.length >= 2);

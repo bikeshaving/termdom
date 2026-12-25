@@ -1,6 +1,6 @@
 /**
- * The HTML Sanitizer API (HTML §8.6): the Sanitizer interface, and what its
- * rules say of each parsed node and attribute.
+ * The HTML Sanitizer API (HTML §8.6): the Sanitizer interface, and the checks
+ * that decide which nodes and attributes to keep.
  */
 import {
 	GLOBAL_EVENT_HANDLERS,
@@ -23,7 +23,10 @@ import {
 } from "../tree.ts";
 import {seal} from "../webidl.ts";
 
-/** An element's or attribute's name, or a processing instruction's target. */
+/**
+ * The name of an element or attribute, or the target of a processing
+ * instruction.
+ */
 interface Name {
 	key: string;
 	name: string;
@@ -32,23 +35,23 @@ interface Name {
 
 type Names = Map<string, Name>;
 
-/** An element, with the attributes it alone allows or removes. */
+/** An element, with its own attribute allow and remove lists. */
 interface ElementName extends Name {
 	attributes: Names | null;
 	removeAttributes: Names | null;
 }
 
-/** Names that are the only ones allowed, or the only ones removed. */
+/** An allow list or a remove list. */
 interface List<T extends Name = Name> {
 	allow: boolean;
 	names: Map<string, T>;
 }
 
-/** What a SanitizerConfig says, read and checked. */
+/** A parsed and validated SanitizerConfig. */
 interface Rules {
 	elements: List<Name | ElementName>;
 
-	/** The elements replaced with their children, null until one is named. */
+	/** Elements to replace with their children, or null if there are none. */
 	replaced: Names | null;
 	attributes: List;
 	processingInstructions: List;
@@ -57,7 +60,7 @@ interface Rules {
 	javascriptURLs: boolean;
 }
 
-/** lib.dom's, with the members HTML has added since. */
+/** lib.dom's SanitizerConfig, plus newer members. */
 interface SanitizerConfig extends globalThis.SanitizerConfig {
 	processingInstructions?: SanitizerPI[];
 	removeProcessingInstructions?: SanitizerPI[];
@@ -66,15 +69,15 @@ interface SanitizerConfig extends globalThis.SanitizerConfig {
 
 type SanitizerPI = string | {target: string};
 
-/** The options of the methods that parse markup, safe and unsafe alike. */
+/** Options for setHTML(), setHTMLUnsafe() and the other parsing methods. */
 export interface SetHTMLOptions {
 	sanitizer?: globalThis.Sanitizer |
 		SanitizerConfig |
 		globalThis.SanitizerPresets;
 }
 
-// Each element HTML lets through by default, followed by the attributes it
-// lets through on that element alone.
+// The elements allowed by default, each followed by the attributes allowed
+// only on it.
 const DEFAULT_ELEMENTS: ReadonlyArray<[string, readonly string[]]> = [
 	[
 		HTML_NAMESPACE,
@@ -228,7 +231,7 @@ const DEFAULT_ATTRIBUTES =
 	"text-rendering transform transform-origin unicode-bidi vector-effect " +
 	"visibility white-space word-spacing writing-mode";
 
-// What removeUnsafe() removes, and a safe parse drops whatever its rules.
+// The elements removeUnsafe() and safe parsing always remove.
 const UNSAFE_ELEMENTS: Names = new Map([
 	...splitNames("base embed frame iframe object script", HTML_NAMESPACE),
 	...splitNames("script use", SVG_NAMESPACE),
@@ -244,7 +247,8 @@ const NON_REPLACEABLE_ELEMENTS: Names = new Map([
 	...splitNames("math", MATHML_NAMESPACE),
 ]);
 
-// The elements each attribute navigates from, besides href on all of MathML.
+// Which elements each attribute can navigate from. href also navigates from
+// any MathML element.
 const NAVIGATING_ELEMENTS: ReadonlyMap<string, Names> = new Map([
 	[
 		getKey("href", null),
@@ -295,12 +299,14 @@ function isDataAttribute({name, namespace}: Name): boolean {
 	return namespace === null && /^data-[^A-Z\0\t\n\f\r />=]+$/.test(name);
 }
 
-/** The elements that have attributes of their own. */
+/**
+ * The elements in the allow list, which can have their own attribute lists.
+ */
 function listElementNames({elements}: Rules): ElementName[] {
 	return elements.allow ? [...elements.names.values()] as ElementName[] : [];
 }
 
-/** Has `list` allow `name` or not, and returns whether that changed it. */
+/** Allows or disallows `name` in `list`. Returns whether the list changed. */
 function setAllowed<T extends Name>(
 	list: List<T>,
 	name: T,
@@ -355,8 +361,7 @@ function createDefaultRules(): Rules {
 	};
 }
 
-// What the methods sanitize by when a page gives them no sanitizer. No
-// script can reach it.
+// The rules used when no sanitizer is passed. Not exposed to scripts.
 const DEFAULT_RULES = createDefaultRules();
 
 // ---------------------------------------------------------------------------
@@ -373,7 +378,7 @@ function isObject(value: unknown): value is object {
 		typeof value === "function";
 }
 
-/** Reads a string, or the member of a dictionary that stands for it. */
+/** Reads a name given as a string or as a dictionary. */
 function readName(
 	value: unknown,
 	namespace: string | null,
@@ -437,8 +442,8 @@ function readElement(value: unknown, allowsRepeats = false): ElementName {
 }
 
 /**
- * Reads the Sanitizer constructor's argument, or a `sanitizer` option. What
- * a config leaves out is allowed only when `permissive`.
+ * Parses the Sanitizer constructor's argument or a `sanitizer` option. If
+ * `permissive`, anything the config doesn't mention is allowed.
  */
 function readRules(value: unknown, permissive: boolean): Rules {
 	if (value === undefined || (value !== null && !isObject(value))) {
@@ -507,7 +512,7 @@ function readRules(value: unknown, permissive: boolean): Rules {
 	return rules;
 }
 
-/** Throws if two lists speak of the same thing. */
+/** Throws if two lists conflict. */
 function checkRules(rules: Rules): void {
 	const {attributes, dataAttributes, replaced} = rules;
 	if (replaced !== null) {
@@ -647,7 +652,7 @@ export class Sanitizer implements globalThis.Sanitizer {
 		if (!elements.allow) {
 			return setAllowed(elements, element, true) || wasReplaced;
 		}
-		// What the lists for every element already decide is left to them.
+		// Drop attributes that the global lists already cover.
 		element.attributes &&= filterNames(
 			element.attributes,
 			(name) =>
@@ -770,13 +775,16 @@ declareSealedRoot(Sanitizer);
 // ---------------------------------------------------------------------------
 // Judging what was parsed.
 
-/** What a parse keeps. A safe one keeps nothing unsafe, whatever the rules. */
+/**
+ * The rules for one parse. If `safe`, unsafe content is removed even if the
+ * rules allow it.
+ */
 export interface MarkupFilter {
 	rules: Rules;
 	safe: boolean;
 }
 
-/** The filter a `sanitizer` option asks for, or null for none. */
+/** Creates the filter for a `sanitizer` option, or null for no filtering. */
 export function createMarkupFilter(
 	sanitizer: unknown,
 	safe: boolean,
@@ -850,7 +858,10 @@ export function keepsAttribute(
 			localName.startsWith("data-"));
 }
 
-/** Whether an attribute is a javascript: URL, or animates one into place. */
+/**
+ * Whether an attribute is a javascript: URL, or an animation that could set
+ * one.
+ */
 function runsScript(
 	elementKey: string,
 	elementNamespace: string | null,

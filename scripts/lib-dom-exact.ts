@@ -645,8 +645,7 @@ type MappedMemberDrift<A, B> = [A] extends [Fn]
 			: true
 		: true
 	: Identical<ToPlatform<A>, B> extends true ? false : true;
-// Members a current standard gives parameters this TypeScript's lib.dom
-// does not have yet: setHTMLUnsafe's options.
+// Methods with newer parameters than this TypeScript's lib.dom has.
 type AheadOfLibDOM = "setHTMLUnsafe";
 export type Drift<C, G, Allowed extends string = never> = Exclude<
 	{

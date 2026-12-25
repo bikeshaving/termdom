@@ -5928,7 +5928,7 @@ export class Element extends Node implements globalThis.Element {
 		if (namespace === null && localName === "form") {
 			resetTheFormOwner(getOwner(this));
 		}
-		// A form attribute finds its form by id only in these trees.
+		// The form attribute only applies in a document or shadow tree.
 		if (namespace === null && localName === "id") {
 			const root = getRoot(getOwner(this));
 			if (getNodeType(root) === DOCUMENT_NODE || isShadowRoot(root)) {
@@ -8051,8 +8051,8 @@ const LIFECYCLE_CALLBACK_NAMES = [
 	"attributeChangedCallback",
 ];
 
-// Whether any registry ever defined a form-associated element. The walks
-// that report a change of form or of disabledness are for those alone.
+// Set once a form-associated element is defined. Until then nothing needs to
+// walk the tree to report form or disabled changes.
 let hasFormAssociatedCustom = false;
 
 const FORM_CALLBACK_NAMES = [
@@ -10020,7 +10020,7 @@ export class HTMLButtonElement extends HTMLElement {
 	declare formNoValidate: globalThis.HTMLButtonElement["formNoValidate"];
 	declare formTarget: globalThis.HTMLButtonElement["formTarget"];
 	declare popoverTargetAction: globalThis.HTMLButtonElement["popoverTargetAction"];
-	// Installed from the element table and read by the algorithms below.
+	// Installed from the reflection table.
 	declare type: "submit" | "reset" | "button";
 
 	get form(): HTMLFormElement | null {
@@ -15185,7 +15185,8 @@ export function moveRangeThumb(
 		return false;
 	}
 	const track = _(element).extra.sliderFill?.parentElement;
-	// The point is where the pointer was on the frame painted.
+	// The pointer's position refers to the last painted frame, so measure
+	// against that.
 	const layout = _maybe(getAttachedDocument(element))?.extra.layout;
 	const rect = track
 		? layout?.readAsPainted(() => layout.getRect(track))
@@ -21773,7 +21774,6 @@ export class Document extends Node implements globalThis.Document {
 	declare onpointerlockerror: globalThis.Document["onpointerlockerror"];
 	declare onreadystatechange: globalThis.Document["onreadystatechange"];
 	declare onvisibilitychange: globalThis.Document["onvisibilitychange"];
-	// Installed on the prototype, where the engine that implements them is.
 
 	constructor(...args: ConstructorParameters<typeof Node>) {
 		super(...args);
@@ -28652,14 +28652,14 @@ function dropRegistry(node: Node): void {
 	}
 }
 
-// The HTML parser attaches a shadow root as soon as it sees a template
-// whose shadowrootmode names a mode. parse5 has no such step, so the
-// templates land as templates and this walk converts them afterwards. It
-// goes depth-first over the given tree and then over each shadow tree it
-// creates, which reaches a nested declarative root. A template whose
-// parent cannot host a shadow tree, or already hosts one, stays a
-// template, which is the parser's own error handling. So does one that
-// sanitizing `lifted` out of its parent.
+// The HTML parser attaches a shadow root as soon as it sees a template whose
+// shadowrootmode names a mode. parse5 has no such step, so the templates land
+// as templates and this walk converts them afterwards. It goes depth-first
+// over the given tree and then over each shadow tree it creates, which
+// reaches a nested declarative root. A template whose parent cannot host a
+// shadow tree, or already hosts one, stays a template, which is the parser's
+// own error handling. Templates in `lifted`, which sanitizing moved, also
+// stay templates.
 function attachDeclarativeShadowRoots(
 	root: Node,
 	lifted: ReadonlySet<Node> = new Set(),
@@ -28809,8 +28809,9 @@ export function parseHTMLDocument(
 	return document;
 }
 
-// Removes what `filter` does not keep from the tree under `parent`, and
-// returns the templates it lifted out of the element they were written in.
+// Removes the nodes and attributes `filter` rejects from under `parent`.
+// Returns the templates that moved up when their parent was replaced with its
+// children.
 function filterChildren(
 	parent: Node,
 	filter: MarkupFilter,
@@ -28848,8 +28849,7 @@ function filterChildren(
 	return lifted;
 }
 
-// A parser that never saw what the filter removed makes one node of the
-// text around it.
+// Merges adjacent text nodes, as if the removed nodes were never there.
 function joinChildText(parent: Node): void {
 	const children = getChildNodeArray(parent);
 	for (let index = 0; index < children.length; index++) {
@@ -28905,7 +28905,7 @@ function setMarkup(
 		context,
 		true,
 		readMarkupFilter(options, safe),
-		// A template's contents have no registry, and a shadow root its own.
+		// Template contents have no registry. Shadow roots have their own.
 		implementsInterface(context, HTMLTemplateElement)
 			? null
 			: _(target).registry,
@@ -28913,12 +28913,12 @@ function setMarkup(
 	replaceAll(fragment, target);
 }
 
-// A declarative shadow root becomes one only if the caller allowed it.
-// innerHTML does not; setHTML, setHTMLUnsafe and their kin do.
+// Declarative shadow roots are only created if the caller allows them.
+// innerHTML doesn't. setHTML and setHTMLUnsafe do.
 //
-// A sanitized parse builds its nodes in an inert document, with no custom
-// element registry, so an element the configuration drops loads nothing
-// and runs no constructor. What it keeps then moves to the context's.
+// When sanitizing, the markup is parsed into an inert document with no custom
+// element registry, so removed elements never load anything or run
+// constructors. The remaining nodes are then moved to the context's document.
 function parseHTMLFragment(
 	markup: string,
 	context: Element,
@@ -28956,7 +28956,7 @@ function parseHTMLFragment(
 	for (const child of getChildNodeArray(parsed)) {
 		insertNode(child, fragment, null, true);
 	}
-	// Moving into the context's document gave each its registry.
+	// Inserting the nodes set their registry, but here they should have none.
 	if (filter !== null && registry === null) {
 		dropRegistry(fragment);
 	}
