@@ -81,9 +81,8 @@ export interface LiveList {
 	readonly [internals]: LiveListSlots;
 }
 
-// The methods every live list shares. It is never in a prototype chain,
-// where a page would see it: shareMethods() copies its methods onto each
-// list interface.
+// The methods shared by every live list. shareMethods() copies them onto each
+// list interface, so that pages don't see this class in a prototype chain.
 export abstract class LiveList implements LiveCollection {
 	abstract _listMembers(): Node[];
 
@@ -91,9 +90,9 @@ export abstract class LiveList implements LiveCollection {
 		return null;
 	}
 
-	// The members the changed nodes carry, if the collection can determine
-	// that from those nodes alone and knows its named properties did not
-	// move. Null if the list has to be recomputed to find out.
+	// Returns the list members among the changed nodes. Returns null if the
+	// list has to be recomputed, because the nodes alone don't determine the
+	// members or because named properties may have changed.
 	_changedMembers(
 		this: Slots<LiveList>,
 		changed: readonly Node[],
@@ -111,8 +110,8 @@ export abstract class LiveList implements LiveCollection {
 		return members;
 	}
 
-	// The list cannot tell its members moved, because a splice moves them
-	// within the one array the collection holds.
+	// Called when the list's members change. Splicing changes the items array
+	// in place, so comparing arrays wouldn't detect it.
 	_membersMoved(): void {}
 
 	_sync(this: Slots<LiveList>): void {
@@ -127,15 +126,13 @@ export abstract class LiveList implements LiveCollection {
 		recomputeList(getOwner(this));
 	}
 
-	// A collection over one node's children is unaffected by a change to
-	// some other node's children. A collection that can tell what the changed
-	// nodes carry is unaffected if they carry none of its members. In both
-	// cases the list stays. Members the change carried are spliced in or out
-	// if the collection can place them, which costs proportional to what
-	// moved rather than the tree size. Otherwise the list is recomputed,
-	// except for a document-wide list, which is dropped and recomputed on the
-	// next read, because a document sees far more changes than reads of such
-	// a list.
+	// Updates the list after children are added or removed. A document-wide
+	// list is dropped and recomputed on the next read, because a document
+	// changes far more often than such a list is read. A list over one node's
+	// children ignores changes to other nodes. Otherwise, if the changed nodes
+	// determine the affected members, those are spliced in or out, at a cost
+	// proportional to the change and not to the tree. If not, the list is
+	// recomputed.
 	_childrenChangedSteps(
 		this: Slots<LiveList>,
 		point: Node,
@@ -181,14 +178,12 @@ export abstract class LiveList implements LiveCollection {
 	}
 }
 
-// The fields a live list starts with. Each list interface calls this
-// where it would call a base class constructor. childMember: the list
-// draws only from the owner's direct children, so a change anywhere
-// deeper in the owner's tree leaves it untouched, and the children a
-// change carries are exactly the members it carries. watched: the
-// attribute the list reads, `ANY_ATTRIBUTE` if it reads any, null if
-// none. wide: the members come from anywhere in the document rather
-// than from under the owner.
+// Initializes a live list's fields. List interfaces call this in place of a
+// base class constructor. childMember: set if the list only holds direct
+// children of the owner that pass this test, so changes deeper in the tree
+// don't affect it. watched: the attribute the list reads, `ANY_ATTRIBUTE` for
+// any, null for none. wide: members can be anywhere in the document, not only
+// under the owner.
 export function initLiveList(
 	list: LiveList,
 	live: boolean,
@@ -210,8 +205,8 @@ export function initLiveList(
 	listSlots.documentWide = wide;
 }
 
-// The own properties stay defined. An index reads through to the list
-// the next read computes, and that read fixes the count.
+// Marks the list for recomputing on the next read. Index properties stay
+// defined until then, and read through to the recomputed list.
 function dropList(list: LiveList): void {
 	const listSlots = _(list);
 	if (!listSlots.exact) {
@@ -229,12 +224,11 @@ function recomputeList(list: LiveList): void {
 	defineListProperties(list);
 }
 
-// Returns whether the members' position could be determined from the
-// change alone. Arriving members go where the sibling they were placed
-// before is. Members placed last among their parent's children go after
-// every member the list holds, as long as the last of those is under that
-// parent. Any other case requires asking the tree. Leaving members are
-// contiguous, so finding the first locates the run.
+// Splices members in or out. Returns false if their position can't be
+// determined from the change alone. Added members go before their next
+// sibling. If they were added last under their parent, they go at the end, as
+// long as the list's last member is under that parent. Removed members are
+// contiguous, so finding the first locates them all.
 function splice(
 	list: LiveList,
 	point: Node,
@@ -295,9 +289,8 @@ function defineIndices(list: LiveList, length: number): void {
 	for (let index = listSlots.defined; index < length; index++) {
 		const at = index;
 		Object.defineProperty(indexed, at, {
-			// Calls the recompute through the captured method, not through the
-			// prototype. A caller may replace the prototype, and an indexed
-			// property must survive that.
+			// Calls ensureList directly instead of through the prototype, which a
+			// page may have replaced.
 			get(): unknown {
 				return ensureList(list)[at] ?? undefined;
 			},
@@ -350,8 +343,9 @@ export function defineListProperties(list: LiveList): void {
 	}
 }
 
-// The indices a collection defines are observable without reading it, so
-// this runs when the collection is created rather than on first read.
+// Returns the list's members, registering the list for changes and
+// recomputing it if needed. Also called when a collection is created, because
+// a page can see its indices without reading it.
 export function ensureList(list: LiveList): Node[] {
 	const listSlots = _(list);
 	if (!listSlots.live) {

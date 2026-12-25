@@ -298,7 +298,8 @@ import {
 	seal,
 } from "./webidl.ts";
 
-// A document nothing draws has no cascade, and its elements no values.
+// Returns "" for a document that isn't being rendered, since it has no
+// cascade.
 function getComputedValue(element: Element, property: string): string {
 	const attached = getAttachedDocument(element);
 	return attached === undefined
@@ -318,9 +319,9 @@ function getBoxModel(element: Element): CSSValues.BoxModel | undefined {
 	);
 }
 
-// Safe to call more than once, and synchronous: the shadow tree exists
-// when this returns. A control that was removed and re-inserted keeps its
-// tree and only updates the state it missed.
+// Synchronous and safe to call more than once. The shadow tree exists when
+// this returns. A control that was removed and re-inserted keeps its tree and
+// only updates the state it missed.
 function ensureUAShadowTree(element: globalThis.Element): void {
 	_(element as Element)._ensureUAShadowTree?.();
 }
@@ -367,9 +368,9 @@ export function setUASelection(
 	_(control as Element)._setUASelection!(start, end, direction);
 }
 
-// The pseudo-classes that read a control's state rather than its
-// attributes, each with its bit in a snapshot of what an element matches.
-// :autofill and :blank match nothing here, so they never change.
+// The pseudo-classes that depend on a control's state rather than its
+// attributes, each with its bit in an element's state snapshot. :autofill and
+// :blank never match here, so they are left out.
 const CONTROL_STATE_BITS: ReadonlyArray<[string, number]> = [
 	["checked", 1],
 	["indeterminate", 2],
@@ -424,13 +425,13 @@ function reportControlStates(element: Element): void {
 	);
 }
 
-// A control's own state changed: checkedness, its value, what is
-// selected. Its shadow tree redraws, and the rules that read that state
-// are told, since no mutation record says so.
+// Called when a control's own state changes: its checkedness, value or
+// selection. Updates its shadow tree and restyles for the pseudo-classes that
+// changed, since no mutation record reports this.
 function syncUAShadowTree(element: Element): void {
 	_(element)._syncUAShadowTree?.();
-	// A form and every fieldset around the control are :valid or :invalid
-	// by what they hold, so they are told as well.
+	// The validity of a form or fieldset depends on the controls in it, so
+	// their states are reported too.
 	reportAsOneChange(element, () => {
 		reportControlStates(element);
 		for (const owner of getValidityOwners(element)) {
@@ -485,19 +486,18 @@ function getSelectionFocus(element: globalThis.Element): number | null {
 }
 
 /**
- * The value offset under a document-space point in a text control. Accounts
- * for cell widths and clamps to the nearest offset, so a drag that leaves
- * the text control still resolves. That matches browsers: a selection started in
- * a text control belongs to the text control until release.
+ * Returns the value offset at a document-space point in a text control.
+ * Accounts for cell widths and clamps to the nearest offset, so a drag that
+ * leaves the control still resolves. As in browsers, a selection started in a
+ * text control stays in it until release.
  */
 export function getTextControlCaretOffset(
 	element: globalThis.Element,
 	x: number,
 	y: number,
 ): number | null {
-	// Measure against the value's own text. For a password text control that
-	// text is the bullets, which is what was painted, so that is what the point
-	// lands on.
+	// Measure against the rendered text. For a password input that is the
+	// bullets.
 	const valueText = getTextControlValueText(element);
 	if (!valueText) {
 		return null;
@@ -506,7 +506,8 @@ export function getTextControlCaretOffset(
 	if (attached === undefined) {
 		return null;
 	}
-	// The point is where the pointer was on the frame painted.
+	// Hit test against the last painted layout, since that is what the user
+	// pointed at.
 	const layout = _(attached).extra.layout;
 	const found = layout.readAsPainted(() =>
 		layout.caretPositionFromPoint(x, y, valueText, true),
@@ -567,10 +568,9 @@ export function getTextControlSelectionRange(
 }
 
 /**
- * Keep the focused single-line input's caret inside its box by setting
- * scrollLeft on the value part. Layout reads scrollLeft live, so this
- * causes no relayout. Measured in cells. Recomputed every frame as derived
- * state.
+ * Keeps the focused single-line input's caret inside its box by setting
+ * scrollLeft, in cells, on the value part. Layout reads scrollLeft live, so
+ * this causes no relayout. Recomputed every frame.
  */
 export function revealTextControlCaret(document: globalThis.Document): void {
 	const active = document.activeElement;
@@ -596,7 +596,8 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	}
 
 	const shown = valueText.data;
-	// Seed from the current scrollLeft so a settled window doesn't jitter.
+	// Start from the current scrollLeft so the text doesn't jitter when nothing
+	// changed.
 	const currentScroll = Math.max(
 		0,
 		Math.round(getScrollOffset(valueSpan, "left")),
@@ -606,14 +607,13 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 		acc += getStringWidth(shown[scrollOffset]);
 		scrollOffset++;
 	}
-	// The caret offset is in the value text's own offsets, the same text
-	// `shown` was read from.
+	// The caret offset indexes the same text as `shown`.
 	const cursor = getSelectionFocus(active);
 	if (cursor === null) {
 		return;
 	}
-	// Keep the caret's cell in the box, then pull back when a deletion left
-	// slack.
+	// Keep the caret's cell in the box, then scroll back if a deletion left
+	// empty space at the end.
 	if (cursor < scrollOffset) {
 		scrollOffset = cursor;
 	}
@@ -639,12 +639,11 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	}
 }
 
-// Per spec a form control's selection is invisible to getSelection(), so
-// this is the only way to measure it. The range belongs to the document
-// and is valid until the next selection read. Null when the selection is
-// collapsed, since there is nothing to highlight. Offsets are clamped
-// into the text, so a selection recorded against a longer value still
-// measures.
+// Per spec a form control's selection is invisible to getSelection(), so this
+// is the only way to measure it. The document reuses one range, so the result
+// is valid until the next call. Returns null when the selection is collapsed,
+// since there is nothing to highlight. Offsets are clamped to the text, in
+// case the selection was recorded against a longer value.
 function getTextSelectionRange(
 	control: HTMLInputElement | HTMLTextAreaElement,
 	valueText: globalThis.Text | null,
@@ -667,12 +666,14 @@ function getTextSelectionRange(
 	return range;
 }
 
-/** A node's document, as the tree-building code below needs it. */
+/**
+ * Returns a node's document, typed as the tree-building code below needs it.
+ */
 function getUADocument(node: globalThis.Node): globalThis.Document {
 	return getOwnerDocument((node as Node)) as unknown as globalThis.Document;
 }
 
-/** A textControl's value and selection after an editing key. */
+/** A text control's value and selection after an editing key. */
 export interface TextControlEditResult {
 	value: string;
 	start: number;
@@ -680,7 +681,8 @@ export interface TextControlEditResult {
 	direction: "forward" | "backward" | "none";
 }
 
-// The inputType of a key's edit, the name Input Events gives it.
+// Returns the Input Events inputType for an editing key, or "" for a key that
+// doesn't edit.
 function getKeyInputType(
 	key: string,
 	ctrlKey: boolean,
@@ -722,7 +724,7 @@ function setUserValidity(element: Element, value: boolean): void {
 	stateChanged(element, ["user-valid", "user-invalid"]);
 }
 
-/** A user's change to a control, announced: user validity, then change. */
+/** Sets user validity and fires change after a user changes a control. */
 function dispatchUserChange(control: Element): void {
 	setUserValidity(control, true);
 	dispatch(
@@ -731,7 +733,8 @@ function dispatchUserChange(control: Element): void {
 	);
 }
 
-// Focus leaving a text control the user edited commits the edit.
+// Fires change if the user edited the text control. Called when it loses
+// focus.
 function commitTextControl(element: Element | null): void {
 	if (element === null || !_(element).editedSinceChange) {
 		return;
@@ -740,9 +743,9 @@ function commitTextControl(element: Element | null): void {
 	dispatchUserChange(element);
 }
 
-// What an edit was, for its input events. An insertion's beforeinput has
-// already been dispatched by the time it is applied, since that event is
-// what asked for it. Any other edit asks here first.
+// Describes an edit for its input events. `asked` is true for an insertion,
+// whose beforeinput has already been dispatched. Any other edit dispatches
+// beforeinput before it is applied.
 interface TextControlEditKind {
 	inputType: string;
 	data?: string | null;
@@ -826,16 +829,19 @@ function addPart(
 	return span;
 }
 
-// Where sequential focus navigation resumes after the focused element
-// left the tree: its tab index, and the place in its parent it left from
-// (HTML's sequential focus navigation starting point).
+// Where Tab resumes after the focused element is removed from the tree: its
+// tab index and its former position in its parent (HTML's sequential focus
+// navigation starting point).
 export interface FocusStartingPoint {
 	tabIndex: number;
 	parent: Node;
 	next: Node | null;
 }
 
-/** The starting point a removal left, consumed by the Tab that uses it. */
+/**
+ * Returns the starting point left by a removal and clears it, so only one Tab
+ * uses it.
+ */
 export function takeFocusStartingPoint(
 	document: globalThis.Document,
 ): FocusStartingPoint | null {
@@ -872,10 +878,10 @@ function observeOptionList(select: Element): void {
 	});
 }
 
-// The root is registered with the cascade BEFORE it is populated, so
-// populating it is the invalidation that swaps in the new composed tree.
-// The tree has no stylesheet of its own: the UA sheet styles it through
-// ::part() and the pseudo-elements that reach a control's parts.
+// The root is registered with the cascade BEFORE it is populated, so that
+// populating it invalidates the old composed tree. The tree has no stylesheet
+// of its own. The UA sheet styles it through ::part() and the pseudo-elements
+// for a control's parts.
 function buildUAShadowTree(
 	host: Element,
 	attached: AttachedDocument,
@@ -1071,8 +1077,9 @@ function validateAndExtract(
 
 const mirroredEventTypes: object[] = [];
 
-// A subclass that extends the runtime's class takes Event's members and
-// slots as if it extended Event, and passes instanceof Event.
+// Makes a class that extends the runtime's Event class behave as if it
+// extended ours: copies Event's members and slots onto it and makes
+// instanceof Event true for its instances.
 function mirrorEvent(type: {prototype: object}): void {
 	if (Object.getPrototypeOf(type) === Event) {
 		return;
@@ -1126,8 +1133,9 @@ interface NavigateEventSlots extends EventSlots {
 	navigateInfo: unknown;
 	hasUAVisualTransition: boolean;
 	sourceElement: Element | null;
-	// What intercept() asked for. Only an event the engine fires has a
-	// navigation to intercept, and the controller its signal is from.
+	// The state behind intercept(). These two are set only on an event the
+	// engine fires: the navigation it belongs to, and the controller of its
+	// signal.
 	navigateNavigation: Navigation | null;
 	navigateController: globalThis.AbortController | null;
 	interception: "none" | "intercepted" | "committed" | "scrolled" | "finished";
@@ -1220,7 +1228,7 @@ export class NavigateEvent extends Event {
 		return _(this).sourceElement;
 	}
 
-	// The navigation goes on as a same-document one, which commits once the
+	// Turns the navigation into a same-document one. It commits once the
 	// listeners return and finishes once the handler's promise settles.
 	intercept(options: globalThis.NavigationInterceptOptions = {}): void {
 		const init = toDictionary<globalThis.NavigationInterceptOptions>(
@@ -1253,8 +1261,8 @@ export class NavigateEvent extends Event {
 		}
 	}
 
-	// Scrolls as the navigation would once it finished, while its handler
-	// still runs.
+	// Does the navigation's scrolling now, while its handler is still running,
+	// instead of when it finishes.
 	scroll(): void {
 		checkNavigateEvent(this);
 		if (_(this).interception !== "committed") {
@@ -1300,8 +1308,8 @@ export interface NavigationCurrentEntryChangeEvent {
 }
 
 /**
- * Fired at window.navigation when its current entry changes, with the
- * entry it was. updateCurrentEntry() changes it with no navigation type.
+ * Fired at window.navigation when its current entry changes. `from` is the
+ * previous entry. updateCurrentEntry() fires it with a null navigationType.
  */
 export class NavigationCurrentEntryChangeEvent extends Event {
 	constructor(
@@ -1336,9 +1344,8 @@ export class NavigationCurrentEntryChangeEvent extends Event {
 export const MOUSE_POINTER_ID = 1;
 
 /**
- * Put a transfer into the read-only mode `paste` gives its listeners.
- * Listeners can read the text but cannot change the clipboard through the
- * event.
+ * Makes a transfer read-only, as it is for `paste` listeners. They can read
+ * the text but cannot change the clipboard through the event.
  */
 export function lockDataTransfer(transfer: DataTransfer): void {
 	_(transfer).transferMode = "readonly";
@@ -1389,10 +1396,10 @@ function getEventHandlerMap(
 // non-callable object is stored and throws when the event arrives.
 type EventHandlerValue = ((event: Event) => unknown) | object;
 
-// The listener is registered on the first non-null assignment and stays
-// registered, which fixes the handler's position among listeners added
-// around it. Reassigning `onclick` changes what runs, never when. A null
-// assignment removes it, so a later assignment goes to the end.
+// The listener is registered on the first non-null assignment, which fixes
+// the handler's position among the target's other listeners. Reassigning
+// `onclick` keeps that position. Assigning null removes the listener, so a
+// later assignment goes to the end.
 export interface EventHandlerRecord {
 	value: EventHandlerValue | null;
 	listener: Listener | null;
@@ -1452,9 +1459,8 @@ function setEventHandler(
 	created.listener = registerHandlerListener(target, type, created);
 }
 
-// Writes the list directly, as the spec's "add an event listener" does.
-// Setting a handler is not an addEventListener call and does not go
-// through one.
+// Adds to the listener list directly, as the spec's "add an event listener"
+// does, rather than calling addEventListener.
 function registerHandlerListener(
 	target: EventTarget,
 	type: string,
@@ -1537,8 +1543,8 @@ const PREFIXED_HANDLER_TYPES = new Map([
 	["onwebkittransitionend", "webkitTransitionEnd"],
 ]);
 
-// Per spec a handler IS a listener. It goes through the same listener
-// list as any other, so dispatch order and dedup are the same.
+// Per spec a handler is a listener. It is kept in the same listener list as
+// any other, so it runs in registration order.
 function installEventHandler(prototype: object, name: string): void {
 	const type = PREFIXED_HANDLER_TYPES.get(name) ?? name.slice(2);
 	Object.defineProperty(prototype, name, {
@@ -1553,12 +1559,11 @@ function installEventHandler(prototype: object, name: string): void {
 	});
 }
 
-// An event handler content attribute (`onclick="..."`) holds its source
-// until the handler is first read or fired, when it compiles to a function
-// taking `event` with the element as `this`. Markup the app hands the
-// engine is the app's, as a page's markup is the page's: a handler in it
-// runs, and untrusted markup is the app's to sanitize first. One that
-// does not compile reports its error and leaves the handler null.
+// An event handler content attribute (`onclick="..."`) keeps its source until
+// the handler is first read or fired. It then compiles to a function that
+// takes `event` and has the element as `this`. Handlers in the app's own
+// markup run, so the app must sanitize untrusted markup first. A handler that
+// does not compile reports its error and becomes null.
 class UncompiledHandler {
 	readonly source: string;
 	readonly element: Element;
@@ -1569,8 +1574,8 @@ class UncompiledHandler {
 	}
 }
 
-// Set on a body or frameset, these are stored on its window and read
-// back from it.
+// Handlers that are stored on the window when set on a body or frameset, and
+// read back from it.
 const FORWARDED_BODY_EVENT_HANDLERS: readonly string[] = [
 	"onblur",
 	"onerror",
@@ -1588,22 +1593,22 @@ const HANDLER_ATTRIBUTES: ReadonlySet<string> = new Set([
 const FORWARDED_HANDLER_ATTRIBUTES: ReadonlySet<string> =
 	new Set(FORWARDED_BODY_EVENT_HANDLERS);
 
-// Scripting is enabled for a document only while it has a browsing
-// context, i.e. a window (its default view), and the embedder asked for
-// scripting. Handler attributes run with the host's full powers, so a page
-// made without `scripting: "enabled"` never runs them. The documents an author
-// builds through the DOM -- a DOMParser result, createHTMLDocument, the
-// contents of a <template> -- have no window, and an iframe's content
-// document, which has one where it has a realm, is never a scripted
-// document, so their markup is inert: `new Function` is never called for a handler
-// content attribute in them, and the attribute reflects as null. This is
-// the guarantee HTML sanitizers such as DOMPurify rely on when they parse
-// hostile markup into an inert document, measure it, and strip the
-// handlers before any tree they produced is ever adopted into a live,
-// scripted document. Without the gate a UA-dispatched event (a <details
-// open> toggle, an <iframe> load) compiles and runs the attribute's
-// source during that inert pass, turning sanitization itself into
-// execution.
+// Whether scripting is enabled for a document: it has a window (its default
+// view) and the embedder asked for scripting. Handler attributes run with the
+// host's full powers, so a page made without `scripting: "enabled"` never
+// runs them.
+//
+// Documents built through the DOM (a DOMParser result, createHTMLDocument,
+// the contents of a <template>) have no window, and an iframe's content
+// document is never a scripted document. Their markup is inert: `new
+// Function` is never called for a handler content attribute in them, and the
+// attribute reflects as null.
+//
+// HTML sanitizers such as DOMPurify rely on this. They parse hostile markup
+// into an inert document and strip the handlers before adopting the tree into
+// a scripted one. Without this check, an event the UA dispatches (a <details
+// open> toggle, an <iframe> load) would compile and run the attribute's
+// source during sanitization.
 function isScriptingEnabled(document: Document | null): boolean {
 	return (
 		document !== null &&
@@ -1643,8 +1648,8 @@ function compileEventHandler(
 	return record.value;
 }
 
-// The attribute change steps for an event handler content attribute. A
-// body's or frameset's window handlers land on the window.
+// The attribute change steps for an event handler content attribute. On a
+// body or frameset, window handlers are set on the window.
 function handlerAttributeChanged(
 	element: Element,
 	localName: string,
@@ -1703,9 +1708,9 @@ function installForwardedEventHandler(prototype: object, name: string): void {
 	});
 }
 
-// HTML's follow the hyperlink, and download the hyperlink for one with a
-// download attribute, which fires its navigate event and goes no further.
-// A link to another navigable than its document's goes nowhere.
+// HTML's "follow the hyperlink" and, for a link with a download attribute,
+// "download the hyperlink". A download only fires its navigate event. A link
+// that targets another navigable does nothing.
 function followHyperlink(link: Element, event: Event): void {
 	const document = _(link).document;
 	const window = _(document).extra.defaultView as Window | null;
@@ -1738,8 +1743,8 @@ function followHyperlink(link: Element, event: Event): void {
 	}
 }
 
-// Whether a link's or a form's target names the navigable of its own
-// document: none, _self, or _top and _parent in a document no frame shows.
+// Whether a link's or a form's target is its own document's navigable: no
+// target, _self, or _top and _parent in a document that isn't in a frame.
 function targetsSelf(element: Element, window: Window): boolean {
 	const target = toASCIILowercase(getAttributeValue(element, "target") ?? "");
 	return target === "" ||
@@ -1757,20 +1762,18 @@ export function isButtonInput(input: {type: string}): boolean {
 }
 
 /**
- * Which keys activate an element the way a click does, or null for an
- * element no keystroke activates.
+ * Returns which keys activate an element the way a click does, or null if
+ * none do.
  *
- * Buttons take Enter and Space. Links take Enter only, because in a
- * browser Space scrolls the page instead of following the link, and the
- * difference is observable enough to keep. A summary takes both; whether
- * it is its details' first summary is checked by the activation behavior
- * above.
+ * Buttons take Enter and Space. Links take Enter only, because in a browser
+ * Space scrolls the page instead of following the link. A summary takes both,
+ * and its activation behavior checks whether it is the first summary of its
+ * details.
  *
- * The elements are the ones hasActivationBehavior lists, minus label,
- * whose behavior is a click forwarded to its control rather than a key of
- * its own, and minus checkbox and radio, whose own keydown listener
- * clicks them on Space and Enter. The input interpreter decides which
- * keys a terminal sends. This file decides which elements they apply to.
+ * Labels are left out because their activation behavior only forwards a click
+ * to their control. Checkboxes and radios are left out because their own
+ * keydown handling clicks them. The input interpreter decides which keys a
+ * terminal sends.
  */
 export function getKeyboardActivation(
 	target: globalThis.Element,
@@ -1838,9 +1841,9 @@ function activateButton(button: HTMLButtonElement, event: Event): void {
 	runCommand(button, target);
 }
 
-// HTML's command steps: the target hears a cancelable command event,
-// then runs the built-in command if it has one. A custom command, one
-// starting with "--", is only the event.
+// HTML's command steps: fires a cancelable command event at the target, then
+// runs the built-in command if there is one. A custom command, one starting
+// with "--", only fires the event.
 function runCommand(button: HTMLButtonElement, target: Element): void {
 	const command = button.command;
 	if (command === "") {
@@ -1934,8 +1937,9 @@ const INTERACTIVE_TAGS = new Set([
 	"textarea",
 ]);
 
-// Whether a click was on the label's control, or another thing to use in
-// the label, such as a link or a field, which keep the click from it.
+// Whether a click landed on the label's control or on other interactive
+// content in the label, such as a link or a field. The label ignores such
+// clicks.
 function usesContentOfLabel(
 	path: readonly PathItem[],
 	label: HTMLLabelElement,
@@ -1960,7 +1964,7 @@ function usesContentOfLabel(
 	return false;
 }
 
-// A click on a label is a click on its control, and a user's focuses it.
+// Clicks the label's control, and focuses it if the user made the click.
 function activateLabel(label: HTMLLabelElement, event: Event): void {
 	const control = label.control;
 	if (control === null) {
@@ -1994,8 +1998,7 @@ export function setDocumentVisible(
 	dispatchVisibilityChange(attached);
 }
 
-// Every document a page shows, its frames' too, hears that the page was
-// shown or hidden.
+// Fires visibilitychange at a document and at the documents in its frames.
 function dispatchVisibilityChange(document: Document): void {
 	dispatch(
 		document,
@@ -2011,9 +2014,9 @@ function dispatchVisibilityChange(document: Document): void {
 }
 
 /**
- * The terminal gained or lost the system focus. As when a browser's tab
- * is left and returned to, the focused element keeps its place as the
- * active element, and blur and focus fire on it and on the window.
+ * Called when the terminal gains or loses the system focus. As when a browser
+ * tab is left and returned to, the focused element stays the active element,
+ * and blur or focus fires on it and on the window.
  */
 export function setSystemFocus(
 	document: globalThis.Document,
@@ -2079,8 +2082,8 @@ export function setSystemFocus(
 	}
 }
 
-// A frame's document is as visible as the page it is in, as HTML takes
-// a document's visibility from its top-level traversable.
+// A frame's document has the visibility of the top-level document, as in
+// HTML.
 function isDocumentVisible(document: Document): boolean {
 	let top = document;
 	for (let owner = getFrameOwner(top);
@@ -2102,18 +2105,18 @@ export interface LiveCollection {
 	_attributeSync(element: Element, localName: string): void;
 }
 
-// Walking the change's inclusive ancestors reaches exactly the
-// collections whose node contains the change. That keeps the document's
-// collections out of trees the document composes but does not contain (a
-// subtree under construction, a shadow tree, a pseudo-element's source)
-// and makes a discarded tree cost nothing.
+// Walking the change's inclusive ancestors reaches exactly the collections
+// whose node contains the change. A change in a tree the document does not
+// contain (a subtree under construction, a shadow tree, a pseudo-element's
+// source) doesn't reach the document's collections, and a discarded tree
+// costs nothing.
 //
-// `changed` is the nodes `point` gained or lost, empty when nothing
-// moved. Null means only that something moved, and every collection
-// reached recomputes. A collection given the nodes inspects them instead
-// of walking the tree again. A document-wide collection is reached through
-// the document of the change's point, because a tree under construction
-// outside the document can still contain its members.
+// `changed` is the nodes `point` gained or lost, empty when nothing moved.
+// Null means that something unknown moved, so every collection reached
+// recomputes. Given the nodes, a collection inspects them instead of walking
+// the tree again. Document-wide collections are reached through the document
+// of `point`, because a tree under construction outside the document can
+// still contain their members.
 function runChildrenChangedSteps(
 	point: Node,
 	changed: readonly Node[] | null,
@@ -2141,10 +2144,10 @@ function runChildrenChangedSteps(
 	}
 }
 
-// An attribute is an input to three kinds of collection: the element's
-// attribute map, the token lists over its attributes, and the collections
-// registered over the trees it sits in. The last kind is asked about the
-// one element instead of being walked.
+// An attribute change can affect three kinds of collection: the element's
+// attribute map, its token lists, and the collections registered on the trees
+// it is in. Those last ones check only this element instead of walking the
+// tree.
 function syncAttributeCollections(element: Element, localName: string): void {
 	const elementSlots = _(element);
 	const map = elementSlots.attributesMap;
@@ -2192,7 +2195,6 @@ const DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 0x20;
 /** A stable per-node serial, so disconnected nodes order consistently. */
 let nodeSerial = 0;
 
-/** The node-type constants, installed on the prototype below. */
 // The slots a class below Node, Element or CharacterData declares of its
 // own, kept apart so that every record of the family has one shape.
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
@@ -2200,25 +2202,25 @@ export interface NodeExtra {}
 
 // The nodeType each class of node reports, learned from its first node.
 const nodeTypes = new WeakMap<object, number>();
-// The class the last node was made by and its node type, since nodes come
-// many of a kind. A frame's going forgets it, with the frame's classes.
+// The class of the last node created and its nodeType. This is a fast path,
+// since consecutive nodes often share a class. Cleared when a frame is
+// discarded, so that it doesn't keep the frame's classes alive.
 let lastNodeClass: object | null = null;
 let lastNodeType: number | undefined;
 
 export interface NodeSlots extends EventTargetSlots {
-	// The fields in RARE_FIELDS, once one of them is set to anything but its
-	// default. Undefined for most nodes.
+	// The fields in RARE_FIELDS. Undefined until one of them is set to a
+	// non-default value, which most nodes never do.
 	rare: Record<string, unknown> | undefined;
 	extra: NodeExtra;
 	registry: CustomElementRegistry | null;
 	parent: Slots<Node> | null;
-	// Stored as a flag because it is checked constantly and computing it
-	// means a climb that is memory-bound on a deep tree. Insertion sets it
-	// over the inserted subtree, removal clears it, and a move never changes
-	// it.
+	// Stored because it is checked constantly, and computing it means climbing
+	// to the root, which is slow on a deep tree. Insertion sets it over the
+	// inserted subtree, removal clears it, and a move never changes it.
 	connected: boolean;
-	// Stored for the same reason as the flag above. Insertion and removal
-	// already walk the subtree, and they update this as they go.
+	// Stored for the same reason as `connected`. Insertion and removal already
+	// walk the subtree, and update this as they go.
 	treeRoot: Node;
 	firstChild: Slots<Node> | null;
 	lastChild: Slots<Node> | null;
@@ -2237,17 +2239,17 @@ export interface NodeSlots extends EventTargetSlots {
 	_cloningSteps: Step<Node["_cloningSteps"]>;
 	_cloneSingle: Step<Node["_cloneSingle"]>;
 	children: HTMLCollection | null;
-	// Set on the first collection a node is asked for by kind and name.
+	// Created with the first collection requested from the node by kind and
+	// name.
 	collectionCaches?: Map<string, HTMLCollection>;
-	// The live ranges whose boundaries are in the tree this node is the
-	// root of. Both boundaries always share one root, because the boundary
-	// setters collapse the other point on a root change, as the spec says.
-	// The ranges go with the root when it is unreachable. They are held
-	// weakly: a range the page has dropped can never be read, so updating
-	// it is unobservable, and a browser lets it go.
+	// The live ranges whose boundaries are in the tree this node is the root
+	// of. Both boundaries always share one root, because the boundary setters
+	// collapse the other point on a root change, as the spec says. They are
+	// held weakly, because updating a range the page has dropped is
+	// unobservable.
 	liveRanges: Set<WeakRef<Range>> | null;
-	// The node iterators of the tree, held as the ranges are and re-homed
-	// by the same moves.
+	// The node iterators of the tree. They move between roots in the same way
+	// as liveRanges.
 	nodeIterators: Set<NodeIterator> | null;
 }
 
@@ -2358,9 +2360,9 @@ export class Node extends EventTarget implements globalThis.Node {
 			null;
 	}
 
-	// lib.dom types this as HTMLElement where the spec says Element. An SVG
-	// or MathML parent is not an HTMLElement. Every browser's types have the
-	// same problem, and this follows them rather than being right alone.
+	// lib.dom types this as HTMLElement where the spec says Element. An SVG or
+	// MathML parent is not an HTMLElement, but this matches lib.dom for
+	// compatibility.
 	get parentElement(): globalThis.HTMLElement | null {
 		const parent = rememberObject(_(this).parent);
 		return parent !== null && getNodeType(parent) === ELEMENT_NODE
@@ -2628,14 +2630,13 @@ export class Node extends EventTarget implements globalThis.Node {
 		return preRemove(child as unknown as Node, this) as unknown as T;
 	}
 
-	// An assigned slottable overrides this to return its slot, where the
-	// composed tree continues.
+	// Assigned slottables override this to return their slot.
 	override _getTheParent(this: Slots<Node>, _event: Event): EventTarget | null {
 		return getObject(this.parent);
 	}
 
-	// The spec's per-node steps. Subclasses override them; the algorithms
-	// call them.
+	// The spec's per-node steps, called by the tree algorithms and overridden
+	// by subclasses.
 
 	_insertionSteps(): void {}
 
@@ -2698,8 +2699,9 @@ function isHostIncludingInclusiveAncestor(ancestor: Node, node: Node): boolean {
 	return false;
 }
 
-// A node with no children and no hosted tree is an ancestor of nothing,
-// so the climb that would prove it is skipped.
+// Whether a node can be the ancestor of another. A node with no children,
+// shadow root or template content can't be, so the caller skips the ancestor
+// walk.
 function canBeAncestor(node: Node): boolean {
 	return (
 		_(node).firstChild !== null ||
@@ -3103,8 +3105,8 @@ export function insertNode(
 	const connected = parentSlots.connected;
 	for (let index = 0; index < nodes.length; index++) {
 		const inserted = nodes[index];
-		// The inserted node was its own tree's root. Everything registered
-		// under it now belongs to the tree it is joining.
+		// The inserted node was the root of its own tree. Its ranges and
+		// iterators now belong to the tree it is joining.
 		const insertedSlots = getSlots(inserted);
 		const carriedRanges = insertedSlots.liveRanges;
 		const carriedIterators = insertedSlots.nodeIterators;
@@ -3149,10 +3151,9 @@ export function insertNode(
 					assignASlot(inserted as Slottable);
 				}
 			} else {
-				// A manual assignment names nodes rather than finding them, and
-				// only a node the host still has counts. So a change to the
-				// host's child list is what makes an assignment appear or
-				// disappear.
+				// A manually assigned node counts only while it is a child of the
+				// host, so any change to the host's children can add or remove an
+				// assignment.
 				assignSlottablesForTree(shadow);
 			}
 		}
@@ -3164,8 +3165,8 @@ export function insertNode(
 			signalASlotChange(parent);
 		}
 		// A slot assigns the host's children, which this insertion did not
-		// change unless it brought slots of its own into the tree. Those are
-		// the only assignments in the root the insertion can have changed.
+		// change. So the root's assignments can only have changed if the inserted
+		// tree contains slots.
 		if (hasInclusiveDescendantSlot(inserted)) {
 			assignSlottablesForTree(getRoot(inserted));
 		}
@@ -3226,17 +3227,17 @@ function linkChild(node: Node, parent: Node, before: Node | null): void {
 	}
 }
 
-// How many times a node has left its parent, so a sweep for nodes that
-// left the document can tell when none can have.
+// How many times any node has been removed from its parent. Lets the sweep
+// for disconnected nodes skip its work when the count hasn't changed.
 let unlinks = 0;
 
 export function getUnlinkCount(): number {
 	return unlinks;
 }
 
-// How many times a connected node may have left the flat tree in place: a
-// light child no slot takes any more, or the children of an element that
-// became a shadow host. No unlink counts these.
+// How many times a connected node may have left the flat tree without being
+// removed: a light child that is no longer slotted, or the children of an
+// element that became a shadow host. The unlink count doesn't include these.
 let unslots = 0;
 
 export function getUnslotCount(): number {
@@ -3324,10 +3325,10 @@ function replaceChild(child: Node, node: Node, parent: Node): Node {
 	}
 	const previousSibling = getObject(childSlots.previous);
 	const removedNodes: Node[] = [];
-	// Adopting removes the replacement from its current tree, which is a
-	// removal of its own and is reported as one. It happens before the
-	// replaced child is removed, so that removal reports the siblings an
-	// observer saw before any of this began.
+	// Adopting removes the replacement from its current tree, which queues its
+	// own mutation record. It happens before the replaced child is removed, so
+	// that removal records the siblings as they were before the replacement
+	// began.
 	adoptNode(node, _(parent).document);
 	if (childSlots.parent !== null) {
 		removedNodes.push(child);
@@ -3452,9 +3453,8 @@ export function removeNode(node: Node, suppressObservers = false): void {
 		assignSlottablesForTree(getRoot(parent));
 		assignSlottablesForTree(node);
 	}
-	// The focus fixup for a removal. Focus does not survive leaving the tree,
-	// and no blur fires for an element that is already gone. The state resets
-	// silently so the next focus() starts fresh.
+	// The focus fixup for a removal. Resets the focus without firing blur,
+	// since the element is already gone.
 	const document = nodeSlots.document;
 	const documentSlots = _(document);
 	const active = documentSlots.extra.activeElement;
@@ -3462,13 +3462,13 @@ export function removeNode(node: Node, suppressObservers = false): void {
 		for (const descendant of shadowIncludingInclusiveDescendants(node)) {
 			if (descendant === active) {
 				documentSlots.extra.activeElement = null;
-				// Tab carries on from where the focused element was.
+				// Tab continues from where the focused element was.
 				documentSlots.extra.focusStartingPoint = {
 					tabIndex: (active as HTMLElement).tabIndex ?? 0,
 					parent,
 					next: oldNextSibling,
 				};
-				// The ancestors it left were :focus-within, and no longer are.
+				// The ancestors the element left no longer match :focus-within.
 				const left = implementsInterface(parent, ShadowRoot)
 					? (_(parent).extra.host as Element)
 					: getNodeType(parent) === ELEMENT_NODE ? (parent as Element) : null;
@@ -3508,12 +3508,11 @@ export function removeNode(node: Node, suppressObservers = false): void {
 	}
 }
 
-// Gives a node being made its node document, and with it its realm, which
-// is its node document's. Adoption moves a node without this, since a
-// node keeps the realm it was made in wherever it goes.
+// Sets a new node's document, and its realm to that document's realm.
+// Adoption doesn't call this, since a node keeps the realm it was created in.
 export function setNodeDocument(node: Node, document: Document): void {
 	_(node).document = document;
-	// Until a frame has made a realm, every node is the engine's.
+	// Until a frame creates a realm, every node is in the engine's realm.
 	if (hasRealms()) {
 		placeInRealm(getDocumentRealm(document), node);
 	}
@@ -3534,8 +3533,8 @@ function adoptNode(node: Node, document: Document): void {
 		descendantSlots.document = document;
 		const registry = descendantSlots.registry;
 		if (implementsInterface(descendant, ShadowRoot)) {
-			// A shadow root moves to the new document's registry, unless it has
-			// a scoped one, or none that it is keeping.
+			// A shadow root takes the new document's registry, unless it has a
+			// scoped registry or keeps a null one.
 			if (
 				registry === null
 					? !_(descendant).extra.keepRegistryNull
@@ -3547,9 +3546,10 @@ function adoptNode(node: Node, document: Document): void {
 			for (const attr of _((descendant as Element)).attributeList) {
 				attr.document = document;
 			}
-			// An element moves to the registry its new place gives it, unless
-			// it has a scoped one: the new document's at the top of what moves,
-			// or else its parent's, which tree order has already moved.
+			// Unless it has a scoped registry, an element takes the new document's
+			// registry if it had one or is at the top of the moved tree, and
+			// otherwise its parent's. Tree order means the parent is already
+			// updated.
 			if (registry === null || !_(registry).scoped) {
 				const parent = descendantSlots.parent;
 				descendantSlots.registry =
@@ -3576,7 +3576,7 @@ function adoptNode(node: Node, document: Document): void {
 	}
 }
 
-/** A shadow root whose host came back is watched again. */
+/** Observes a shadow root again after its host is re-inserted. */
 export function reobserveShadowRoot(root: globalThis.ShadowRoot): void {
 	observeShadowRoot(_((root.host as Element)).document, root);
 }
@@ -3588,9 +3588,9 @@ function isWatchedByDocument(node: Node, document: Document): boolean {
 	);
 }
 
-// Copies an internal base's methods onto an interface's prototype, where
-// the interface does not define its own, so the base shares its code
-// without standing in the interface's prototype chain.
+// Copies an internal base class's methods onto an interface's prototype,
+// except those the interface defines itself. This shares the code without
+// putting the base in the interface's prototype chain.
 function shareMethods(
 	target: abstract new (...args: never[]) => unknown,
 	source: abstract new (...args: never[]) => unknown,
@@ -3606,14 +3606,12 @@ function shareMethods(
 	}
 }
 
-// The list is computed once and kept until a change invalidates it. A
-// collection registers wherever the changes that can affect it are
-// announced, and drops or patches its list when one arrives. Indexed
-// access is an own accessor rather than a proxy trap, and the accessors
-// recompute the list if it was dropped, so reads always see a live
-// collection. The own properties themselves (which indices and names are
-// defined) are what a change resynchronizes, because they are observable
-// without a read.
+// A live list is computed once and cached until a change invalidates it. A
+// collection registers for the changes that can affect it, and drops or
+// patches its list when one arrives. Indexed access uses own accessors rather
+// than a proxy. The accessors recompute the list if it was dropped, so reads
+// are always live. A change must update the own properties themselves (which
+// indices and names are defined), because they are observable without a read.
 export interface LiveListSlots {
 	items: Node[];
 	defined: number;
@@ -3640,8 +3638,8 @@ export interface LiveListSlots {
 
 shareMethods(NodeList, LiveList);
 
-// lib.dom's NodeListOf: the members are known, so `item` never returns
-// null. The engine's own NodeList is the general one.
+// lib.dom's NodeListOf, whose `item` is typed as never returning null, unlike
+// NodeList's.
 export interface NodeListOf<T extends globalThis.Node> extends NodeList {
 	item(index: number): T;
 	[index: number]: T;
@@ -3655,9 +3653,9 @@ export interface NodeListOf<T extends globalThis.Node> extends NodeList {
 	[Symbol.iterator](): ArrayIterator<T>;
 }
 
-// A collection that selects by a test per element, as getElementsBy*
-// do, keeps the test, so an attribute change checks the one element it
-// touched instead of walking the tree again.
+// A collection that tests each element, as getElementsBy* do, keeps its test,
+// so an attribute change checks only the changed element instead of walking
+// the tree again.
 export interface HTMLCollectionSlots extends LiveListSlots {
 	compute: () => Element[];
 	root?: Node;
@@ -3683,32 +3681,31 @@ export interface HTMLCollectionOf<T>
 	[Symbol.iterator](): ArrayIterator<T>;
 }
 
-// A collection's indexed properties are defined when it first computes
-// its members and registers for changes, so every collection handed out
-// is made live first. Without that, `select.options[0]` read before
-// anything asked for a length was undefined.
+// Computes a new collection's members before it is returned. Its indexed
+// properties are defined only then, so without this `select.options[0]` would
+// be undefined until something read the length.
 function live<T extends LiveList>(list: T): T {
 	ensureList(list);
 	return list;
 }
 
-// The one set every element without classes shares.
+// The set shared by every element without classes.
 const NO_CLASS_TOKENS: ReadonlySet<string> = new Set();
 
 // The parsed set is cached on the element and discarded by the class
-// attribute's change steps, so a walk asking every element for its
-// classes pays only for attributes that changed.
-// Elements share their class lists, a list's items most of all, so the
-// tokens of a class value are kept once and handed to every element with
-// it, read-only as they are.
+// attribute's change steps, so a walk over every element's classes only
+// parses the attributes that changed. Many elements have the same class
+// value, so sets are also cached by value and shared. They are read-only.
 const CLASS_TOKEN_SETS = 1024;
 const classTokenSets = new Map<string, ReadonlySet<string>>();
 
-// The classes some elements had before a batch changed them, read in
-// place of their own while a restyle asks what matched before.
+// The classes some elements had before a batch of changes. Used instead of
+// their current classes while a restyle checks what matched before.
 let classTokensBefore: ReadonlyMap<object, ReadonlySet<string>> | null = null;
 
-/** Runs `read` with the elements' classes as `before` gives them. */
+/**
+ * Runs `read` with the elements in `before` having the classes given there.
+ */
 export function readingClassesBefore<T>(
 	before: ReadonlyMap<object, ReadonlySet<string>>,
 	read: () => T,
@@ -3722,7 +3719,7 @@ export function readingClassesBefore<T>(
 	}
 }
 
-// The slot that last let the node go, or null.
+// Returns the last slot the node was unassigned from, or null.
 export function getFormerSlot(
 	node: globalThis.Node,
 ): globalThis.Element | null {
@@ -3806,7 +3803,7 @@ function createClassNameCollection(
 }
 
 function toASCIIUppercase(value: string): string {
-	// toUpperCase is Unicode-aware, which is only wrong outside ASCII.
+	// toUpperCase is Unicode-aware, so it can be used only on ASCII.
 	for (let i = 0; i < value.length; i++) {
 		if (value.charCodeAt(i) > 0x7f) {
 			return value.replace(/[a-z]/g, (character) =>
@@ -3957,7 +3954,7 @@ export class DOMTokenList implements globalThis.DOMTokenList {
 		return this.value;
 	}
 
-	// An attribute's tokens are not part of the tree's shape.
+	// Tree changes don't affect an attribute's tokens.
 	_changedMembers(): Node[] {
 		return [];
 	}
@@ -3991,10 +3988,9 @@ function writeTokenList(list: DOMTokenList, tokens: string[]): void {
 	setAttributeByName(listSlots.element, listSlots.attribute, tokens.join(" "));
 }
 
-// An interface with an indexed property getter and a length gets
-// %Array.prototype%'s own functions, the same function objects rather
-// than copies, so comparing them finds them equal. Iteration reads length
-// and index on each step, which keeps it live.
+// An interface with an indexed property getter and a length gets the same
+// function objects as %Array.prototype%, so comparing them by identity
+// succeeds. Iteration reads length and index on each step, so it stays live.
 function installArrayIteration(
 	prototype: object,
 	valueIterator: boolean,
@@ -4629,9 +4625,8 @@ function setExistingAttributeValue(attribute: Attr, value: string): void {
 	changeAttribute(attribute, value);
 }
 
-// The steps run AFTER the change is applied, as the DOM Standard orders
-// them. An element's own steps read the element, and they must see the
-// tree the rest of the world will see.
+// Runs AFTER the change is applied, as the DOM Standard requires, because an
+// element's own steps read the updated element.
 function notifyAttributeChange(element: Element, localName: string): void {
 	_maybe(getAttachedDocument(element))?.extra.cascade.attributeChanged(
 		element,
@@ -4860,7 +4855,7 @@ export class NamedNodeMap implements globalThis.NamedNodeMap {
 		return attribute;
 	}
 
-	// An element's attributes are not part of the tree's shape.
+	// Tree changes don't affect an element's attributes.
 	_changedMembers(): Node[] {
 		return [];
 	}
@@ -4903,11 +4898,9 @@ installArrayIteration(NamedNodeMap.prototype, false);
 type CustomElementState =
 	"uncustomized" | "undefined" | "failed" | "custom" | "precustomized";
 
-// A name the DOM Standard gives its own behavior (slot, and template,
-// whose content the parser fills) is created through the class that
-// implements that behavior. Every other name maps to one of the four
-// namespace interfaces. Author definitions live in a
-// CustomElementRegistry, a separate table with a separate lifetime.
+// Maps the names that have their own class here, such as slot and template,
+// to that class. Every other name uses one of the four namespace interfaces.
+// Author definitions live in a CustomElementRegistry.
 export class ElementRegistry {
 	byName: Map<string, new () => Element>;
 
@@ -4938,11 +4931,10 @@ type ScrollMethod = {
 	(x: number, y: number): void;
 };
 
-// Web Animations needs a timeline, and this engine has none: frames come
-// from input and invalidation, not from a clock an animation could
-// sample. An animation finishes at once, on the next task, without
-// changing what is drawn, so code that waits on finish or onfinish, as a
-// framework's transitions do, goes on as when the animation has run.
+// Web Animations needs a timeline, and this engine has none: frames come from
+// input and invalidation, not from a clock. An animation finishes on the next
+// task without changing what is drawn, so code that waits on finish or
+// onfinish, such as a framework's transitions, still continues.
 interface FinishedAnimationSlots extends EventTargetSlots {
 	settle: (animation: FinishedAnimation) => void;
 	fail: (error: unknown) => void;
@@ -5033,14 +5025,7 @@ class FinishedAnimation extends EventTarget {
 	}
 }
 
-/**
- * The members the tables and the engine give an element, which installing
- * them says nothing about: the mixins, the reflected members, and the
- * geometry the engine measures. Declared with Pick so a declaration
- * cannot drift from the member it stands for. The two written out are
- * exceptions: a Pick would make them properties, and subclasses declare
- * each as a method.
- */
+/** The internal state of an element. */
 export interface ElementSlots extends NodeSlots {
 	namespace: string | null;
 	prefix: string | null;
@@ -5062,7 +5047,8 @@ export interface ElementSlots extends NodeSlots {
 	slottableName: string;
 	assignedSlot: HTMLSlotElement | null;
 	manualSlot: HTMLSlotElement | null;
-	// The slot that last let the node go, whose boxes held it.
+	// The last slot the node was unassigned from. Its boxes need updating when
+	// the node is removed.
 	formerSlot: HTMLSlotElement | null;
 	reactionQueue: Reaction[] | null;
 	pseudoElements: Map<string, Element> | null;
@@ -5070,10 +5056,10 @@ export interface ElementSlots extends NodeSlots {
 	pseudoName: string | null;
 	_qualifiedName: Step<Element["_qualifiedName"]>;
 	_attributeChangeSteps: Step<Element["_attributeChangeSteps"]>;
-	// The steps of UA controls and replaced elements. The family record
-	// installs a dispatcher for each on every element, so a method step is
-	// always a function: called on a class that does not define it, it
-	// returns undefined. The getter step _uaValueText reads undefined there.
+	// The steps of UA controls and replaced elements. defineFamilies installs a
+	// dispatcher for each on every element, so a method step is always callable
+	// and returns undefined on a class that does not define it. The getter step
+	// _uaValueText reads as undefined there.
 	_ensureUAShadowTree?: () => void;
 	_syncUAShadowTree?: () => void;
 	_uaSelection?: () => {start: number; end: number; direction: string};
@@ -5081,33 +5067,31 @@ export interface ElementSlots extends NodeSlots {
 	_uaSelectionRange?: () => globalThis.Range | null;
 	_resetControl?: () => void;
 	readonly _uaValueText?: globalThis.Text | null;
-	// Set on the first selectionchange a text control schedules.
+	// Whether a selectionchange event is queued for the text control.
 	textSelectionChangeScheduled?: boolean;
-	// What the element matched when it was last reported. Restyling for a
-	// state is a subtree and its later siblings, so only a state that really
-	// changed is reported. Most elements match none of these, and an
-	// attribute change on them reports nothing.
+	// The state pseudo-classes the element matched when last reported. A state
+	// change restyles a subtree and its later siblings, so only real changes
+	// are reported. Most elements match none of these.
 	reportedControlStates: number;
-	// Whether the user has edited the text control since the last change
-	// event. Leaving one fires change, before blur, as a browser does. A
-	// value set by script is not the user's edit, and clears the mark.
+	// Whether the user has edited the text control since the last change event.
+	// If so, change fires before blur when it loses focus, as in a browser.
+	// Setting the value from script clears this.
 	editedSinceChange: boolean;
 	// HTML's user validity: set once the user has committed a change to the
-	// control or tried to submit its form, cleared when the form resets. It
-	// is what :user-valid and :user-invalid wait for.
+	// control or tried to submit its form, and cleared when the form resets.
+	// :user-valid and :user-invalid match only while it is set.
 	userValidity: boolean;
 	customValidityMessage: string;
 	validityState: ValidityState | null;
-	// HTML gives these slots to every HTML element. An element that was
-	// never a popover has no state to store, and the state it would have is
-	// the initial one.
+	// HTML gives this state to every HTML element. It is null until the element
+	// is used as a popover, which means the initial state.
 	popoverState: PopoverState | null;
-	// A popovertarget or commandfor set to an ELEMENT rather than named by
-	// id. The attribute cannot hold an element, so the reference is stored
-	// separately. The getter returns it only while the element is in a tree
-	// the invoker composes into.
+	// The elements set through popoverTargetElement or commandForElement,
+	// rather than named by id. The attribute cannot hold an element, so the
+	// reference is stored here. The getter returns it only while the element is
+	// in a tree the invoker composes into.
 	attributeElements: Map<string, Element> | null;
-	// The offsets of a box that has been scrolled.
+	// The scroll offsets, or null if the element was never scrolled.
 	scrollOffsets: {left: number; top: number} | null;
 }
 
@@ -5200,7 +5184,7 @@ export class Element extends Node implements globalThis.Element {
 	declare ariaValueNow: globalThis.Element["ariaValueNow"];
 	declare ariaValueText: globalThis.Element["ariaValueText"];
 	declare role: globalThis.Element["role"];
-	// Installed on the prototype, where the engine that implements them is.
+	// Installed on the prototype below.
 	declare scroll: ScrollMethod;
 	declare scrollTo: ScrollMethod;
 	constructor() {
@@ -5327,8 +5311,8 @@ export class Element extends Node implements globalThis.Element {
 		setDescendantText(this, value);
 	}
 
-	// A template's markup is its content fragment's. The parser never puts
-	// its children in the tree, and neither does a write.
+	// A template's innerHTML reads and writes its content fragment. The parser
+	// puts its children there too, never in the tree.
 	get innerHTML(): string {
 		return serializeFragment(getMarkupHost(this), false);
 	}
@@ -5480,9 +5464,9 @@ export class Element extends Node implements globalThis.Element {
 			// Attaching a shadow root recomposes the host's subtree without a
 			// mutation record, so every cached box enumeration is stale.
 			_(attached).extra.layout.invalidate();
-			// The root's <style> elements join the cascade, scoped to this
-			// tree. The sync happens on the STYLE mutation records the
-			// observer registration above will deliver.
+			// Add the root's <style> elements to the cascade, scoped to this tree.
+			// They sync when the observer registered above delivers their mutation
+			// records.
 			_(attached).extra.cascade.registerShadowRoot(root);
 			// attachShadow is not a DOM mutation, so no observer record fires
 			// for it. But on a CONNECTED host the composed tree just changed
@@ -5507,9 +5491,8 @@ export class Element extends Node implements globalThis.Element {
 				new TypeError("The element's document is not attached"),
 			);
 		}
-		// Fullscreen switches to the alternate screen, and attach() is the only
-		// consent for that. A browser rejects without a user gesture; this is
-		// the terminal equivalent.
+		// Fullscreen switches to the alternate screen, which needs attach()
+		// first. This is the equivalent of a browser's user gesture requirement.
 		if (!_(attached).extra.visible) {
 			return Promise.reject(
 				new Error("requestFullscreen(): attach() the terminal first"),
@@ -5805,8 +5788,8 @@ export class Element extends Node implements globalThis.Element {
 		}
 	}
 
-	// A terminal reports the cell the mouse is over and stops at the
-	// screen edge, so there is nowhere to lock the pointer to.
+	// A terminal reports only the cell the mouse is over, and nothing past the
+	// screen edge, so the pointer can't be locked.
 	requestPointerLock(_options?: globalThis.PointerLockOptions): Promise<void> {
 		throw domError("NotSupportedError", "Pointer lock is not implemented");
 	}
@@ -5825,8 +5808,8 @@ export class Element extends Node implements globalThis.Element {
 		if (getNodeType(root) === DOCUMENT_NODE) {
 			addToIdMap(root as Document, getOwner(this));
 		}
-		// The steps run once for every element of an inserted tree, so this
-		// element only claims itself.
+		// These steps run for every element of an inserted tree, so each one only
+		// handles itself.
 		const rootSlots = _(root);
 		const slots = this;
 		if (slots.registry === null && rootSlots.registry !== null) {
@@ -5836,9 +5819,8 @@ export class Element extends Node implements globalThis.Element {
 		noteListedChange(getOwner(this));
 		resetTheFormOwner(getOwner(this));
 		syncFormDisabled(getOwner(this));
-		// A form that joins a tree becomes the owner of everything already in
-		// the tree that names it, and a fieldset applies its disabling to what
-		// it contains.
+		// A form that joins a tree becomes the owner of the controls already
+		// there that name it, and a fieldset disables the controls it contains.
 		if (
 			implementsInterface(getOwner(this), HTMLFormElement) ||
 			implementsInterface(getOwner(this), HTMLFieldSetElement)
@@ -5852,8 +5834,8 @@ export class Element extends Node implements globalThis.Element {
 		if (getNodeType(root) === DOCUMENT_NODE) {
 			removeFromIdMap(root as Document, getOwner(this));
 		}
-		// The steps run once for every element of a removed tree, as on
-		// insertion, so this element only resets itself.
+		// These steps run for every element of a removed tree, so each one only
+		// resets itself.
 		noteListedChange(getOwner(this));
 		resetTheFormOwner(getOwner(this));
 		syncFormDisabled(getOwner(this));
@@ -5876,8 +5858,9 @@ export class Element extends Node implements globalThis.Element {
 		if (localName === "class" && namespace === null) {
 			slots.classTokens = null;
 		}
-		// An id names a form a control's form attribute points at, and an
-		// image input is no form's control.
+		// A control's form attribute can name any id, and an image input isn't
+		// one of its form's listed controls. So changes to id, form and type can
+		// all change a form's list.
 		if (
 			namespace === null &&
 			(localName === "id" ||
@@ -6017,11 +6000,10 @@ export class Element extends Node implements globalThis.Element {
 		);
 	}
 
-	// Reveals the element: every scroll box between it and the document
-	// scrolls it into view, and so does the screen. A headless document shows
-	// nothing, so there is nothing to reveal. As in CSSOM View, true means
-	// block "start", false block "end", and a dictionary's block defaults to
-	// "start" and its inline to "nearest".
+	// Scrolls the element into view in every scroll box around it and in the
+	// document. Does nothing in a headless document. As in CSSOM View, true
+	// means block "start", false means block "end", and a dictionary's block
+	// defaults to "start" and its inline to "nearest".
 	scrollIntoView(arg?: boolean | globalThis.ScrollIntoViewOptions): void {
 		let block: ScrollLogicalPosition = "start";
 		let inline: ScrollLogicalPosition = "nearest";
@@ -6037,8 +6019,8 @@ export class Element extends Node implements globalThis.Element {
 		}
 		flushLayout(this);
 		_(attached).extra.layout.revealInScrollPorts(this, block, inline);
-		// A fixed box, as a fullscreen one is, does not move with the
-		// document scroll, so scrolling the document reveals nothing.
+		// A fixed or fullscreen box does not move with the document scroll, so
+		// there is nothing more to do.
 		if (_(attached).extra.layout.isInFixedSpace(this)) {
 			return;
 		}
@@ -6068,10 +6050,10 @@ export class Element extends Node implements globalThis.Element {
 		}
 	}
 
-	// Uses the same definition as the focus walk: a rendered element
-	// (nothing on its flat chain is display:none, and it produced boxes),
-	// plus the visibility check the options ask for. Nothing in a headless
-	// document is rendered.
+	// Uses the same definition of rendered as the focus walk: nothing on the
+	// flat chain is display:none, and the element has boxes. Also checks
+	// visibility if the options ask for it. Nothing in a headless document is
+	// rendered.
 	checkVisibility(options?: globalThis.CheckVisibilityOptions): boolean {
 		const attached = getAttachedDocument(this);
 		if (attached === undefined || !this.isConnected) {
@@ -6101,13 +6083,12 @@ export class Element extends Node implements globalThis.Element {
 
 defineFamilies("extra", [Node, CharacterData, Element]);
 
-// State most nodes never have: the custom element machinery, the objects a
-// page asks for (classList, dataset, attributes, children, internals, live
-// lists, observers), slot assignment and pseudo-elements. It lives on a
-// record a node gets the first time one of these is set to anything but its
-// default, so a plain node carries one field for all of them rather than a
-// field each. The accessors let code read and write `slots.field` as if
-// it were a field of its own.
+// Fields most nodes never set: the custom element state, the objects created
+// on request (classList, dataset, attributes, children, internals, live
+// lists, observers), slot assignment and pseudo-elements. They live in a
+// record that is created the first time one is set to a non-default value, so
+// a plain node carries one field instead of all of them. Accessors let code
+// read and write `slots.field` as if it were an ordinary field.
 const RARE_FIELDS: ReadonlyArray<readonly [string, unknown]> = [
 	["childNodes", null],
 	["liveLists", null],
@@ -6222,12 +6203,11 @@ function unionRect(rects: readonly globalThis.DOMRect[]): globalThis.DOMRect {
 	return new DOMRect(left, top, right - left, bottom - top);
 }
 
-// Viewport-relative, as CSSOM View specifies: a box the document scroll has
-// scrolled past reports a negative top. Layout works in document space
-// and the renderer applies the document scroll once at paint, so this function
-// subtracts the document scroll. It is the one place every client rect goes
-// through. A position:fixed subtree is already laid out in viewport
-// space, and per spec its client rect does not change with scroll.
+// Converts a layout rect to a client rect. Every client rect goes through
+// here. Layout works in document space, so this subtracts the document
+// scroll, and a box scrolled past the top reports a negative top, as CSSOM
+// View specifies. A position:fixed subtree is already laid out in viewport
+// space, so its rect does not change with scroll.
 function toViewportRect(
 	attached: AttachedDocument,
 	rect: globalThis.DOMRect,
@@ -6249,10 +6229,10 @@ function toViewportRect(
 	);
 }
 
-// The HTML Standard's rendered text collection. A string is text, and a
-// number is a count of line breaks a block or paragraph needs around it:
-// neighbouring counts merge into the larger, and none is needed at
-// either end.
+// The HTML Standard's rendered text collection. In the item list, a string is
+// text and a number is the count of line breaks required around a block or
+// paragraph. Adjacent counts merge into the larger, and counts at either end
+// are dropped.
 function getInnerText(element: Element): string {
 	const layout = getSettledLayout(element);
 	if (layout === undefined || !isElementRendered(layout, element)) {
@@ -6443,7 +6423,7 @@ export class HTMLElement extends Element {
 	declare title: globalThis.HTMLElement["title"];
 	declare writingSuggestions: globalThis.HTMLElement["writingSuggestions"];
 	declare enterKeyHint: globalThis.HTMLElement["enterKeyHint"];
-	// The heading offset reflections, newer than lib.dom's copy of HTML.
+	// The heading offset attributes, which lib.dom does not have yet.
 	declare headingOffset: number;
 	declare headingReset: boolean;
 	declare inputMode: globalThis.HTMLElement["inputMode"];
@@ -6550,17 +6530,15 @@ export class HTMLElement extends Element {
 	declare onwheel: globalThis.HTMLElement["onwheel"];
 	declare autofocus: globalThis.HTMLElement["autofocus"];
 	declare nonce: globalThis.HTMLElement["nonce"];
-	// Installed on the prototype, where the engine that measures them is.
 
 	constructor() {
 		if (isInternalConstruction()) {
 			super();
 			return;
 		}
-		// The checks run before allocation. A constructor that names no
-		// definition throws without allocating anything, and an upgrade never
-		// allocates: it returns the element already in the tree. So super()
-		// runs only on the branch that builds a new element.
+		// Check before allocating. A constructor with no definition throws, and
+		// an upgrade returns the element already in the tree, so super() runs
+		// only when a new element is built.
 		const target = new.target as unknown as CustomElementConstructor;
 		if (target === (HTMLElement as unknown as CustomElementConstructor)) {
 			throw new TypeError("Illegal constructor");
@@ -6608,8 +6586,8 @@ export class HTMLElement extends Element {
 		slots.registry = definition.registry;
 	}
 
-	// Inherited. An element that sets no mode takes its parent's, and the
-	// root of a tree that sets none is translated.
+	// Inherited from the parent. If no ancestor sets a mode, the element is
+	// translated.
 	get translate(): boolean {
 		const value = getAttributeValue(this, "translate");
 		if (value !== null) {
@@ -6820,8 +6798,8 @@ export class HTMLElement extends Element {
 		return map;
 	}
 
-	// A terminal has no modifier convention to name the key with. A browser
-	// also returns empty when it has nothing to report.
+	// Always empty, since terminals have no modifier convention for access
+	// keys. The spec allows this.
 	get accessKeyLabel(): string {
 		return "";
 	}
@@ -6944,8 +6922,8 @@ export class HTMLElement extends Element {
 	blur(): void {
 		const slots = _(this);
 		const document = slots.document;
-		// A host that delegates focus stands for what it delegated to, so
-		// its blur unfocuses the focused element in its shadow tree.
+		// If the host delegated focus into its shadow tree, blur the element that
+		// has it.
 		const shadow = slots.shadowRoot as ShadowRoot | null;
 		const innermost = getInnermostActive(document);
 		if (
@@ -6996,8 +6974,8 @@ export class HTMLElement extends Element {
 		);
 	}
 
-	// Adds the element to the top layer, above everything else the document
-	// paints, and the UA sheet stops hiding it.
+	// Adds the element to the top layer, above everything else in the document.
+	// The UA sheet stops hiding it.
 	showPopover(options?: globalThis.ShowPopoverOptions): void {
 		const init = options === undefined
 			? {}
@@ -7009,8 +6987,7 @@ export class HTMLElement extends Element {
 		hidePopover(this, true, true, true, null);
 	}
 
-	// force: true only ever shows and force: false only ever hides, so a
-	// caller that knows the state it wants can say so.
+	// force: true only shows and force: false only hides.
 	togglePopover(options?: boolean | globalThis.TogglePopoverOptions): boolean {
 		let force: boolean | null = null;
 		let source: Element | null = null;
@@ -7032,8 +7009,8 @@ export class HTMLElement extends Element {
 		} else if (!showing && force !== false) {
 			showPopover(this, true, source);
 		} else {
-			// Neither half runs, but the state still has to be legal. Toggling
-			// something that is not a popover throws either way.
+			// Nothing changes, but toggling something that is not a popover still
+			// throws.
 			const validity = checkPopoverValidity(this, showing, null);
 			if (isPopoverException(validity)) {
 				throw validity;
@@ -7042,10 +7019,8 @@ export class HTMLElement extends Element {
 		return isShowingPopover(this);
 	}
 
-	// A popover whose attribute changes state is no longer the popover it
-	// was showing as, so it closes. It closes silently, because the author
-	// who changed the attribute is not asking to be told about the old
-	// popover.
+	// Hides a showing popover when its popover attribute changes state. No
+	// events are fired.
 	override _attributeChangeSteps(
 		this: Slots<HTMLElement>,
 		localName: string,
@@ -7072,8 +7047,7 @@ export class HTMLElement extends Element {
 		hidePopover(getOwner(this), true, true, false, null);
 	}
 
-	// The top layer holds nothing that is off the tree, and there is no page
-	// for the popover to be above anymore.
+	// A removed popover leaves the top layer and is hidden.
 	override _removingSteps(this: Slots<HTMLElement>, oldParent: Node): void {
 		superStep(HTMLElement, "_removingSteps").call(this, oldParent);
 		if (!isShowingPopover(getOwner(this))) {
@@ -7091,8 +7065,8 @@ export class HTMLElement extends Element {
 		return isDetailsSummary(getOwner(this));
 	}
 
-	// Only a details' summary gets here. Other elements without a class of
-	// their own have no activation behavior.
+	// Runs only for a details' summary. Other elements without a class of their
+	// own have no activation behavior.
 	override _activationBehavior(
 		this: Slots<HTMLElement>,
 		_event: Event,
@@ -7102,22 +7076,22 @@ export class HTMLElement extends Element {
 	}
 }
 
-// HTML's focusing steps: the focus moves and its events fire. focus()
-// adds the scroll into view.
+// HTML's focusing steps: moves the focus and fires its events. focus() also
+// scrolls the element into view.
 function runFocusingSteps(element: HTMLElement): void {
 	const elementSlots = _(element);
 	const document = elementSlots.document;
-	// Pending mutations are delivered first, so a subtree shown in the same
-	// task reads as shown, and an element hidden in it has already lost the
-	// focus and had its blur.
+	// Deliver pending mutations first, so an element shown in this task is
+	// focusable, and an element hidden in it has already lost the focus and
+	// fired blur.
 	flushStyle(element);
 	const previous = getInnermostActive(document);
-	// The body stands in for no focus, and matched no :focus as it did.
+	// When nothing is focused the active element is the body, which does not
+	// match :focus.
 	const held = _(document).extra.activeElement != null;
-	// A host whose shadow root delegates focus hands the call to its
-	// focus delegate (HTML's focusing steps, step 3), keeps the focus
-	// where it is when its own tree already holds it, and does nothing
-	// at all without a delegate.
+	// A host whose shadow root delegates focus passes the focus to its focus
+	// delegate (HTML's focusing steps, step 3). If its own tree already has the
+	// focus, nothing changes. Without a delegate it does nothing.
 	const shadow = elementSlots.shadowRoot;
 	if (shadow !== null && _(shadow).extra.delegatesFocus) {
 		if (
@@ -7133,12 +7107,11 @@ function runFocusingSteps(element: HTMLElement): void {
 		}
 		return;
 	}
-	// Uses shadow-including connectedness. A node whose tree root is a
-	// shadow root is focusable when its host chain reaches the document.
-	// An element in a subtree that is not rendered takes no focus, as a
-	// browser's focus() refuses it, so the focus fixup never drops what
-	// focus() took.
-	// A modal dialog takes the focus itself when no control in it can.
+	// isConnected is shadow-including, so an element in a shadow tree is
+	// focusable if its host is in the document. An element that is not rendered
+	// can't be focused, as in a browser, so the focus fixup never drops what
+	// focus() set. A modal dialog can take the focus itself when no control in
+	// it can.
 	const focusable =
 		element.isConnected &&
 		(isFocusableArea(element) ||
@@ -7150,12 +7123,12 @@ function runFocusingSteps(element: HTMLElement): void {
 		if (navigation !== undefined && _(navigation).ongoingEvent !== null) {
 			_(navigation).focusChanged = true;
 		}
-		// Focusing the body moves nothing a Tab would start from.
+		// Focusing the body does not change where Tab starts from.
 		if (element !== document.body) {
 			_(document).extra.focusStartingPoint = undefined;
 		}
-		// Focus in a frame's document is focus in the frame, in the document
-		// the frame is in, as HTML's focus chain runs up through the frames.
+		// Focusing an element in a frame also focuses the frame element in the
+		// parent document, following HTML's focus chain.
 		const owner = getFrameOwner(document);
 		if (owner !== null && getInnermostActive(_(owner).document) !== owner) {
 			runFocusingSteps(owner);
@@ -7168,9 +7141,8 @@ function runFocusingSteps(element: HTMLElement): void {
 	if (attached === undefined) {
 		return;
 	}
-	// :focus rules match live and a focus move is not a mutation, so both
-	// elements' resolved styles are stale whether or not a listener changes
-	// anything.
+	// A focus move is not a mutation, so both elements must be restyled here
+	// for :focus, even if no listener changes anything.
 	_(attached).extra.cascade.handleFocusChange(held ? previous : null, element);
 	invalidate(_(attached).extra.framebuffer);
 	void _(attached).extra.render();
@@ -7225,9 +7197,9 @@ function runFocusingSteps(element: HTMLElement): void {
 	);
 }
 
-// document.activeElement retargets through the host chain, so a focus
-// move inside a shadow tree is invisible through it. The raw state is at
-// the bottom of each root's own activeElement chain.
+// Returns the focused element, through shadow roots. document.activeElement
+// is retargeted to the shadow host, so this follows each shadow root's
+// activeElement down.
 function getInnermostActive(document: Document): Element | null {
 	let current = document.activeElement as unknown as Element | null;
 	while (current !== null) {
@@ -7242,11 +7214,11 @@ function getInnermostActive(document: Document): Element | null {
 	return current;
 }
 
-// The focus delegate of a host whose shadow root delegates focus: the
-// first focusable area among the shadow root's own descendants in tree
-// order, an autofocus one first, itself a delegate's delegate when that
-// descendant is such a host. Slotted light content is the host's, not
-// the shadow root's, and is not a candidate. Null for any other element.
+// Returns the focus delegate of a host whose shadow root delegates focus, or
+// null for any other element. This is the first focusable descendant of the
+// shadow root in tree order, preferring one with autofocus. If a descendant
+// is itself a host that delegates focus, its own delegate is used. Slotted
+// light content is not a candidate.
 function getFocusDelegate(element: Element): Element | null {
 	const shadow = _(element).shadowRoot;
 	if (shadow === null || !_(shadow).extra.delegatesFocus) {
@@ -7275,11 +7247,10 @@ function getFocusDelegate(element: Element): Element | null {
 	return first;
 }
 
-// A tabindex attribute makes any element focusable whatever its value.
-// A negative value only removes the element from sequential navigation,
-// not from focus(). Elements focusable without an attribute say so
-// through their default tabindex. A disabled control is focusable by
-// neither route.
+// A tabindex attribute makes any element focusable, whatever its value. A
+// negative value only removes the element from sequential navigation. Without
+// the attribute, contenteditable elements and those with a default tabindex
+// of 0 are focusable. A disabled control never is.
 function isFocusableArea(element: Element): boolean {
 	if (isActuallyDisabled(element)) {
 		return false;
@@ -7296,11 +7267,9 @@ function isFocusableArea(element: Element): boolean {
 	return getDefaultTabIndex(element) >= 0;
 }
 
-// Settles everything a geometry read must see: pending mutation records
-// are delivered and the layout they invalidated is recomputed. Returns
-// undefined when there is nothing to measure (a headless document, or an
-// element outside one), and every caller then falls back to the zero the
-// spec gives an element with no box.
+// Delivers pending mutation records and recomputes the layout, so that
+// geometry reads are current. Returns undefined when there is nothing to
+// measure (a headless document, or an element outside one).
 function getSettledLayout(element: Element): Layout | undefined {
 	const attached = getAttachedDocument(element);
 	if (attached === undefined || !element.isConnected) {
@@ -7778,8 +7747,8 @@ export function createElementInternal(
 		let result: Element;
 		const previousDocument = currentDocumentForConstruction;
 		try {
-			// The constructor runs as script of the creating document's window,
-			// so that is the document a bare element construction belongs to.
+			// An element the constructor builds with `new` belongs to the creating
+			// document.
 			currentDocumentForConstruction = document;
 			try {
 				result = constructCustomElement(definition);
@@ -7917,10 +7886,9 @@ type Reaction =
 // per element, in tree order, after the whole subtree is in place.
 const reactionsStack: Element[][] = [];
 
-// Where a reaction goes when nothing on the stack claims it, meaning a
-// mutation the tree makes on its own. The queue drains on a microtask,
-// and the flag stops a reaction queued by that drain from starting a
-// second one.
+// Holds the reactions queued while no [CEReactions] API is running. The queue
+// drains on a microtask. The flag stops a reaction queued during that drain
+// from scheduling another.
 const backupElementQueue: Element[] = [];
 let processingBackupElementQueue = false;
 
@@ -8003,8 +7971,9 @@ function invokeReactions(queue: Element[]): void {
 	}
 }
 
-// A [CEReactions] member's steps run between these two, which runs what
-// the steps queued once they are done, before the member returns.
+// beginReactions and endReactions wrap the steps of a [CEReactions] member.
+// endReactions runs the reactions the steps queued, before the member
+// returns.
 export function beginReactions(): void {
 	reactionsStack.push([]);
 }
@@ -8013,9 +7982,7 @@ export function endReactions(): void {
 	invokeReactions(reactionsStack.pop() as Element[]);
 }
 
-// A getter is never a reactions boundary, because the extended attribute
-// cannot appear on a readonly attribute. So only values and setters are
-// wrapped.
+// Wraps only methods and setters. Getters never run reactions.
 function ceReactions(prototype: object, names: string[]): void {
 	for (const name of names) {
 		const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
@@ -8074,21 +8041,21 @@ const FORM_CALLBACK_NAMES = [
 	"formStateRestoreCallback",
 ];
 
-// Every definition of a constructor, in any registry. A constructor
-// finds its definition here rather than by searching every registry,
-// which would keep every registry alive.
+// Every definition of a constructor, in any registry. Lets a constructor find
+// its definition without a list of all registries, which would keep them
+// alive.
 const constructorDefinitions = new WeakMap<
 	CustomElementConstructor,
 	CustomElementDefinition[]
 >();
 
 interface CustomElementRegistrySlots {
-	// The registry the realm gives every document is not scoped, and it is
-	// the only one a document may hold.
+	// True for a registry made with `new CustomElementRegistry()`, false for a
+	// window's own registry.
 	scoped: boolean;
 	definitions: CustomElementDefinition[];
 	definitionIsRunning: boolean;
-	// The document of the window whose registry this is.
+	// The document of the window this registry belongs to.
 	windowDocument: Document | null;
 	whenDefined: Map<
 		string,
@@ -8303,7 +8270,7 @@ export class CustomElementRegistry {
 			if (getNodeType(candidate) !== ELEMENT_NODE) {
 				continue;
 			}
-			// Another registry's element is not this one's to upgrade.
+			// Skip elements that belong to another registry.
 			const registry = _((candidate as Element)).registry;
 			if (registry !== null && registry !== this) {
 				continue;
@@ -8312,8 +8279,8 @@ export class CustomElementRegistry {
 		}
 	}
 
-	// The realm's document registry cannot claim a document, because a
-	// document holds that registry from the moment it exists.
+	// A window's own registry cannot be initialized on a document, only on
+	// other nodes.
 	initialize(root: globalThis.Node): void {
 		if (!(implementsInterface(root, Node))) {
 			throw new TypeError("That is not a node");
@@ -8370,11 +8337,10 @@ function toCallback(
 	return value as (...args: unknown[]) => void;
 }
 
-// Every node has a registry. An element takes its document's when
-// created and the tree's when inserted. A shadow root takes its host's
-// unless the caller named another. A node created for a registry that
-// has not been assigned one yet has null, which matches no definition
-// until a registry claims it.
+// Returns null for a null registry. An element takes its document's registry
+// when created, or its tree's when inserted if it has none. A shadow root
+// takes its host's unless the caller gave another. A node's registry stays
+// null until a registry is assigned to it.
 function lookUpCustomElementDefinition(
 	registry: CustomElementRegistry | null,
 	namespace: string | null,
@@ -8398,13 +8364,13 @@ function lookUpCustomElementDefinition(
 	return null;
 }
 
-// HTML's element constructors look the constructor up in the registry
-// whose upgrade is in flight, and otherwise in the current global
-// object's document registry. Every window here shares one realm, so a
-// bare `new` has no current global to name one. The definition in the
-// ambient window's registry stands in for it, and a constructor known
-// only to another window or an iframe resolves as it would under that
-// global (custom-elements/htmlconstructor/newtarget.html).
+// HTML's element constructors look the constructor up in the registry whose
+// upgrade is in progress, and otherwise in the current global object's
+// registry. Windows outside a frame share the engine's realm, so a bare `new`
+// there does not identify its window, and the ambient document's registry is
+// used instead. A constructor defined only in another window's registry falls
+// back to its first definition
+// (custom-elements/htmlconstructor/newtarget.html).
 function getConstructorDefinition(
 	constructor: CustomElementConstructor,
 ): CustomElementDefinition | null {
@@ -8425,12 +8391,10 @@ function getConstructorDefinition(
 	);
 }
 
-// Each window's document gets a registry of its own. The classes are
-// shared by every window in the realm, but the names defined for them
-// are not, so two windows in one process, such as two terminal sessions,
-// each define their own elements.
-// DOM's "effective global custom element registry": a registry that is
-// not scoped, or else none.
+// Returns the registry if it is not scoped, or null (DOM's "effective global
+// custom element registry"). Each window's document has its own registry, so
+// two windows in one process, such as two terminal sessions, each define
+// their own elements even though they share the interface classes.
 function getEffectiveGlobalRegistry(
 	registry: CustomElementRegistry | null,
 ): CustomElementRegistry | null {
@@ -8441,8 +8405,8 @@ export function createWindowRegistry(): CustomElementRegistry {
 	return constructInternal(() => new CustomElementRegistry());
 }
 
-// Walks the node tree only. A shadow tree under an element keeps
-// whatever registry it was given, which is the point of scoping one.
+// Assigns a registry to a node and its descendants that have none. Does not
+// enter shadow trees, which keep the registry they were given.
 function associateRegistry(
 	node: Node,
 	registry: CustomElementRegistry,
@@ -8472,10 +8436,10 @@ function constructCustomElement(definition: CustomElementDefinition): Element {
 	) as unknown as Element;
 }
 
-// The element is already in the tree. What changes is its prototype, its
-// state, and the callbacks it owes. The reactions for the attributes it
-// already has and for being connected are queued before the constructor
-// runs, so the author's constructor sees them arrive afterwards.
+// Upgrades an element already in the tree by changing its prototype and state
+// and running its callbacks. The reactions for its existing attributes and
+// for being connected are queued before the constructor runs, so they run
+// after it.
 function upgradeElement(
 	element: Element,
 	definition: CustomElementDefinition,
@@ -8514,10 +8478,9 @@ function upgradeElement(
 			throw new TypeError("That constructor built a different element");
 		}
 	} catch (error) {
-		// If the constructor threw, the element is failed and the callbacks it
-		// had not run yet are dropped. The definition stays, because the
-		// element belongs to that definition and failed is a state of it, not
-		// the absence of one. Whoever runs the reaction reports the exception.
+		// If the constructor threw, the element is marked failed and its pending
+		// callbacks are dropped. It keeps its definition. The code running the
+		// reaction reports the exception.
 		definition.constructionStack.pop();
 		elementSlots.customState = "failed";
 		countListedChange();
@@ -8528,8 +8491,8 @@ function upgradeElement(
 	elementSlots.customState = "custom";
 	countListedChange();
 	stateChanged(element, ["defined"]);
-	// A form-associated element learns its owner and its disabled state as
-	// it becomes one, which is the first moment it has internals to notify.
+	// A form-associated element gets its form owner and disabled state when it
+	// is upgraded, since it has no internals to notify before that.
 	if (definition.formAssociated) {
 		resetTheFormOwner(element);
 		syncFormDisabled(element);
@@ -8544,8 +8507,8 @@ function upgradeElement(
 function getUpgradeDefinition(
 	element: Element,
 ): CustomElementDefinition | null {
-	// A connected element's root is a document, so only a detached one
-	// has to climb to find out.
+	// A connected element's root is a document, so only a disconnected one
+	// needs the check.
 	const elementSlots = _(element);
 	if (!elementSlots.connected) {
 		const root = getRoot(element);
@@ -8609,19 +8572,18 @@ export interface ShadowRootExtra extends DocumentFragmentExtra {
 	uaShadowTree: boolean;
 	delegatesFocus: boolean;
 	slotAssignment: "named" | "manual";
-	// Named slots sort children by their `slot` attribute, but author content
-	// does not carry that attribute and the UA must not write onto author
-	// nodes. A UA shadow tree that sorts children by what they are (details sends
-	// its first summary to one slot and everything else to the other) uses
-	// this function instead. findSlottables calls it on every assignment
+	// Replaces assignment by `slot` attribute in a UA shadow tree, since the UA
+	// must not write that attribute onto author nodes. Used to assign children
+	// by what they are: details sends its first summary to one slot and
+	// everything else to the other. findSlottables calls it on every assignment
 	// pass, so it always reads the current child list.
 	uaSlotting: ((slot: object) => Slottable[]) | null;
 	clonable: boolean;
 	serializable: boolean;
 	declarative: boolean;
-	// DOM's "keep custom element registry null": a declarative shadow root
-	// that asks for a registry of its own starts with none, and keeps none
-	// when it is adopted until one claims it.
+	// DOM's "keep custom element registry null": set on a declarative shadow
+	// root that asks for its own registry. Its registry starts null and stays
+	// null through adoption, until one is assigned.
 	keepRegistryNull: boolean;
 	availableToInternals: boolean;
 }
@@ -8635,9 +8597,9 @@ export interface ShadowRoot {
 }
 
 /**
- * A document fragment with a host. Every algorithm that already steps
- * from a fragment to its host (pre-insertion validity, retargeting, the
- * composed path) works across it without a second concept.
+ * A document fragment with a host. Algorithms that step from a fragment to
+ * its host (pre-insertion validity, retargeting, the composed path) handle it
+ * without special cases.
  */
 export class ShadowRoot
 	extends DocumentFragment
@@ -8688,8 +8650,8 @@ export class ShadowRoot
 	// focus is elsewhere entirely.
 	get activeElement(): globalThis.Element | null {
 		const document = this.ownerDocument as Document | null;
-		// Start from the RAW focus, not the document's retargeted result, which
-		// has already collapsed shadow content to its host.
+		// Start from the actual focused element, not document.activeElement,
+		// which is already retargeted to the host.
 		let current: Node | null = ((document
 			? _(document).extra.activeElement
 			: null) ?? null) as Node | null;
@@ -8746,10 +8708,10 @@ export class ShadowRoot
 		replaceAll(fragment, this);
 	}
 
-	// The DocumentOrShadowRoot surface, SCOPED to this root. Nothing in this
-	// engine ever puts these inside a shadow root. Fullscreen, pointer lock
-	// and picture-in-picture belong to the document, and hit testing runs
-	// against the document because that is where the boxes were painted.
+	// The DocumentOrShadowRoot members, SCOPED to this root. Fullscreen,
+	// pointer lock and picture-in-picture belong to the document here, so these
+	// getters return null. Hit testing runs against the document, because that
+	// is where the boxes were painted.
 	get fullscreenElement(): globalThis.Element | null {
 		return null;
 	}
@@ -8924,14 +8886,14 @@ function attachShadowRoot(
 	_maybe(getAttachedDocument(shadow))?.extra.cascade.registerShadowRoot(shadow);
 }
 
-// The same ShadowRoot an author's attachShadow builds, so slot
+// Attaches a closed UA shadow tree. It is an ordinary ShadowRoot, so slot
 // assignment, retargeting, `isConnected` and the selector engine's tree
-// scoping all work across it. Attached past the check that stops authors
-// from hosting a tree on an `<input>`. Closed and not marked declarative
-// or clonable, so `element.shadowRoot` stays null, `attachShadow` still
-// throws the NotSupportedError the spec requires, `cloneNode` copies
-// nothing, and serialization never includes it. Reachable only through
-// getShadowRoot and the control that built it.
+// scoping all work with it. This skips the check that stops authors from
+// attaching a tree to an `<input>`. The root is closed and not declarative or
+// clonable, so `element.shadowRoot` stays null, `attachShadow` still throws
+// the NotSupportedError the spec requires, `cloneNode` copies nothing, and
+// serialization never includes it. Only getShadowRoot and the control that
+// built it can reach it.
 function attachUAShadowTree<T>(target: Element): T {
 	const host = target as Element;
 	const shadow = constructInternal(() => new ShadowRoot());
@@ -8948,17 +8910,18 @@ function attachUAShadowTree<T>(target: Element): T {
 }
 
 /**
- * The cascade checks this: a rule from a UA shadow tree's stylesheet is a
- * UA rule, which every author rule outranks whatever its specificity.
+ * Whether a node is the root of a UA shadow tree. The cascade treats rules
+ * from such a tree's stylesheet as UA rules, which every author rule outranks
+ * regardless of specificity.
  */
 export function isUAShadowTree(node: globalThis.Node): boolean {
 	return implementsInterface(node, ShadowRoot) && _(node).extra.uaShadowTree;
 }
 
 /**
- * The shadow tree an element renders, including closed ones. The engine
- * composes through this. `Element.shadowRoot` is the author-facing view
- * and shows only an open tree.
+ * Returns the shadow tree an element renders, including closed ones. The
+ * engine uses this. `Element.shadowRoot` is the author-facing view and
+ * returns only an open tree.
  */
 export function getShadowRoot(
 	element: globalThis.Element,
@@ -8982,11 +8945,11 @@ function hasInclusiveDescendantSlot(node: Node): boolean {
 	return false;
 }
 
-// While slots are assigned, the slottables of each slot of a shadow tree
-// that assigns them by name, found in one walk of the tree and one of the
-// host's children. Asking each slot alone walks the tree for each child,
-// so a host given n slots, or n children one at a time, cost n cubed.
-// Nothing changes the tree while slots are assigned, so the groups hold.
+// The slottables of each slot, for shadow trees with named assignment, cached
+// while slots are being assigned. They are found in one walk of the tree and
+// one of the host's children. Finding them per slot walks the tree for each
+// child, so a host given n slots, or n children one at a time, cost n cubed.
+// Nothing changes the tree during assignment, so the cache stays valid.
 let slotGroups: Map<ShadowRoot, Map<HTMLSlotElement, Slottable[]>> | null =
 	null;
 
@@ -9218,11 +9181,10 @@ export interface HTMLSlotElement {
 	readonly [internals]: HTMLSlotElementSlots;
 }
 
-// Assignment is recomputed rather than patched incrementally. Every
-// input to it (the host's children, their slot attributes, the slot names
-// in the tree) can change from any of a dozen mutation entry points. One
-// recomputation per changed tree is both the spec's shape and the only
-// one that cannot drift.
+// Assignment is recomputed rather than patched incrementally. Its inputs (the
+// host's children, their slot attributes, the slot names in the tree) can
+// change from a dozen mutation entry points. Recomputing once per changed
+// tree matches the spec and cannot get out of sync.
 export class HTMLSlotElement extends HTMLElement {
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
@@ -9352,10 +9314,8 @@ export interface HTMLTemplateElement {
 	readonly [internals]: HTMLTemplateElementSlots;
 }
 
-// The fragment is the form a shadow tree is written in (a declarative
-// shadow root is a template), so the element that owns the fragment
-// belongs next to the slot. The fragment's host is the template, which is
-// what stops a template from being appended into its own contents.
+// The fragment's host is the template, which stops a template from being
+// appended into its own contents.
 export class HTMLTemplateElement extends HTMLElement {
 	declare shadowRootCustomElementRegistry: globalThis.HTMLTemplateElement["shadowRootCustomElementRegistry"];
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
@@ -9412,7 +9372,7 @@ export class HTMLTemplateElement extends HTMLElement {
 		toggleAttributeByName(this, "shadowrootserializable", Boolean(value));
 	}
 
-	// "named" when missing or invalid.
+	// Returns "named" if the attribute is missing or invalid.
 	get shadowRootSlotAssignment(): "named" | "manual" {
 		return getDeclaredSlotAssignment(this);
 	}
@@ -9456,10 +9416,9 @@ export class HTMLTemplateElement extends HTMLElement {
 
 declareExtraSlots(HTMLTemplateElement);
 
-// An inert document, one per document, that holds every template's
-// content fragment. That is why a template's content has a different
-// ownerDocument than the element. A contents owner owns its own
-// templates' contents itself.
+// Returns the inert document that owns the content fragments of a document's
+// templates, so a template's content has a different ownerDocument than the
+// element. Templates inside such a document use that same document.
 function getTemplateContentsOwner(document: Document): Document {
 	const documentSlots = _(document);
 	if (documentSlots.extra.templateDocument === document) {
@@ -9486,8 +9445,8 @@ function parseURL(value: string, base?: string): URL | null {
 	}
 }
 
-// A URL attribute resolved against the document's base URL, or null when
-// the attribute is absent or does not parse.
+// Returns a URL attribute resolved against the document's base URL, or null
+// when the attribute is absent or does not parse.
 function getAttributeURL(element: Element, attribute: string): URL | null {
 	const value = getAttributeValue(element, attribute);
 	return value === null
@@ -9541,7 +9500,7 @@ function parseInteger(value: string): number | null {
 	return Number.isSafeInteger(number) ? number : null;
 }
 
-/** A sign is not allowed in a non-negative integer. */
+/** Returns null for a signed number. */
 function parseNonNegativeInteger(value: string): number | null {
 	const match = /^[\t\n\f\r ]*([0-9]+)/.exec(value);
 	if (match === null) {
@@ -9565,8 +9524,8 @@ function getReflectedTokenList(
 	}
 	let list = lists.get(property);
 	if (list === undefined) {
-		// An attribute with no supported tokens is one whose supports() throws,
-		// which is what a list built without them does.
+		// Omitting the supported tokens makes supports() throw, as it must for an
+		// attribute that defines none.
 		list = new DOMTokenList(
 			element,
 			attribute,
@@ -9578,10 +9537,9 @@ function getReflectedTokenList(
 	return list;
 }
 
-// Every setter writes through setAttribute, which already runs the
-// attribute change steps, mutation records and custom element reactions.
-// So a reflected write is indistinguishable from the attribute write it
-// stands for.
+// Every setter writes through the attribute, which runs the attribute change
+// steps, mutation records and custom element reactions, so setting a property
+// is the same as setting its attribute.
 function installReflection(prototype: object, spec: ReflectSpec): void {
 	const attribute = spec.attribute;
 	let get: () => unknown;
@@ -9743,13 +9701,12 @@ function installReflection(prototype: object, spec: ReflectSpec): void {
 	});
 }
 
-// The HTML Standard's element interfaces, each filled in from the table.
-// The reflecting members come from `getReflections`. Members that are
-// not reflections are written in the class body. A class with an empty
-// body only reflects, which is all its interface does.
+// The HTML Standard's element interfaces. Reflecting members come from the
+// `getReflections` table, and other members are written in the class body. A
+// class with an empty body has only reflecting members.
 
-// Written out rather than picked. A computed projection satisfies keyof
-// but not assignability, and assignability is what this is for.
+// Declared by hand rather than picked from lib.dom. A computed projection
+// satisfies keyof but not assignability, which is needed here.
 export class HTMLAnchorElement extends HTMLElement {
 	declare toString: () => string;
 	declare hash: string;
@@ -9986,7 +9943,7 @@ const BUTTON_COMMANDS = new Set([
 	"show-modal",
 ]);
 
-/** What every element that takes part in constraint validation declares. */
+/** The constraint validation members shared by form controls. */
 class ConstraintValidation extends HTMLElement {
 	get willValidate(): boolean {
 		return willValidate(this);
@@ -10042,7 +9999,7 @@ export class HTMLButtonElement extends HTMLElement {
 	declare formNoValidate: globalThis.HTMLButtonElement["formNoValidate"];
 	declare formTarget: globalThis.HTMLButtonElement["formTarget"];
 	declare popoverTargetAction: globalThis.HTMLButtonElement["popoverTargetAction"];
-	// Installed from the element table and read by the algorithms below.
+	// Installed from the reflection table.
 	declare type: "submit" | "reset" | "button";
 
 	get form(): HTMLFormElement | null {
@@ -10099,20 +10056,21 @@ export class HTMLButtonElement extends HTMLElement {
 
 installMembers(HTMLButtonElement.prototype, ConstraintValidation);
 
-// A change to what a replaced element shows. A new size reflows the
-// element; new pixels only repaint it. Neither is a DOM mutation, so the
-// engine is asked here, once a microtask, however many draw calls came.
+// Called when a replaced element's content changes. A new size reflows the
+// element, and new pixels only repaint it. Neither is a DOM mutation, so
+// callers must report it here.
 function invalidateReplaced(element: Element, reflow: boolean): void {
 	const attached = getAttachedDocument(element);
-	// A canvas drawn on only as a buffer, or an image not in the document,
-	// changes nothing on screen.
+	// An offscreen canvas or an image outside the document changes nothing on
+	// screen.
 	if (attached === undefined || !element.isConnected) {
 		return;
 	}
 	ensureUAShadowTree(element);
 	if (reflow) {
 		_(attached).extra.layout.invalidate(element);
-		// Whether an image is a box or a run of text can change with it.
+		// The change can also switch an image between a box and a run of text, so
+		// the parent is laid out again too.
 		const parent = flatParentElement(element);
 		if (parent !== null) {
 			_(attached).extra.layout.invalidate(parent as unknown as Node);
@@ -10123,12 +10081,12 @@ function invalidateReplaced(element: Element, reflow: boolean): void {
 }
 
 /**
- * <canvas>: laid out at `width` by `height` CSS pixels whatever its
- * context, so where a CSS pixel is a cell those are cells. "2d" draws
- * that many pixels, shown two to a cell and scaled to the box, and
- * "termdom-cellgrid" draws as many cells as the box holds. The other
- * context types (webgl, webgpu, bitmaprenderer) are null, as they are in
- * a browser that cannot create them.
+ * <canvas>: laid out at `width` by `height` CSS pixels for every context
+ * type, so where a CSS pixel is a cell those are cells. "2d" draws that many
+ * pixels, scaled to the box and shown two to a cell when drawn as text.
+ * "termdom-cellgrid" draws as many cells as the box holds. getContext()
+ * returns null for the other context types (webgl, webgpu, bitmaprenderer),
+ * as in a browser that cannot create them.
  */
 interface HTMLCanvasElementExtra extends NodeExtra {
 	canvasBitmap: Bitmap | null;
@@ -10169,9 +10127,9 @@ export class HTMLCanvasElement extends HTMLElement {
 					version: slots.extra.canvasVersion,
 				};
 			}
-			// Nothing drawn yet: the size without the pixels, so a large
-			// canvas is not allocated just to be laid out. Text alone
-			// still needs the pixels it is drawn over.
+			// If nothing is drawn yet, return only the size, so a large canvas is
+			// not allocated just to be laid out. A canvas with only text still
+			// needs the pixels under it.
 			const bitmap = getCanvasTextRuns(this).length > 0
 				? getCanvasBitmap(this)
 				: slots.extra.canvasBitmap;
@@ -10226,7 +10184,8 @@ export class HTMLCanvasElement extends HTMLElement {
 		const id = String(contextId);
 		const slots = _(this);
 		const current = slots.extra.canvasContext;
-		// Once a canvas has a context, asking for another kind is null.
+		// Once a canvas has a context, getContext() returns null for any other
+		// type.
 		if (current !== null) {
 			const kind = current instanceof CanvasCellGridContext
 				? "termdom-cellgrid"
@@ -10245,8 +10204,8 @@ export class HTMLCanvasElement extends HTMLElement {
 			}
 		};
 		if (id === "2d") {
-			// A document that draws no pixels has no 2d context, and the
-			// canvas shows its fallback content.
+			// With the canvas option "none" there is no 2d context, and the canvas
+			// shows its fallback content.
 			if (_maybe(getAttachedDocument(this))?.extra.canvas === "none") {
 				return null;
 			}
@@ -10305,7 +10264,8 @@ export class HTMLCanvasElement extends HTMLElement {
 		);
 	}
 
-	// PNG is the one type every canvas encodes; any other asks for it too.
+	// Always encodes PNG, the one type every browser must support and the
+	// fallback for any other type.
 	toDataURL(_type?: string, _quality?: number): string {
 		if (_(this).extra.canvasContext instanceof CanvasCellGridContext) {
 			return "data:,";
@@ -10335,8 +10295,8 @@ export class HTMLCanvasElement extends HTMLElement {
 			value,
 			namespace,
 		);
-		// A new size clears the canvas and resets its context's state, even
-		// set to the size it already had.
+		// Setting width or height clears the canvas and resets its context's
+		// state, even if the size is the same.
 		const slots = this;
 		if (
 			namespace === null && (localName === "width" || localName === "height")
@@ -10358,13 +10318,12 @@ export class HTMLCanvasElement extends HTMLElement {
 
 declareExtraSlots(HTMLCanvasElement);
 
-// A cell takes 18 bytes, so a cell grid stops sooner than a bitmap does.
+// Lower than the bitmap limit, because a cell takes 18 bytes.
 const GRID_CELL_LIMIT = 1 << 22;
 
-// The bitmap, made at the canvas's size when first drawn on. Past
-// MAX_IMAGE_PIXELS a canvas gets no bitmap and draws nothing, as a
-// browser's canvas does past its own limit, rather than failing to
-// allocate.
+// Returns the canvas's bitmap, creating it on first use. Past
+// MAX_IMAGE_PIXELS it returns an empty bitmap and the canvas draws nothing,
+// as in a browser past its own limit, instead of failing to allocate.
 function getCanvasBitmap(canvas: HTMLCanvasElement): Bitmap {
 	const width = canvas.width;
 	const height = canvas.height;
@@ -10379,9 +10338,9 @@ function getCanvasBitmap(canvas: HTMLCanvasElement): Bitmap {
 	return bitmap;
 }
 
-// The cells a cellgrid canvas's box holds: its content box as last laid
-// out, or before any layout its natural size, `width` by `height` CSS
-// pixels over the page's cell size.
+// Returns the grid of a cellgrid canvas, sized to its content box as last
+// painted. Before any layout, uses the natural size: `width` by `height` CSS
+// pixels divided by the page's cell size.
 function getCanvasGrid(canvas: HTMLCanvasElement): CellContext {
 	const layout = _maybe(getAttachedDocument(canvas))?.extra.layout;
 	const rect = layout?.readAsPainted(() => layout.contentRect(canvas));
@@ -10400,8 +10359,8 @@ function getCanvasGrid(canvas: HTMLCanvasElement): CellContext {
 	);
 }
 
-// The grid at a size, keeping the cells that still fit when its box
-// changes size, as a terminal keeps its screen when its window does.
+// Returns the grid at a given size. A resize keeps the cells that still fit,
+// as a terminal does.
 function fitCanvasGrid(
 	canvas: HTMLCanvasElement,
 	cols: number,
@@ -10425,8 +10384,9 @@ function fitCanvasGrid(
 }
 
 /**
- * Every <img> and <canvas> in a tree, shadow trees included, laid out
- * again: their natural sizes in cells changed with the cell's size.
+ * Lays out every <img>, <canvas> and <iframe> in a tree again, including in
+ * shadow trees. Called when the cell size changes, since that changes their
+ * natural sizes in cells.
  */
 export function relayoutReplacedElements(
 	root: globalThis.Document | globalThis.ShadowRoot,
@@ -10455,7 +10415,10 @@ export function relayoutReplacedElements(
 	void _(attached).extra.render();
 }
 
-/** The text a canvas's 2d context drew, for the painter to draw as cells. */
+/**
+ * Returns the text a canvas's 2d context drew, which the painter draws as
+ * cells.
+ */
 export function getCanvasTextRuns(
 	element: globalThis.Element,
 ): ReturnType<typeof getCanvasText> {
@@ -10511,14 +10474,12 @@ export class HTMLDataListElement extends HTMLElement {
 
 declareExtraSlots(HTMLDataListElement);
 
-// The toggle event is queued rather than fired when the attribute
-// changes, so several changes in one turn report only the final state.
-// The element renders a closed shadow tree it owns, like the form
-// controls: a slot the first summary child projects through, and a
-// content container (part=details-content) whose slot takes every other
-// child, including text nodes, which no light-tree selector could reach.
-// Hiding a closed details' body is then one display flip on that
-// container.
+// The toggle event is queued when the attribute changes, so several changes
+// in one turn report only the final state. The element renders a closed
+// shadow tree, like the form controls: a slot for the first summary child,
+// and a content container (part=details-content) whose slot takes every other
+// child, including text nodes, which no light-tree selector could match.
+// Hiding a closed details' body only takes display:none on that container.
 interface HTMLDetailsElementExtra extends NodeExtra {
 	toggleQueued: boolean;
 	stateAtQueue: string;
@@ -10639,9 +10600,9 @@ export class HTMLDetailsElement extends HTMLElement {
 
 declareExtraFlags(HTMLDetailsElement, ["toggleQueued", "upgraded"]);
 
-// The first summary element child goes to the summary slot and every
-// other slottable child to the content slot. Recomputed from the child
-// list on each assignment pass.
+// Returns the children for one of the two slots: the first summary element
+// for the summary slot, and every other slottable child for the content slot.
+// Recomputed on each assignment pass.
 function getDetailsSlottables(
 	host: HTMLDetailsElement,
 	toSummary: boolean,
@@ -10719,9 +10680,9 @@ export class HTMLDialogElement extends HTMLElement {
 				"A dialog must be connected to show modally",
 			);
 		}
-		// Top layer membership IS the modality. Everything else (`:modal`, the
-		// backdrop, the hit testing that stops clicks reaching the page) reads
-		// membership rather than a separate flag.
+		// A dialog is modal while it is in the top layer. Everything else
+		// (`:modal`, the backdrop, the hit testing that stops clicks reaching the
+		// page) checks that instead of a separate flag.
 		getTopLayer(_(this).document).add(this);
 		stateChanged(this, ["modal"]);
 		setAttributeByName(this, "open", "");
@@ -10746,8 +10707,7 @@ export class HTMLDialogElement extends HTMLElement {
 		closeDialog(this, returnValue);
 	}
 
-	// Nothing off the tree can render above the document, and a detached
-	// dialog is no longer modal.
+	// A removed dialog leaves the top layer and is no longer modal.
 	override _removingSteps(
 		this: Slots<HTMLDialogElement>,
 		oldParent: Node,
@@ -10845,8 +10805,7 @@ function closeDialog(
 	if (wasModal) {
 		stateChanged(dialog, ["modal"]);
 	}
-	// Restore focus to where the dialog took it from, if the dialog holds
-	// focus or held the whole page inert as the modal one.
+	// Restore the previous focus if the dialog was modal or contains the focus.
 	const previous = dialogSlots.extra.previouslyFocused;
 	dialogSlots.extra.previouslyFocused = null;
 	const documentSlots = _(document);
@@ -10869,26 +10828,26 @@ function closeDialog(
 }
 
 /**
- * The elements that render above every stacking context of the document,
- * in the order they entered. `showModal` adds to it, `close` removes from
- * it, and the renderer paints it last.
+ * Returns the elements that render above every stacking context of the
+ * document, in the order they were added, such as modal dialogs, shown
+ * popovers and open select pickers. The renderer paints them last.
  */
 export function getTopLayer(document: globalThis.Document): Set<Element> {
 	return _((document as Document)).extra.topLayer;
 }
 
 /**
- * The top layer's members that are on screen, in the order they joined. A
- * member not in the flat tree is skipped rather than removed. Whether it
- * comes back is the tree's decision, not the reader's.
+ * Returns the top layer's elements that are in the flat tree, in the order
+ * they were added. The others are skipped rather than removed, since they may
+ * come back.
  */
 export function renderedTopLayer(
 	document: globalThis.Document,
 ): globalThis.Element[] {
 	const rendered: Element[] = [];
 	for (const element of getTopLayer(document)) {
-		// Uses flat-tree connectedness. A UA part (the select's picker) lives
-		// in a fragment and is never DOM-connected while very much on screen.
+		// Checks flat-tree connectedness, because a UA part such as the select's
+		// picker is on screen without being DOM-connected.
 		if (flatIsConnected(element)) {
 			rendered.push(element);
 		}
@@ -10924,7 +10883,7 @@ export class HTMLDListElement extends HTMLElement {
 	declare compact: globalThis.HTMLDListElement["compact"];
 }
 
-/** Never loads, so it has no SVG document. */
+/** The embed type that runs a command in a pseudo-terminal. */
 const PTY_TYPE = "application/x-pty";
 
 function isPTYEmbed(element: Element): boolean {
@@ -10933,8 +10892,8 @@ function isPTYEmbed(element: Element): boolean {
 }
 
 /**
- * Whether a press on the element belongs to what it nests, a program or a
- * page, and not to the document it is in: a pty embed or an iframe.
+ * Whether a mouse press on the element goes to its nested content (a pty
+ * embed's program or an iframe's page) instead of the document it is in.
  */
 export function nestsPress(element: globalThis.Element): boolean {
 	return isPTYEmbed(element as Element) ||
@@ -10942,16 +10901,16 @@ export function nestsPress(element: globalThis.Element): boolean {
 }
 
 /**
- * <embed>: nothing, except with type="application/x-pty", where src is
- * a command run in a pseudo-terminal and its screen is drawn in the
- * embed's box, as an iframe draws its document. A program allows that
- * with the ptyEmbeds option. The program is resized to the box, and takes the
- * keys, pastes and mouse while the embed has focus.
+ * <embed>: renders nothing, except with type="application/x-pty". Then src is
+ * a command run in a pseudo-terminal, and its screen is drawn in the embed's
+ * box, as an iframe draws its document. The embedder allows this with the
+ * ptyEmbeds option. The program is resized to the box, and receives keys,
+ * pastes and mouse input while the embed has focus.
  */
 interface HTMLEmbedElementExtra extends NodeExtra {
-	// What draws the program, while one runs.
+	// The session of the embed's program, or null when none has been started.
 	program: PTYSession | null;
-	// Aborted when the program it started is stopped.
+	// Aborted when the embed's program is stopped.
 	programRun: AbortController;
 }
 
@@ -10982,8 +10941,8 @@ export class HTMLEmbedElement extends HTMLElement {
 		return null;
 	}
 
-	// As a Native Client module's embed did, the embed takes messages for
-	// the program it runs.
+	// Sends a message to the embed's program, like postMessage on a Native
+	// Client embed.
 	postMessage(message: unknown): void {
 		if (!implementsInterface(this, HTMLEmbedElement)) {
 			throw new TypeError("Illegal invocation");
@@ -11052,8 +11011,7 @@ export function getRunningProgram(
 	return program !== null && !program.exited ? program : null;
 }
 
-// Whether any of the element is painted: it has a box in the frame drawn,
-// and shows.
+// Whether the element has a box in the last painted frame and is visible.
 function hasVisibleBox(attached: Document, element: Element): boolean {
 	const layout = _(attached).extra.layout;
 	return layout.readAsPainted(() => layout.contentRect(element)) !== null &&
@@ -11061,8 +11019,8 @@ function hasVisibleBox(attached: Document, element: Element): boolean {
 }
 
 /**
- * Whether a program drawn in the document asked for the pointer's motion
- * with no button held (1003), which its terminal is then asked for.
+ * Whether a visible program in the document wants mouse motion reports with
+ * no button held (mode 1003). If so, the terminal is asked for them too.
  */
 export function programsWantMotion(document: globalThis.Document): boolean {
 	const programEmbeds = _(document as Document).extra.programEmbeds;
@@ -11080,8 +11038,8 @@ export function programsWantMotion(document: globalThis.Document): boolean {
 }
 
 /**
- * The documents drawn in the document's frames, and in theirs, each with
- * its cascade.
+ * Returns the documents visible in the document's frames, recursively, each
+ * with its cascade.
  */
 export function getDrawnFrameDocuments(
 	document: globalThis.Document,
@@ -11104,8 +11062,8 @@ export function getDrawnFrameDocuments(
 }
 
 /**
- * Whether keys go to a program now: the focused element is an embed whose
- * program is running. It takes Ctrl+C, as a terminal's program would.
+ * Whether the focused element is an embed with a running program. The program
+ * then gets Ctrl+C, as it would in a terminal.
  */
 export function focusTakesInterrupt(document: globalThis.Document): boolean {
 	return getRunningProgram(getFocusedElement(document)) !== null;
@@ -11118,12 +11076,11 @@ function reportProgramFocus(element: Element | null, focused: boolean): void {
 	);
 }
 
-// The colors a pty embed draws a program's cell in when the program
-// names none: the embed's text color, and the first background on it or
-// behind it. Canvas, or no background at all, is the terminal's own,
-// once the terminal has said what that is. A foreground the page leaves
-// to the terminal is white on a dark background and black on a light
-// one.
+// Returns the default colors for a pty embed's program: the embed's text
+// color, and the first background on it or an ancestor. If that background is
+// Canvas, or there is none, the terminal's own is used once the terminal has
+// reported it. If the page sets no text color, the foreground is white on a
+// dark background and black on a light one.
 function getProgramColors(
 	embed: Element,
 	exchange: Exchange | undefined,
@@ -11157,8 +11114,8 @@ function getProgramColors(
 	return {foreground, background};
 }
 
-// The size the embed asks for, in CSS pixels, from its width and height
-// attributes, or a terminal's usual 80 by 24 cells.
+// Returns the embed's natural size in CSS pixels, from its width and height
+// attributes. Defaults to 80 by 24 cells.
 function getProgramNaturalSize(embed: HTMLEmbedElement): {
 	width: number;
 	height: number;
@@ -11174,8 +11131,8 @@ function getProgramNaturalSize(embed: HTMLEmbedElement): {
 	};
 }
 
-// How many lines that scroll off the top the embed keeps, from its
-// scrollback attribute, or 2000, as tmux keeps.
+// Returns how many scrollback lines the embed keeps, from its scrollback
+// attribute. Defaults to 2000, like tmux.
 function getScrollbackLimit(embed: HTMLEmbedElement): number {
 	const value = getAttributeValue(embed, "scrollback");
 	return (value === null ? null : parseNonNegativeInteger(value)) ?? 2000;
@@ -11193,8 +11150,8 @@ function stopProgram(embed: HTMLEmbedElement): void {
 	}
 }
 
-// load, error and close fire from a task, after the insertion that
-// started the program has finished and its listeners are attached.
+// load, error and close fire from a task, so the insertion that started the
+// program has finished and listeners can be attached first.
 function startProgram(embed: HTMLEmbedElement): void {
 	const attached = getAttachedDocument(embed);
 	const command = getAttributeValue(embed, "src")?.trim() ?? "";
@@ -11220,7 +11177,7 @@ function startProgram(embed: HTMLEmbedElement): void {
 			deliver(build);
 		}
 	};
-	// Dispatched as a user's event is, for the clipboard's sake.
+	// Dispatches with user activation, so a listener can use the clipboard.
 	const dispatchActive = (build: () => Event) => {
 		const extra = _(embed.ownerDocument as Document).extra;
 		extra.activationDepth = (extra.activationDepth ?? 0) + 1;
@@ -11249,8 +11206,8 @@ function startProgram(embed: HTMLEmbedElement): void {
 		fire("error", () => fail("A frame runs no program"));
 		return;
 	}
-	// The violation is reported with the error, once the insertion is
-	// done, but no program is made, so postMessage already throws.
+	// The violation and the error are reported in a task, once the insertion is
+	// done. No program is created, so postMessage throws right away.
 	if (attachedSlots.extra.allowsPlugin?.(embed, "silent") === false) {
 		setTimeout(() => {
 			if (!run.aborted && !attachedSlots.extra.loadSignal.aborted) {
@@ -11269,8 +11226,8 @@ function startProgram(embed: HTMLEmbedElement): void {
 		Math.round(width / cell.width),
 		Math.round(height / cell.height),
 		{
-			// A screen with no box, or hidden, paints nothing, and is read
-			// whole by the frame that shows it again.
+			// A program with no visible box needs no repaint. The frame that shows
+			// it again reads its whole screen.
 			change: () => {
 				if (hasVisibleBox(attached, embed)) {
 					invalidateReplaced(embed, false);
@@ -11292,9 +11249,9 @@ function startProgram(embed: HTMLEmbedElement): void {
 				),
 			bell: () => fire("bell"),
 			colors: () => getProgramColors(embed, attachedSlots.extra.exchange),
-			// A cell the terminal has not measured is a guess, which the
-			// program makes as well by itself. While the terminal is being
-			// asked, the program waits for what it says.
+			// Returns null if the terminal's cell size is unknown, and the program
+			// guesses it. While the terminal is being queried, returns the pending
+			// query, and the program waits for the answer.
 			cellPixels: () => {
 				const framebuffer = attachedSlots.extra.framebuffer;
 				if (framebuffer.pixelRatio !== null) {
@@ -11302,8 +11259,9 @@ function startProgram(embed: HTMLEmbedElement): void {
 				}
 				return attachedSlots.extra.exchange?.cellQuery ?? null;
 			},
-			// The program reaches no clipboard itself. Its embed hears of
-			// it, and a listener may act as it may in a key or a click.
+			// The program can't access the clipboard itself. The embed fires an
+			// event, and its listener has user activation, as in a key or click
+			// event.
 			writeClipboard: (text) => {
 				setTimeout(() =>
 					dispatchActive(() =>
@@ -11329,8 +11287,8 @@ function startProgram(embed: HTMLEmbedElement): void {
 		getFocusedElement(slots.document) === embed &&
 		hasSystemFocus(slots.document),
 	);
-	// While its program runs, the embed is replaced by the program's
-	// screen, drawn as an iframe draws its document.
+	// While its program runs, the embed renders the program's screen as
+	// replaced content.
 	registerReplacedContent(embed, () => ({
 		kind: "grid",
 		...getProgramNaturalSize(embed),
@@ -11349,9 +11307,9 @@ function startProgram(embed: HTMLEmbedElement): void {
 		{once: true, signal: run},
 	);
 	invalidateReplaced(embed, true);
-	// The program starts at the size its box was laid out at, so what it
-	// prints first is not drawn for another. load fires in the same task,
-	// before anything the program does.
+	// Start the program at the size its box was laid out at, so that its first
+	// output fits. load fires in the same task, before the program's own
+	// events.
 	setTimeout(() => {
 		if (run.aborted || attachedSlots.extra.loadSignal.aborted) {
 			return;
@@ -11395,7 +11353,8 @@ function startProgram(embed: HTMLEmbedElement): void {
 		if (started === undefined) {
 			dispatch(() => new Event("load"));
 		} else {
-			// A program the embedder gives loads once it has given it.
+			// If the embedder provides the program asynchronously, load fires once
+			// it has.
 			started.then(() => dispatch(() => new Event("load")), refuse);
 		}
 	}, 0);
@@ -11469,17 +11428,16 @@ export class HTMLFontElement extends HTMLElement {
 	declare size: globalThis.HTMLFontElement["size"];
 }
 
-// Submission navigates. `submit()` runs the steps up to the navigation,
-// and `requestSubmit()` fires the submit event those steps fire first.
-// `reset()` fires its event and restores every control the form owns to
-// its default.
+// `submit()` submits without validating or firing the submit event.
+// `requestSubmit()` does both first. `reset()` fires its event and restores
+// every control the form owns to its default.
 interface HTMLFormElementExtra extends NodeExtra {
 	elements: HTMLFormControlsCollection | null;
 	firingReset: boolean;
 	constructingEntryList: boolean;
 	listed?: ListedElements;
-	// The submission whose navigation a task is to run, which a later
-	// submission replaces.
+	// The pending navigation of the last submission. A later submission
+	// replaces it.
 	plannedNavigation?: object;
 }
 
@@ -11607,12 +11565,13 @@ export class HTMLFormElement extends HTMLElement {
 
 declareExtraFlags(HTMLFormElement, ["firingReset", "constructingEntryList"]);
 
-// A form's controls are found by walking its whole tree, since a control
-// anywhere in it can name the form. They change only when a control or a
-// form joins or leaves a tree, an id or a control's form or type changes,
-// or a custom element becomes form-associated, each of which counts here,
-// so a form keeps the list it found until the count moves. Every frame
-// asks for a form's validity, and a long page has one form.
+// A version number for cached lists of form controls. Finding a form's
+// controls walks its whole tree, since a control anywhere in it can name the
+// form. The list can change only when a control or form joins or leaves a
+// tree, an id or a control's form or type changes, or a custom element is
+// upgraded. Each of these increments the version, and a form reuses its list
+// until it changes. Every frame checks form validity, so this matters on a
+// long page.
 let listedVersion = 0;
 interface ListedElements {
 	version: number;
@@ -11674,9 +11633,9 @@ function isSubmitButton(element: Element): boolean {
 	return false;
 }
 
-// Fires the submit event unless the caller was `submit()`, which the
-// spec defines as skipping it, and then builds the entry list the
-// submission sends and plans its navigation.
+// Validates the form and fires the submit event, unless the caller was
+// `submit()`, which skips both. Then builds the entry list and plans the
+// navigation.
 function submitForm(
 	form: HTMLFormElement,
 	submitter: Element | null,
@@ -11689,10 +11648,10 @@ function submitForm(
 		return;
 	}
 	if (!skipEvent) {
-		// A submission the user or requestSubmit() asks for gives every
-		// control user validity, and an invalid control stops it: the
-		// controls hear invalid, and the first takes the focus (HTML's
-		// interactive validation). submit() skips both.
+		// A submission by the user or requestSubmit() sets user validity on every
+		// control. An invalid control stops it: invalid fires on each invalid
+		// control, and the first gets the focus (HTML's interactive validation).
+		// submit() skips both.
 		const controls = getListedElements(form);
 		for (const control of controls) {
 			setUserValidity(control, true);
@@ -11718,8 +11677,8 @@ function submitForm(
 			return;
 		}
 	}
-	// A dialog form's submission closes its dialog with the submitter's
-	// value, and sends nothing.
+	// With method=dialog, close the dialog with the submitter's value and send
+	// nothing.
 	const method =
 		submitter !== null &&
 		hasAttributeByName(submitter, "formmethod")
@@ -11743,9 +11702,9 @@ function submitForm(
 	}
 }
 
-// HTML's form submission from the action on. A GET form's entries become
-// the action URL's query and a POST form's are the entry list its
-// navigate event reports. The navigation runs in a task.
+// HTML's form submission, from resolving the action on. A GET form's entries
+// become the action URL's query, and a POST form's become the formData of its
+// navigate event. The navigation runs in a task.
 function planFormNavigation(
 	form: HTMLFormElement,
 	submitter: Element | null,
@@ -11798,8 +11757,8 @@ function planFormNavigation(
 	}, 0);
 }
 
-// The input types whose Enter would submit a form of one field. A form
-// with two of them submits on Enter only through its default button.
+// The input types that block implicit submission. A form with more than one
+// of them submits on Enter only through its default button.
 const IMPLICIT_SUBMISSION_BLOCKERS = new Set([
 	"text",
 	"search",
@@ -11815,9 +11774,10 @@ const IMPLICIT_SUBMISSION_BLOCKERS = new Set([
 	"number",
 ]);
 
-// HTML's implicit submission: Enter in a field clicks the form's default
-// button, the first submit button it owns, or submits a form that has no
-// such button and only this one field to fill.
+// HTML's implicit submission. Enter in a field clicks the form's default
+// button, which is the first submit button it owns. A form with no submit
+// button is submitted directly if it has at most one field that blocks
+// implicit submission.
 function implicitlySubmit(input: HTMLInputElement): void {
 	const form = getFormOwner(input);
 	if (form === null) {
@@ -11879,8 +11839,8 @@ type FormDataEntry = [string, string | globalThis.File];
 
 const LONE_SURROGATE = /\p{Surrogate}/gu;
 
-// The names and values a form sends are USVStrings, and a lone surrogate
-// is not a scalar value.
+// Form entry names and values are USVStrings, so lone surrogates are
+// replaced.
 function toScalarValueString(value: string): string {
 	return value.replace(LONE_SURROGATE, "\uFFFD");
 }
@@ -11926,10 +11886,10 @@ function createEntry(
 	return [key, file];
 }
 
-// A runtime stores a file under the filename its caller gave, or, as Bun
-// does, under the name the file already had. The wire is right either
-// way; only reading an entry back differs, so the filenames are kept here
-// when the runtime reports the wrong one.
+// Some runtimes store a file under the filename given to append(), but Bun
+// reports the file's original name. The encoded body is right either way and
+// only reading an entry back differs, so the filenames are kept here for
+// runtimes that report the wrong one.
 let runtimeKeepsFilenames: boolean | null = null;
 
 function keepsFilenames(): boolean {
@@ -11943,8 +11903,8 @@ function keepsFilenames(): boolean {
 	return runtimeKeepsFilenames;
 }
 
-// One File per stored blob and name, so reading an entry twice gives one
-// object rather than a fresh copy each time.
+// Caches one File per stored blob and name, so reading an entry twice returns
+// the same object.
 const storedFiles = new WeakMap<Blob, Map<string, globalThis.File>>();
 
 function fileNamed(value: Blob, name: string): globalThis.File {
@@ -11961,25 +11921,25 @@ function fileNamed(value: Blob, name: string): globalThis.File {
 	return file;
 }
 
-// The class FormData stands on until the first is constructed, which
-// gives it the runtime's FormData as its parent. Node loads its FormData
-// with its fetch, 3 MB a process, the first time it is read, and a
-// class's super() and super.method() reach whatever parent it has when
-// they run. Its prototype is Object.prototype, so until then FormData's
-// prototype chain is the one Web IDL gives it.
+// A placeholder parent class for FormData, replaced with the runtime's
+// FormData when the first instance is constructed. Reading Node's FormData
+// loads its fetch, which costs 3 MB per process, so it is deferred. super()
+// and super.method() use whatever parent the class has when they run. The
+// placeholder's prototype is Object.prototype, so until then FormData has the
+// prototype chain Web IDL specifies.
 function FormDataParent(): void {}
 
 FormDataParent.prototype = Object.prototype;
 let formDataLinked = false;
 
 /**
- * A list of names and values, the shape a form submission is sent in.
+ * A list of names and values, in the form a form submission is sent.
  *
- * The entries live in the runtime's own FormData, which is what makes an
- * instance a body `fetch` can send and an object `instanceof FormData`
- * answers yes for. What this class adds is the constructor that builds a
- * form's entry list, and the argument handling the runtimes disagree on:
- * a blob becomes a file named "blob", and a lone surrogate is replaced.
+ * The entries live in the runtime's own FormData, so `fetch` accepts an
+ * instance as a body and `instanceof FormData` is true for it. This class
+ * adds the constructor that builds a form's entry list, and the argument
+ * handling that differs between runtimes: a blob becomes a file named "blob",
+ * and a lone surrogate is replaced.
  */
 interface FormDataSlots {
 	filenames: Array<{key: string; name: string | null}>;
@@ -12129,10 +12089,11 @@ export class FormData extends (
 
 declareSealedRoot(FormData);
 
-// Gives FormData the runtime's FormData as its parent, read off globalThis
-// the first time. Node 26 offers no way to keep its FormData without
-// loading its fetch, so it is read here, and an embedder that has put the
-// window's FormData on globalThis by then has left none to read.
+// Makes the runtime's FormData the parent of ours, reading it from globalThis
+// on the first call. Node 26 offers no way to hold its FormData without
+// loading its fetch, so it can't be saved earlier. If an embedder has already
+// put the window's FormData on globalThis, the runtime's is lost and this
+// throws.
 function linkFormData(): void {
 	if (formDataLinked) {
 		return;
@@ -12153,8 +12114,8 @@ function linkFormData(): void {
 	Object.setPrototypeOf(FormData.prototype, runtime.prototype);
 }
 
-// The runtime's own value, under the filename this entry was stored
-// with. A runtime that keeps that filename is taken at its word.
+// Returns the runtime's value, renamed to the filename stored with this entry
+// if the runtime doesn't keep filenames.
 function readEntry(
 	formData: FormData,
 	value: globalThis.FormDataEntryValue,
@@ -12170,7 +12131,7 @@ function readEntry(
 	return fileNamed(value, name);
 }
 
-/** A FormData holding the entries, for a caller that built them itself. */
+/** Creates a FormData holding `entries`. */
 function formDataFromEntries(entries: FormDataEntry[]): FormData {
 	const data = new FormData();
 	for (const [name, value] of entries) {
@@ -12180,8 +12141,9 @@ function formDataFromEntries(entries: FormDataEntry[]): FormData {
 }
 
 /**
- * The entries of a FormData, whether it is this class's or the runtime's.
- * A form-associated element reports whichever its author reached for.
+ * Returns the entries of a FormData, either this class's or the runtime's, or
+ * null if `value` is not one. A form-associated element can pass either to
+ * setFormValue.
  */
 function readFormDataEntries(value: unknown): FormDataEntry[] | null {
 	if (
@@ -12212,8 +12174,8 @@ export interface FormDataEvent {
 	readonly [internals]: FormDataEventSlots;
 }
 
-// The event a form fires once its entry list is built, so a listener
-// can add to, remove from or rewrite the entries before they are sent.
+// Fired by a form once its entry list is built, so a listener can add, remove
+// or rewrite entries before they are sent.
 export class FormDataEvent extends Event {
 	constructor(type: string, eventInitDict: FormDataEventInit) {
 		super(type, eventInitDict);
@@ -12253,9 +12215,8 @@ function isSubmittable(element: Element): boolean {
 	return isHTMLTag(element, SUBMITTABLE_TAGS);
 }
 
-// Every kind of button, not only the ones that submit: a reset button and
-// a plain button are skipped for the same reason a submit button that did
-// not submit is.
+// Whether the element is any kind of button. A form skips every button except
+// the submitter, including reset and plain buttons.
 function isButtonControl(element: Element): boolean {
 	if (implementsInterface(element, HTMLButtonElement)) {
 		return true;
@@ -12306,8 +12267,8 @@ function normalizeToCRLF(value: string): string {
 	return value.replace(/\r\n|\r|\n/g, "\r\n");
 }
 
-// What a custom element reported through setFormValue: a string, a File,
-// a FormData whose entries all join, or null for nothing at all.
+// Adds the value a custom element set with setFormValue: a string, a File, a
+// FormData whose entries are all added, or null for nothing.
 function appendSubmissionValue(entries: FormDataEntry[], field: Element): void {
 	const value = _maybe(_(field).internals)?.submissionValue ?? null;
 	if (value === null) {
@@ -12433,9 +12394,9 @@ function appendDirectionEntry(entries: FormDataEntry[], field: Element): void {
 }
 
 /**
- * The names and values the form would send, in tree order. Null when the
- * form is already building a list, which is what a FormData built inside
- * a formdata listener would be doing.
+ * Returns the names and values the form would send, in tree order. Returns
+ * null if the form is already building a list, as when a formdata listener
+ * constructs a FormData from the same form.
  */
 function constructEntryList(
 	form: HTMLFormElement,
@@ -12466,11 +12427,11 @@ function constructEntryList(
 	return readFormDataEntries(data)!;
 }
 
-// WebIDL has this inherit HTMLCollection, so it does. What it returns
-// for a shared name is wider than the inherited return type, which a
-// subclass cannot declare in TypeScript, so the merged interface below
-// declares it instead. lib.dom gets the same result by splitting the base
-// in two, which no engine does.
+// WebIDL has this inherit HTMLCollection. namedItem() can return a
+// RadioNodeList, which is wider than the inherited return type and which
+// TypeScript doesn't let a subclass declare, so the merged interface below
+// declares it. lib.dom splits the base class in two instead, which no engine
+// does.
 export class HTMLFormControlsCollection
 	extends (HTMLCollection as new (
 		...args: ConstructorParameters<typeof HTMLCollection>
@@ -12495,7 +12456,7 @@ export class HTMLFormControlsCollection
 		if (matches.length === 1) {
 			return matches[0] as Element;
 		}
-		// A shared name returns the list of everything that shares it.
+		// If several elements share the name, return a list of all of them.
 		return live(
 			new RadioNodeList(() =>
 				createMatchingCollection(this, key), _(this).owner),
@@ -12677,9 +12638,9 @@ interface FrameWindowLike {
 	HTMLElement: typeof HTMLElement;
 }
 
-// A frame's document and the window that shows it, built in a realm of
-// their own, or null where the runtime cannot make a realm. A window
-// holds the builder for the frames in its document.
+// Builds a frame's document and window in their own realm. Returns null if
+// the runtime can't create a realm. A window holds the builder for the frames
+// in its document.
 export type FrameWindowBuilder = (
 	source: string,
 	url: string,
@@ -12688,22 +12649,23 @@ export type FrameWindowBuilder = (
 ) => {document: Document; window: Window} | null;
 
 /**
- * What draws into an element's box from a world of its own: an iframe's
- * document laid out and painted, or an embed's program and its screen.
- * Either paints into a cell grid the size of the content box, which the
- * element paints as a replaced element's content.
+ * Draws separate content into an element's box: an iframe's document, or the
+ * screen of an embed's program. It paints into a cell grid the size of the
+ * content box, which the element paints as replaced content.
  */
 export interface BoxRenderer {
-	// The cells at `cols` by `rows`. The same grid comes back while the
-	// size holds, painted again only once something in it has changed.
+	// Returns the cells at `cols` by `rows`. The same grid is returned while
+	// the size is unchanged, and is repainted only when its content has
+	// changed.
 	fit(cols: number, rows: number): CellGrid;
-	// Where the terminal's cursor goes in the grid the last fit returned,
-	// as a frame's focused field or a program puts it, or null.
+	// Where the terminal's cursor goes in the grid the last fit returned, or
+	// null. A frame's focused field or an embed's program sets it.
 	readonly caret: Caret | null;
 	dispose(): void;
 }
 
-// The window at the top of `window`'s frames: itself, unless it is a frame's.
+// Returns the topmost window above `window`, or `window` itself if it is not
+// a frame's.
 function getTopWindow(window: Window): Window {
 	let current = window;
 	for (
@@ -12716,8 +12678,8 @@ function getTopWindow(window: Window): Window {
 	return current;
 }
 
-// The iframes of `document`'s own tree, in tree order, which are its
-// window's frames. Those in shadow trees are not.
+// Returns the iframes in `document`'s own tree, in tree order. These are its
+// window's frames, which don't include iframes in shadow trees.
 function getDocumentFrames(document: Document): HTMLIFrameElement[] {
 	const frames: HTMLIFrameElement[] = [];
 	const visit = (node: Node) => {
@@ -12737,8 +12699,8 @@ function getDocumentFrames(document: Document): HTMLIFrameElement[] {
 	return frames;
 }
 
-// Gives `document`'s window an indexed property for each of its frames,
-// window[0] for the first, as the frames come and go.
+// Keeps the indexed properties of `document`'s window (window[0] and so on)
+// in step with its frames.
 function syncFrameIndexes(document: Document): void {
 	const window = _(document).extra.defaultView as Window | null;
 	if (window === null) {
@@ -12758,25 +12720,24 @@ function syncFrameIndexes(document: Document): void {
 	slots.frameIndexes = count;
 }
 
-// A nested document. On insertion the iframe gets a content document (its
-// srcdoc parsed, or about:blank) with its own registry, and fires load.
-// Removal discards it, as removal discards a browsing context. The src
-// attribute does nothing, because this engine performs no fetches, so a
-// src iframe holds about:blank, the same document a browser shows before
-// navigation. Where the runtime can make a realm, the document has a
-// window of its own in one, with its own interfaces and intrinsics.
-// Otherwise there is no second realm: the frame's constructors are this
-// realm's, and its window is a stand-in.
+// A nested document. A connected iframe has a content document (its parsed
+// srcdoc, or about:blank) with its own registry, and fires load after
+// insertion. Removal discards the document. The src attribute's URL is never
+// loaded, so an iframe with only a src holds about:blank, the document a
+// browser shows before navigation. If the runtime can create a realm, the
+// document has its own window there, with its own interfaces and intrinsics.
+// Otherwise the frame uses this realm's constructors and its window is a
+// stand-in.
 interface HTMLIFrameElementExtra extends NodeExtra {
 	contentDocument: Document | null;
 	contentWindow: FrameWindowLike | Window | null;
-	// Identifies the stretch of connectedness the current content document
-	// belongs to. Each removal and insertion starts a new one, so the load
-	// task fires only for the insertion that scheduled it.
+	// A token for the current insertion or navigation. Each insertion,
+	// navigation and removal replaces it, so the load task fires only for the
+	// latest one.
 	frameDocumentRun: object;
-	// What draws the frame, made the first time it is painted, and a count
-	// that moves each time the frame changes, which its painted cells are
-	// kept by.
+	// The renderer that draws the frame, created with its document, and a count
+	// that increases each time the frame changes. The count is the version its
+	// painted cells are cached under.
 	frameRenderer: BoxRenderer | null;
 	frameVersion: number;
 }
@@ -12821,8 +12782,8 @@ export class HTMLIFrameElement extends HTMLElement {
 			height: 150,
 			fit: (cols: number, rows: number) => fitFrame(this, cols, rows),
 			version: slots.extra.frameVersion,
-			// The frame's caret is the cursor while the frame has the focus of
-			// the document it is in.
+			// The frame's caret is the terminal's cursor while the iframe is
+			// focused in its own document.
 			caret: () =>
 				getFocusedElement(slots.document) === this
 					? slots.extra.frameRenderer?.caret ?? null
@@ -12857,8 +12818,8 @@ export class HTMLIFrameElement extends HTMLElement {
 		scheduleFrameLoad(getOwner(this));
 	}
 
-	// A new srcdoc or src navigates the frame: its document and window go,
-	// and the next read or paint builds the new one, which fires load.
+	// A new srcdoc or src navigates the frame. Its document and window are
+	// discarded, the next read or paint builds new ones, and load fires.
 	override _attributeChangeSteps(
 		this: Slots<HTMLIFrameElement>,
 		localName: string,
@@ -12894,10 +12855,9 @@ export class HTMLIFrameElement extends HTMLElement {
 
 declareExtraSlots(HTMLIFrameElement);
 
-// The frame's document and window go, as a removal or a navigation
-// discards them. A removed frame's window is no longer in the frames of
-// the one it was in, and the bindings may remember a class the frame's
-// page made, which would hold the frame's realm after it is gone.
+// Discards the frame's document and window on removal or navigation. The
+// window is detached from its parent, and the cached classes are cleared
+// because one made by the frame's page would keep the frame's realm alive.
 function discardFrame(frame: HTMLIFrameElement): void {
 	const slots = _(frame);
 	const window = slots.extra.contentWindow;
@@ -12928,8 +12888,8 @@ export function discardFrames(document: globalThis.Document | Document): void {
 	}
 }
 
-// load fires from a task, after the insertion or navigation has finished
-// and its listeners are attached, and only for the latest of them.
+// Fires load from a task, so that the insertion or navigation has finished
+// and listeners are attached. Only the latest scheduled load fires.
 function scheduleFrameLoad(frame: HTMLIFrameElement): void {
 	const slots = _(frame);
 	const run = (slots.extra.frameDocumentRun = {});
@@ -12941,8 +12901,8 @@ function scheduleFrameLoad(frame: HTMLIFrameElement): void {
 }
 
 /**
- * The iframe `document` is the content document of, or null for one that
- * is no frame's.
+ * Returns the iframe whose content document is `document`, or null if it is
+ * not a frame's document.
  */
 export function getFrameOwner(
 	document: globalThis.Document | Document,
@@ -12952,8 +12912,8 @@ export function getFrameOwner(
 }
 
 /**
- * The document a drawn iframe shows, or null for an element that is not
- * one: input reaches a frame only where its cells are on the screen.
+ * Returns the document of an iframe that has a renderer, or null for any
+ * other element.
  */
 export function getDrawnFrameDocument(
 	element: globalThis.Element | Element | null,
@@ -12965,8 +12925,8 @@ export function getDrawnFrameDocument(
 }
 
 /**
- * One document a point passes through: the element under the point in it,
- * and where its coordinates start, and its viewport, in the outermost
+ * One document that a point passes through: the element under the point, and
+ * the document's origin and scroll position relative to the outermost
  * document's coordinates.
  */
 export interface FramePointLevel {
@@ -12980,11 +12940,11 @@ export interface FramePointLevel {
 }
 
 /**
- * The element at the document point `x`, `y` of `document`, looking into
- * the frames drawn there, with the document it is in and where that
- * document's coordinates start in `document`'s, and each document the point
- * passed through, outermost first. A point on a frame's border or padding
- * is the iframe's own.
+ * Finds the element at the document point `x`, `y`, looking into drawn
+ * frames. Returns the element, the document it is in, that document's origin
+ * in `document`'s coordinates, and every document the point passed through,
+ * outermost first. A point on a frame's border or padding hits the iframe
+ * itself.
  */
 export function elementAtPointThroughFrames(
 	document: globalThis.Document,
@@ -13047,8 +13007,9 @@ export function elementAtPointThroughFrames(
 }
 
 /**
- * The element keys go to: the focused element of `document`, and where
- * that is a drawn frame, the one focused in the frame, or its body.
+ * Returns the element that receives key events: the focused element of
+ * `document`, or if that is a drawn frame, the focused element inside the
+ * frame, or its body.
  */
 export function getKeyTarget(
 	document: globalThis.Document,
@@ -13066,9 +13027,8 @@ export function getKeyTarget(
 	return focused;
 }
 
-// The frame's cells at the size its box gives it. A frame is drawn only
-// where it has a window of its own to lay its document out under, and
-// is in a document an engine displays; elsewhere it is an empty box.
+// Returns the frame's cells at the given size. The cells are blank if the
+// frame has no window of its own or its document isn't attached to an engine.
 function fitFrame(
 	frame: HTMLIFrameElement,
 	cols: number,
@@ -13080,8 +13040,8 @@ function fitFrame(
 	);
 }
 
-// A frame gets its engine with its document, drawn or not, so a hidden
-// frame's window computes styles as a browser's does.
+// Creates the frame's renderer along with its document, even if the frame is
+// hidden, so that a hidden frame's window computes styles as in a browser.
 function ensureFrameRenderer(frame: HTMLIFrameElement): void {
 	const slots = _(frame);
 	const parent = getAttachedDocument(frame);
@@ -13103,8 +13063,8 @@ function ensureFrameRenderer(frame: HTMLIFrameElement): void {
 	}
 }
 
-// The frame's document changed: its cells are painted again with the
-// next frame of the document the iframe is in.
+// Called when the frame's document changes. Its cells are repainted in the
+// next frame of the document that contains the iframe.
 function frameChanged(frame: HTMLIFrameElement): void {
 	_(frame).extra.frameVersion++;
 	invalidateReplaced(frame, false);
@@ -13119,8 +13079,8 @@ function ensureFrameDocument(frame: HTMLIFrameElement): void {
 		ensureFrameRenderer(frame);
 		return;
 	}
-	// A document with no window has no browsing context for a frame to
-	// be a child of.
+	// A document with no window has no browsing context, so it can't have child
+	// frames.
 	const parent = _(frameSlots.document).extra.defaultView as Window | null;
 	if (parent === null) {
 		return;
@@ -13146,10 +13106,7 @@ function ensureFrameDocument(frame: HTMLIFrameElement): void {
 	};
 }
 
-// Nothing is fetched, so image data is never available. The natural
-// dimensions are zero, the current source is empty, and decoding
-// rejects. The width and height an author reads are the attributes,
-// which is what the spec returns for an image that is not rendered.
+// The state of an image's current request and the image it loaded.
 interface ImageState {
 	// HTML's image request states.
 	status: "unavailable" | "loading" | "complete" | "broken";
@@ -13165,8 +13122,8 @@ interface ImageState {
 	// A source set while the document had no window, loaded on insertion
 	// into one that has.
 	pending: boolean;
-	// Starts the request of a loading="lazy" image that has not come near
-	// the viewport.
+	// Starts the request of a loading="lazy" image. Null once the request has
+	// started.
 	startLazy: (() => void) | null;
 	// The chosen candidate's pixels per CSS pixel.
 	density: number;
@@ -13192,8 +13149,9 @@ const SOURCE_TYPES = new Set([
 	"image/webp",
 ]);
 
-// A <source>'s candidates where an image may choose it: its media matches,
-// its type is one that draws, and its srcset holds one. Null otherwise.
+// Returns the candidates of a <source> that an image could use, or null. Its
+// media must match, its type must be a supported image type, and its srcset
+// must have a candidate.
 function getApplicableSourceSet(
 	source: Element,
 	cascade: Cascade | undefined,
@@ -13211,9 +13169,9 @@ function getApplicableSourceSet(
 	return candidates !== null && candidates.length > 0 ? candidates : null;
 }
 
-// Whether inserting or removing a source can change what an image after
-// it chooses: only one an image could choose can.
-// `context` is where it is or was, as a removed source is detached.
+// Whether inserting or removing `source` can change what a later image
+// chooses, which is only the case if an image could use it. `context` is the
+// source's current or former parent, since a removed source is detached.
 function canBeChosen(source: Element, context: Node): boolean {
 	return getApplicableSourceSet(
 		source,
@@ -13221,11 +13179,10 @@ function canBeChosen(source: Element, context: Node): boolean {
 	) !== null;
 }
 
-// HTML's "select an image source": the <source> in a <picture> that
-// applies, else the image's own srcset and src. Of its candidates, the
-// least dense that is at least the window's devicePixelRatio, or the
-// densest when none is. A candidate with the density of one before it is
-// dropped.
+// HTML's "select an image source". Uses the first applicable <source> in a
+// <picture>, or else the image's own srcset and src. Picks the least dense
+// candidate that is at least the window's devicePixelRatio, or the densest if
+// there is none. Of candidates with equal density, the first wins.
 function selectImageSource(
 	image: HTMLImageElement,
 	cascade: Cascade | undefined,
@@ -13350,9 +13307,8 @@ export class HTMLImageElement extends HTMLElement {
 					density: state.density,
 				};
 			}
-			// An empty alt marks an image that is only decoration, and with
-			// no source and no alt there is nothing to stand in for: both
-			// show nothing.
+			// An empty alt marks a decorative image, which shows nothing. An image
+			// with no source and no alt also shows nothing.
 			const alt = getAttributeValue(this, "alt");
 			if (alt === "" || (alt === null && state.status === "unavailable")) {
 				return null;
@@ -13440,10 +13396,9 @@ export class HTMLImageElement extends HTMLElement {
 		);
 	}
 
-	// An image that is not showing and has alt text lays out as that text,
-	// as an inline element would, unless HTML's rendering rules keep it a
-	// box. Its UA shadow tree holds the text, built the first time it can
-	// be needed.
+	// An image that isn't showing and has alt text is laid out as that text,
+	// like an inline element, unless HTML's rendering rules keep it a box. The
+	// text is in the image's UA shadow tree, which is built when first needed.
 	_ensureUAShadowTree?(this: Slots<HTMLImageElement>): void {
 		const alt = getAttributeValue(getOwner(this), "alt") ?? "";
 		const slots = this;
@@ -13500,9 +13455,9 @@ export class HTMLImageElement extends HTMLElement {
 			updateImageData(getOwner(this));
 			return;
 		}
-		// The fragment parser builds a <template>'s contents in the
-		// template's document and then moves them. A load that started
-		// there stops, and waits for a document with a window.
+		// The fragment parser builds a <template>'s contents in the template's
+		// document and then moves them. If a load has already started, restart
+		// it, which makes it wait for a document with a window.
 		if (
 			this.extra.imageState.status === "loading" &&
 			getOwner(this).ownerDocument?.defaultView == null
@@ -13575,10 +13530,10 @@ function readImageDimension(
 	return getDensityCorrectedSize(image)[axis];
 }
 
-// A browser reports a high-density image at its size in CSS pixels, not
-// its file's. An image here is drawn at the screen's cell, so its file's
-// pixels count against that cell and come back as the page's pixels:
-// cells under the unit cell, the file's own pixels otherwise.
+// Returns the natural size in CSS pixels, corrected for density. The image is
+// drawn using the screen's cell size, so its pixels are converted from that
+// cell size to the page's: the result is in cells under the unit cell, and in
+// the file's own pixels otherwise.
 function getDensityCorrectedSize(image: HTMLImageElement): {
 	width: number;
 	height: number;
@@ -13598,9 +13553,9 @@ function getDensityCorrectedSize(image: HTMLImageElement): {
 	};
 }
 
-// HTML's relevant mutations of an image in a <picture>. A load starts
-// again only when they change the choice, so moving a picture does not
-// fetch its image again.
+// Handles HTML's relevant mutations for an image in a <picture>. Reloads only
+// if the chosen source changed, so moving a picture doesn't fetch its image
+// again.
 function reselectImage(image: HTMLImageElement): void {
 	const state = _(image).extra.imageState;
 	if (state.status === "loading" || state.status === "complete") {
@@ -13618,9 +13573,9 @@ function reselectImage(image: HTMLImageElement): void {
 	updateImageData(image);
 }
 
-// The images a change to a <picture>'s sources can choose for: every one,
-// or with `from`, those after it, since an image reads only the sources
-// before it.
+// Reselects the source of the images affected by a change to a <picture>'s
+// sources: all of them, or only those after `from`, since an image reads only
+// the sources before it.
 function reselectPictureImages(picture: Node, from: Node | null = null): void {
 	if (!isHTMLElementNamed(picture, "picture")) {
 		return;
@@ -13637,9 +13592,10 @@ function reselectPictureImages(picture: Node, from: Node | null = null): void {
 	}
 }
 
-// Without scripts an image loads at once, as HTML says: lazy loading would
-// tell the server how far the reader scrolled. So does one in a document
-// that is printed whole.
+// Whether the image should load lazily. HTML disables lazy loading when
+// scripting is off, because it would tell the server how far the user
+// scrolled. A document that is not interactive is printed whole, so its
+// images also load at once.
 function isLazyImage(image: HTMLImageElement): boolean {
 	const attached = getAttachedDocument(image);
 	return attached !== undefined &&
@@ -13691,8 +13647,8 @@ function unwatchLazyImage(image: HTMLImageElement, document: Document): void {
 	}
 }
 
-// HTML's "update the image data": the request starts again from the
-// current src or srcset, and only the newest request's result counts.
+// HTML's "update the image data". Restarts the request from the current src
+// or srcset. Results of older requests are ignored.
 function updateImageData(image: HTMLImageElement): void {
 	const state = _(image).extra.imageState;
 	const generation = ++state.generation;
@@ -13712,9 +13668,9 @@ function updateImageData(image: HTMLImageElement): void {
 	const engine = _maybe(getAttachedDocument(image))?.extra;
 	const cascade = engine?.cascade;
 	state.pending = false;
-	// No source, or images disabled, as HTML's "update the image data"
-	// puts it: the request ends unavailable with nothing to report, and the
-	// image shows its alt text.
+	// Handles an image with no source, or with images disabled, as in HTML's
+	// "update the image data". The status becomes "unavailable", no event
+	// fires, and the image shows its alt text.
 	const endUnavailable = () => {
 		state.status = "unavailable";
 		state.url = "";
@@ -13722,8 +13678,8 @@ function updateImageData(image: HTMLImageElement): void {
 		state.version++;
 		invalidateReplaced(image, true);
 	};
-	// Neither chooses a source, which reads every <source> before the
-	// image: nothing would be fetched from it.
+	// With images disabled nothing is fetched, so skip choosing a source, which
+	// reads every <source> before the image.
 	if (engine?.images === "none") {
 		endUnavailable();
 		return;
@@ -13769,7 +13725,7 @@ function updateImageData(image: HTMLImageElement): void {
 					waiter.reject(domError("EncodingError", message));
 				}
 			}
-			// A newer request reports for itself.
+			// If a newer request has started, it fires its own event.
 			if (state.generation === generation) {
 				dispatch(
 					image,
@@ -13790,21 +13746,21 @@ function updateImageData(image: HTMLImageElement): void {
 		settle("broken", null, new Error("The image source is empty or not a URL"));
 		return;
 	}
-	// The current image stays up until the new one is ready, so swapping
-	// a src does not collapse the box in between.
+	// Keep showing the current image until the new one is ready, so that
+	// changing src doesn't collapse the box in between.
 	state.status = "loading";
 	invalidateReplaced(image, true);
 	const abort = state.abort = new globalThis.AbortController();
 	const document = image.ownerDocument;
-	// As HTML's "update the image data" does, the request waits for the
-	// script that set the source to finish. A listener added just after
-	// the markup that holds the image sees it.
+	// As in HTML's "update the image data", wait for the script that set the
+	// source to finish, so that a listener added right after the image's markup
+	// still sees the event.
 	queueMicrotask(() => {
 		if (state.generation !== generation) {
 			return;
 		}
-		// A frame's document is parsed before it has its engine, which
-		// knows the viewport and the pixel ratio the choice depends on.
+		// A frame's document is parsed before it has its engine, so the source is
+		// chosen again here, now that the viewport and pixel ratio are known.
 		let target = url;
 		const later = _maybe(getAttachedDocument(image))?.extra.cascade;
 		if (cascade === undefined && later !== undefined) {
@@ -13832,18 +13788,18 @@ function updateImageData(image: HTMLImageElement): void {
 			return;
 		}
 		setRequestDestination(request, "image");
-		// Disposing the TermDOM aborts the load, the request and a decode
-		// still waiting for its turn alike. Listened for only while the
-		// load runs, so the TermDOM holds no image it has finished with.
+		// Disposing the TermDOM aborts the load, whether it is in the request or
+		// waiting to decode. The listener is removed when the load ends, so that
+		// the TermDOM doesn't retain finished images.
 		const attached = getAttachedDocument(document as unknown as Node);
 		if (attached === undefined) {
 			settle("broken", null, new TypeError("This document loads nothing"));
 			return;
 		}
-		// A frame's document is parsed before it has its engine, so an image
-		// in its markup got here without the images option being asked.
-		// Nothing is requested: with images disabled an <img> must not tell
-		// a server that the page was opened.
+		// A frame's document is parsed before it has its engine, so the images
+		// option hasn't been checked yet for an image in its markup. If images
+		// are disabled, request nothing, so that an <img> can't tell a server
+		// that the page was opened.
 		if (_(attached).extra.images === "none") {
 			endUnavailable();
 			for (const waiter of state.waiters.splice(0)) {
@@ -13879,9 +13835,9 @@ function updateImageData(image: HTMLImageElement): void {
 }
 
 /**
- * The image a background names, as written, or null while it is not here.
- * The first ask for one starts its load, and the frame after it arrives
- * paints it.
+ * Returns the bitmap for a background image URL as written in the style, or
+ * null if it hasn't loaded. The first call for a URL starts the load, and the
+ * image is painted in the first frame after it arrives.
  */
 export function getBackgroundBitmap(
 	document: globalThis.Document,
@@ -13944,14 +13900,13 @@ function formatWeekString(date: Date): string {
 	return `${String(year).padStart(4, "0")}-W${String(week).padStart(2, "0")}`;
 }
 
-// The value model is the spec's: an attribute holds the default, a
-// separate value holds what was written, and a dirty flag decides which
-// one the control reports. Checkedness works the same way. What the
-// control RENDERS is a closed shadow tree it owns: a value part and a
-// placeholder part for a text-like input, or a single glyph part for a
-// checkbox or radio. The tree is derived from the value, which is the
-// only state. The editing keys are the control's own default action,
-// implemented as a keydown listener like a browser's editing internals.
+// The value follows the spec: an attribute holds the default, a separate
+// field holds what was written, and a dirty flag decides which one the
+// control reports. Checkedness works the same way. The control renders a
+// closed shadow tree: a value part and a placeholder part for a text-like
+// input, or a single glyph part for a checkbox or radio. The tree is derived
+// from the value and holds no state of its own. The editing keys are the
+// control's default action, implemented as a keydown listener.
 export interface HTMLInputElementExtra extends NodeExtra {
 	files: FileList | null;
 	value: string;
@@ -13965,9 +13920,10 @@ export interface HTMLInputElementExtra extends NodeExtra {
 	previouslyChecked: boolean;
 	previouslyIndeterminate: boolean;
 	previousRadio: HTMLInputElement | null;
-	// The rendered tree and what it was built for: "text control" for a
-	// text-like input, "toggle" for checkbox/radio, "slider" for range, null
-	// until built. They are different trees, so a type change rebuilds.
+	// Whether the rendered tree is built, and what kind it was built for:
+	// "textControl" for a text-like input, "toggle" for checkbox/radio,
+	// "button" for a button, "slider" for range, null until built. Each kind
+	// has a different tree, so a type change rebuilds it.
 	upgraded: boolean;
 	kind: InputKind | null;
 	root: globalThis.ShadowRoot | null;
@@ -13975,15 +13931,16 @@ export interface HTMLInputElementExtra extends NodeExtra {
 	placeholderText: globalThis.Text | null;
 	glyphText: globalThis.Text | null;
 	sliderFill: globalThis.HTMLElement | null;
-	// A slider's value when a press on it began, until the release.
+	// The slider's value when the current press on it began. Undefined when it
+	// isn't pressed.
 	rangeDragStart?: string;
-	// A typed character arrives as insertText. A paste arrives as
+	// Typed characters arrive as insertText. Pasted text arrives as
 	// insertFromPaste, and a single-line input strips its line breaks (HTML
 	// value sanitization). A toggle accepts neither, since it holds no text.
 	onBeforeInput: (input: HTMLInputElement, event: InputEvent) => void;
 	// A checkbox or radio activates on Space or Enter and never accepts typed
-	// text. Every other key is the shared text control logic, where an
-	// input's line for Home and End is its whole value.
+	// text. Other keys use the shared text control logic, in which Home and End
+	// move to the ends of an input's whole value.
 	onKeydown: (input: HTMLInputElement, event: KeyboardEvent) => void;
 }
 
@@ -14093,10 +14050,10 @@ export class HTMLInputElement extends HTMLElement {
 		const slots = _(this);
 		switch (getInputValueMode(this.type)) {
 			case "value":
-				// A number input mid-edit holds text on its way to being a
-				// number ("4.", "4e-"), which the control keeps and renders.
-				// The IDL attribute reports the empty string until the text is
-				// a number, as a browser's does.
+				// A number input being edited can hold text that isn't a number yet
+				// ("4.", "4e-"), which the control keeps and renders. The IDL
+				// attribute returns the empty string until the text is a number, as
+				// in a browser.
 				if (
 					this.type === "number" &&
 					parseFloatingPoint(slots.extra.value) === null
@@ -14420,19 +14377,18 @@ export class HTMLInputElement extends HTMLElement {
 		scheduleTextSelectionChange(this);
 	}
 
-	// A user edit: sets the value and the dirty value flag, and nothing
-	// else. The edit places the selection itself, where the IDL setter would
-	// collapse it to the end. A control with no value of its own (a file
-	// input's filename list) has nothing a keystroke can write, as in a
-	// browser, where its UI accepts no typing.
+	// Applies a user edit: sets the value and the dirty value flag only. The
+	// edit sets the selection itself, whereas the IDL setter would collapse it
+	// to the end. Does nothing for a control with no editable value, such as a
+	// file input.
 	_setUAValue?(this: Slots<HTMLInputElement>, value: string): void {
 		if (getInputValueMode(getOwner(this).type) !== "value") {
 			return;
 		}
-		// A user edit passes through the states a number passes through on its
-		// way to being one ("4.", "4e-"), which full sanitization would empty
-		// on every keystroke. So the edit keeps its text (the insertion filter
-		// has already limited the characters), and the value getter reports the
+		// While a number is being typed the text passes through states that
+		// aren't numbers yet ("4.", "4e-"), which full sanitization would clear
+		// on every keystroke. So a user edit keeps its text (the insertion filter
+		// has already limited the characters), and the value getter returns the
 		// empty string until the text is a number. Programmatic writes get full
 		// sanitization.
 		const slots = this;
@@ -14444,9 +14400,8 @@ export class HTMLInputElement extends HTMLElement {
 	}
 
 	// The selection APIs work for the five types the HTML Standard lists and
-	// throw for the rest. But the caret in an email or number text control is
-	// real, and the UA shadow tree behind the control edits through it. This is
-	// the same algorithm without the type check an author gets.
+	// throw for the rest. But email and number inputs also have a caret, and
+	// the UA shadow tree edits through it, so this skips the type check.
 	_uaSelection?(this: Slots<HTMLInputElement>): {
 		start: number;
 		end: number;
@@ -14501,7 +14456,7 @@ export class HTMLInputElement extends HTMLElement {
 		const slots = this;
 		if (localName === "value" && !slots.extra.dirtyValue) {
 			slots.extra.value = sanitizeInputValue(getOwner(this), value ?? "");
-			// What the control shows is its value, which just changed.
+			// The control displays its value, which has changed.
 			syncUAShadowTree(getOwner(this));
 		} else if (localName === "checked" && !slots.extra.dirtyChecked) {
 			setCheckedness(getOwner(this), value !== null);
@@ -14559,18 +14514,16 @@ export class HTMLInputElement extends HTMLElement {
 		buildInputWidget(getOwner(this));
 	}
 
-	// Updates the rendered content model a width:auto input measures
-	// against. The value text paints through the normal walk. The
-	// placeholder shows only when the value is empty. A toggle's glyph shows
-	// whether it is checked, which is state like any other: it is written
-	// here, where the state changes, so the frame that shows it is scheduled
-	// by the same mutation as every other change.
+	// Updates the shadow tree from the control's state. A width:auto input is
+	// measured from this content. The placeholder shows only when the value is
+	// empty. A toggle's glyph is also written here, so that the mutation
+	// schedules a frame.
 	_syncUAShadowTree?(this: Slots<HTMLInputElement>): void {
 		const slots = this;
 		if (!slots.extra.upgraded) {
 			return;
 		}
-		// A type change means a different tree, not a different value.
+		// A type change can need a different tree.
 		if (getInputKind(getOwner(this)) !== slots.extra.kind) {
 			buildInputWidget(getOwner(this));
 			return;
@@ -14602,10 +14555,10 @@ export class HTMLInputElement extends HTMLElement {
 		}
 		const value = slots._uaValue;
 		const placeholder = getAttributeValue(getOwner(this), "placeholder") ?? "";
-		// A password puts one bullet per code unit into the shadow tree, never
-		// the real value. So what lays out, paints and can be selected is only
-		// the mask, and the value stays in .value alone. Offsets stay 1:1 with
-		// .value on the BMP, which keeps caret and scroll window aligned.
+		// For a password, put one bullet per UTF-16 code unit in the shadow tree
+		// instead of the value, so that only the mask is laid out, painted and
+		// selectable. Offsets still match .value one to one, which keeps the
+		// caret and scroll window aligned.
 		const shown = getOwner(this).type === "password"
 			? "\u2022".repeat(value.length)
 			: value;
@@ -14618,8 +14571,7 @@ export class HTMLInputElement extends HTMLElement {
 			slots.extra.placeholderText!.data = placeholder;
 			changed = true;
 		}
-		// Exactly one occupies the slot: the value when present, else the
-		// placeholder.
+		// Show either the value or, if it is empty, the placeholder.
 		const valueDisplay = value ? "inline-block" : "none";
 		const placeholderDisplay = value ? "none" : "inline-block";
 		const valueSpan = slots.extra.valueText.parentElement!;
@@ -14632,8 +14584,8 @@ export class HTMLInputElement extends HTMLElement {
 			placeholderSpan.style.display = placeholderDisplay;
 			changed = true;
 		}
-		// A width:auto input sizes to its composed content. Nothing else
-		// invalidates the measure, and the observer would only see it on a
+		// A width:auto input is sized from this content. Nothing else invalidates
+		// its measurement synchronously, since the mutation observer runs on a
 		// microtask.
 		if (changed) {
 			_(getAttachedDocument(getOwner(this))!).extra.layout.invalidate(
@@ -14658,8 +14610,8 @@ export class HTMLInputElement extends HTMLElement {
 	// canceled.
 	override _legacyPreActivationBehavior(this: Slots<HTMLInputElement>): void {
 		const input = getOwner(this);
-		// The canceled half restores this click's reference, so a click that
-		// records none leaves none behind.
+		// Clear the reference left by an earlier click, because canceling
+		// restores it.
 		this.extra.previousRadio = null;
 		if (input.type === "checkbox") {
 			this.extra.previouslyChecked = this.extra.checked;
@@ -14674,11 +14626,10 @@ export class HTMLInputElement extends HTMLElement {
 		}
 	}
 
-	// Reads the type again rather than remembering it. A listener may have
-	// changed it during the click, and the state to restore is the state the
-	// current type keeps. A radio button's reference belongs to this click
-	// and is honored only while the button it names is still in the group
-	// this element has now.
+	// Reads the type again because a listener may have changed it during the
+	// click, and the current type decides which state to restore. The previous
+	// radio button is checked again only if it is still in this element's
+	// group.
 	override _legacyCanceledActivationBehavior(
 		this: Slots<HTMLInputElement>,
 	): void {
@@ -14751,15 +14702,13 @@ function handleInputKeydown(
 	const {key, shiftKey, ctrlKey, altKey} = event;
 
 	if (input.type === "checkbox" || input.type === "radio") {
-		// Either key activates the control, and activation is what toggles
-		// it: the pre-activation behavior flips checkedness, the activation
-		// behavior fires input then change, and a canceled click restores
-		// checkedness.
+		// Space and Enter both activate the control. The pre-activation behavior
+		// flips checkedness, the activation behavior fires input then change, and
+		// a canceled click restores checkedness.
 		//
-		// Enter toggles here. In a browser Enter on a checkbox submits the
-		// form the control belongs to, and does nothing outside a form, so
-		// the key would be inert on most focused checkboxes. It toggles for
-		// the same reason the readline chords edit.
+		// In a browser, Enter on a checkbox submits its form and does nothing
+		// outside a form, so the key would do nothing on most focused checkboxes.
+		// Here it toggles instead.
 		if (key === " " || key === "Enter") {
 			input.click();
 			return;
@@ -14805,10 +14754,9 @@ function handleInputKeydown(
 		return;
 	}
 
-	// ArrowUp and ArrowDown step a number input, replacing the up/down
-	// buttons a browser draws. A terminal has none, and every hand is
-	// already on the keyboard. Stepping is a user edit, so it fires
-	// input then change, as pressing those buttons does.
+	// ArrowUp and ArrowDown step a number input, since a terminal has no
+	// up/down buttons. Stepping is a user edit, so it fires input then change,
+	// as pressing those buttons does.
 	if (input.type === "number" && (key === "ArrowUp" || key === "ArrowDown")) {
 		const stepped = getSteppedValue(input, key === "ArrowUp" ? 1 : -1);
 		if (stepped !== null) {
@@ -14838,11 +14786,10 @@ function handleInputKeydown(
 	}
 }
 
-// A number input's text can be any prefix of a valid floating-point
-// number and nothing else. An insertion that would break the grammar is
-// refused whole, the way a browser's number text control refuses a second
-// decimal point. Deletions are never blocked, so text a deletion leaves
-// outside the grammar can always be cleared.
+// Inserts typed text. In a number input, the result must be a prefix of a
+// valid floating-point number, or the whole insertion is rejected, as a
+// browser rejects a second decimal point. Deletions are never blocked, so
+// text that a deletion makes invalid can always be cleared.
 function insertTextControlText(
 	textControl: HTMLInputElement,
 	text: string,
@@ -14915,12 +14862,10 @@ function getInputButtonLabel(input: HTMLInputElement): string {
 		: input.type === "reset" ? "Reset" : "";
 }
 
-// The text control tree has value and placeholder parts. The toggle tree has a
-// single glyph part the painter fills from live `.checked`, because a
-// radio's group exclusivity unchecks siblings with no hook to sync
-// on. The button tree has a single label part. The slider tree is a
-// gauge's track, its fill as wide as the value's place in the range, with
-// a thumb after the fill.
+// Builds the shadow tree for the input's kind. A text control has value and
+// placeholder parts. A toggle has a single glyph part and a button a single
+// label part. A slider has a track containing a fill, a thumb and a groove,
+// where the fill's width is the value's position in the range.
 function buildInputWidget(input: HTMLInputElement): void {
 	const attached = getAttachedDocument(input)!;
 	const inputSlots = _(input);
@@ -14962,18 +14907,17 @@ function buildInputWidget(input: HTMLInputElement): void {
 	syncUAShadowTree(input);
 }
 
-// The states a number input's text passes through on the way to a
-// number, such as "-", "4." and "1e-". Every state of the grammar
-// either already accepts or accepts after one more digit, so the prefix
-// test reuses the grammar instead of adding a second one that could
-// drift.
+// Whether `value` is a number or could become one with more typing, such as
+// "-", "4." and "1e-". Every valid prefix either matches the grammar already
+// or matches after one more digit, so this reuses the grammar instead of
+// adding a second one.
 function isFloatPrefix(value: string): boolean {
 	return VALID_FLOAT.test(value) || VALID_FLOAT.test(value + "0");
 }
 
-// What toFixed needs to write a step-grid value without binary noise.
-// Stepping by 0.1 must produce "0.3", never "0.30000000000000004". An
-// exponent literal has no place count and returns zero.
+// Returns the number of decimal places in `text`, which is passed to toFixed
+// so that stepping by 0.1 gives "0.3" and not "0.30000000000000004". Returns
+// zero for a number with an exponent.
 function getDecimalPlaces(text: string | null | undefined): number {
 	if (!text) {
 		return 0;
@@ -15005,13 +14949,12 @@ function stepInput(input: HTMLInputElement, steps: number): void {
 	}
 }
 
-// The value `steps` grid points away, on the grid `step` spaces and
-// `min` anchors (zero when there is no min), clamped to [min, max]. A
-// value between grid points moves to the nearest point in the direction
-// of travel. Returns null when there is nowhere to go, so the caller can
-// leave the text control untouched. An out-of-range value steps to the nearest
-// bound whichever way it was pushed, which is how a browser's up/down
-// buttons pull a text control into range.
+// Returns the value `steps` grid points away, clamped to [min, max]. Grid
+// points are `step` apart, starting from `min` (or zero if there is no min).
+// A value between grid points moves to the nearest one in the direction of
+// travel. An out-of-range value moves to the nearest bound in either
+// direction, as a browser's up/down buttons do. Returns null if the value
+// would not change, so the caller can leave the text control untouched.
 function getSteppedValue(
 	input: HTMLInputElement,
 	steps: number,
@@ -15027,13 +14970,13 @@ function getSteppedValue(
 	const current = parseFloatingPoint(inputSlots._uaValue) ?? 0;
 	const base = min ?? 0;
 
-	// The offset in grid units, rounded enough that a value the grid itself
-	// produced counts as on the grid despite binary representation.
+	// The offset in grid units, rounded so that floating-point error doesn't
+	// put a value on the grid slightly off it.
 	const offset = Math.round(((current - base) / spacing) * 1e9) / 1e9;
 	const k = steps > 0 ? Math.floor(offset) + steps : Math.ceil(offset) + steps;
 	let next = base + k * spacing;
 	if (max !== null && next > max) {
-		// The last grid point inside the range, not max itself.
+		// Use the last grid point within the range, which may be less than max.
 		const room = Math.round(((max - base) / spacing) * 1e9) / 1e9;
 		next = base + Math.floor(room) * spacing;
 	}
@@ -15051,9 +14994,8 @@ function getSteppedValue(
 	return String(Number(next.toFixed(Math.min(places, 20))));
 }
 
-// Each type names one sanitization algorithm, and every one is here. A
-// value the type cannot hold becomes the empty string or the nearest
-// value the type can hold.
+// Applies the type's value sanitization algorithm. A value the type can't
+// hold becomes the empty string or the nearest value it can hold.
 function sanitizeInputValue(input: HTMLInputElement, value: string): string {
 	const stripped = value.replace(/[\r\n]/g, "");
 	switch (input.type) {
@@ -15097,7 +15039,7 @@ function sanitizeInputValue(input: HTMLInputElement, value: string): string {
 	}
 }
 
-// A range's max below its min leaves the range a single point, the min.
+// Returns the range's bounds. If max is less than min, both are min.
 function getRangeBounds(input: HTMLInputElement): {min: number; max: number} {
 	const min = parseFloatingPoint(getAttributeValue(input, "min") ?? "") ?? 0;
 	const max = parseFloatingPoint(getAttributeValue(input, "max") ?? "") ?? 100;
@@ -15131,8 +15073,8 @@ function getRangeStep(input: HTMLInputElement): number | null {
 	return step !== null && step > 0 ? step : 1;
 }
 
-// The range's value nearest `number` that its step grid, anchored at its
-// min, holds between its min and max.
+// Returns the value nearest `number` that is on the step grid, which starts
+// at min, and between min and max.
 function snapRangeValue(input: HTMLInputElement, number: number): string {
 	const {min, max} = getRangeBounds(input);
 	const step = getRangeStep(input);
@@ -15150,7 +15092,8 @@ function snapRangeValue(input: HTMLInputElement, number: number): string {
 	return String(Number(value.toFixed(Math.min(places, 20))));
 }
 
-// Where a key moves a slider's thumb, or null for a key that does not.
+// Returns the slider's value after pressing `key`, or null if the key doesn't
+// move the thumb.
 function getRangeKeyValue(input: HTMLInputElement, key: string): string | null {
 	const {min, max} = getRangeBounds(input);
 	const step = getRangeStep(input) ?? 1;
@@ -15176,8 +15119,8 @@ function getRangeKeyValue(input: HTMLInputElement, key: string): string | null {
 	}
 }
 
-// A run of heavy rule for the fill and of light rule for the groove past
-// the thumb, clipped as a gauge's are.
+// The fill is a heavy line and the groove past the thumb is a light one. Both
+// are longer than needed and clipped.
 const SLIDER_FILL_GLYPH = "\u2501";
 const SLIDER_GROOVE_GLYPH = "\u2500";
 const SLIDER_THUMB_GLYPH = "\u25CF";
@@ -15204,10 +15147,9 @@ function buildSlider(
 }
 
 /**
- * A press at column `x` on a slider, or a drag that press began, moves
- * its thumb there, to the nearest value its step allows, and fires input
- * when the value changes. False for anything that is not an enabled
- * slider, which the press leaves alone.
+ * Handles a press at column `x` on a slider, or a drag that began with one.
+ * Moves the thumb to the nearest allowed value and fires input if the value
+ * changed. Returns false if the element is not an enabled slider.
  */
 export function moveRangeThumb(
 	element: globalThis.Element,
@@ -15222,7 +15164,8 @@ export function moveRangeThumb(
 		return false;
 	}
 	const track = _(element).extra.sliderFill?.parentElement;
-	// The point is where the pointer was on the frame painted.
+	// The pointer's position refers to the last painted frame, so measure
+	// against that.
 	const layout = _maybe(getAttachedDocument(element))?.extra.layout;
 	const rect = track
 		? layout?.readAsPainted(() => layout.getRect(track))
@@ -15233,8 +15176,7 @@ export function moveRangeThumb(
 	if (press) {
 		_(element).extra.rangeDragStart = element.value;
 	}
-	// The thumb takes a cell of the track, so it has the track's width less
-	// one places to be.
+	// The thumb takes up one cell, so it can move the track's width minus one.
 	const span = Math.round(rect.width) - 1;
 	const fraction = span > 0
 		? Math.min(1, Math.max(0, (x - Math.round(rect.left)) / span))
@@ -15253,7 +15195,10 @@ export function moveRangeThumb(
 	return true;
 }
 
-/** The release that ends a press on a slider fires change if it moved. */
+/**
+ * Ends a press on a slider, and fires change if the value changed since the
+ * press began.
+ */
 export function commitRangeThumb(element: globalThis.Element): void {
 	if (!(implementsInterface(element, HTMLInputElement))) {
 		return;
@@ -15265,7 +15210,7 @@ export function commitRangeThumb(element: globalThis.Element): void {
 	}
 }
 
-/** The group is defined by the input's name, form and tree. */
+/** Returns the radio buttons that share the input's name, form and tree. */
 function getRadioGroup(input: HTMLInputElement): HTMLInputElement[] {
 	const name = getAttributeValue(input, "name");
 	if (name === null || name === "") {
@@ -15457,7 +15402,8 @@ const HAVE_CURRENT_DATA = 2;
 const HAVE_FUTURE_DATA = 3;
 const HAVE_ENOUGH_DATA = 4;
 
-// An empty TimeRanges: start() and end() have no range to read.
+// Creates an empty TimeRanges. start() and end() throw because there are no
+// ranges.
 function createEmptyTimeRanges(): globalThis.TimeRanges {
 	const noRange = (index: number): number => {
 		throw domError("IndexSizeError", `There is no time range ${index}`);
@@ -15517,8 +15463,8 @@ interface HTMLMediaElementExtra extends NodeExtra {
 	defaultPlaybackRate: number;
 	preservesPitch: boolean;
 	currentTime: number;
-	// The text track list and remote playback, made on first read and
-	// kept, so a listener added to one stays on it.
+	// The text track list and remote playback, created on first read and kept
+	// so that listeners added to them persist.
 	textTracks?: globalThis.TextTrackList;
 	remote?: globalThis.RemotePlayback;
 }
@@ -15857,7 +15803,7 @@ export class HTMLMetaElement extends HTMLElement {
 	}
 }
 
-// Long enough that no bar on this screen can exceed it.
+// Repeats the glyph enough times to fill any bar on the screen.
 function getGaugeGlyphs(host: Element, glyph: string): string {
 	const view = (host.ownerDocument as {defaultView?: {innerWidth?: number}})
 		.defaultView;
@@ -15869,7 +15815,7 @@ function getGaugeGlyphs(host: Element, glyph: string): string {
 	);
 }
 
-// What a canvas context's "inherit" direction resolves to.
+// Returns the direction that "inherit" resolves to for a canvas context.
 function getCanvasDirection(canvas: Element): "ltr" | "rtl" {
 	return getComputedValue(canvas, "direction") === "rtl" ? "rtl" : "ltr";
 }
@@ -16089,7 +16035,10 @@ export function getMeterLevel(element: Element): string | null {
 	return value >= low && value <= high ? "optimum" : "suboptimum";
 }
 
-/** css-forms-1's :low-value and :high-value: a meter past a threshold. */
+/**
+ * Whether the meter's value is past a threshold, for css-forms-1's :low-value
+ * and :high-value.
+ */
 export function isMeterValue(
 	element: Element,
 	threshold: "low" | "high",
@@ -16254,9 +16203,9 @@ export class HTMLOptionElement extends HTMLElement {
 		syncUAShadowTree(select);
 	}
 
-	// Selectedness is not an attribute and not part of the tree. The one
-	// live list that depends on it is the select's `selectedOptions`, which
-	// is notified here.
+	// Selectedness is neither an attribute nor part of the tree, so the setter
+	// notifies the one live list that depends on it, the select's
+	// `selectedOptions`.
 	get _selectedness(): boolean {
 		return (this as unknown as Slots<
 			HTMLOptionElement
@@ -16537,10 +16486,9 @@ export class HTMLPreElement extends HTMLElement {
 	declare width: globalThis.HTMLPreElement["width"];
 }
 
-// Renders a closed shadow tree it owns: a bar filled to `value`/`max`. A
-// progress with no value attribute is indeterminate, which here is an
-// empty bar over the full track. There is no animation
-// to show the difference the way a browser does.
+// Renders a closed shadow tree: a bar filled to `value`/`max`. A progress
+// with no value attribute is indeterminate, which is shown as an empty bar
+// because there is no animation.
 interface HTMLProgressElementExtra extends NodeExtra {
 	upgraded: boolean;
 	bar: globalThis.HTMLElement | null;
@@ -16632,8 +16580,8 @@ export class HTMLQuoteElement extends HTMLElement {
 	declare cite: globalThis.HTMLQuoteElement["cite"];
 }
 
-// The element is the one the spec defines and its text is the text it
-// holds. Executing it is the step this DOM does not have.
+// Scripts are never executed. The element only exposes its text and
+// attributes.
 export class HTMLScriptElement extends HTMLElement {
 	declare referrerPolicy: globalThis.HTMLScriptElement["referrerPolicy"];
 	declare src: globalThis.HTMLScriptElement["src"];
@@ -16655,7 +16603,7 @@ export class HTMLScriptElement extends HTMLElement {
 		setDescendantText(this, String(value));
 	}
 
-	/** Async is the one boolean whose IDL attribute a parser can force. */
+	/** Reflects the attribute. HTML's "force async" flag is not implemented. */
 	get async(): boolean {
 		return hasAttributeByName(this, "async");
 	}
@@ -16670,21 +16618,20 @@ export class HTMLScriptElement extends HTMLElement {
 	}
 }
 
-// Selectedness lives on the options. The select's members read it, and
-// every read first runs the selectedness setting algorithm, which keeps a
-// single-selection select showing exactly one option. The element renders
-// a closed shadow tree it owns: the selected option's label, the down
-// triangle indicator, and a picker popover of option rows. The tree is
-// derived from the selectedness and the highlight below. The keyboard and
-// mouse behavior is the control's own default action.
+// Selectedness is stored on the options. The select's members first run the
+// selectedness setting algorithm, which keeps exactly one option selected in
+// a single-selection select. The element renders a closed shadow tree: the
+// selected option's label, a down triangle indicator, and a picker popover of
+// option rows. The tree is derived from the selectedness and the highlight
+// below. The keyboard and mouse behavior is the control's default action.
 export interface HTMLSelectElementExtra extends NodeExtra {
 	options: HTMLOptionsCollection | null;
 	selectedOptions: HTMLCollectionOf<HTMLOptionElement> | null;
 	upgraded: boolean;
 	valueText: globalThis.Text | null;
 	picker: globalThis.HTMLElement | null;
-	// The highlighted option index while the picker is OPEN. Null means
-	// closed.
+	// The highlighted option's index while the picker is open, or null when it
+	// is closed.
 	pickerHighlight: number | null;
 	// OPEN: arrows move the highlight without committing, Enter/Space
 	// commit, Escape dismisses. CLOSED: Enter/Space open the picker, and
@@ -16841,8 +16788,8 @@ export class HTMLSelectElement extends HTMLElement {
 		return (this as unknown as Slots<HTMLSelectElement>).extra.valueText;
 	}
 
-	// HTML's showPicker(): a disabled select cannot, a call no user action
-	// led to may not, and otherwise the picker opens as a press would open it.
+	// HTML's showPicker(). Throws if the select is disabled or there was no
+	// recent user action. Otherwise opens the picker as a press would.
 	showPicker(): void {
 		if (isActuallyDisabled(this)) {
 			throw domError("InvalidStateError", "A disabled select has no picker");
@@ -16874,9 +16821,8 @@ export class HTMLSelectElement extends HTMLElement {
 		this.options.add(element, before);
 	}
 
-	// A select's selection record is always collapsed at the label's start, so
-	// the caret placement path can treat a select like a text control. The
-	// caret is the focus of the selection.
+	// A select's selection is always collapsed at the start of its label, so
+	// that caret placement can treat a select like a text control.
 	_uaSelection?(): {start: number; end: number; direction: string} {
 		return {start: 0, end: 0, direction: "none"};
 	}
@@ -16893,7 +16839,8 @@ export class HTMLSelectElement extends HTMLElement {
 	_ensureUAShadowTree?(this: Slots<HTMLSelectElement>): void {
 		const slots = this;
 		if (slots.extra.upgraded) {
-			// Removed, the document's observer let go of it.
+			// The document's observer stopped watching the select when it was
+			// removed.
 			if (!isWatchedByDocument(getOwner(this), slots.document)) {
 				observeOptionList(getOwner(this));
 			}
@@ -16919,16 +16866,13 @@ export class HTMLSelectElement extends HTMLElement {
 		appendChildNode(root, picker);
 		slots.extra.picker = picker;
 
-		// Losing focus closes the picker.
 		getOwner(this).addEventListener("blur", slots.extra.onBlur);
 		observeOptionList(getOwner(this));
 
 		syncUAShadowTree(getOwner(this));
 	}
 
-	// The dropdown is transient interaction state. Leaving the tree ends the
-	// interaction, the same as losing focus does. Removal also causes a focus
-	// loss, since focus cannot rest on an element off the tree.
+	// Closes the picker when the select is removed, as losing focus does.
 	override _removingSteps(
 		this: Slots<HTMLSelectElement>,
 		oldParent: Node,
@@ -16968,16 +16912,15 @@ export class HTMLSelectElement extends HTMLElement {
 
 		syncPickerRows(getOwner(this), picker);
 
-		// Where the last frame drew the select. The frame anchors it again
-		// once its layout has placed the select.
+		// Position the picker from the last painted frame. The next frame
+		// repositions it after layout.
 		const layout = attachedSlots.extra.layout;
 		layout.readAsPainted(() => anchorPicker(getOwner(this), picker));
 		if (picker.style.display !== "block") {
 			picker.style.display = "block";
 		}
-		// An open picker paints in the top layer, over following content. The
-		// UA shadow tree owns the membership together with the display flip, as
-		// one intent.
+		// An open picker paints in the top layer, above following content. Update
+		// the membership here, along with display, so the two stay in step.
 		getTopLayer(slots.document).add(picker as unknown as Element);
 	}
 }
@@ -16986,9 +16929,8 @@ installMembers(HTMLSelectElement.prototype, ConstraintValidation);
 
 declareExtraSlots(HTMLSelectElement);
 
-// Anchors a select's picker below it in DOCUMENT coordinates (the
-// picker's containing block is the ICB), at least the select's width and
-// as wide as its widest row, a grouped option's indent included. Returns
+// Positions a select's picker below it in document coordinates (the picker's
+// containing block is the ICB), at least as wide as the select. Returns
 // whether the picker moved.
 function anchorPicker(
 	select: HTMLSelectElement,
@@ -17022,9 +16964,8 @@ function anchorPicker(
 }
 
 /**
- * Anchors each open picker to where its select is now, after the frame's
- * layout has placed it. Returns whether one moved, which the frame lays
- * out again for.
+ * Repositions each open picker after the frame's layout. Returns whether any
+ * moved, in which case the frame lays out again.
  */
 export function anchorOpenPickers(document: globalThis.Document): boolean {
 	let moved = false;
@@ -17092,7 +17033,8 @@ function handleSelectKeydown(
 		return;
 	}
 
-	// CLOSED: Space or Enter opens. Arrows change the value in place.
+	// While closed, Space or Enter opens the picker and arrows change the value
+	// in place.
 	if (key === "Enter" || key === " ") {
 		openPicker(select);
 		return;
@@ -17157,8 +17099,8 @@ function handleSelectMousedown(
 		}
 		return;
 	}
-	// Not on any row. A press inside the picker's own padding does
-	// nothing. A press outside it (on the closed face) dismisses.
+	// The press isn't on a row. Inside the picker's padding it does nothing.
+	// Outside the picker (on the select itself) it closes the picker.
 	const pickerRect = attachedSlots.extra.layout.getRect(picker);
 	if (!(pickerRect && rectContains(pickerRect, x, y))) {
 		slots.extra.pickerHighlight = null;
@@ -17166,8 +17108,8 @@ function handleSelectMousedown(
 	}
 }
 
-// With no argument a select removes itself, as ChildNode's remove does.
-// With an index it removes that option.
+// With no argument, removes the select itself, like ChildNode's remove().
+// With an index, removes that option.
 Object.defineProperties(HTMLSelectElement.prototype, {
 	remove: {
 		value(this: HTMLSelectElement, ...args: [index?: number]): void {
@@ -17236,9 +17178,8 @@ function getPickerRows(select: HTMLSelectElement): PickerRow[] {
 	return rows;
 }
 
-// Rows are updated in place rather than rebuilt. This root is observed,
-// and a rebuild on every sync would produce a frame that schedules
-// the next one.
+// Updates rows in place instead of rebuilding them. This root is observed, so
+// a rebuild on every sync would make each frame schedule another.
 function syncPickerRows(
 	select: HTMLSelectElement,
 	picker: globalThis.HTMLElement,
@@ -17317,13 +17258,12 @@ interface PickerRow {
 	label: string;
 	disabled: boolean;
 
-	// Under a group heading, which indents it.
+	// Whether the option is in a group. Grouped options are indented.
 	grouped: boolean;
 	highlighted: boolean;
 }
 
-// Disabled by its own attribute or by its group's. The HTML Standard
-// reads both together.
+// Whether the option is disabled by its own attribute or its group's.
 function optionIsDisabled(option: HTMLOptionElement): boolean {
 	if (option.disabled) {
 		return true;
@@ -17341,7 +17281,7 @@ function rectContains(rect: globalThis.DOMRect, x: number, y: number): boolean {
 	);
 }
 
-// Counts only the rows that are options, in tree order.
+// Returns the row's index counting only option rows, or -1 for a heading.
 function getOptionIndex(
 	picker: globalThis.HTMLElement,
 	row: globalThis.HTMLElement,
@@ -17391,9 +17331,10 @@ function getDisplaySize(select: HTMLSelectElement): number {
 	return parsed === null || parsed === 0 ? 1 : parsed;
 }
 
-// The selectedness setting algorithm. A select that shows one row and
-// has nothing selected selects its first enabled option. A select with
-// more than one option selected keeps only the last.
+// The selectedness setting algorithm. If a select that shows one row has
+// nothing selected, its first enabled option is selected. If a
+// single-selection select has more than one selected, only the last stays
+// selected.
 function askForAReset(select: HTMLSelectElement): void {
 	const options = getOptions(select);
 	const selected = options.filter((option) => _(option)._selectedness);
@@ -17505,8 +17446,8 @@ export class HTMLStyleElement extends HTMLElement {
 		}
 	}
 
-	// A style removed with its shadow host stays in that host's tree. One
-	// removed from a tree is no longer in it, and its old parent is.
+	// A style removed along with its shadow host stays in that host's tree.
+	// Otherwise the tree it left is found from its old parent.
 	override _removingSteps(
 		this: Slots<HTMLStyleElement>,
 		oldParent: Node,
@@ -17520,7 +17461,10 @@ export class HTMLStyleElement extends HTMLElement {
 	}
 }
 
-/** Whether a style element joined or left a tree since the last take. */
+/**
+ * Whether a style element has joined or left a tree since the last
+ * takeStyleTrees() call.
+ */
 export function hasStyleTrees(document: Document): boolean {
 	return _(document).extra.styleTrees.size > 0;
 }
@@ -18082,10 +18026,10 @@ export class HTMLTableSectionElement extends HTMLElement {
 
 declareExtraSlots(HTMLTableSectionElement);
 
-// Renders a closed shadow tree it owns: a value part, laid out, wrapped
-// and painted like any document text; a placeholder part; and a trailing
-// line-break anchor. The tree is derived from the value, and the editing
-// keys are the control's own default action.
+// Renders a closed shadow tree: a value part, laid out, wrapped and painted
+// like any document text, a placeholder part, and a trailing line break. The
+// tree is derived from the value, and the editing keys are the control's
+// default action.
 export interface HTMLTextAreaElementExtra extends NodeExtra {
 	value: string;
 	dirty: boolean;
@@ -18100,9 +18044,9 @@ export interface HTMLTextAreaElementExtra extends NodeExtra {
 	// A typed character arrives as insertText. A paste keeps its newlines.
 	onBeforeInput: (textarea: HTMLTextAreaElement, event: InputEvent) => void;
 	// Enter inserts a newline, and the vertical arrows move by visual line,
-	// counting soft wraps. Every other editing key is the shared text control
-	// logic, where a textarea's line for Home and End is the caret's visual
-	// line. This reads laid-out geometry, so it flushes layout first.
+	// counting soft wraps. Other editing keys use the shared text control
+	// logic, in which Home and End move within the caret's visual line. This
+	// reads layout geometry, so it flushes layout first.
 	onKeydown: (textarea: HTMLTextAreaElement, event: KeyboardEvent) => void;
 }
 
@@ -18296,8 +18240,8 @@ export class HTMLTextAreaElement extends HTMLElement {
 		scheduleTextSelectionChange(this);
 	}
 
-	// A user edit: sets the raw value and the dirty value flag, and leaves
-	// the selection to the edit that made it.
+	// Applies a user edit: sets the raw value and the dirty value flag. The
+	// edit sets the selection itself.
 	_setUAValue?(this: Slots<HTMLTextAreaElement>, value: string): void {
 		const slots = this;
 		slots.extra.value = normalizeNewlines(value);
@@ -18305,7 +18249,7 @@ export class HTMLTextAreaElement extends HTMLElement {
 		syncUAShadowTree(getOwner(this));
 	}
 
-	// A textarea's selection is always its own. See the input's version.
+	// A textarea always supports selection, so no type check is needed.
 	_uaSelection?(this: Slots<HTMLTextAreaElement>): {
 		start: number;
 		end: number;
@@ -18390,8 +18334,8 @@ export class HTMLTextAreaElement extends HTMLElement {
 		syncUAShadowTree(getOwner(this));
 	}
 
-	// Placeholder visibility is real CSS (an inline display:none), not
-	// painter logic, so the normal pipeline never sees a hidden placeholder.
+	// Hides the placeholder with an inline display:none, so layout and paint
+	// need no special case for it.
 	_syncUAShadowTree?(this: Slots<HTMLTextAreaElement>): void {
 		const slots = this;
 		if (!slots.extra.upgraded) {
@@ -18417,10 +18361,9 @@ export class HTMLTextAreaElement extends HTMLElement {
 		if (!changed) {
 			return;
 		}
-		// The value text lays out through the normal pipeline. The observer
-		// sees its characterData change too, but only on a microtask. An edit
-		// that reads the fresh geometry back in the same tick (vertical motion,
-		// Home/End) needs the engine invalidated synchronously now.
+		// Invalidate layout now. The observer also sees the text change, but only
+		// on a microtask, and an edit can read the new geometry in the same tick
+		// (vertical motion, Home/End).
 		_(attached).extra.layout.invalidate(getOwner(this));
 	}
 }
@@ -18466,7 +18409,7 @@ function handleTextAreaKeydown(
 		return;
 	}
 	const {key, shiftKey, ctrlKey, altKey} = event;
-	// The goal column survives only an unbroken run of vertical moves.
+	// The goal column is kept only across consecutive vertical moves.
 	if (key !== "ArrowUp" && key !== "ArrowDown") {
 		slots.extra.goalColumn = null;
 	}
@@ -18479,10 +18422,9 @@ function handleTextAreaKeydown(
 
 	let result: TextControlEditResult | null;
 	if (key === "Enter" || (ctrlKey && key === "j")) {
-		// Insert a newline like any typed character, replacing the
-		// selection. A terminal sends line feed for Ctrl+J, which is the
-		// chord that reaches a text control whose Enter an application has
-		// taken over.
+		// Insert a newline, replacing the selection. A terminal sends a line feed
+		// for Ctrl+J, so that chord still works in a text control where the
+		// application handles Enter itself.
 		const next = value.slice(0, start) + "\n" + value.slice(end);
 		const pos = start + 1;
 		result = {value: next, start: pos, end: pos, direction: "none"};
@@ -18510,7 +18452,7 @@ function handleTextAreaKeydown(
 	}
 }
 
-// One atomic edit.
+// Inserts pasted text as a single edit.
 function insertPaste(
 	textControl: HTMLInputElement | HTMLTextAreaElement,
 	text: string,
@@ -18554,9 +18496,8 @@ function getVerticalTarget(
 	const currentColumn = getStringWidth(
 		lineText.slice(0, Math.max(0, caret - line.startOffset)),
 	);
-	// Consecutive vertical moves aim for the column the travel STARTED at,
-	// even across shorter lines that clamp the caret. This is the browser's
-	// goal column.
+	// Consecutive vertical moves aim for the column the first one started at,
+	// even across shorter lines. This is the browser's goal column.
 	const textareaSlots = _(textarea);
 	const column = textareaSlots.extra.goalColumn ?? currentColumn;
 	textareaSlots.extra.goalColumn = column;
@@ -18573,7 +18514,7 @@ function getVerticalTarget(
 	return target.endOffset;
 }
 
-// A raw value stores line breaks as single line feeds.
+// Converts line breaks to line feeds, as in a textarea's raw value.
 function normalizeNewlines(value: string): string {
 	return value.replace(/\r\n?/g, "\n");
 }
@@ -18592,7 +18533,8 @@ export class HTMLTitleElement extends HTMLElement {
 	}
 }
 
-// The text of the Text children only, not all descendants.
+// Returns the text of the element's Text children only, not of all
+// descendants.
 function getChildText(element: Element): string {
 	let text = "";
 	for (let nodeSlots = _(element).firstChild;
@@ -18642,11 +18584,11 @@ export class HTMLUListElement extends HTMLElement {
 	declare type: globalThis.HTMLUListElement["type"];
 }
 
-// `mode` is the state the popover was OPENED in, not the one its
-// attribute names now. The attribute can change under a showing popover,
-// and the popover belongs to the stack it entered. `previouslyFocused` is
-// set only for the popover that opened a stack, so closing the stack
-// restores focus once rather than once per popover.
+// `mode` is the popover state at the time it was opened. The attribute can
+// change while the popover is showing, but the popover stays in the stack it
+// entered. `previouslyFocused` is set only for the popover that opened a
+// stack, so closing the stack restores focus once instead of once per
+// popover.
 interface PopoverState {
 	visibility: "hidden" | "showing";
 	mode: "auto" | null;
@@ -18665,15 +18607,13 @@ function getPopoverState(element: Element): PopoverState {
 	};
 }
 
-// Returns auto for the empty string and `auto`, manual for `manual` and
-// every unknown value, and null when the attribute is absent.
+// Returns auto for the empty string and `auto`, manual for `manual` and every
+// unknown value, and null if the attribute is absent.
 //
-// HTML's third state, Hint, is NOT implemented. A hint popover keeps a
-// second stack that auto popovers close and that closes with the auto
-// popover it hangs from, and every algorithm here would have to carry
-// that second stack. So `popover=hint` takes the path the attribute
-// defines for an unknown value, the Manual state, and reflects as
-// "manual".
+// HTML's third state, Hint, is not implemented. It needs a second stack,
+// which auto popovers close and which closes with the auto popover it was
+// opened from, and every algorithm here would have to handle it. So
+// `popover=hint` is treated like an unknown value and reflects as "manual".
 function getPopoverAttributeState(element: Element): "auto" | "manual" | null {
 	if (_(element).namespace !== HTML_NAMESPACE) {
 		return null;
@@ -18697,8 +18637,8 @@ export function isShowingPopover(node: globalThis.Node): boolean {
 	);
 }
 
-// The auto popovers in the top layer, in the order they entered, which
-// is the order they close in.
+// Returns the showing auto popovers in the order they entered the top layer.
+// They close in the reverse order.
 function getShowingAutoPopovers(document: Document): Element[] {
 	const popovers: Element[] = [];
 	for (const element of getTopLayer(document)) {
@@ -18717,14 +18657,13 @@ function getTopmostAutoPopover(
 	return popovers.length === 0 ? null : popovers[popovers.length - 1];
 }
 
-// State that no attribute and no tree mutation records changed, so no
-// mutation record reaches the cascade. Every such change comes through
-// here, naming the pseudo-classes that read the state, and the frame that
-// would paint the difference is asked for. The frame is asked for from a
-// microtask, as a mutation record's delivery asks for one: a state can
-// change in the middle of the engine's own work, such as a control
-// building its shadow tree while a batch of records is being handled, and
-// a frame started there reads styles the batch has not yet made current.
+// Reports a change in state that no attribute or tree mutation records, so
+// the cascade gets no mutation record for it. `states` lists the
+// pseudo-classes that depend on the state. The frame is requested from a
+// microtask, as for a mutation record. State can change in the middle of the
+// engine's own work, such as when a control builds its shadow tree while a
+// batch of records is being handled, and a frame started then would read
+// styles the batch hasn't updated yet.
 function stateChanged(element: Element, states: readonly string[]): void {
 	const attached = getAttachedDocument(element);
 	if (attached === undefined) {
@@ -18737,7 +18676,8 @@ function stateChanged(element: Element, states: readonly string[]): void {
 	});
 }
 
-// Has the cascade hear the state changes `report` names as one.
+// Runs `report` and has the cascade handle the state changes it makes as one
+// change.
 function reportAsOneChange(node: Node, report: () => void): void {
 	const attached = getAttachedDocument(node);
 	if (attached === undefined) {
@@ -18747,19 +18687,17 @@ function reportAsOneChange(node: Node, report: () => void): void {
 	}
 }
 
-// Showing a popover is not a mutation. The attribute and the tree are
-// unchanged. So the rules that test `:popover-open`, and the frame that
-// would paint what they hide or reveal, have to be notified from here.
+// Showing a popover changes neither an attribute nor the tree. So the rules
+// that test `:popover-open`, and the frame that paints the change, have to be
+// notified here.
 function popoverStateChanged(element: Element): void {
 	stateChanged(element, ["popover-open", "open"]);
 }
 
-// Returns true, false for a call that should silently do nothing, or the
-// exception the check threw, which the caller rethrows only where the
-// spec says to. HTML also rejects a popover whose fullscreen flag is
-// set. Fullscreen belongs to the renderer, not the tree, and the
-// fullscreen element paints over the whole screen either way, so that
-// check is left to the environment if it ever wants one.
+// Returns true, false if the call should silently do nothing, or an
+// exception, which the caller throws only where the spec says to. HTML also
+// rejects a popover whose fullscreen flag is set. That check is skipped,
+// because the fullscreen element covers the whole screen either way.
 function checkPopoverValidity(
 	element: Element,
 	expectedToBeShowing: boolean,
@@ -18791,17 +18729,16 @@ function isPopoverException(result: true | false | unknown): boolean {
 	return result !== true && result !== false;
 }
 
-// An auto popover first closes every open auto popover it is not nested
-// inside, either through the node tree or through the element that
-// invoked it.
+// Showing an auto popover first closes every open auto popover it is not
+// nested in, either in the flat tree or through the element that invoked it.
 function showPopover(
 	element: Element,
 	throwExceptions: boolean,
 	source: Element | null,
 ): void {
 	const document = _(element).document;
-	// Showing a popover from inside another popover's show or hide is a
-	// reentrancy the stack algorithms cannot unwind, so it is refused.
+	// Refuse to show a popover while another is being shown or hidden, because
+	// the stack algorithms are not reentrant.
 	const documentSlots = _(document);
 	if (
 		documentSlots.extra.popoverShowing ||
@@ -18872,8 +18809,8 @@ function showPopover(
 			}
 			return;
 		}
-		// Focus returns to the page only for the popover that OPENED the stack,
-		// so unwinding a stack returns it once.
+		// Only the popover that opened the stack restores focus, so closing the
+		// whole stack restores it once.
 		if (getTopmostAutoPopover(document) === null) {
 			shouldRestoreFocus = true;
 		}
@@ -18883,8 +18820,8 @@ function showPopover(
 	const originallyFocused = documentSlots.extra.activeElement;
 	getTopLayer(document).add(element);
 	state.visibility = "showing";
-	// Open before its content is focused, which is refused in a subtree
-	// not rendered.
+	// Mark the popover open before focusing its content, because elements that
+	// aren't rendered can't be focused.
 	popoverStateChanged(element);
 	popoverFocusingSteps(element);
 	if (shouldRestoreFocus && getPopoverAttributeState(element) !== null) {
@@ -18894,7 +18831,7 @@ function showPopover(
 	queuePopoverToggleEventTask(element, "closed", "open", source);
 }
 
-// An auto popover takes the popovers stacked above it with it.
+// Hides a popover. An auto popover also closes the popovers stacked above it.
 function hidePopover(
 	element: Element,
 	focusPreviousElement: boolean,
@@ -18968,8 +18905,8 @@ function hidePopover(
 	const previouslyFocused = state.previouslyFocused;
 	if (previouslyFocused !== null) {
 		state.previouslyFocused = null;
-		// Focus returns only if the popover still holds it. An author who moved
-		// focus elsewhere while it was open keeps it there.
+		// Restore focus only if it is still in the popover, so that focus the
+		// author moved elsewhere stays there.
 		const active = documentSlots.extra.activeElement;
 		if (
 			focusPreviousElement &&
@@ -18984,8 +18921,8 @@ function hidePopover(
 	popoverStateChanged(element);
 }
 
-// A close request (Escape on the topmost auto popover) is a hide that
-// restores focus and fires its events.
+// Handles a close request (Escape on the topmost auto popover). Hides the
+// popover, restoring focus and firing its events.
 function closePopover(element: globalThis.Element): void {
 	hidePopover(element as Element, true, true, false, null);
 }
@@ -19017,10 +18954,9 @@ function hidePopoverStackUntil(
 	}
 }
 
-// The open auto popover a node belongs to, either by sitting inside it
-// in the flat tree or by being invoked from inside it. Returns the LAST
-// such popover in the stack, so everything above it is exactly what is
-// unrelated to the node.
+// Returns the topmost open auto popover that contains the node, or the
+// element that invoked it, in the flat tree. Everything above it in the stack
+// is unrelated to the node.
 function getTopmostPopoverAncestor(
 	node: Element,
 	source: Element | null,
@@ -19058,9 +18994,9 @@ function getNearestInclusiveOpenPopover(node: Node): Element | null {
 	return null;
 }
 
-// The open auto popover that the node, or an element containing it,
-// INVOKES. This is what stops a click on a popover's own button from
-// light-dismissing the popover it opened.
+// Returns the open auto popover that the node, or an element containing it,
+// invokes. This stops a click on a popover's own button from light-dismissing
+// it.
 function getNearestInclusiveTargetPopover(node: Node): Element | null {
 	for (
 		let current: Node | null = node;
@@ -19079,7 +19015,8 @@ function getNearestInclusiveTargetPopover(node: Node): Element | null {
 	return null;
 }
 
-// Zero for a popover not in the stack.
+// Returns the popover's position in the stack, counted from 1, or 0 if it is
+// not in the stack.
 function getPopoverStackPosition(popover: Element | null): number {
 	if (popover === null) {
 		return 0;
@@ -19088,8 +19025,8 @@ function getPopoverStackPosition(popover: Element | null): number {
 	return index === -1 ? 0 : index + 1;
 }
 
-// The deeper of the popover the node is in and the popover the node
-// invokes. Light dismiss closes everything stacked above it.
+// Returns whichever is higher in the stack: the popover the node is in, or
+// the one it invokes. Light dismiss closes everything above it.
 function getTopmostClickedPopover(
 	node: globalThis.Node,
 ): globalThis.Element | null {
@@ -19100,11 +19037,11 @@ function getTopmostClickedPopover(
 		: target;
 }
 
-// Unlike a dialog, a popover does not take focus from the page when it
-// opens. Focus moves only if the content asks for it with autofocus.
+// Unlike a dialog, a popover takes focus only if it or its content has
+// autofocus.
 function popoverFocusingSteps(element: Element): void {
 	if (implementsInterface(element, HTMLDialogElement)) {
-		// A dialog shown as a popover focuses like a dialog, not like a popover.
+		// A dialog shown as a popover is focused like a dialog.
 		focusDialog(element);
 		return;
 	}
@@ -19129,10 +19066,9 @@ function popoverFocusingSteps(element: Element): void {
 	}
 }
 
-// A popover shown and hidden within one turn reports only the final
-// state. The pending task is dropped and its old state is carried into
-// the replacement, so the author sees one toggle event describing the
-// whole run rather than a pair that cancel out.
+// Queues the toggle event. If one is already pending, it is canceled and its
+// old state is used for the new one. So a popover shown and hidden within one
+// turn fires a single toggle event.
 function queuePopoverToggleEventTask(
 	element: Element,
 	oldState: string,
@@ -19169,9 +19105,9 @@ function getAttributeElement(node: Node, attribute: string): Element | null {
 	const element = node as Element;
 	const explicit = _(element).attributeElements?.get(attribute);
 	if (explicit !== undefined) {
-		// The reference is valid while the target is in the invoker's own tree
-		// or in one that tree composes into. It goes stale rather than dangling
-		// when the target is moved out from under it.
+		// The reference is valid while the target is in the invoker's own tree or
+		// in a tree containing its shadow host. If the target has moved out of
+		// those, return null.
 		for (let root: Node = getRoot(element); ;) {
 			if (nodeContains(root, explicit as unknown as globalThis.Node)) {
 				return explicit;
@@ -19213,8 +19149,8 @@ function setAttributeElement(
 	setAttributeByName(element, attribute, "");
 }
 
-// A BUTTON as the popover target attributes define it: the button
-// element, and the input types that render as buttons.
+// Whether the node is a button as the popover target attributes define it: a
+// button element, or an input type that renders as a button.
 function isPopoverInvokerButton(node: Node): boolean {
 	if (implementsInterface(node, HTMLButtonElement)) {
 		return true;
@@ -19231,8 +19167,8 @@ function isPopoverInvokerButton(node: Node): boolean {
 	);
 }
 
-// A button that submits a form is not an invoker. Its activation is the
-// submission, and the attribute on it does nothing.
+// Returns the popover the button controls, or null. The attribute has no
+// effect on a button that submits a form.
 function getPopoverTargetElement(node: Node): Element | null {
 	if (!isPopoverInvokerButton(node)) {
 		return null;
@@ -19251,9 +19187,9 @@ function getPopoverTargetElement(node: Node): Element | null {
 	return getPopoverAttributeState(popover) === null ? null : popover;
 }
 
-// `popovertargetaction` names which half of the toggle to run. A button
-// inside the popover it targets does nothing, because the click that
-// reaches it belongs to the popover.
+// `popovertargetaction` selects show, hide or toggle. A click inside a
+// popover that is itself inside its invoker does nothing, because the click
+// belongs to the popover.
 function popoverTargetActivationBehavior(node: Element, target: unknown): void {
 	const popover = getPopoverTargetElement(node);
 	if (popover === null) {
@@ -19286,7 +19222,7 @@ function popoverTargetActivationBehavior(node: Element, target: unknown): void {
 	}
 }
 
-// The flat tree version of isShadowIncludingInclusiveAncestor.
+// Like isShadowIncludingInclusiveAncestor, but for the flat tree.
 function isFlatInclusiveAncestor(ancestor: Node, node: Node): boolean {
 	for (
 		let current: Node | null = node;
@@ -19370,8 +19306,7 @@ export const HTML_INTERFACE_CLASSES = {
 	HTMLVideoElement,
 };
 
-// Installs the members each interface reflects and the name it
-// stringifies as.
+// Installs the members each interface reflects.
 for (const [name, constructor] of Object.entries(HTML_INTERFACE_CLASSES)) {
 	for (const reflection of getReflections(name)) {
 		installReflection(constructor.prototype, reflection);
@@ -19401,11 +19336,10 @@ for (const reflection of getReflections("HTMLElement")) {
 	installReflection(HTMLElement.prototype, reflection);
 }
 
-// The tag an element is created for. A tag the HTML Standard gives
-// HTMLElement, or an interface this DOM has no class for, is an
-// HTMLElement to an author; the names HTML knows and gives
-// HTMLUnknownElement to anyway keep it. template and slot register
-// themselves above, with the classes that need no reflections.
+// Registers the class for each tag. A tag whose interface has no class here
+// uses HTMLElement, except the ones HTML assigns to HTMLUnknownElement.
+// template and slot are registered above, with the classes that need no
+// reflections.
 for (const tag of Object.keys(HTML_TAG_INTERFACES)) {
 	if (tag === "template" || tag === "slot") {
 		continue;
@@ -19419,8 +19353,8 @@ for (const tag of Object.keys(HTML_TAG_INTERFACES)) {
 	);
 }
 
-// The ARIA mixin: every aria-* content attribute as a nullable string on
-// the element and on its internals.
+// The ARIA mixin: every aria-* string attribute, reflected as a nullable
+// string.
 for (const [property, attribute] of ARIA_STRING_REFLECTIONS) {
 	installReflection(Element.prototype, {
 		property,
@@ -19430,10 +19364,9 @@ for (const [property, attribute] of ARIA_STRING_REFLECTIONS) {
 }
 
 /**
- * HTML's light dismiss, the press half. Records the popover the pressed
- * point is inside of or invokes, so the release can tell a click from a
- * press that moved. The caller keeps the gesture state; this file keeps
- * the stack.
+ * Handles the press of HTML's light dismiss. Returns the popover that the
+ * pressed point is inside or invokes. The caller keeps it and passes it to
+ * lightDismissRelease, which ignores a release over a different popover.
  */
 export function lightDismissPress(
 	target: globalThis.Element,
@@ -19442,11 +19375,11 @@ export function lightDismissPress(
 }
 
 /**
- * The release half. A release closes every auto popover the released
- * point is not inside of and did not open. A popover's invoker counts as
- * part of it, so the click that follows toggles rather than reopens what
- * this closed. Runs before the click, as in a browser, and no listener can
- * prevent it.
+ * Handles the release of HTML's light dismiss. Closes every auto popover that
+ * the released point is not inside of and does not invoke. An invoker counts
+ * as part of its popover, so that the click that follows closes the popover
+ * instead of reopening it. Runs before the click, as in a browser, and
+ * listeners can't prevent it.
  */
 export function lightDismissRelease(
 	target: globalThis.Element,
@@ -19468,11 +19401,10 @@ export function lightDismissRelease(
 }
 
 /**
- * A close request's default action. The modal dialog or auto popover that
- * most recently entered the top layer takes it: a popover closes, a dialog
- * is asked to close. A manual popover responds to neither Escape nor a
- * click outside, and neither does anything else in the layer. Returns
- * false when nothing takes it.
+ * Performs the default action of a close request. It goes to the modal dialog
+ * or auto popover that most recently entered the top layer: a popover closes,
+ * and a dialog is asked to close. Manual popovers and other top layer
+ * elements ignore it. Returns false if nothing handles it.
  */
 export function handleCloseRequest(document: globalThis.Document): boolean {
 	const popover = getTopmostAutoPopover(document);
@@ -19493,22 +19425,23 @@ export function handleCloseRequest(document: globalThis.Document): boolean {
 	return true;
 }
 
-// The Fullscreen API over the engine's alternate screen. The element
-// stack, the spec steps and the two events are user-agent state and live
-// here. The screen swap itself belongs to the engine and is bracketed
-// through the frame so no frame straddles it.
+// The Fullscreen API, using the terminal's alternate screen. The element
+// stack, the spec steps and the two events are handled here. The engine
+// switches screens at the start of a frame, so that no frame is split across
+// the switch.
 function getFullscreenStack(document: Document): Element[] {
 	return _(document).extra.fullscreenStack ??= [];
 }
 
-// The top of the stack is the element the viewport shows alone.
+// Returns the top of the stack, which is the element that fills the viewport.
 export function getFullscreenElement(document: Document): Element | null {
 	const stack = _(document).extra.fullscreenStack;
 	return stack?.length ? stack[stack.length - 1] : null;
 }
 
-// A fullscreen element that leaves the document leaves fullscreen, and
-// the document hears it (the Fullscreen Standard's removing steps).
+// Removes elements that leave the document from the fullscreen stack, and
+// fires fullscreenchange if the top one was removed (the Fullscreen
+// Standard's removing steps).
 function leaveFullscreenOnRemoval(document: Document, node: Node): void {
 	const stack = _(document).extra.fullscreenStack;
 	if (stack === undefined || stack.length === 0) {
@@ -19534,7 +19467,10 @@ function leaveFullscreenOnRemoval(document: Document, node: Node): void {
 	}
 }
 
-/** Abandon fullscreen without events. Used when the engine is tearing down. */
+/**
+ * Clears fullscreen state without firing events. Used when the engine is torn
+ * down.
+ */
 export function dropFullscreen(document: globalThis.Document): void {
 	_(document as Document).extra.fullscreenStack = undefined;
 }
@@ -19574,8 +19510,8 @@ function fullscreenChanged(element: Element): void {
 	_maybe(getAttachedDocument(element))?.extra.layout.invalidate(element);
 }
 
-// An element outside the document cannot go fullscreen: the Fullscreen
-// Standard fires fullscreenerror and rejects with a TypeError.
+// Adds the element to the fullscreen stack. If it is not in the document,
+// fires fullscreenerror and throws a TypeError, per the Fullscreen Standard.
 function enterFullscreen(element: Element): void {
 	if (!element.isConnected) {
 		const error = new TypeError("The element is not in the document");
@@ -19634,9 +19570,9 @@ export interface DOMStringMap {
 	readonly [internals]: DOMStringMapSlots;
 }
 
-// Every attribute is an own accessor of the map, created when the map is
-// requested and synced on each request, so a read or write of a name
-// the element has goes straight through to the attribute.
+// Each data-* attribute is an own accessor of the map. The accessors are
+// synced each time the map is requested, and read and write the attribute
+// directly.
 export class DOMStringMap {
 	[name: string]: string | undefined;
 
@@ -19760,8 +19696,8 @@ function isListed(element: Element): boolean {
 	return isHTMLTag(element, LISTED_TAGS);
 }
 
-// Custom or precustomized: a constructor running for an upgrade may
-// attach internals and set a form value before it returns.
+// Includes "precustomized" elements, because a constructor running for an
+// upgrade may attach internals and set a form value before it returns.
 export function isFormAssociatedCustom(element: Element): boolean {
 	const elementSlots = _(element);
 	const definition = elementSlots.definition;
@@ -19811,8 +19747,8 @@ export function isActuallyDisabled(element: Element): boolean {
 		) {
 			return true;
 		}
-		// A disabled select disables what it offers (whatwg/html#12205),
-		// including a select a fieldset disables.
+		// A disabled select disables its options (whatwg/html#12205), including
+		// when a fieldset disables the select.
 		for (let nodeSlots = parent === null ? null : getSlots(parent);
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.parent) {
@@ -19893,8 +19829,8 @@ function getFormOwner(element: Element): HTMLFormElement | null {
 	return null;
 }
 
-// The callback is the one place the owner has to be remembered, because
-// the callback reports the change rather than the value.
+// The owner is stored only for this callback, which must fire only when the
+// owner changes.
 function resetTheFormOwner(element: Element): void {
 	if (!isFormAssociatedCustom(element)) {
 		return;
@@ -19921,9 +19857,8 @@ function resetFormOwners(node: Node): void {
 	}
 }
 
-// The state comes from the element's own disabled attribute or from a
-// fieldset above it with one. Both are read from the tree. The stored
-// flag exists only so a change can be reported.
+// The element is disabled by its own attribute or by an ancestor fieldset.
+// The stored flag is used to detect changes and call formDisabledCallback.
 function syncFormDisabled(element: Element): void {
 	if (!isFormAssociatedCustom(element)) {
 		return;
@@ -20034,11 +19969,11 @@ function customStatesChanged(set: CustomStateSet): void {
 	}
 }
 
-// The set belongs to the author. A selector engine that supports
-// `:state()` reads it, and nothing else in this DOM does.
+// The states are set by the author and matched by `:state()`. Nothing else in
+// this DOM reads them.
 interface CustomStateSetSlots {
 	states: Set<string>;
-	// The element whose :state() the set answers for.
+	// The element that `:state()` matches for this set.
 	stateOwner: Element | null;
 }
 
@@ -20131,9 +20066,8 @@ export class CustomStateSet {
 
 declareSealedRoot(CustomStateSet);
 
-// A custom element's handle on the parts of it the platform owns: its
-// shadow root, its form owner, the value it submits, its validity and the
-// accessibility properties it declares.
+// Gives a custom element access to its shadow root, form owner, submission
+// value, validity and default accessibility properties.
 interface ElementInternalsSlots {
 	validity: ValidityState;
 	elementInternalsTarget: Element;
@@ -20315,8 +20249,8 @@ export class ElementInternals {
 		return checkValidity(_(this).elementInternalsTarget);
 	}
 
-	// Reporting means a browser showing the validation message in its own
-	// chrome, and a terminal has none to show it in.
+	// A browser would also show the validation message in its own UI, which a
+	// terminal doesn't have.
 	reportValidity(): boolean {
 		requireFormAssociated(this);
 		return checkValidity(_(this).elementInternalsTarget);
@@ -20378,8 +20312,8 @@ function getARIATargetsFromAttribute(
 	attribute: string,
 ): Element[] | null {
 	const value = getAttributeValue(element, attribute);
-	// No attribute and no elements passed means no reflected target at all,
-	// which reads back as null rather than an empty list.
+	// If the attribute is absent and no elements were set, the property is
+	// null, not an empty list.
 	if (value === null) {
 		return null;
 	}
@@ -20394,7 +20328,10 @@ function getARIATargetsFromAttribute(
 	return found;
 }
 
-/** Explicitly set elements first. */
+/**
+ * Returns the explicitly set elements that are still reachable, or if none
+ * were set, the elements the attribute refers to by id.
+ */
 function getARIATargets(
 	element: Element,
 	property: string,
@@ -20602,8 +20539,8 @@ function willValidate(element: Element): boolean {
 			elementSlots.internals !== null) &&
 		hasAttributeByName(element, "readonly")
 	) {
-		// A textarea and a form-associated custom element honor readonly;
-		// a button or a checkbox does not.
+		// readonly exempts a textarea or a form-associated custom element from
+		// validation, but not a button or a checkbox.
 		return false;
 	}
 	for (let nodeSlots: Slots<Node> | null = getSlots(element);
@@ -20918,17 +20855,15 @@ function getValidationMessage(element: Element): string {
 }
 
 /**
- * A ::before, ::after or ::marker box needs a node to hang style and
- * children off, and the engine's paint walk needs to reach it. The DOM
- * Standard has no such node, and an author must never find one. These
- * nodes live in a map keyed by pseudo-element name, reachable only through
- * the functions below, which only the engine's composition pass calls.
- * Nothing links them into the tree. Their parent stays null, so
- * childNodes, the tree walkers, the collections and the selector engine
- * cannot reach them, and no mutation record or slot assignment ever names
- * one. The node itself is an ordinary Element of the host's document, so
- * everything the engine already does with an element works on it
- * unchanged.
+ * A ::before, ::after or ::marker box needs a node to hold its style and
+ * children, and the engine's paint walk needs to reach it. The DOM Standard
+ * has no such node, and authors must never see one. These nodes are stored in
+ * a map keyed by pseudo-element name, and are reachable only through the
+ * functions below, which only the engine calls. Their parent stays null, so
+ * childNodes, the tree walkers, the collections and the selector engine can't
+ * reach them, and they never appear in a mutation record or slot assignment.
+ * Each node is an ordinary Element of the host's document, so the engine can
+ * treat it like any other element.
  */
 export function pseudoElement<T>(
 	host: globalThis.Element,
@@ -20955,9 +20890,9 @@ export function isShadowIncludingAncestor(
 }
 
 /**
- * Null for every node except a pseudo-element node. This is how a
- * pseudo-element node is identified, and how the flat tree finds the
- * parent that a node with no parent renders inside.
+ * Returns the element a pseudo-element node belongs to, or null for any other
+ * node. The flat tree uses this as the parent of a pseudo-element node, which
+ * has none of its own.
  */
 export function getPseudoHost(
 	node: globalThis.Node,
@@ -20967,14 +20902,15 @@ export function getPseudoHost(
 	);
 }
 
-/** For example "::before". */
+/** Returns the pseudo-element's name, such as "::before", or null. */
 export function getPseudoName(node: globalThis.Node): string | null {
 	return _((node as Element)).pseudoName;
 }
 
 /**
- * The node is an element named after the pseudo-element so a debugger's
- * dump reads plainly. It is never serialized.
+ * Returns the pseudo-element node, creating it if needed. The element is
+ * named after the pseudo-element to make debugging easier. It is never
+ * serialized.
  */
 export function ensurePseudoElement<T>(
 	target: globalThis.Element,
@@ -21021,7 +20957,7 @@ export function dropPseudoElement(
 // an author's `assignedSlot` reports), so a walk never reads a tree that
 // has changed.
 
-// The stored assignment, including closed trees.
+// Returns the stored assignment, including slots in closed trees.
 function getAssignedSlot(node: Node): HTMLSlotElement | null {
 	const type = getNodeType(node);
 	return type === ELEMENT_NODE || type === TEXT_NODE
@@ -21030,11 +20966,10 @@ function getAssignedSlot(node: Node): HTMLSlotElement | null {
 }
 
 /**
- * The element a node renders inside, which is also the element style
- * inheritance flows from. Three cases differ from parentElement: a
- * projected node's flat parent is its SLOT, a shadow root's child resolves
- * to the HOST, and a pseudo-element node's is the element it originates
- * from. Everything else is parentElement.
+ * Returns the element a node renders inside, which is also the element it
+ * inherits style from. This differs from parentElement in three cases: a
+ * slotted node's flat parent is its slot, a shadow root's child resolves to
+ * the host, and a pseudo-element node's parent is its originating element.
  */
 export function flatParentElement(
 	target: globalThis.Node,
@@ -21043,7 +20978,8 @@ export function flatParentElement(
 		null;
 }
 
-// The parent comes back remembered, as the walk up reads it next.
+// Caches the parent as the last slots lookup, because a walk up the tree
+// reads it next.
 export function getFlatTreeParent(node: Node): Element | null {
 	const slots = _(node);
 	const type = slots.nodeType;
@@ -21067,10 +21003,9 @@ export function getFlatTreeParent(node: Node): Element | null {
 }
 
 /**
- * Whether a node renders: it is in the document, or the flat tree above it
- * reaches the document. A pseudo-element node and a UA shadow tree's
- * contents are both outside the node tree `isConnected` checks, and both
- * render.
+ * Whether the node, or one of its flat tree ancestors, is in the document.
+ * Pseudo-element nodes and the contents of UA shadow trees render even though
+ * `isConnected` is false for them.
  */
 export function flatIsConnected(target: globalThis.Node): boolean {
 	let node: Node | null = target as Node;
@@ -21084,9 +21019,8 @@ export function flatIsConnected(target: globalThis.Node): boolean {
 }
 
 /**
- * Whether the flat tree holds the node at all. A host's light child
- * renders only through a slot, so one no slot took, or one under a slot
- * showing its fallback, is connected and yet has no box.
+ * Whether the node is in the flat tree. A shadow host's light child renders
+ * only through a slot, so an unslotted child is connected but has no box.
  */
 export function isInFlatTree(target: globalThis.Node): boolean {
 	for (let node = target as Node; ;) {
@@ -21109,8 +21043,9 @@ export function isInFlatTree(target: globalThis.Node): boolean {
 }
 
 /**
- * Whether one of two flat siblings comes first. A pseudo-element is in no
- * node tree, and a slot can list its nodes in an order of its own.
+ * Whether `first` comes before `second`, given two flat tree siblings.
+ * Document order isn't enough, because pseudo-elements are in no node tree
+ * and a manual slot can list its nodes in any order.
  */
 export function isEarlierFlatSibling(
 	first: globalThis.Element,
@@ -21139,11 +21074,10 @@ export function isEarlierFlatSibling(
 		0;
 }
 
-// The flat-tree hops: shadow content in its slot's place, and
-// pseudo-element nodes among the children they belong beside. Neither is
-// a link a node stores, so each hop computes its result. The engine
-// walks this tree through the traversals exported below; the DOM's
-// own TreeWalker never does.
+// Functions that walk the flat tree, with slotted nodes in place of their
+// slot's children and pseudo-element nodes among the children. Nodes don't
+// store these links, so each step computes them. The engine walks this tree
+// through the functions exported below. The DOM's TreeWalker doesn't use it.
 
 function isElementOrText(node: Node): boolean {
 	return getNodeType(node) === ELEMENT_NODE || getNodeType(node) === TEXT_NODE;
@@ -21207,16 +21141,15 @@ export function *flatDescendants(
 	}
 }
 
-// The flow is the flat tree seen through style: a `display: contents`
-// element is not a box, so the flow passes through it to its children.
+// A `display: contents` element has no box, so the functions below replace it
+// with its children.
 function isDisplayContents(node: globalThis.Node): boolean {
 	return getComputedValue(node as Element, "display") === "contents";
 }
 
 /**
- * An element's content as the flow sees it: its flat children that are
- * elements or text, with a `display: contents` element dissolved into
- * its own children.
+ * Returns the parent's flat tree children that are elements or text, with
+ * each `display: contents` element replaced by its children.
  */
 export function flowContent(parent: globalThis.Node): globalThis.Node[] {
 	return addFlowContent(parent, []);
@@ -21245,10 +21178,9 @@ function addFlowContent(
 }
 
 /**
- * The next node in flow order after `node`, within `root`: depth first
- * over the flat tree, only nodes that generate boxes, a `display:
- * contents` element passed through to its children. `skipChildren` steps
- * past node's subtree.
+ * Returns the next element or text node after `node` in the flat tree, depth
+ * first and within `root`. `display: contents` elements are skipped but their
+ * children are not. `skipChildren` skips the node's subtree.
  */
 export function flowNext(
 	node: globalThis.Node,
@@ -21263,7 +21195,8 @@ export function flowNext(
 		if (getNodeType(next) === ELEMENT_NODE && !isDisplayContents(next)) {
 			return next;
 		}
-		// A dissolved element is entered; anything else is stepped over.
+		// Descend into a `display: contents` element, and step over anything
+		// else.
 		next = flatStep(next, root, getNodeType(next) !== ELEMENT_NODE);
 	}
 	return null;
@@ -21295,17 +21228,15 @@ function flatFirstChild(node: Node): Node | null {
 	if (content !== null) {
 		return content;
 	}
-	// A CHILDLESS element still renders its ::after. The sibling transition
-	// only reaches ::after from a last child, and there is none here, so for
-	// an empty element the pseudo-element IS the content.
+	// An element with no children still renders its ::after. flatNextSibling
+	// only reaches ::after from a last child, so return it here.
 	return slots === null ? null : (slots.get("::after") ?? null);
 }
 
-// Ignoring pseudo-elements: the shadow tree's children if the element
-// hosts one, and ONLY those (an empty shadow tree means an empty element,
-// because light children render only through slots); a slot's assigned
-// nodes if it has any; otherwise its own children, which for a slot is
-// the fallback content.
+// Returns the first flat tree child, ignoring pseudo-elements. For a shadow
+// host this comes only from the shadow tree, even if that is empty, because
+// light children render only through slots. For a slot it is the first
+// assigned node, or the fallback content if there is none.
 function flatContentFirstChild(element: Element): Node | null {
 	const shadow = _(element).shadowRoot;
 	if (shadow !== null) {
@@ -21337,9 +21268,9 @@ function flatNextSibling(node: Node): Node | null {
 		return null;
 	}
 
-	// A projected node's flat-tree siblings are its neighbours in the slot's
-	// assigned-node list, NOT its light-tree siblings. The light nextSibling
-	// may be assigned to a different slot, or to none.
+	// A slotted node's flat tree siblings are its neighbors in the slot's
+	// assigned nodes. Its light tree nextSibling may be assigned to a different
+	// slot, or to none.
 	const slot = getAssignedSlot(node);
 	if (slot !== null) {
 		const assigned = _(slot).extra.assignedNodes;
@@ -21347,8 +21278,8 @@ function flatNextSibling(node: Node): Node | null {
 		if (index < 0) {
 			return null;
 		}
-		// The last projected node is followed by the slot's ::after, exactly as
-		// the last of any other element's content is.
+		// The last slotted node is followed by the slot's ::after, as in any
+		// other element.
 		return index < assigned.length - 1
 			? assigned[index + 1]
 			: getPseudoSlot(slot, "::after");
@@ -21359,11 +21290,9 @@ function flatNextSibling(node: Node): Node | null {
 		return next;
 	}
 
-	// The last of an element's content is followed by its ::after. This
-	// uses the COMPOSED parent, so climbing out of a shadow root reaches the
-	// host's ::after. A shadowed element's ::after follows its shadow
-	// content, which the node tree cannot express because it puts the shadow
-	// root between them.
+	// The last child is followed by its parent's ::after. This uses the flat
+	// tree parent, so that the last child of a shadow root is followed by the
+	// host's ::after.
 	const parent = flatParentNode(node);
 	if (parent !== null && getNodeType(parent) === ELEMENT_NODE) {
 		return getPseudoSlot(parent as Element, "::after");
@@ -21388,15 +21317,17 @@ function flatParentNode(node: Node): Node | null {
 }
 
 /**
- * Run a document's observers against the layout just computed for it. The
- * frame the renderer is finishing is what an IntersectionObserver measures
- * against and what a ResizeObserver reports the time of.
+ * Whether the document has any ResizeObserver or IntersectionObserver to run.
  */
-/** Whether a frame has any ResizeObserver or IntersectionObserver to run. */
 export function hasObservers(document: globalThis.Document): boolean {
 	return (_(document as Document).extra.observers?.size ?? 0) > 0;
 }
 
+/**
+ * Runs a document's observers against the layout just computed
+ * for the current frame. IntersectionObserver measures against that frame,
+ * and ResizeObserver reports its time.
+ */
 export function flushObservers(
 	document: globalThis.Document,
 	layout: Layout,
@@ -21407,9 +21338,9 @@ export function flushObservers(
 	if (observers === undefined || observers.size === 0) {
 		return;
 	}
-	// Iterate a copy. A callback may observe or disconnect, and mutating the
-	// set mid-iteration would visit a new observer against a layout it has
-	// not been measured for, or skip one that is still live.
+	// Iterate over a copy. A callback may observe or disconnect, and changing
+	// the set during iteration could visit a new observer too early or skip one
+	// that is still active.
 	for (const observer of [...observers]) {
 		try {
 			checkObserver(observer, layout, viewport, frame);
@@ -21419,16 +21350,16 @@ export function flushObservers(
 	}
 }
 
-/** A torn-down document delivers nothing. */
+/** Disconnects all of the document's observers when it is torn down. */
 export function disconnectObservers(document: globalThis.Document): void {
 	const extra = _(document as Document).extra;
 	extra.observers?.clear();
 	extra.engineObserver?.disconnect();
 }
 
-// What ResizeObserver and IntersectionObserver both hold: which elements
-// are watched, what was last reported for each, and the documents whose
-// frames measure them. Each supplies only how to measure one target.
+// State shared by ResizeObserver and IntersectionObserver: the watched
+// elements, what was last reported for each, and the documents whose frames
+// measure them. Each class only implements how to measure one target.
 export interface ObserverSlots<TState, TEntry, TOptions> {
 	observerCallback: (entries: TEntry[], observer: never) => void;
 	// One entry per target, as the DOM says. A second observe() of the same
@@ -21437,7 +21368,7 @@ export interface ObserverSlots<TState, TEntry, TOptions> {
 		globalThis.Element,
 		{options: TOptions | undefined; last: TState | null}
 	>;
-	// One entry per document the observer has a target in.
+	// The documents the observer has targets in.
 	homes: Set<object>;
 	_measure(
 		target: globalThis.Element,
@@ -21487,11 +21418,11 @@ function checkObserver<TState, TEntry, TOptions>(
 	}
 }
 
-// The top window is not the global object, so there is no "current
-// global object" to consult. A bare `new Text()` belongs to the document
-// of the realm whose constructor it called, a frame's, or else to
-// whichever document was last attached to a window, or to one created
-// here if none has been.
+// Returns the document for a node constructed without one, as in `new
+// Text()`. The top window is not the global object, so there is no "current
+// global object" to use. For a frame's constructor this is the frame's
+// document. Otherwise it is the document last attached to a window, or a new
+// one if there is none.
 function getCurrentDocument(): Document {
 	if (currentDocumentForConstruction !== null) {
 		return currentDocumentForConstruction;
@@ -21525,9 +21456,8 @@ function checkEditingCommands(document: Document): void {
 }
 
 export interface DocumentExtra extends NodeExtra {
-	// What an attached document renders through, set by attachDocument. A
-	// headless document has none and behaves as a document with no browsing
-	// context.
+	// The attached document's renderer, set by attachDocument. A headless
+	// document has none and behaves like a document with no browsing context.
 	render: () => Promise<void>;
 	buildFrameRenderer: DocumentEngine["buildFrameRenderer"];
 	visible: boolean;
@@ -21547,9 +21477,9 @@ export interface DocumentExtra extends NodeExtra {
 	// "none" when it draws none.
 	images: GraphicsSetting;
 	canvas: GraphicsSetting;
-	// Starts an <embed type="application/x-pty">'s program, or says why
-	// none may run: the ptyEmbeds option is "none", the runtime has no
-	// pseudo-terminal, or the document is a frame's.
+	// Starts the program of an <embed type="application/x-pty">, or gives the
+	// reason it can't run: the ptyEmbeds option is "none", the runtime has no
+	// pseudo-terminal, or the document belongs to a frame.
 	pty: PTYSpawner | "none" | "unavailable" | "framed";
 	offerPrograms?: DocumentEngine["offerPrograms"];
 	// The embeds whose programs the document started.
@@ -21560,27 +21490,28 @@ export interface DocumentExtra extends NodeExtra {
 	loadSignal: globalThis.AbortSignal;
 	// Whether the document's policies let an element's inline handler run.
 	allowsInlineHandler?: (element: globalThis.Element) => boolean;
-	// Whether the document's policies let an <embed> run its program, and
-	// whether a forbidding one reports it.
+	// Whether the document's policies allow an <embed> to run its program.
+	// `violations` says whether to report a violation.
 	allowsPlugin?: (
 		element: globalThis.Element,
 		violations: "report" | "silent",
 	) => boolean;
-	// Where an exception the page let escape goes once the window's error
-	// event has not handled it. The engine owns the terminal, so it decides.
+	// Called with an uncaught exception that the window's error event did not
+	// handle. The engine owns the terminal, so it decides what to do.
 	reportUncaught: (error: unknown) => void;
 	historyChanged: (url: string, state: unknown, replace: boolean) => void;
 	historyTraversed: (delta: number) => void;
-	// The text control whose caret the next frame reveals. The last edit
-	// before the frame wins.
+	// The text control whose caret the next frame scrolls into view. The last
+	// edit before the frame wins.
 	pendingCaretReveal: TextControlOrSelect | null;
-	// The editing host whose caret the next frame reveals, after its layout.
+	// The editing host whose caret the next frame scrolls into view, after its
+	// layout.
 	pendingEditingReveal: globalThis.Element | null;
 	implementation: DOMImplementation | null;
 	documentURL: string;
-	// The fragment of documentURL that :target matches, as written and as
-	// percent-decoded, or null for a URL without one. pushState() and
-	// replaceState() move documentURL and leave this where it was.
+	// The fragment of documentURL that :target matches, as written and
+	// percent-decoded, or null if the URL has none. pushState() and
+	// replaceState() change documentURL but not this.
 	targetFragment?: {raw: string; decoded: string} | null;
 	mode: "no-quirks" | "quirks" | "limited-quirks";
 	type: "xml" | "html";
@@ -21601,38 +21532,36 @@ export interface DocumentExtra extends NodeExtra {
 	defaultView: object | null;
 	styleTrees: Set<Node>;
 	topLayer: Set<Element>;
-	// The reentrancy guards the popover algorithms keep on the document:
-	// one popover opening at a time, and a count of the ones closing under
-	// it.
+	// Reentrancy guards for the popover algorithms: whether a popover is
+	// opening, and how many are closing.
 	popoverShowing: boolean;
 	popoverHidingCount: number;
-	// Made on the first read of document.all.
+	// Created on the first read of document.all.
 	all?: HTMLAllCollection;
-	// The boxes scrolled away from the origin, which clampScrollOffsets
-	// visits.
+	// The boxes with a non-zero scroll offset, which clampScrollOffsets visits.
 	scrolledElements?: Set<Element>;
-	// The scroll steps of "update the rendering": each box scrolled since
-	// the last frame gets one "scroll" event, and the document one that
-	// bubbles to the window, before the frame's callbacks run.
+	// The boxes scrolled since the last frame, for the scroll steps of "update
+	// the rendering". Each gets one "scroll" event, and the document gets one
+	// that bubbles to the window, before the frame's callbacks run.
 	pendingScrollTargets?: Set<Element>;
-	// The offsets scripts asked for since the last layout, in cells, by box
-	// and axis. The next layout clamps and commits them. Each axis keeps the
-	// last request and the lowest and highest of its requests, which decide
-	// whether the requests moved the box and so fire scroll.
+	// The scroll offsets scripts have requested since the last layout, in
+	// cells, by box and axis. The next layout clamps and commits them. Each
+	// axis keeps the last request and the lowest and highest ones, which
+	// determine whether the box moved and so whether scroll fires.
 	scrollRequests?: Map<Element, ScrollRequests>;
 	reportedScrollTop?: number;
 	scrollEnd?: {
 		targets: Set<Document | Element>;
 		timer: ReturnType<typeof setTimeout>;
 	};
-	// The one box whose vertical scroll this frame can express as a scroll
-	// shift, meaning rows the terminal may shift instead of repainting.
-	// Repeated scrolls on one box add up. A second box scrolling means no
-	// single shift describes the frame, so the record is dropped in favor
-	// of the screen's dirty bit.
+	// The one box whose vertical scroll the terminal may be able to do by
+	// shifting rows instead of repainting. Repeated scrolls of the same box add
+	// up. If a second box scrolls, no single shift describes the frame, so this
+	// is cleared and the screen is marked dirty.
 	scrollShift?: {element: Element; delta: number};
-	// The layout pass the document's offsets were last clamped after. A
-	// write clamps itself, so until layout solves again they still fit.
+	// The layout pass after which the document's offsets were last clamped.
+	// Every write clamps its own offset, so they stay valid until the next
+	// layout pass.
 	clampedAfterSolve?: number;
 	// The range the document reuses for control-selection queries.
 	selectionRange?: globalThis.Range;
@@ -21640,48 +21569,44 @@ export interface DocumentExtra extends NodeExtra {
 	hoverCount?: HoverListenerCount;
 	// How many activation-triggering dispatches are running.
 	activationDepth?: number;
-	// When the user last acted on the document, in performance.now() time,
-	// or undefined while the user never has.
+	// When the user last interacted with the document, in performance.now()
+	// time, or undefined if they haven't.
 	lastActivation?: number;
 	// The element a mouse button is held down on, for `:active`.
 	pressedElement?: Element;
-	// Hover is not a mutation and no attribute records it. The engine
-	// writes it here as motion reports arrive, and the `:hover` resolver
-	// reads it. Absent means nothing is hovered, because the document has
-	// no motion reporting or the pointer left.
+	// The element under the pointer, for `:hover`. Hover is not a mutation, so
+	// the engine sets this as motion reports arrive. Undefined if the terminal
+	// doesn't report motion or the pointer has left.
 	hoveredElement?: Element;
 	pointerState?: PointerState;
 	focusVisible?: boolean;
 	fullscreenStack?: Element[];
 	engineObserver?: MutationObserver;
-	// Whether a live collection was ever registered in the document. A
-	// collection stays registered for its owner's lifetime, so this only
-	// goes one way. A change in a document that never registered a
-	// collection skips the ancestor climb.
+	// Whether a live collection was ever registered in the document. It is
+	// never reset, because a collection stays registered for its owner's
+	// lifetime. While it is unset, changes skip the ancestor walk that updates
+	// collections.
 	heldLists?: boolean;
-	// The document's ResizeObservers and IntersectionObservers. They are
-	// kept by document, not by a registry object, because the document is
-	// what an observer can reach from the target it was given. That is why
-	// `new ResizeObserver(callback)` needs only its callback.
+	// The document's ResizeObservers and IntersectionObservers. They are stored
+	// on the document because an observer can reach it from its target, so `new
+	// ResizeObserver(callback)` needs only a callback.
 	observers?: Set<AnyObserver>;
-	// Watches the document's loading="lazy" images until each starts.
+	// Watches the document's loading="lazy" images until they start loading.
 	lazyImages?: IntersectionObserver;
 	sessionHistory?: SessionHistory;
-	// The MediaQueryLists with a listener, which are the only ones a
-	// viewport change has anyone to tell. `matches` reads live, so a list
-	// without a listener needs no bookkeeping and is the page's to drop.
-	// The resize path is the one place a terminal viewport changes, so the
-	// engine decides when to re-evaluate.
+	// The MediaQueryLists that have a listener. Only these need to be notified
+	// when the viewport changes. `matches` is computed when read, so a list
+	// without a listener isn't tracked and can be collected. The viewport
+	// changes only on resize, so the engine decides when to re-evaluate.
 	mediaQueryLists?: Set<MediaQueryList>;
-	// The images its backgrounds name, by URL: null while one loads and
-	// where it could not.
+	// Background images by URL. The value is null while an image is loading and
+	// if it failed to load.
 	backgroundBitmaps?: Map<string, Bitmap | null>;
-	// The requestAnimationFrame callbacks, keyed by the handle
-	// requestAnimationFrame returned, so cancelAnimationFrame can cancel.
-	// The engine fires them once the frame containing their pending
-	// mutations has been written.
+	// The requestAnimationFrame callbacks, keyed by handle so that
+	// cancelAnimationFrame can remove them. The engine runs them once the frame
+	// containing their pending mutations has been written.
 	frameCallbacks?: {next: number; held: Map<number, FrameRequestCallback>};
-	// The policies the page stated for itself with <meta> in its head.
+	// The policies from <meta> elements in the document's head.
 	metaPolicyTexts?: string[];
 }
 
@@ -21825,7 +21750,6 @@ export class Document extends Node implements globalThis.Document {
 	declare onpointerlockerror: globalThis.Document["onpointerlockerror"];
 	declare onreadystatechange: globalThis.Document["onreadystatechange"];
 	declare onvisibilitychange: globalThis.Document["onvisibilitychange"];
-	// Installed on the prototype, where the engine that implements them is.
 
 	constructor(...args: ConstructorParameters<typeof Node>) {
 		super(...args);
@@ -21923,8 +21847,8 @@ export class Document extends Node implements globalThis.Document {
 			(globalThis.Window & typeof globalThis) | null;
 	}
 
-	// The body whenever nothing else has focus. An element that leaves the
-	// tree loses focus, and focus returns to the body.
+	// Returns the body if nothing else has focus. An element that is removed
+	// from the tree loses focus to the body.
 	get activeElement(): globalThis.Element | null {
 		const slots = _(this);
 		const active = slots.extra.activeElement;
@@ -21932,9 +21856,9 @@ export class Document extends Node implements globalThis.Document {
 			slots.extra.activeElement = null;
 			return this.body;
 		}
-		// RETARGET to this scope, per HTML. Focus inside a shadow tree reads as
-		// the host from the document. The shadow tree's own root returns the
-		// real element through ShadowRoot.activeElement.
+		// Retarget to this tree, per HTML. If focus is inside a shadow tree, the
+		// document returns the host, and the shadow root's own activeElement
+		// returns the real element.
 		let current: Node = active;
 		for (;;) {
 			const root = getRoot(current);
@@ -21958,9 +21882,8 @@ export class Document extends Node implements globalThis.Document {
 		return _(this).registry;
 	}
 
-	// A document with no browsing context has no location, but lib.dom
-	// types this non-null, so an unmounted document returns null under a
-	// type that says otherwise.
+	// Null for a document with no browsing context, although lib.dom types it
+	// as non-null.
 	get location(): globalThis.Location {
 		const view = _(this).extra.defaultView as Window | null;
 		return (view === null
@@ -21968,9 +21891,8 @@ export class Document extends Node implements globalThis.Document {
 			: view.location) as unknown as globalThis.Location;
 	}
 
-	// head, body and title come from the HTML Standard, not the DOM
-	// Standard. They are here because a document with no way to name its
-	// body cannot be used by any DOM test.
+	// head, body and title are defined by the HTML Standard, not the DOM
+	// Standard.
 	get head(): globalThis.HTMLHeadElement {
 		const root = this.documentElement as unknown as Element | null;
 		if (root === null) {
@@ -22068,8 +21990,8 @@ export class Document extends Node implements globalThis.Document {
 			return;
 		}
 		setDescendantText(element, String(value));
-		// The terminal's window title is the document's, set in-band. This
-		// happens only while the terminal is attached and taking input.
+		// Set the terminal's window title from the document's, in-band, and only
+		// while the terminal is attached and interactive.
 		const attached = getAttachedDocument(this);
 		if (
 			attached !== undefined &&
@@ -22092,10 +22014,8 @@ export class Document extends Node implements globalThis.Document {
 		return null as unknown as globalThis.HTMLElement;
 	}
 
-	// The legacy HTML document surface. Most of it is implemented rather
-	// than stubbed. The collections are live and filtered the way the spec
-	// filters them, and the colour attributes reflect the body's, as
-	// specified.
+	// The legacy HTML document members. The collections are live and filtered
+	// as the spec requires, and the color attributes reflect the body's.
 
 	get all(): HTMLAllCollection {
 		const slots = _(this);
@@ -22171,9 +22091,8 @@ export class Document extends Node implements globalThis.Document {
 		) as unknown as HTMLCollectionOf<globalThis.Element>;
 	}
 
-	// The presentational attributes of body, which these reflect by
-	// definition. A document with no body reads them as the empty string and
-	// drops writes, which is what reflecting nothing does.
+	// These reflect the presentational attributes of body. If the document has
+	// no body, reads return the empty string and writes are ignored.
 
 	get bgColor(): string {
 		return this.body?.getAttribute("bgcolor") ?? "";
@@ -22239,15 +22158,14 @@ export class Document extends Node implements globalThis.Document {
 		return false;
 	}
 
-	/** SVG's root element, which an HTML document does not have. */
+	/** The root element of an SVG document. An HTML document has none. */
 	get rootElement(): globalThis.SVGSVGElement | null {
 		return null;
 	}
 
-	// The rest of lib.dom's Document. What a terminal document can
-	// implement, it implements. The rest throws, so a caller reaching for an
-	// API this engine lacks finds out at the call rather than from a
-	// plausible-looking value.
+	// The rest of lib.dom's Document. Members this engine doesn't support throw
+	// instead of returning a plausible value, so that the caller finds out at
+	// the call.
 
 	get dir(): string {
 		return this.documentElement?.getAttribute("dir") ?? "";
@@ -22257,19 +22175,21 @@ export class Document extends Node implements globalThis.Document {
 		this.documentElement?.setAttribute("dir", value);
 	}
 
-	/** Nothing fetched this document, so nothing referred to it. */
+	/** The document has no referrer because it was not fetched. */
 	get referrer(): string {
 		return "";
 	}
 
-	/** Not fetched over HTTP, so there is no origin. */
+	/**
+	 * Empty because the document was not fetched over HTTP and has no origin.
+	 */
 	get domain(): string {
 		return "";
 	}
 
 	set domain(_value: string) {}
 
-	/** A terminal has no cookie jar. */
+	/** Always empty. There is no cookie storage. */
 	get cookie(): string {
 		return "";
 	}
@@ -22284,7 +22204,10 @@ export class Document extends Node implements globalThis.Document {
 		return "complete";
 	}
 
-	/** On makes the body an editing host. Only "on" and "off" mean anything. */
+	/**
+	 * "on" makes the body an editing host. Values other than "on" and "off" are
+	 * ignored.
+	 */
 	get designMode(): string {
 		return _(this).extra.designMode ? "on" : "off";
 	}
@@ -22296,7 +22219,7 @@ export class Document extends Node implements globalThis.Document {
 		}
 	}
 
-	/** Script does not run while this document is built. */
+	/** Always null, because scripts in the document are not executed. */
 	get currentScript(): globalThis.HTMLOrSVGScriptElement | null {
 		return null;
 	}
@@ -22342,7 +22265,7 @@ export class Document extends Node implements globalThis.Document {
 		);
 	}
 
-	/** Parses declarative shadow roots too. */
+	/** Also parses declarative shadow roots. */
 	static parseHTMLUnsafe(html: string): Document {
 		return parseHTMLDocument(String(html), "about:blank", true, null);
 	}
@@ -22364,10 +22287,10 @@ export class Document extends Node implements globalThis.Document {
 		return _(attached).extra.render();
 	}
 
-	// There is no document.open() here, so there is never a parse to flush.
-	// An attached document finalizes when it closes: what it painted is
-	// sealed into the terminal's scrollback, and a later mutation starts a
-	// fresh document below the sealed block.
+	// document.open() is not supported, so there is never a parse to finish.
+	// Closing an attached document seals what it painted into the terminal's
+	// scrollback, and a later mutation starts a fresh document below the sealed
+	// block.
 	close(): void {
 		// A frame's document is drawn inside another, and seals nothing.
 		const window = _(this).extra.defaultView as Window | null;
@@ -22385,10 +22308,9 @@ export class Document extends Node implements globalThis.Document {
 		const name = String(elementName);
 		return live(
 			new NodeList(() => {
-				// Walks the tree instead of reading the all-elements
-				// collection. A list built on another live list would see that
-				// list's stale contents, because the two are resynchronized in
-				// the order they were first read.
+				// Walk the tree instead of reading the all-elements collection. Live
+				// lists are resynchronized in the order they were first read, so a
+				// list built on another live list could see stale contents.
 				const matches: Node[] = [];
 				const visit = (node: Node): void => {
 					for (
@@ -22640,13 +22562,12 @@ export class Document extends Node implements globalThis.Document {
 		return attribute as unknown as globalThis.Attr;
 	}
 
-	// The event comes back with an empty type and its initialized flag
-	// unset, so it cannot be dispatched until initEvent gives it a type.
-	// lib.dom lists every name a browser supports, most of them for
-	// interfaces no terminal has (RTCTrackEvent, WebGLContextEvent), and the
-	// list below is that one. Which names work is up to the user agent: the
-	// DOM Standard has createEvent throw NotSupportedError for a name the
-	// user agent does not support, and this one supports eighteen.
+	// The event has an empty type and its initialized flag is unset, so it
+	// can't be dispatched until initEvent gives it a type. The overloads below
+	// are lib.dom's, and most are for interfaces a terminal doesn't have
+	// (RTCTrackEvent, WebGLContextEvent). The DOM Standard has createEvent
+	// throw NotSupportedError for a name the user agent does not support. This
+	// one supports eighteen.
 	createEvent(eventInterface: "AnimationEvent"): globalThis.AnimationEvent;
 	createEvent(eventInterface: "AnimationPlaybackEvent"): globalThis.AnimationPlaybackEvent;
 	createEvent(eventInterface: "AudioProcessingEvent"): globalThis.AudioProcessingEvent;
@@ -22740,11 +22661,9 @@ export class Document extends Node implements globalThis.Document {
 		return range as unknown as globalThis.Range;
 	}
 
-	// The Selection API also exposes this on the Window, and returns null
-	// for a document with no browsing context. There is no browsing context
-	// here. The selection belongs to the document, a window's getSelection
-	// calls this one, and a headless document still has a selection.
-	// A document no window shows has no selection.
+	// Window's getSelection() calls this. Returns null if the document has no
+	// window, as the Selection API requires for a document with no browsing
+	// context.
 	getSelection(): globalThis.Selection | null {
 		const slots = _(this);
 		if (slots.extra.defaultView === null) {
@@ -22821,9 +22740,9 @@ export class Document extends Node implements globalThis.Document {
 		throw domError("NotSupportedError", "XPath is not implemented");
 	}
 
-	// Markup arrives whole, so there is no open document to stream into.
-	// The parser builds a tree from a string. document.write appends to a
-	// stream that this engine never opens.
+	// Streaming markup into a document is not supported, because the parser
+	// builds a tree from a complete string. So open(), write() and writeln()
+	// throw.
 
 	open(_unused1?: string, _unused2?: string): globalThis.Document;
 	open(_url: string |
@@ -22986,10 +22905,10 @@ export class Document extends Node implements globalThis.Document {
 		);
 	}
 
-	// CSSOM View asks for the full stack. This approximates it as the hit
-	// element and its flat-tree ancestors. Content that overlaps without
-	// containing (an absolutely placed box over a sibling) reports only the
-	// winner's chain. The divergence is declared here rather than hidden.
+	// CSSOM View returns the full stack. This approximates it with the hit
+	// element and its flat-tree ancestors, so an element that overlaps the
+	// point without containing the hit element (such as a sibling under an
+	// absolutely positioned box) is missing.
 	elementsFromPoint(x: number, y: number): globalThis.Element[] {
 		const stack: globalThis.Element[] = [];
 		const attached = getAttachedDocument(this);
@@ -23037,9 +22956,9 @@ function leaveFullscreen(document: Document): Element | null {
 	return exiting;
 }
 
-// CSSOM View's "potentially scrollable": the element has a box, and
-// neither it nor its parent leaves overflow visible on both axes. A body
-// that scrolls its own content is not what scrolls the viewport.
+// CSSOM View's "potentially scrollable": neither the element nor its parent
+// has visible overflow on both axes. Doesn't check that the element has a
+// box.
 function isPotentiallyScrollable(body: Element): boolean {
 	const view = body.ownerDocument?.defaultView as
 		{
@@ -23093,7 +23012,7 @@ function getDocumentCollection(
 	return collection;
 }
 
-// The elements HTML names by their name attribute in document.all.
+// The elements that document.all also exposes by their name attribute.
 const ALL_NAMED_ELEMENTS = new Set([
 	"a",
 	"button",
@@ -23152,7 +23071,7 @@ export class HTMLAllCollection {
 		return ensureList(this).length;
 	}
 
-	// An index reads as an index and anything else as a name.
+	// An array index is looked up by position, anything else by name.
 	item(
 		nameOrIndex?: string,
 	): globalThis.HTMLCollection | globalThis.Element | null {
@@ -23221,7 +23140,7 @@ export class HTMLAllCollection {
 		return named;
 	}
 
-	// An id or name moves the named properties without moving a member.
+	// An id or name change affects the named properties but not the members.
 	_attributeSync(
 		this: Slots<HTMLAllCollection>,
 		element: Element,
@@ -23242,8 +23161,7 @@ declareSealedRoot(HTMLAllCollection);
 shareMethods(HTMLAllCollection, LiveList);
 
 /**
- * The last entry in the top layer is topmost, and only `showModal` ever
- * puts a dialog there.
+ * Returns the topmost modal dialog, which is the last one in the top layer.
  */
 export function topmostModalDialog(
 	document: globalThis.Document,
@@ -23258,11 +23176,9 @@ export function topmostModalDialog(
 }
 
 /**
- * Hit-test a document-relative point against fresh layout. Both
- * document.elementFromPoint (which converts its viewport-relative x/y into
- * this space) and the engine's mouse hit testing (whose points are already
- * document-relative) go through here, so a click always tests against
- * fresh layout whichever way it arrived.
+ * Hit-tests a document-relative point against fresh layout. Used by
+ * document.elementFromPoint, which converts from viewport-relative
+ * coordinates first, and by the engine's mouse handling.
  */
 export function elementAtDocumentPoint(
 	document: globalThis.Document,
@@ -23282,8 +23198,8 @@ export function elementAtDocumentPoint(
 		getTopLayer(document) as unknown as Set<globalThis.Element>,
 		_(attached).extra.framebuffer.scrollTop,
 	);
-	// The DOM cannot hand out a pseudo-element, so a hit on the content it
-	// generates is a hit on the element it originates from.
+	// Script can't get a pseudo-element, so a hit on generated content is a hit
+	// on its originating element.
 	for (
 		let host = element && _((element as Element)).pseudoHost;
 		host;
@@ -23291,24 +23207,21 @@ export function elementAtDocumentPoint(
 	) {
 		element = host;
 	}
-	// RETARGETED against the asking tree, per CSSOM View. From the
-	// document, a hit inside a shadow tree is the HOST. From a shadow
-	// root, a hit inside it stays inside, and one in a nested tree is that
-	// tree's host. With no asking tree, the hit is the element a pointer
-	// event targets: the deepest one, except that a control's own
-	// internals are the control, so a click on an input's value span is a
-	// click on the input.
+	// Retarget against `context`, per CSSOM View: a hit inside a shadow tree
+	// that `context` can't see becomes that tree's host. Without a context,
+	// return the element a pointer event targets, which is the deepest one,
+	// except that a control's internals count as the control, so a click on an
+	// input's value span is a click on the input.
 	element = context === null
 		? getOutsideUAShadowTrees(element as Element | null)
 		: retarget(
 			element as unknown as EventTarget | null,
 			context as unknown as EventTarget,
 		) as unknown as globalThis.Element | null;
-	// A modal dialog makes the rest of the document inert. A point outside
-	// it lands on its backdrop, and a backdrop hit counts as a hit on the
-	// DIALOG. That is the target a browser reports for a click on the dim
-	// area, and why nothing behind a modal can be clicked or focused while
-	// it is open.
+	// A modal dialog makes the rest of the document inert. A point outside it
+	// lands on its backdrop, and a backdrop hit counts as a hit on the dialog,
+	// as in a browser. This is why nothing behind an open modal can be clicked
+	// or focused.
 	const modal = topmostModalDialog(document);
 	if (
 		modal !== null &&
@@ -23345,12 +23258,12 @@ interface CaretAtPoint {
 }
 
 /**
- * The caret position under a viewport point, as layout places the caret
- * for a click. Over a text control it is the offset in the control's
- * value, in the value text of its UA shadow tree. Elsewhere it is a
- * position in the text under the point, or in the nearest line of the
- * nearest box that has text. An empty editable line holds its own
- * position. Null off the viewport, or where there is no text.
+ * Returns the caret position under a viewport point, where a click would
+ * place the caret. Over a text control, it's the offset in the value text of
+ * the control's UA shadow tree. Elsewhere it's a position in the text under
+ * the point, or in the nearest line of the nearest box that has text. In an
+ * empty editable element it's the start of the element. Returns null outside
+ * the viewport or where there is no text.
  */
 function getCaretAtPoint(
 	document: Document,
@@ -23407,9 +23320,8 @@ function getCaretAtPoint(
 }
 
 /**
- * CSSOM View's caret position from a point, moved out of each shadow tree
- * the caller did not pass in `shadowRoots`: a position in such a tree
- * becomes the position of its host.
+ * Moves a caret position out of each shadow tree that the caller did not pass
+ * in `shadowRoots`, to the position of the tree's host, per CSSOM View.
  */
 function retargetCaret(
 	node: Node,
@@ -23514,8 +23426,8 @@ function copyDocumentState(from: Document, to: Document): void {
 	toSlots.extra.mode = fromSlots.extra.mode;
 }
 
-// The registry given, null if the caller asked for no registry,
-// undefined if it did not ask.
+// Returns the registry option: null if the caller passed null, undefined if
+// the option is missing.
 function extractRegistry(
 	options: {customElementRegistry?: unknown} | string | undefined,
 ): CustomElementRegistry | null | undefined {
@@ -23630,8 +23542,8 @@ function removeNameEntry(
 	syncNamedProperty(document, name);
 }
 
-// The elements whose name attribute names them on the Window, as the HTML
-// Standard lists them.
+// The elements whose name attribute exposes them on the Window, per the HTML
+// Standard.
 const NAMED_BY_NAME = new Set(["embed", "form", "img", "object"]);
 
 function isNamedByName(element: Element): boolean {
@@ -23735,11 +23647,10 @@ function validateDoctypeName(name: string): void {
 	}
 }
 
-// The one document of a realm that no parser builds. It carries the
-// realm's registry, exactly as a parsed document does. The
-// DOMImplementation method of the same name does not: a document an
-// author builds through the DOM has no browsing context, and no registry
-// until one claims it.
+// Builds an HTML document without the parser. Its only caller,
+// DOMImplementation.createHTMLDocument(), passes no registry, because a
+// document made by script has no browsing context and no registry until one
+// claims it.
 function createHTMLDocument(
 	title?: string,
 	url = "about:blank",
@@ -23814,7 +23725,7 @@ function convertNodesIntoNode(nodes: Insertable[], document: Document): Node {
 	return fragment;
 }
 
-/** The collections a document and an element both make of their elements. */
+/** The element collection methods shared by Document and Element. */
 class ElementCollections extends Node {
 	getElementsByTagName(qualifiedName: string): HTMLCollection {
 		return createTagNameCollection(this, String(qualifiedName));
@@ -24093,7 +24004,10 @@ function isDocumentScroller(element: Element): boolean {
 	);
 }
 
-/** A write that clamps and moves the box now, for the engine's own scrolls. */
+/**
+ * Clamps and applies a scroll offset immediately. Used for the engine's own
+ * scrolls.
+ */
 export function setScrollOffset(
 	element: globalThis.Element,
 	axis: "left" | "top",
@@ -24102,14 +24016,11 @@ export function setScrollOffset(
 	scrollBox(element as unknown as Element, axis, value);
 }
 
-// A write on an attached document rounds to whole cells (everything
-// paints on the cell grid, like the document scroll), clamps into the
-// range layout reports for the box, stores the value, and tells the
-// engine what moved so the frame journal can price it. A box whose
-// extent layout cannot report (a text control's value span, an opaque measured
-// run) stores the write unclamped; the caret-reveal code owns those
-// offsets and keeps them sane. On a headless document the write is
-// stored and read back, and nothing moves.
+// On an attached document, rounds the offset to whole cells, clamps it to the
+// box's scroll range, stores it, and records the move for the frame. If
+// layout can't report the range (a text control's value span, an opaque
+// measured run), the offset is stored unclamped, and the caret-reveal code
+// keeps it valid. On a headless document the offset is only stored.
 function scrollBox(
 	element: Element,
 	axis: "left" | "top",
@@ -24177,8 +24088,9 @@ interface ScrollRequest {
 
 type ScrollRequests = {left?: ScrollRequest; top?: ScrollRequest};
 
-// A script's write on a connected box waits for the next layout, so writes
-// between DOM changes do not each force one. Reads settle it first.
+// Queues a scroll written by script on a connected box until the next layout,
+// so that writes between DOM changes do not each force a layout. Reads call
+// settleScrollOffset() first.
 function requestScrollOffset(
 	element: Element,
 	axis: "left" | "top",
@@ -24224,9 +24136,10 @@ export function settleScrollOffset(element: globalThis.Element): void {
 	}
 }
 
-// Clamped against the layout just solved. The requests move the box when
-// any of them clamps off its offset, and the last one is where it lands. A
-// box removed since its request has no box to scroll, and drops it.
+// Applies the queued scrolls, clamped against the new layout. A box moves if
+// any of its requests clamps to a different offset than its current one, and
+// it ends at the last request. Requests for boxes that have been removed are
+// dropped.
 function commitScrollRequests(attached: AttachedDocument): void {
 	const requests = _(attached).extra.scrollRequests;
 	if (requests === undefined || requests.size === 0) {
@@ -24330,14 +24243,13 @@ function awaitScrollEnd(document: Document, target: Document | Element): void {
 }
 
 /**
- * Pull every stored scroll offset back into its box's scrollable range
- * against fresh layout. A mutation that shrinks a box's content must not
- * leave the box scrolled past what remains. Offsets are written to the
- * store directly, because the accessor's own clamp would re-enter the
- * engine's flush. A change sets the dirty bit, drops any pending scroll shift,
- * and requests a repaint. A clamp is not a scroll shift: it moves offsets the
- * journal already priced, and can move several boxes at once. The scrolls
- * scripts asked for since the last layout then clamp against it and land.
+ * Clamps every stored scroll offset to its box's scroll range against fresh
+ * layout, because a mutation can shrink a box's content. Offsets are written
+ * directly to the store, since the accessor's clamp would re-enter the
+ * engine's flush. If anything changes, drops the pending scroll shift and
+ * requests a repaint: a clamp can move several boxes at once, which a scroll
+ * shift can't describe. Then applies the scrolls that script queued since the
+ * last layout.
  */
 export function clampScrollOffsets(document: globalThis.Document): void {
 	const attached = getAttachedDocument(document);
@@ -24371,8 +24283,8 @@ function clampHeldOffsets(attached: AttachedDocument): boolean {
 			held.delete(element);
 			continue;
 		}
-		// A removed box has no box to be scrolled in, so it keeps no offset,
-		// as a browser's does not, and the set does not keep it alive.
+		// A removed element loses its scroll offset, as in a browser. Drop it
+		// from the set so the set does not keep it alive.
 		if (!element.isConnected) {
 			_(element).scrollOffsets = null;
 			held.delete(element);
@@ -24777,7 +24689,8 @@ function registerNodeIterator(treeRoot: Node, iterator: NodeIterator): void {
 	(_(treeRoot).nodeIterators ??= new Set()).add(iterator);
 }
 
-// The mutation steps' fast path.
+// How many live ranges have ever been created. While it is 0, mutations skip
+// the range steps.
 let liveRangesEver = 0;
 
 function rehomeLiveRange(range: Range, oldRoot: Node): void {
@@ -25142,7 +25055,7 @@ function assertBoundaryNode(node: unknown): asserts node is Node {
 	}
 }
 
-/** The offset a boundary point settles on, or a throw. */
+/** Returns the validated offset of a boundary point, or throws. */
 function checkBoundaryPoint(node: Node, offset: number): number {
 	assertBoundaryNode(node);
 	const at = toUnsignedLong(offset);
@@ -25296,11 +25209,11 @@ function cloneCharacterDataSlice(
 }
 
 interface RangeSlots extends AbstractRangeSlots {
-	// What the root's set of live ranges holds for this range.
+	// This range's entry in its root's set of live ranges.
 	liveRef: WeakRef<Range>;
 	rangeSelection: Selection | null;
-	// A range the selection made for itself and no author has been handed:
-	// released when the selection moves on from it.
+	// Whether the selection created this range and has not exposed it to
+	// script. Such a range is released when the selection stops using it.
 	selectionOwned: boolean;
 }
 
@@ -25318,7 +25231,6 @@ export class Range extends AbstractRange implements globalThis.Range {
 	declare readonly END_TO_END: globalThis.Range["END_TO_END"];
 	declare readonly END_TO_START: globalThis.Range["END_TO_START"];
 
-	// Installed on the prototype, where the engine that measures them is.
 	constructor() {
 		const document = getCurrentDocument();
 		super(document, 0, document, 0);
@@ -25658,8 +25570,8 @@ export class Range extends AbstractRange implements globalThis.Range {
 	}
 }
 
-// A tree that is not mutated never walks its ranges, so the collected
-// ones are also swept out as new ones arrive.
+// How many new ranges to register between sweeps of collected ones. Mutations
+// also remove them, but a tree that is not mutated never walks its ranges.
 const LIVE_RANGE_SWEEP = 1024;
 let liveRangesUnswept = 0;
 
@@ -25677,8 +25589,8 @@ function registerLiveRange(range: Range): void {
 	}
 }
 
-// For a range the engine made for itself and is done with. An author's
-// range stays live for as long as the author holds it.
+// Releases a range that the engine created and no longer needs. A range that
+// script holds stays live as long as script holds it.
 function releaseLiveRange(range: Range): void {
 	_(getRoot(_(range).startNode)).liveRanges?.delete(_(range).liveRef);
 }
@@ -25831,9 +25743,9 @@ ceReactions(Range.prototype, [
 	"surroundContents",
 ]);
 
-// The start container, or the element containing it when it is a text
-// node. Whether to subtract the document scroll depends on the box the range is
-// in, not on the range.
+// Returns the start container, or its parent element if it is a text node.
+// Whether the document scroll is subtracted from a rect depends on the box
+// this element is in.
 function rangeAnchor(range: Range): Element | null {
 	const container = range.startContainer;
 	return getNodeType(container) === ELEMENT_NODE
@@ -25890,8 +25802,8 @@ function getRangeClientRects(range: Range): globalThis.DOMRect[] {
 	return rects;
 }
 
-// All zero with nothing listed, the first rect when every rect is empty,
-// and otherwise the union of the rects that are not.
+// Returns a zero rect if the list is empty, the first rect if every rect is
+// empty, and otherwise the union of the non-empty rects.
 function getBoundingRect(rects: globalThis.DOMRect[]): globalThis.DOMRect {
 	if (rects.length === 0) {
 		return new DOMRect(0, 0, 0, 0);
@@ -25900,8 +25812,9 @@ function getBoundingRect(rects: globalThis.DOMRect[]): globalThis.DOMRect {
 	return sized.length === 0 ? rects[0] : unionRect(sized);
 }
 
-// Every change the Range API makes to the boundary points fires a
-// selectionchange event on the selection this range belongs to.
+// Updates the range's selection, which fires selectionchange, and repaints
+// its highlights. Called for every change the Range API makes to the boundary
+// points.
 function rangeBoundaryPointsChanged(
 	range: Range,
 	which: "start" | "end" | "both",
@@ -25915,9 +25828,9 @@ function rangeBoundaryPointsChanged(
 
 /** At most one per task. */
 function scheduleSelectionChange(document: Document): void {
-	// A selection move is not a mutation and no record names the rows it
-	// covers, so the repaint is requested here, before the coalescing guard
-	// below. That guard drops the second move in a task but not its paint.
+	// A selection change is not a mutation, so request the repaint here. Do it
+	// before the check below, which skips the event for a second change in the
+	// same task but must not skip its paint.
 	const attached = getAttachedDocument(document);
 	if (attached !== undefined) {
 		_(attached).extra.layout.selectionMoved = true;
@@ -25937,9 +25850,9 @@ function scheduleSelectionChange(document: Document): void {
 	}, 0);
 }
 
-// A shadow root sits at its host, before the host's children, so a
-// boundary point in a shadow tree can be ordered against one in the
-// light tree.
+// Returns a shadow root's host as its parent. A shadow root is ordered before
+// the host's children, so a boundary point in a shadow tree can be compared
+// with one in the light tree.
 function getComposedParent(node: Node): Node | null {
 	const parent = getObject(_(node).parent);
 	if (parent !== null) {
@@ -26005,12 +25918,12 @@ function compareComposedPoints(
 }
 
 /**
- * Where a drag's focus lands when the point under the pointer is in another
- * tree than the anchor: a range cannot span trees, so the focus is the
- * nearest point in the anchor's tree. That is beside the host of the tree
- * the point is in, on the anchor's side of it, or for an anchor in a
- * shadow tree the point is outside of, the end of that tree it lies
- * toward.
+ * Returns where a drag's focus goes when the pointer is in a different tree
+ * than the anchor. A range cannot span trees, so the focus is the nearest
+ * point in the anchor's tree. If the pointer's tree is nested in the
+ * anchor's, that is next to its host, on the anchor's side. If the anchor is
+ * in a shadow tree and the point is outside it, that is the start or end of
+ * the anchor's tree.
  */
 export function getFocusInTreeOf(
 	anchor: globalThis.Node,
@@ -26460,21 +26373,19 @@ export class Selection implements globalThis.Selection {
 		);
 	}
 
-	// Keyboard-style motion, in the one place a page can request it.
-	// `alter` is "move" (collapse where the motion lands) or "extend" (move
-	// the focus there and leave the anchor). A "move" over a range starts
-	// from the edge it is heading toward, so a forward character move over a
-	// selection collapses to its end without going further, as browsers do.
-	// "left" and "right" mean "backward" and "forward"; a right-to-left
-	// run's visual order is not followed.
+	// Moves the caret or focus as a keyboard would. `alter` is "move" (collapse
+	// to the new position) or "extend" (move the focus and leave the anchor). A
+	// "move" on a non-collapsed selection starts from the edge in the direction
+	// of movement, so a forward character move just collapses to the end, as in
+	// browsers. "left" and "right" mean "backward" and "forward", even in
+	// right-to-left text.
 	//
-	// "character" and "word" are computed from the text. "line" and
-	// "lineboundary" depend on laid-out lines rather than the string, so
-	// they need a document attached to a terminal and do nothing without one.
-	// A line's ends are its first and last text in tree order, which is its
-	// visual order only for left-to-right text. "sentence", "paragraph" and
-	// their boundaries are not implemented. Anything unrecognized does
-	// nothing, as in a browser.
+	// "character", "word" and "documentboundary" are computed from the text.
+	// "line" and "lineboundary" depend on layout, so they do nothing unless the
+	// document is attached to a terminal. A line's ends are its first and last
+	// text in tree order, which matches visual order only for left-to-right
+	// text. "sentence", "sentenceboundary", "paragraph" and "paragraphboundary"
+	// are not implemented. Unknown values do nothing, as in a browser.
 	modify(alter?: string, direction?: string, granularity?: string): void {
 		const how = String(alter ?? "move").toLowerCase();
 		const where = String(direction ?? "forward").toLowerCase();
@@ -26528,13 +26439,13 @@ export class Selection implements globalThis.Selection {
 		}
 		const document = slots.document;
 		const attached = getAttachedDocument(document);
-		// A document nothing renders has no rendered text.
+		// An unattached document has no rendered text.
 		if (attached === undefined) {
 			return range.toString();
 		}
 		_(attached).extra.layout.performLayout();
-		// The walk compares its nodes with the range's ends only in the tree
-		// the range is in: the document's own, or a shadow tree.
+		// The walk can compare its nodes with the range's ends only in the
+		// range's own tree, which is the document's or a shadow tree.
 		const within = isInRenderedTree(document, range) ? range : undefined;
 		const run = flattenSelectionText(
 			getSelectionTextNodes(document, attached, within),
@@ -26557,8 +26468,9 @@ export class Selection implements globalThis.Selection {
 
 declareSealedRoot(Selection);
 
-// A range boundary in unpainted content maps to the painted text that
-// follows it, or for an end, that precedes it.
+// Maps a range boundary to an index in the rendered text. A boundary in
+// unpainted content maps to the next painted text if it is a start, or the
+// previous if it is an end.
 function getRenderedIndex(
 	run: SelectionText,
 	node: Node,
@@ -26586,15 +26498,13 @@ function getRenderedIndex(
 	return 0;
 }
 
-// Character and word motion are string operations, and a caret crosses
-// from one text node into the next without noticing, so both work on the
-// document's painted text as one string rather than one node at a time.
-// Built per call. A selection moves at keystroke speed, and a cache of
-// the document's text would need invalidating on every mutation.
-// A part is a painted text node, or a <br>, which is one character of
-// its own: the caret can rest on an empty line. Parts in different
-// blocks are a character apart, so the end of one block and the start
-// of the next are two places, as they are on screen.
+// Character and word motion are string operations that cross text nodes, so
+// they work on the document's painted text as one string. The string is built
+// on each call: a selection moves at keystroke speed, and a cache would need
+// invalidating on every mutation. A part is a painted text node or a <br>. A
+// <br> counts as one character, so the caret can rest on an empty line. Parts
+// in different blocks are separated by one character, so the end of one block
+// and the start of the next are different positions.
 interface SelectionPart {
 	node: Text | Element;
 	start: number;
@@ -26651,12 +26561,12 @@ function getEnclosingBlock(node: Node): Element | null {
 	return null;
 }
 
-// The isSelectable filter checks each text node's parent rather than
-// pruning the subtree, because user-select: none does not inherit. A
-// `text` descendant inside a `none` ancestor is isSelectable again.
-// `within` keeps the walk to the subtrees a range reaches, where the
-// children are the node's own and so in tree order. A shadow root's or a
-// slot's children render somewhere else, and are collected whole.
+// Returns the painted, selectable text nodes and <br>s. Selectability is
+// checked per text node rather than by pruning subtrees, because user-select:
+// none does not inherit and a `text` descendant of a `none` ancestor is
+// selectable. `within` limits the walk to the subtrees a range reaches, where
+// children are in tree order. The children of a shadow root or slot render
+// elsewhere, so they are collected in full.
 function getSelectionTextNodes(
 	document: Document,
 	attached: AttachedDocument | undefined,
@@ -26677,13 +26587,13 @@ function *selectionTextNodes(
 	}
 }
 
-// The text and <br>s in rendered order, each with whether it is painted
-// and selectable, asked only when wanted.
+// A text node or <br> in rendered order. `kept` checks whether it is painted
+// and selectable, and is only called when needed.
 interface SelectionCandidate {
 	node: Text | Element;
 	kept: () => boolean;
-	// Whether it was reached in the range's own tree order, which is the
-	// rendered order there, and not through a shadow root or a slot.
+	// Whether the walk reached this node in the range's own tree, where tree
+	// order is rendered order, rather than through a shadow root or slot.
 	ordered: boolean;
 }
 
@@ -26693,8 +26603,9 @@ function *selectionCandidates(
 	within?: globalThis.Range,
 ): Generator<SelectionCandidate> {
 	const layout = attached === undefined ? null : _(attached).extra.layout;
-	// A range in a shadow tree reaches only what that tree renders, so the
-	// walk starts at its host, and the tree's own nodes are the ordered ones.
+	// A range in a shadow tree only reaches what that tree renders, so start
+	// the walk at the host and treat the shadow tree's own nodes as the ordered
+	// ones.
 	const top = within === undefined
 		? null
 		: getRoot(within.startContainer as unknown as Node);
@@ -26724,9 +26635,9 @@ function *selectionCandidates(
 		}
 		return children;
 	};
-	// `inTree` holds while the walk is in the range's own tree. Below a
-	// shadow root's or a slot's content it is not, and no point there
-	// compares with the range's.
+	// `inTree` is true while the walk is in the range's own tree. It is false
+	// inside a shadow root's or a slot's content, where points can't be
+	// compared with the range's.
 	const collect = function *(
 		node: Node,
 		inTree: boolean,
@@ -26794,9 +26705,9 @@ function *selectionCandidates(
 }
 
 /**
- * Whether toString() would give any text, as a drag's release asks. It
- * stops at the first painted, selectable text the range holds whole, and
- * otherwise answers as toString() does.
+ * Whether toString() would return any text. Used when a drag ends. Stops at
+ * the first painted, selectable text node that the range fully contains, and
+ * otherwise falls back to toString().
  */
 export function selectsText(selection: globalThis.Selection): boolean {
 	const slots = _(selection as unknown as Selection);
@@ -26910,9 +26821,9 @@ function getSelectionIndex(
 	return last;
 }
 
-// An index where one text node ends and the next begins is a point in
-// either. The end of the earlier node is the default; a line start wants
-// the later one.
+// Maps an index to a boundary point. An index where one text node ends and
+// the next begins could be in either. The default is the end of the earlier
+// node. `atStart` picks the later one, for a line start.
 function getSelectionPoint(
 	run: SelectionText,
 	index: number,
@@ -26922,8 +26833,7 @@ function getSelectionPoint(
 	const candidates = run.parts.filter(
 		(part) => part.start <= at && at <= part.start + part.length,
 	);
-	// The place after a <br> is the start of what follows it, when
-	// anything does.
+	// The position after a <br> is the start of the next part, if there is one.
 	const kept = candidates.filter(
 		(part) =>
 			candidates.length === 1 ||
@@ -27007,10 +26917,10 @@ function getSelectionLine(lines: SelectionLine[], index: number): number {
 	return lines.length - 1;
 }
 
-// Moving up from the first line or down from the last line goes to that
-// line's end, as a browser's arrow key does. The column is a screen
-// column and the target is a screen row, so the landing offset comes
-// from the layout's hit test, the same result a click there would give.
+// Moves a caret up or down a line. Moving up from the first line goes to its
+// start, and moving down from the last line goes to its end, as in a browser.
+// Otherwise the caret keeps its screen column, and layout's hit test finds
+// the offset, so it lands where a click there would.
 function selectionLineMove(
 	document: Document,
 	run: SelectionText,
@@ -27032,9 +26942,9 @@ function selectionLineMove(
 		return getSelectionPoint(run, lines[lines.length - 1].end);
 	}
 	const column = layout.getCaretRect(from[0], from[1])?.x ?? null;
-	// Within the target line's own block. Scrolled out of its box, the
-	// line shares its rows with whatever covers them there, and a search of
-	// the whole document landed in that instead.
+	// Search only the target line's block. If the line is scrolled out of its
+	// box, other content can cover the same rows, and a search of the whole
+	// document would land in that.
 	const lineStart = getSelectionPoint(run, lines[target].start, true);
 	const root =
 		(lineStart === null ? null : getEnclosingBlock(lineStart[0])) ??
@@ -27068,9 +26978,9 @@ export type SelectionUnit = "word" | "paragraph";
 const wordSegmenter = new Intl.Segmenter(undefined, {granularity: "word"});
 
 /**
- * The span of `text` a multi-click selects around `index`: the word or the
- * run of spaces there, by the language's word rules, or the paragraph,
- * the text between line breaks.
+ * Returns the range of `text` that a multi-click at `index` selects. For
+ * "word" it is the word or run of spaces there, by locale word rules. For
+ * "paragraph" it is the text between line breaks.
  */
 export function getUnitBounds(
 	text: string,
@@ -27089,7 +26999,7 @@ export function getUnitBounds(
 		}
 		return [start, end];
 	}
-	// Past the end of a line, the pointer is on the line's last word.
+	// Past the end of a line, use the line's last word.
 	const endsLine = (i: number): boolean => text[i] === "\n" && isBreak(i);
 	let at = Math.min(index, text.length);
 	if (at > 0 && (at === text.length || endsLine(at)) && !endsLine(at - 1)) {
@@ -27107,10 +27017,9 @@ export function getUnitBounds(
 }
 
 /**
- * The document selection a multi-click makes: the unit around the press,
- * or, as a drag goes on, from the unit around the press to the unit around
- * the pointer, a whole unit at a time. Painted text only, so text a
- * user-select: none rule keeps out is kept out here too.
+ * Selects by word or paragraph for a multi-click. Selects the unit around the
+ * press, or during a drag, everything from the unit around the press to the
+ * unit around the pointer. Only covers painted, selectable text.
  */
 export function selectUnits(
 	document: globalThis.Document,
@@ -27180,10 +27089,10 @@ function getModifiedPoint(
 		// just mutated has to be laid out first.
 		layout.performLayout();
 	}
-	// A caret in an editing host stays in it, as it does in a browser. Moving
-	// between lines, it stops only on text it can edit, so a line that is
-	// all contenteditable=false island is no stop. Along a line, the island
-	// stays in the run, so stepping over it is one step.
+	// A caret in an editing host stays in it, as in a browser. Moving between
+	// lines only stops on editable text, so a line that is entirely a
+	// contenteditable=false island is skipped. Within a line the island stays
+	// in the run, so stepping over it is one step.
 	const host = getEditingHost(from[0] as unknown as globalThis.Node);
 	let nodes = getSelectionTextNodes(document, attached);
 	if (host !== null) {
@@ -27237,10 +27146,9 @@ function getModifiedPoint(
 	return null;
 }
 
-// Two blocks' text nodes meet in the flattened string, so an index on
-// that seam names the end of one line and the start of the next. The
-// caret's own node settles which, and within one node a wrap point
-// belongs to the row that begins there.
+// Returns the index of the line the caret is on. The same index can be the
+// end of one line and the start of the next, so use the caret's own node to
+// choose. Within one node, a wrap point belongs to the row that starts there.
 function getCaretLine(
 	lines: SelectionLine[],
 	layout: Layout,
@@ -27280,9 +27188,9 @@ function isInDocument(selection: Selection, node: Node): boolean {
 }
 
 /**
- * The selection's range while it is in the document, for the engine to
- * read. Unlike getRangeAt(), it does not hand the range out, so the
- * selection goes on moving it rather than making a new one.
+ * Returns the selection's range if it is in the document, for the engine to
+ * read. Unlike getRangeAt(), this does not count as exposing the range to
+ * script, so the selection can keep reusing it.
  */
 export function getDocumentRange(
 	selection: globalThis.Selection,
@@ -27323,10 +27231,10 @@ function getFocusPoint(selection: Selection): [Node, number] | null {
 		: [_(range).startNode, _(range).startOffset];
 }
 
-// The selection's range, moved to the points. A script that took the
-// range through getRangeAt keeps it, live, and the selection makes a
-// new one. Nothing else can reach the old one, so the spec's "new
-// range" is served by moving it.
+// Returns a range between the points for the selection to use. The spec
+// creates a new range. If script never got the old one through getRangeAt(),
+// nothing can tell the difference, so it is moved instead. Otherwise script
+// keeps the old range, still live, and the selection gets a new one.
 function createRangeBetween(
 	selection: Selection,
 	start: [Node, number],
@@ -27342,9 +27250,9 @@ function createRangeBetween(
 		range = new Range();
 		_(range).selectionOwned = true;
 	}
-	// Set as the Range API sets them, so an end in another tree collapses
-	// the range. The selection's own points are set after, not by the
-	// boundary hook.
+	// Set the boundaries as the Range API does, so an end in another tree
+	// collapses the range. Clearing rangeSelection keeps the boundary hook from
+	// updating the selection's own points, which are set later.
 	_(range).rangeSelection = null;
 	setRangeBoundary(range, start[0], start[1], true);
 	setRangeBoundary(range, end[0], end[1], false);
@@ -27378,8 +27286,8 @@ function associateSelectionRange(
 	scheduleSelectionChange(selectionSlots.document);
 }
 
-// The composed point that the change moved follows it. A range that
-// leaves the document takes the selection with it.
+// Updates the selection's composed points after its range changed. If the
+// range left the document, clears the selection.
 function selectionChanged(
 	selection: Selection,
 	which: "start" | "end" | "both",
@@ -27401,7 +27309,7 @@ function selectionChanged(
 	if (which !== "start") {
 		movePoint(end, _(range).endNode, _(range).endOffset);
 	}
-	// A point moved past the other takes it along.
+	// If one point moved past the other, move the other to match.
 	const endSlots = _(end);
 	const startSlots = _(start);
 	if (which === "start" && getComposedOrder(start, end) === AFTER) {
@@ -27426,8 +27334,8 @@ function getComposedOrder(point: Range, other: Range): number {
 ceReactions(Selection.prototype, ["deleteFromDocument"]);
 
 /**
- * The document's fonts, which a terminal has none of: an empty set that
- * is already loaded, so code that waits on `fonts.ready` goes on.
+ * The document's fonts. A terminal has none, so this is an empty set that is
+ * already loaded, and code waiting on `fonts.ready` continues.
  */
 class FontFaceSet extends EventTarget {
 	declare readonly [Symbol.toStringTag]: string;
@@ -27503,14 +27411,14 @@ for (const name of ["onloading", "onloadingdone", "onloadingerror"]) {
 	installEventHandler(FontFaceSet.prototype, name);
 }
 
-/** A torn-down document paints nothing, and holds no highlight. */
+/** Clears a document's highlights on teardown. */
 export function clearHighlights(document: globalThis.Document): void {
 	_((document as Document)).extra.highlights?.clear();
 }
 
-// Which highlights a range is in, so that moving its boundary points
-// repaints them. Only ranges that join one are ever in here, and the
-// count keeps the lookup off the path of every other range.
+// The highlights each range is in, so that moving its boundary points
+// repaints them. The count lets the lookup be skipped while no range has ever
+// joined a highlight.
 const highlightsByRange = new WeakMap<AbstractRange, Set<Highlight>>();
 let highlightedRangesEver = 0;
 
@@ -27534,7 +27442,7 @@ export function leaveHighlight(
 	highlightsByRange.get(range)?.delete(highlight);
 }
 
-/** The highlights a range moved under, for the mutation steps. */
+/** Repaints the highlights that contain a range after the range moved. */
 function rangeHighlightsChanged(range: Range): void {
 	if (highlightedRangesEver === 0) {
 		return;
@@ -27548,16 +27456,15 @@ function rangeHighlightsChanged(range: Range): void {
 	}
 }
 
-// A highlight belongs to whatever registries hold it, and each of those
-// belongs to a document with a screen to repaint.
+// Repaints the document of every registry that holds the highlight.
 export function highlightChanged(highlight: Highlight): void {
 	for (const registry of _(highlight).highlightRegistries) {
 		invalidateHighlights(_(registry).registryDocument);
 	}
 }
 
-// Neither registering a highlight nor moving one is a DOM mutation, and
-// no record names the rows it covers, so the repaint is asked for here.
+// Registering or moving a highlight is not a DOM mutation, so request the
+// repaint here.
 export function invalidateHighlights(document: Document): void {
 	const attached = getAttachedDocument(document);
 	if (attached === undefined) {
@@ -27617,8 +27524,8 @@ function visitHighlightRanges(
 }
 
 /**
- * Visits the text nodes one of a highlight's ranges covers, with the
- * offsets it covers of each, until the visitor answers false.
+ * Visits the text nodes covered by one of a highlight's ranges, with the
+ * covered offsets in each, until the visitor returns false.
  */
 export function forEachCoveredText(
 	range: globalThis.AbstractRange,
@@ -27664,9 +27571,9 @@ export function forEachCoveredText(
 }
 
 /**
- * The offsets of a text node one of a highlight's ranges covers, or null
- * when it covers none of it. A static range whose boundary points no
- * longer describe the tree describes nothing.
+ * Returns the offsets of a text node covered by one of a highlight's ranges,
+ * or null if there are none. A static range whose boundary points are no
+ * longer valid covers nothing.
  */
 function getHighlightedOffsets(
 	range: globalThis.AbstractRange,
@@ -27754,8 +27661,8 @@ export function getActiveElement(
 		globalThis.Element | null;
 }
 
-// True for the pressed element and anything that contains it in the flat
-// tree, as :hover is.
+// Whether the element is the pressed element or one of its flat-tree
+// ancestors.
 export function isActive(element: Element): boolean {
 	const document = _(element).document;
 	for (
@@ -27771,8 +27678,9 @@ export function isActive(element: Element): boolean {
 }
 
 /**
- * The mouse's buttons held down, and its capture: `pending` is what
- * setPointerCapture asked for, `active` what pointer events target now.
+ * The mouse buttons held down, and the pointer capture. `pending` is the
+ * element passed to setPointerCapture, and `active` is the current target of
+ * pointer events.
  */
 export interface PointerState {
 	buttons: number;
@@ -27800,10 +27708,10 @@ function releasePointerCaptureOnRemoval(document: Document, node: Node): void {
 	}
 }
 
-// The pressed or hovered element leaving the tree hands :active and :hover
-// to the parent it left, as browsers do, while the button is still down
-// and the pointer still over the place it was. The parent already matched
-// through it, so nothing changes style.
+// When the pressed or hovered element is removed, :active and :hover pass to
+// its former parent, as in browsers, since the button is still down and the
+// pointer has not moved. The parent already matched through the element, so
+// no styles change.
 function movePointerStatesOffRemoval(
 	document: Document,
 	node: Node,
@@ -27833,9 +27741,9 @@ export function setHoveredElement(
 }
 
 /**
- * A focus ring depends on how focus was moved: a key shows one, a click
- * does not. The input handler sets this, and the cascade repaints when it
- * changes. Returns whether it changed.
+ * Sets whether the focused element shows a focus ring. Moving focus with a
+ * key shows one, and a click does not. Called by the input handler. Returns
+ * whether the value changed, in which case the cascade repaints.
  */
 export function setDocumentFocusVisible(
 	document: globalThis.Document,
@@ -27849,7 +27757,6 @@ export function setDocumentFocusVisible(
 	return true;
 }
 
-/** Also true for a host above the focused element. */
 // The element at the start of the current focus chain, which is empty
 // while the terminal does not have the system focus (HTML's currently
 // focused area of a top-level traversable), so :focus, :focus-within and
@@ -27859,8 +27766,8 @@ function getFocusChainStart(element: Element): Element | null {
 	return hasSystemFocus(document) ? _(document).extra.activeElement : null;
 }
 
-// Whether the terminal has the system focus, as the document's top-level
-// document records it: a frame's document has it with the page it is in.
+// Whether the terminal has the system focus. A frame's document uses the
+// value from its top-level document.
 export function hasSystemFocus(document: globalThis.Document): boolean {
 	let top = document as unknown as Document;
 	for (let owner = getFrameOwner(top);
@@ -27899,9 +27806,9 @@ export function getPartNames(element: Element): string[] {
 	return value === null ? [] : splitOnASCIIWhitespace(value);
 }
 
-// HTML's session history entry: a URL the page was at, and what the page
-// kept with it. history.state is a copy of the classic state, and an
-// entry's getState() a copy of the navigation state.
+// HTML's session history entry: a URL and the state the page stored with it.
+// history.state is a copy of the classic state, and an entry's getState()
+// returns a copy of the navigation state.
 interface SessionHistoryEntry {
 	url: URL;
 	document: Document;
@@ -27914,8 +27821,8 @@ interface SessionHistoryEntry {
 	scrollY: number | null;
 }
 
-// The entries of a document's traversable and the one it is at. A
-// frame's document keeps entries of its own.
+// A document's history entries and the index of the current one. A frame's
+// document has its own.
 interface SessionHistory {
 	entries: SessionHistoryEntry[];
 	index: number;
@@ -27937,8 +27844,8 @@ function getSessionHistory(document: Document): SessionHistory {
 	};
 }
 
-// A version 4 UUID from Math.random(), for the key and id session
-// history gives an entry, which name it and guard nothing.
+// Returns a version 4 UUID for a history entry's key or id. Math.random() is
+// enough because these are only identifiers and protect nothing.
 function createEntryKey(): string {
 	let hex = "";
 	for (let i = 0; i < 30; i++) {
@@ -28028,9 +27935,8 @@ export function setDocumentURL(document: Document, url: string): void {
 	extra.targetFragment = {raw, decoded};
 }
 
-// Every element :target matches, which is each one the fragment names
-// where a document repeats an id. The first is the element the URL
-// indicates (HTML's indicated part).
+// Returns every element :target matches. There can be several if the document
+// repeats an id. The first is HTML's indicated part.
 function getTargetElements(document: Document): Element[] {
 	const targets: Element[] = [];
 	if (_(document).extra.targetFragment != null) {
@@ -28045,8 +27951,8 @@ function getTargetElements(document: Document): Element[] {
 	return targets;
 }
 
-// Gives the document its new URL and makes the element the fragment names
-// the target, restyling what :target matched and what it matches.
+// Sets the document's URL, updates the :target elements, and restyles the old
+// and new ones. Returns the new target.
 function moveToURL(document: Document, url: string): Element | null {
 	const previous = getTargetElements(document);
 	setDocumentURL(document, url);
@@ -28095,7 +28001,7 @@ export function isPlaceholderShown(element: Element): boolean {
 	if (name !== "input" && name !== "textarea") {
 		return false;
 	}
-	// An empty placeholder is still the one presented, as browsers match it.
+	// An empty placeholder still counts as shown, as in browsers.
 	const placeholder = getAttributeValue(element, "placeholder");
 	if (placeholder === null || /[\r\n]/.test(placeholder)) {
 		return false;
@@ -28172,10 +28078,10 @@ export function isOpenElement(element: Element): boolean {
 	}
 }
 
-// State a selector cannot read from the node itself: state the user
-// agent keeps, a flat-tree link the node tree lacks, or a fact about the
-// element's document. A headless tree uses the same functions, and the
-// states simply return false.
+// The functions below read state that a selector cannot get from the node
+// itself: state the user agent keeps, flat-tree links, and facts about the
+// element's document. They also work on a headless tree, where the states are
+// false.
 export function getShadowHost(root: Node): Element | null {
 	return isShadowRoot(root) ? _((root as ShadowRoot)).extra.host : null;
 }
@@ -28193,8 +28099,8 @@ export function isInQuirksMode(node: Node): boolean {
 	return _(_(node).document).extra.mode === "quirks";
 }
 
-// True for the element and anything it contains in the FLAT tree, which
-// slot projection reorders relative to the node tree.
+// Whether the element is the hovered element or one of its flat-tree
+// ancestors. Slotting makes these differ from the node tree's.
 export function isHovered(element: Element): boolean {
 	const document = _(element).document;
 	for (
@@ -28214,8 +28120,8 @@ export function isFocusVisible(element: Element): boolean {
 	return (_(document).extra.focusVisible ?? true) && hasFocus(element);
 }
 
-// The climb continues past every shadow host above the focused element,
-// which is where the node tree's parent chain ends.
+// Walks up from the focused element, continuing from each shadow root to its
+// host.
 export function hasFocusWithin(element: Element): boolean {
 	let node: Element | null = getFocusChainStart(element);
 	while (node !== null) {
@@ -28242,11 +28148,10 @@ export function isDefinedElement(element: Element): boolean {
 	return _(element).customState !== "undefined";
 }
 
-// An h1 to h6 is a heading, at its number plus the heading offset around
-// it: the headingoffset of it and each ancestor, summed until an element
-// with headingreset, and at most 9 (HTML section 4.3.6). The ancestors are the
-// document's, not the flat tree's, so a heading slotted somewhere keeps
-// its level.
+// Returns the level of an h1 to h6: its number plus the headingoffset of it
+// and its ancestors, summed up to an element with headingreset, and at most 9
+// (HTML section 4.3.6). Uses node tree ancestors rather than flat tree ones,
+// so slotting a heading does not change its level.
 export function getHeadingLevel(element: Element): number | null {
 	if (getNamespace(element) !== HTML_NAMESPACE) {
 		return null;
@@ -28346,9 +28251,9 @@ function getValidityOwners(element: Element): Element[] {
 	return owners;
 }
 
-// What :valid and :invalid say about an element, or null for one they do
-// not apply to. A form or a fieldset is invalid when anything it holds
-// that is being validated is.
+// Returns whether an element matches :valid or :invalid, or null if neither
+// applies. A form or fieldset is invalid if any control in it that is
+// validated is invalid.
 export function getValidityMatch(element: Element): "valid" | "invalid" | null {
 	if (getNamespace(element) !== HTML_NAMESPACE) {
 		return null;
@@ -28376,16 +28281,17 @@ function isInvalidCandidate(element: Element): boolean {
 	return VALIDITY_FLAG_NAMES.some((flag) => flags[flag]);
 }
 
-// What :user-valid and :user-invalid say: the control's validity, once the
-// user has committed a change to it or tried to submit its form.
+// Returns whether a control matches :user-valid or :user-invalid. Returns
+// null until the user has committed a change to it or tried to submit its
+// form.
 export function getUserValidityMatch(
 	element: Element,
 ): "valid" | "invalid" | null {
 	return _(element).userValidity ? getValidityMatch(element) : null;
 }
 
-// What :in-range and :out-of-range say about an input that is being
-// validated and has range limitations, or null for any other element.
+// Returns whether an input matches :in-range or :out-of-range, or null for an
+// element that is not validated or has no range limits.
 export function getRangeMatch(element: Element): "in" | "out" | null {
 	if (
 		!(implementsInterface(element, HTMLInputElement)) || !willValidate(element)
@@ -28415,9 +28321,9 @@ interface ParseAttribute {
 	prefix?: string;
 }
 
-// A fragment parsed into an element uses that element's registry, and a
-// document's own markup uses the document's. This holds whichever parse
-// is running.
+// The registry for elements created by the running parse. A fragment parse
+// uses the context element's registry, and a document parse uses the
+// document's.
 let parseRegistry: CustomElementRegistry | null | undefined = undefined;
 
 // Browsers stop nesting parsed elements past a fixed depth, so a hostile
@@ -28425,10 +28331,10 @@ let parseRegistry: CustomElementRegistry | null | undefined = undefined;
 // Chromium's limit is 512.
 const MAX_PARSE_DEPTH = 512;
 
-// The node a parsed child may go into: the parent, or the nearest
-// ancestor if the parent is already at the depth limit. A template's
-// contents count from the template, or each declarative shadow tree
-// would start over.
+// Returns the node a parsed child is inserted into: the parent, or the
+// parent's parent if the parent is at the depth limit. The depth of template
+// contents includes the template's own, so nested declarative shadow trees
+// can't restart the count.
 function capParseDepth(parentNode: Node): Node {
 	let depth = 0;
 	let probe: Node | null = parentNode;
@@ -28446,18 +28352,19 @@ function capParseDepth(parentNode: Node): Node {
 	return getObject(_(parentNode).parent) ?? parentNode;
 }
 
-// Every node the adapter creates belongs to the document it was made
-// for, and every insertion runs the same algorithm appendChild runs, so a
-// parsed tree and a scripted tree are the same tree.
-// The parser spells names, values and text out a piece at a time, and
-// JavaScriptCore keeps a string built by appending as a rope of every
-// piece, the whole chain held by the node, until something reads its
-// characters, which resolves it in place. Names repeat across a document,
-// so each is kept once.
+// The tree adapter creates nodes in the target document and inserts them with
+// the same algorithm as appendChild, so a parsed tree and a scripted one are
+// the same.
+//
+// The parser builds names, values and text one piece at a time.
+// JavaScriptCore stores a string built by appending as a rope, which keeps
+// every piece alive until something reads its characters and flattens it. So
+// the adapter reads each finished string, and shares names, which repeat
+// across a document.
 const PARSED_NAMES = 4096;
 const parsedNames = new Map<string, string>();
-// What the reads that resolve a rope come to, kept so the reads are not
-// dropped as unused.
+// Accumulates the character codes read by resolveRope(), so the reads are not
+// optimized away.
 let _resolvedCodes = 0;
 
 function shareName(name: string): string {
@@ -28568,8 +28475,8 @@ function createTreeAdapter(document: Document | null) {
 		): void {
 			_(documentNode).extra.mode = mode;
 		},
-		// A fragment parse hands the fragment in as the document, which has
-		// no mode.
+		// A fragment parse passes the fragment as the document, and a fragment
+		// has no mode.
 		getDocumentMode(documentNode: Document): string {
 			return _(documentNode).extra?.mode;
 		},
@@ -28623,7 +28530,7 @@ function createTreeAdapter(document: Document | null) {
 				appendAttribute(recipient, created);
 			}
 		},
-		// Not parse5's: the parse calls it when parse5 returns.
+		// Not part of parse5's interface. Called after parse5 returns.
 		finishParse(): void {
 			for (const text of extended) {
 				resolveRope(_(text).data);
@@ -28689,9 +28596,9 @@ function createTreeAdapter(document: Document | null) {
 	return adapter;
 }
 
-// A declarative shadow root that asks to be scoped has no registry until
-// one claims it, and neither does anything the parser put inside it. A
-// shadow tree further down keeps whatever registry it was given.
+// Clears the registry of a node and its descendants. A scoped declarative
+// shadow root has no registry until one claims it, and neither do the nodes
+// the parser put in it. Nested shadow trees keep their registries.
 function dropRegistry(node: Node): void {
 	const nodeSlots = _(node);
 	nodeSlots.registry = null;
@@ -28703,13 +28610,12 @@ function dropRegistry(node: Node): void {
 	}
 }
 
-// The HTML parser attaches a shadow root as soon as it sees a template
-// whose shadowrootmode names a mode. parse5 has no such step, so the
-// templates land as templates and this walk converts them afterwards. It
-// goes depth-first over the given tree and then over each shadow tree it
-// creates, which reaches a nested declarative root. A template whose
-// parent cannot host a shadow tree, or already hosts one, stays a
-// template, which is the parser's own error handling.
+// Converts declarative shadow root templates into shadow roots. The HTML
+// parser does this as soon as it sees a template with a valid shadowrootmode,
+// but parse5 does not, so this walks the parsed tree afterwards. It walks
+// each shadow tree it creates too, to reach nested declarative roots. A
+// template whose parent cannot host a shadow tree, or already hosts one,
+// stays a template, as in the HTML parser.
 function attachDeclarativeShadowRoots(root: Node): void {
 	const childNodes = getChildNodeArray(root);
 	for (let index = 0; index < childNodes.length; index++) {
@@ -28731,10 +28637,9 @@ function attachDeclarativeShadowRoots(root: Node): void {
 	}
 }
 
-// A shadow root the engine did not watch being filled -- a declarative
-// one, or any the parser built before the document was attached -- is
-// observed from now on, its sheets join the cascade, and the host's boxes
-// are rebuilt around it.
+// Connects a shadow root that was filled before the engine was observing it:
+// a declarative one, or one parsed before the document was attached. Starts
+// observing it, adds its stylesheets to the cascade, and invalidates layout.
 function connectShadowRoot(root: ShadowRoot): void {
 	const host = _(root).extra.host as Element | null;
 	if (host === null) {
@@ -28782,9 +28687,8 @@ function attachDeclarativeShadowRoot(template: HTMLTemplateElement): boolean {
 			hasAttributeByName(template, "shadowrootserializable"),
 			hasAttributeByName(template, "shadowrootdelegatesfocus"),
 			getDeclaredSlotAssignment(template),
-			// A declarative shadow root that names a registry attribute is
-			// scoped to a registry it has not been given yet, so it starts with
-			// none.
+			// A root with this attribute gets a scoped registry later, so it starts
+			// with none.
 			hasAttributeByName(template, "shadowrootcustomelementregistry")
 				? null
 				: _(_((host as Element)).document).registry,
@@ -28811,12 +28715,11 @@ function attachDeclarativeShadowRoot(template: HTMLTemplateElement): boolean {
 	return true;
 }
 
-// Parses markup into a document carrying `registry`, which is none unless
-// the caller is making a window's or a frame's document. A document an
-// author builds carries none until a registry claims it, as one with no
-// browsing context does. With `scripting`, <noscript> holds text, as a
-// browser running scripts parses it. Without, it holds the markup it
-// shows.
+// Parses markup into a document that uses `registry`. Only the document of a
+// window or frame is given one. Any other document has no browsing context,
+// and no registry until one claims it. If `scripting` is true, the contents
+// of <noscript> are parsed as text, as in a browser with scripts on.
+// Otherwise they are parsed as markup.
 export function parseHTMLDocument(
 	html: string,
 	url = "about:blank",
@@ -28848,8 +28751,8 @@ export function parseHTMLDocument(
 	return document;
 }
 
-// A declarative shadow root becomes one only if the caller allowed it.
-// innerHTML does not; setHTMLUnsafe and parseHTMLUnsafe do.
+// Converts declarative shadow roots only if the caller allows it. innerHTML
+// does not, and setHTMLUnsafe and parseHTMLUnsafe do.
 function parseHTMLFragment(
 	markup: string,
 	context: Element,
@@ -28883,11 +28786,10 @@ function parseHTMLFragment(
 	return fragment;
 }
 
-// The list comes from the [CEReactions] extended attribute on the
-// interfaces this DOM has. Anything that can insert, remove, rename or
-// restyle a node is here, and nothing else. A member missing from this
-// list would run an author's callback in the middle of the mutation that
-// caused it instead of after it.
+// The members marked [CEReactions] in the IDL: anything that can insert,
+// remove, rename or restyle a node. If a member is missing from this list, a
+// custom element callback runs in the middle of the mutation instead of after
+// it.
 ceReactions(Node.prototype, [
 	"appendChild",
 	"insertBefore",
@@ -28983,8 +28885,8 @@ ceReactions(CustomElementRegistry.prototype, [
 	"upgrade",
 ]);
 
-// Every reflecting member is already a boundary, because the table
-// installs its setter as one.
+// Reflecting members are not listed, because the reflection table already
+// installs their setters with [CEReactions].
 ceReactions(HTMLElement.prototype, [
 	"autocapitalize",
 	"autocorrect",
@@ -29040,12 +28942,11 @@ ceReactions(HTMLDialogElement.prototype, [
 	"showModal",
 ]);
 
-// GlobalEventHandlers and DocumentAndElementEventHandlers are included
-// by the three element interfaces (HTML, SVG, MathML) and by Document.
-// WindowEventHandlers belongs to the window, which the engine builds, and
-// `body` and `frameset` forward to it. Only the content-attribute half of
-// the feature is missing: `onclick="..."` in markup is a function
-// compiled from source, and this DOM never executes script.
+// HTML includes GlobalEventHandlers in its three element interfaces (HTML,
+// SVG, MathML) and in Document. WindowEventHandlers belongs to the window,
+// and `body` and `frameset` forward to it. compileEventHandler() handles
+// content attributes such as `onclick="..."`, which only run if the document
+// has scripting enabled and its engine allows inline handlers.
 for (const prototype of [
 	HTMLElement.prototype,
 	SVGElement.prototype,
@@ -29084,8 +28985,8 @@ for (const constructor of [HTMLBodyElement, HTMLFrameSetElement]) {
 interface MediaQueryListSlots extends EventTargetSlots {
 	mediaQueryDocument: Document;
 	mediaQueryText: string;
-	// The value the last "change" event reported, kept while a listener
-	// is on.
+	// The value the last "change" event reported. Only kept up to date while
+	// the list has a listener.
 	mediaQueryNotified: boolean;
 }
 
@@ -29209,10 +29110,12 @@ export function syncMediaQueries(document: globalThis.Document): void {
 	}
 }
 
-/** How pixels reach the terminal, or "none" for not at all. */
+/**
+ * How images and canvases are drawn in the terminal. "none" turns them off.
+ */
 export type GraphicsSetting = "cells" | "none";
 
-/** What a TermDOM hands the document it draws. */
+/** What a TermDOM passes to the document it draws. */
 export interface DocumentEngine {
 	layout: Layout;
 	cascade: Cascade;
@@ -29229,14 +29132,14 @@ export interface DocumentEngine {
 		fallback: PTYSpawner | "none" | "unavailable",
 	) => PTYSpawner |
 		null;
-	// Answers the loads the document's markup asks for.
+	// Answers the document's resource requests.
 	load: ResourceLoader;
 	allowsInlineHandler(element: globalThis.Element): boolean;
 	allowsPlugin(
 		element: globalThis.Element,
 		violations: "report" | "silent",
 	): boolean;
-	// Aborts when the TermDOM is disposed, and the document's loads with it.
+	// Aborts when the TermDOM is disposed, which cancels the document's loads.
 	loadSignal: globalThis.AbortSignal;
 	render(): Promise<void>;
 	// The engine of a frame's document, given the attached document the
@@ -29302,7 +29205,7 @@ export function attachDocument(
 	for (const type of ["input", "select", "change", "selectionchange"]) {
 		exchange.addEventListener(type, onTextControlEditEvent);
 	}
-	// One watcher per document, the engine displaying it.
+	// Only the engine displaying the document sets this.
 	getHoverCount(attached).onChange = () => render();
 	// The document owns the observer. Mutations fan out to the cascade, the
 	// layout tree and the UA default actions here, and the engine is only
@@ -29319,9 +29222,8 @@ export function attachDocument(
 		characterData: true,
 	});
 	_(attached).extra.engineObserver = observer;
-	// The markup parsed before the engine came holds controls no insertion
-	// record will ever name, so they are upgraded here, as an insertion
-	// upgrades them.
+	// No insertion record will arrive for controls parsed before the engine was
+	// attached, so upgrade them here, as an insertion would.
 	if (attached.documentElement !== null) {
 		ensureUAShadowTrees(attached.documentElement);
 	}
@@ -29371,17 +29273,16 @@ function onTextControlEditEvent(event: globalThis.Event): void {
 }
 
 /**
- * A control's own default action for a key, a typed or pasted insertion,
- * or a press: editing, stepping, opening a picker. It runs once the
- * event's dispatch is over and only if no listener canceled it, so a
- * page's listener anywhere on the path can stop it, as in a browser. A
- * control that claims the event cancels it, which later defaults read.
+ * Runs a control's default action for a key, a typed or pasted insertion, or
+ * a press, such as editing, stepping or opening a picker. Called after the
+ * event is dispatched, and does nothing if a listener canceled it. A control
+ * that handles the event cancels it, which later default actions check.
  */
 export function runControlDefaultAction(
 	target: globalThis.Element,
 	event: globalThis.Event,
 ): void {
-	// A control's own slots, which only a control has.
+	// Only a control has these slots.
 	const control = _(target as unknown as Element).extra as unknown as {
 		upgraded?: boolean;
 		onKeydown?: (control: globalThis.Element, event: globalThis.Event) => void;
@@ -29405,9 +29306,9 @@ export function runControlDefaultAction(
 	handler?.(target, event);
 }
 
-/** The focused element, through shadow roots. */
-// The focused element, or null when the body only stands in for none,
-// which matches no :focus.
+// Returns the focused element, looking inside shadow roots, or null if
+// nothing is focused. Unlike getFocusedElement(), does not return the body
+// when nothing has focus.
 export function getFocusHolder(
 	document: globalThis.Document,
 ): globalThis.Element | null {
@@ -29416,6 +29317,7 @@ export function getFocusHolder(
 		: null;
 }
 
+/** Returns the focused element, looking inside shadow trees. */
 export function getFocusedElement(
 	document: globalThis.Document,
 ): globalThis.Element | null {
@@ -29431,10 +29333,9 @@ export function getFocusedElement(
 }
 
 /**
- * Moves the document scroll, clamped at once to the rows the document
- * has, as a browser clamps: a script that scrolls past the end reads back
- * the end, not the number it asked for. Fullscreen hides the document
- * scroll, which keeps whatever it is given.
+ * Scrolls the document, clamped immediately to its height as in a browser, so
+ * a script that scrolls past the end reads back the end. In fullscreen the
+ * document scroll is hidden and is not clamped.
  */
 export function scrollDocumentTo(
 	document: globalThis.Document,
@@ -29458,9 +29359,9 @@ export function scrollDocumentTo(
 	void _(attached).extra.render();
 }
 
-// The rows the document scroll shows. Fullscreen owns the screen from row
-// zero, and its element has left the flow, which then measures next to
-// nothing.
+// Returns how many rows of the document are visible. In fullscreen it is the
+// whole screen, because the fullscreen element is out of flow and the
+// document's own height would be close to 0.
 function getScrollingRegionHeight(document: globalThis.Document): number {
 	const attached = getAttachedDocument(document as unknown as Node)!;
 	const attachedSlots = _(attached);
@@ -29474,8 +29375,9 @@ function getScrollingRegionHeight(document: globalThis.Document): number {
 	);
 }
 
-// The caret as the painter derives it: the selection focus, measured
-// through the rendered text. Null when there is no record, text or box.
+// Returns the position of a text control's caret as the painter computes it,
+// from the selection focus in the rendered text. Returns null if the control
+// has no selection, text or box.
 function getCaretRect(
 	attached: Document,
 	element: globalThis.Element,
@@ -29592,19 +29494,16 @@ function handleMutationRecords(
 	if (attached === undefined) {
 		return;
 	}
-	// Any observed mutation can move a node in the flat tree. Drop the
-	// memoized composition links before anything reads through them. What
-	// the mutation changes on screen, layout finds as the boxes it moves.
+	// Any mutation can move a node in the flat tree, so drop the memoized
+	// flat-tree links before anything reads them. Layout works out for itself
+	// what changed on screen.
 	_(attached).extra.layout.invalidateFrame(false);
-	// Attribute records whose value did not actually change are dropped
-	// before any handler sees them. Frameworks (and this repo's own
-	// examples) reassign className/style with identical values on every
-	// update. Per spec each assignment fires a record, and a class record
-	// rebuilds the whole layout tree from body. That is the difference
-	// between a keystroke costing a counter re-measure and costing the
-	// document. A->B->A inside one unpainted batch also nets out: the
-	// intermediate value never rendered, so skipping is correct, and a
-	// same-batch pair still processes via the B->A record.
+	// Drop attribute records whose value did not change. Frameworks often
+	// reassign className and style with identical values on every update, and
+	// per spec each assignment queues a record, which the cascade would
+	// otherwise process. For A->B->A within one batch, the A->B record is
+	// dropped too, which is correct because B was never rendered. The B->A
+	// record is still processed.
 	const relevant = mutations.filter((record) => {
 		if (record.type !== "attributes" || !record.attributeName) {
 			return true;
@@ -29650,9 +29549,9 @@ function handleMutationRecords(
 	dropUnfocusableFocus(document);
 }
 
-// An inserted element with `autofocus`, or one inside it, gets the focus
-// as HTML's autofocus candidates do: only while nothing has it, so markup
-// that arrives later never takes it from what the user is typing in.
+// Focuses an inserted element with `autofocus`, or one inside it, if nothing
+// else has focus. Markup that arrives later never takes focus from what the
+// user is typing in.
 function focusAutofocusedNodes(mutations: MutationRecord[]): void {
 	let checked: Document | null = null;
 	for (const record of mutations) {
@@ -29693,8 +29592,8 @@ function focusAutofocusedNodes(mutations: MutationRecord[]): void {
 	}
 }
 
-// Focus the first of `candidates` that takes the focus, unless something
-// already has it. Whether one did.
+// Focuses the first of `candidates` that accepts focus, unless something
+// already has it. Returns whether anything has focus.
 function focusFirst(
 	document: globalThis.Document,
 	candidates: Iterable<unknown>,
@@ -29733,9 +29632,8 @@ export function runFocusFixup(document: globalThis.Document): void {
 	}
 }
 
-// A focused element made unfocusable (an inert ancestor appearing above
-// it, a move into an inert parent, display:none anywhere on its flat
-// chain) unfocuses it, including blur events and restyle.
+// Blurs the focused element if it can no longer have focus, for example
+// because it or a flat-tree ancestor became inert or display: none.
 function dropUnfocusableFocus(document: Document): void {
 	const active = getFocusedElement(document);
 	if (active === null || active === document.body) {
@@ -29746,7 +29644,7 @@ function dropUnfocusableFocus(document: Document): void {
 	}
 }
 
-// Under an inert element or one that is not rendered.
+// Whether the element or a flat-tree ancestor is inert or display: none.
 function isHiddenFromFocus(element: globalThis.Element): boolean {
 	for (
 		let node: globalThis.Element | null = element;
@@ -29764,8 +29662,8 @@ function isHiddenFromFocus(element: globalThis.Element): boolean {
 }
 
 /**
- * Scrolls the document's region, and has the next pass take again the
- * rows of the sticky boxes the move shifted.
+ * Scrolls the document, and marks layout as scrolled so the next pass
+ * recomputes the rows of sticky boxes.
  */
 export function scrollDocument(
 	view: {framebuffer: Framebuffer; layout: Layout},
@@ -29778,15 +29676,18 @@ export function scrollDocument(
 	}
 }
 
-/** When the record's write was made, by a tracing cascade's clock. */
+/**
+ * Returns when a record's write was made, by the clock of a cascade that is
+ * tracing.
+ */
 export function getTracedAt(record: globalThis.MutationRecord): number {
 	return _(record as MutationRecord).tracedAt ?? Infinity;
 }
 
 /**
- * The earliest revision the records' writes were made at. A write no
- * cascade counted, at revision 0, was made outside the document, where
- * no style it holds reads it, and is passed over.
+ * Returns the earliest revision at which the records' writes were made. Skips
+ * a write with revision 0, which was made outside the document, where it
+ * can't affect any styles.
  */
 export function getEarliestRevision(
 	records: readonly globalThis.MutationRecord[],
@@ -29823,10 +29724,9 @@ export function applyMutations(document: globalThis.Document): boolean {
 }
 
 /**
- * Bring every connected form control's shadow tree up to its state. A
- * control's tree is a function of its state, and each change of state
- * redraws it as it lands. This is what keeps a frame right when one did
- * not.
+ * Updates the shadow tree of every connected form control to match its state.
+ * Each state change already does this, so this is a fallback for a change
+ * that missed it.
  */
 export function syncFormControls(document: globalThis.Document): void {
 	const attached = getAttachedDocument(document);
@@ -29841,10 +29741,9 @@ export function syncFormControls(document: globalThis.Document): void {
 }
 
 /**
- * Checks, for tests, that every form control's shadow tree already shows
- * its state when a frame starts, so no change of state went without
- * redrawing it. A control the frame's sync would change throws, naming
- * it.
+ * For tests: throws if any form control's shadow tree does not match its
+ * state at the start of a frame, which means a state change did not update
+ * it. The error names the controls.
  */
 export function checkFormControls(document: globalThis.Document): void {
 	const attached = getAttachedDocument(document);
@@ -29871,9 +29770,8 @@ export function checkFormControls(document: globalThis.Document): void {
 }
 
 /**
- * Synchronously settle what a style read must see: pending mutations
- * delivered, so the cascade has dropped what they made stale. Layout is
- * left for a read that measures, which settles it through flushLayout.
+ * Delivers pending mutations, so that a style read sees current styles. Does
+ * not lay out. Reads that need geometry call flushLayout().
  */
 export function flushStyle(node: globalThis.Node): boolean {
 	const attached = getAttachedDocument(node);
@@ -29896,8 +29794,8 @@ export function revealEditingCaret(host: globalThis.Element): void {
 	if (attached === undefined) {
 		return;
 	}
-	// In the next frame, as a browser does, once the layout the edit and
-	// whatever answers it ask for has been done once.
+	// Wait for the next frame, as a browser does, so the edit and any changes
+	// script makes in response are laid out once.
 	_(attached).extra.pendingEditingReveal = host;
 	void _(attached).extra.render();
 }
@@ -29921,11 +29819,9 @@ export function revealPendingEditingCaret(document: globalThis.Document): void {
 }
 
 /**
- * Synchronously settle what a geometry read must see: pending mutations
- * delivered and layout brought up to date. A geometry read needs fresh
- * layout, not fresh pixels. Painting stays with the frame loop, but the
- * drain takes records from the observer callback that would have painted
- * them, so this requests the frame on the caller's behalf.
+ * Delivers pending mutations and updates layout, for a geometry read. Doesn't
+ * paint, but the flush takes the records from the observer callback that
+ * would have requested a frame, so flushStyle() requests one.
  */
 export function flushLayout(node: globalThis.Node): boolean {
 	const had = flushStyle(node);
@@ -30098,16 +29994,13 @@ export class Clipboard extends EventTarget {
 	}
 }
 
-// The clipboard is the user's to grant, so it is reachable only from a
-// trusted activation-triggering event while it is being dispatched: a
-// keystroke, a mouse press or release, a click, a paste. This is
-// stricter than a browser on purpose. A browser's transient activation
-// outlives the dispatch that granted it because its window is a span of
-// time, so a handler there may await and still write the clipboard. Here
-// the gate is the dispatch itself. A timer, a microtask, a resolved fetch
-// and an event the application dispatched itself are all outside it.
-// Every caller is async, so the throw reaches the page as the rejection
-// the Clipboard API specifies.
+// Clipboard access is only allowed while a trusted activation-triggering
+// event is being dispatched: a keystroke, a mouse press or release, a click
+// or a paste. This is deliberately stricter than a browser, where transient
+// activation lasts for a while after the event, so a handler can await and
+// then write. Here a timer, a microtask, a resolved fetch and an event
+// dispatched by the application are all refused. Every caller is async, so
+// the throw becomes the rejection the Clipboard API specifies.
 function reachClipboard(document: Document, what: string): Exchange {
 	const attached = getAttachedDocument(document);
 	if (
@@ -30125,10 +30018,10 @@ function reachClipboard(document: Document, what: string): Exchange {
 	return _(attached).extra.exchange;
 }
 
-// The permission names the clipboard handles. The other names the
-// Permissions API defines have nothing behind them in a terminal (no
-// document scroll, microphone, location or notification surface), so they are
-// denied rather than left at a prompt nobody could respond to.
+// The permission names the clipboard uses. The other names in the Permissions
+// API have no equivalent in a terminal (no camera, microphone, location or
+// notifications), so they are denied rather than left as a prompt that no one
+// can answer.
 const CLIPBOARD_PERMISSIONS = new Set(["clipboard-read", "clipboard-write"]);
 const UNBACKED_PERMISSIONS = new Set([
 	"accelerometer",
@@ -30156,10 +30049,10 @@ const UNBACKED_PERMISSIONS = new Set([
 	"xr-spatial-tracking",
 ]);
 
-// `state` is read when asked. For the clipboard it is granted while a
-// gesture is being dispatched and prompt otherwise. Nothing fires
-// `change`, because the gesture opens and closes inside one dispatch,
-// and a listener would be told about a state that had already passed.
+// `state` is computed on read. For the clipboard it is "granted" while a user
+// gesture is being dispatched and "prompt" otherwise. `change` is never
+// fired, because the gesture starts and ends within one dispatch and a
+// listener would hear about a state that has already passed.
 interface PermissionStatusSlots extends EventTargetSlots {
 	permissionName: string;
 	permissionDocument: Document | null;
@@ -30213,7 +30106,6 @@ export class PermissionStatus extends EventTarget {
 	}
 }
 
-// The one event handler attribute a permission status has.
 installEventHandler(PermissionStatus.prototype, "onchange");
 
 // Exposes the gate above by permission name.
@@ -30256,8 +30148,7 @@ export class Permissions extends EventTarget {
 	}
 }
 
-// Only Location.ancestorOrigins makes one, and it is always empty, since
-// a terminal document is not in a frame.
+// Only used by Location.ancestorOrigins, which is always empty.
 interface DOMStringListSlots {
 	strings: readonly string[];
 }
@@ -30293,12 +30184,9 @@ export class DOMStringList {
 
 declareSealedRoot(DOMStringList);
 
-// Every reading member is live. It re-reads the document's URL instead
-// of caching the value it was built with, because the document's URL is
-// the source of truth and a copy would go stale. Every writing member
-// navigates. A navigation the document cannot carry out itself, to
-// another document that no navigate listener intercepts, throws a
-// NotSupportedError.
+// Reads always parse the document's current URL rather than a cached copy.
+// Writes navigate. A navigation to another document that no navigate listener
+// intercepts throws a NotSupportedError.
 interface LocationSlots {
 	locationWindow: Window;
 }
@@ -30395,7 +30283,7 @@ export class Location {
 		}
 	}
 
-	/** A terminal document is not in a frame, so it has no ancestors. */
+	/** Always empty, even for a frame. */
 	get ancestorOrigins(): DOMStringList {
 		return constructInternal(() => new DOMStringList([]));
 	}
@@ -30448,9 +30336,9 @@ function navigateLocation(
 	}
 }
 
-// A setter of one part of the URL: the location navigates to its URL with
-// that part changed. A URL with an opaque path has no host, port or path
-// to change, and a protocol other than http and https is not one to go to.
+// Sets one part of the URL and navigates to the result. Does nothing for a
+// host, port or path if the URL has an opaque path, or for a protocol other
+// than http and https.
 function setLocationPart(
 	location: Location,
 	part: "protocol" | "host" | "hostname" | "port" | "pathname" | "search",
@@ -30488,9 +30376,9 @@ function holdFrameCallback(
 }
 
 /**
- * Resolves once the frames in flight have been written to the terminal. A
- * frame callback runs before its frame is painted, as in a browser, so
- * "await the paint" is this, after the callback.
+ * Resolves once pending frames have been written to the terminal. Frame
+ * callbacks run before their frame is painted, as in a browser, so call this
+ * after the callback to wait for the paint.
  */
 export function framePainted(document: globalThis.Document): Promise<void> {
 	const attached = getAttachedDocument(document);
@@ -30611,8 +30499,9 @@ const FETCH_SCHEMES = new Set([
 
 type UserInvolvement = "none" | "activation" | "browser UI";
 
-// What HTML's navigate takes beside the URL. A POST form's entries are
-// the entry list, and the navigation state is navigation.navigate()'s.
+// The arguments of HTML's navigate other than the URL. `formData` is the
+// entry list of a POST form, and `navigationState` is the state passed to
+// navigation.navigate().
 interface NavigateParams {
 	historyHandling?: globalThis.NavigationHistoryBehavior;
 	navigationState?: {value: unknown} | null;
@@ -30622,11 +30511,10 @@ interface NavigateParams {
 }
 
 /**
- * HTML's navigate, for a document that navigates itself. A fragment of
- * the document is a same-document navigation. Anywhere else is another
- * document, which a navigate listener may intercept or cancel. False
- * when nothing did and the navigation would load another document, which
- * this DOM cannot do.
+ * HTML's navigate, for a document that navigates itself. A change of fragment
+ * is a same-document navigation. Any other URL is another document, and a
+ * navigate listener can intercept or cancel that. Returns false if none did,
+ * because this DOM can't load another document itself.
  */
 function navigateDocument(
 	document: Document,
@@ -30687,9 +30575,9 @@ function failNavigation(document: Document): DOMException {
 	return error;
 }
 
-// HTML's navigate to a fragment: a new entry for the URL, which carries
-// the navigation state over unless navigation.navigate() gave one, and
-// has no classic state. The page hears popstate, and hashchange when the
+// HTML's navigate to a fragment. Creates an entry for the URL, with no
+// classic state and with the current navigation state unless
+// navigation.navigate() passed one. Fires popstate, and hashchange if the
 // fragment changed.
 function navigateToFragment(
 	document: Document,
@@ -30747,10 +30635,10 @@ function scrollWindowTo(document: Document, y: number): void {
 	(_(document).extra.defaultView as Window | null)?.scrollTo(0, y);
 }
 
-// HTML's URL and history update steps, which pushState(), replaceState()
-// and an intercepted navigation take: the document's URL moves without
-// moving its target, and a new entry takes the classic state given, or
-// keeps the current one's.
+// HTML's URL and history update steps, used by pushState(), replaceState()
+// and intercepted navigations. Changes the document's URL without changing
+// its :target. The new entry gets the given classic state, or the current
+// entry's if there is none.
 function updateURLAndHistory(
 	document: Document,
 	url: URL,
@@ -30774,11 +30662,10 @@ function updateURLAndHistory(
 	updateNavigationEntries(document, historyHandling, active, disposed);
 }
 
-// HTML's finalize a same-document navigation: the entry replaces the
-// current one and keeps its key, or follows it and drops the entries
-// ahead of it, which it returns with a replaced one. The engine drawing
-// the document hears of the change, so a back and forward list of its own
-// can follow.
+// HTML's finalize a same-document navigation. A replacement keeps the current
+// entry's key. A push drops the entries after the current one. Returns the
+// entries that were replaced or dropped. Also notifies the engine, so that an
+// embedder can keep its own back and forward list.
 function commitEntry(
 	document: Document,
 	entry: SessionHistoryEntry,
@@ -30820,8 +30707,8 @@ function firePopState(document: Document): void {
 	}
 }
 
-// HTML's traverse the history by a delta, in a task after the call. A
-// delta past the document's entries is the embedder's to answer.
+// HTML's traverse the history by a delta, which runs in a later task. A delta
+// past the document's entries is passed to the embedder.
 function traverseByDelta(document: Document, delta: number): void {
 	setTimeout(() => {
 		const session = getSessionHistory(document);
@@ -30867,12 +30754,11 @@ function traverseToEntry(
 	applyHistoryStep(document, entry);
 }
 
-// HTML's update document for history step application, for an entry of
-// the document itself: it takes the entry's URL and state, the fragment's
-// element becomes the target, and the window hears popstate, then
-// hashchange when the fragment moved. The scroll position the entry left
-// comes back unless the page restores its own, or an intercepting
-// listener takes it over.
+// HTML's update document for history step application, for an entry of the
+// same document. Sets the entry's URL, state and :target, then fires
+// popstate, and hashchange if the fragment changed. Restores the entry's
+// scroll position, unless the page set scrollRestoration to "manual" or a
+// listener intercepted the traversal.
 function applyHistoryStep(
 	document: Document,
 	entry: SessionHistoryEntry,
@@ -30929,11 +30815,10 @@ function reloadDocument(
 }
 
 /**
- * Goes to an entry of the document's own history: the embedder's answer
- * to a back or forward. The entry is the nearest one with the URL, which
- * takes the state given, and the page hears navigate, popstate, then
- * hashchange when the fragment moved. Where no other entry has the URL,
- * the current one takes the URL and state.
+ * Goes to an entry in the document's own history, for an embedder's back or
+ * forward. Picks the nearest entry with the URL and gives it the state, then
+ * fires navigate, popstate, and hashchange if the fragment changed. If no
+ * other entry has the URL, the current entry takes the URL and state.
  */
 export function traverseHistory(
 	document: globalThis.Document,
@@ -30978,8 +30863,8 @@ export interface History {
 	readonly [internals]: HistorySlots;
 }
 
-// HTML's History. The entries are the document's, so back and forward
-// go between them. Going past them is the embedder's to answer.
+// HTML's History. back() and forward() move between the document's own
+// entries. Going past them is passed to the embedder.
 export class History {
 	constructor(window: Window) {
 		seal(this, new.target, History);
@@ -31016,8 +30901,8 @@ export class History {
 		traverseByDelta(getHistoryDocument(this), 1);
 	}
 
-	// A delta of 0 reloads. A reload no listener intercepts is the
-	// embedder's to answer, after the call.
+	// A delta of 0 reloads. If no listener intercepts the reload, it is passed
+	// to the embedder in a later task.
 	go(delta = 0): void {
 		const document = getHistoryDocument(this);
 		const by = toLong(delta);
@@ -31044,10 +30929,9 @@ function getHistoryDocument(history: History): Document {
 	return _(history).historyWindow.document as unknown as Document;
 }
 
-// HTML's shared history push/replace state steps. The URL resolves
-// against the document's base URL and may differ only where the document
-// could have reached it without leaving. A navigate listener can cancel
-// the change or intercept it.
+// HTML's shared history push/replace state steps. The URL resolves against
+// the document's base URL, and must be one that canRewriteURL() allows. A
+// navigate listener can cancel or intercept the change.
 function updateHistory(
 	history: History,
 	method: "pushState" | "replaceState",
@@ -31102,9 +30986,9 @@ function createDeferred<T>(): Deferred<T> {
 	return deferred;
 }
 
-// HTML's navigation API method tracker: the promises a navigation method
-// returned, settled as its navigation commits and finishes. A traversal's
-// has the key it goes to, and no state.
+// HTML's navigation API method tracker: the promises returned by a navigation
+// method, settled when its navigation commits and finishes. For a traversal,
+// `key` is the target entry's key and `state` is null.
 interface NavigationMethodTracker {
 	navigation: Navigation;
 	key: string | null;
@@ -31198,9 +31082,9 @@ function isFullyActive(window: Window): boolean {
 		_(window.document as unknown as Document).extra.defaultView === window;
 }
 
-// HTML's "has entries and events disabled": a document no longer shown,
-// the about:blank a frame starts with, and a document of an opaque origin
-// have no entries the API shows, and fire none of its events.
+// HTML's "has entries and events disabled". True for a document that is no
+// longer shown, a frame's initial about:blank, and a document with an opaque
+// origin. The API lists no entries for these and fires no events.
 function hasEntriesAndEventsDisabled(navigation: Navigation): boolean {
 	const window = _(navigation).navigationWindow;
 	return !isFullyActive(window) ||
@@ -31246,10 +31130,9 @@ function getCurrentHistoryEntry(
 		);
 }
 
-// HTML's update the navigation API entries for a same-document
-// navigation: the method that asked hears its entry commit, the page
-// hears currententrychange, and the entries that left the list hear
-// dispose.
+// HTML's update the navigation API entries for a same-document navigation.
+// Resolves the calling method's committed promise, fires currententrychange,
+// and fires dispose on the entries that were removed.
 function updateNavigationEntries(
 	document: Document,
 	navigationType: globalThis.NavigationType,
@@ -31299,11 +31182,11 @@ interface NavigateEventParams {
 }
 
 /**
- * HTML's inner navigate event firing algorithm. Whether the navigation
- * goes on as it was asked for: false once a listener canceled it, or
- * intercepted it, which commits it here and runs the listener's handlers.
- * A same-document navigation or an intercepted one fires navigatesuccess
- * or navigateerror once the handlers settle.
+ * HTML's inner navigate event firing algorithm. Returns true if the caller
+ * should continue with the navigation, and false if a listener canceled or
+ * intercepted it. An intercepted navigation is committed here and its
+ * handlers run. A same-document or intercepted navigation fires
+ * navigatesuccess or navigateerror once the handlers settle.
  */
 function fireNavigateEvent(
 	navigation: Navigation,
@@ -31453,9 +31336,9 @@ function fireNavigateError(navigation: Navigation, error: unknown): void {
 	);
 }
 
-// HTML's abort the ongoing navigation: its navigate event is canceled and
-// its signal aborts, the page hears navigateerror, and what the method
-// that asked for it returned rejects.
+// HTML's abort the ongoing navigation. Cancels its navigate event, aborts its
+// signal, fires navigateerror, and rejects the promises of the method that
+// started it.
 function abortOngoingNavigation(
 	navigation: Navigation,
 	error: unknown = domError("AbortError", "The navigation was aborted"),
@@ -31479,9 +31362,9 @@ function abortOngoingNavigation(
 	_maybe(transition)?.transitionFinished.reject(error);
 }
 
-// HTML's finish a NavigateEvent: an intercepted navigation resets the
-// focus unless it moved, and scrolls once it succeeded, unless the
-// listener asked to do either itself.
+// HTML's finish a NavigateEvent. For an intercepted navigation, resets the
+// focus unless it moved, and scrolls if the navigation succeeded. The
+// listener can opt out of either with "manual".
 function finishNavigateEvent(event: NavigateEvent, fulfilled: boolean): void {
 	const slots = _(event);
 	if (slots.interception === "none") {
@@ -31504,9 +31387,9 @@ function finishNavigateEvent(event: NavigateEvent, fulfilled: boolean): void {
 	slots.interception = "finished";
 }
 
-// HTML's potentially reset the focus: the focus goes to the first element
-// with autofocus that takes it, or else back to the document, from where
-// sequential navigation starts.
+// HTML's potentially reset the focus. Focuses the first element with
+// autofocus that accepts it. Otherwise blurs, and sequential navigation
+// starts from the top of the document.
 function resetFocus(document: Document): void {
 	const page = document as unknown as globalThis.Document;
 	for (const candidate of page.querySelectorAll("[autofocus]")) {
@@ -31519,8 +31402,8 @@ function resetFocus(document: Document): void {
 	_(document).extra.focusStartingPoint = undefined;
 }
 
-// HTML's process scroll behavior: a traversal goes back to where its entry
-// was scrolled, and any other navigation to its fragment's element or the
+// HTML's process scroll behavior. A traversal restores its entry's scroll
+// position. Any other navigation scrolls to the fragment's element, or to the
 // top of the document.
 function processScrollBehavior(event: NavigateEvent): void {
 	const slots = _(event);
@@ -31591,8 +31474,7 @@ export class Navigation extends EventTarget {
 		return _(this).transition;
 	}
 
-	// The entry the document was shown with, which a terminal document is
-	// by a push.
+	// The document's first entry. Its navigation type is always "push".
 	get activation(): NavigationActivation | null {
 		const slots = _(this);
 		if (slots.activation === undefined) {
@@ -31918,7 +31800,7 @@ export interface NavigationDestination {
 	readonly [internals]: NavigationDestinationSlots;
 }
 
-/** Where a navigate event's navigation goes. */
+/** The destination of a navigate event. */
 export class NavigationDestination {
 	constructor() {
 		seal(this, new.target, NavigationDestination);
@@ -32054,8 +31936,8 @@ export class NavigationActivation {
 
 declareSealedRoot(NavigationActivation);
 
-// The runtime's own navigator's count, kept from when the module loaded,
-// before installGlobals() can put a window's navigator in its place.
+// The runtime's own hardwareConcurrency, read when the module loads, before
+// installGlobals() can replace navigator.
 const runtimeHardwareConcurrency: number =
 	(globalThis as {navigator?: {hardwareConcurrency?: unknown}}).navigator
 		?.hardwareConcurrency as number | undefined ?? 1;
@@ -32069,9 +31951,9 @@ export interface Screen {
 	readonly [internals]: ScreenSlots;
 }
 
-// CSSOM View's Screen. The terminal is the screen: its size is the
-// window's, nothing on it is taken from the page, and its color depth is
-// the one frames are drawn at.
+// CSSOM View's Screen. The terminal is the screen: its size is the window's,
+// the available size is the full size, and its color depth is that of the
+// frames.
 export class Screen {
 	constructor(window?: Window) {
 		seal(this, new.target, Screen);
@@ -32178,8 +32060,8 @@ export class ScreenOrientation extends EventTarget {
 	unlock(): void {}
 }
 
-// After a resize: a window that turned from wide to tall, or back, fires
-// change at its screen's orientation.
+// Fires change on the screen's orientation if a resize switched the window
+// between portrait and landscape.
 function syncScreenOrientation(window: Window): void {
 	const orientation = _maybe(_(window).screenInfo)?.screenOrientation;
 	if (orientation == null) {
@@ -32275,8 +32157,7 @@ export class VisualViewport extends EventTarget {
 	}
 }
 
-// After a resize: the visual viewport is the window's, and fires resize
-// when it is.
+// Fires resize on the visual viewport if the window's size changed.
 function syncVisualViewport(window: Window): void {
 	const viewport = _(window).visualViewport;
 	if (viewport === undefined) {
@@ -32292,14 +32173,14 @@ function syncVisualViewport(window: Window): void {
 }
 
 /**
- * The Window's named properties (HTML's "named access on the Window
- * object"): an element's id, or the name of an embed, form, img or object,
- * names it on the window. They live on an object between the window and its
- * prototype, so the window's own properties and every member of its
- * prototype chain win over them, as the visibility rule asks. Each name has
- * an accessor, added when the first element takes it and removed when the
- * last lets it go, rather than a proxy's traps. A name that is an array
- * index is left to the window's frames.
+ * Adds or removes one of the Window's named properties (HTML's "named access
+ * on the Window object"). An element is exposed by its id, and an embed,
+ * form, img or object also by its name. The properties live on an object
+ * between the window and its prototype. The window's own properties and its
+ * prototype chain's members take precedence over them, per the named property
+ * visibility algorithm. Instead of a proxy, each name has an accessor, added
+ * with its first element and removed with its last. Array indexes are skipped
+ * because they refer to the window's frames.
  */
 function syncNamedProperty(document: Document, name: string): void {
 	const documentSlots = _(document);
@@ -32336,7 +32217,7 @@ function syncNamedProperty(document: Document, name: string): void {
 	}
 }
 
-// The one element a name picks out, or all of them, live, when several do.
+// Returns the element with a name, or a live collection if several have it.
 function getNamedPropertyValue(
 	document: Document,
 	name: string,
@@ -32368,14 +32249,14 @@ function getNamedPropertyValue(
 	return collection;
 }
 
-// The runtime's clock and random source, which the window's Performance
-// and Crypto read through without handing the runtime's objects out. The
-// random source is read the first time one is asked for, since Node
-// loads it, 4 MB a process, when globalThis.crypto is first read.
+// The runtime's clock and random source, which back the window's Performance
+// and Crypto without being exposed. Node loads its crypto when
+// globalThis.crypto is first read, at 4 MB per process, so the random source
+// is only read when first needed.
 const runtimePerformance = globalThis.performance;
-// Node defines globalThis.crypto as a getter, which is kept here unread,
-// so an embedder that puts the window's Crypto on globalThis before then
-// does not have it read back.
+// Node defines globalThis.crypto as a getter. Keep the descriptor without
+// calling it, so that if an embedder later puts the window's Crypto on
+// globalThis, this still reads the runtime's.
 const runtimeCryptoDescriptor = Object.getOwnPropertyDescriptor(
 	globalThis,
 	"crypto",
@@ -32402,10 +32283,10 @@ export function findRuntimeGlobals(): void {
 	getRuntimeCrypto();
 }
 
-// Whether reading the runtime's fetch classes would load what they come
-// from: Node loads its fetch, 3 MB a process, the first time one of them
-// is read, and lists the modules it has loaded. Elsewhere, and once Node
-// has loaded it, the read costs nothing.
+// Whether reading the runtime's fetch classes would load Node's fetch, which
+// costs 3 MB per process the first time. Checks Node's list of loaded
+// modules. In other runtimes, and once Node has loaded it, reading them costs
+// nothing.
 function readingFetchClassesLoadsFetch(): boolean {
 	const loaded = (globalThis as {process?: {moduleLoadList?: unknown}})
 		.process?.moduleLoadList;
@@ -32415,10 +32296,10 @@ function readingFetchClassesLoadsFetch(): boolean {
 }
 
 /**
- * Reads the runtime's fetch classes, FormData's parent among them, as a
- * TermDOM is made, before an embedder can put the window's on
- * globalThis, unless reading them would load Node's fetch, which is then
- * read when first needed.
+ * Reads the runtime's fetch classes, including FormData's parent. Called when
+ * a TermDOM is created, before an embedder can put the window's classes on
+ * globalThis. If reading them would load Node's fetch, they are read when
+ * first needed instead.
  */
 export function findRuntimeFetchClasses(): void {
 	if (!readingFetchClassesLoadsFetch()) {
@@ -32477,9 +32358,9 @@ export class PerformanceEntry {
 declareSealedRoot(PerformanceEntry);
 
 // PerformanceTiming's attributes, which User Timing lets a measure name
-// in place of a mark. A document here is made whole at the time origin,
-// so each is that moment, but for the ones nothing happened for: there
-// was no document before it, no redirect and no connection.
+// instead of a mark. A document here is complete at the time origin, so they
+// are all 0, except for events that never happened (no previous document,
+// redirect or secure connection), which are null.
 const NAVIGATION_TIMES = new Map<string, number | null>([
 	...[
 		"navigationStart",
@@ -32838,18 +32719,17 @@ export interface WindowSlots extends EventTargetSlots {
 	discarded: boolean;
 	// How many frames the window's indexed properties name.
 	frameIndexes: number;
-	// Whether the window is firing an error event now. An exception raised
-	// while it is, by an error listener itself, skips the event, as HTML's
-	// "in error reporting mode" has it, rather than firing another without
-	// end.
+	// HTML's "in error reporting mode": whether the window is firing an error
+	// event. If an error listener throws meanwhile, no further event is fired,
+	// which avoids an infinite loop.
 	reportingError?: boolean;
 	// The event a listener of this window's realm is handling now, which
 	// `window.event` answers.
 	currentEvent?: Event;
 	timers?: Map<number, ReturnType<typeof setTimeout>>;
 	processTimers?: Record<string, unknown>;
-	// The tasks the engine queued for the window, such as a message on its
-	// way, which go with the window as its timers do.
+	// Tasks the engine queued for the window, such as a pending message. They
+	// are cleared with the window's timers.
 	tasks?: Set<ReturnType<typeof runtime.setTimeout>>;
 }
 
@@ -32858,16 +32738,13 @@ export interface Window {
 }
 
 /**
- * A terminal has one screen and no browsing context, so the window is a
- * plain object rather than a global. It exposes this file's interfaces,
- * the scrolling and sizing the display implements, and the handful of
- * APIs an author reaches for through `window`. The member types are the
- * host's, which is how a caller outside this file sees them.
+ * A top-level window is a plain object. A frame's window is the global of its
+ * realm, if the runtime can create one. The class exposes this file's
+ * interfaces, scrolling and sizing, and the APIs authors commonly use through
+ * `window`. The member types are lib.dom's, for callers outside this file.
  *
- * A window exists only when its document is attached, so its members may
- * expect a mount, and degrade the way the document's own do without one:
- * a viewport of no size, a document scroll at the origin, a query that
- * matches nothing.
+ * Members must work without an attached terminal: the viewport size and
+ * document scroll are 0, and media queries match nothing.
  */
 export class Window extends EventTarget {
 	[index: number]: Window;
@@ -32953,8 +32830,8 @@ export class Window extends EventTarget {
 	declare Selection: typeof globalThis.Selection;
 	declare Highlight: typeof globalThis.Highlight;
 	declare HighlightRegistry: typeof globalThis.HighlightRegistry;
-	// Spelled out rather than borrowed from lib.dom, whose CSS also has a
-	// factory for every unit a browser measures in.
+	// Declared here instead of using lib.dom's type, which also has a factory
+	// for every CSS unit.
 	declare CSS: {
 		escape(ident: string): string;
 		supports(conditionOrProperty: string, value?: string): boolean;
@@ -33130,15 +33007,15 @@ export class Window extends EventTarget {
 		if (documentSlots.registry !== null) {
 			_(documentSlots.registry).windowDocument = document;
 		}
-		// A document parsed before it had a window had nowhere to put its
-		// body's window handlers.
+		// The body's window event handlers were dropped if the document was
+		// parsed before it had a window, so set them now.
 		const body = document.body as unknown as Element | null;
 		for (const attribute of body === null ? [] : Array.from(body.attributes)) {
 			if (FORWARDED_HANDLER_ATTRIBUTES.has(attribute.name)) {
 				handlerAttributeChanged(body!, attribute.name, attribute.value);
 			}
 		}
-		// A frame's window leaves the top window's be.
+		// A frame's document does not replace the top window's as the default.
 		if (!framed && getActiveRealm() === null) {
 			setAmbientDocument(document);
 		}
@@ -33180,10 +33057,9 @@ export class Window extends EventTarget {
 		).registry as unknown as globalThis.CustomElementRegistry;
 	}
 
-	// The terminal is both the window and the screen, so the inner and
-	// outer pairs report one size. Readonly like a browser's, and LIVE: a
-	// SIGWINCH changes them. A value frozen at construction would report the
-	// size the terminal had when the engine was built.
+	// The terminal is both the window and the screen, so the inner and outer
+	// sizes are the same. These are getters because a SIGWINCH changes the
+	// size.
 	get innerWidth(): number {
 		const attached = getAttachedDocument(this.document);
 		return attached === undefined
@@ -33206,8 +33082,8 @@ export class Window extends EventTarget {
 		return this.innerHeight;
 	}
 
-	// screenTop is readonly like a browser's, and LIVE. Cursor detection
-	// moves the anchor after the window is built.
+	// A getter because cursor detection moves the anchor after the window is
+	// created.
 	get screenTop(): number {
 		const attached = getAttachedDocument(this.document);
 		return attached === undefined
@@ -33265,8 +33141,8 @@ export class Window extends EventTarget {
 				language: "en-US",
 				languages: Object.freeze(["en-US"]),
 				platform: "",
-				// The machine's, where the runtime knows it, for code that
-				// sizes a pool of workers by it.
+				// The machine's core count if the runtime knows it, for code that
+				// sizes a worker pool with it.
 				hardwareConcurrency: runtimeHardwareConcurrency,
 				onLine: true,
 				cookieEnabled: false,
@@ -33532,9 +33408,8 @@ export class Window extends EventTarget {
 		);
 	}
 
-	// The callback runs at the start of the next frame, before that
-	// frame's style, layout and paint, as in a browser: what it changes
-	// lands in the frame it ran for.
+	// Runs the callback at the start of the next frame, before style, layout
+	// and paint, as in a browser, so its changes appear in that frame.
 	requestAnimationFrame(callback: FrameRequestCallback): number {
 		const attached = getAttachedDocument(this.document);
 		if (attached === undefined) {
@@ -33555,26 +33430,21 @@ export class Window extends EventTarget {
 		return this.document.getSelection();
 	}
 
-	// The terminal is the one screen, and queries use the SAME evaluator
-	// @media stylesheet rules use, so a script and a stylesheet can never
-	// disagree about the viewport. The list is live: a resize (SIGWINCH is
-	// this screen's window resize) re-evaluates and fires "change" when the
-	// answer flips. That is the browser contract, and it is what makes
-	// responsive terminal layouts a matchMedia listener instead of a custom
-	// resize hook.
+	// Uses the same evaluator as @media rules, so scripts and stylesheets
+	// always agree. The list is live: a terminal resize (SIGWINCH) re-evaluates
+	// it and fires "change" if the result changed, so responsive terminal
+	// layouts can use a matchMedia listener instead of a custom resize hook.
 	matchMedia(query: string): globalThis.MediaQueryList {
 		return constructInternal(() =>
 			new MediaQueryList(this.document, String(query)),
 		) as unknown as globalThis.MediaQueryList;
 	}
 
-	// Closes the terminal session the way closing a browser tab would.
-	// beforeunload runs first, and a listener that cancels keeps the
-	// session. A browser answers a canceled beforeunload with its own prompt.
-	// A terminal has no UA chrome to prompt with, so cancellation stops the
-	// teardown and leaves the app to ask "are you sure?" however it likes
-	// and to call closeDialog() again once the user confirms. Every close asks
-	// again; the event carries nothing from the last one.
+	// Closes the terminal session, like closing a browser tab. Fires
+	// beforeunload first, and a listener that cancels it keeps the session
+	// open. A browser would then show its own prompt. A terminal has no browser
+	// UI to show one, so the app has to ask the user itself and call close()
+	// again once they confirm. Each call fires a new beforeunload event.
 	close(): void {
 		const attached = getAttachedDocument(this.document);
 		if (attached === undefined) {
@@ -33666,11 +33536,10 @@ export class Window extends EventTarget {
 		return null;
 	}
 
-	// HTML's window post message steps: the message is a clone made in this
-	// window's realm, from the window whose code posted it, which is the
-	// realm a frame's binding was called from, or the realm running when a
-	// top window's is. It lands only if this window's origin is the one
-	// the poster named.
+	// HTML's window post message steps. The message is cloned in this window's
+	// realm. The source is the window whose code called this: the caller's
+	// realm for a frame's window, or the running realm for a top-level window.
+	// The event fires only if this window's origin matches the target origin.
 	postMessage(
 		message: any,
 		targetOrigin: string,
@@ -33806,9 +33675,9 @@ Object.defineProperty(HTMLFormElement.prototype, Symbol.iterator, {
 	configurable: true,
 });
 
-// The runtime's own, as the module found them. installGlobals() puts the
-// window's in their place, and the window's call these.
-// Bound, since a browser's throws when called on anything but its global.
+// The runtime's own functions, saved when the module loads. installGlobals()
+// replaces them with the window's versions, which call these. They are bound
+// because a browser's throw when called on anything but the global.
 export const runtime = {
 	setTimeout,
 	clearTimeout,
@@ -33822,10 +33691,9 @@ export const runtime = {
 };
 
 /**
- * HTML's structured clone of `value`, for the algorithm `context` names
- * in the DataCloneError it throws: "execute 'postMessage' on 'Window'".
- * A platform object is refused, unless it is one HTML can serialize, and
- * that is copied.
+ * HTML's structured clone of `value`. `context` is used in the DataCloneError
+ * message, for example "execute 'postMessage' on 'Window'". Throws for a
+ * platform object, unless it is one this DOM can serialize.
  */
 export function cloneStructured(value: unknown, context: string): any {
 	return containsPlatformObject(value, new Set(), context)
@@ -33942,10 +33810,10 @@ function cloneWithPlatformObjects(
 }
 
 /**
- * The window's setTimeout and setInterval as installGlobals() puts them
- * on the global: they report what their callbacks throw as the page's
- * errors, but are the whole process's, its libraries' among them, so
- * disposing the TermDOM leaves them running.
+ * Returns the setTimeout and setInterval that installGlobals() puts on the
+ * global. They report callback errors as the page's errors. The whole process
+ * uses them, including its libraries, so disposing the TermDOM does not clear
+ * them.
  */
 export function getProcessTimers(window: Window): Record<string, unknown> {
 	return _(window).processTimers!;
@@ -33982,8 +33850,7 @@ export function clearWindowTimers(window: Window): void {
 	idle?.clear();
 }
 
-// Images the parser built before their document had a window wait for
-// one, and start here, once it does.
+// Starts loading images that were parsed before their document had a window.
 export function startPendingImages(
 	root: globalThis.Document | globalThis.ShadowRoot,
 ): void {
@@ -34137,15 +34004,15 @@ export function getEditingHost(
 }
 
 /**
- * A `<meta http-equiv="Content-Security-Policy">` inserted as a child of
- * a head (HTML section 4.2.5.3): its policy holds for the document from
- * then on, whatever later becomes of the element.
+ * Adds the policy of a `<meta http-equiv="Content-Security-Policy">` inserted
+ * as a child of a head (HTML section 4.2.5.3). It stays in force even if the
+ * element is later changed or removed.
  */
 function addDocumentPolicy(document: Document, content: string): void {
 	(_(document).extra.metaPolicyTexts ??= []).push(content);
 }
 
-/** The policy texts the document's <meta> elements stated, in order. */
+/** Returns the policies from the document's <meta> elements, in order. */
 export function getMetaPolicyTexts(document: object): readonly string[] {
 	return _(document as Document).extra.metaPolicyTexts ?? [];
 }

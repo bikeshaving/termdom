@@ -99,10 +99,10 @@ function getAttributeSerializedName(attribute: Attr): string {
 	return attributeSlots._qualifiedName;
 }
 
-// A shadow root is written out as the template the parser reads back,
-// but only where the caller asked for it. getHTML's options say whether
-// a serializable root counts and name the closed roots to include.
-// innerHTML asks for none, so shadow trees are invisible to it.
+// Serializes a node's children. A shadow root is written as a declarative
+// `<template>` only if the caller requested it: getHTML's options can include
+// all serializable roots, or list specific ones. innerHTML requests none, so
+// it never shows shadow trees.
 export function serializeFragment(
 	node: Node,
 	serializableShadowRoots: boolean,

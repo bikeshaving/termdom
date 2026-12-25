@@ -35,22 +35,23 @@ export function getComplex(rule: ParsedCSSRule): CompiledComplex {
 	return rule.selector.list[0];
 }
 
-// A pseudo-element of a part, as `input::part(label)::before` is. It
-// originates on the part element, inside the host's shadow tree.
+// Whether the rule styles a pseudo-element of a part, such as
+// `input::part(label)::before`. The pseudo-element belongs to the part
+// element, inside the host's shadow tree.
 export function isOfPart(rule: ParsedCSSRule): boolean {
 	const complex = getComplex(rule);
 	const subject = complex.compounds[complex.compounds.length - 1];
 	return subject.pseudoElement?.name === "part";
 }
 
-// A rule that selects through `::slotted()` styles the elements assigned
-// to a slot in its tree, which live outside it.
+// Whether the rule uses `::slotted()`, which styles elements assigned to a
+// slot. Those elements are outside the slot's tree.
 export function isOfSlotted(rule: ParsedCSSRule): boolean {
 	return getComplex(rule).pseudoElement?.name === "slotted";
 }
 
-// `:host` reaches outside the tree its stylesheet belongs to. So does
-// `::slotted()`, which isOfSlotted finds.
+// Whether the rule uses `:host`, which matches outside the stylesheet's own
+// tree. `::slotted()` does too, but isOfSlotted checks for that.
 export function reachesHost(rule: ParsedCSSRule): boolean {
 	return rule.scope !== undefined && getComplex(rule).host;
 }
@@ -75,8 +76,8 @@ function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
 	}
 }
 
-// How a tree's rules are filed: as the first tree that held the same
-// sheets filed them, when it can be.
+// Returns the index of a tree's rules. Trees that hold the same sheets share
+// one if possible.
 function getTreeFiling(tree: TreeRules, quirks: boolean): TreeFiling {
 	if (tree.filing !== undefined && tree.filing.quirks === quirks) {
 		return tree.filing;
@@ -110,10 +111,11 @@ function getTreeFiling(tree: TreeRules, quirks: boolean): TreeFiling {
 	return tree.filing;
 }
 
-// Origin first (UA below every author rule, later wins), then layer,
-// then specificity, then the order the rules were read in, which a stable
-// sort keeps, where every document sheet comes before every shadow
-// tree's, even one appended after the trees' were read.
+// Compares two rules in cascade order: origin (UA rules before author rules),
+// then layer, then specificity, then document rules before shadow tree rules.
+// Rules that tie are left in the order they were read by a stable sort.
+// Document rules come first even if their sheet was added after the shadow
+// trees were read.
 export function compareRules(a: ParsedCSSRule, b: ParsedCSSRule): number {
 	if ((a.origin === "ua") !== (b.origin === "ua")) {
 		return a.origin === "ua" ? -1 : 1;
@@ -130,11 +132,11 @@ export function compareRules(a: ParsedCSSRule, b: ParsedCSSRule): number {
 	return 0;
 }
 
-// The keys the element a compound matches must have, and whether it must
-// be the root: those every way it can match has, as the compound's own
-// and those of a lone argument of :is(), which nesting writes `.nav
-// a:hover` with, as `:is(.nav a):hover`. With alternatives, only what all
-// of them name is required of the element.
+// Returns the keys an element must have to match the compound, and whether it
+// must be the root. A single-argument :is() contributes its argument's keys,
+// which matters because nesting writes `.nav a:hover` as `:is(.nav a):hover`.
+// If there are several alternatives, only keys that all of them require are
+// returned.
 export function getRequiredKeys(compound: CompiledCompound): RequiredKeys {
 	const required: RequiredKeys = {
 		tag: null,
@@ -160,7 +162,8 @@ export function getRequiredKeys(compound: CompiledCompound): RequiredKeys {
 	return required;
 }
 
-// A way's key as a class, id, attribute or tag. A pseudo-class is none.
+// Adds a required key to the matching list of classes, ids, attributes or
+// tags. Pseudo-classes are ignored.
 export function addElementKey(keys: ElementKeys, key: string): void {
 	if (key.startsWith(".")) {
 		keys.classes.push(key.slice(1));
@@ -184,37 +187,37 @@ function createRuleBuckets(): RuleBuckets {
 	};
 }
 
-// The parsed rules filed by the id or class their rightmost compound
-// requires, as a browser's rule set files them, so an element tries only
-// the rules that could match it. Rebuilt when the rule list changes.
+// Indexes the parsed rules by the id or class their rightmost compound
+// requires, as browsers do, so an element is only tested against rules that
+// could match it. Rebuilt when the rule list changes.
 interface RuleIndex extends RuleBuckets {
 	rules: ParsedCSSRule[];
 	length: number;
 	// A quirks-mode document matches ids and classes without regard to
 	// case, so its rules are filed, and looked up, by the lowercase key.
 	quirks: boolean;
-	// By position, the bits, in an element's ancestor filter, of the names,
-	// ids and classes the rule's compounds left of a descendant or child
-	// combinator require, so an element whose ancestors have none of one is
-	// ruled out without running the selector. Undefined when the rule
-	// requires nothing of its ancestors, or reads them some other way.
+	// For each rule, the ancestor filter bits of the names, ids and classes it
+	// requires of ancestors. If an element's filter is missing any of them, the
+	// rule is skipped without running the selector. Undefined if the rule
+	// requires nothing of its ancestors, or matches them in a way the filter
+	// doesn't cover.
 	ancestorBits: Array<Uint32Array | undefined>;
-	// Candidates by the name, id and classes that chose them, since elements
-	// alike in those, like an editor's lines, try the same rules.
+	// Candidates keyed by the element's name, id and classes. Similar elements,
+	// such as an editor's lines, share a list.
 	candidates: Map<string, CandidateRules>;
-	// Where each candidate stands, by the filings it was drawn from rather
-	// than the trees, which trees over the same sheets share.
+	// The order of the candidates, keyed by rule index instead of by tree, so
+	// trees with the same sheets share it.
 	orders: Map<string, CandidateOrder>;
 }
 
-// The candidates in cascade order, each by the list it stands in (0 for
-// the document's, then each tree's in turn) and its position there.
+// The candidates in cascade order. Each has the list it comes from (0 for the
+// document, then one per tree) and its position in that list.
 interface CandidateOrder extends Narrowing {
 	lists: Uint8Array;
 	positions: Int32Array;
 }
 
-// By the list, the narrowing it shares.
+// The narrowing shared by each candidate list.
 export const narrowings = new WeakMap<readonly ParsedCSSRule[], Narrowing>();
 
 function addRead(reads: CandidateReads, place: ReadPlace, read: string): void {
@@ -236,8 +239,9 @@ function addRead(reads: CandidateReads, place: ReadPlace, read: string): void {
 	reads[place].add(read);
 }
 
-// What matching against the candidates can read, worked out once for
-// each list. `held` keeps one for all the lists that read the same.
+// Returns what matching against the candidates can read from the document.
+// Computed once per list. `held` stores one shared copy for all lists with
+// the same reads.
 export function getCandidateReads(
 	candidates: CandidateRules,
 	held: Map<string, CandidateReads>,
@@ -258,8 +262,8 @@ export function getCandidateReads(
 	for (const rule of candidates.rules) {
 		const complex = getComplex(rule);
 		const pseudo = complex.pseudoElement;
-		// As getMatchingRules matches each: a ::slotted() rule against the
-		// slot, any other rule through a pseudo-element against the host.
+		// Follows getMatchingRules: a ::slotted() rule is matched against the
+		// slot, and any other pseudo-element rule against the host.
 		const place = pseudo === null
 			? "self"
 			: pseudo.name === "slotted" ? "slot" : "above";
@@ -313,10 +317,10 @@ function getReadsText(reads: CandidateReads): string {
 	return text;
 }
 
-// ":root" when the rightmost compound must be the root, or else the id or
-// a class it requires, as "#id" or ".class", or with neither and no
-// element name, an attribute, as "[name]", which files the rule where only
-// elements with it look. Undefined when it requires none of them.
+// Returns the key to index a rule under: ":root" if the rightmost compound
+// must be the root, else an id ("#id") or class (".class") it requires. If it
+// requires none of these and no element name, returns a required attribute
+// ("[name]"). Undefined if there is no key.
 function getSubjectKey(required: RequiredKeys): string | undefined {
 	return required.root
 		? ":root"
@@ -331,8 +335,8 @@ function getSubjectKey(required: RequiredKeys): string | undefined {
 
 const MAX_CANDIDATE_LISTS = 4096;
 
-// The names one of which a subject like `:where(td, th)` requires, one
-// for each way it can match, or null when a way requires none.
+// Returns the element names a subject like `:where(td, th)` can match, or
+// null if some alternative doesn't require a name.
 function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 	if (subject.pseudoElement !== null) {
 		return null;
@@ -354,13 +358,14 @@ function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 	return tags;
 }
 
-// What a selector is filed under, which the index is built from each time
-// the rules change.
+// The keys a selector is indexed under. Cached, because the index is rebuilt
+// each time the rules change.
 interface RuleFiling {
 	ancestorBits: Uint32Array | undefined;
 	subjectKey: string | undefined;
 	subjectTag: string | undefined;
-	// The tag or the alternatives, or null when any name could match.
+	// The element names the subject can match, or null if it can match any
+	// name.
 	subjectTags: string[] | null;
 }
 
@@ -387,7 +392,7 @@ export function getRuleFiling(complex: CompiledComplex): RuleFiling {
 	return filing;
 }
 
-// Files the rule at a position, and returns its ancestor bits.
+// Adds the rule at a position to the index, and returns its ancestor bits.
 function fileRule(
 	filed: RuleBuckets,
 	quirks: boolean,
@@ -399,14 +404,14 @@ function fileRule(
 	const host = reachesHost(rule);
 	const filing = getRuleFiling(complex);
 	const bits = pseudo || host || rule.scopes ? undefined : filing.ancestorBits;
-	// A ::slotted() rule styles the element it is tried on, and its
-	// names describe the slot, so it is filed under no name.
+	// A ::slotted() rule is tested against the slotted element, but its names,
+	// ids and classes describe the slot, so it can't be indexed by them.
 	if (isOfSlotted(rule)) {
 		filed.unkeyedPositions.push(position);
 		return bits;
 	}
-	// A :host rule matches through the tree's host, so it is not filed
-	// under the element.
+	// A :host rule matches through the tree's host, so it can't be indexed by
+	// the element's own keys.
 	if (host || isOfPart(rule)) {
 		(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
 			.push(position);
@@ -448,9 +453,9 @@ function fileRule(
 	return bits;
 }
 
-// The index after rules joined the list it was built from: every position
-// moved past the ones that went in before it, and the fresh rules filed.
-// `at` is the old position each fresh rule went in before.
+// Updates the index after new rules are merged into its list. Existing
+// positions are shifted, and the new rules are indexed. `at` holds the old
+// position that each new rule was inserted before.
 export function shiftRuleIndex(
 	index: RuleIndex,
 	merged: ParsedCSSRule[],
@@ -521,11 +526,8 @@ export function getIdValue(element: Element): string | null {
 	return null;
 }
 
-// The rules an element could match, in the order they were parsed, which
-// the cascade's order of appearance relies on.
-// The rules that could match the element, in cascade order: its own,
-// and with a host given, the pseudo-element rules that could match
-// through that host.
+// Returns the rules that could match the element, in cascade order. If a host
+// is given, includes the pseudo-element rules that could match through it.
 export function getCandidateRules(
 	cascade: Cascade,
 	element: Element | null,
@@ -534,8 +536,8 @@ export function getCandidateRules(
 	const subject = (element ?? host)!;
 	const quirks = subject.ownerDocument?.compatMode === "BackCompat";
 	const index = getRuleIndex(cascade, quirks);
-	// The trees that reach the element: its own, the one it hosts, and the
-	// one it is slotted into.
+	// The trees whose rules can reach the element: its own tree, the one it
+	// hosts, and the one it's slotted into.
 	const trees: TreeRules[] = [];
 	if (cascade.trees.size > 0) {
 		for (
@@ -573,7 +575,8 @@ export function getCandidateRules(
 			shape += ` ::${getCandidateKey(host, quirks, buckets.pseudoKeyed)} `;
 		}
 	}
-	// Which of the trees comes first decides between rules that tie.
+	// The order of the trees breaks ties between rules, so it is part of the
+	// key.
 	for (let at = 1; at < trees.length; at++) {
 		shape += trees[at - 1].serial < trees[at].serial ? "<" : ">";
 	}
@@ -619,8 +622,7 @@ export function getCandidateRules(
 			}
 		}
 		const sorted = Array.from(positions.keys());
-		// The trees' rules go among the document's, and among each other's,
-		// in cascade order.
+		// Merge the document's and the trees' rules in cascade order.
 		if (trees.length > 0) {
 			const serial = (at: number): number =>
 				drawn[at] === 0 ? 0 : trees[drawn[at] - 1].serial;
@@ -659,8 +661,9 @@ export function getCandidateRules(
 	return candidates;
 }
 
-// The name, and only the id and classes some rule is filed under, so a
-// table of rows with ids of their own still shares one candidate list.
+// Returns the element's name plus only the ids, classes and attributes that
+// some rule is indexed under, so table rows with unique ids still share a
+// candidate list.
 function getCandidateKey(
 	element: Element,
 	quirks: boolean,
@@ -692,8 +695,8 @@ function getCandidateKey(
 	return key;
 }
 
-// By name, as a page writes a few names many times. A name the map
-// cannot hold is spelled each time.
+// Attribute keys by name, since pages use the same few names many times. Once
+// the map is full, keys for new names are built on each call.
 const attributeKeys = new Map<string, string>();
 
 export function getAttributeKey(localName: string): string {
@@ -755,11 +758,12 @@ function addCandidatePositions(
 	}
 }
 
-// An element's ancestor filter: two bits for the name, id and each class
-// of every ancestor, a shadow tree's host and its own ancestors included,
-// folded to lowercase. A key whose bits are missing is on no ancestor.
-// Folding and shared bits only let more rules through to their selectors.
-// Mutations drop every filter, as they drop what else the cascade holds.
+// An element's ancestor filter is a Bloom filter. It sets two bits for the
+// name, id and each class of every ancestor, including a shadow tree's host
+// and its ancestors, all in lowercase. If a key's bits are missing, no
+// ancestor has it. Lowercasing and collisions can only cause false positives,
+// which the selector itself then rejects. All filters are dropped on
+// mutation, like the cascade's other caches.
 export const FILTER_WORDS = 8;
 
 export function addFilterKey(filter: Uint32Array, key: string): void {
@@ -778,11 +782,11 @@ function hashFilterKey(key: string): number {
 	return hash >>> 0;
 }
 
-// The keys a selector's compounds require of the subject's ancestors: a
-// compound followed by a descendant or child combinator matches an
-// ancestor of the compound after it, and that compound is the subject,
-// one of its ancestors, or a sibling of one, so an ancestor of the
-// subject either way. One followed by a sibling combinator need not be.
+// Returns the ancestor filter bits of the compounds that must match an
+// ancestor of the subject. Those are the compounds followed by a descendant
+// or child combinator: each matches an ancestor of the next compound, which
+// is the subject, one of its ancestors, or a sibling of either. A compound
+// followed by a sibling combinator need not match an ancestor.
 export function getAncestorBits(
 	complex: CompiledComplex,
 ): Uint32Array | undefined {

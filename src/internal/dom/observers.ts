@@ -81,16 +81,16 @@ export interface RegisteredObserver {
 	source: RegisteredObserver | null;
 }
 
-// While this is zero, the three queueing call sites return before
-// walking any ancestors, so an unobserved tree pays nothing.
+// While this is zero, addTransientObservers() and queueMutationRecord()
+// return before walking any ancestors, so an unobserved tree costs nothing.
 let registeredObserverCount = 0;
 
 let mutationObserverMicrotaskQueued = false;
 
 const pendingMutationObservers = new Set<MutationObserver>();
 
-// Held until the observers that would report on them have been notified.
-// The list turns over every checkpoint.
+// Nodes with transient registrations, kept until their observers have been
+// notified.
 const transientNodes: Node[] = [];
 
 // slotchange is signalled here rather than fired. The spec fires it from
@@ -123,10 +123,10 @@ function notifyMutationObservers(): void {
 	for (const observer of notifySet) {
 		notifyObserver(observer);
 	}
-	// What remains carries transient registrations for observers this
-	// checkpoint had nothing to deliver to. Those last until their observer
-	// is next notified. A node whose observer is already queued again stays
-	// here; the rest go back to their observer's own node list.
+	// The remaining nodes have transient registrations for observers that
+	// weren't notified this time. Those last until the observer is next
+	// notified. If the observer is already queued again, the node stays in this
+	// list. Otherwise it moves to the observer's own node list.
 	let write = 0;
 	for (const node of transientNodes) {
 		const list = _(node).registeredObservers;
@@ -161,8 +161,8 @@ function notifyObserver(observer: MutationObserver): void {
 	const observerSlots = _(observer);
 	const records = observerSlots.records;
 	observerSlots.records = [];
-	// A node the observer knew only through a transient registration is
-	// done with once that registration goes.
+	// Remove the observer's transient registrations, then forget nodes it has
+	// no other registration on.
 	const own = (entry: RegisteredObserver) => entry.observer === observer;
 	for (const node of [...observerSlots.nodes]) {
 		removeTransientObservers(node, own);
@@ -195,11 +195,11 @@ function getRegisteredObserverList(node: Node): RegisteredObserver[] {
 	return list;
 }
 
-// One transient entry per source is enough. Two with the same source
-// would report the same mutation to the same observer, and the record
-// queue collapses that anyway. The document's own observer takes none: a
-// tree that has left the document holds no boxes or styles, and the
-// record that inserts it again has it derived whole.
+// Copies the registrations of a removed node's ancestors onto it. One
+// transient entry per source is enough, since a second would report the same
+// mutations to the same observer. The engine's own observer is skipped: a
+// removed tree has no boxes or styles, and they are rebuilt from scratch if
+// it is inserted again.
 export function addTransientObservers(node: Node, parent: Node): void {
 	if (registeredObserverCount === 0) {
 		return;
@@ -273,10 +273,10 @@ interface MutationRecordSlots {
 	attributeName: string | null;
 	attributeNamespace: string | null;
 	oldValue: string | null;
-	// The cascade's revision as of the write, or 0 with no cascade to
-	// count it.
+	// The cascade's revision when the mutation happened, or 0 if there is no
+	// cascade.
 	revision: number;
-	// When, by the clock of a cascade tracing matches under test.
+	// A timestamp from the cascade's trace clock. Only set in tests.
 	tracedAt?: number;
 }
 
@@ -357,8 +357,8 @@ declareSealedRoot(MutationRecord);
 
 export interface MutationObserverSlots {
 	callback: MutationCallback;
-	// Held strongly. Each node's registered observer list holds MutationObserver
-	// observer too, and the cycle is collected once both sides are
+	// Strong references. Each node's registered observer list also refers back
+	// to this observer, and the cycle is collected once both sides are
 	// unreachable.
 	nodes: Set<Node>;
 	records: MutationRecord[];
@@ -368,7 +368,6 @@ export interface MutationObserver {
 	readonly [internals]: MutationObserverSlots;
 }
 
-/** Observes a tree and delivers mutation records. */
 export class MutationObserver implements globalThis.MutationObserver {
 	constructor(callback: MutationCallback) {
 		seal(this, new.target, MutationObserver);
@@ -482,8 +481,8 @@ function normalizeObserverOptions(
 }
 
 /**
- * The document's own observer lets go of what it watches that has left the
- * document. It lives as long as the document does.
+ * Removes the engine's own observer from nodes that have left the document.
+ * Needed because that observer lives as long as the document.
  */
 export function releaseRemovedNodes(document: globalThis.Document): void {
 	const observer = _(document as unknown as Document).extra.engineObserver;
@@ -622,7 +621,7 @@ export function queueTreeMutationRecord(
 	);
 }
 
-/** A record's added nodes, without the NodeList a page reads them as. */
+/** Returns a record's added nodes without creating a NodeList. */
 export function getAddedNodes(
 	record: globalThis.MutationRecord,
 ): readonly globalThis.Node[] {
@@ -630,7 +629,7 @@ export function getAddedNodes(
 		unknown as readonly globalThis.Node[];
 }
 
-/** A record's removed nodes, without the NodeList a page reads them as. */
+/** Returns a record's removed nodes without creating a NodeList. */
 export function getRemovedNodes(
 	record: globalThis.MutationRecord,
 ): readonly globalThis.Node[] {
@@ -655,13 +654,10 @@ function toPixelRect(
 	);
 }
 
-// The content box's size, plus the offset of its top-left corner INSIDE
-// the border box. Deliberately not a rect. `top` and `left` are
-// distances from the border edge, not positions in the document, and
-// calling it a DOMRect would invite exactly the arithmetic (comparing it
-// against a border box, intersecting it with the viewport) that its
-// coordinates cannot support. ResizeObserver reports these four numbers
-// as contentRect, which is where the confusion comes from.
+// The size of the content box, and the offset of its top-left corner from the
+// border box's. Not a DOMRect, because `top` and `left` aren't document
+// positions, so it can't be compared with a border box or intersected with
+// the viewport. ResizeObserver reports these four numbers as contentRect.
 interface ContentBox {
 	width: number;
 	height: number;
@@ -686,8 +682,7 @@ export function observeTarget<TState, TEntry, TOptions>(
 	}
 	getObservers(document).add(observer as unknown as AnyObserver);
 	_(observer).homes.add(document);
-	// Observations are gathered in a frame, and nothing else may be about
-	// to draw one.
+	// Observations are only gathered during a frame, so request one.
 	const attached = getAttachedDocument(document as unknown as Node);
 	if (attached !== undefined) {
 		void _(attached).extra.render();
@@ -768,7 +763,6 @@ export interface ResizeObserverEntry {
 	readonly [internals]: ResizeObserverEntrySlots;
 }
 
-// Its fields are the platform's FrozenArrays and read-only rect.
 export class ResizeObserverEntry {
 	constructor() {
 		seal(this, new.target, ResizeObserverEntry);
@@ -1084,9 +1078,9 @@ const MARGIN_UNITS: Record<string, number> = {
 const MARGIN_COMPONENT =
 	/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|in|cm|mm|q|pt|pc|%)$/i;
 
-// IntersectionObserver's "parse a margin": one to four absolute lengths
-// or percentages, a length in pixels, and the four sides written out as
-// the getter serializes them. Anything else is a SyntaxError.
+// IntersectionObserver's "parse a margin": one to four absolute lengths or
+// percentages. Returns all four sides, with lengths in pixels, as the getter
+// serializes them. Throws a SyntaxError for anything else.
 function checkObserverMargin(margin: string, what: string): string {
 	const parts = margin.trim().split(/\s+/).filter(Boolean);
 	const values = parts.map((part) => {
@@ -1321,11 +1315,11 @@ function applyRootMargin(
 	);
 }
 
-// This is what the spec actually watches. An observation fires when
-// this CHANGES, so a target scrolling through `[0, 0.5, 1]` reports at
-// each step, not once when it starts to intersect. For a target that
-// touches its root: one that only shares an edge has a ratio of zero,
-// which reaches a zero threshold.
+// Returns the number of thresholds the ratio has reached. An observation
+// fires when this changes, so a target scrolling through `[0, 0.5, 1]` is
+// reported at each step, not only when it starts to intersect. Only called
+// for a target that touches its root. One that only shares an edge has a
+// ratio of 0, which reaches a threshold of 0.
 function getThresholdIndex(
 	observer: IntersectionObserver,
 	ratio: number,

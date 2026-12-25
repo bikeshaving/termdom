@@ -58,13 +58,12 @@ export const CAPTURING_PHASE = 1;
 export const AT_TARGET = 2;
 export const BUBBLING_PHASE = 3;
 
-// An event's path is emptied once it is dispatched, and its items, let go
-// of their targets, serve the next dispatch.
+// The path of an event that isn't being dispatched. After a dispatch, its
+// path items are cleared and reused by the next one.
 export const NO_PATH: PathItem[] = Object.freeze([]) as unknown as PathItem[];
 
-// The spec's internal slots and flags, kept in one object behind a module
-// symbol because dispatch is a module function that reads and writes them
-// for every target in the path.
+// The spec's internal slots and flags, in one object because dispatch reads
+// and writes them for every target in the path.
 class EventState {
 	constructor(runtime: boolean) {
 		this.flags = 0;
@@ -126,16 +125,18 @@ function probeRuntimeEvent(
 	}
 }
 
-// Deno's Event constructor writes a toStringTag onto each event, which a
-// read-only one on a subclass's prototype refuses.
+// Whether the runtime's Event constructor writes a toStringTag onto each
+// event, as Deno's does. That fails if a subclass's prototype has a read-only
+// toStringTag.
 const runtimeTagsEvents =
 	probeRuntimeEvent(RuntimeEvent, false) === null &&
 	probeRuntimeEvent(RuntimeEvent, true) !== null;
 
-// "construct": the runtime's constructor builds this DOM's events, which
-// its own dispatchEvent then takes. "untrusted": the same, but it fixes
-// isTrusted to false, so the events the engine fires skip it, as Bun's
-// does. "chain": only the prototypes chain to the runtime's.
+// How this DOM's events relate to the runtime's Event class. "construct":
+// events are built by the runtime's constructor, so its dispatchEvent accepts
+// them. "untrusted": the same, but the runtime (Bun, for example) fixes
+// isTrusted to false, so events fired by the engine skip its constructor.
+// "chain": only the prototype chains to the runtime's.
 type RuntimeEventSupport = "construct" | "untrusted" | "chain" | "none";
 
 function getRuntimeEventSupport(
@@ -294,8 +295,8 @@ function startEvent(
 	}
 }
 
-// lib.dom's Event, less the members dispatch owns, which are typed against
-// this DOM's EventTarget. A type only: an Event's prototype is Object's.
+// lib.dom's Event without the members that dispatch manages, which are typed
+// against this DOM's EventTarget instead.
 interface EventShape
 	extends Omit<
 		globalThis.Event,
@@ -338,9 +339,9 @@ export class Event extends EventBase {
 		return _(this).type;
 	}
 
-	// The members that dispatch owns (the path and the flags listeners set)
-	// come from the state this DOM keeps, or from the runtime's while the
-	// runtime dispatches the event.
+	// The members managed by dispatch (the path and the flags listeners set)
+	// are read from this DOM's state, or from the runtime's event while the
+	// runtime is dispatching it.
 
 	get target(): EventTarget | null {
 		return inRuntimeDispatch(this)
@@ -466,9 +467,10 @@ export class Event extends EventBase {
 
 declareSealedRoot(Event);
 
-// The class a subclass of Event extends: the runtime's same-named class
-// when the runtime builds this DOM's events, so its instances are the
-// runtime's too, and this DOM's Event otherwise.
+// Returns the class an Event subclass should extend. If the runtime builds
+// this DOM's events, that's the runtime's class of the same name, so that
+// instances are also instances of the runtime's class. Otherwise it's this
+// DOM's Event.
 function getEventBase(Runtime: object | undefined): typeof Event {
 	const base = Runtime as typeof globalThis.Event | undefined;
 	return constructsRuntimeEvents &&
@@ -478,16 +480,16 @@ function getEventBase(Runtime: object | undefined): typeof Event {
 		: Event;
 }
 
-// Whether the runtime's class keeps its state in fields of the event's
-// own, as Deno's MessageEvent keeps data and origin, which its constructor
-// would write over the attributes the class here defines, and throw. Only
-// isTrusted is the object's own in every browser.
+// Whether the runtime's class stores state in own properties of the event, as
+// Deno's MessageEvent does for data and origin. Its constructor would then
+// throw when writing over the accessors defined here. In browsers, only
+// isTrusted is an own property.
 function keepsOwnFields(base: typeof globalThis.Event): boolean {
 	try {
 		return Object.getOwnPropertyNames(new base("probe"))
 			.some((name) => name !== "isTrusted");
 	} catch (_err) {
-		// One the runtime cannot make is no base either.
+		// A class that can't be constructed can't be used as a base either.
 		return true;
 	}
 }
@@ -624,8 +626,8 @@ export class CustomEvent<T = any>
 	}
 }
 
-// Service Workers' extendable and fetch events, which a TermDOM dispatches
-// at itself for each load a document asks for.
+// Service Workers' ExtendableEvent and FetchEvent. A TermDOM dispatches a
+// fetch event at itself for each load a document requests.
 export interface ExtendableEventSlots extends EventSlots {
 	// Where waitUntil()'s promises go: the TermDOM that dispatched the
 	// event. Null for an event a program made, which nothing waits on.
@@ -654,8 +656,8 @@ export class ExtendableEvent extends Event {
 	}
 }
 
-// Service Workers section 4.4.1: an event is active while it is dispatched, or
-// while a promise it was given is pending.
+// Service Workers section 4.4.1: an event is active while it is being
+// dispatched, or while a promise passed to it is pending.
 function addLifetimePromise(
 	event: ExtendableEvent,
 	promise: Promise<unknown>,
@@ -692,10 +694,10 @@ export interface CellChangeEvent {
 }
 
 /**
- * The terminal's cell measured at another size, dispatched at the TermDOM:
- * one cell in the terminal's pixels, as measureCell() reports it. A font
- * zoom is the usual cause, and so is the first answer after attach() when
- * it differs from the size assumed until then.
+ * Dispatched at the TermDOM when the measured size of the terminal's cell
+ * changes. The size is of one cell in terminal pixels, as measureCell()
+ * reports it. The usual cause is a font zoom. It also fires after attach(),
+ * if the terminal's first answer differs from the size assumed until then.
  */
 export class CellChangeEvent extends Event {
 	constructor(type: string, init: CellChangeEventInit) {
@@ -730,14 +732,13 @@ export interface HistoryChangeEvent {
 }
 
 /**
- * The page moved to another entry of its own document's history,
- * dispatched at the TermDOM: by pushState() or replaceState(), by
- * following a link to a fragment or setting location.hash, or by a
- * navigation a navigate listener intercepted. A replace changes the
- * current entry; otherwise the page added one after it, and the entries
- * that were ahead of the current one are gone. The state is what
- * history.state now holds, which traverse() takes back. Going back and
- * forward between entries fires none.
+ * Dispatched at the TermDOM when the page adds or replaces an entry in its
+ * document's history: by pushState() or replaceState(), by following a
+ * fragment link or setting location.hash, or by a navigation that a navigate
+ * listener intercepted. A replace changes the current entry. Otherwise a new
+ * entry is added after it, and any entries that were ahead are removed. The
+ * state is the new value of history.state, and can be passed to traverse().
+ * Going back or forward between entries doesn't fire this event.
  *
  * @deprecated Listen for currententrychange at window.navigation, whose
  * entries() are the document's history.
@@ -777,12 +778,12 @@ export interface HistoryTraverseEvent {
 }
 
 /**
- * The page called history.back(), forward() or go() for an entry the
- * document does not have, dispatched at the TermDOM in a task after the
- * call. The delta counts entries from the current one, and 0 asks for a
- * reload no navigate listener intercepted or canceled. The TermDOM goes
- * between the document's own entries itself, so this is an entry before
- * or after them that only the embedder knows, such as another page's.
+ * Dispatched at the TermDOM, in a task after the call, when the page calls
+ * history.back(), forward() or go() for an entry the document doesn't have.
+ * The TermDOM moves between the document's own entries itself, so only the
+ * embedder can handle this one, for example by going to another page. The
+ * delta counts entries from the current one. A delta of 0 requests a reload,
+ * and is only sent if no navigate listener intercepted or canceled it.
  *
  * @deprecated window.navigation keeps the document's entries, and its
  * navigate event announces each reload and traversal.
@@ -822,10 +823,10 @@ export interface FetchEvent {
 }
 
 /**
- * A load the document's markup asks for, dispatched at the TermDOM as a
- * Service Worker's fetch event is at its global scope. A listener answers
- * it with respondWith(), which stops the other listeners. One that calls
- * preventDefault() without answering fails the load.
+ * Dispatched at the TermDOM for each load the document's markup requests,
+ * like a Service Worker's fetch event. A listener answers with respondWith(),
+ * which stops the other listeners. Calling preventDefault() without answering
+ * fails the load.
  */
 export class FetchEvent extends ExtendableEvent {
 	constructor(type: string, init: FetchEventInit) {
@@ -867,9 +868,9 @@ export class FetchEvent extends ExtendableEvent {
 	}
 
 	/**
-	 * Answer the request, during the event. Response.error(), a promise
-	 * that rejects, or a value that is not a Response fails it as a
-	 * network error does.
+	 * Answers the request. Must be called while the event is being dispatched.
+	 * Response.error(), a rejected promise, or a value that isn't a Response
+	 * fails the load with a network error.
 	 */
 	respondWith(response: Response | PromiseLike<Response>): void {
 		if (this.eventPhase === Event.NONE) {
@@ -909,10 +910,10 @@ export interface PTYEmbedEvent {
 }
 
 /**
- * An <embed type="application/x-pty"> starting, dispatched at the TermDOM
- * as a load is in a fetch event. A listener that calls preventDefault()
- * runs the program on `transport`, and the ptyEmbeds option decides the
- * embeds none takes.
+ * Dispatched at the TermDOM when an <embed type="application/x-pty"> starts.
+ * A listener that calls preventDefault() runs the program on `transport`
+ * itself. If none does, the ptyEmbeds option decides whether the program
+ * runs.
  */
 export class PTYEmbedEvent extends ExtendableEvent {
 	constructor(type: string, init: PTYEmbedEventInit) {
@@ -940,9 +941,9 @@ export interface PTYClipboardReadEvent {
 }
 
 /**
- * An embedded program asking for the clipboard, dispatched at its embed.
- * A listener answers with respondWith(), which stops the other
- * listeners. Unanswered, the program is told nothing.
+ * Dispatched at an embed when its program requests the clipboard. A listener
+ * answers with respondWith(), which stops the other listeners. If none
+ * answers, the program gets no reply.
  */
 export class PTYClipboardReadEvent extends Event {
 	constructor(type: string, init?: EventInit) {
@@ -950,7 +951,10 @@ export class PTYClipboardReadEvent extends Event {
 		_(this).answer = null;
 	}
 
-	/** Answer the program, during the event. A rejection tells it nothing. */
+	/**
+	 * Answers the program. Must be called while the event is being dispatched.
+	 * If the promise rejects, the program gets no reply.
+	 */
 	respondWith(text: string | PromiseLike<string>): void {
 		if (this.eventPhase === Event.NONE) {
 			throw domError(
@@ -1022,9 +1026,9 @@ export interface ErrorEvent {
 	readonly [internals]: ErrorEventSlots;
 }
 
-// ErrorEvent and MessageEvent build on this DOM's Event, which builds on
-// the runtime's where it can. Node loads its own two with its fetch, 3 MB
-// a process, the first time either is read.
+// ErrorEvent and MessageEvent extend this DOM's Event instead of the
+// runtime's classes of the same name. In Node, reading either of those loads
+// them together with fetch, which costs 3 MB per process.
 export class ErrorEvent extends Event {
 	constructor(type: string, eventInitDict: ErrorEventInit = {}) {
 		const converted = convertEventInit(arguments.length, type, eventInitDict);
@@ -1101,8 +1105,7 @@ export class PromiseRejectionEvent extends Event {
 	}
 }
 
-// Nothing in a terminal posts one yet, but the interface is a constructor
-// authors can call and createEvent can name, so it is implemented fully.
+// Fired by window.postMessage().
 interface MessageEventSlots<T = any> extends EventSlots {
 	messageData: T;
 	origin: string;
@@ -1322,8 +1325,8 @@ interface StorageEventInit extends EventInit {
 	storageArea?: globalThis.Storage | null;
 }
 
-// There is no storage area in a terminal, but the interface is a
-// constructor authors can call and createEvent can name.
+// The engine never fires one, but authors can construct one or make one with
+// createEvent.
 interface StorageEventSlots extends EventSlots {
 	storageKey: string | null;
 	storageOldValue: string | null;
@@ -1623,7 +1626,7 @@ export interface PathItem {
 const spareItems: PathItem[] = [];
 
 export interface DispatchState {
-	// The booleans below defineFlags holds, as bits.
+	// Stores the booleans below as bits. See defineFlags.
 	flags: number;
 	target: EventTarget | null;
 	relatedTarget: EventTarget | null;
@@ -1807,8 +1810,8 @@ const INIT_MODIFIERS: ReadonlyArray<readonly [
 	["modifierSymbolLock", "SymbolLock"],
 ];
 
-// Events with the same modifiers held share one set of their names, by
-// which of them are held. Nothing changes a set once it is made.
+// Sets of modifier names, keyed by a bitmask of the modifiers held. Events
+// with the same modifiers share a set, so a set must not be changed.
 const modifierSets = new Map<number, ReadonlySet<string>>();
 
 /** The modifier key names an event's init dictionary sets. */
@@ -2109,7 +2112,6 @@ const DOM_KEY_LOCATION_LEFT = 1;
 const DOM_KEY_LOCATION_RIGHT = 2;
 const DOM_KEY_LOCATION_NUMPAD = 3;
 
-/** The key-location constants, installed on the prototype. */
 interface KeyboardEventSlots extends UIEventSlots {
 	key: string;
 	code: string;
@@ -2758,9 +2760,9 @@ defineFlags(ListenerRecord.prototype, [
 	"removed",
 ]);
 
-// Every target starts on this one empty list, frozen since nothing may add
-// to it: most nodes are never listened to, and a list of their own would
-// be one more allocation each.
+// The initial listener list of every target. Most nodes never get a listener,
+// so sharing an empty list avoids an allocation per node. Frozen, so nothing
+// can be added to it.
 const NO_LISTENERS = Object.freeze([]) as unknown as Listener[];
 
 const EventTargetBase = function EventTargetBase(): void {} as unknown as
@@ -2770,11 +2772,10 @@ EventTargetBase.prototype =
 	Object.create(globalThis.EventTarget.prototype) as object;
 
 /**
- * Runs `construct`, whose event target is built onto `target`, an object
- * that exists already, such as a realm's global, rather than a new one.
- * EventTarget's base, which super() reads when it runs, returns `target`
- * for as long as this runs, so the targets made every other time pass
- * through an empty base.
+ * Runs `construct` so that the event target it creates is built onto an
+ * existing object, such as a realm's global. While it runs, EventTarget
+ * extends a base constructor that returns `target`. At other times the base
+ * is an empty function.
  */
 export function constructOnto<T>(target: object, construct: () => T): T {
 	const OntoBase = function EventTargetBase(): object {
@@ -2789,7 +2790,8 @@ export function constructOnto<T>(target: object, construct: () => T): T {
 	}
 }
 
-// How lib.dom types the listeners of an interface with events of its own.
+// Types addEventListener the way lib.dom does for an interface with its own
+// events.
 export interface AddListener<Target, Events> {
 	<K extends keyof Events>(
 		type: K,
@@ -2825,7 +2827,7 @@ export interface HoverListenerCount {
 }
 
 export interface Listener {
-	// The booleans below defineFlags holds, as bits.
+	// Stores the booleans below as bits. See defineFlags.
 	flags: number;
 	type: string;
 	callback: globalThis.EventListenerOrEventListenerObject;
@@ -2844,7 +2846,7 @@ export interface EventTargetSlots {
 	/** The document, for nodes and windows. */
 	document?: Document;
 
-	/** Null until EventTarget target is given an event handler. Most never are. */
+	/** Null until an event handler is set, which is rare. */
 	handlers: Map<string, EventHandlerRecord> | null;
 	_getTheParent: Step<EventTarget["_getTheParent"]>;
 	_hasActivationBehavior: Step<EventTarget["_hasActivationBehavior"]>;
@@ -2977,8 +2979,8 @@ export interface SealedAbortSignalSlots extends EventTargetSlots {
 	aborted: boolean;
 	abortReason: unknown;
 	abortAlgorithms: Array<() => void>;
-	// AbortSignal.any()'s signals. A source holds its dependents until it
-	// aborts, which lets go of them.
+	// Used by AbortSignal.any(). A source keeps its dependents alive until it
+	// aborts.
 	dependentSignals: Set<SealedAbortSignal>;
 	sourceSignals: Set<SealedAbortSignal> | null;
 }
@@ -3027,14 +3029,13 @@ export class SealedAbortSignal extends EventTarget {
 		const timer = setTimeout(() => {
 			signalAbort(signal, domError("TimeoutError", "The signal timed out"));
 		}, delay);
-		// A timeout keeps nothing running, as a browser's does not keep its
-		// page open.
+		// Don't keep the process alive for a pending timeout.
 		(timer as {unref?(): void}).unref?.();
 		return signal;
 	}
 
-	// DOM section 3.2: a dependent signal follows its sources' own sources, so a
-	// chain of any() calls never grows.
+	// DOM section 3.2: a dependent signal subscribes to its sources' own
+	// sources, so chained any() calls don't form a chain of signals.
 	static any(signals: Iterable<SealedAbortSignal>): SealedAbortSignal {
 		const sources = [...signals];
 		for (const source of sources) {
@@ -3200,7 +3201,9 @@ function flattenMore(
 	capture: boolean;
 	once: boolean;
 
-	/** Null until the type and target decide it, which the spec defers. */
+	/**
+	 * Null if not given. The default then depends on the event type and target.
+	 */
 	passive: boolean | null;
 	signal: SealedAbortSignal | null;
 } {
@@ -3273,9 +3276,8 @@ function toEventListener(
 	throw new TypeError("An event listener must be an object or a function");
 }
 
-// Scroll-blocking event types are passive by default at the roots a page
-// scrolls through, so a listener there cannot cancel a scroll it only
-// meant to observe.
+// Listeners for scroll-blocking events are passive by default on the window,
+// document, root element and body, so they can't block scrolling by accident.
 function getDefaultPassiveValue(type: string, target: EventTarget): boolean {
 	if (
 		type !== "touchstart" &&
@@ -3321,7 +3323,8 @@ export function removeListener(
 	}
 }
 
-// Walk out of any shadow trees the other object cannot see into.
+// Replaces a target inside a shadow tree with its host, repeatedly, until the
+// other object can see it.
 export function retarget(
 	object: EventTarget | null,
 	against: EventTarget,
@@ -3335,10 +3338,9 @@ export function retarget(
 		if (!isShadowRoot(root)) {
 			return current;
 		}
-		// Uses shadow-including ancestry. A tree the other object reaches
-		// through its own host is one it can see into, so a related target
-		// inside a nested shadow tree is not retargeted for a listener in the
-		// tree above.
+		// Uses shadow-including ancestry. If `against` is inside the target's
+		// tree, even in a nested shadow tree, it can see the target, so there's
+		// nothing to retarget.
 		if (isNode(against) && isShadowIncludingInclusiveAncestor(root, against)) {
 			return current;
 		}
@@ -3390,16 +3392,16 @@ function recyclePath(path: PathItem[]): void {
 	}
 }
 
-// The one place an event's trust is decided. dispatchEvent() is never
-// trusted. dispatchAsUserAgent() and dispatch() below (the spec's "fire an
-// event") are always trusted.
+// Dispatches an event for dispatchEvent(), which passes `trusted` as false,
+// or for dispatchAsUserAgent(), which passes true. dispatch() below (the
+// spec's "fire an event") is trusted by default.
 function dispatchFromOutside(
 	target: EventTarget,
 	event: Event,
 	trusted: boolean,
 ): boolean {
-	// Brand-checked, as a browser's binding is: only this DOM's events, not
-	// the runtime's.
+	// Only this DOM's events have slots. An event of the runtime's is copied
+	// and the copy is dispatched.
 	const state = isSealed(event) ? _(event).state : undefined;
 	if (state === undefined) {
 		const given: unknown = event;
@@ -3445,7 +3447,7 @@ function dispatchRuntimeEvent(
 	return result;
 }
 
-// Pressing a bare modifier key is not a request for anything.
+// Pressing only a modifier key doesn't activate the document.
 const BARE_MODIFIER_KEYS = new Set([
 	"Alt",
 	"AltGraph",
@@ -3463,9 +3465,9 @@ const BARE_MODIFIER_KEYS = new Set([
 	"SymbolLock",
 ]);
 
-// Events that represent the user asking for something, as opposed to
-// something happening to them. The list is the spec's. A paste's default
-// action forwards the text as a beforeinput, so that counts too.
+// Whether an event is an activation triggering input event. The list is the
+// spec's, plus paste and the beforeinput that a paste's default action fires
+// with the text.
 function isActivationTriggering(
 	event: {type: string; key?: string; inputType?: string},
 ): boolean {
@@ -3511,8 +3513,8 @@ function getActivationDocument(target: EventTarget): Document | null {
 
 /**
  * Whether an activation-triggering event is being dispatched right now.
- * The clipboard asks this narrower question on purpose: a write to the
- * user's own clipboard happens inside the gesture or not at all.
+ * Stricter than transient activation: the clipboard uses it to only allow
+ * writes during the user's gesture.
  */
 export function isUserActive(document: Document): boolean {
 	return (_(document).extra.activationDepth ?? 0) > 0;
@@ -3558,12 +3560,12 @@ export function dispatchAsUserAgent(
 	}
 }
 
-// Builds the path once, from the target outward, then walks it twice:
-// capture in, bubble out. A struct with a shadow-adjusted target is a
-// target of this dispatch and is walked both ways whether or not the
-// event bubbles. The spec's legacy target override flag (HTML's load
-// event) has no use here. Trusted unless the caller says otherwise;
-// click() fires a synthetic, untrusted pointer event.
+// Dispatches an event. Builds the path once, from the target outward, then
+// walks it for the capture and bubble phases. A path item with a
+// shadow-adjusted target is a target of the event, so its listeners run in
+// both phases even if the event doesn't bubble. The spec's legacy target
+// override flag (for HTML's load event) isn't implemented. Trusted by
+// default. click() passes false for its synthetic pointer event.
 export function dispatch(
 	target: EventTarget,
 	event: Event,
@@ -3607,8 +3609,9 @@ export function dispatch(
 				slottable = parent as Node;
 			}
 			relatedTarget = retarget(state.relatedTarget, parent);
-			// A window, or a node in the target's own tree, joins the path as
-			// it is. Only a parent past a shadow boundary becomes the target.
+			// A window, or a node in the target's own tree or an enclosed one, is
+			// added without a target. A parent outside the target's shadow tree
+			// becomes the new target.
 			if (
 				!isNode(parent) ||
 				(isNode(eventTarget) &&
@@ -3699,8 +3702,8 @@ export function dispatch(
 	recyclePath(path);
 	protectClipboardData(event);
 	if (exchange !== null) {
-		// The exchange's listeners get the original targets; the retargeted
-		// values invokeListeners left return once they've run.
+		// The exchange's listeners get the original targets. The retargeted
+		// values are restored after they run.
 		const retargetedTarget = state.target;
 		const retargetedRelatedTarget = state.relatedTarget;
 		state.target = target;
@@ -3721,8 +3724,9 @@ function isShadowRootTarget(target: EventTarget | null): boolean {
 	return isNode(target) && isShadowRoot(getRoot(target));
 }
 
-// The event's target is the nearest target at or before this struct, so
-// a listener on an ancestor sees the node the event was dispatched at.
+// Sets the event's target to the nearest adjusted target at or before this
+// path item, so a listener on an ancestor sees the node the event was
+// dispatched at. Then runs the item's listeners.
 function invokeListeners(
 	event: Event,
 	index: number,
@@ -3742,8 +3746,8 @@ function invokeListeners(
 		return;
 	}
 	state.currentTarget = struct.invocationTarget;
-	// The list as it was when the event got here, so a listener added
-	// during it does not hear it. A target with none has nothing to copy.
+	// Copy the list, so a listener added during dispatch isn't called. An empty
+	// list needs no copy.
 	const own = _(struct.invocationTarget).listeners;
 	if (own.length === 0) {
 		return;
@@ -3762,9 +3766,8 @@ function invokeListeners(
 	}
 }
 
-// Returns whether anything was listening for this type at all. If a
-// target had no listener, a trusted event is dispatched to it again under
-// its legacy type.
+// Runs the matching listeners. Returns whether there were any for this type.
+// If not, the caller dispatches a trusted event again under its legacy type.
 function innerInvoke(
 	event: Event,
 	listeners: Listener[],
@@ -3822,10 +3825,10 @@ function innerInvoke(
 	return found;
 }
 
-// The window whose `event` a listener sees: its own realm's, or for a
-// listener made in the engine's realm, the window of the target's
-// document, or of the document bare constructors make nodes in when the
-// target has none.
+// Returns the window whose `event` property is set while a listener runs.
+// That is the window of the listener's realm. For a listener created in the
+// engine's realm, it's the window of the target's document, or of the ambient
+// document if the target has none.
 function getListenerWindow(
 	callback: unknown,
 	target: EventTarget,
@@ -3879,11 +3882,10 @@ function callListener(
 	callInRealm(handleEvent as (event: Event) => void, callback, event);
 }
 
-// HTML's "report an exception": the document's window hears an error
-// event first, and a handler that cancels it has handled the error. An
-// unhandled one goes to the engine rendering the document, which owns
-// the terminal the runtime would otherwise print over. With no engine,
-// the runtime reports it.
+// HTML's "report an exception". Fires an error event at the document's window
+// first, and stops if a handler cancels it. Otherwise the error goes to the
+// engine rendering the document, because the runtime would print over its
+// terminal. With no engine, the runtime reports it.
 export function reportError(
 	error: unknown,
 	document: Document | null = null,
@@ -3909,9 +3911,9 @@ export function reportError(
 			return;
 		}
 	}
-	// A document no engine renders, one a page made with DOMParser or
-	// createHTMLDocument, reports to the engine of the window whose script
-	// made it, as a browser's console is that window's.
+	// A document that isn't rendered, such as one made with DOMParser or
+	// createHTMLDocument, reports to the engine of the window whose script is
+	// running.
 	const ambient = getAmbientDocument();
 	const attached =
 		(document === null ? undefined : getAttachedDocument(document)) ??
@@ -3971,8 +3973,8 @@ export class ToggleEvent extends Event {
 		return _(this).newState;
 	}
 
-	// Seen from a listener, as HTML specifies: an invoker inside a shadow
-	// tree the listener cannot see into is its host.
+	// Retargeted per HTML: if the invoker is in a shadow tree the listener
+	// can't see into, this returns its host.
 	get source(): Element | null {
 		return retarget(
 			_(this).source,

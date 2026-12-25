@@ -12,8 +12,8 @@ import {domError} from "./errors.ts";
 // `effectAllowed` and `setDragImage()` exist, return what the interface
 // specifies, and do nothing.
 
-// The platform's two shorthands map to the media types they stand for,
-// so `"TEXT/Plain "` and `"text"` name the same entry.
+// Converts a format name to a lowercase media type. `text` and `url` are
+// legacy shorthands, so `"TEXT/Plain "` and `"text"` name the same entry.
 function normalizeTransferFormat(format: unknown): string {
 	const name = String(format).trim().toLowerCase();
 	if (name === "text") {
@@ -28,7 +28,7 @@ function normalizeTransferFormat(format: unknown): string {
 /** The brand used to construct an interface that declares no constructor. */
 const kInternalConstruction = Symbol("internal construction");
 
-/** Give `target` the indexed properties `values`, in place of `count`. */
+/** Replaces the first `count` index properties of `target` with `values`. */
 function setIndexedValues(
 	target: object,
 	count: number,

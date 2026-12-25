@@ -18,8 +18,8 @@ import {getCellSize} from "../units.ts";
 // unknown does not match.
 type MediaResult = boolean | null;
 
-// Only `all` and `screen` name this screen, so `print`, `speech` and
-// the deprecated types match nothing.
+// Only `all` and `screen` match. `print`, `speech` and the deprecated types
+// don't.
 export function mediaQueryNodeMatches(
 	cascade: Cascade,
 	query: CSSTree.MediaQueryNode,
@@ -92,8 +92,7 @@ function mediaOperandMatches(
 
 type MediaRangeKind = "length" | "height" | "ratio" | "resolution" | "integer";
 
-// The terminal's, for a document a TermDOM draws.
-// The documents whose embedder asked for reduced motion.
+// Documents whose embedder requested reduced motion.
 export const reducedMotionDocuments = new WeakSet<globalThis.Document>();
 
 export function getColorScheme(
@@ -102,7 +101,7 @@ export function getColorScheme(
 	return getDocumentExchange(document)?.colorScheme ?? "dark";
 }
 
-// What a range feature measures on this terminal. Its px are cells.
+// The current value of each range feature. Lengths are in CSS pixels.
 const MEDIA_RANGE_FEATURES: Record<
 	string,
 	{kind: MediaRangeKind; value(window: Window): number}
@@ -120,8 +119,8 @@ const MEDIA_RANGE_FEATURES: Record<
 		value: (window) => window.screen.width / window.screen.height,
 	},
 	resolution: {kind: "resolution", value: (window) => window.devicePixelRatio},
-	// A palette's entries are full RGB, so an indexed terminal still has 8
-	// bits a component; what tells it apart is the size of its index.
+	// Palette entries are full RGB, so an indexed terminal still has 8 bits per
+	// component. Such a terminal is detected with `color-index` instead.
 	color: {kind: "integer", value: () => 8},
 	"color-index": {
 		kind: "integer",
@@ -132,10 +131,9 @@ const MEDIA_RANGE_FEATURES: Record<
 };
 Object.setPrototypeOf(MEDIA_RANGE_FEATURES, null);
 
-// What a discrete feature is on this terminal, among the values its
-// grammar allows. `falsy` is the value the boolean context reads as
-// false. A terminal reports the pointer it has, and no preference a
-// person has not given it.
+// The values each discrete feature allows, and its current value. `falsy` is
+// the value that is false in a boolean context. Preferences the terminal
+// can't report are `no-preference`.
 const MEDIA_DISCRETE_FEATURES: Record<
 	string,
 	{values: readonly string[]; falsy?: string; value(window: Window): string}
@@ -214,8 +212,8 @@ const MEDIA_DISCRETE_FEATURES: Record<
 		falsy: "none",
 		value: () => "none",
 	},
-	// Light unless the terminal's background is dark, which a person
-	// chose when they chose it.
+	// The embedder's colorScheme option, or the terminal's reported scheme.
+	// Dark if neither is known.
 	"prefers-color-scheme": {
 		values: ["light", "dark"],
 		value: (window) => getColorScheme(window.document),
@@ -380,8 +378,8 @@ function mediaFeatureMatches(
 			: "";
 		return discrete.values.includes(wanted) ? wanted === actual : null;
 	}
-	// A terminal draws on a cell grid, but its px are those cells, so it
-	// is the bitmap device the rest of CSS already measures.
+	// `grid` is always 0. A terminal is a grid of cells, but the page's px
+	// lengths work on it as on a bitmap device.
 	if (name === "grid") {
 		if (value === null) {
 			return false;

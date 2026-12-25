@@ -31,9 +31,10 @@ export function *shadowIncludingInclusiveDescendants(
 	}
 }
 
-// One walk, read as it goes, as the steps run for each node can change
-// what comes after it. A generator for each node would make one per node
-// and pass each node up through all of them.
+// Finds each node lazily, because the caller's steps for one node can change
+// what comes after it. A single loop avoids a recursive generator, which
+// would create one generator per node and pass each node up through all of
+// them.
 export function *shadowIncludingInclusiveDescendantSlots(
 	node: Slots<Node>,
 ): Generator<Slots<Node>> {
@@ -46,8 +47,9 @@ export function *shadowIncludingInclusiveDescendantSlots(
 	}
 }
 
-// After a node: its shadow root, then its children, then what follows it.
-// A shadow root walked to the end goes on to its host's children.
+// Returns the node after this one: its shadow root, its first child, or
+// whatever follows it. After the last node of a shadow tree come the host's
+// children.
 function nextShadowIncluding(
 	node: Slots<Node>,
 	root: Slots<Node>,
@@ -256,9 +258,8 @@ function traverseIterator(
 			}
 		}
 		if (filterNode(iteratorSlots, node as Node) === FILTER_ACCEPT) {
-			// A filter that removed the node it was filtering leaves the
-			// reference where the pre-removing steps put it. A node outside the
-			// root can never be the reference.
+			// If the filter removed the node, keep the reference the pre-removing
+			// steps set, because it can't be a node outside the root.
 			if (isInclusiveAncestor(iteratorSlots.root, node as Node)) {
 				iteratorSlots.reference = node as Node;
 				iteratorSlots.pointerBefore = before;

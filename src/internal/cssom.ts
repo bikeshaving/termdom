@@ -234,10 +234,11 @@ import {cellsFromPx, getCellSize, pxFromCells, UNIT_CELL} from "./units.ts";
 import {UA_CONTROL_STYLES, UA_STYLES} from "./useragent.ts";
 import {isInRealm, runInRealm, seal, windowMember} from "./webidl.ts";
 
-// Per-element defaults that are STATE, not stylesheet: the fullscreen
-// element's viewport block, a select sized to its widest option label so
-// the text control never jumps, the size attribute driving an input's width.
-// Everything expressible as CSS lives in UA_STYLES.
+// Per-element defaults that depend on state, so they can't be in a
+// stylesheet: the fullscreen element's viewport block, a select sized to its
+// widest option label so the control never changes width, and an input's
+// width from its size attribute. Everything expressible as CSS is in
+// UA_STYLES.
 export function getElementDefaults(
 	element: Element,
 ): Record<string, string> | undefined {
@@ -280,10 +281,9 @@ export function getElementDefaults(
 		) {
 			return undefined;
 		}
-		// A text input's width is attribute state: size columns when the
-		// attribute is set, the spec's 20 otherwise. It lives here rather than
-		// in the sheet so the attribute can override the default without a
-		// width the sheet cannot express (there is no attr() length).
+		// A text input's width comes from its size attribute, or the spec's
+		// default of 20 columns. It is set here because the sheet can't express
+		// it (there is no attr() length).
 		const size = parseInt(getAttributeValue(input, "size") ?? "", 10);
 		return {width: `${Number.isFinite(size) && size > 0 ? size : 20}ch`};
 	}
@@ -323,7 +323,8 @@ function getInitialStyle(element: Element | null, property: string): string {
 	return getInitialValueFor(element, property);
 }
 
-// A cell's height is the medium font size: one line of text is one row.
+// The initial font-size is a cell's height, since one line of text is one
+// row.
 function getInitialValueFor(node: Node | null, property: string): string {
 	return property === "font-size"
 		? `${getCellSize(node).height}px`
@@ -331,8 +332,8 @@ function getInitialValueFor(node: Node | null, property: string): string {
 }
 
 /**
- * A length the engine reads, in whole cells along its axis. A percentage
- * stays one, for the caller to resolve against a basis in cells.
+ * Converts a length to whole cells along its axis. A percentage is returned
+ * unchanged, for the caller to resolve against a basis in cells.
  */
 export function toCellLength(
 	value: CSSValues.UnitValue,
@@ -348,8 +349,8 @@ export function toCellLength(
 		: value;
 }
 
-// A border a terminal draws is a line of glyphs, so a border that is
-// there at all is at least one cell.
+// Converts a border width to cells. A terminal draws a border as a line of
+// glyphs, so any nonzero width is at least one cell.
 export function toCellBorder(
 	value: CSSValues.UnitValue,
 	vertical: boolean,
@@ -364,13 +365,13 @@ export function toCellBorder(
 		: Math.max(1, Math.round(cellsFromPx(value, vertical, node)));
 }
 
-// No terminal is wider than this, and every tab pads out to its stop in
-// spaces, so a bigger value only buys work.
+// No terminal is wider than this, and every tab is padded to its stop with
+// spaces, so a larger value only adds work.
 const MAX_TAB_SIZE = 256;
 
 /**
- * How many cells a tab stop spans: a count of spaces, each a cell, or a
- * length measured across. 8 where the value is neither.
+ * Returns the width of a tab stop in cells, from a count of spaces or a
+ * horizontal length. Returns 8 if the value is neither.
  */
 export function getTabSize(element: Element | null): number {
 	if (element === null) {
@@ -386,23 +387,25 @@ export function getTabSize(element: Element | null): number {
 		: 8;
 }
 
-/** A length in whole cells, an exact half rounding toward zero. */
+/**
+ * Rounds a length to whole cells, with an exact half rounding toward zero.
+ */
 export function toWholeCells(cells: number): number {
 	return Math.sign(cells) * Math.ceil(Math.abs(cells) - 0.5);
 }
 
-// The `medium` border width, in CSS pixels. A wider negative margin moves
-// a box, where one this thin lays its border on the next.
+// The `medium` border width, in CSS pixels. A negative margin up to this size
+// is treated as overlapping two borders. A larger one just moves the box.
 const MAX_OVERLAP_MARGIN = 3;
 
 type Edge = "top" | "right" | "bottom" | "left";
 
 /**
- * An element's margins in cells, or what toCellLength gives a side it
- * cannot resolve yet. A vertical margin is whole rows, so the same margin
- * draws the same gap. A page lays one border over another with a negative
- * margin the border's width, so where a thin border is a cell, such a
- * margin is one too.
+ * Returns an element's margins in cells, or toCellLength's result for a side
+ * that can't be resolved yet. Vertical margins are rounded to whole rows, so
+ * equal margins draw equal gaps. Pages overlap two borders with a negative
+ * margin of the border's width, so where a thin border takes a cell, such a
+ * margin is also one cell.
  */
 export function getCellMargins(
 	element: Element,
@@ -442,8 +445,8 @@ function readMargin(
 	return vertical && typeof margin === "number" ? toWholeCells(margin) : margin;
 }
 
-// Whether a box's height is set, by itself or by a flex row of a set
-// height that stretches it.
+// Whether a box has a definite height, either its own or from being stretched
+// by a flex row with a set height.
 function hasDefiniteRows(element: Element): boolean {
 	if (typeof getCellBlockSize(element, "height") === "number") {
 		return true;
@@ -464,13 +467,13 @@ function hasDefiniteRows(element: Element): boolean {
 }
 
 /**
- * Whether a box lays its padding on `edge` into the row of the thin
- * border its parent has there. The border is a row where the page
- * counted it as a pixel, so in a parent of a set height the box would
- * overflow by that row, as GitHub's sign-up field drew its text on its
- * wrapper's bottom border. With a row of padding of its own on that
- * side, the box and the border share the row, and the parent strokes
- * the border again over what the box left blank there.
+ * Whether a box's padding on `edge` shares a row with its parent's thin
+ * border on that side. The page counted the border as a pixel but it takes a
+ * row, so in a parent with a set height the box would overflow by that row.
+ * GitHub's sign-up field drew its text on its wrapper's bottom border this
+ * way. If the box has at least a row of padding on that side, it shares the
+ * border's row, and the parent strokes the border again over the cells the
+ * box left blank.
  */
 export function sharesBorderRow(
 	element: Element,
@@ -501,8 +504,8 @@ export function sharesBorderRow(
 	) {
 		return false;
 	}
-	// Every item of a flex row meets its top and bottom. Otherwise only
-	// the first box meets the top, and the last the bottom.
+	// In a flex row, every item touches the top and bottom edges. Otherwise
+	// only the first box touches the top and only the last touches the bottom.
 	const display = getComputedValue(parent, "display");
 	if (
 		/flex/.test(display) &&
@@ -522,7 +525,7 @@ export function sharesBorderRow(
 	return true;
 }
 
-/** A vertical size in whole rows, as a vertical margin is. */
+/** Returns a vertical size, rounded to whole rows as vertical margins are. */
 export function getCellBlockSize(
 	element: Element,
 	property: "height" | "min-height" | "max-height",
@@ -536,9 +539,9 @@ export function getCellBlockSize(
 }
 
 /**
- * The rows a border-box takes to show one row between its thin top and
- * bottom borders, which are rows where the page counted them as a pixel
- * each. 0 for a box with neither.
+ * Returns the rows a border-box needs to show one row of content between its
+ * thin top and bottom borders, which take a row each where the page counted a
+ * pixel. Returns 0 if neither border is thin.
  */
 export function getThinBorderFloor(element: Element): number {
 	if (getCellSize(element).height === 1) {
@@ -563,9 +566,9 @@ export function getThinBorderFloor(element: Element): number {
 }
 
 /**
- * An element's padding in cells, or what toCellLength gives a side it
- * cannot resolve yet. Equal opposite sides stay equal: each is a whole
- * number of cells, an exact half rounding down.
+ * Returns an element's padding in cells, or toCellLength's result for a side
+ * that can't be resolved yet. Equal opposite sides are rounded to whole
+ * cells, with an exact half rounding down, so they stay equal.
  */
 export function getCellPadding(
 	element: Element,
@@ -597,8 +600,8 @@ function readPadding(
 	);
 }
 
-// Under half a cell, where a cell is measured in pixels: a cell only for
-// its line to show.
+// Whether a length is under half a cell where cells are measured in pixels. A
+// border this thin takes a cell only so its line can be drawn.
 function isThinBorder(px: number, vertical: boolean, node: Node): boolean {
 	const cell = getCellSize(node);
 	return (
@@ -613,7 +616,7 @@ function readBorderEdge(
 	vertical: boolean,
 ): {cells: number; thin: boolean} {
 	// The used width is 0 when the side's style is none or hidden
-	// (css-backgrounds §3.3). `border-style: none` must release the space.
+	// (css-backgrounds §3.3), so `border-style: none` must take no space.
 	const style = getComputedValue(element, `border-${edge}-style`);
 	if (!style || style === "none" || style === "hidden") {
 		return {cells: 0, thin: false};
@@ -625,7 +628,7 @@ function readBorderEdge(
 		return {cells: 0, thin: false};
 	}
 	const thin = isThinBorder(px, vertical, element);
-	// A thin border with no line to show takes no cells.
+	// A thin transparent border has no line to draw, so it takes no cells.
 	if (
 		thin &&
 		CSSValues.isTransparentColor(
@@ -637,7 +640,9 @@ function readBorderEdge(
 	return {cells: toCellBorder(px, vertical, element) as number, thin};
 }
 
-/** An element's border widths in cells, 0 for a side that has none. */
+/**
+ * Returns an element's border widths in cells, 0 for a side with no border.
+ */
 export function getCellBorderWidths(element: Element): Record<Edge, number> {
 	return {
 		top: readBorderEdge(element, "top", true).cells,
@@ -647,29 +652,28 @@ export function getCellBorderWidths(element: Element): Record<Edge, number> {
 	};
 }
 
-// The entry point for every read of the cascade from a node, including
-// reads deep inside the cascade itself that have no Cascade in
-// hand.
+// Each document's cascade, used by every read that starts from a node,
+// including reads inside the cascade that have no Cascade at hand.
 const documentCascades = new WeakMap<object, Cascade>();
 
 /**
- * Computed values a reader takes together, typed as it uses them. A group
- * is read once for all the elements that share resolved values and held
- * once for all that come out alike, so two alike are one object, frozen.
- * `read` reads the element's shared values and what is the same across
- * its document, such as the cell size: never a value the element keeps
- * its own, and never another element.
+ * Computed values that a reader uses together, in the types it needs. A group
+ * is read once for all elements that share resolved values. Equal results are
+ * interned as one frozen object. `read` may only read the element's shared
+ * values and things that are the same across its document, such as the cell
+ * size. It may not read a value kept per element, or another element.
  */
 export interface StyleGroup<T extends object> {
 	readonly name: string;
 	read(element: Element): T;
 }
 
-// A group read is recorded as one read, by the group it is.
+// The prefix that marks a logged read as a whole group rather than one
+// property.
 const GROUP_READ = "group:";
 const styleGroups = new Map<string, StyleGroup<object>>();
-// Each group's read, made once: every measure that reads the group keeps
-// it among its reads.
+// Each group's log key, built once because every measurement that reads the
+// group stores it.
 const groupReads = new Map<StyleGroup<object>, string>();
 
 function getGroupRead(group: StyleGroup<object>): string {
@@ -683,23 +687,24 @@ function getGroupRead(group: StyleGroup<object>): string {
 }
 
 const internedGroups = new Map<StyleGroup<object>, Map<string, object>>();
-// How many values are being resolved, one inside another, at the moment.
+// How many value resolutions are currently nested.
 let valueDepth = 0;
 const groupIds = new WeakMap<object, string>();
 let nextGroupId = 0;
 
 /**
- * Every style value read while a log is active: the element, what was
- * read, and the value, in turn. A computation that caches its result
- * records what it read, and is invalidated when any of it reads
- * differently. Reads come in runs on one element, so a read already in
- * the element's run takes the new value.
+ * Every style value read while a log is active, as repeating element, read
+ * and value entries. A computation that caches its result logs what it read,
+ * and is invalidated when any of those reads returns a different value. Reads
+ * come in runs on one element, so a repeated read within a run updates its
+ * value in place.
  */
 export interface StyleReadLog {
-	// Null for a log that records nothing.
+	// Null if the log records nothing.
 	reads: Array<Element | string> | null;
 	runStart: number;
-	// A shared group's element, whose own values the group may not read.
+	// The element a shared group is being read for. The group may not read
+	// values kept per element.
 	sharedElement: Element | null;
 	sharedDepth: number;
 	sharedGroup: string;
@@ -741,8 +746,8 @@ function noteStyleRead(element: Element, read: string, value: string): void {
 	if (log === null) {
 		return;
 	}
-	// What resolving the element's values reads, of its parent or of its
-	// children, is theirs to read. The group's own reads are the element's.
+	// Only the group's own reads are checked. Reads made while resolving the
+	// element's values, such as those of its parent or children, are allowed.
 	if (
 		log.sharedElement === element &&
 		valueDepth === log.sharedDepth &&
@@ -802,7 +807,7 @@ function readStyleGroup<T extends object>(
 	return value;
 }
 
-// A pseudo-element node's groups are read from its host's declaration for
+// A pseudo-element node's groups are stored with its host's declaration for
 // it, whose resolved values are replaced when they go stale.
 function readPseudoGroup<T extends object>(
 	host: Element,
@@ -829,10 +834,10 @@ function readPseudoGroup<T extends object>(
 }
 
 /**
- * Values an element's rules give a pseudo-element it has no node for,
- * such as `::highlight(name)`, read together. The group is held with
- * the element's declaration for that pseudo-element, and read again
- * when its values are replaced.
+ * Values an element's rules give a pseudo-element that has no node, such as
+ * `::highlight(name)`, read together. The group is stored with the element's
+ * declaration for that pseudo-element, and read again when that declaration's
+ * values are replaced.
  */
 export interface PseudoStyleGroup<T extends object> {
 	readonly name: string;
@@ -846,7 +851,7 @@ export function getPseudoStyleGroup<T extends object>(
 	group: PseudoStyleGroup<T>,
 ): T {
 	parseStylesheetsIfStale(cascade);
-	// Read under a recorder, each value is recorded as its own read.
+	// While a log is active, each value is logged as its own read.
 	if (readLog !== null || cascade.activeTransitions.size > 0) {
 		return group.read(cascade, element, pseudoElement);
 	}
@@ -903,8 +908,8 @@ function readSharedGroup<T extends object>(
 	});
 }
 
-// Fields alike when they serialize alike, with NaN, the infinities and
-// undefined spelled as no string can be.
+// Groups with the same JSON are equal. NaN, infinities and undefined are
+// encoded as objects, so they can't collide with a string.
 function getGroupKey(group: object): string {
 	return JSON.stringify(group, spellUnserializable);
 }
@@ -953,7 +958,7 @@ function getGroupId(group: object): string {
 	return id;
 }
 
-/** The element's style key, as its document's cascade gives it. */
+/** Returns the element's style key from its document's cascade. */
 export function getStyleKey(element: Element): object | null {
 	const document = getOwnerDocument(element);
 	const cascade = document ? documentCascades.get(document) : undefined;
@@ -966,16 +971,16 @@ const BOX_MODEL: StyleGroup<CSSValues.BoxModel> = {
 };
 
 /**
- * An element's margins, borders and padding, in cells. Shared and frozen,
- * so a caller copies it to change it.
+ * Returns an element's margins, borders and padding in cells. The result is
+ * shared and frozen, so copy it before changing it.
  */
 export function getBoxModel(element: Element): CSSValues.BoxModel {
 	return getStyleGroup(element, BOX_MODEL);
 }
 
 function readBoxModel(element: Element): CSSValues.BoxModel {
-	// The engine's own read: the cascade's declaration directly, without
-	// the author path's resolved-value work.
+	// Reads the cascade's declaration directly, without the resolved-value work
+	// done for author reads.
 	const length = (property: string, vertical: boolean, signed = false) =>
 		toCellLength(
 			signed
@@ -1026,8 +1031,8 @@ function readBoxModel(element: Element): CSSValues.BoxModel {
 	};
 }
 
-// What list-style-type spells, quoted the way a content value is
-// written. Null outside a list.
+// Returns the default marker for the element's list-style-type, quoted like a
+// content value. Returns null outside a list.
 function getDefaultMarkerContent(hostElement: Element): string | null {
 	const marker = getDefaultMarker(hostElement);
 	return marker === null ? null : `"${marker}"`;
@@ -1042,9 +1047,9 @@ function getDefaultMarker(hostElement: Element): string | null {
 	return marker ? CSSValues.withMarkerSeparator(marker) : null;
 }
 
-// What a list numbers: an li, or anything an author styled as one. A
-// parent of any kind can hold them; ol's start and reversed read as
-// absent on any other.
+// Whether a list numbers this element: an li, or anything styled as a list
+// item. The parent can be any element, though `start` and `reversed` are
+// normally only set on an ol.
 function isListItem(element: Element): boolean {
 	return (
 		(getLocalName(element) === "li" &&
@@ -1058,10 +1063,10 @@ interface ListNumbering {
 	ordinals: Map<Element, number>;
 }
 
-// A list's items and their numbers are worked out once and kept until
-// something in the list changes, since every item asks for its own.
-// `<ol start>` sets where counting begins, `<ol reversed>` counts down,
-// and a `<li value>` resets the counter mid-list and carries forward.
+// Returns a list's items and their numbers, cached until something in the
+// list changes because every item reads them. `<ol start>` sets the first
+// number, `<ol reversed>` counts down, and `<li value>` resets the count from
+// that item on.
 function getListNumbering(listParent: Element): ListNumbering {
 	const cascade = documentCascades.get(listParent.ownerDocument);
 	if (cascade !== undefined) {
@@ -1111,10 +1116,10 @@ const listGutterInProgress = new WeakSet<Element>();
 /** Minimum gutter a UL/OL reserves for its markers, in cells. */
 const DEFAULT_LIST_GUTTER = 4;
 
-// Markers are right-aligned against the content edge, so the gutter
-// must fit the widest one, measured from the resolved ::marker content
-// in cells. The default marker misses `::marker { content: ">>>>>> " }`,
-// and .length undercounts a wide-character marker.
+// Markers are right-aligned against the content edge, so the gutter must fit
+// the widest one. The width is measured in cells from the resolved ::marker
+// content, because the default marker misses `::marker { content: ">>>>>> "
+// }` and .length undercounts wide characters.
 function getListGutterWidth(listElement: Element): number {
 	if (listGutterInProgress.has(listElement)) {
 		return DEFAULT_LIST_GUTTER;
@@ -1158,7 +1163,7 @@ const CSSNamespace = {
 			: cssSupports(conditionOrProperty, value);
 	},
 };
-// A namespace object's class string is its name, and is not writable.
+// A namespace object's class string is its name and is read-only.
 Object.defineProperty(CSSNamespace, Symbol.toStringTag, {
 	value: "CSS",
 	writable: false,
@@ -1177,8 +1182,8 @@ function supportsCondition(text: string): boolean {
 	return supportsConditionMatches(nodes[0], text);
 }
 
-// What an @supports rule's condition answers, which nothing can change
-// while the engine runs, so each condition is asked once.
+// Cached results of @supports conditions, which can't change while the engine
+// runs.
 const supportsAnswers = new Map<string, boolean>();
 
 function supportsRuleMatches(rule: CSSSupportsRule): boolean {
@@ -1194,10 +1199,9 @@ function supportsRuleMatches(rule: CSSSupportsRule): boolean {
 	return answer;
 }
 
-// css-conditional-3's grammar is narrow: `not` opens its own condition,
-// a joined condition uses `and` throughout or `or` throughout, and
-// operands and joiners alternate. A condition outside that grammar
-// supports nothing.
+// Evaluates a condition by css-conditional-3's grammar: `not` starts its own
+// condition, a joined condition uses only `and` or only `or`, and operands
+// and joiners alternate. A condition outside that grammar is false.
 function supportsConditionMatches(
 	condition: CSSTree.SupportsNode,
 	source: string,
@@ -1238,16 +1242,15 @@ function supportsConditionMatches(
 			: joiner === "or" ? matches || operand : matches && operand;
 		awaited = false;
 	}
-	// A negated operand is a whole condition, so nothing may be joined to
-	// it.
+	// A negated operand is a whole condition, so nothing can be joined to it.
 	if (awaited || matches === null || (negate && joiner !== null)) {
 		return false;
 	}
 	return matches;
 }
 
-// A condition of any other shape (font-format(), font-tech()) is not
-// supported.
+// Any other kind of condition, such as font-format() or font-tech(), is
+// unsupported.
 function supportsOperandMatches(
 	part: CSSTree.SupportsNode,
 	source: string,
@@ -1266,8 +1269,8 @@ function supportsOperandMatches(
 			CSSValues.supportsDeclaration(part.declaration?.property ?? "", value)
 		);
 	}
-	// `selector(...)` asks whether a selector parses, which is exactly what
-	// the cascade's own selector parser decides.
+	// `selector(...)` tests whether a selector parses, so use the cascade's own
+	// selector parser.
 	if (part.type === "FeatureFunction" && part.feature === "selector") {
 		const selector = getSlice(part.value);
 		return selector !== null &&
@@ -1277,9 +1280,8 @@ function supportsOperandMatches(
 	return false;
 }
 
-// The one-argument form parses its text as a condition, and failing
-// that, as a condition with the parentheses left off. That is
-// css-conditional-3's pair of steps.
+// The one-argument form parses its text as a condition and, if that fails, as
+// a condition wrapped in parentheses (css-conditional-3).
 function cssSupports(conditionOrProperty: string, value?: string): boolean {
 	if (value === undefined) {
 		const condition = String(conditionOrProperty).trim();
@@ -1288,9 +1290,9 @@ function cssSupports(conditionOrProperty: string, value?: string): boolean {
 	return CSSValues.supportsDeclaration(conditionOrProperty, value);
 }
 
-// The highlight registry belongs to one document, so each window gets a
-// CSS of its own. A namespace object's members are its own properties,
-// class string included, so they are copied rather than inherited.
+// Each window gets its own CSS object, because the highlight registry belongs
+// to one document. A namespace object's members, including its class string,
+// are its own properties, so they are copied rather than inherited.
 function createCSSNamespace(document: Document): typeof CSSNamespace {
 	const namespace =
 		Object.defineProperties({}, Object.getOwnPropertyDescriptors(
@@ -1305,32 +1307,34 @@ function createCSSNamespace(document: Document): typeof CSSNamespace {
 
 const inlineStyles = new WeakMap<Element, CSSStyleDeclaration>();
 
-// Declarations are stored as longhands. A shorthand write expands and a
-// shorthand read reconstructs. An element-owned block and the `style`
-// attribute are one store seen from two sides: a property write
-// serializes through setAttribute, so attribute invalidation fires
-// either way, and an attribute write reparses on the next read, detected
-// by the text differing from what this object last serialized.
+// Declarations are stored as longhands. Writing a shorthand expands it and
+// reading one reconstructs it. An element's block and its `style` attribute
+// are kept in sync. A property write serializes through setAttribute, so
+// attribute invalidation always runs. An attribute write is reparsed on the
+// next read, detected by comparing its text with what this object last
+// serialized.
 export interface CSSStyleDeclarationSlots {
-	// Set on what getComputedStyle() hands a page: a plain declaration
-	// that reads through to the engine's own computed one.
+	// Set on the object getComputedStyle() returns to a page, which reads
+	// through to the engine's own computed declaration.
 	computedView?: CSSStyleDeclaration;
 	element: Element | null;
 	parentRule: CSSRule | null;
 	onChange: (() => void) | null;
-	// The at-rule whose descriptors CSSStyleDeclaration block holds, or empty for a block
-	// of CSS properties. Only an at-rule's own grammar can validate its
-	// descriptors.
+	// The at-rule whose descriptors this block holds, or empty for a block of
+	// CSS properties. Descriptors can only be validated by their at-rule's
+	// grammar.
 	descriptors: string;
 	keyframe: boolean;
 	declarations: CSSValues.CSSDeclaration[];
-	// `all` expands to every longhand there is, and a scan per lookup would
-	// make serializing such a block cubic in its size.
+	// Declarations indexed by name. `all` expands to every longhand, and
+	// scanning on each lookup would make serializing such a block cubic in its
+	// size.
 	byName: Map<string, CSSValues.CSSDeclaration> | null;
-	// The `style` attribute text CSSStyleDeclaration object last serialized or parsed.
+	// The `style` attribute text this object last serialized or parsed.
 	attributeText: string | null;
-	// The declarations attributeText serialized, by count and last entry,
-	// or -1 when it was parsed, so one appended can be written after it.
+	// The declaration count and last entry when attributeText was serialized,
+	// so a declaration appended after it can be added to the text. The count is
+	// -1 if the text was parsed.
 	serializedLength: number;
 	serializedLast: CSSValues.CSSDeclaration | null;
 	// The declarations expanded to longhands for the cascade.
@@ -1375,8 +1379,8 @@ function getDeclarationBlock(
 		}
 	});
 
-	// A shorthand this engine does not decompose reaches the cascade as
-	// whatever longhands it can name, with its importance applied to each.
+	// A shorthand this engine doesn't decompose reaches the cascade as the
+	// longhands it can name, each with the shorthand's importance.
 	if (undecomposed) {
 		for (const property of Object.keys(
 			CSSValues.expandShorthands(importantValues),
@@ -1397,8 +1401,8 @@ function getDeclarationBlock(
 	} else {
 		styleSlots.block = {declarations, important, order};
 	}
-	// The block parse is the one path both the attribute and setProperty
-	// forms of an inline transition come through.
+	// Inline transitions are detected here because both attribute writes and
+	// setProperty go through this function.
 	const document = styleSlots.element?.ownerDocument;
 	const cascade = document ? documentCascades.get(document) : undefined;
 	if (cascade && startsTransitions(styleSlots.block)) {
@@ -1407,8 +1411,8 @@ function getDeclarationBlock(
 	return styleSlots.block;
 }
 
-// Only a duration or delay can make a transition run, so the property
-// list alone does not open the sticky gate.
+// Only a duration or delay can make a transition run, so the property list
+// alone doesn't set transitionsExist.
 function startsTransitions(block: CSSValues.DeclarationBlock): boolean {
 	return Boolean(
 		block.declarations["transition-duration"] ||
@@ -1416,9 +1420,9 @@ function startsTransitions(block: CSSValues.DeclarationBlock): boolean {
 	);
 }
 
-// A [LegacyNullToEmptyString] CSSOMString: null is empty, undefined is
-// "undefined", and a value with no string conversion, such as a Symbol,
-// throws.
+// Converts a [LegacyNullToEmptyString] CSSOMString: null becomes empty,
+// undefined becomes "undefined", and a value with no string conversion, such
+// as a Symbol, throws.
 function toNullableString(value: unknown): string {
 	return value === null ? "" : `${value as string}`;
 }
@@ -1454,11 +1458,12 @@ for (const property of CSS_PROPERTIES) {
 
 const pageViews = new WeakMap<Element, Map<string, CSSStyleProperties>>();
 
-// The engine resolves a computed style through classes of its own, which
-// a page must not find in a prototype chain. What a page gets is a plain
-// CSSStyleProperties that reads through to the engine's, one per element
-// and pseudo-element, so asking again returns the same object. A restyle
-// gives the element a new declaration, and the view reads through to it.
+// Returns the CSSStyleProperties a page sees for a computed style. The engine
+// uses its own subclasses, which must not appear in a page's prototype chain,
+// so the page gets a plain object that reads through to the engine's. There
+// is one per element and pseudo-element, so repeated calls return the same
+// object. A restyle can give the element a new declaration, and the view then
+// reads from that.
 function getPageView(
 	source: CSSStyleDeclaration,
 	element: Element,
@@ -1479,7 +1484,7 @@ function getPageView(
 	return view;
 }
 
-// The array index a property key names, or -1.
+// Returns the array index a property key represents, or -1.
 function toArrayIndex(key: string | symbol): number {
 	if (typeof key !== "string" || key === "") {
 		return -1;
@@ -1492,12 +1497,12 @@ function toArrayIndex(key: string | symbol): number {
 	return String(index) === key && index < 4294967295 ? index : -1;
 }
 
-// A computed style has several hundred indices, one per property, and a
-// page asks for the styles of elements it has just made. Defining each as
-// a property took most of a getComputedStyle call, so the view answers
-// them as Web IDL's legacy platform objects do (§3.9): an index below the
-// length is a read-only property holding that item, read when asked, and
-// no index can be written or defined.
+// A computed style has several hundred indices, one per property, and pages
+// read the styles of elements they have just made. Defining each index as a
+// property took most of a getComputedStyle call, so a proxy handles them as
+// Web IDL's legacy platform objects do (§3.9). An index below the length is a
+// read-only property whose value is read on demand, and no index can be
+// written or defined.
 class IndexedViewHandler implements ProxyHandler<CSSStyleProperties> {
 	view!: CSSStyleProperties;
 
@@ -1630,8 +1635,8 @@ function getSheet(element: Element): CSSStyleSheet {
 			if (!cascade) {
 				return;
 			}
-			// A shadow sheet's change syncs its root. Only a document
-			// sheet's change rebuilds the document cascade.
+			// A change to a shadow tree's sheet only syncs its root. A change to a
+			// document sheet rebuilds the document cascade.
 			const root = element.getRootNode();
 			if (isShadowRoot(root)) {
 				syncShadowRoot(cascade, root);
@@ -1645,20 +1650,20 @@ function getSheet(element: Element): CSSStyleSheet {
 	return sheet;
 }
 
-// A <style>'s child list IS its stylesheet. Changing it replaces the
-// rules even when the resulting text is the same.
+// Marks a <style>'s sheet for reparsing. Changing the element's children
+// replaces the rules even if the resulting text is the same.
 function reparseOwnerText(sheet: CSSStyleSheet): void {
 	_(sheet).text = null;
 }
 
-// What `styleSheets` lists. An adopted sheet belongs to no element and
-// is not included.
+// Returns the sheets listed by `styleSheets`. Adopted sheets belong to no
+// element and are not included.
 function getDeclaredStyleSheets(root: Document | ShadowRoot): CSSStyleSheet[] {
 	return Array.from(root.querySelectorAll("style"), getSheet);
 }
 
-// A `<link>` never resolves to a sheet, because there is no network
-// behind a terminal document.
+// A `<link>` never resolves to a sheet, because a terminal document has no
+// network.
 function getDocumentStyleSheets(document: Document): CSSStyleSheet[] {
 	return [
 		...getDeclaredStyleSheets(document),
@@ -1692,12 +1697,14 @@ function checkAdoptable(tree: Node, sheet: unknown): CSSStyleSheet {
 	return sheet;
 }
 
-// A constructed sheet has no consumer until something adopts it.
+// Replaces the sheets a tree adopts. A constructed sheet has no effect until
+// it is adopted.
 function adopt(target: Node, sheets: unknown): void {
 	const adopted = Array.from(sheets as Iterable<unknown>)
 		.map((sheet) => checkAdoptable(target, sheet));
-	// One array per tree, replaced in place, so the observable array an
-	// author already holds is the same object after a whole reassignment.
+	// Each tree has one array, which is updated in place, so the observable
+	// array an author holds is still the same object after the property is
+	// reassigned.
 	let list = adoptedSheets.get(target);
 	if (!list) {
 		adoptedSheets.set(target, (list = []));
@@ -1708,10 +1715,10 @@ function adopt(target: Node, sheets: unknown): void {
 	}
 }
 
-// A plain assignment consults the prototype chain, so an accessor
-// installed at Array.prototype[1] would run with the backing list as its
-// receiver, handing an author the list and swallowing the write.
-// Defining the property writes with no chain lookup.
+// Defines the property instead of assigning it. Assignment looks up the
+// prototype chain, so an accessor installed at Array.prototype[1] would run
+// with the backing list as its receiver, exposing the list and swallowing the
+// write.
 function defineIndex(
 	list: CSSStyleSheet[],
 	index: number | string,
@@ -1727,8 +1734,8 @@ function defineIndex(
 
 const adoptedProxies = new WeakMap<Node, CSSStyleSheet[]>();
 
-// The list an author holds is the list the cascade reads. push, splice
-// and an indexed write all take effect the same as a whole reassignment.
+// Returns a proxy over the list the cascade reads, so push, splice and
+// indexed writes take effect just as reassigning the property does.
 function observableAdopted(
 	target: Node,
 	list: CSSStyleSheet[],
@@ -1760,9 +1767,9 @@ function observableAdopted(
 			return ok;
 		},
 		deleteProperty(array, property) {
-			// No notification here. An array method that deletes an index
-			// (`pop`, `shift`) writes the new length right after, and the
-			// cascade must not read the list between the two.
+			// Don't notify here. An array method that deletes an index (`pop`,
+			// `shift`) writes the new length right after, and the cascade must not
+			// read the list in between.
 			return Reflect.deleteProperty(array, property);
 		},
 	});
@@ -1770,8 +1777,9 @@ function observableAdopted(
 	return proxy;
 }
 
-// Each text parsed once, into a sheet no page or embedder can reach, so
-// its rules never change and every TermDOM given that text reads them.
+// User-agent sheets by text, each parsed once. Pages and embedders can't
+// reach them, so their rules never change and every TermDOM using that text
+// can share them.
 const sharedUASheets = new Map<string, CSSStyleSheet>();
 
 function getSharedUASheet(text: string): CSSStyleSheet {
@@ -1785,9 +1793,9 @@ function getSharedUASheet(text: string): CSSStyleSheet {
 }
 
 /**
- * A TermDOM's user-agent sheet, which its documents and frames share.
- * They read the shared parse of its text until the sheet an embedder
- * holds is changed, and that sheet from then on.
+ * A TermDOM's user-agent sheet, shared by its documents and frames. They read
+ * the shared parse of its text until the embedder changes its own copy, and
+ * that copy from then on.
  */
 export interface UserAgentStyles {
 	text: string;
@@ -1808,8 +1816,9 @@ export function createUserAgentStyles(text = UA_STYLES): UserAgentStyles {
 }
 
 /**
- * The sheet an embedder holds. It is constructed, so it takes no
- * @import, and has no constructor document, so no tree can adopt it.
+ * Returns the user-agent sheet given to an embedder. It is constructed, so it
+ * accepts no @import, and it has no constructor document, so no tree can
+ * adopt it.
  */
 export function getUserAgentStyleSheet(styles: UserAgentStyles): CSSStyleSheet {
 	if (styles.exposed === null) {
@@ -1831,8 +1840,9 @@ function getUserAgentSheet(styles: UserAgentStyles): CSSStyleSheet {
 	return styles.changed ? styles.exposed! : styles.shared;
 }
 
-// TermDOM's own sheet makes list items only of the elements the marker
-// gates test by tag. Any other sheet's rules are gated as a page's are.
+// Whether the cascade uses TermDOM's own user-agent sheet. That sheet makes
+// list items only of elements that the marker gates check by tag. Rules in
+// any other sheet are gated like a page's.
 function hasOwnUASheet(cascade: Cascade): boolean {
 	return getUserAgentSheet(cascade.userAgentStyles) ===
 		getSharedUASheet(UA_STYLES);
@@ -1840,9 +1850,9 @@ function hasOwnUASheet(cascade: Cascade): boolean {
 
 let readingOtherUASheet = false;
 
-// A pseudo-element's declaration resolves through a view whose element
-// is the pseudo-element's own node, so there is one copy of the
-// measurement arithmetic.
+// What used-value measurement reads. A pseudo-element is measured through a
+// view whose element is its own node, so elements and pseudo-elements share
+// the same arithmetic.
 interface MeasuredSlots {
 	element: Element;
 	cascade: Cascade | null;
@@ -1855,14 +1865,13 @@ interface MeasuredDeclaration {
 }
 
 /**
- * The COMPUTED value: what the cascade says before any box exists. This
- * is not what getComputedStyle returns (getResolvedStyle is that). A used
- * value here would feed layout its own output, and this is called
- * thousands of times a frame, so it must never take a branch that needs
- * layout. Asked about a pseudo-element by name, it returns the bare
- * declarations (empty means no rule reached it). Asked about a
- * pseudo-element's NODE, it returns declarations completed with initial
- * values, so a box has a `display` to lay out from.
+ * Returns the COMPUTED value, before any box exists. getComputedStyle returns
+ * resolved values instead (see getResolvedStyle). This must never need
+ * layout: a used value here would feed layout its own output, and this is
+ * called thousands of times a frame. For a pseudo-element name, it returns
+ * only what is declared, and empty means no rule matched. For a
+ * pseudo-element's NODE, it fills in initial values, so its box always has a
+ * `display`.
  */
 export function getComputedValue(
 	element: Element,
@@ -1880,7 +1889,10 @@ export function getComputedValue(
 	return value;
 }
 
-/** Reads recorded earlier, as element, read and value in turn, read again. */
+/**
+ * Adds earlier logged reads (repeating element, read and value) to the active
+ * log.
+ */
 export function replayStyleReads(reads: ReadonlyArray<Element | string>): void {
 	if (readLog === null) {
 		return;
@@ -1894,7 +1906,7 @@ export function replayStyleReads(reads: ReadonlyArray<Element | string>): void {
 	}
 }
 
-/** What a recorded read reads now. */
+/** Returns the current value of a logged read. */
 export function readStyleAgain(element: Element, read: string): string {
 	if (read.startsWith(GROUP_READ)) {
 		const group = styleGroups.get(read.slice(GROUP_READ.length));
@@ -1906,9 +1918,9 @@ export function readStyleAgain(element: Element, read: string): string {
 		: readComputedValue(element, read.slice(bar + 1), read.slice(0, bar));
 }
 
-// Layout reads many properties of one element in a row. The last
-// element's declaration is kept with the cache it came from, so those
-// reads skip the lookups. Dropping an element's declaration forgets it.
+// Layout reads many properties of one element in a row. The last element's
+// declaration is kept with the cache it came from, so those reads skip the
+// lookups. It is cleared when that element's declaration is dropped.
 const lastRead: {
 	element: Element | null;
 	cache: object | null;
@@ -1947,8 +1959,8 @@ function readComputedValue(
 		}
 		return lastRead.slots!._computedValue(property);
 	}
-	// A pseudo-element node's style is its host's declaration for the
-	// pseudo-element it fills. It matches no selector of its own.
+	// A pseudo-element node matches no selectors. Its style is its host's
+	// declaration for that pseudo-element.
 	const host = getPseudoHost(element);
 	if (host !== null) {
 		const name = getPseudoName(element) as string;
@@ -1980,10 +1992,10 @@ function readComputedValue(
 	return slots._computedValue(property);
 }
 
-// A box with nothing to contain or transform: no box at all, or a plain
-// inline one. Containment also skips table parts other than cells and
-// ruby parts (css-contain-2 §3.2, css-transforms-1's transformable
-// element).
+// Displays that can't be contained or transformed because they generate no
+// box or a plain inline one. Containment also skips ruby parts and table
+// parts other than cells (css-contain-2 §3.2, css-transforms-1's
+// transformable element).
 const BOXLESS_DISPLAYS = new Set([
 	"none",
 	"contents",
@@ -2017,8 +2029,8 @@ const FIXED_CONTAINING_PROPERTIES = [
 	"filter",
 	"backdrop-filter",
 ];
-// A will-change naming a property whose other values would make the box a
-// containing block makes it one now.
+// A will-change naming one of these properties makes the box a containing
+// block immediately, because some value of the property would.
 const FIXED_CONTAINING_WILL_CHANGE = new Set([
 	...FIXED_CONTAINING_PROPERTIES,
 	"contain",
@@ -2045,7 +2057,7 @@ export function hasLayoutOrPaintContainment(element: Element): boolean {
 	return hasContainment(element, LAYOUT_OR_PAINT_CONTAINMENT);
 }
 
-// A longhand left unset takes the shorthand's value.
+// An unset longhand takes the shorthand's value.
 function getOwnOverflow(element: Element, axis: "x" | "y"): string {
 	return (
 		getComputedValue(element, axis === "x" ? "overflow-x" : "overflow-y") ||
@@ -2060,9 +2072,9 @@ function hasVisibleOverflow(element: Element): boolean {
 	);
 }
 
-// The element whose overflow the viewport takes: the root, or the body
-// when the root's is visible on both axes. That element's own overflow is
-// then visible (css-overflow-3 §3.3).
+// Returns the element whose overflow applies to the viewport: the root, or
+// the body when the root's is visible on both axes. That element's own used
+// overflow is then visible (css-overflow-3 §3.3).
 function getViewportOverflowElement(document: Document): Element | null {
 	const root = document.documentElement as Element | null;
 	if (root === null) {
@@ -2083,8 +2095,8 @@ export function getViewportOverflow(
 	return element === null ? "visible" : getOwnOverflow(element, axis);
 }
 
-// The root and its children, whose used overflow follows the root's and
-// the body's rather than their own style alone.
+// Whether this is the root or one of its children. Their used overflow
+// depends on the root's and body's styles as well as their own.
 export function mayGiveViewportOverflow(element: Element): boolean {
 	const parent = element.parentNode;
 	if (parent === null) {
@@ -2104,8 +2116,8 @@ export function givesViewportOverflow(element: Element): boolean {
 	);
 }
 
-// Paint containment clips as overflow: clip would, on each axis overflow
-// leaves visible (css-contain-2 §3.4).
+// Paint containment clips like `overflow: clip` on each axis where overflow
+// is visible (css-contain-2 §3.4).
 export function getUsedOverflow(element: Element, axis: "x" | "y"): string {
 	if (givesViewportOverflow(element)) {
 		return "visible";
@@ -2116,11 +2128,11 @@ export function getUsedOverflow(element: Element, axis: "x" | "y"): string {
 		: overflow;
 }
 
-// Layout or paint containment, a transform, a perspective or a filter
-// makes a box the containing block for every positioned descendant, fixed
-// ones included, as does a will-change naming one of them, whether or not
-// the box is positioned itself (css-contain-2 §3.2 and §3.4,
-// css-transforms-1, filter-effects-1, css-will-change-1).
+// Whether a box is the containing block for all positioned descendants,
+// including fixed ones, even if it isn't positioned itself. Layout or paint
+// containment, a transform, a perspective, a filter, or a will-change naming
+// one of them does this (css-contain-2 §3.2 and §3.4, css-transforms-1,
+// filter-effects-1, css-will-change-1).
 export function establishesFixedContainingBlock(element: Element): boolean {
 	if (BOXLESS_DISPLAYS.has(getComputedValue(element, "display"))) {
 		return false;
@@ -2147,8 +2159,9 @@ export function establishesFixedContainingBlock(element: Element): boolean {
 	return false;
 }
 
-// The flat-tree ancestor a fixed box is placed in, or null for the
-// viewport. The top layer always belongs to the viewport (css-position-4).
+// Returns the flat-tree ancestor that contains a fixed box, or null for the
+// viewport. Top layer elements are always contained by the viewport
+// (css-position-4).
 export function getFixedContainingBlock(element: Element): Element | null {
 	if (getTopLayer(element.ownerDocument).has(element as DOMElement)) {
 		return null;
@@ -2165,9 +2178,9 @@ export function getFixedContainingBlock(element: Element): Element | null {
 	return null;
 }
 
-// Writing a computed style is an error, not a no-op. It throws the
-// document's own DOMException, since one from another global is not
-// what an author catches.
+// Creates the error thrown when a computed style is written. It uses the
+// document's own DOMException, because authors don't catch one from another
+// global.
 function readOnlyDeclaration(element?: Element): DOMException {
 	const document = element ? element.ownerDocument : null;
 	const view = document ? document.defaultView : null;
@@ -2180,22 +2193,22 @@ function readOnlyDeclaration(element?: Element): DOMException {
 	);
 }
 
-// Resolve to the USED track sizes, not the sizing functions the author
-// wrote (css-grid-2 §7.2).
+// These resolve to the USED track sizes instead of the author's sizing
+// functions (css-grid-2 §7.2).
 const USED_TRACK_PROPERTIES = new Set([
 	"grid-template-columns",
 	"grid-template-rows",
 ]);
 
-// `auto` here means a minimum only some boxes have.
+// `auto` here is an automatic minimum that only some boxes have.
 const MIN_SIZE_PROPERTIES = new Set(["min-width", "min-height"]);
 
-// `auto` on these means the element's own color, and the resolved value
-// CSSOM reports is that used color.
+// `auto` on these means the element's own color, and CSSOM's resolved value
+// is that color.
 const AUTO_COLOR_PROPERTIES = new Set(["caret-color", "outline-color"]);
 
-// The properties whose resolved value is the used value, per CSSOM.
-// Everything else resolves to its computed value.
+// The properties whose resolved value is the used value, per CSSOM. All
+// others resolve to the computed value.
 const USED_VALUE_PROPERTIES = new Set([
 	"border-bottom-width",
 	"border-left-width",
@@ -2217,18 +2230,20 @@ const USED_VALUE_PROPERTIES = new Set([
 	"width",
 ]);
 
-// Style sharing. An element's computed values follow from its matched
-// rules, the few attributes resolution reads itself, its tag, and the
-// values its flat-tree parent passes down. Elements alike in all of those resolve every
-// property alike, so they share one table of resolved values, filled as
-// any of them reads. Every other attribute reaches style only through a
-// selector or a presentational hint, and both are among the rules, so
-// two comments that differ only in their ids and links still share.
-// The values a parent passes down hold the tables of its children, and
-// go with them. The page-facing declaration stays per element: its used values
-// read the element's own boxes.
-// The inline style, a text input's type and size, a list item's value,
-// and the direction and language the element states.
+// Style sharing. An element's computed values depend only on its matched
+// rules, its tag, the few attributes that resolution reads directly, and the
+// values its flat-tree parent passes down. Elements that match in all of
+// these share one table of resolved values, filled in as any of them is read.
+// Other attributes affect style only through selectors or presentational
+// hints, which are already among the rules, so two comments that differ only
+// in their ids and links still share. The children's tables are keyed by the
+// values the parent passes down, and are freed with them. The page-facing
+// declaration stays per element, because its used values read the element's
+// own boxes.
+//
+// The attributes resolution reads directly: the inline style, a text input's
+// type and size, a list item's value, and the element's direction and
+// language.
 const KEYED_ATTRIBUTES = ["style", "type", "size", "value", "dir", "lang"];
 const ruleIds = new WeakMap<CascadedRule, number>();
 let nextRuleId = 0;
@@ -2238,9 +2253,8 @@ const treeTables = new WeakMap<
 	Map<object, Map<string, ResolvedValues>>
 >();
 
-// Counters count elements in document order, so a block that sets them,
-// or calls counter() or counters() in its content, gives each element its
-// own values.
+// Counters depend on document order, so a block that sets them, or calls
+// counter() or counters() in its content, gives each element its own values.
 function usesCounters(
 	block: {readonly declarations: Readonly<Record<string, string>>},
 ): boolean {
@@ -2262,8 +2276,8 @@ function readsCounters(content: string): boolean {
 	return false;
 }
 
-// One rule per set of hints, so elements with the same attributes share
-// their computed values as they would with the same rules.
+// One rule per set of hints, so elements with the same attributes can share
+// computed values.
 const hintRules = new Map<string, CascadedRule>();
 
 function getHintRule(element: Element): CascadedRule | null {
@@ -2304,17 +2318,17 @@ function getRuleId(rule: CascadedRule): number {
 	return id;
 }
 
-// An element whose values read more than those inputs keeps its own: the
-// fullscreen element, a select sized by its options, a list whose gutter
-// its markers size and whose marker type its depth picks, a dir=auto
-// element directed by its text, and MathML, which reads its ancestors.
+// Elements whose values depend on more than those inputs don't share: the
+// fullscreen element, a select (sized by its options), a list (gutter sized
+// by its markers, marker type set by its depth), a dir=auto element
+// (direction set by its text), and MathML, which reads its ancestors.
 const UNSHARED_ELEMENTS = new Set(["select", "ul", "ol"]);
 
 const OWN_LONGHANDS = new Set(["display", "flex-basis"]);
 const TABLE_DISPLAY = /^(?:inline-)?table$/;
 
-// A shorthand is its element's own when any longhand it covers is, as
-// `flex` and `all` are.
+// A shorthand is stored per element if any longhand it covers is, as with
+// `flex` and `all`.
 const OWN_PROPERTIES = new Set([
 	...OWN_LONGHANDS,
 	...Object.keys(CSS_SHORTHANDS).filter((shorthand) =>
@@ -2326,10 +2340,10 @@ function isOwnProperty(property: string): boolean {
 	return OWN_PROPERTIES.has(property);
 }
 
-// Each supported property's place in a table of resolved values, given in
-// the order the engine first reads them, so the properties read most sit
-// at the front and a table need not reach the rest. An element's own
-// properties come first, as its own table holds only them.
+// Each supported property's index in a table of resolved values. Indexes are
+// assigned in the order the engine first reads the properties, so the most
+// read ones come first and tables can stay short. Properties stored per
+// element come before those, since a per-element table holds only them.
 const propertyPlaces = new Map<string, number>();
 const placedProperties: string[] = [];
 
@@ -2350,7 +2364,7 @@ for (const property of OWN_PROPERTIES) {
 	getPropertyPlace(property);
 }
 
-// The places below this hold an element's own properties.
+// Indexes below this belong to the properties stored per element.
 const OWN_PLACES =
 	placedProperties.length === OWN_PROPERTIES.size &&
 		placedProperties.every((property) => OWN_PROPERTIES.has(property))
@@ -2358,22 +2372,23 @@ const OWN_PLACES =
 		: -1;
 
 /**
- * Resolved values by property: a supported property's value at its
- * place, and a custom property's by its name. The style groups read from
- * them are held with them, each group followed by its value.
+ * Resolved values by property. Supported properties are stored by index and
+ * custom properties by name. The style groups read from these values are
+ * stored here too, as alternating group and value.
  */
 class ResolvedValues {
 	readonly values: Array<string | undefined>;
 	custom: Map<string, string> | null;
 	size: number;
 	groups: object[] | null;
-	// For shared values, what they were filed by: the element's name, rules
-	// and keyed attributes, under what its parent passes down or, for an
-	// element that reads more of its parent, the parent's values.
+	// For shared values, what they are filed under. `key` is the element's
+	// name, rules and keyed attributes. `under` is what its parent passes down,
+	// or the parent's own values for an element that reads more of its parent.
 	key: string | null;
 	under: PassedToken | ResolvedValues | null;
 
-	// Sized for the properties placed so far, which most tables read.
+	// Sized for the properties indexed so far, since most tables end up reading
+	// them.
 	constructor(sized = false) {
 		this.values = sized ? new Array(placedProperties.length) : [];
 		this.custom = null;
@@ -2436,33 +2451,32 @@ class ResolvedValues {
 	}
 }
 
-// What an element passes down: its parent's values, with what its own
-// rules and inline style declare for inherited properties written over
-// them. Elements that pass down the same values get the same token, so
-// their children share whatever else about the elements differs, such as
-// a width or a background. Null for an element a transition is moving.
+// The values an element passes down: its parent's, overridden by the
+// inherited properties its own rules and inline style declare. Elements that
+// pass down the same values get the same token, so their children can share
+// even if the elements differ in other ways, such as width or background.
+// Null for an element in a transition.
 const passedTokens = new WeakMap<ResolvedValues, PassedToken>();
 
 interface PassedToken {
 	readonly id: number;
-	// The inherited values the element's own declarations set, over what
-	// `base` passes, or null for an element that passes down more than
-	// those.
+	// The inherited values the element's own declarations set on top of `base`,
+	// or null if it passes down more than those.
 	readonly signature: string | null;
 	readonly base: PassedToken | null;
 }
 
 let nextPassedId = 0;
 
-// What the root's values are filed under.
+// The token the root's values are filed under.
 const ROOT_TOKEN: PassedToken = {id: 0, signature: null, base: null};
 
-// Whether two tokens stand for the same values. A token made after the
-// tokens were dropped is another object than the one before it.
+// Whether two tokens have the same values. Tokens made before and after the
+// token table is cleared are different objects, so identity isn't enough.
 function isSameToken(a: PassedToken, b: PassedToken): boolean {
 	for (;;) {
-		// The top of a shadow tree that declares nothing passes what is
-		// passed to it, as a slot does to what it was given.
+		// The root of a shadow tree that declares nothing passes down exactly
+		// what it inherits, as does a slot.
 		while (a.signature === "" && a.base !== null) {
 			a = a.base;
 		}
@@ -2485,8 +2499,8 @@ function isSameToken(a: PassedToken, b: PassedToken): boolean {
 	}
 }
 
-// Whether two shared tables hold the same values: one table, or two filed
-// by the same key under tokens that pass the same.
+// Whether two shared tables hold the same values: they are the same table, or
+// have the same key under equivalent tokens.
 function holdSameValues(a: ResolvedValues, b: ResolvedValues): boolean {
 	if (a === b) {
 		return true;
@@ -2521,8 +2535,8 @@ function getPassedValues(
 		}
 	}
 	const slots = computedSlotsFor(cascade, element);
-	// The top of a shadow tree takes a token of its own, so the tables
-	// under it go with the tree's and not with the host's.
+	// The top of a shadow tree gets its own token, so the tables under it are
+	// freed with the tree instead of the host.
 	const scope = element.parentNode;
 	if (!isShareable(element)) {
 		token = {id: ++nextPassedId, signature: null, base};
@@ -2568,15 +2582,15 @@ function getDeclaredInheritedNames(
 			}
 		}
 	}
-	// A table resets a legacy alignment it would otherwise pass down.
+	// A table resets a legacy alignment that it would otherwise pass down.
 	if (TABLE_DISPLAY.test(getDeclaredDisplay(slots.element))) {
 		names.add("text-align");
 	}
 	return [...names].sort();
 }
 
-// Whether a rule or the inline style sets a property that does not
-// inherit to `inherit`, which reads the parent's value for it.
+// Whether a rule or the inline style sets a non-inherited property to
+// `inherit`, which reads the parent's value for it.
 const resetInheritors = new WeakMap<object, boolean>();
 
 function inheritsReset(
@@ -2603,10 +2617,10 @@ function blockInheritsReset(
 	return inherits;
 }
 
-// What a dropped style resolved, held rather than copied, and read with
-// readDroppedValue: its own values over the shared ones. Dropping a style
-// happens on every restyle, and a transition reads this only when one is
-// declared.
+// The resolved values of a dropped style. Use readDroppedValue, which checks
+// the element's own values before the shared ones. The tables are referenced
+// rather than copied, because a style is dropped on every restyle but only
+// read here when a transition is declared.
 interface DroppedValues {
 	own: ResolvedValues | null;
 	resolved: ResolvedValues;
@@ -2633,15 +2647,15 @@ function isShareable(element: Element): boolean {
 	);
 }
 
-// The parent's resolved values, current, or null for a parent a
-// transition is moving, whose values are its own.
+// Returns the element's current resolved values, or null while it is in a
+// transition, when its values can't be shared.
 function getResolvedValues(
 	cascade: Cascade,
 	element: Element,
 ): ResolvedValues | null {
-	// Making the style can start a transition, so whether one is moving
-	// the element is asked after, and no child's values are filed under
-	// what the parent passes once the transition ends.
+	// Building the style can start a transition, so check for one afterwards.
+	// This keeps children's values from being filed under a parent in
+	// transition.
 	const values = computedSlotsFor(cascade, element).resolved;
 	return cascade.getStyleKey(element) === null ? null : values;
 }
@@ -2655,8 +2669,8 @@ function getSharedResolved(
 		return new ResolvedValues(true);
 	}
 	let key = getLocalName(element);
-	// Counted, as a frozen rule list's iterator leaves its optimized loop
-	// at every end.
+	// An index loop, because a frozen array's iterator deoptimizes each time a
+	// loop over it ends.
 	for (let index = 0; index < rules.length; index++) {
 		const id = getRuleId(rules[index]);
 		if (id === -1) {
@@ -2684,9 +2698,9 @@ function getSharedResolved(
 		if (parentValues === null) {
 			return new ResolvedValues(true);
 		}
-		// An element that inherits a property no element inherits by itself
-		// reads more of its parent than the parent passes down, so it keeps
-		// to the tables under the parent's own values.
+		// An element that inherits a normally non-inherited property reads more
+		// of its parent than the parent passes down, so its table is filed under
+		// the parent's own values.
 		const passed = inheritsReset(element, rules)
 			? parentValues
 			: getPassedValues(cascade, parent, parentValues);
@@ -2695,15 +2709,16 @@ function getSharedResolved(
 		}
 		under = passed;
 		if (import.meta.litest) {
-			// What it passes moves with time, and the table would outlive it.
+			// The values passed down change over time, and the table would outlive
+			// them.
 			if (isTransitioning(cascade, parent)) {
 				throw createInvariantError(
 					"A style was shared under a parent in transition",
 				);
 			}
 		}
-		// The top of a shadow tree keeps its tables on the tree, so they go
-		// with it. The host's values outlive the tree.
+		// The top of a shadow tree stores its tables on the tree so they are
+		// freed with it, since the host's values outlive the tree.
 		const scope = element.parentNode;
 		if (scope !== null && isShadowRoot(scope)) {
 			let byParent = treeTables.get(scope);
@@ -2717,8 +2732,8 @@ function getSharedResolved(
 			table = childTables.get(passed) ?? new Map();
 			childTables.set(passed, table);
 		}
-		// Bounded as the root's is: each child with an inline style of its
-		// own adds a table.
+		// Capped like the root's table, because each child with its own inline
+		// style adds an entry.
 		if (table.size > 256) {
 			table.clear();
 		}
@@ -2733,30 +2748,30 @@ function getSharedResolved(
 	return shared;
 }
 
-// LIVE: the object an author holds stays valid across class changes and
-// sheet replacements, because it re-resolves rather than being replaced.
+// A computed declaration is live. The one an author holds stays valid across
+// class changes and sheet replacements, because it re-resolves when stale.
 interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	element: Element;
 	cssRules: CascadedRule[];
 	cascade: Cascade | null;
-	// The cascade's revision when the style was made: it describes the
-	// document as of every write before that one, and of none after.
+	// The cascade's revision when the style was made. The style reflects every
+	// write up to that revision and none after.
 	madeAt: number;
 	inlineBlock: CSSValues.DeclarationBlock | null;
-	// Computed strings, memoized once per property per resolution, ""
-	// results included. An inherited property re-resolved on every read
-	// would re-walk the whole ancestor chain, thousands of times per
-	// keystroke. The declaration is discarded wholesale on invalidation, so
-	// the memo needs no invalidation of its own.
+	// Computed strings, memoized once per property per resolution, including ""
+	// results. Without this, every read of an inherited property would walk the
+	// whole ancestor chain, thousands of times per keystroke. The table is
+	// replaced when the declaration is re-resolved, so entries are never
+	// invalidated individually.
 	resolved: ResolvedValues;
-	// The values that read the parent for more than what it passes down,
-	// memoized for this element alone, so the shared ones follow from the
-	// parent's inherited values: display, blockified inside a flex or grid
-	// container, and flex-basis, whose lengths run along the container.
-	// Made anew whenever the declaration is resolved again, so it is also
-	// what the painter keys its styles by: the resolved values may be
-	// shared, and a restyle that finds the same shared values still asks
-	// for the paint style to be derived again.
+	// Values that read more of the parent than it passes down, memoized for
+	// this element alone so the shared values depend only on inherited ones.
+	// They are display, which is blockified inside a flex or grid container,
+	// and flex-basis, whose lengths follow the container's axis. A new table is
+	// made each time the declaration is re-resolved, so the painter also uses
+	// it as the key for its styles. The shared values can't be that key,
+	// because a restyle may find the same ones and still need a new paint
+	// style.
 	own: ResolvedValues;
 	custom: string[] | null;
 	_usedValue: Step<ComputedStyleDeclaration["_usedValue"]>;
@@ -2765,22 +2780,22 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	_computedValue: Step<ComputedStyleDeclaration["_computedValue"]>;
 }
 
-// What a declaration the cascade resolves holds until it takes the values
-// it shares. Nothing reads or writes it.
+// A placeholder for a cascade declaration's values until its shared values
+// are found. Never read or written.
 const UNRESOLVED = new ResolvedValues();
 
-// How many substitutions have been cut at the longest chain. A value
-// resolved while this moved is not one to keep: read by itself, its own
-// chain may be short enough.
+// How many substitutions have been cut off at MAX_SUBSTITUTION_DEPTH. A value
+// resolved while this changed must not be memoized, because its own chain may
+// be short enough when read directly.
 let substitutionCuts = 0;
 
-// An element to be matched again before its style is read. `since` is
-// the revision of the change it was left for: a style made at or after it
-// says nothing of what is under the element. `under` when a rule that may
-// match it otherwise reaches what is under it.
-// `stale` when its style is dropped whatever its rules come to, and
-// `notified` whether layout was told of that. `notifyLayout` and `boxes`
-// are as restyleInherited takes them.
+// An element to match again before its style is next read. `since` is the
+// revision of the change that marked it. A style made at or after that
+// revision can't be used to tell whether descendants need restyling. `under`
+// is set when a rule that may now match differently affects descendants.
+// `stale` is set when the style must be dropped even if its rules turn out
+// the same, and `notified` when layout has been told of that. `notifyLayout`
+// and `boxes` are passed to restyleInherited.
 interface UnsettledStyle {
 	since: number;
 	under: boolean;
@@ -2834,17 +2849,17 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		return null;
 	}
 
-	// Fully lazy. Most elements are only ever asked a handful of
-	// properties. The composition walker asks each element only `display`.
+	// Values are resolved lazily, because most elements are only read for a few
+	// properties. The composition walker reads only `display`.
 	override getPropertyValue(property: string): string {
-		// A legacy alias reads as the property it names.
+		// A legacy alias reads the property it maps to.
 		property = CSSValues.normalizePropertyName(property);
 		if (!CSSValues.isSupportedProperty(property)) {
 			return "";
 		}
-		// The author's read describes the DOM as it currently is. The engine
-		// reads through getComputedValue, which does not flush, because style
-		// is resolved from inside layout, which a flush would re-enter.
+		// An author's read must describe the current DOM, so it flushes. The
+		// engine reads through getComputedValue, which doesn't flush, because
+		// layout resolves styles and a flush would re-enter it.
 		const slots = _(this);
 		if (slots.cascade) {
 			flushCascadeStyle(slots.cascade);
@@ -2854,8 +2869,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		if (current !== undefined && !current.has(slots)) {
 			slots._syncResolved();
 		}
-		// A flow-relative longhand resolves as the physical longhand it maps
-		// to: same slot, same measurement, same result.
+		// A flow-relative longhand resolves as the physical longhand it maps to.
 		property = toPhysicalProperty(this, property);
 		if (slots.cascade && USED_VALUE_PROPERTIES.has(property)) {
 			return slots._usedValue(property);
@@ -2890,8 +2904,8 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		if (AUTO_COLOR_PROPERTIES.has(property) && computed === "auto") {
 			computed = slots._computedValue("color");
 		}
-		// A system color computes as its keyword, and reads back as the color
-		// it stands for here.
+		// A system color computes to its keyword, but reads back as the actual
+		// color.
 		if (slots.cascade && CSSValues.isColorProperty(property)) {
 			if (CSSValues.isFieldColor(computed)) {
 				const shade = getFieldBackground(slots.element, false);
@@ -2918,8 +2932,8 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		return "";
 	}
 
-	// Every supported longhand in the property index's order, then the
-	// custom properties in effect, which have no place in that index.
+	// Returns the supported longhands in the property index's order, then the
+	// custom properties in effect, which aren't in that index.
 	override item(index: number): string {
 		return (
 			CSS_LONGHANDS[index] ??
@@ -2932,9 +2946,9 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		return [...CSS_LONGHANDS, ...getCustomNames(this)][Symbol.iterator]();
 	}
 
-	// Measured through the same flush a geometry read takes, and memoized
-	// behind it, so a property-heavy caller measures once per layout. The
-	// memo belongs to the cascade, which lets a flush drop every one.
+	// Measured after the same flush that geometry reads use, and memoized so a
+	// caller reading many properties measures once per layout. The memo is
+	// stored on the cascade so a flush can drop every entry at once.
 	_usedValue(this: Slots<ComputedStyleDeclaration>, property: string): string {
 		const slots = this;
 		const cascade = slots.cascade!;
@@ -2950,9 +2964,9 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		return value;
 	}
 
-	// The cascade's value before a running transition overrides it, meaning
-	// the after-change style. An interpolated value moves every frame and
-	// must never enter the memo.
+	// Returns the cascade's value before any running transition overrides it
+	// (the after-change style). Interpolated values change every frame and must
+	// never be memoized here.
 	_baseValue(this: Slots<ComputedStyleDeclaration>, property: string): string {
 		const place = propertyPlaces.get(property);
 		const values = (place === undefined || OWN_PLACES === -1
@@ -2973,14 +2987,14 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		return value;
 	}
 
-	// Reads call this only when the cascade no longer vouches for this
-	// declaration. It runs under every property read of every element.
+	// Resolves the declaration again. Reads call this only when the declaration
+	// isn't in currentDeclarations.
 	_syncResolved(this: Slots<ComputedStyleDeclaration>): void {
 		const slots = this;
 		if (!slots.cascade) {
 			return;
 		}
-		// Before the work, because resolving below reads back through this
+		// Do this first, because resolving below reads back through this
 		// declaration.
 		slots.cascade.currentDeclarations.add(this);
 		slots.madeAt = slots.cascade.revision;
@@ -3001,8 +3015,8 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		);
 		slots.own = new ResolvedValues();
 		dropUsedValues(slots.cascade, getOwner(this));
-		// The re-resolution is a style change event. Whatever changed against
-		// the last snapshot starts, retargets or cancels transitions.
+		// Re-resolving is a style change event. Any value that differs from the
+		// last snapshot starts, retargets or cancels a transition.
 		processTransitionStyle(slots.cascade, slots.element, slots, "");
 	}
 
@@ -3053,8 +3067,8 @@ function getDeclaredCustomNames(
 	return names;
 }
 
-// The cascade's declaration, interned, and absolutized against this
-// element when the interned entry says only an element can resolve it.
+// Returns the interned computed value, with lengths made absolute against
+// this element when the value depends on it.
 function getAbsolutizedValue(
 	declaration: ComputedStyleDeclaration,
 	property: string,
@@ -3079,13 +3093,13 @@ function getAbsolutizedValue(
 		entry.value,
 		getLengthContext(declaration, property),
 	);
-	// Two radii that differ as written (`1ch 1px`) can measure the same
-	// cell, and a corner whose radii agree states one of them.
+	// Two radii written differently (`1ch 1px`) can come out equal, and a
+	// corner with equal radii serializes as one value.
 	return CSSValues.collapseRadius(property, absolute);
 }
 
-// Whether a property's lengths run down the page. A font's size and a
-// line's height are heights, and a flex basis runs along its container.
+// Whether a property's lengths are vertical. Font size and line height are
+// heights, and a flex basis follows its container's axis.
 const VERTICAL_LENGTH = /(?:^|-)(?:top|bottom|height|block|rows?)(?:-|$)/;
 
 function isVerticalLength(element: Element, property: string): boolean {
@@ -3103,8 +3117,8 @@ function isVerticalLength(element: Element, property: string): boolean {
 	);
 }
 
-// `font-size` measures against the PARENT's font size, so it is the one
-// property whose own computed value is not in its own context.
+// `font-size` is relative to the PARENT's font size, so it is the one
+// property that can't use the element's own.
 function getLengthContext(
 	declaration: ComputedStyleDeclaration,
 	property: string,
@@ -3130,23 +3144,23 @@ function getLengthContext(
 		cellWidth: cell.width,
 		cellAlong: vertical ? cell.height : cell.width,
 		vertical,
-		// Every line is drawn one row tall, so a line is a cell's height
-		// whatever line-height says.
+		// Every line is drawn one row tall, so `lh` is a cell's height regardless
+		// of line-height.
 		line: cell.height,
 		viewportWidth: block ? block.width * cell.width : 0,
 		viewportHeight: block ? block.height * cell.height : 0,
 		readsViewport: cascade?.noteViewportRead,
-		// A percentage is font-relative on exactly two properties. On
-		// `font-size` it is a share of the parent's, on `line-height` of this
-		// element's own. Everywhere else it stays a percentage until used.
+		// A percentage is font-relative on only two properties: `font-size` uses
+		// the parent's font size, and `line-height` uses the element's own. On
+		// other properties it stays a percentage until used.
 		percent: CSSValues.isFontRelativePercentage(property) ? font / 100 : null,
 	};
 }
 
 /**
- * A length a property holds inside a value the cascade keeps as written
- * (a gradient's stops), in CSS pixels against the element as its
- * computed lengths are, along one axis. Null for what is not a length.
+ * Resolves a length inside a value the cascade keeps as written, such as a
+ * gradient's stops, to CSS pixels along one axis. Returns null if it isn't a
+ * length.
  */
 export function resolveLength(
 	element: Element,
@@ -3162,7 +3176,10 @@ export function resolveLength(
 	return match ? parseFloat(match[1]) : null;
 }
 
-/** The same for every length in the text, which keeps its percentages. */
+/**
+ * Resolves every length in the text to CSS pixels, leaving percentages as
+ * they are.
+ */
 export function resolveLengths(
 	element: Element,
 	text: string,
@@ -3200,8 +3217,8 @@ function getRootFontSize(
 ): number {
 	const declarationSlots = _(declaration);
 	const root = declarationSlots.element.ownerDocument?.documentElement;
-	// `rem` in the root's own font-size means the initial value, not the
-	// value being computed.
+	// `rem` in the root's own font-size refers to the initial value, since the
+	// root's value is still being computed.
 	return CSSValues.getFontSize(
 		!root || (ownFontSize && root === declarationSlots.element)
 			? ""
@@ -3234,8 +3251,8 @@ function measureUsedValue(
 	property: string,
 	computed: string,
 ): string {
-	// A border with no style draws nothing and takes no space, whatever
-	// width it declares.
+	// A border with no style draws nothing and takes no space, regardless of
+	// its declared width.
 	if (property.startsWith("border-") && property.endsWith("-width")) {
 		const style = _(declaration)._computedValue(
 			`${property.slice(0, -"-width".length)}-style`,
@@ -3245,7 +3262,7 @@ function measureUsedValue(
 		}
 	}
 	const inset = INSET_PROPERTIES.has(property);
-	// An inset only applies to a positioned box. On a static one it stays as
+	// Insets only apply to positioned boxes. On a static box they stay as
 	// declared.
 	const position = inset ? declaration.getPropertyValue("position") : "";
 	if (inset && position === "static") {
@@ -3253,8 +3270,8 @@ function measureUsedValue(
 	}
 
 	const rect = getUsedRect(_(declaration).cascade!, _(declaration).element);
-	// No box (display:none, or a tree layout never reached), so the
-	// computed value is the result, exactly as CSSOM says.
+	// With no box (display:none, or a tree layout never reached), CSSOM
+	// resolves to the computed value.
 	if (!rect) {
 		return computed;
 	}
@@ -3266,8 +3283,8 @@ function measureUsedValue(
 	if (property === "width" || property === "height") {
 		const vertical = property === "height";
 		const border = vertical ? rect.height : rect.width;
-		// The used value of width is the box box-sizing names, so a
-		// border-box element reads its border box (css-sizing-3 §3.1).
+		// The used width is that of the box named by box-sizing, so a border-box
+		// element returns its border box (css-sizing-3 §3.1).
 		if (_(declaration)._computedValue("box-sizing") === "border-box") {
 			return CSSValues.getUsedLength(Math.max(0, border));
 		}
@@ -3282,22 +3299,22 @@ function measureUsedValue(
 			) +
 			getEdgeLength(declaration, vertical ? "padding-top" : "padding-left") +
 			getEdgeLength(declaration, vertical ? "padding-bottom" : "padding-right");
-		// The content box as drawn, on whole cells.
+		// The content box as drawn, in whole cells.
 		const cell = pxFromCells(1, vertical, _(declaration).element);
 		return CSSValues.getUsedLength(
 			Math.max(0, Math.round((border - edges) / cell) * cell),
 		);
 	}
 
-	// An `auto` margin is whatever space the box was given: the distance
-	// between its border box and its containing block's content edge.
+	// The used value of an `auto` margin is the distance between the element's
+	// border box and its containing block's content edge.
 	if (computed === "auto" && property.startsWith("margin-")) {
 		return CSSValues.getUsedLength(getAutoMargin(declaration, property, rect));
 	}
 
-	// Every other used length is already absolute in this engine's own
-	// unit, so the computed value carries it. Only a percentage still has to
-	// be resolved, against the containing block's width.
+	// Every other used length is already absolute, so the computed value is
+	// correct. Only percentages still have to be resolved, against the
+	// containing block's width.
 	if (computed.endsWith("%")) {
 		const basis = getContainingWidth(declaration);
 		if (basis === null) {
@@ -3315,8 +3332,8 @@ const OPPOSITE_INSET: Record<string, string> = {
 	right: "left",
 };
 
-// A declared inset resolves as written. `auto` is the one that has to be
-// measured, to whatever distance the box ended up at.
+// Returns a declared inset's length. `auto` has to be measured from where the
+// box ended up.
 function getUsedInset(
 	declaration: MeasuredDeclaration,
 	property: string,
@@ -3334,8 +3351,7 @@ function getUsedInset(
 	if (own !== null) {
 		return CSSValues.getUsedLength(own);
 	}
-	// A sticky box keeps its `auto`. It names an edge that constrains
-	// nothing, not a distance.
+	// A sticky box keeps `auto`, which means that edge has no constraint.
 	if (position === "sticky") {
 		return computed;
 	}
@@ -3345,17 +3361,15 @@ function getUsedInset(
 		_(declaration)._computedValue(opposite),
 		basis,
 	);
-	// A relatively positioned box is offset from where it already was, so
-	// an `auto` inset is the negative of its opposite, and zero when both
-	// are auto, which moves the box nowhere.
+	// A relatively positioned box is offset from its normal position, so an
+	// `auto` inset is the negative of its opposite, or zero when both are auto.
 	if (position === "relative") {
 		return CSSValues.getUsedLength(other === null ? 0 : -other);
 	}
 
-	// Out of flow: the box hangs in its containing block, so the used inset
-	// is the distance from that block's edge to the box's margin edge. That
-	// is the far side of the box when the opposite inset placed it, and its
-	// static position when neither did.
+	// For an out-of-flow box, the used inset is the distance from its
+	// containing block's edge to its margin edge. That comes from the opposite
+	// inset if one is set, and from the box's static position otherwise.
 	const start = vertical ? "margin-top" : "margin-left";
 	const end = vertical ? "margin-bottom" : "margin-right";
 	if (other !== null) {
@@ -3389,9 +3403,9 @@ function getUsedInset(
 	}
 }
 
-// The padding box of the block an out-of-flow box hangs from, the
-// scrollport a sticky box is constrained by, and otherwise the content
-// box of the box this one flows in.
+// Returns the padding box of an out-of-flow box's containing block, the
+// scrollport that constrains a sticky box, or otherwise the content box of
+// the box this one flows in.
 function getContainingBlockBox(
 	declaration: MeasuredDeclaration,
 	position: string,
@@ -3465,7 +3479,7 @@ function getUsedBoxRect(
 	);
 }
 
-// The initial containing block: the grid itself.
+// Returns the initial containing block, which is the terminal grid.
 function getViewportBox(declaration: MeasuredDeclaration): DOMRect | null {
 	const block = _(declaration).cascade!.layout.initialContainingBlock;
 	const rect = getUsedRect(_(declaration).cascade!, _(declaration).element);
@@ -3482,8 +3496,8 @@ function getViewportBox(declaration: MeasuredDeclaration): DOMRect | null {
 
 const ITEM_DISPLAYS = new Set(["flex", "grid", "inline-flex", "inline-grid"]);
 
-// `auto` means the automatic minimum only a flex or grid item, or an
-// aspect-ratio box, actually has. Anywhere else it resolves to 0px.
+// `auto` is an automatic minimum that only flex and grid items and boxes with
+// an aspect ratio have. Elsewhere it resolves to 0px.
 function getResolvedMinSize(
 	declaration: ComputedStyleDeclaration,
 	computed: string,
@@ -3491,8 +3505,7 @@ function getResolvedMinSize(
 	if (computed !== "auto") {
 		return computed;
 	}
-	// A box that was never generated has no automatic minimum, whatever
-	// else its style says.
+	// An element with no box has no automatic minimum.
 	const declarationSlots = _(declaration);
 	for (
 		let element: Element | null = declarationSlots.element;
@@ -3511,8 +3524,8 @@ function getResolvedMinSize(
 	return ITEM_DISPLAYS.has(display) ? "auto" : "0px";
 }
 
-// As layout drew it: a whole number of cells, given back in CSS pixels, so
-// it measures against the rects it is subtracted from.
+// Returns an edge's length as layout drew it, a whole number of cells
+// converted back to CSS pixels, so it can be subtracted from measured rects.
 function getEdgeLength(
 	declaration: MeasuredDeclaration,
 	property: string,
@@ -3552,8 +3565,7 @@ function toDrawnEdge(element: Element, property: string, px: number): number {
 	return pxFromCells(cells as number, vertical, element);
 }
 
-// The space an `auto` margin actually took, measured from the two
-// boxes.
+// Measures the space an `auto` margin took, from the two boxes.
 function getAutoMargin(
 	declaration: MeasuredDeclaration,
 	property: string,
@@ -3601,9 +3613,8 @@ function getContainingWidth(declaration: MeasuredDeclaration): number | null {
 	return rect ? rect.width : null;
 }
 
-// The block a style attribute's text parses to, which the elements that
-// share the text share until a script reads one's style, which then has
-// its own.
+// Parsed blocks by `style` attribute text. Elements with the same text share
+// a block until a script reads an element's style, which then gets its own.
 const inlineBlocks = new Map<string, CSSValues.DeclarationBlock>();
 
 function readInlineBlock(element: Element): CSSValues.DeclarationBlock {
@@ -3626,8 +3637,8 @@ function readInlineBlock(element: Element): CSSValues.DeclarationBlock {
 	return block;
 }
 
-// The cascade gets the expanded block, so a shorthand's `!important`
-// covers every longhand it declares.
+// Returns the inline block with shorthands expanded, so a shorthand's
+// `!important` covers every longhand it declares.
 function getInlineDeclarations(
 	declaration: ComputedStyleDeclaration,
 ): CSSValues.DeclarationBlock {
@@ -3651,26 +3662,28 @@ function resolveFromParent(
 	return getComputedValue(parent, property) || null;
 }
 
-// css-variables-1 lets a UA call a substituted value too long and make it
-// invalid, so a chain where each property doubles the last cannot run out
-// of time or memory. Each custom property keeps its own copy, so the cap
-// sits well under what browsers allow, and still fits an inline image.
+// css-variables-1 lets a UA treat a substituted value that is too long as
+// invalid, so a chain where each property doubles the last can't exhaust time
+// or memory. Each custom property keeps its own copy, so the limit is well
+// under what browsers allow, but still fits an inline image.
 const MAX_SUBSTITUTED_LENGTH = 64 * 1024;
-// The longest chain of custom properties each naming the next.
+// The longest allowed chain of custom properties that each reference the
+// next.
 const MAX_SUBSTITUTION_DEPTH = 256;
 
-// The custom properties being substituted, innermost last. One that comes
-// back to a property on this stack closes a cycle, and every property from
-// there up is in it.
+// The custom properties being substituted, innermost last. A reference to a
+// property already on this stack closes a cycle, which includes every
+// property from there up.
 const substitutingProperties: Array<{
 	declaration: ComputedStyleDeclaration;
 	name: string;
 	cyclic: boolean;
 }> = [];
 
-// A custom property's value with its own var() substituted. A property in
-// a cycle, past the longest chain, or whose value would be too long is the
-// guaranteed-invalid value, as an empty string.
+// Returns a custom property's value with its own var() references
+// substituted. Returns an empty string, the guaranteed-invalid value, if the
+// property is in a cycle, exceeds the depth limit, or its value would be too
+// long.
 function substituteCustomProperty(
 	declaration: ComputedStyleDeclaration,
 	name: string,
@@ -3694,10 +3707,11 @@ function substituteCustomProperty(
 	return substituted || CSSValues.EMPTY_CUSTOM_VALUE;
 }
 
-// Null where the value is invalid at computed-value time: a var() names
-// nothing and has no fallback, or the result is too long. Each custom
-// property named is read as its element's computed value, which is
-// substituted once and kept, so a chain costs one pass per property.
+// Substitutes the var() references in a value. Returns null if the value is
+// invalid at computed-value time, because a reference has no value and no
+// fallback, or the result is too long. Each custom property is read as its
+// element's computed value, which is substituted once and memoized, so a
+// chain costs one pass per property.
 function substituteVar(
 	declaration: ComputedStyleDeclaration,
 	value: string,
@@ -3763,8 +3777,8 @@ function substituteVar(
 }
 
 /**
- * The white-space keyword layout lays an element's text out by, from the
- * two longhands, the nearest keyword where no keyword stands for them.
+ * Returns the white-space keyword layout uses for an element's text, or the
+ * nearest one if no keyword matches its two longhands.
  */
 export function getWhiteSpace(element: Element): string {
 	return CSSValues.getLayoutWhiteSpace(
@@ -3776,10 +3790,9 @@ export function getWhiteSpace(element: Element): string {
 const declaredDisplays = new WeakMap<ComputedStyleDeclaration, string>();
 
 /**
- * The display an element's rules give it, before blockification. Layout
- * blockifies for itself, as the used value, since an inline item still
- * measures its content as lines. Everything else reads the computed
- * display, blockified.
+ * Returns an element's display before blockification. Layout uses this and
+ * blockifies the used value itself, since an inline item still measures its
+ * content as lines. Everything else reads the blockified computed display.
  */
 export function getDeclaredDisplay(element: Element): string {
 	const document = getOwnerDocument(element);
@@ -3800,10 +3813,10 @@ export function getDeclaredDisplay(element: Element): string {
 	return display;
 }
 
-// css-display-3 §2.7: the root element, an absolutely positioned or
-// floated box, and a flex or grid item are block-level whatever their
-// display says, and their computed display says so. The root's contents
-// is a block too, since the root has no parent to hand its children to.
+// css-display-3 §2.7: the root element, absolutely positioned and floated
+// boxes, and flex and grid items have their computed display blockified.
+// `contents` on the root also becomes block, since the root has no parent box
+// for its children.
 function blockifyDisplay(element: Element | null, display: string): string {
 	if (element === null || display === "none") {
 		return display;
@@ -3833,8 +3846,8 @@ function blockifyDisplay(element: Element | null, display: string): string {
 
 const CURRENT_COLOR = /\bcurrentcolor\b/gi;
 
-// What the cascade leaves, with var() substituted, `currentcolor`
-// replaced by the color it names, and display blockified.
+// Returns the cascaded value with var() substituted, `currentcolor` replaced
+// by its color, and display blockified.
 function resolvePropertyValue(
 	declaration: ComputedStyleDeclaration,
 	property: string,
@@ -3844,8 +3857,8 @@ function resolvePropertyValue(
 	if (property === "font-weight") {
 		return computeFontWeight(declarationSlots.element, value);
 	}
-	// Every browser resets a legacy alignment at a table, so a centered
-	// table's cells start their text where they would anywhere else.
+	// Every browser resets a legacy alignment at a table, so the text in a
+	// centered table's cells still starts at the start edge.
 	if (
 		property === "text-align" &&
 		CSSValues.getLegacyAlignment(value) !== null &&
@@ -3900,9 +3913,9 @@ function resolveCascadedValue(
 	if (pending !== null) {
 		return resolvePendingValue(declaration, property, pending);
 	}
-	// A custom property holds the tokens it was given. Substituting it into
-	// a property with its own grammar re-serializes them in that property's
-	// spelling.
+	// A custom property keeps its tokens as written. When they are substituted
+	// into another property, they are serialized again by that property's
+	// grammar.
 	let value = raw;
 	if (raw.includes("var(")) {
 		if (property.startsWith("--")) {
@@ -3914,24 +3927,22 @@ function resolveCascadedValue(
 				: CSSValues.serializeCSSValue(substituted, property);
 		}
 	}
-	// `currentcolor` is the element's own color, which is what a resolved
-	// value reports, alone or inside a color-mix(). On `color` itself it
-	// means the parent's.
+	// `currentcolor` resolves to the element's own color, alone or inside a
+	// color-mix(). On `color` itself it is the parent's color.
 	if (
 		CSSValues.isColorProperty(property) &&
 		toASCIILowercase(value).includes("currentcolor")
 	) {
-		// The COMPUTED color, on the engine's own read path. The author path
-		// flushes, from inside the resolution of a style that layout is waiting
-		// on.
+		// Read the COMPUTED color through the engine's path. An author read would
+		// flush while layout is waiting on this style.
 		const current = property === "color"
 			? (resolveFromParent(declaration, "color") ?? "")
 			: _(declaration)._computedValue("color");
 		if (toASCIILowercase(value) === "currentcolor") {
 			return current;
 		}
-		// A color-mix() mixes a system color as the color it reads back as,
-		// and the root's `currentcolor` as the initial color.
+		// Inside color-mix(), a system color is replaced by its actual color, and
+		// the root's `currentcolor` by the initial color.
 		const mixed =
 			CSSValues.resolveSystemColor(
 				current || "canvastext",
@@ -3943,9 +3954,9 @@ function resolveCascadedValue(
 	return value;
 }
 
-// The shorthand is split once its variables are substituted, and the
-// longhand takes its part. One that does not split is invalid, as a
-// longhand whose substitution fails is.
+// Substitutes a shorthand's variables, splits it, and returns the part for
+// this longhand. If it can't be split the value is invalid, as when a
+// longhand's substitution fails.
 function resolvePendingValue(
 	declaration: ComputedStyleDeclaration,
 	property: string,
@@ -3961,8 +3972,8 @@ function resolvePendingValue(
 	}
 	const parts =
 		CSSValues.expandShorthandValue(pending.shorthand, substituted) ?? {};
-	// A flow-relative shorthand splits into flow-relative longhands, and
-	// the property asked for is the physical one each fills.
+	// A flow-relative shorthand splits into flow-relative longhands, so find
+	// the one that maps to this physical property.
 	const name = property in parts
 		? property
 		: Object.keys(parts)
@@ -3973,11 +3984,10 @@ function resolvePendingValue(
 		: CSSValues.serializeCSSValue(value, property);
 }
 
-// Where each property is declared last without !important in a list of
-// matched rules, and which rules declare anything !important, so a
-// property's cascaded value is looked up rather than scanned for across
-// every rule. Lists are shared, so elements matching the same rules
-// share one index.
+// For a list of matched rules, the last rule that declares each property
+// without !important, and the rules that declare anything !important. This
+// makes finding a cascaded value a lookup instead of a scan of every rule.
+// Rule lists are shared, so elements matching the same rules share one index.
 interface RuleListIndex {
 	lastNormal: Map<string, number>;
 	withImportant: number[];
@@ -4008,8 +4018,8 @@ function getRuleListIndex(rules: readonly CascadedRule[]): RuleListIndex {
 	return index;
 }
 
-// Whether a declaration of `name` fills `property`'s slot, reading the
-// direction only for a flow-relative name.
+// Whether a declaration of `name` sets `property`. The direction is read only
+// for a flow-relative name.
 function fillsSlot(
 	declarationSlots: Slots<ComputedStyleDeclaration>,
 	property: string,
@@ -4022,8 +4032,8 @@ function fillsSlot(
 		) === property;
 }
 
-// The name a block declares the property's slot under, with the given
-// importance, the last in the block's order when it declares several.
+// Returns the name under which a block declares the property with the given
+// importance. If several names apply, the last one declared wins.
 function getDeclaredSlotName(
 	block: CSSValues.DeclarationBlock,
 	names: readonly string[],
@@ -4054,7 +4064,7 @@ function getDeclaredSlotName(
 	return winner;
 }
 
-// An empty custom property's space is its value, not white space.
+// An empty custom property is stored as a space, which must not be trimmed.
 function trimDeclared(value: string): string {
 	return value === CSSValues.EMPTY_CUSTOM_VALUE ? value : value.trim();
 }
@@ -4063,9 +4073,10 @@ function resolvePropertyValueRaw(
 	declaration: ComputedStyleDeclaration,
 	property: string,
 ): string {
-	// A physical property and its flow-relative names are ONE cascade slot
-	// (css-logical-1 §2.1). The slot widens to both inline edges and narrows
-	// by `direction` only once a block actually declares one of them.
+	// A physical property and its flow-relative names share ONE cascade slot
+	// (css-logical-1 §2.1). The candidates include both inline edges, and
+	// `direction` is read to pick one only when a block declares a
+	// flow-relative name.
 	const names = CSSValues.getSlotCandidates(property);
 	const declarationSlots = _(declaration);
 
@@ -4092,16 +4103,16 @@ function resolvePropertyValueRaw(
 		: "";
 
 	// 1 & 2. Inline style and stylesheet rules, with an !important tier above
-	// the normal cascade. The parsed rules are pre-sorted by specificity and
-	// source order, so within each tier the last match wins.
+	// the normal cascade. The rules are already sorted into cascade order, so
+	// within each tier the last match wins.
 	let ruleValue = "";
 	let importantRuleValue = "";
 	// `!important` reverses the origin and layer order (css-cascade-5 §6.1,
-	// §6.4.4): a UA declaration beats an author one, the EARLIEST layer
-	// wins, and unlayered declarations, which win the normal cascade, lose
-	// to every layer. The rules arrive UA first and earliest layer first, so
-	// the first origin and layer to declare the property keeps it, and
-	// later rules only tie it within that same origin and layer.
+	// §6.4.4). A UA declaration beats an author one, the EARLIEST layer wins,
+	// and unlayered declarations lose to every layer. The rules arrive UA first
+	// and earliest layer first, so the first origin and layer to declare the
+	// property wins, and later rules can only override it within that same
+	// origin and layer.
 	let importantOrigin = false;
 	let importantLayer = 0;
 	let importantInner = false;
@@ -4162,10 +4173,10 @@ function resolvePropertyValueRaw(
 		importantRuleValue ||
 		inlineValue ||
 		ruleValue;
-	// A CSS-wide keyword on the winning declaration decides the value there:
-	// `inherit` takes the parent's whether or not the property inherits,
-	// `initial` takes the property's initial value, and the rest send
-	// resolution on to the defaults below, as though nothing were declared.
+	// A CSS-wide keyword that wins the cascade is resolved here. `inherit`
+	// takes the parent's value even if the property doesn't inherit, and
+	// `initial` takes the initial value. The others fall through to the
+	// defaults below, as if nothing were declared.
 	if (declared === "inherit") {
 		return resolveFromParent(declaration, property) ?? "";
 	}
@@ -4176,24 +4187,24 @@ function resolvePropertyValueRaw(
 		return declared;
 	}
 
-	// 3. The UA's own per-element defaults, such as strong's bold, which
-	// take precedence over anything inherited.
+	// 3. The UA's per-element defaults that depend on state, such as a select's
+	// width. They take precedence over inherited values.
 	const element = declarationSlots.element;
 	const isList =
 		getNamespace(element) === HTML_NAMESPACE &&
 		(getLocalName(element) === "ul" || getLocalName(element) === "ol");
 
-	// A list's marker gutter is sized to its widest marker rather than
-	// taken from the static table, so it has to be resolved first.
+	// A list's marker gutter depends on its widest marker, so it is computed
+	// here instead of being set in the UA sheet.
 	if (property === "padding-left" && isList) {
 		return `${getListGutterWidth(declarationSlots.element)}ch`;
 	}
 
-	// The UA default marker type depends on nesting depth, exactly as a
-	// browser's `ul ul { list-style-type: circle }` rules do. Resolving it
-	// here rather than inheriting means an author value on an outer list
-	// does not leak into a nested one, while an author rule that matches
-	// the nested list still wins because step 2 already returned it.
+	// The default marker type depends on nesting depth, as with a browser's `ul
+	// ul { list-style-type: circle }` rules. It is resolved here rather than
+	// inherited, so an author value on an outer list doesn't leak into a nested
+	// one. An author rule that matches the nested list still wins, because step
+	// 2 has already returned it.
 	if (property === "list-style-type" && isList) {
 		if (getLocalName(element) === "ol") {
 			return "decimal";
@@ -4208,11 +4219,10 @@ function resolvePropertyValueRaw(
 		return elementDefaults[property];
 	}
 
-	// 4. What the element inherits: its flat-tree parent's computed value,
-	// which already holds whatever the parent inherited in turn. A custom
-	// property always inherits; there is no fixed list of names.
-	// Inheritance crosses the shadow boundary (host to shadow child) and
-	// reaches slotted content through its slot, exactly as in a browser.
+	// 4. The inherited value: the flat-tree parent's computed value, which
+	// already includes what the parent inherited. Custom properties always
+	// inherit. Inheritance goes from a shadow host to its shadow tree, and
+	// reaches slotted content through its slot, as in a browser.
 	if (
 		CSSValues.isInheritedProperty(property) &&
 		!CSSValues.isPropagatedProperty(property)
@@ -4233,8 +4243,8 @@ function resolvePropertyValueRaw(
 
 const NO_CUSTOM_NAMES: string[] = Object.freeze([]) as unknown as string[];
 
-// This element's own custom properties and every ancestor's, since a
-// custom property inherits.
+// Returns the names of this element's custom properties and its ancestors',
+// since custom properties inherit.
 function getCustomNames(computed: ComputedStyleDeclaration): string[] {
 	const computedSlots = _(computed);
 	if (computedSlots.cascade) {
@@ -4263,16 +4273,15 @@ function getCustomNames(computed: ComputedStyleDeclaration): string[] {
 	return computedSlots.custom;
 }
 
-// A flat declaration set: the matched rules plus what the
-// pseudo-element inherits from its originating element. LIVE, for the
-// same reason an element's declaration is.
+// The declarations of a pseudo-element's matched rules, plus what it inherits
+// from its originating element. Live, as an element's computed declaration
+// is.
 interface PseudoStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	pseudoDeclarations: Record<string, string>;
 	resolved: ResolvedValues;
-	// Absent on the engine's own reads (the ::selection and ::marker
-	// painters), which want the cascade's declarations and never a used
-	// value. Their declarations are passed in whole and are not the
-	// cascade's to recompute.
+	// Null for the engine's own reads (the ::selection and ::marker painters),
+	// which need the cascade's declarations and never a used value. Their
+	// declarations are passed in, and the cascade doesn't recompute them.
 	element: Element | null;
 	pseudoElement: string;
 	cascade: Cascade | null;
@@ -4321,9 +4330,8 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		throw readOnlyDeclaration(_(this).element ?? undefined);
 	}
 
-	// The style of the NODE a pseudo-element generates: the declarations
-	// completed with initial values, so a box is never laid out without a
-	// `display`.
+	// Returns the style of a pseudo-element's NODE. Initial values are filled
+	// in, so its box always has a `display`.
 	nodeValue(property: string): string {
 		const slots = _(this);
 		const current = slots.cascade?.currentDeclarations;
@@ -4381,7 +4389,7 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	}
 
 	_syncResolved(this: Slots<PseudoStyleDeclaration>): void {
-		// Before the work, because resolving below reads back through this
+		// Do this first, because resolving below reads back through this
 		// declaration.
 		const slots = this;
 		slots.cascade?.currentDeclarations.add(this);
@@ -4411,7 +4419,7 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		}
 	}
 
-	// The cascade's declarations alone, with no transition overriding them.
+	// Returns the cascade's value, without any transition override.
 	_baseValue(this: Slots<PseudoStyleDeclaration>, property: string): string {
 		let value = this.resolved.get(property);
 		if (value === undefined) {
@@ -4424,10 +4432,9 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		return value;
 	}
 
-	// Measured from the node the composition pass gave the pseudo-element,
-	// through the same arithmetic as an element's metrics. A pseudo-element
-	// never given a node uses the percentage resolution below, against the
-	// box it would be in.
+	// Measured from the pseudo-element's node, created by the composition pass,
+	// with the same arithmetic as an element. A pseudo-element with no node
+	// uses the percentage resolution below, against the box it would be in.
 	_usedValue(
 		this: Slots<PseudoStyleDeclaration>,
 		property: string,
@@ -4437,10 +4444,9 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		const originating = slots.element;
 		const cascade = slots.cascade;
 		if (originating && cascade) {
-			// Flush before the node lookup. The composition pass that runs
-			// under the flush is what creates a pseudo-element's node, so a
-			// lookup taken first would report "no box" for a box one render
-			// away.
+			// Flush before looking up the node. The flush runs the composition pass
+			// that creates it, so an earlier lookup could miss a box that is about
+			// to exist.
 			getUsedRect(cascade, originating);
 			const node = pseudoElement<Element>(originating, slots.pseudoElement);
 			if (node) {
@@ -4458,9 +4464,8 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		if (display === "none" || display === "contents") {
 			return computed;
 		}
-		// An originating element with `display: contents` generates no box of
-		// its own, so its pseudo-elements go in the box its parent makes, the
-		// same box its children go in.
+		// An originating element with `display: contents` has no box, so its
+		// pseudo-elements, like its children, go in its parent's box.
 		let host: Element | null = slots.element;
 		while (host && getComputedValue(host, "display") === "contents") {
 			host = flatParentElement(host);
@@ -4469,17 +4474,16 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		if (!box) {
 			return computed;
 		}
-		// Every percentage except the block-axis sizes resolves against the
-		// containing block's width, including in the block direction.
+		// Percentages resolve against the containing block's width, except for
+		// height, top and bottom.
 		const vertical =
 			property === "height" || property === "top" || property === "bottom";
 		const basis = vertical ? box.height : box.width;
 		return CSSValues.getUsedLength((parseFloat(computed) / 100) * basis);
 	}
 
-	// The engine's read. An empty result means no rule reached the
-	// pseudo-element, which is what the ::selection and ::marker painters
-	// check.
+	// The engine's read. The ::selection and ::marker painters rely on an empty
+	// result meaning that no rule matched the pseudo-element.
 	_computedValue(
 		this: Slots<PseudoStyleDeclaration>,
 		property: string,
@@ -4495,10 +4499,9 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	}
 }
 
-// The same cascade with the pseudo-element's own node in place of the
-// element. One view per node: composition may drop a node and make
-// another, and a view naming the old one would measure a rect no layout
-// has.
+// Returns a view of the same declaration with the pseudo-element's own node
+// as its element. The view is remade when the node changes, because
+// composition may replace the node, and layout has no box for the old one.
 function getBoxView(
 	declaration: PseudoStyleDeclaration,
 	node: Element,
@@ -4522,7 +4525,7 @@ function getBoxView(
 	return view;
 }
 
-// A declaration of nothing, which CSSOM specifies for a bad pseudo
+// An empty declaration, which CSSOM requires for an invalid pseudo-element
 // argument.
 interface EmptyStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	element: Element | null;
@@ -4637,12 +4640,12 @@ function getBorderSide(
 	if (cells[side] === 0) {
 		return undefined;
 	}
-	// An unknown style keyword draws as solid rather than not at all.
+	// An unknown style keyword draws as solid.
 	return LINE_KEYWORDS.has(style) ? (style as LineStyle["style"]) : "solid";
 }
 
-// Rounded when the radius is nonzero on BOTH axes, as a browser squares
-// off a collapsed ellipse. A cell grid has one size of curve.
+// Returns "round" if the radius is nonzero on BOTH axes, since browsers draw
+// a square corner otherwise. A cell grid has only one size of curve.
 function getRoundedCorner(
 	element: Element,
 	corner: string,
@@ -4663,8 +4666,8 @@ function getRoundedCorner(
 	return any ? "round" : undefined;
 }
 
-// Keyed by the COMPUTED list-style-type, not the parent's tag name. A
-// ul can be decimal, an ol disc, either none.
+// Uses the COMPUTED list-style-type instead of the parent's tag name. A ul
+// can be decimal, an ol disc, and either can be none.
 function getListMarker(listItem: Element, listParent: Element): string {
 	const listStyleType = getComputedValue(listItem, "list-style-type");
 
@@ -4695,9 +4698,9 @@ const INHERITED_LONGHANDS: ReadonlySet<string> = new Set(
 	),
 );
 
-// What a value read finds missing from the memo, apart from the lookup,
-// which runs for every read: a closure in the lookup would make each call
-// allocate a scope for it.
+// Resolves a value that isn't memoized. This is separate from the lookup,
+// which runs on every read, because a closure there would make each call
+// allocate a scope.
 function resolveBaseValue(
 	slots: Slots<ComputedStyleDeclaration>,
 	property: string,
@@ -4752,10 +4755,10 @@ function getPseudoComputedValue(
 	);
 }
 
-// A pseudo-element INHERITS from its originating element. Rule
-// declarations win, and an inherited property they leave out is read
-// from the element when asked, not copied for every restyle. Longhands
-// only: a shorthand's value is its longhands'.
+// Returns a pseudo-element's declared value, or the originating element's
+// value for an inherited property its rules don't set. The inherited value is
+// read on demand rather than copied on every restyle. This covers longhands
+// only, since a shorthand's value comes from its longhands.
 function readPseudoDeclared(
 	slots: Slots<PseudoStyleDeclaration>,
 	property: string,
@@ -4776,59 +4779,58 @@ function readPseudoDeclared(
 		._computedValue(property) || declared;
 }
 
-// One selector of a style rule, compiled with the rule's declarations
-// and where the cascade sorts it. A CSSStyleRule whose list holds n
-// selectors makes n of these.
+// One selector of a style rule, compiled, with the rule's declarations and
+// its place in the cascade. A CSSStyleRule with n selectors makes n of these.
 export interface ParsedCSSRule {
 
-	// Compiled against the namespaces the sheet declared, once, at parse,
-	// and read relative to a scoping root, which is what
-	// `@scope { > .a { } }` writes. Outside an @scope a selector opening
-	// with a combinator selects nothing, and no rule is made for it. A rule
-	// is matched through this and never through its text.
+	// Compiled once at parse, against the sheet's declared namespaces. It is
+	// relative to a scoping root, as in `@scope { > .a { } }`. Outside an
+	// @scope, a selector starting with a combinator matches nothing, so no rule
+	// is made for it. Rules are always matched with this and never with their
+	// text.
 	selector: CompiledSelector;
 
 	block: CSSValues.DeclarationBlock;
 
-	// Cascade ORIGIN, the tier above specificity. Every author rule beats
-	// every UA rule, which lets `input::placeholder { color }` beat the UA
-	// sheet's gray despite that selector's higher specificity.
+	// The cascade ORIGIN, which ranks above specificity. Every author rule
+	// beats every UA rule, so `input::placeholder { color }` beats the UA
+	// sheet's gray even though the UA selector is more specific.
 	origin: "ua" | "author";
 
-	// The tree scope whose stylesheet declared this rule. Undefined for
-	// document rules. A rule only ever matches elements of its own tree,
-	// which is the cascade's encapsulation boundary in both directions.
+	// The tree scope whose stylesheet declared this rule, or undefined for
+	// document rules. A rule normally matches only elements of its own tree,
+	// which encapsulates styles in both directions.
 	scope?: Node;
 
-	// The document's sheet that holds this rule, itself or through an
-	// @import. Document rules that tie in the cascade rank by it.
+	// The document sheet that holds this rule, directly or through an @import.
+	// Used to order document rules that tie in the cascade.
 	documentSheet?: CSSStyleSheet;
-	// Where the sheet's rule it came from is among the sheet's.
+	// The position in its sheet of the rule this came from.
 	order?: number;
 
-	// Dot-joined through every enclosing @layer. Null for a rule in no
-	// layer.
+	// The names of every enclosing @layer, joined with dots. Null for a rule in
+	// no layer.
 	layer: string | null;
 
-	// Layers in declaration order, then every unlayered rule last, which
-	// wins the normal cascade. Filled in once the whole order is known.
+	// The layer's position in declaration order. Unlayered rules rank last, so
+	// they win the normal cascade. Set once all layers are known.
 	layerRank: number;
 
-	// The @scope conditions the rule was declared inside, outermost first.
-	// Absent for a rule no @scope encloses, which is in scope everywhere.
+	// The @scope conditions around the rule, outermost first. Absent for a rule
+	// outside any @scope, which applies everywhere.
 	scopes?: readonly CSSValues.ScopeCondition[];
 }
 
-// What the cascade reads of a matched rule. A presentational hint has
-// these and no selector or layer.
+// The parts of a matched rule that the cascade reads. A presentational hint
+// has these but no selector or layer.
 type CascadedRule = Pick<
 	ParsedCSSRule,
 	"block" | "origin" | "layerRank" | "scope"
 >;
 
-// The pseudo-element the rule styles, as getComputedStyle() names it,
-// `::before` or `::part(label)`, any pseudo-element, not only the ones
-// this engine gives a box. A rule for `::highlight(x)` still has to be
+// Returns the pseudo-element the rule styles, named as in getComputedStyle(),
+// such as `::before` or `::part(label)`. This includes pseudo-elements the
+// engine makes no box for, because a rule for `::highlight(x)` must still be
 // visible through getComputedStyle.
 function getPseudoElement(rule: ParsedCSSRule): string | undefined {
 	const pseudo = getComplex(rule).pseudoElement;
@@ -4840,11 +4842,10 @@ function getPseudoElement(rule: ParsedCSSRule): string | undefined {
 		: `::${pseudo.name}(${pseudo.argument})`;
 }
 
-// Every rule is tried against every element, so this check keeps a
-// document of divs from running the selector engine over a sheet's worth
-// of rules about summaries and legends. Undefined when any element could
-// match, and for a subject that selects through a pseudo-element, whose
-// names describe another element.
+// Returns the tag the rule's subject requires, used to reject most elements
+// without running the selector engine. Returns undefined if any element could
+// match, or if the subject selects through a pseudo-element, since its names
+// then describe another element.
 function getSubjectTag(rule: ParsedCSSRule): string | undefined {
 	return getRuleFiling(getComplex(rule)).subjectTag;
 }
@@ -4857,15 +4858,15 @@ function isScopeRootMatch(
 	if (condition.roots === null) {
 		return element === condition.owner;
 	}
-	// Relative to the enclosing scope's root, which is what `:scope` refers
-	// to.
+	// Match relative to the enclosing scope's root, which is what `:scope`
+	// refers to.
 	return outer
 		? condition.rootsInOuter.some((root) => isSelectedBy(element, root, outer))
 		: condition.roots.some((root) => isSelectedBy(element, root, element));
 }
 
-// Inside the root with no scoping limit between the two. The root is
-// always in its own scope.
+// Whether an element is inside the root with no scoping limit in between. The
+// root is always in its own scope.
 function isInScope(
 	element: Element,
 	root: Element,
@@ -4880,9 +4881,9 @@ function isInScope(
 	return node === root;
 }
 
-// The cascade types its nodes as the platform's interfaces and the
-// matcher as this DOM's own classes. They are the same objects under two
-// names, cast here.
+// Matches a compiled selector against an element. The cascade types nodes as
+// platform interfaces and the matcher uses this DOM's own classes. They are
+// the same objects, so they are cast here.
 function isSelectedBy(
 	element: Element,
 	selector: CompiledSelector | CompiledCompound,
@@ -4912,20 +4913,21 @@ function isSelectedBy(
 
 const NO_RULES: readonly ParsedCSSRule[] = Object.freeze([]);
 
-// An outside marker is painted in the gutter, and has no node.
+// Whether an element's marker is inside its box and so needs a node. An
+// outside marker is painted in the gutter and has none.
 function hasInsideMarker(cascade: Cascade, element: Element): boolean {
 	const style = _(cascade.declarationFor(element));
 	return style._computedValue("display") === "list-item" &&
 		(style._computedValue("list-style-position") || "outside") !== "outside";
 }
 
-// The pseudo-elements this engine gives a node of their own.
+// The pseudo-elements this engine creates nodes for.
 const PSEUDO_ELEMENT_NAMES = ["::before", "::after", "::marker"];
 
-// If no pseudo rule names this element's type and it has no
-// pseudo-element to reconsider, attaching would find none, at the cost of
-// one matches() call per rule. Counters are built when a content value
-// first reads them.
+// Whether an element could have pseudo-elements. Attaching costs a matches()
+// call per rule, so skip it if no pseudo-element rule names this element's
+// type and it has no existing pseudo-elements to update. Counters are built
+// when a content value first reads them.
 function mayHavePseudoElements(cascade: Cascade, element: Element): boolean {
 	if (cascade.pseudoElementsPending) {
 		return false;
@@ -4938,7 +4940,7 @@ function mayHavePseudoElements(cascade: Cascade, element: Element): boolean {
 		isListItemBlock(readInlineBlock(element));
 }
 
-// The entry point for mutations.
+// Attaches, updates or removes an element's pseudo-elements after a mutation.
 function attachPseudoElementsToElement(
 	cascade: Cascade,
 	element: Element,
@@ -4959,9 +4961,9 @@ function attachPseudoElementsToElement(
 	}
 }
 
-// The ::marker alone, which a restyle that leaves ::before and ::after
-// as they were still reconsiders, since the marker reads the
-// list-style-position its element inherits.
+// Updates only the ::marker. A restyle that leaves ::before and ::after
+// unchanged still needs this, because the marker depends on the inherited
+// list-style-position.
 function attachMarkerToElement(cascade: Cascade, element: Element): void {
 	if (mayHavePseudoElements(cascade, element)) {
 		attachPseudoElementToElementForType(cascade, element, "::marker");
@@ -5002,10 +5004,10 @@ function holdsListItem(element: Element): boolean {
 	return false;
 }
 
-// The list's padding-left is a function of its items' markers and
-// their ordinals. Only the NEAREST list is affected.
-// TODO(box-tree): the gutter is a layout question answered here in the
-// cascade. Computing it during block layout deletes this.
+// Whether a mutation can change a list's gutter. The list's padding-left
+// depends on its items' markers and their numbers. Only the NEAREST list is
+// affected. TODO(box-tree): the gutter is a layout question answered here in
+// the cascade. Computing it during block layout would remove this.
 function mutationChangesListItems(mutation: MutationRecord): boolean {
 	const target = mutation.target;
 	if (
@@ -5029,93 +5031,97 @@ function mutationChangesListItems(mutation: MutationRecord): boolean {
 	return false;
 }
 
-// What the last full parse found in the rules, for the hot paths to read
-// without walking them. A parse replaces it whole.
+// What the last full parse found in the rules, so hot paths don't have to
+// walk them. Each full parse replaces it.
 interface RuleSummary {
-	// What each tree's sibling selectors can reach, by the tree whose
-	// sheets declared them: the document, or a shadow root. A rule matches
-	// only in its own tree (css-scoping-1 §3.3), so `* + *` in a shadow
-	// root restyles nothing in the document.
+	// What each tree's sibling selectors can reach, keyed by the document or
+	// shadow root whose sheets declared them. A rule matches only in its own
+	// tree (css-scoping-1 §3.3), so `* + *` in a shadow root restyles nothing
+	// in the document.
 	siblingRuleIndexes: Map<Node, SiblingRuleIndex>;
 	uaSiblingRuleIndex: SiblingRuleIndex | undefined;
-	// What roots' sheets came to, filed in this summary, while a root holds
-	// them and until any sheet changes.
+	// The parsed rules for each set of sheets held by shadow roots, kept while
+	// a root holds the set and until any of its sheets change.
 	rootRules: Map<string, RootRules>;
 
 	// The keys whose change can affect an element's DESCENDANTS: those a
 	// selector tests left of a combinator (`.editing .view`), and those on
-	// rules declaring an inherited property. Collected loosely. A false
-	// positive only widens the invalidation.
+	// rules that declare an inherited property. This may include extra keys,
+	// which only make invalidation wider.
 	reachingClasses: Set<string>;
-	// The classes, ids and attributes tested by a rule that declares more
-	// than paint. A change to a key none of these name decides nothing
-	// layout reads.
+	// The classes, ids and attributes tested by rules that declare more than
+	// paint properties. Changing any other key can't affect layout.
 	classesBeyondPaint: Set<string>;
 	idsBeyondPaint: Set<string>;
 	attributesBeyondPaint: Set<string>;
 	reachingIds: Set<string>;
 	reachingAttributes: Set<string>;
-	// For an attribute tested on a compound whose element its keys tell,
-	// in place of reachingAttributes: that element, and the subjects the
-	// rule can style under it, null when it can style any descendant.
+	// Attributes tested on a compound whose other keys identify the elements it
+	// can match. They are listed here instead of in reachingAttributes. Each
+	// entry has the element's anchor and the subjects the rule can style under
+	// it, or null if it can style any descendant.
 	attributeReaches: Map<string, AttributeReach[]>;
 
-	// Whether any of those keys is a STATE pseudo-class (`:checked ~`),
-	// which is driven by attributes not in the sets above. While this is
-	// set, a change to any state attribute invalidates widely.
+	// Whether any of those keys is a STATE pseudo-class (`:checked ~`), which
+	// depends on attributes not in the sets above. If so, a change to any state
+	// attribute invalidates widely.
 	reachingStates: boolean;
-	// Whether a shadow tree's ScopeRules read across trees, and whether
-	// any through :host-context().
+	// Whether any shadow tree's ScopeRules read across trees, and whether any
+	// do so through :host-context().
 	readsAcrossTrees: boolean;
 	contextReadsSiblings: boolean;
-	// Whether a rule of a page's own goes through ::part().
+	// Whether any author rule uses ::part().
 	authorPartRules: boolean;
-	// The shadow trees whose :host() or :host-context() hold a :has(),
-	// whose anchors are in the tree the host is in.
+	// The shadow trees with a :has() inside a :host() or :host-context(), whose
+	// anchors are in the host's tree.
 	hasAcrossTrees: ScopeRules[];
-	// The pseudo-classes whose change on one element can restyle its
-	// descendants: tested on a compound that is not the subject, or on a
-	// rule that sets an inherited property. And those tested before a
-	// sibling combinator, which can restyle its later siblings.
+	// The pseudo-classes whose change on an element can restyle its
+	// descendants, because they are tested on a compound that isn't the subject
+	// or on a rule that sets an inherited property. siblingPseudoClasses holds
+	// those tested before a sibling combinator, which can restyle later
+	// siblings.
 	descendantPseudoClasses: Map<string, StateAnchor[]>;
-	// For each class a rule tests above its subject, the subjects that
-	// rule can style, or null when it can style any descendant: its subject
-	// could be anyone, or it sets something they inherit.
+	// For each class tested above a rule's subject, the subjects that rule can
+	// style. Null if it can style any descendant, because its subject could be
+	// any element or it sets an inherited property.
 	classSubjects: Map<string, StateAnchor[] | null>;
 	siblingPseudoClasses: Map<string, StateAnchor[]>;
 
-	// Rule-existence gates, read with the cascade's pseudoRulesByType:
-	// whether any rule sets or uses counters, and whether an author rule
-	// makes a list item.
+	// Flags that let hot paths skip work, read together with the cascade's
+	// pseudoRulesByType: whether any rule sets or uses counters, and whether an
+	// author rule makes a list item.
 	counterRulesExist: boolean;
 	listItemRulesExist: boolean;
 	// Whether an author rule may set list-style-position to anything but
-	// outside, the one position whose marker has no node of its own.
+	// outside. Only outside markers have no node.
 	insideMarkerRulesExist: boolean;
-	// Whether an author rule styles a ::marker, whose content can widen
-	// the gutter of the list its item is in.
+	// Whether an author rule styles a ::marker, whose content can widen its
+	// list's gutter.
 	markerRulesExist: boolean;
 
-	// Whether any rule is scoped, which is what adds proximity to the sort.
+	// Whether any rule is scoped. If so, sorting must also compare scope
+	// proximity.
 	scopedRulesExist: boolean;
 
-	// The keys whose change on an element can give a DESCENDANT's ::before
-	// or ::after other content: those a rule that may give content tests
-	// anywhere but on its subject's own compound, as `.open .x::before`
-	// tests `.open`, each also folded to lowercase for a quirks-mode page.
-	// Null when any key can, as a scoped rule's roots are not read here.
+	// The keys whose change on an element can change the content of a
+	// DESCENDANT's ::before or ::after. These are the keys that rules which may
+	// set content test outside their subject's own compound, as `.open
+	// .x::before` tests `.open`. Each key is also stored in lowercase for
+	// quirks-mode pages. Null if any key can, because a scoped rule's roots are
+	// not checked here.
 	pseudoContentKeys: Set<string> | null;
-	// The inherited values such a rule's content may read: the custom
-	// properties its var() names, `quotes` for a quote, and `content` for
-	// content that inherits. By each, the keys of the rules declaring it,
-	// null when those cannot be listed. And by each custom property, the
-	// custom properties its own values name.
+	// pseudoContentInputs holds the inherited values such a rule's content may
+	// read: the custom properties in its var() references, `quotes` for a
+	// quote, and `content` for content that inherits. inputKeys maps each one
+	// to the keys of the rules that declare it, or null if they can't be
+	// listed. customPropertyReads maps each custom property to the custom
+	// properties its values reference.
 	pseudoContentInputs: Set<string>;
 	inputKeys: Map<string, Set<string> | null>;
 	customPropertyReads: Map<string, Set<string>>;
 
-	// What each tree's rules ask of the cascade, by the tree whose sheets
-	// declared them, as siblingRuleIndexes keeps it.
+	// What each tree's rules depend on, keyed by the document or shadow root
+	// whose sheets declared them.
 	scopeRules: Map<Node, ScopeRules>;
 }
 
@@ -5152,171 +5158,168 @@ function createRuleSummary(): RuleSummary {
 	};
 }
 
-// The buttons whose used appearance was settled while they held nothing.
+// The buttons that were empty when their used appearance was computed.
 const blankAppearances = new WeakSet<Element>();
 
 export class Cascade {
-	// Each element's computed declaration, as its slots.
+	// Each element's computed declaration, stored as its slots.
 	computedStyleCache: WeakMap<Element, Slots<ComputedStyleDeclaration>>;
 
-	// The matched rule lists shareRuleList last shared, oldest replaced
-	// first.
+	// The rule lists most recently shared by shareRuleList. The oldest is
+	// replaced first.
 	recentRuleLists: CascadedRule[][];
 	nextRecentRuleList: number;
 
-	// The slots of every declaration resolved against the current cascade.
-	// Dropping one, or replacing the set, sends it back through
-	// _syncResolved on its next read. Weak, so a declaration nobody holds
-	// costs nothing.
+	// The slots of every declaration that is up to date with the current
+	// cascade. A declaration not in this set runs _syncResolved on its next
+	// read. Weak, so unused declarations can be collected.
 	currentDeclarations: WeakSet<object>;
 
-	// Nothing else tracks a shadow tree's sheets, so a parse walks these.
+	// The shadow roots whose sheets a parse must read. Nothing else tracks
+	// them.
 	shadowRoots: Set<ShadowRoot>;
 
-	// The root of the shared tables, emptied by a full parse: every key holds
-	// rule ids, which a parse renews, so nothing under the old root is reached
-	// again.
+	// The shared tables for root elements. A full parse replaces it: every key
+	// contains rule ids, which a parse renews, so nothing under the old map can
+	// be found again.
 	sharedRoot: Map<string, ResolvedValues>;
-	// The tokens of the values parents pass down, by what those values are,
-	// emptied with the root, and when a shadow tree's sheets change, so the
-	// tables under them go too.
+	// Tokens for the values parents pass down, keyed by those values. Cleared
+	// with sharedRoot, and when a shadow tree's sheets change, so the tables
+	// under them are freed too.
 	passedTokens: Map<string, PassedToken>;
-	// The ancestor filter each element's children share, by the element,
-	// dropped with every mutation.
+	// The ancestor filter shared by each element's children, keyed by the
+	// element. All are dropped when the tree changes. A class or id change
+	// drops only the filters under that element.
 	ancestorFilters: WeakMap<Element, Uint32Array>;
 	pseudoElementStyleCache: WeakMap<
 		Element,
 		Map<string, PseudoStyleDeclaration>
 	>;
 
-	// The document's rules, in cascade order. A shadow tree's are in
+	// The document's rules, in cascade order. Shadow trees' rules are in
 	// `trees`.
 	parsedRules: ParsedCSSRule[];
-	// Each shadow tree's rules, by the tree, in the order the trees were
-	// read. Trees that hold the same sheets hold their rules in one order
-	// and share how they are filed.
+	// Each shadow tree's rules, in the order the trees were read. Trees with
+	// the same sheets keep their rules in the same order and share an index of
+	// them.
 	trees: Map<ShadowRoot, TreeRules>;
-	// How many trees have been read, which numbers the next one.
+	// How many trees have been read. Used to number the next one.
 	treesRead: number;
-	// The trees a rule is scoped to.
+	// The shadow trees whose own sheets declare any rules.
 	scopedTrees: WeakSet<Node>;
 	stylesheetsDirty: boolean;
 	parsing: boolean;
-	// Every rule was read again since the boxes were last built from the
-	// root.
+	// Whether every rule has been parsed again since the boxes were last built
+	// from the root.
 	boxesPredateParse: boolean;
-	// Sheets edited through the CSSOM since the last layout.
+	// Whether a sheet was edited through the CSSOM since the last layout.
 	sheetsEdited: boolean;
-	// Rules put among their sheets' others since the last parse, which
-	// are read alone.
+	// Rules inserted since the last parse, which can be parsed on their own.
 	appendedRules: CSSRule[];
-	// The shadow roots registered or changed since styles were last read,
-	// read together at the next read: each read alone merged its rules
-	// into every other root's, and a feed adding posts of a hundred
-	// components each did that a hundred times.
+	// Shadow roots registered or changed since styles were last read, parsed
+	// together at the next read. Parsing each on its own merged its rules into
+	// every other root's, and a feed adding posts of a hundred components each
+	// did that a hundred times.
 	rootsPending: Set<ShadowRoot> | null;
-	// Whether a batch of records is being handled, and whether the :has()
-	// answers were dropped since its changes, so the elements it restyles
-	// share what is asked again.
+	// Whether a batch of mutation records is being handled, and whether the
+	// :has() results have already been cleared for it. Elements restyled in the
+	// same batch can then share new results.
 	batching: boolean;
 	answersCurrent: boolean;
 	unsettled: Map<Element, UnsettledStyle>;
-	// Elements with no unsettled style above them, kept until a flat parent
-	// changes or a style is left unsettled, so a read of a style does not
-	// walk to the root to look.
+	// Elements with no unsettled style on them or above them, so reading a
+	// style doesn't have to walk to the root to check. Reset when a flat-tree
+	// parent changes or a style is left unsettled.
 	clearAbove: WeakSet<Element> | null;
-	// What tests trace of matching, or null. Set and read under test alone.
+	// What tests record about matching, or null. Used only in tests.
 	declare trace: MatchTrace | null;
-	// Whether a read is being checked against one from nothing, under
-	// test alone.
+	// Whether a read is being checked against a style computed from scratch.
+	// Used only in tests.
 	declare checkingRead: boolean;
-	// How many replacements of styles are under way, under test alone:
-	// nothing else writes a style over another.
+	// How many style replacements are in progress. Only a replacement may
+	// overwrite an existing style. Used only in tests.
 	declare replacing: number;
-	// The places the last match of an element's rules read, under test
-	// alone.
+	// The places read by the last match of an element's rules. Used only in
+	// tests.
 	declare placesRead: number;
-	// Counts the writes to the document, each record carrying the count
-	// as of its write, and each style the count as of its making.
+	// Counts the writes to the document. Each mutation record stores the count
+	// at its write, and each style the count when it was made.
 	revision: number;
-	// The revision of the earliest write among the records being handled, or
-	// of the state change being handled, and Infinity outside both. A style
-	// made at or after it may be of the document as changed, and is no style
-	// from before the change.
+	// The revision of the earliest write among the records being handled, or of
+	// the state change being handled. Infinity otherwise. A style made at or
+	// after it may already reflect the change, so it can't be used as the style
+	// from before.
 	changedSince: number;
-	// Where each rule of a document sheet is among the sheet's: greater
-	// for a later one.
+	// The position of each document sheet rule in its sheet. Later rules have
+	// greater numbers.
 	ruleOrders: WeakMap<CSSRule, number>;
 	lastOrder: number;
-	// Every element holding a pseudo-element node, so a sheet change
-	// reconsiders them without walking the document.
+	// Every element with a pseudo-element node, so a sheet change can update
+	// them without walking the document.
 	pseudoHosts: Set<Element>;
-	// Whether every element's pseudo-elements wait for the first layout
-	// pass to be attached.
+	// Whether attaching every element's pseudo-elements is deferred until the
+	// first layout pass.
 	pseudoElementsPending: boolean;
 	summary: RuleSummary;
 
-	// Rule-existence gates. Attaching pseudo-elements and initializing
+	// Pseudo-element rules by type. Attaching pseudo-elements and initializing
 	// counters both build full computed-style declarations per element per
-	// mutation. A document with no such rules must not pay that, and this,
-	// with the summary's gates, lets the hot paths decide "could any rule
-	// apply" with a few matches() calls.
+	// mutation, which a document with no such rules shouldn't pay for. With the
+	// summary's flags, this lets hot paths decide whether any rule could apply
+	// with a few matches() calls.
 	pseudoRulesByType: Map<string, ParsedCSSRule[]>;
-	// The elements whose generated content reads a counter, with the
-	// content of each such pseudo-element and the text it came to. A
-	// counter one element changes renumbers the content of others, which
-	// nothing restyles. A change forgets the counts after it in tree order
-	// and notes the elements among them that read a counter it changes in
-	// staleCounterUsers, or, past a few such changes, sets countersStale to
-	// count everything again for those. Of those, the ones whose text then
-	// differs restyle.
+	// Elements whose generated content reads a counter, with the content and
+	// resulting text of each such pseudo-element. When one element changes a
+	// counter, the content of others can be renumbered without anything
+	// restyling them. A change forgets the counts after it in tree order, and
+	// adds the later elements that read a changed counter to staleCounterUsers.
+	// After a few such changes it sets countersStale instead, and everything is
+	// counted again. Only elements whose text then differs are restyled.
 	counterUsers: Map<Element, Map<string, CounterRead>>;
 	staleCounterUsers: Set<Element>;
-	// The names whose counts a recount of everything can change, null for
-	// every name.
+	// The counter names a full recount can change, or null for every name.
 	staleCounterNames: Set<string> | null;
 	countsForgotten: number;
 	countersStale: boolean;
-	// Each element's counters where its subtree starts and where it ends,
-	// the inputs they were counted from, and whether any were counted.
+	// Each element's counters at the start and end of its subtree, the inputs
+	// they were computed from, and whether any counting has been done.
 	counterSets: WeakMap<Element, CounterStart>;
 	counterEnds: WeakMap<Element, CounterEnd>;
 	counterKeys: WeakMap<Element, string>;
 	countersCounted: boolean;
-	// Elements restyled since the counts were made, whose inputs are
-	// compared with their keys before counts are read again.
+	// Elements restyled since the counts were made. Their inputs are compared
+	// with counterKeys before the counts are read again.
 	uncheckedCounters: Set<Element>;
-	// The flat tree's elements the counts walked, kept until a node moves.
+	// The flat-tree elements walked for counting, kept until a node moves.
 	flatTree: FlatElementTree | null;
 	// Each list's items and their numbers, dropped when its items, their
 	// display or its numbering attributes change.
 	listNumberings: WeakMap<Element, ListNumbering>;
 
-	// The document's own sheets as the last parse read them, in order, or
-	// null before the first. A style element that joined since is read on
-	// the next style computation, which lets a sheet appended right before
-	// the first paint apply with no MutationObserver attached.
+	// The document's own sheets in order, as of the last parse, or null before
+	// the first one. A style element added since is read on the next style
+	// computation, so a sheet appended right before the first paint applies
+	// even with no MutationObserver attached.
 	documentSheets: CSSStyleSheet[] | null;
 
-	// The transition gate is STICKY. It opens the first time anything
-	// declares a transition and never closes, so a document with none pays
-	// two checks per style change event. Snapshots live in a WeakMap. Only
-	// elements with RUNNING transitions are in the strong map the tick
-	// iterates.
+	// Whether anything has ever declared a transition. Once set it is never
+	// cleared. A document with no transitions pays only two checks per style
+	// change event. Snapshots are in a WeakMap, and only elements with RUNNING
+	// transitions are in the strong map that each tick iterates.
 	transitionsExist: boolean;
 	transitionSnapshots: WeakMap<Element, Map<string, Map<string, string>>>;
 
-	// A dropped declaration's resolved values, kept as the before-change
-	// style for a transition declared and retargeted in one style change,
-	// the case the snapshot cannot cover. These are the original maps, not
-	// copies. The declaration replacing its memo is what makes the old map
-	// safe to hold.
+	// A dropped declaration's resolved values, kept as the before-change style
+	// for a transition declared and retargeted in one style change, which the
+	// snapshot can't cover. These are the original tables instead of copies,
+	// which is safe because the declaration gets a new table when it
+	// re-resolves.
 	transitionFallback: WeakMap<Element, Map<string, DroppedValues>>;
 
-	// The styles each whole-cascade drop let go of, newest first, which a
-	// rebuilt style takes its transitions' before-change values from. An
-	// entry goes once its style is rebuilt, and a drop lets go of the drops
-	// a finished layout pass has rebuilt the rendered styles of.
+	// The styles dropped by each drop of the whole cache, newest first. A
+	// rebuilt style takes its transitions' before-change values from here,
+	// which removes its entry. A new drop discards older ones once a layout
+	// pass has finished since, because that pass rebuilt every rendered style.
 	droppedStyles: DroppedStyles[];
 
 	activeTransitions: Map<
@@ -5324,76 +5327,77 @@ export class Cascade {
 		Map<string, Map<string, CSSValues.RunningTransition>>
 	>;
 
-	// Elements with no running transition on them or above them, until a
+	// Elements with no running transition on them or above them. Reset when a
 	// transition starts or a node moves.
 	steadyElements: WeakMap<Element, true>;
 
-	// The timeline instant a frame's reads interpolate against.
+	// The timeline time that reads in the current frame interpolate at.
 	transitionClock: number;
 	transitionTimer: ReturnType<typeof setTimeout> | null;
 	transitionEvents: QueuedTransitionEvent[];
 	transitionFlushQueued: boolean;
 
-	// Fixed for the window's lifetime, so held directly.
+	// These don't change for the window's lifetime, so they are stored
+	// directly.
 	document: Document;
 	window: Window;
 	layout: Layout;
 
 	flushing: boolean;
 
-	// The used values measured behind the last flush, held here rather
-	// than on the declarations so a cascade rebuild drops them all at once.
+	// Used values measured since the last flush. They are stored here instead
+	// of on the declarations so a cascade rebuild can drop them all at once.
 	usedValues: WeakMap<object, Map<string, string>>;
 
-	// `:has()` answers, which go stale exactly when computed styles do, so
-	// they are dropped wherever a computed style is.
+	// `:has()` results. They go stale whenever computed styles do, so they are
+	// dropped wherever a computed style is.
 	hasResults: HasResults | null;
 
-	// Each parent's element children, with each child's index, for the
-	// selectors that count siblings. Kept until the tree changes, as a
-	// rule asking an element's index once per element counted through its
-	// siblings each time.
+	// The index of each element child, by parent, for selectors that count
+	// siblings. Kept until the tree changes, because otherwise every element's
+	// index would be counted through its siblings each time.
 	siblingIndexesForMatching: SiblingIndexes | null;
-	// And the siblings each `of S` list keeps, which an attribute change can
-	// change, so they are dropped with any change.
+	// The siblings matched by each `of S` list. Dropped on any change, since an
+	// attribute change can alter them.
 	filteredSiblingsForMatching: FilteredSiblingIndexes | null;
 
-	// What each element last answered the :has() arguments and the heads of
-	// selectors that keep their answers, so a change that leaves every
-	// answer the same restyles nothing by them.
+	// Each element's last answers for :has() arguments and for selector heads
+	// that store answers. If a change leaves every answer the same, nothing is
+	// restyled for them.
 	asked: Answers;
 
-	// Set by the layout engine when geometry changed under the used values.
+	// Set by the layout engine when geometry changes and used values go stale.
 	usedStale: boolean;
 
-	// What each control is drawn with, by the styles as they stand: its
-	// native appearance, a devolved one or its primitive one.
+	// Each control's used appearance under the current styles: native, devolved
+	// or primitive.
 	usedAppearances: WeakMap<Element, UsedAppearance>;
-	// The controls being worked out, for which no rule's test of the
-	// answer holds yet.
+	// The controls whose appearance is being computed. Rules that test the
+	// appearance don't match them yet.
 	resolvingAppearances: Set<Element>;
-	// What each control restyled since the last layout was drawn with, to
-	// compare once the styles have settled, and whether every control was.
+	// The previous appearance of each control restyled since the last layout,
+	// compared with the new one once styles have settled. appearancesBefore
+	// holds the previous appearances of all controls if every style was
+	// dropped.
 	staleAppearances: Map<Element, UsedAppearance>;
 	appearancesBefore: WeakMap<Element, UsedAppearance> | null;
-	// What each media condition the rules were read under answered, and
-	// whether a style ever read the viewport's size.
+	// The result of each media condition the rules were parsed under, and
+	// whether any style has read the viewport's size.
 	mediaResults: Map<string, boolean>;
 	viewportRead: boolean;
 	noteViewportRead: () => void;
 
-	// Every cascade layer, in the order its name was first declared. A
-	// nested layer's path is dot-joined, the name `@layer a.b` writes for
-	// itself.
+	// Every cascade layer, in the order it was first declared. A nested layer's
+	// path is joined with dots, like the name in `@layer a.b`.
 	layerPaths: string[];
 	anonymousLayers: number;
 
-	// Where an unlayered rule sorts: after every layer, and so above them.
+	// The rank of an unlayered rule, which comes after every layer.
 	unlayeredRank: number;
 
-	// The element types a pseudo rule originates on, uppercased. Null when
-	// a rule reaches any type, as a counter rule does through the scope
-	// chain.
+	// The element types that pseudo-element rules can apply to, lowercased.
+	// Null if any element could need a pseudo-element, as when any rule uses
+	// counters. Undefined until computed.
 	pseudoSubjectTags: Set<string> | null | undefined;
 
 	userAgentStyles: UserAgentStyles;
@@ -5505,23 +5509,25 @@ export class Cascade {
 		}
 		this.shadowRoots.add(root);
 		noteShadowHost(this, root.host);
-		// Incrementally. Rebuilding every sheet per UA shadow tree upgrade made
-		// a document of n UA shadow trees reparse everything n times.
+		// Sync only this root. Rebuilding every sheet for each UA shadow tree
+		// made a document with n of them reparse everything n times.
 		syncShadowRoot(this, root);
 	}
 
-	// A node joined or left a parent, or a slot took it.
+	// Called when a node joins or leaves a parent, or is assigned to a slot.
 	flatParentChanged(): void {
 		this.clearAbove = null;
 	}
 
-	// A slot took other nodes, which now inherit through it.
+	// Called when a slot's assigned nodes change, since they now inherit
+	// through it.
 	slotsChanged(): void {
 		noteFlatTreeChange(this);
 	}
 
-	// A root filled with its content after it registered, as a declarative
-	// shadow root is, has sheets its registration did not see.
+	// Reads a root's sheets again. A declarative shadow root, for example, is
+	// filled with content after it registers, so registration didn't see its
+	// sheets.
 	syncShadowRoot(root: ShadowRoot): void {
 		if (this.shadowRoots.has(root)) {
 			syncShadowRoot(this, root);
@@ -5538,9 +5544,9 @@ export class Cascade {
 		return getBoxModel(element);
 	}
 
-	// Restyles every element one change moved a state on. Restyling one can
-	// make another's style again before its turn, and a style made since the
-	// change began is not compared as one from before it.
+	// Restyles every element whose state was moved by one change. Restyling one
+	// element can rebuild another's style before its turn, and a style made
+	// since the change began must not be treated as the style from before it.
 	handleAsOneChange(restyle: () => void): void {
 		if (this.batching || this.changedSince !== Infinity) {
 			restyle();
@@ -5554,12 +5560,13 @@ export class Cascade {
 		}
 	}
 
-	// Focus is not a mutation, and nothing else invalidates. The cached
-	// declarations of the two moved elements hold rule sets matched BEFORE
-	// the move, so a :focus rule would never apply or stop applying.
+	// Invalidates styles after a focus move. Focus is not a mutation, so
+	// nothing else does this. The cached declarations of the two elements hold
+	// rules matched BEFORE the move, so a :focus rule would never start or stop
+	// applying.
 	handleFocusChange(...elements: Array<Element | null>): void {
-		// The whole flat-tree chain can observe focus (:focus-within,
-		// :host(:focus)), so every element on it goes stale together.
+		// Every flat-tree ancestor can depend on focus (:focus-within,
+		// :host(:focus)), so the whole chain goes stale together.
 		const changed = new Set<Element>();
 		let traced: TracedChange[] | null = null;
 		for (const element of elements) {
@@ -5569,10 +5576,9 @@ export class Cascade {
 				changed.add(node);
 			}
 		}
-		// Above the elements, only :focus-within changes, but for a shadow
-		// host, which matches :focus while its tree holds the focus.
-		// Outermost first, so one scan for :host-context() covers those
-		// below it.
+		// Ancestors only change :focus-within, except that a shadow host also
+		// matches :focus while its tree has focus. Go outermost first, so one
+		// scan for :host-context() covers the elements below it.
 		const contextScans = new Set<Element>();
 		this.handleAsOneChange(() => {
 			for (const node of [...changed].reverse()) {
@@ -5593,7 +5599,7 @@ export class Cascade {
 			if (this.trace !== null) {
 				traced = getTracedStateChanges(this.trace, changed, FOCUS_STATES);
 				for (const change of traced) {
-					// The focus moved before the cascade heard.
+					// The focus had already moved when the cascade was notified.
 					change.at = Infinity;
 					if (
 						!elements.includes(change.node as Element) &&
@@ -5611,12 +5617,13 @@ export class Cascade {
 		}
 	}
 
-	// State no attribute or tree records changed: a checkbox was checked, a
-	// custom element defined, a popover shown. `states` names the
-	// pseudo-classes that read it. A rule can test the state on the element
-	// itself, on an ancestor of what it styles, or before a sibling
-	// combinator, so the element's subtree and its later siblings restyle.
-	// One that tests it inside :has() restyles the anchors it reaches.
+	// Restyles for a state change that has no mutation record, such as a
+	// checkbox being checked, a custom element being defined or a popover being
+	// shown. `states` names the pseudo-classes that depend on it. A rule can
+	// test the state on the element itself, on an ancestor of its subject, or
+	// before a sibling combinator, so the element's subtree and later siblings
+	// restyle. If a rule tests it inside :has(), the anchors it reaches
+	// restyle.
 	handleStateChange(element: Element, states: readonly string[]): void {
 		let traced: TracedChange[] | null = null;
 		if (import.meta.litest) {
@@ -5633,9 +5640,8 @@ export class Cascade {
 				restyleHasStateAnchors(this, [element]);
 			}
 		});
-		// No mutation record describes the change, so the frame that decides
-		// whether anything needs painting is notified here. The elements
-		// restyled name their rows.
+		// No mutation record describes the change, so tell layout here that a
+		// frame is needed. The restyled elements report which rows to repaint.
 		this.layout.invalidateFrame(false);
 		if (import.meta.litest) {
 			if (traced !== null) {
@@ -5644,11 +5650,10 @@ export class Cascade {
 		}
 	}
 
-	// The same staleness a focus move leaves, scoped to the symmetric
-	// difference of the two flat-tree chains. The shared ancestors above the
-	// fork were hovered before and are hovered still.
-	// `apply` moves the state, after the :has() anchors it can reach have
-	// said what they answer before it.
+	// Restyles for a hover change, as handleFocusChange does for focus, but
+	// only for elements in one of the two flat-tree chains. Their shared
+	// ancestors were hovered before and still are. `apply` changes the hover
+	// state, and is called before anything is restyled.
 	handleHoverChange(
 		previous: Element | null,
 		next: Element | null,
@@ -5657,8 +5662,8 @@ export class Cascade {
 		chainStateChange(this, previous, next, "hover", apply);
 	}
 
-	// The same for the element a mouse button is held down on, which with
-	// its ancestors is :active.
+	// Does the same for the element a mouse button is held down on, which is
+	// :active along with its ancestors.
 	handleActiveChange(
 		previous: Element | null,
 		next: Element | null,
@@ -5676,10 +5681,10 @@ export class Cascade {
 			this.listNumberings = new WeakMap();
 			this.flatTree = null;
 			this.steadyElements = new WeakMap();
-			// Siblings keep their order through an attribute change, which can
-			// change only which of them an `of S` list keeps. Nor does one move an
-			// element under other ancestors, so only a class or id changes the
-			// filters, and only those it is in.
+			// An attribute change doesn't reorder siblings. It can only change
+			// which of them an `of S` list matches. It doesn't change ancestors
+			// either, so only a class or id change affects the ancestor filters,
+			// and only those under that element.
 			if (mutations.some((mutation) => mutation.type === "childList")) {
 				this.siblingIndexesForMatching = null;
 				this.ancestorFilters = new WeakMap();
@@ -5692,9 +5697,10 @@ export class Cascade {
 				}
 			}
 			this.filteredSiblingsForMatching = null;
-			// Attaching pseudo-elements below takes candidate rules and then reads
-			// styles, which would parse a sheet that left out from under them. A
-			// sheet only added is left to restyle what its rules match.
+			// If a sheet was removed, parse now. Attaching pseudo-elements below
+			// collects candidate rules and then reads styles, and that read would
+			// trigger a parse while the candidates are in use. If sheets were only
+			// added, they restyle what their rules match later.
 			const sheets = this.documentSheets;
 			if (
 				sheets !== null &&
@@ -5746,9 +5752,9 @@ export class Cascade {
 					batch.changedChildren.get(parent)!,
 				);
 			}
-			// What left the document is let go: elements given a pseudo-element,
-			// and shadow roots with their rules. A host connected again registers
-			// its root on the way in.
+			// Release what left the document: elements with pseudo-elements, and
+			// shadow roots with their rules. A host that is connected again
+			// registers its root then.
 			if (batch.removedElements) {
 				for (const element of this.unsettled.keys()) {
 					if (!element.isConnected) {
@@ -5779,10 +5785,10 @@ export class Cascade {
 				this.syncStylesheets();
 			} else if (batch.sheetsMoved) {
 				parseStylesheetsIfStale(this);
-				// A sheet that left or moved was parsed with all the others, here
-				// or by a read before the batch, and the boxes are built again as
-				// syncStylesheets() builds them. Appended sheets restyle what
-				// their rules match.
+				// If a sheet was removed or moved, all sheets were parsed again,
+				// either here or by a read before the batch, so rebuild the boxes as
+				// syncStylesheets() does. Appended sheets only restyle what their
+				// rules match.
 				const body = this.document.body;
 				if (this.boxesPredateParse && body) {
 					this.boxesPredateParse = false;
@@ -5802,9 +5808,9 @@ export class Cascade {
 		}
 	}
 
-	// Public because window.matchMedia uses the SAME evaluator @media
-	// does, so a stylesheet and a script can never disagree. A query that
-	// does not parse is `not all`, and the rest of its list still counts.
+	// Public because window.matchMedia uses the SAME evaluator as @media, so
+	// stylesheets and scripts always agree. A query that doesn't parse is
+	// treated as `not all`, and the rest of its list still counts.
 	mediaQueryMatches(mediaText: string): boolean {
 		const text = mediaText.trim();
 		if (!text) {
@@ -5820,8 +5826,9 @@ export class Cascade {
 		});
 	}
 
-	// A length in CSS pixels, its relative units as a media query's, as
-	// an image's sizes attribute holds them. Null for what is not one.
+	// Resolves a length, such as one in an image's sizes attribute, to CSS
+	// pixels. Relative units resolve as in a media query. Returns null if the
+	// value isn't a length.
 	mediaLength(value: string): number | null {
 		const text = value.trim();
 		return text === "0" ? 0 : resolveMediaLength(this, text, false);
@@ -5839,9 +5846,10 @@ export class Cascade {
 		}
 	}
 
-	// user-select, with `auto` resolved through the parent per css-ui-4.
-	// `text`, `all` and `contain` all behave as plain isSelectable. Nothing
-	// implements the shapes `all` and `contain` ask for yet.
+	// Whether user-select allows selection, with `auto` resolved through the
+	// parent per css-ui-4. `text`, `all` and `contain` are all treated as plain
+	// selectable. The special behavior of `all` and `contain` is not
+	// implemented.
 	isSelectable(element: Node): boolean {
 		let current = element as Element | null;
 		while (current) {
@@ -5857,16 +5865,16 @@ export class Cascade {
 		return true;
 	}
 
-	// The internal read path: no pseudo parsing, no being-rendered check, no
-	// resolved-value branch. Called thousands of times per frame, so it does
-	// the least it can.
+	// The engine's own read path, with no pseudo-element parsing,
+	// being-rendered check or resolved-value handling. It is called thousands
+	// of times per frame, so keep it minimal.
 	declarationFor(element: Element): ComputedStyleDeclaration {
 		return getOwner(computedSlotsFor(this, element));
 	}
 
 	/**
-	 * One object per resolved style, the same until the element's style
-	 * changes. Null for a pseudo-element and while a transition runs.
+	 * Returns an object that stays the same until the element's style changes.
+	 * Returns null for a pseudo-element and while a transition runs.
 	 */
 	getStyleKey(element: Element): object | null {
 		if (getPseudoHost(element) !== null || isTransitioning(this, element)) {
@@ -5879,8 +5887,8 @@ export class Cascade {
 		return declarationSlots.own;
 	}
 
-	// A size change can flip a media condition the rules were read under,
-	// and a viewport unit a kept style resolved. Before the first layout
+	// A resize can change the result of a media condition the rules were parsed
+	// under, or a viewport unit in a cached style. Before the first layout,
 	// nothing else has read the size.
 	viewportResized(): void {
 		if (
@@ -5895,16 +5903,16 @@ export class Cascade {
 	}
 
 	syncStylesheets(): void {
-		// A sheet materializing its rules under the parse in progress
-		// notifies once per rule; that parse reads them.
+		// A sheet that creates its rules during the current parse notifies once
+		// per rule. That parse already reads them, so ignore the notification.
 		if (this.parsing) {
 			return;
 		}
 		parseStylesheets(this);
 
-		// Boxes may have been built under the pre-parse styles, such as a
-		// subtree a .view{display:none} in the same batch hides. Rebuild from
-		// the root. Stylesheet changes are rare.
+		// Boxes may have been built with the styles from before the parse, such
+		// as a subtree that a .view{display:none} in the same batch hides.
+		// Rebuild from the root, since stylesheet changes are rare.
 		const body = this.document.body;
 		this.boxesPredateParse = false;
 		if (body) {
@@ -5912,10 +5920,11 @@ export class Cascade {
 		}
 	}
 
-	// A rule inserted or deleted through the CSSOM, often one of many in a
-	// row: the sheets parse at the next read, and the boxes are rebuilt
-	// once, before the next layout.
-	// False where the rule cannot be read alone, and the sheets parse again.
+	// Queues a rule inserted through the CSSOM to be parsed on its own at the
+	// next style read. Returns false if it can't be, and the caller then calls
+	// stylesheetEdited(), which parses every sheet at the next read and
+	// rebuilds the boxes once before the next layout, even after many edits in
+	// a row.
 	ruleAdded(sheet: CSSStyleSheet, rule: CSSRule): boolean {
 		if (this.parsing) {
 			return true;
@@ -5949,54 +5958,57 @@ const LIST_NUMBERING_ATTRIBUTES = new Set([
 	"type",
 ]);
 
-// What one batch of records has done, for the work that waits until
-// the batch ends.
+// State collected while handling one batch of mutation records, for work done
+// once the batch ends.
 interface MutationBatch {
 
-	// A root's sheets sync once a batch, after its records: each sync
-	// restyles the whole tree, and a page that fills its sheets a rule at
-	// a time sent a record per rule.
+	// Roots whose sheets are synced once, after the batch's records. Each sync
+	// restyles the whole tree, and a page that fills its sheets a rule at a
+	// time sends a record per rule.
 	rootsToSync: Set<ShadowRoot>;
 
-	// Buttons whose children changed, checked once after the batch for
-	// whether they now hold something to draw.
+	// Buttons whose children changed, checked once after the batch to see
+	// whether they are now empty or have content.
 	buttons: Set<Element>;
 
-	// A <style> whose text changed holds other rules than the cascade
-	// read. One that joined or left a tree is caught up with alone.
+	// sheetTextChanged is set when a <style>'s text changed, so its rules
+	// differ from the ones the cascade read. sheetsMoved is set when a sheet
+	// joined or left a tree, which can be handled without parsing every sheet.
 	sheetTextChanged: boolean;
 	sheetsMoved: boolean;
 	removedElements: boolean;
 
-	// Each parent whose children came or went, with the first child a
-	// forward sibling test could see differently: the one after the
-	// change, null for every child, or undefined for none.
+	// Each parent whose children were added or removed, with the first child
+	// that a forward sibling selector could now match differently. That is the
+	// child after the change, null for every child, or undefined for none.
 	changedParents: Map<Element | ShadowRoot, Element | null | undefined>;
-	// For each parent, the records of children that came or went, read
-	// only when a sibling rule asks.
+	// For each parent, the records of added or removed children, used only when
+	// there are sibling rules.
 	changedChildren: Map<Element | ShadowRoot, MutationRecord[]>;
 
-	// Every record describes the tree as the batch left it, so a subtree
-	// invalidated once is not walked again for a later record, as a page
-	// setting hundreds of custom properties on <html> one at a time sent
-	// a record for each.
+	// Subtrees already invalidated, so a later record doesn't walk them again.
+	// Every record describes the tree as the batch left it. A page setting
+	// hundreds of custom properties on <html> one at a time sent a record for
+	// each.
 	invalidated: Map<Element, boolean>;
-	// The subtrees whose walk reconsidered each element's ::before and
-	// ::after too, as invalidated keeps them.
+	// The subtrees whose walk also updated each element's ::before and ::after,
+	// in the same form as `invalidated`.
 	reattached: Map<Element, boolean>;
-	// Elements whose class change can restyle what is under them, with
-	// whether layout is told, walked once the batch's records are read.
+	// Elements whose class change can restyle their descendants, walked once
+	// the batch's records are read. The value is whether to notify layout.
 	classWalks: Map<Element, boolean>;
-	// Elements whose inline style already reached what is under them, so a
-	// later record of the batch has nothing new to find in the text.
+	// Elements whose inline style change already restyled their descendants, so
+	// a later record in the batch can skip comparing the text.
 	inlineWalks: Set<Element>;
-	// The siblings restyled for a change to one before them.
+	// Siblings already restyled because of a change to an earlier or later
+	// sibling.
 	laterSiblings: Set<Element>;
 	earlierSiblings: Set<Element>;
-	// The parents whose children restyled for a shadow tree's rules.
+	// The parents whose children were already restyled for a shadow tree's
+	// rules.
 	parentsAcrossTrees: Set<Element>;
-	// Whether a slot came or went, and the shadow trees whose nodes did:
-	// what each host holds is assigned again.
+	// Whether a slot was added or removed, and the shadow trees whose nodes
+	// changed. Each of their hosts' children are assigned to slots again.
 	slotMoved: boolean;
 	rootsChanged: Set<ShadowRoot>;
 }
@@ -6022,8 +6034,8 @@ function createMutationBatch(): MutationBatch {
 	};
 }
 
-// With `reattach` false, the descendants' ::before and ::after are left
-// as they were, as invalidateSubtree leaves them.
+// Invalidates a subtree unless the batch already has. If `reattach` is false,
+// the descendants' ::before and ::after are kept, as in invalidateSubtree.
 function invalidateOnce(
 	cascade: Cascade,
 	batch: MutationBatch,
@@ -6042,11 +6054,11 @@ function invalidateOnce(
 	}
 }
 
-// An element restyled with a subtree the batch walked earlier, for a
-// change of its own. A walk that left ::before and ::after as they were
-// reconsidered them for its own change only, so they are reconsidered
-// here for this one: the element's, and with `descendants`, those of the
-// elements under it.
+// Updates pseudo-elements for an element that changed itself but was already
+// restyled as part of a subtree the batch walked. If that walk kept ::before
+// and ::after, it did so based on its own change only, so they are updated
+// here for this one: the element's own, and its descendants' if `descendants`
+// is set.
 function reattachUncovered(
 	cascade: Cascade,
 	batch: MutationBatch,
@@ -6082,11 +6094,13 @@ function reattachSubtree(cascade: Cascade, element: Element): void {
 	}
 }
 
-// A shadow sheet's sync stays inside its root.
+// Notes that a <style>'s text changed. A sheet in a shadow tree only needs
+// its root synced.
 function noteStyleText(batch: MutationBatch, style: Element): void {
 	const sheet = getSheet(style);
-	// A sheet that read this text since the last batch read it after the
-	// change this record is of, and may hold rules inserted since.
+	// Skip the reparse if the sheet has read this same text since the last
+	// batch. It already reflects the change in this record, and may contain
+	// rules inserted since.
 	if (
 		!hasReadSinceBatch(sheet) || _(sheet).text !== (style.textContent ?? "")
 	) {
@@ -6100,9 +6114,9 @@ function noteStyleText(batch: MutationBatch, style: Element): void {
 	}
 }
 
-// A sheet that joined a tree. Null for one whose tree is not known to
-// be a shadow tree. A <style> whose text changed while it was out of
-// the document, where no record follows it, is parsed again.
+// Notes that a sheet joined a tree. `style` is null if the sheet's tree isn't
+// known to be a shadow tree. A <style> whose text changed while it was out of
+// the document has no record of that, so it is parsed again here.
 function noteSheetMoved(batch: MutationBatch, style: Element | null): void {
 	if (style !== null && getHTMLLocalName(style) === "style") {
 		const parsed = _(getSheet(style)).text;
@@ -6119,11 +6133,10 @@ function noteSheetMoved(batch: MutationBatch, style: Element | null): void {
 	}
 }
 
-// A :has() anchor sits above what changed it, or before it among its
-// siblings for :has(+ x) and :has(~ x), and the rule can style the
-// anchor's descendants too, and its later siblings when a + or ~ follows
-// the :has(). So each such element a :has() could be tested on restyles,
-// with everything under it.
+// Restyles the elements a :has() could be tested on, with everything under
+// them. An anchor is an ancestor of the change, or an earlier sibling for
+// :has(+ x) and :has(~ x). The rule can also style the anchor's descendants,
+// and its later siblings when a + or ~ follows the :has().
 function invalidateHasAnchors(
 	cascade: Cascade,
 	batch: MutationBatch,
@@ -6148,16 +6161,17 @@ function invalidateHasAnchors(
 	if (walk === null) {
 		return;
 	}
-	// The siblings a walk went back over. A walk from one goes back over
-	// all before it, so a later walk that reaches it stops: n children
-	// appended one at a time walked n squared siblings.
+	// The siblings already visited by a backward walk. Each walk covers every
+	// earlier sibling, so a later walk stops when it reaches one of these.
+	// Without this, n children appended one at a time walked n squared
+	// siblings.
 	const walkedBack = new Set<Element>();
 	for (const mutation of mutations) {
 		const start = getNodeType(mutation.target) === ELEMENT_NODE
 			? (mutation.target as Element)
 			: mutation.target.parentElement;
-		// The anchors under the change are not checked one by one, so the
-		// answers they last gave are dropped with their styles.
+		// The anchors under the change are not checked one by one, so drop their
+		// stored answers along with their styles.
 		if (
 			walk.reachesAbove &&
 			mutation.type === "attributes" &&
@@ -6170,8 +6184,8 @@ function invalidateHasAnchors(
 		if (start !== null) {
 			walk.from(start);
 		}
-		// A child that comes or goes changes what :has(+ x) and :has(~ x)
-		// answer on the children before it.
+		// Adding or removing a child can change the result of :has(+ x) and
+		// :has(~ x) on the children before it.
 		if (walk.siblings && mutation.type === "childList") {
 			let before = mutation.previousSibling;
 			while (before !== null && getNodeType(before) !== ELEMENT_NODE) {
@@ -6189,14 +6203,14 @@ function invalidateHasAnchors(
 	}
 }
 
-// The classes and attributes the compounds holding a :has() name, in
-// their arguments and themselves, folded to lowercase.
+// The classes and attributes named by compounds that contain a :has(), both
+// in its arguments and in the compound itself, in lowercase.
 interface HasNames {
 	classes: ReadonlySet<string>;
 	attributes: ReadonlySet<string>;
 }
 
-// Null when a :has() is where its compound is not kept to ask.
+// Returns null if some :has() can't be tested on its own.
 function getHasNames(cascade: Cascade): HasNames | null {
 	const classes = new Set<string>();
 	const attributes = new Set<string>();
@@ -6214,13 +6228,14 @@ function getHasNames(cascade: Cascade): HasNames | null {
 	return {classes, attributes};
 }
 
-// Whether an attribute's change could change what a :has() answers. A
-// class no :has() names cannot, nor a data-* attribute or a style none
-// reads, and no pseudo-class reads those. An anchor asked for the first
-// time answers as changed, so a class toggled on a leaf restyled every
+// Whether an attribute change could change the result of a :has(). A class,
+// data-* attribute or style that no :has() names can't, and no pseudo-class
+// reads those. This check matters because an anchor tested for the first time
+// counts as changed. Without it, a class toggled on a leaf restyled every
 // ancestor a :has() could be tested on, and so the page.
 function changesHasAnswer(mutation: MutationRecord, named: HasNames): boolean {
-	// Folded as the names are: outside HTML an attribute keeps its case.
+	// Lowercased to match the stored names, because attributes outside HTML
+	// keep their case.
 	const name = toASCIILowercase(mutation.attributeName!);
 	if (mutation.attributeNamespace !== null || named.attributes.has(name)) {
 		return true;
@@ -6246,15 +6261,16 @@ function changesHasAnswer(mutation: MutationRecord, named: HasNames): boolean {
 interface HasAnchorWalk {
 	reachesAbove: boolean;
 	siblings: boolean;
-	// Each element a :has() could be tested on is visited once, and
-	// restyled when it answers otherwise than before.
+	// Visits an element a :has() could be tested on, at most once, and restyles
+	// it if its answer changed.
 	visit(element: Element): void;
-	// The anchors a change on `start` can reach: its ancestors, and the
-	// earlier siblings :has(+ x) and :has(~ x) are tested on.
+	// Visits the anchors a change on `start` can reach: its ancestors, and the
+	// earlier siblings that :has(+ x) and :has(~ x) are tested on.
 	from(start: Element): void;
-	// Each anchor under `root`, which an argument reaching above its anchor
-	// can answer otherwise for. False, visiting none, when any element can
-	// be an anchor, as asking each would match its whole subtree.
+	// Visits each anchor under `root` whose answer could change because an
+	// argument reaches above its anchor. Returns false without visiting any if
+	// every element could be an anchor, since testing each would match the
+	// whole subtree.
 	under(root: Element): boolean;
 }
 
@@ -6291,7 +6307,7 @@ function createHasAnchorWalk(
 		anchors.add(element);
 		if (hasAnswersChanged(cascade, element, added)) {
 			invalidateOnce(cascade, batch, element);
-			// What a slot's ::slotted() styles is what it was given.
+			// A slot's ::slotted() rules style its assigned nodes.
 			if (getHTMLLocalName(element) === "slot") {
 				for (const child of flatChildren(element)) {
 					if (getNodeType(child as unknown as Node) === ELEMENT_NODE) {
@@ -6306,7 +6322,8 @@ function createHasAnchorWalk(
 			) {
 				invalidateOnce(cascade, batch, later);
 			}
-			// One in an `of S` list changes what its siblings count.
+			// If the :has() is in an `of S` list, its answer changes how the
+			// element's siblings are counted.
 			for (
 				let sibling = countsSiblings
 					? element.parentNode?.firstElementChild ?? null
@@ -6367,13 +6384,13 @@ function createHasAnchorWalk(
 	return {reachesAbove, siblings, visit, from, under};
 }
 
-// The attributes an element's generated content reads with attr(), by
-// element, so a change to one restyles it.
+// The attributes each element's generated content reads with attr(), so a
+// change to one restyles the element.
 const attributeReaders = new WeakMap<Element, Set<string>>();
 
-// A button whose children change may now hold something to draw, or
-// nothing, which decides its appearance and its label. It is checked
-// once a batch, however many records touched it.
+// Notes a button whose children changed. Whether it is empty decides its
+// appearance and label. It is checked once per batch, however many records
+// affect it.
 function noteButtonChildren(
 	cascade: Cascade,
 	batch: MutationBatch,
@@ -6386,10 +6403,10 @@ function noteButtonChildren(
 	}
 }
 
-// A host's children, which its slots are given: a slot that came, went
-// or was renamed changes what each inherits from and which ::slotted()
-// rules reach it, and through a child that is a slot, what that one was
-// given. What is under each only inherits.
+// Restyles a host's children, which are assigned to its slots. When a slot is
+// added, removed or renamed, each child may inherit from a different slot and
+// match different ::slotted() rules. If a child is itself a slot, so may its
+// assigned nodes. Their descendants only need inherited values updated.
 function invalidateAssigned(cascade: Cascade, host: Element): void {
 	for (
 		let child = host.firstElementChild;
@@ -6466,10 +6483,9 @@ function handleChildListMutation(
 	if (getHTMLLocalName(mutation.target as Element) === "style") {
 		noteStyleText(batch, mutation.target as Element);
 	}
-	// A list's gutter is derived from its items' markers, so a
-	// change to the ITEMS invalidates the list: a wider marker added
-	// later overran the gutter the original items set. A change
-	// inside an item's content moves no marker.
+	// A list's gutter depends on its items' markers, so a change to the ITEMS
+	// invalidates the list. Otherwise a wider marker added later would overrun
+	// the gutter. A change inside an item's content doesn't affect markers.
 	if (mutationChangesListItems(mutation)) {
 		invalidateEnclosingList(cascade, mutation);
 	}
@@ -6483,11 +6499,12 @@ function handleChildListMutation(
 					getHTMLLocalName(element) === "style" ? element : null,
 				);
 			} else {
-				// A detached tree's pseudo-elements and shadow roots wait
-				// for the record that brings it into the document. Its
-				// styles still answer getComputedStyle.
+				// A detached tree gets no pseudo-elements or registered shadow roots
+				// until a record brings it into the document. Its styles still work
+				// in getComputedStyle.
 				const connected = isConnectedNode(element);
-				// Moved, its counters change what follows where it is now.
+				// If the element moved, its counters now affect what follows its new
+				// position.
 				if (connected && cascade.countersCounted && !cascade.countersStale) {
 					const names = getDeclaredCounters(cascade, element);
 					if (names.size > 0) {
@@ -6500,8 +6517,8 @@ function handleChildListMutation(
 					}
 				}
 				const elements: Element[] = [];
-				// What a shadow tree holds was styled where the host was too,
-				// and inherits from it.
+				// Elements inside a shadow tree. They were already styled in that
+				// tree before the host was added, and inherit from it.
 				const inShadow = new Set<Element>();
 				const collect = (top: DOMNode, shadowed: boolean): void => {
 					for (
@@ -6529,8 +6546,8 @@ function handleChildListMutation(
 				};
 				collect(element as unknown as DOMNode, false);
 				for (const each of elements) {
-					// A sheet brought in inside what was added, a <style>
-					// in an added <head>, is synced as one added alone.
+					// A sheet inside the added subtree, such as a <style> in an added
+					// <head>, is synced like one added directly.
 					if (each !== element && !inShadow.has(each) && isStyleElement(each)) {
 						noteSheetMoved(batch, each);
 					}
@@ -6559,11 +6576,10 @@ function handleChildListMutation(
 			}
 		}
 	}
-	// A child that came or went changes what `li + li`,
-	// `:first-child` and `:empty` match on the children around it
-	// and on the parent, none of which the mutation names. Once
-	// per parent per batch: appending n children one at a time
-	// is n records against the same parent.
+	// Adding or removing a child changes what `li + li`, `:first-child` and
+	// `:empty` match on its siblings and parent, which the mutation doesn't
+	// name. This is done once per parent per batch, because appending n
+	// children one at a time sends n records for the same parent.
 	if (getNodeType(mutation.target) === ELEMENT_NODE) {
 		restyleAcrossTrees(cascade, mutation.target as Element, {batch});
 	}
@@ -6594,7 +6610,7 @@ function handleAttributeMutation(
 	mutation: MutationRecord,
 ): void {
 	const element = mutation.target as Element;
-	// A value written over itself changes no style.
+	// Setting an attribute to its current value changes no style.
 	if (
 		mutation.oldValue !== null &&
 		mutation.oldValue === getAttributeValue(element, mutation.attributeName!)
@@ -6612,7 +6628,8 @@ function handleAttributeMutation(
 			invalidateAssigned(cascade, root.host as Element);
 		}
 	}
-	// A host's child named for another slot inherits from that one.
+	// A host's child whose slot attribute changed now inherits from another
+	// slot.
 	if (
 		mutation.attributeName === "slot" &&
 		element.parentElement !== null &&
@@ -6620,8 +6637,8 @@ function handleAttributeMutation(
 	) {
 		restyleSlotted(cascade, element);
 	}
-	// A <style>'s media is its sheet's, and decides whether its rules
-	// apply at all.
+	// A <style>'s media attribute is its sheet's media, which decides whether
+	// its rules apply.
 	if (
 		mutation.attributeName === "media" && getHTMLLocalName(element) === "style"
 	) {
@@ -6634,8 +6651,8 @@ function handleAttributeMutation(
 			batch.sheetTextChanged = true;
 		}
 	}
-	// A list's numbering reads these, and renumbers markers that
-	// belong to other elements than the one changed.
+	// A list's numbering reads these attributes, and a change can renumber the
+	// markers of other elements.
 	if (
 		LIST_NUMBERING_ATTRIBUTES.has(mutation.attributeName!) &&
 		(getLocalName(element) === "ol" || getLocalName(element) === "li")
@@ -6643,11 +6660,10 @@ function handleAttributeMutation(
 		noteRestyledCounters(cascade, element);
 		cascade.layout.invalidateFrame();
 	}
-	// A change to keys whose rules declare only paint properties
-	// leaves every box where it was. The styles are dropped so the
-	// next read resolves them, and layout is not told.
-	// Under a subtree the batch has already restyled and told layout
-	// of, there is nothing left to work out.
+	// If the rules testing the changed keys declare only paint properties, no
+	// box moves. The styles are dropped so the next read resolves them, and
+	// layout isn't notified. If the batch has already restyled this subtree and
+	// notified layout, nothing more needs checking.
 	const covered = isInvalidatedUnder(batch.invalidated, element, true);
 	const notifyLayout =
 		covered ||
@@ -6657,10 +6673,9 @@ function handleAttributeMutation(
 			mutation.attributeName!,
 			mutation.oldValue,
 		);
-	// Only a change the sheets USE that way reaches descendants.
-	// When no rule tests the class outside its own subject and none
-	// declares an inherited property, descendant styles are
-	// unchanged.
+	// Descendants restyle only if the sheets use the changed class in a way
+	// that reaches them. If no rule tests it outside its subject and none
+	// declares an inherited property, descendant styles don't change.
 	const subjects = !covered && mutation.attributeName === "class"
 		? classChangeSubjects(cascade, element, mutation.oldValue)
 		: null;
@@ -6681,23 +6696,24 @@ function handleAttributeMutation(
 		markStale(cascade, element, notifyLayout);
 		attachPseudoElementsToElement(cascade, element);
 		if (subjects.length > 0) {
-			// The flat tree, where a box's children are: a host's are
-			// its shadow tree's, a form control's included.
+			// Walk the flat tree, because boxes follow it. A host's children there
+			// come from its shadow tree, including a form control's.
 			for (const descendant of flatDescendants(element)) {
 				const parent = flatParentElement(descendant);
 				if (
 					subjects.some(
 						(anchor) =>
 							couldAnchor(cascade, descendant, anchor) ||
-							// A display change blockifies the changed element's
-							// own children, and those of anyone else it anchors.
+							// A display change blockifies the children of the changed
+							// element, and of any other element the rule matches.
 							(anchor.children === true &&
 								parent !== null &&
 								(parent === element || couldAnchor(cascade, parent, anchor))),
 					)
 				) {
 					if (getDeclaredDisplay(descendant) === "contents") {
-						// Its children are the boxes the display is over.
+						// A `contents` element has no box, so the display change applies
+						// to its children's boxes.
 						restyleInherited(cascade, descendant, {notifyLayout, boxes: true});
 						continue;
 					}
@@ -6729,8 +6745,8 @@ function handleAttributeMutation(
 			mutation.attributeName === "style" &&
 			!attributeReaches(cascade, element, "style")
 		) {
-			// No rule selects by what an inline style declares, which reaches
-			// below only through what the element passes down.
+			// No rule selects by the style attribute, so an inline style affects
+			// descendants only through inherited values.
 			batch.inlineWalks.add(element);
 			restyleInherited(cascade, element, {notifyLayout});
 		} else {
@@ -6751,12 +6767,13 @@ function handleAttributeMutation(
 		markStale(cascade, element, notifyLayout);
 		attachPseudoElementsToElement(cascade, element);
 	}
-	// Each element restyled names its rows for the frame.
+	// Layout wasn't notified, so request a frame. Each restyled element reports
+	// which rows to repaint.
 	if (!notifyLayout) {
 		cascade.layout.invalidateFrame(false);
 	}
-	// `.on ~ .light` matches a FOLLOWING sibling whose cached
-	// styles know nothing of this change.
+	// `.on ~ .light` matches a FOLLOWING sibling, whose cached styles predate
+	// this change.
 	const siblingIndex = getSiblingRuleIndex(cascade, element);
 	if (
 		changeReachesLaterSiblings(
@@ -6778,9 +6795,9 @@ function handleAttributeMutation(
 			batch.earlierSiblings.add(sibling);
 			invalidateSibling(cascade, sibling);
 		}
-		// Each walk runs to the last sibling, so one that meets a sibling an
-		// earlier walk of the batch reached stops there: a batch that changed
-		// every child of a parent walked them n squared times.
+		// Each walk runs to the last sibling, so stop at a sibling the batch has
+		// already walked from. Without this, a batch that changed every child of
+		// a parent walked them n squared times.
 		for (
 			let sibling = element.nextElementSibling;
 			sibling && !batch.laterSiblings.has(sibling);
@@ -6794,8 +6811,8 @@ function handleAttributeMutation(
 	if (element.parentElement !== null) {
 		restyleAcrossTrees(cascade, element.parentElement, {batch});
 	}
-	// What ::part() styles a part with, which no selector of its tree names,
-	// passes down.
+	// The element's own tree doesn't see ::part() rules, so restyle the part
+	// here, along with what it passes down.
 	if (
 		mutation.attributeName === "part" && isShadowRoot(element.getRootNode())
 	) {
@@ -6803,17 +6820,18 @@ function handleAttributeMutation(
 	}
 }
 
-// A change among a parent's children, or to one of them, reaches the
-// rules of a shadow tree that read where its host stands, or what is
-// slotted into it: the host's tree, the parent's, files none of them.
+// Restyles for shadow tree rules that depend on siblings outside their tree:
+// where the host is among its siblings, or what is slotted into it. The index
+// for the parent's own tree doesn't include those rules. Called when a
+// parent's children are added, removed or changed.
 function restyleAcrossTrees(
 	cascade: Cascade,
 	parent: Element,
 	{batch, states, contextScans}: {
 		batch?: MutationBatch;
 		states?: readonly string[];
-		// The parents of a state chain whose subtrees were scanned for
-		// :host-context(), which covers each parent below them in their tree.
+		// The parents in a state chain whose subtrees have been scanned for
+		// :host-context(). A scan covers every parent below it in the same tree.
 		contextScans?: Set<Element>;
 	} = {},
 ): void {
@@ -6831,7 +6849,8 @@ function restyleAcrossTrees(
 		return rules !== undefined &&
 			(slotted ? rules.slottedReadsSiblings : rules.hostReadsSiblings);
 	};
-	// A state change reaches :host-context() only through a state it tests.
+	// A state change affects :host-context() rules only if they test that
+	// state.
 	const contextReached =
 		cascade.summary.contextReadsSiblings &&
 		(states === undefined ||
@@ -6855,7 +6874,7 @@ function restyleAcrossTrees(
 				}
 			}
 		};
-		// The host itself is among what :host-context() asks, :empty too.
+		// :host-context() can also match the host itself, including with :empty.
 		const own = getShadowRoot(parent);
 		if (
 			own !== null && cascade.summary.scopeRules.get(own as unknown as Node)
@@ -6899,8 +6918,8 @@ function restyleAcrossTrees(
 	}
 }
 
-// A rule through ::part() is matched against the host, so a host matched
-// again has its parts matched again.
+// Restyles a host's parts. ::part() rules are matched against the host, so
+// when it is matched again its parts must be too.
 function restyleParts(cascade: Cascade, host: Element): void {
 	if (!cascade.summary.authorPartRules) {
 		return;
@@ -6914,7 +6933,8 @@ function restyleParts(cascade: Cascade, host: Element): void {
 	}
 }
 
-// What a slot's ::slotted() rules select changes with the slot.
+// Restyles a slot's assigned nodes, since what its ::slotted() rules match
+// can change with the slot.
 function invalidateSlotted(cascade: Cascade, element: Element): void {
 	if (
 		!cascade.pseudoRulesByType.has("::slotted") ||
@@ -6933,15 +6953,16 @@ function invalidateSlotted(cascade: Cascade, element: Element): void {
 	}
 }
 
-// A dirty sheet list parses first, so a value read between frames still
-// describes the current document.
+// Whether any rule tests :hover. Stale sheets are parsed first, so the result
+// is correct for the current document even between frames.
 export function hoverRulesExist(cascade: Cascade): boolean {
 	parseStylesheetsIfStale(cascade);
 	return someScopeRules(cascade, (rules) => rules.hover);
 }
 
-// The slots of the declaration, which the cache holds, so a read of a
-// computed value looks nothing up.
+// Returns the slots of an element's computed declaration, building it if
+// needed. The cache stores slots so that reading a value needs no further
+// lookup.
 function computedSlotsFor(
 	cascade: Cascade,
 	element: Element,
@@ -6968,9 +6989,9 @@ function computedSlotsFor(
 		buildComputedSlots(cascade, element);
 }
 
-// The element and those it inherits from are matched again where a
-// change left that for the next read, the outermost first, as each
-// resolves from the one above it.
+// Matches an element and its ancestors again where a change deferred that to
+// the next read. This goes outermost first, because each resolves from the
+// one above it.
 function settleAbove(cascade: Cascade, element: Element): void {
 	if (cascade.unsettled.size === 0) {
 		return;
@@ -7007,7 +7028,7 @@ function settle(cascade: Cascade, element: Element): void {
 		cascade.replacing++;
 	}
 	try {
-		// One that left is styled again if it comes back.
+		// An element that left the document is styled again if it returns.
 		if (!element.isConnected) {
 			dropStyle(cascade, element, false);
 			cascade.unsettled.delete(element);
@@ -7029,9 +7050,9 @@ function settle(cascade: Cascade, element: Element): void {
 	}
 }
 
-// Before what reads styles other than through the elements a style
-// inherits from: layout, and a list's numbers. Counts are checked again
-// for each element as it restyles.
+// Settles every deferred style. Called before code that reads styles outside
+// an element's inheritance chain, such as layout and list numbering. Counts
+// are checked again for each element as it restyles.
 function settleAll(cascade: Cascade): void {
 	for (const element of cascade.unsettled.keys()) {
 		settleAbove(cascade, element);
@@ -7039,15 +7060,15 @@ function settleAll(cascade: Cascade): void {
 	}
 }
 
-// Apart from the lookup above, which runs for every value read: the
-// closures here would otherwise make each call allocate a scope for them.
+// Separate from computedSlotsFor, which runs for every value read, because
+// the closures here would make each call allocate a scope.
 function buildComputedSlots(
 	cascade: Cascade,
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
 	parseStylesheetsIfStale(cascade);
-	// Reading the sheets restyles what their rules reach, which can make
-	// this element's style or leave one above it to be matched again.
+	// Parsing the sheets restyles what their rules reach, which can build this
+	// element's style or leave an ancestor to be matched again.
 	settleAbove(cascade, element);
 	const made = cascade.computedStyleCache.get(element);
 	if (made !== undefined) {
@@ -7108,16 +7129,15 @@ function installComputedSlots(
 			break;
 		}
 	}
-	// Building a fresh declaration is the other form of the style change
-	// event _syncResolved sees.
+	// Building a new declaration is a style change event, as re-resolving one
+	// in _syncResolved is.
 	processTransitionStyle(cascade, element, fresh, "");
 }
 
 /**
- * The declarations a pseudo-element's own rules set on this element, by
- * property, or null when no rule reaching it declares one. Unlike
- * getComputedValue, this does not fill in the originating element's
- * inherited values.
+ * Returns the declarations a pseudo-element's own rules set on this element,
+ * by property, or null if there are none. Unlike getComputedValue, this
+ * doesn't include values inherited from the originating element.
  */
 export function declaredPseudoProperties(
 	cascade: Cascade,
@@ -7158,11 +7178,11 @@ export function getMarkerContent(
 	return evaluateContent(cascade, hostElement, "::marker", content);
 }
 
-// The document is being torn down.
+// Releases the cascade's state when its document is torn down.
 export function dispose(cascade: Cascade): void {
 	cascade.userAgentStyles.cascades.delete(cascade);
-	// The last read holds its element, and through the declaration the
-	// cascade and its document, past the document's end.
+	// lastRead holds an element and, through its declaration, the cascade and
+	// document, which would keep them alive.
 	if (lastRead.slots?.cascade === cascade) {
 		clearLastRead();
 	}
@@ -7180,8 +7200,8 @@ export function dispose(cascade: Cascade): void {
 	cascade.transitionEvents = [];
 }
 
-// Null for a box that generated no grid. The resolved value then stays
-// the computed track list, as CSSOM says.
+// Returns null for a box with no grid. The resolved value is then the
+// computed track list, per CSSOM.
 function usedGridTracks(
 	cascade: Cascade,
 	element: Element,
@@ -7195,10 +7215,8 @@ function usedGridTracks(
 		) ?? null;
 }
 
-// Re-parse ONE shadow root's sheets in place. Only trees the root's
-// rules can reach restyle. A pending full rebuild covers this root.
-// An element arriving connected brings its shadow tree, and any nested in
-// it, back into the cascade: one it registered on attach is let go when it
+// Registers the shadow tree of an element that was connected, and any nested
+// in it. A root registered when it was attached is released when its host
 // leaves the document.
 function registerConnectedShadowRoots(
 	cascade: Cascade,
@@ -7215,64 +7233,64 @@ function registerConnectedShadowRoots(
 	}
 }
 
-// What one tree's rules ask of the cascade.
+// What one tree's rules depend on, used to decide what a change can restyle.
 interface ScopeRules {
 
-	// The engine reads this to decide whether the terminal must report
-	// pointer motion. A sheet that never tests :hover cannot show it, and
-	// motion reporting has a per-cell cost.
+	// Whether any rule tests :hover. The engine uses this to decide whether the
+	// terminal must report pointer motion, which costs something for every cell
+	// the pointer crosses.
 	hover: boolean;
 
 	// What an element must have for a :has() to be tested on it: an id as
-	// "#id", a class as ".class", a local name, or "*" for anything. A
-	// change inside an element that has none of them leaves every :has()
-	// as it was.
+	// "#id", a class as ".class", a local name, or "*" for any element. A
+	// change inside an element with none of these leaves every :has() result
+	// unchanged.
 	hasAnchors: Set<string>;
 
-	// Whether a :has() argument starts with + or ~, which an element's
-	// earlier siblings can match from, and not only its ancestors. And
-	// whether one then steps down, as :has(+ .a .b) does, so the earlier
-	// siblings of an ancestor of a change can answer otherwise too.
+	// Whether a :has() argument starts with + or ~, so it can be anchored on an
+	// element's earlier siblings as well as its ancestors. hasSiblingsDescend
+	// is set when the argument then descends, as in :has(+ .a .b), so the
+	// earlier siblings of a change's ancestors can be affected too.
 	hasSiblings: boolean;
 	hasSiblingsDescend: boolean;
 
 	// Whether a compound with a :has() is followed by + or ~, so the rule
-	// styles the anchor's later siblings and what they hold.
+	// styles the anchor's later siblings and their contents.
 	hasStylesSiblings: boolean;
 
-	// Whether a :has() argument holds a complex selector inside a
-	// pseudo-class, as :has(:is(.a .b)) does, which can test elements
-	// above the anchor. A change to one of those restyles its subtree.
+	// Whether a :has() argument has a complex selector inside a pseudo-class,
+	// as in :has(:is(.a .b)), which can test elements above the anchor. A
+	// change to one of those restyles its subtree.
 	hasReachesAbove: boolean;
-	// The anchors of those.
+	// The hasAnchors keys for those :has() selectors.
 	hasAnchorsAbove: Set<string>;
 
-	// The pseudo-classes named anywhere inside a :has() argument. A change
-	// to one of those states can restyle an anchor's whole subtree, far
-	// from the element whose state changed.
+	// The pseudo-classes used anywhere inside a :has() argument. A change to
+	// one of those states can restyle an anchor's whole subtree, far from the
+	// element whose state changed.
 	hasStates: Set<string>;
 
-	// Whether a :has() can't be tested on its own, and the classes and
-	// attributes the compounds holding the others name, in their arguments
-	// and themselves, folded to lowercase.
+	// Whether some :has() can't be tested on its own. hasClasses and
+	// hasAttributes are the names used by the compounds containing the others,
+	// both in the :has() arguments and in the compounds themselves, in
+	// lowercase.
 	hasUntestable: boolean;
 	hasClasses: Set<string>;
 	hasAttributes: Set<string>;
-	// Whether a :has() is in an `of S` list, so its answer changes what
-	// the anchor's siblings count.
+	// Whether a :has() is in an `of S` list, so its result changes how the
+	// anchor's siblings are counted.
 	hasCountsSiblings: boolean;
 
-	// Whether what ::slotted() selects, or a :host compound, reads where
-	// its element stands among its siblings, or its children. Those are in
-	// the tree the host is in, whose sibling index holds none of this
-	// tree's rules.
+	// Whether a compound with ::slotted() or :host depends on its element's
+	// position among its siblings, or on its children. Those elements are in
+	// the host's tree, whose sibling index has none of this tree's rules.
 	slottedReadsSiblings: boolean;
 	hostReadsSiblings: boolean;
-	// And :host-context(), of the host's ancestors, which a change among
-	// the children of any of them reaches.
+	// The same for :host-context(), which tests the host's ancestors, so a
+	// change among the children of any of them can affect it.
 	contextReadsSiblings: boolean;
-	// The pseudo-classes those :host-context() rules test, which a state
-	// change reaches them through.
+	// The pseudo-classes tested by those :host-context() rules. A state change
+	// affects the rules only through these.
 	contextStates: Set<string>;
 }
 
@@ -7319,10 +7337,9 @@ function hasStateRules(cascade: Cascade, state: string): boolean {
 	return someScopeRules(cascade, (rules) => rules.hasStates.has(state));
 }
 
-// What the :has()es in a selector ask of the cascade, at any depth, as
-// the run of each compound's tests lists them. One on a pseudo-element or
-// with :host means something only in its tree, and is not tested on its
-// own.
+// Records what the :has() arguments in a selector depend on, at any depth. A
+// :has() on a pseudo-element or with :host only has meaning in its own tree,
+// so it can't be tested on its own.
 function fileHasRules(rules: ScopeRules, complex: CompiledComplex): void {
 	const count = complex.compounds.length;
 	for (let index = 0; index <= count; index++) {
@@ -7371,9 +7388,10 @@ function fileHasRules(rules: ScopeRules, complex: CompiledComplex): void {
 	}
 }
 
-// The rules that reach an element: the document's, its own tree's, and
-// those of the tree it hosts and the tree it is slotted into. A page of
-// components has a set for each, and no other's is asked about it.
+// Returns the rule summaries that can affect an element: the document's, its
+// own tree's, those of the tree it hosts and the tree it is slotted into, and
+// those with a :has() that reads across trees. Other components' trees are
+// skipped.
 function getReachingScopeRules(
 	cascade: Cascade,
 	element: Element,
@@ -7446,21 +7464,20 @@ function couldAnchorHas(
 	});
 }
 
-// Each :has() answer the cascade has given is asked again where the
-// document changes, and what the answer styled restyles where it is
-// another. These are the answers given, so an anchor never asked styled
-// nothing by one: asking every anchor above a change every :has() of the
-// page, and restyling for each first answer, was half of a large page's
-// load.
+// Forgets every :has() answer given so far. When the document changes, only
+// recorded answers are recomputed, and an element restyles if its answer
+// changed. An anchor that was never tested can't have styled anything.
+// Testing every anchor above a change against every :has() took half of a
+// large page's load time.
 function forgetHasAnswers(cascade: Cascade): void {
 	cascade.asked = new WeakMap();
-	// An answer kept here is given again without being filed there.
+	// A result cached here would be returned without being recorded in `asked`.
 	cascade.hasResults = null;
 }
 
-// The answers of a subtree that restyles whole, its shadow trees with it.
-// The rest of the document keeps its own, which nothing else would file
-// again.
+// Forgets the :has() answers in a subtree that is fully restyled, including
+// its shadow trees. The rest of the document keeps its answers, since nothing
+// else would record them again.
 function forgetHasAnswersUnder(cascade: Cascade, top: Element): void {
 	cascade.hasResults = null;
 	for (
@@ -7500,7 +7517,8 @@ function answersOtherwise(
 	);
 }
 
-// Whether the element answers any :has() otherwise than it last did.
+// Whether any of the element's :has() answers changed since it was last
+// tested.
 function hasAnswersChanged(
 	cascade: Cascade,
 	element: Element,
@@ -7518,12 +7536,11 @@ function hasAnswersChanged(
 	return answersOtherwise(cascade, element, "has", added);
 }
 
-// In place rather than by a full parse, which renews every rule's id and
-// leaves no shared table reusable. The root's rules go, and so does what
-// they asked for.
-// The roots left the document together, and their rules go in one pass:
-// one pass each cost a feed that drops posts of a hundred components
-// each the cascade's whole length a hundred times.
+// Removes the roots' rules and summaries without a full parse, which would
+// renew every rule's id and invalidate every shared table. Roots that left
+// the document together are handled in one pass. With one pass each, a feed
+// that drops posts of a hundred components walked the whole cascade a hundred
+// times.
 function forgetShadowRoots(
 	cascade: Cascade,
 	roots: ReadonlySet<ShadowRoot>,
@@ -7537,7 +7554,7 @@ function forgetShadowRoots(
 		summary.siblingRuleIndexes.delete(root);
 		summary.scopeRules.delete(root);
 	}
-	// What the trees that are left read across them, without the trees gone.
+	// Recompute the cross-tree flags from the remaining trees.
 	const live = new Set(summary.scopeRules.values());
 	summary.hasAcrossTrees = summary.hasAcrossTrees.filter((rules) =>
 		live.has(rules));
@@ -7552,13 +7569,13 @@ function forgetShadowRoots(
 	}
 	dropScopedRules(cascade, roots);
 	dropUnusedRootRules(cascade);
-	// The answers given stay: no element outside the tree is styled again
-	// to file them.
+	// Recorded :has() answers are kept, since no element outside the tree is
+	// restyled to record them again.
 	cascade.hasResults = null;
 }
 
-// A component can adopt a sheet of its own for each instance, so rules no
-// tree reads are let go with the last root that held them.
+// Drops rules that no tree uses. A component can adopt a separate sheet for
+// each instance, so these would otherwise accumulate.
 function dropUnusedRootRules(cascade: Cascade): void {
 	const used = new Set<RootRules | undefined>();
 	for (const tree of cascade.trees.values()) {
@@ -7572,8 +7589,8 @@ function dropUnusedRootRules(cascade: Cascade): void {
 	}
 }
 
-// The trees' rules, wherever the cascade files them: the pseudo-element
-// rules are filed twice.
+// Removes the trees' rules from everywhere the cascade files them.
+// Pseudo-element rules are filed twice.
 function dropScopedRules(
 	cascade: Cascade,
 	roots: ReadonlySet<ShadowRoot>,
@@ -7598,22 +7615,22 @@ function dropScopedRules(
 	}
 }
 
-// The root's sheets are read at the next read of a style, as an inserted
-// rule is, with every root that changed since.
+// Queues the root's sheets to be read at the next style read, together with
+// any other roots that changed.
 function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 	(cascade.rootsPending ??= new Set()).add(root);
 }
 
-// The rules a root's sheets come to, as the first root that held those
-// sheets read them, with the summaries of them it filed.
+// The rules parsed from a root's sheets, with the summaries filed for them.
+// Shared by every root that holds the same sheets.
 interface RootRules {
 	// The sheets' versions when they were read.
 	versions: string;
-	// How the first root to hold them filed its rules, which the rest
-	// read rather than filing each rule again.
+	// How the first root with these sheets filed its rules. The other roots
+	// reuse it.
 	filed?: TreeFiling;
-	// Unscoped, in the order every root that holds them keeps its own, once
-	// `ordered`, and before that in the order they were read.
+	// Without a scope. In cascade order once `ordered` is set, and in parse
+	// order before that.
 	rules: ParsedCSSRule[];
 	ordered: boolean;
 	scopeRules: ScopeRules | undefined;
@@ -7621,29 +7638,28 @@ interface RootRules {
 	scoped: boolean;
 }
 
-// A root's sheets. Roots that hold the same sheets, as every instance
-// of a component adopting them does, have the same rules and the same
-// summaries of them, so the first is parsed and the rest take copies of
-// its rules scoped to themselves. A feed of 845 components over 40
-// shared sheets parsed every sheet once for each component, and its
-// components arrive a few at a time.
+// A shadow tree's rules, filed for lookup. Roots that hold the same sheets,
+// such as instances of a component that adopts them, share one filing and one
+// set of summaries. Only the first root's sheets are parsed, and the others
+// copy its rules with their own scope. Without this, a feed of 845 components
+// over 40 shared sheets parsed every sheet once per component.
 export interface TreeFiling {
-	// Apart from every other filing, so candidate lists can be keyed by it.
+	// Unique to this filing, so candidate lists can be keyed by it.
 	id: number;
 	buckets: RuleBuckets;
 	ancestorBits: Array<Uint32Array | undefined>;
 	quirks: boolean;
 }
 
-// The rules the root's sheets came to, shared with other roots that hold
-// the same sheets, if they can be.
+// Parses the root's sheets, or copies the rules of another root that holds
+// the same sheets.
 function parseRootSheets(
 	cascade: Cascade,
 	root: ShadowRoot,
 ): TreeRules | undefined {
 	const sheets = getShadowStyleSheets(root);
-	// A root's own <style> is no other root's, so a key holding one would
-	// file rules nothing reads.
+	// A root's own <style> is never in another root, so rules cached under a
+	// key that includes one would never be reused.
 	const key =
 		isUAShadowTree(root) || !sheets.every((sheet) =>
 			_(sheet).ownerNode === null && isSharedAcrossRoots(sheet))
@@ -7734,7 +7750,8 @@ function sharesAcrossRoots(
 	return true;
 }
 
-// The roots a mutation batch gathered, read in one pass.
+// Reads the sheets of the roots collected during a mutation batch in one
+// pass.
 function syncPendingRoots(cascade: Cascade): void {
 	const roots = cascade.rootsPending;
 	cascade.rootsPending = null;
@@ -7753,8 +7770,8 @@ function syncShadowRoots(
 		cascade.stylesheetsDirty = true;
 		return;
 	}
-	// A root's first sheets, as a component adopts them, drop nothing, so
-	// what the other rules filled is kept.
+	// A root's first sheets, such as those a component adopts, replace nothing,
+	// so the shared tables can be kept.
 	const dropped = new Set<ShadowRoot>();
 	for (const root of roots) {
 		if (cascade.scopedTrees.delete(root) || cascade.trees.has(root)) {
@@ -7791,11 +7808,11 @@ function syncShadowRoots(
 			appendScopedRules(cascade, fresh);
 		}
 	}
-	// A tree's rules select its own elements, the parts of the trees under
-	// them, its host and what its slots were given, and each is given its
-	// pseudo-elements as it is restyled. The rest of what the host holds
-	// only inherits. A tree inside another read here restyles with it,
-	// so each subtree is restyled once.
+	// A tree's rules can select its own elements, parts in the trees below
+	// them, its host and its slotted elements. Each gets its pseudo-elements as
+	// it is restyled. The host's other descendants only inherit. A tree nested
+	// in another tree in this list restyles with that tree, so each subtree is
+	// restyled once.
 	const trees = new Set(read);
 	for (const root of read) {
 		const host = root.host as Element | null;
@@ -7808,9 +7825,8 @@ function syncShadowRoots(
 		for (const child of root.children) {
 			invalidateSubtree(cascade, child, true, true, true);
 		}
-		// The tree was restyled above, which leaves what inherits through
-		// it or beside it: what its slots were given, and the children no
-		// slot took.
+		// The tree was restyled above. What remains is what inherits from it or
+		// the host: slotted elements, and the host's children that no slot took.
 		if (host !== null) {
 			attachPseudoElementsToElement(cascade, host);
 			for (const slot of root.querySelectorAll("slot")) {
@@ -7848,8 +7864,8 @@ function isUnderTrees(
 	return false;
 }
 
-// The elements a slot was given, and through one that is a slot itself,
-// the elements that one was given.
+// Visits the elements assigned to a slot. If one is itself a slot, visits its
+// assigned elements too.
 function forEachAssigned(
 	slot: Element,
 	visit: (assigned: Element) => void,
@@ -7876,18 +7892,18 @@ function isAssignedTo(child: globalThis.Node, slot: Element): boolean {
 // A shadow tree's rules, scoped to it.
 export interface TreeRules {
 	rules: ParsedCSSRule[];
-	// Which tree this was read as, which orders the rules of trees that
-	// tie.
+	// The order in which trees were read, which breaks ties between rules of
+	// different trees.
 	serial: number;
-	// Whether the rules are in cascade order. A tree that holds shared
-	// sheets holds its rules in the order of `kept`'s either way.
+	// Whether the rules are in cascade order. If the tree has `kept`, its rules
+	// are in the same order as `kept`'s either way.
 	sorted: boolean;
 	kept: RootRules | undefined;
 	filing: TreeFiling | undefined;
 }
 
-// The fresh trees' rules are put in cascade order, those of trees that
-// hold the same sheets in one order, which lets them share one filing.
+// Sorts the new trees' rules into cascade order. Trees with the same sheets
+// get the same order, so they can share one filing.
 function appendScopedRules(
 	cascade: Cascade,
 	trees: readonly TreeRules[],
@@ -7901,7 +7917,8 @@ function appendScopedRules(
 			if (kept === undefined) {
 				tree.rules.sort(compareRules);
 			} else {
-				// Its rules are ranked, and stand as the kept ones do.
+				// The tree's rules are already ranked and in the same order as the
+				// kept ones.
 				tree.rules = reorderRules(
 					tree.rules,
 					getKeptOrder(orders, kept, tree.rules),
@@ -7980,9 +7997,9 @@ function restyleAll(cascade: Cascade): void {
 	}
 }
 
-// A content value's text: its strings, what counter() and counters()
-// stand for where the pseudo-element is, and what attr() reads of the
-// element (CSS 2 §12.2).
+// Returns the text of a content value: its strings, the values of counter()
+// and counters() at the pseudo-element, and the element's attributes for
+// attr() (CSS 2 §12.2).
 function evaluateContent(
 	cascade: Cascade,
 	element: Element,
@@ -8036,8 +8053,8 @@ interface CounterRead {
 	names: ReadonlySet<string>;
 }
 
-// Whether the element's generated content reads a counter of `names`,
-// null standing for every name.
+// Whether the element's generated content reads a counter in `names`. Null
+// means any counter.
 function readsCounterNames(
 	cascade: Cascade,
 	element: Element,
@@ -8060,7 +8077,7 @@ function readsCounterNames(
 	return false;
 }
 
-// The counter names a key resets, steps or sets, added to `names`.
+// Adds the counter names that a key resets, steps or sets to `names`.
 function addCounterKeyNames(key: string | null, names: Set<string>): void {
 	if (key === null) {
 		return;
@@ -8105,8 +8122,9 @@ function addFlatDescendants(element: Element, found: Element[]): Element[] {
 	return found;
 }
 
-// The descendants a change to these states on the element can restyle:
-// none, as an empty list, those the subjects name, or any, as null.
+// Returns which descendants a change to these states on the element can
+// restyle: an empty list for none, the subjects that describe them, or null
+// for any.
 function getStateSubjects(
 	cascade: Cascade,
 	element: Element,
@@ -8139,15 +8157,15 @@ function getStateSubjects(
 	return {subjects, passes};
 }
 
-// Each element under `root`, its shadow trees' included, that a subject
-// names, or that is a child of one whose display blockifies it.
+// Restyles each element under `root`, including in shadow trees, that matches
+// a subject or is a child of one whose display blockifies it.
 function restyleSubjectsUnder(
 	cascade: Cascade,
 	root: Element,
 	subjects: readonly StateAnchor[],
 ): void {
-	// The subjects that pass down what their rule sets, walked once every
-	// subject under the root has been restyled for itself.
+	// Subjects whose rules set inherited values. These are walked after every
+	// subject under the root has been restyled for its own rules.
 	const passing: Element[] = [];
 	const visit = (top: Element, self: boolean): void => {
 		for (
@@ -8193,9 +8211,9 @@ function restyleSubjectsUnder(
 	}
 }
 
-// The keys a later sibling needs to be styled through a state the element
-// changed, each a sibling combinator's next compound's, or null for any
-// sibling, or an empty list for none.
+// Returns the keys a later sibling needs in order to be styled through a
+// state that changed on the element. They come from the compound after each
+// sibling combinator. Null means any sibling, and an empty list means none.
 function getSiblingTargets(
 	cascade: Cascade,
 	element: Element,
@@ -8226,8 +8244,8 @@ function pseudoDeclarationsFor(
 		...computePseudoElementStyle(cascade, element, pseudoElement),
 	};
 	const hostStyleSlots = _(cascade.declarationFor(element));
-	// A pseudo-element of a flex or grid container is one of its items,
-	// and an item's display isBlockified, including the initial `inline`.
+	// A pseudo-element of a flex or grid container is one of its items, so its
+	// display is blockified, including the initial `inline`.
 	if (ITEM_DISPLAYS.has(hostStyleSlots._computedValue("display"))) {
 		declarations.display = CSSValues.getBlockifiedDisplay(
 			declarations.display || getInitialStyle(null, "display"),
@@ -8238,10 +8256,10 @@ function pseudoDeclarationsFor(
 
 const RECENT_RULE_LISTS = 16;
 
-// Siblings and cousins mostly match alike, a list's items or a table's
-// cells, so a finished list is checked against the last few the cascade
-// shared and held once. What is shared is frozen. A list holding a shadow
-// tree's rule keeps its own, since the cascade outlives the tree.
+// Siblings such as list items or table cells usually match the same rules, so
+// a finished list is compared with the last few shared lists and reused if
+// equal. Shared lists are frozen. A list with a shadow tree's rule isn't
+// shared, since the cascade outlives the tree.
 function isSameRuleList(
 	recent: readonly CascadedRule[],
 	rules: readonly CascadedRule[],
@@ -8328,32 +8346,32 @@ function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 	]);
 }
 
-// The revision a style left unsettled now is compared across: that of the
-// change being handled, or a new one for a change on its own.
+// Returns the revision to compare against for a style left unsettled now: the
+// revision of the change being handled, or a new one if there is none.
 function getChangeRevision(cascade: Cascade): number {
 	return cascade.batching || cascade.changedSince !== Infinity
 		? cascade.changedSince
 		: ++cascade.revision;
 }
 
-// A state changed on the element. The element restyles. Its subtree and
-// its shadow tree do when a rule tests the state above what it styles,
-// as :hover .x or :host(:focus) do, or sets something they inherit.
-// Its later siblings do when a rule tests it before + or ~.
+// Handles a state change on the element, which restyles. Its subtree and
+// shadow tree restyle if a rule tests the state above its subject, as in
+// `:hover .x` or `:host(:focus)`, or sets an inherited property. Its later
+// siblings restyle if a rule tests the state before + or ~.
 function invalidateForState(
 	cascade: Cascade,
 	element: Element,
 	states: readonly string[],
 	contextScans?: Set<Element>,
 ): void {
-	// An `of S` list can test the state, so the siblings it kept are
+	// An `of S` list can test the state, so its matching siblings must be
 	// counted again.
 	cascade.filteredSiblingsForMatching = null;
 	const reach = getStateSubjects(cascade, element, states);
 	const subjects = reach === null ? null : reach.subjects;
 	if (reach !== null && reach.passes) {
-		// The subjects first, as each matches other rules than its style
-		// holds.
+		// Subjects are restyled first, since they may match different rules than
+		// before.
 		if (reach.subjects.length > 0) {
 			restyleSubjectsUnder(cascade, element, reach.subjects);
 		}
@@ -8384,12 +8402,11 @@ function invalidateForState(
 	}
 }
 
-// Every author-facing style read goes through this flush, so a value
-// read right after a DOM change describes it. It settles style only: a
-// value that is measured lays out first through getUsedRect. The
-// engine's own reads never flush. Not re-entrant: layout and paint
-// resolve styles as they run, and asking for the flush from inside it
-// would compute it inside itself.
+// Flushes pending changes. Every author-facing style read calls this, so a
+// value read right after a DOM change is current. It only settles style.
+// Values that need measuring run layout first, through getUsedRect. The
+// engine's own reads never flush. Not re-entrant: layout and paint resolve
+// styles as they run, so a flush from inside them would recurse.
 function flushCascadeStyle(cascade: Cascade): void {
 	if (cascade.flushing) {
 		return;
@@ -8405,10 +8422,9 @@ function flushCascadeStyle(cascade: Cascade): void {
 }
 
 /**
- * Checks each frame's styles against styles resolved from nothing, for
- * tests: every value an element's cached style has served must be what
- * the cascade resolves with every cache dropped. A value served
- * otherwise throws, naming it.
+ * Test check that compares each frame's cached styles with styles computed
+ * with every cache dropped. Throws, naming the values, if any value served
+ * from an element's cached style differs.
  */
 export function checkStylesFromScratch(cascade: Cascade): void {
 	// As layout does before it reads a style.
@@ -8416,16 +8432,16 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 		parseStylesheetsIfStale(cascade);
 	}
 	if (import.meta.litest) {
-		// With no change traced too: a rule that came or went, a shadow
-		// root attached and a slot given another child leave every style
-		// holding the rules its element matches.
+		// Run even when no change was traced. After a rule is added or removed, a
+		// shadow root is attached or a slot's children change, every style must
+		// still hold the rules its element matches.
 		if (cascade.trace !== null) {
 			checkReadersRestyled(cascade, []);
 		}
 	}
 	settleAll(cascade);
-	// What layout reads: a control whose appearance changed restyles its
-	// parts as layout begins.
+	// Layout does this first too. A control whose appearance changed restyles
+	// its parts.
 	settleAppearances(cascade);
 	const elements: Element[] =
 		[...cascade.document.querySelectorAll("*")] as Element[];
@@ -8471,8 +8487,8 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 	}
 }
 
-// Runs `read` with every cache of styles empty, and puts the caches back
-// after, so a check observes and changes nothing a page could see.
+// Runs `read` with every style cache empty, then restores the caches, so the
+// check has no effect the page could observe.
 function styleFromNothing(cascade: Cascade, read: () => void): void {
 	const kept = {
 		currentDeclarations: cascade.currentDeclarations,
@@ -8496,13 +8512,13 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 		usedAppearances: cascade.usedAppearances,
 		appearancesBefore: cascade.appearancesBefore,
 	};
-	// Emptied by the drop, where the others are replaced.
+	// dropCache() clears this map in place, whereas it replaces the others.
 	cascade.unsettled = new Map();
 	dropCache(cascade);
 	cascade.droppedStyles = [];
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
-	// The answers this styling is given are not ones the page's was.
+	// :has() answers given during the check must not be recorded as the page's.
 	cascade.asked = new WeakMap();
 	clearLastRead();
 	try {
@@ -8513,9 +8529,10 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 	}
 }
 
-// A style read by the page is what styling from nothing comes to then,
-// whatever was written and read before it. The frame's check sees only
-// the styles standing at a frame, and only as of the frame's time.
+// Checks that a style value read by the page equals the value computed from
+// empty caches at that moment, whatever was written and read before. The
+// per-frame check only sees the styles that exist at a frame, as of the
+// frame's time.
 function checkReadFromScratch(
 	cascade: Cascade,
 	element: Element,
@@ -8597,9 +8614,9 @@ function contentBox(cascade: Cascade, element: Element): DOMRect | null {
 	return toPxRect(cascade.layout.contentRect(element), element);
 }
 
-// The descendants a class change can restyle, as the subjects of the
-// rules that test the classes that came or went, or null when the change
-// needs the general answer: any descendant, or an old value unknown.
+// Returns the subjects that describe which descendants a class change can
+// restyle, from the rules that test the added and removed classes. Null if
+// any descendant may restyle or the old value is unknown.
 function classChangeSubjects(
 	cascade: Cascade,
 	element: Element,
@@ -8632,7 +8649,8 @@ function classChangeSubjects(
 	return anchors;
 }
 
-// Whether the subjects of a class that came or went can be listed.
+// Adds the subjects for an added or removed class. Returns false if they
+// can't be listed.
 function addClassSubjects(
 	cascade: Cascade,
 	token: string,
@@ -8650,9 +8668,9 @@ function addClassSubjects(
 	return true;
 }
 
-// A state that follows one element and its flat-tree ancestors, :hover or
-// :active, moved from one chain to another. Only the elements on one
-// chain and not the other changed.
+// Handles :hover or :active moving from one element to another. The state
+// applies to an element and its flat-tree ancestors, so only elements in one
+// of the two chains but not both have changed.
 function chainStateChange(
 	cascade: Cascade,
 	previous: Element | null,
@@ -8708,9 +8726,9 @@ function chainStateChange(
 	}
 }
 
-// A state a :has() argument tests changed on these elements. Its anchors
-// are found as a mutation's are. An argument reaching above its anchor
-// can answer otherwise anywhere.
+// Restyles :has() anchors after a state tested in a :has() argument changed
+// on these elements. Anchors are found the same way as for a mutation. If an
+// argument reads above its anchor, any answer may change.
 function restyleHasStateAnchors(
 	cascade: Cascade,
 	changed: Iterable<Element>,
@@ -8722,8 +8740,8 @@ function restyleHasStateAnchors(
 	const set = new Set(changed);
 	for (const element of set) {
 		walk.from(element);
-		// Each subtree once: the anchors under the topmost changed element
-		// cover those under the rest.
+		// Walk each subtree once: the anchors under the topmost changed element
+		// include those under the others.
 		if (walk.reachesAbove) {
 			const parent = flatParentElement(element);
 			if ((parent === null || !set.has(parent)) && !walk.under(element)) {
@@ -8734,9 +8752,8 @@ function restyleHasStateAnchors(
 	}
 }
 
-// Whether this attribute change can affect a DESCENDANT's style, by a
-// rule that matches one or a value they inherit. An inline style always
-// can, because what it declares is not known until parsed.
+// Whether an attribute change can affect a descendant's style, either through
+// a rule that matches the descendant or through an inherited value.
 function attributeReachesDescendants(
 	cascade: Cascade,
 	element: Element,
@@ -8762,7 +8779,7 @@ function attributeReachesDescendants(
 		if (cascade.summary.reachingClasses.size === 0) {
 			return false;
 		}
-		// With no old value, the classes that LEFT cannot be known.
+		// Without the old value, the removed classes are unknown.
 		if (oldValue === null) {
 			return hasAttributeByName(element, "class");
 		}
@@ -8797,10 +8814,10 @@ function attributeReachesDescendants(
 	return cascade.summary.reachingStates && CSSValues.isStateAttribute(name);
 }
 
-// The flush runs once per change, not once per read. A caller reading
-// four properties off two hundred elements pays one flush, not eight
-// hundred. Nothing under the flush can call back into this.
-// In CSS pixels, the unit every used value is reported in.
+// Returns the element's rect in CSS pixels, the unit of every used value. The
+// flush runs once per change, not once per read, so reading four properties
+// of two hundred elements costs one flush. Nothing in the flush can call back
+// into this.
 function getUsedRect(cascade: Cascade, element: Element): DOMRect | null {
 	if (cascade.usedStale) {
 		flushLayout(cascade.document);
@@ -8822,7 +8839,7 @@ function toPxRect(rect: DOMRect | null, node: Node): DOMRect | null {
 	);
 }
 
-// A pseudo-element's declaration, on the same internal read path.
+// Returns a pseudo-element's declaration, for internal reads.
 function getPseudoDeclaration(
 	cascade: Cascade,
 	element: Element,
@@ -8840,9 +8857,9 @@ function getPseudoDeclaration(
 		: runInRealm(null, () =>
 			new PseudoStyleDeclaration(declarations, element, cascade, pseudoElement),
 		);
-	// The cache is fetched HERE, not before the work. Resolving the host's
-	// style can reparse the stylesheets, which replaces every cache on this
-	// cascade, and a map fetched before that would be orphaned.
+	// Get the cache only now. Resolving the host's style can reparse the
+	// stylesheets, which replaces every cache, so a map fetched earlier could
+	// be stale.
 	let elementCache = cascade.pseudoElementStyleCache.get(element);
 	if (!elementCache) {
 		elementCache = new Map();
@@ -8878,11 +8895,11 @@ function unescapeHighlightName(pseudoElement: string): string {
 	return `::highlight(${CSSTree.ident.decode(written[1].trim())})`;
 }
 
-// The pseudo-elements a page styles a built-in control's parts through,
-// by the part names its UA shadow tree gives them. Author shadow trees
-// are not eligible: their parts are theirs to style from inside. A gauge
-// takes css-forms-1's names, and the prefixed names WebKit and Firefox
-// ship as aliases, as css-forms-1 §4.10 asks.
+// The pseudo-elements a page can use to style a built-in control's parts, by
+// part name in the UA shadow tree. Author shadow trees aren't included, since
+// their parts are styled from inside. Meter and progress use the names from
+// css-forms-1, with the prefixed WebKit and Firefox names as aliases
+// (css-forms-1 §4.10).
 const PART_PSEUDOS: Readonly<Record<
 	string,
 	Readonly<Record<string, readonly string[]>>
@@ -8915,9 +8932,9 @@ const PART_PSEUDO_NAMES = new Set(
 	Object.values(PART_PSEUDOS).flatMap((names) => Object.values(names).flat()),
 );
 
-// True for a pseudo-element the tree needs a node of its own for. The
-// rest -- ::placeholder, ::selection, ::part() and ::highlight() --
-// style boxes that already exist.
+// Whether a pseudo-element needs its own node in the tree. The others, such
+// as ::placeholder, ::selection, ::part() and ::highlight(), style boxes that
+// already exist.
 function generatesPseudoElement(
 	pseudoElement: string | undefined,
 ): pseudoElement is string {
@@ -8932,10 +8949,10 @@ function generatesPseudoElement(
 	);
 }
 
-// Only a rule that sets content makes a pseudo-element. With a few, the
-// walk is driven from those rules, so it costs what the sheets ask for
-// rather than what the document holds. With more, each element is tried
-// once against the rules its host could match.
+// Only a rule that sets content creates a pseudo-element. Up to this many
+// such rules, elements are found from the rules, so the cost depends on the
+// sheets and not on the size of the document. Above it, each element is
+// checked once against the rules its host could match.
 const RULE_DRIVEN_PSEUDO_RULES = 16;
 
 // The document's rules, then each tree's.
@@ -8980,9 +8997,9 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 		attachPseudoElementsFromRules(cascade, pseudoRulesByType);
 	}
 
-	// A ::marker needs no rule to exist, since list-style-type gives it
-	// content on its own, so the items are found by tag, by inline style,
-	// and by every rule that declares the display.
+	// A ::marker needs no rule, since list-style-type gives it content. List
+	// items are found by tag, by inline style, and by every rule that declares
+	// the display.
 	const likely = '[style*="list-item"], li, summary';
 	const listItems = new Set<Element>(cascade.document.querySelectorAll(likely));
 	for (const root of cascade.shadowRoots) {
@@ -9094,18 +9111,19 @@ function getCounterKey(inputs: CounterInputs): string | null {
 	return parts.length === 0 ? null : parts.join("|");
 }
 
-// An element restyled is checked when counts are next read, by when it is
-// styled again anyway.
+// Queues a restyled element to have its counters checked at the next count
+// read, when it is styled again anyway.
 function noteRestyledCounters(cascade: Cascade, element: Element): void {
 	if (cascade.countersCounted && !cascade.countersStale) {
 		cascade.uncheckedCounters.add(element);
 	}
 }
 
-// A host that takes a shadow tree renders other children. What it held
-// that counted or read a count renumbers what follows; otherwise only its
-// own counts are made again, and its shadow tree's elements are checked
-// as they are restyled.
+// Updates counts when a host gets a shadow tree and so renders different
+// children. If any of its old content changed or read a counter, the counts
+// after it are forgotten. Otherwise only the counts of the host and its old
+// content are, and the shadow tree's elements are checked as they are
+// restyled.
 function noteShadowHost(cascade: Cascade, host: Element): void {
 	cascade.flatTree = null;
 	cascade.steadyElements = new WeakMap();
@@ -9143,11 +9161,10 @@ function checkCounterChanges(cascade: Cascade): void {
 	}
 }
 
-// Whether an element restyled now computes its counters from other
-// inputs than they were counted with. One that only shows or hides,
-// with nothing under it that changes a counter or reads one, leaves
-// every count as it was, except that what is under it was counted as
-// hidden or shown.
+// Forgets the counts that depend on a restyled element if its counter inputs
+// changed. If it was only shown or hidden and nothing under it changes or
+// reads a counter, only the counts under it are dropped, since they record
+// whether the element was hidden.
 function noteCounterChange(cascade: Cascade, element: Element): void {
 	if (!cascade.countersCounted || cascade.countersStale) {
 		return;
@@ -9166,8 +9183,8 @@ function noteCounterChange(cascade: Cascade, element: Element): void {
 			changesCounters(cascade.counterKeys.get(each) ?? null),
 		)
 	) {
-		// What follows the element reads other values only of the counters
-		// it or, as it shows or hides, what is under it changes.
+		// What follows the element is only affected through counters changed by
+		// the element or, if it was shown or hidden, by its descendants.
 		const names = new Set<string>();
 		addCounterKeyNames(before, names);
 		addCounterKeyNames(after, names);
@@ -9194,8 +9211,8 @@ function changesCounters(key: string | null): boolean {
 	return key !== null && key !== "hidden";
 }
 
-// The counters a subtree's elements change, which renumber what comes
-// after it.
+// Returns the counters changed by a subtree's elements, which affect
+// everything after it.
 function getDeclaredCounters(cascade: Cascade, root: Element): Set<string> {
 	const names = new Set<string>();
 	for (const element of [root, ...flatDescendants(root)]) {
@@ -9229,17 +9246,17 @@ function forgetCountsWhereRemoved(
 	forgetCountsFrom(cascade, parent, next as Element | null, names);
 }
 
-// A change this many times in a batch counts everything again, rather
-// than forget what follows each.
+// After this many changes in a batch, recount everything instead of
+// forgetting what follows each change.
 const FORGOTTEN_TAILS = 8;
 
 /**
- * Forgets the counts a change at `child` among the flat children of
- * `parent`, or after the last of them when null, can reach: from there
- * on in tree order, and where each ancestor ends. Those before it are
- * made from what came before. A reversed list numbers from its count of
- * items, so a change among them starts at the list. What reads a count
- * is read again where it reads one of `names`, or any when null.
+ * Forgets the counts affected by a change at `child` in the flat children of
+ * `parent`, or after the last child if null. That is everything from there on
+ * in tree order, plus the end counts of each ancestor. Counts before it don't
+ * depend on it. A reversed list numbers from its item count, so a change in
+ * one starts at the list. Content is read again if it reads a counter in
+ * `names`, or any counter if null.
  */
 function forgetCountsFrom(
 	cascade: Cascade,
@@ -9302,9 +9319,9 @@ function flatElementChildren(parent: Element): Element[] {
 }
 
 /**
- * Elements moved in the flat tree with no change of their own, as a slot
- * takes other nodes or a host takes a shadow root, inherit their counters
- * from elsewhere, so the counts are made again.
+ * Marks every count stale after elements moved in the flat tree without
+ * changing themselves, as when a slot gets other nodes or a host gets a
+ * shadow root. They now inherit counters from elsewhere.
  */
 function noteFlatTreeChange(cascade: Cascade): void {
 	cascade.flatTree = null;
@@ -9314,8 +9331,8 @@ function noteFlatTreeChange(cascade: Cascade): void {
 	}
 }
 
-// The content that read a forgotten count is made again from the new
-// counts, and restyles where its text changed.
+// Re-evaluates content that read a forgotten count and restyles elements
+// whose text changed.
 function refreshCounters(cascade: Cascade): void {
 	checkCounterChanges(cascade);
 	let users: Element[];
@@ -9381,8 +9398,9 @@ interface CounterEntry {
 	value: number;
 }
 
-// The counters an element's own properties leave, those its ::before
-// leaves, which its first child starts from, and whether it shows.
+// An element's counters at its start. `own` is after its own properties are
+// applied, and `inner` is after its ::before, which is where its first child
+// starts.
 interface CounterStart {
 	own: readonly CounterEntry[];
 	inner: readonly CounterEntry[];
@@ -9391,8 +9409,9 @@ interface CounterStart {
 	after: CounterEffects | null;
 }
 
-// What its ::after reads, if it has one, and what the subtree leaves,
-// ::after included, which the next sibling takes its values from.
+// An element's counters at its end: those its ::after reads, if it has one,
+// and those left after the whole subtree including ::after, which the next
+// sibling inherits values from.
 interface CounterEnd {
 	after: readonly CounterEntry[] | null;
 	end: readonly CounterEntry[];
@@ -9450,9 +9469,9 @@ function getCounters(
 	return pseudoType === "::before" ? start.inner : start.own;
 }
 
-// What each count is made from comes first in tree order, so it is
-// counted first, from a stack rather than by recursion, since a long
-// list asks through every item before.
+// Computes an element's counters after those they depend on, which come
+// earlier in tree order. Uses a stack instead of recursion, since a long list
+// depends on every item before.
 function countCounters(
 	cascade: Cascade,
 	element: Element,
@@ -9502,9 +9521,8 @@ function countCounters(
 	}
 }
 
-// The flat tree's elements, which counters are inherited through, as a
-// shadow tree's content is its host's and a slot's assigned nodes are
-// its own. Each parent's children are listed once a count.
+// Navigates the elements of the flat tree, which counters inherit through.
+// Each parent's children are listed once per count.
 interface FlatElementTree {
 	getParent(element: Element): Element | null;
 	getPreviousSibling(element: Element): Element | null;
@@ -9661,9 +9679,9 @@ function readCounterEffects(
 	};
 }
 
-// An element's own counter-reset, counter-increment and counter-set,
-// with the list-item counter HTML's lists keep: a list resets it, an
-// item steps it, and an item's value sets it.
+// Returns an element's own counter-reset, counter-increment and counter-set,
+// plus HTML's implicit list-item counter: a list resets it, an item steps it,
+// and an item's value attribute sets it.
 function getElementCounterEffects(
 	cascade: Cascade,
 	element: Element,
@@ -9702,11 +9720,11 @@ function getElementCounterEffects(
 	return effects;
 }
 
-// A pseudo-element's counter properties, when it generates a box and
-// sets any: a ::before or ::after with no content is no box. They are
-// not inherited, so only a candidate rule declaring one can give it any.
-// The candidates are the element's, by pseudo-element, as
-// getPseudoCandidates files them, and null when no rule uses counters.
+// Returns a pseudo-element's counter properties, or null if it generates no
+// box or sets none. A ::before or ::after without content has no box. The
+// properties aren't inherited, so only a candidate rule that declares one
+// matters. `candidates` is the result of getPseudoCandidates, or null when no
+// rule uses counters.
 function getPseudoCounterEffects(
 	cascade: Cascade,
 	element: Element,
@@ -9745,8 +9763,8 @@ function declaresCounterProperties(rule: ParsedCSSRule): boolean {
 		declarations.all !== undefined;
 }
 
-// Content is not inherited, so a pseudo-element no candidate rule may
-// give content to has none.
+// Whether the pseudo-element has generated content. Content isn't inherited,
+// so there is none unless a candidate rule can set it.
 function hasGeneratedContent(
 	cascade: Cascade,
 	element: Element,
@@ -9774,9 +9792,9 @@ function showsGeneratedContent(
 		style.display !== "none";
 }
 
-// A reset makes a counter, in place of one of the same name a sibling
-// made. A step or a set reaches the innermost of the name, made here at
-// zero if there is none.
+// Applies counter effects to the inherited counters. A reset creates a
+// counter, replacing one of the same name created by a sibling. A step or set
+// applies to the innermost counter of that name, or creates one at zero.
 function applyCounters(
 	effects: CounterEffects,
 	inherited: readonly CounterEntry[],
@@ -9825,7 +9843,8 @@ function findInnermost(
 	return -1;
 }
 
-// One before the first item's number, so the first step gives it.
+// Returns one step before the first item's number, so the first item's step
+// produces it.
 function getListStart(list: Element): number {
 	if (getHTMLLocalName(list) !== "ol") {
 		return 0;
@@ -9872,9 +9891,9 @@ function isBeingRendered(element: Element): boolean {
 		}
 		node = host;
 	}
-	// A light-DOM child an open shadow root never slots is outside the flat
-	// tree. A closed root is this engine's own UA shadow tree internals, whose
-	// parts the UA shadow tree itself reads styles for.
+	// A light-DOM child that isn't slotted by an open shadow root is outside
+	// the flat tree. Closed roots are skipped, since they include the engine's
+	// own UA shadow trees, which read styles for their own parts.
 	for (
 		let child: Element | null = element; child; child = child.parentElement
 	) {
@@ -9890,10 +9909,9 @@ function isBeingRendered(element: Element): boolean {
 	return true;
 }
 
-// What window.getComputedStyle returns: CSSOM's RESOLVED value, which
-// is computed for most properties and used for the ones that need
-// layout. The platform method is misnamed, and this is the one place the
-// engine uses that name.
+// Implements window.getComputedStyle. Despite the name, it returns the
+// resolved value: the computed value for most properties, and the used value
+// for those that need layout.
 function getResolvedStyle(
 	cascade: Cascade,
 	element: Element,
@@ -9960,9 +9978,9 @@ function getPseudoTransitionValue(
 	);
 }
 
-// A transitioning value reaches the element's descendants through
-// inheritance, so the subtree under each transitioning element is what
-// the style cache cannot hold.
+// Whether the element or a flat-tree ancestor has an active transition.
+// Descendants inherit transitioning values, so the style cache can't hold
+// values anywhere in that subtree.
 function isTransitioning(cascade: Cascade, element: Element): boolean {
 	const active = cascade.activeTransitions;
 	if (active.size === 0) {
@@ -9990,11 +10008,11 @@ interface QueuedTransitionEvent {
 	pseudoElement: string;
 }
 
-// Only properties something read are here, which is enough: a value
-// nothing computed has nothing to transition from. Runs regardless of
-// the sticky gate, because the write declaring an element's first
-// transition lands AFTER the invalidation that drops the values it
-// transitions from.
+// Keeps a dropped style's values as the start values for transitions. Only
+// properties that were read are here, which is enough, since a value that was
+// never computed has nothing to transition from. This runs even if no
+// transition is known yet, because the write that declares an element's first
+// transition comes after the invalidation that drops the old values.
 function storeTransitionFallback(
 	cascade: Cascade,
 	element: Element,
@@ -10016,9 +10034,9 @@ function storeTransitionFallback(
 	});
 }
 
-// One style change event: compare the new base values against the last
-// snapshot; start, retarget or cancel; store the new snapshot. The early
-// returns are all each style change in a transition-free document pays.
+// Handles one style change event: compares the new base values with the last
+// snapshot, starts, retargets or cancels transitions, and stores the new
+// snapshot. In a document without transitions, only the early returns run.
 function processTransitionStyle(
 	cascade: Cascade,
 	element: Element,
@@ -10071,8 +10089,8 @@ function processTransitionStyle(
 			if (current === after) {
 				continue;
 			}
-			// A change back toward where an unfinished transition came from
-			// plays in the portion already covered (css-transitions-1 §3).
+			// Reversing an unfinished transition takes only as long as the part
+			// already played (css-transitions-1 §3).
 			let duration = timing.duration;
 			let factor = 1;
 			if (after === running.reversingAdjustedStartValue) {
@@ -10317,7 +10335,7 @@ function tickTransitions(cascade: Cascade): void {
 	cascade.transitionClock = now;
 	for (const [element, byPseudo] of [...cascade.activeTransitions]) {
 		const disconnected = !element.isConnected;
-		// What inherits a moving value moves with it.
+		// Descendants that inherit an animating value must be invalidated too.
 		let inherited = false;
 		let paintOnly = true;
 		for (const [pseudo, transitions] of [...byPseudo]) {
@@ -10370,8 +10388,8 @@ function tickTransitions(cascade: Cascade): void {
 	}
 	cascade.layout.invalidateFrame(false);
 	flushTransitionEvents(cascade);
-	// A window no engine set up has no requestAnimationFrame, and its reads
-	// interpolate on their own.
+	// A window not set up by an engine has no requestAnimationFrame. Reads
+	// there still interpolate.
 	const raf = (
 		cascade.window as {requestAnimationFrame?: (cb: () => void) => number}
 	).requestAnimationFrame;
@@ -10440,9 +10458,10 @@ function parseDocumentRule(
 	}
 }
 
-// A number for a rule put among a sheet's others, between those of the
-// rules around it that have one, or null when none is left between them.
-// A rule without one was inserted after this one, and is placed by it.
+// Returns an order number for an inserted rule, between those of its nearest
+// numbered neighbors, or null if no number is left between them. A neighbor
+// without a number was inserted later and will be ordered relative to this
+// one.
 function getOrderBetween(
 	cascade: Cascade,
 	sheet: CSSStyleSheet,
@@ -10473,11 +10492,10 @@ function getOrderBetween(
 	return before < order && order < after ? order : null;
 }
 
-// Whole numbers again for a sheet's rules, in the order they have. Rules
-// inserted one after another at one place halve the room between two
-// numbers, and some fifty of them use it up: parsing every sheet again
-// then, and restyling the page, cost a sheet of thousands of rules a
-// second for every fifty inserted.
+// Renumbers a sheet's rules with whole numbers in their current order. Each
+// rule inserted at the same place halves the gap between two numbers, so
+// about fifty inserts use it up. Reparsing every sheet at that point cost a
+// sheet of thousands of rules a second per fifty inserts.
 function renumberRules(cascade: Cascade, sheet: CSSStyleSheet): void {
 	const renumbered = new Map<number, number>();
 	let next = 0;
@@ -10517,9 +10535,9 @@ function findAddedSheets(
 	return next === parsed.length ? added : null;
 }
 
-// The sheets the last parse read that have left, when none of them can
-// have ranked the others' rules, as a layer or an @import, which may hold
-// one, can. Null where the whole parse is needed.
+// Returns the sheets that were removed since the last parse, or null if a
+// full parse is needed. That is the case if a removed sheet had a layer or an
+// @import, which can affect the ranking of other sheets' rules.
 function findRemovedSheets(
 	parsed: CSSStyleSheet[],
 	sheets: CSSStyleSheet[],
@@ -10537,8 +10555,8 @@ function findRemovedSheets(
 	return removed;
 }
 
-// Whether the rules hold nothing but style rules and the conditions
-// around them, which rank nothing but themselves.
+// Whether the container holds only style rules and conditional groups of
+// them, which don't affect the ranking of other rules.
 function holdsOnlyStyleRules(
 	container: CSSStyleSheet | CSSGroupingRule,
 ): boolean {
@@ -10560,9 +10578,9 @@ function holdsOnlyStyleRules(
 	return true;
 }
 
-// The rules of sheets that left the document go, and what they matched
-// restyles, found while they are still filed. A virtual list whose rows
-// each bring a <style> parsed every sheet again for each row it dropped.
+// Drops the rules of sheets removed from the document and restyles what they
+// matched. Without this, a virtual list whose rows each contain a <style>
+// reparsed every sheet for each row it dropped.
 function dropDocumentSheets(
 	cascade: Cascade,
 	removed: ReadonlySet<CSSStyleSheet>,
@@ -10573,8 +10591,8 @@ function dropDocumentSheets(
 	if (dropped.length === 0) {
 		return;
 	}
-	// Found while the rules are filed, and restyled once they are gone:
-	// giving an element its pseudo-elements reads its style.
+	// Matches must be found while the rules are still filed, but restyled after
+	// they are gone, since attaching pseudo-elements reads the element's style.
 	const found = findWhereRulesMatch(cascade, dropped);
 	cascade.parsedRules = cascade.parsedRules.filter((rule) => !from(rule));
 	for (const [type, rules] of cascade.pseudoRulesByType) {
@@ -10590,8 +10608,8 @@ function dropDocumentSheets(
 	cascade.passedTokens = new Map();
 	cascade.pseudoSubjectTags = undefined;
 	cascade.hasResults = null;
-	// Whether hover is tracked at all follows the rules left. The other
-	// flags a dropped rule set only cost a little until the next parse.
+	// Recompute whether hover needs tracking. Other flags set by a dropped rule
+	// only cost a little until the next parse.
 	getScopeRules(cascade, undefined).hover = cascade.parsedRules.some((rule) =>
 		rule.scope === undefined && namesHover(rule));
 	if (found === null) {
@@ -10619,15 +10637,15 @@ function namesHover(rule: ParsedCSSRule): boolean {
 		getCompoundRead(complex, index).tested.includes("hover"));
 }
 
-// What the rules match, as restyleForFreshRules finds it, or null for
-// every element.
-// Rules of the document's own sheets, which reach into a shadow tree only
-// through ::part() and what its host passes down.
+// Whether the rules all belong to the document's own sheets and don't use
+// ::part(). Such rules affect a shadow tree only through what its host passes
+// down.
 function isOutsideTrees(rules: readonly ParsedCSSRule[]): boolean {
 	return rules.every((rule) => rule.scope === undefined && !isOfPart(rule));
 }
 
-// The change that rules joining the document, or leaving it, make.
+// Returns the change to use when these rules are added to or removed from the
+// document.
 function getChangeForRules(
 	cascade: Cascade,
 	rules: readonly ParsedCSSRule[],
@@ -10668,10 +10686,9 @@ function findWhereRulesMatch(
 	return found;
 }
 
-// Sheets added among the ones the last parse read are read alone, and
-// their rules ranked among the others by where their sheets are. A sheet
-// that left or moved, or one that declares a layer the others may have
-// ranked, needs the whole parse.
+// Parses only the sheets added since the last parse and ranks their rules by
+// sheet position. Returns false if a full parse is needed, because a sheet
+// moved, a removed one could affect ranking, or a new one declares a layer.
 function appendDocumentSheets(cascade: Cascade): boolean {
 	const sheets = getDocumentStyleSheets(cascade.document);
 	const removed = findRemovedSheets(cascade.documentSheets!, sheets);
@@ -10707,10 +10724,10 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	return true;
 }
 
-// Rules a page inserts among a sheet's others, as a library that
-// writes its styles a rule at a time does, are read alone and filed among the
-// rest as an added sheet's are. Each read between two inserts parsed
-// every sheet again.
+// Parses only the rules inserted into existing sheets and files them like
+// those of an added sheet. Returns false if a full parse is needed. Some
+// libraries insert styles one rule at a time, and each read between two
+// inserts reparsed every sheet.
 function readAppendedRules(cascade: Cascade): boolean {
 	const appended = cascade.appendedRules;
 	cascade.appendedRules = [];
@@ -10746,8 +10763,8 @@ function readAppendedRules(cascade: Cascade): boolean {
 	return true;
 }
 
-// The document rules from `before` on are ranked and filed among the
-// others, by where their sheets are, and what they match is restyled.
+// Ranks and files the document rules from index `before` on, by sheet
+// position, and restyles what they match.
 function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 	const sheets = cascade.documentSheets!;
 	const fresh = cascade.parsedRules.slice(before);
@@ -10777,8 +10794,9 @@ const UNTOUCHED = 0;
 const RESTYLED_PSEUDO = 1;
 const RESTYLED = 2;
 const RESTYLED_UNDER = 3;
-// With everything under it matched again: a rule through a pseudo-element
-// may style another element there, a part or what a slot was given.
+// Everything under the element is matched again. A rule through a
+// pseudo-element may style another element there, such as a part or slotted
+// content.
 const RESTYLED_THROUGH = 4;
 
 function styledThroughPseudo(complex: CompiledComplex): boolean {
@@ -10786,7 +10804,7 @@ function styledThroughPseudo(complex: CompiledComplex): boolean {
 		complex.compounds.some((compound) => compound.pseudoElement !== null);
 }
 
-// Which rules a walk asks about, and how it learns whether one matches.
+// The rules a walk should check, and how to test whether one matches.
 interface RuleChange {
 	among(rules: readonly ParsedCSSRule[]): readonly ParsedCSSRule[];
 	matches(
@@ -10794,15 +10812,16 @@ interface RuleChange {
 		rule: ParsedCSSRule,
 		select: (element: Element, rule: ParsedCSSRule) => boolean,
 	): boolean;
-	// The element's candidates as they were, when its own keys changed.
+	// Returns the element's previous candidates if its own keys changed.
 	earlier(element: Element, host: Element | null): CandidateLists | null;
-	// False when none of the change's rules is among the element's
-	// candidates, so an element no restyle reaches from above is not judged.
+	// Returns false if none of the changed rules are among the element's
+	// candidates. The element is then skipped unless its parent restyled.
 	couldMatch?(element: Element, host: Element | null): boolean;
-	// Whether the change's rules select nothing in a page's shadow tree,
-	// as the document's do but through ::part(), so one is walked only for
-	// what its host passes down. A control's own tree holds what its
-	// pseudo-elements style, such as ::placeholder.
+	// Whether the changed rules select nothing in a page's shadow trees, which
+	// is true of document rules without ::part(). Such a tree is only walked
+	// for what its host passes down. A control's own tree is always walked,
+	// since it holds the elements styled by pseudo-elements such as
+	// ::placeholder.
 	outsideTrees?: boolean;
 }
 
@@ -10822,11 +10841,10 @@ function getCandidateLists(
 	};
 }
 
-// Rules that joined the others restyle the elements they match, as
-// themselves or through a pseudo-element, and everything under one where
-// a value they set can reach: an inherited one, or a display that
-// blockifies the children. Under an element restyled alone, a child that
-// may inherit a property no element inherits by itself restyles too.
+// Restyles the elements that newly added rules match, directly or through a
+// pseudo-element. Descendants restyle too if a rule sets an inherited
+// property or a display that blockifies children. A child that explicitly
+// inherits a normally non-inherited property restyles with its parent.
 function restyleForFreshRules(
 	cascade: Cascade,
 	fresh: readonly ParsedCSSRule[],
@@ -10857,10 +10875,10 @@ function restyleForFreshRules(
 	}
 }
 
-// Whether an element holds the name, id, class or attribute one of the
-// document's rules is filed under, as fileRule files them, which for a
-// pseudo-element's rule are its host's. Null when one is filed where every
-// element looks, or the index folds case.
+// Returns a test for whether an element has a tag, id, class or attribute
+// that one of the document's rules is filed under by fileRule. For a
+// pseudo-element's rule these are the host's. Returns null if a rule is filed
+// under no key, or if the index folds case.
 function getKeyHolderTest(
 	cascade: Cascade,
 	rules: readonly ParsedCSSRule[],
@@ -10928,9 +10946,10 @@ function getKeyHolderTest(
 	};
 }
 
-// Restyles what under `top` the change's rules match. Null when that was
-// everything. Given `found`, it restyles nothing and lists what it would,
-// with whether what is under each goes too.
+// Restyles the elements at or under `top` that the change's rules match.
+// Returns whether any restyled, or null if the whole document did. If `found`
+// is given, nothing is restyled. Each element is added to it, with whether
+// its subtree restyles too.
 function restyleWhereRulesMatch(
 	cascade: Cascade,
 	top: Element,
@@ -10960,8 +10979,8 @@ function restyleWhereRulesMatch(
 		}
 		return inherits;
 	};
-	// Whether a child takes, by `inherit`, one of the values its parent's
-	// restyle could have changed.
+	// Whether a child uses `inherit` for one of the values that its parent's
+	// restyle may have changed.
 	const inheritsChanged = (
 		element: Element,
 		rules: readonly ParsedCSSRule[],
@@ -10996,18 +11015,18 @@ function restyleWhereRulesMatch(
 		}
 		return RESTYLED;
 	};
-	// A display blockifies the children, and through one whose display is
-	// contents, theirs. A slot's children are the nodes it was given.
+	// A display change blockifies children, or grandchildren if a child has
+	// display: contents. A slot's children are its assigned nodes.
 	const isSlot = (element: Element): boolean =>
 		getHTMLLocalName(element) === "slot";
-	// A rule through a shadow host's part, or the host itself, is taken as
-	// matching, as the cascade decides those past the selector. What the
-	// rules that matched declare is added to `changed`.
-	// In a ::slotted() rule's own tree, a change can change which slot its
-	// compounds select. Outside it the rule is asked of the element, so
-	// nothing under a slot it does not reach is restyled.
+	// Inside a ::slotted() rule's own tree, the change can affect which slot
+	// its compounds select. Outside it, the rule is tested on the element
+	// itself, so slotted content it doesn't match is not restyled.
 	const isUnderSlottedRule = (element: Element, rule: ParsedCSSRule): boolean =>
 		rule.scope !== undefined && element.getRootNode() === rule.scope;
+	// A rule through a host's part or :host is assumed to
+	// match, since the cascade decides the rest, and the properties that
+	// matching rules declare are added to `changed`.
 	const judgeLists = (
 		element: Element,
 		lists: CandidateLists,
@@ -11098,16 +11117,15 @@ function restyleWhereRulesMatch(
 			: judgeLists(element, earlier, parentChanged, changed);
 		return Math.max(verdict, before);
 	};
-	// Each with its shadow host, and what its parent's restyle could have
-	// changed, null when it was not restyled.
+	// Each entry is an element, its shadow host, and the properties its
+	// parent's restyle may have changed, or null if the parent wasn't restyled.
 	const stack: Array<[Element, Element | null, ReadonlySet<string> | null]> = [
 		[top, topHost, null],
 	];
 	let restyled = false;
-	// The elements whose restyle reaches what is under them through what
-	// they pass down, walked once every element has been judged: an
-	// element under one keeps the rules it matched unless it was restyled
-	// for itself.
+	// Elements whose restyle affects their descendants through inheritance.
+	// They are walked after every element has been judged, because a descendant
+	// keeps its matched rules unless it was restyled itself.
 	const passing: Element[] = [];
 	const pushChildren = (
 		parent: ParentNode,
@@ -11136,7 +11154,7 @@ function restyleWhereRulesMatch(
 				found.push([element, false]);
 			}
 		} else if (
-			// Everything restyles, as cheaply as a full parse leaves it.
+			// The whole document restyles, so drop everything as a full parse does.
 			element === cascade.document.documentElement && verdict >= RESTYLED_UNDER
 		) {
 			dropCache(cascade);
@@ -11163,8 +11181,8 @@ function restyleWhereRulesMatch(
 				attachPseudoElementsToElement(cascade, element);
 			}
 		}
-		// What a pseudo-element without a node of its own paints, such as an
-		// outside marker, is compared with nothing the element held.
+		// A pseudo-element without its own node, such as an outside marker, has
+		// no previous style to compare with, so force a repaint.
 		if (
 			verdict === RESTYLED_PSEUDO &&
 			cascade.layout.restyledForPaint.has(element)
@@ -11181,15 +11199,16 @@ function restyleWhereRulesMatch(
 			pushChildren(shadow, element, passed);
 		}
 	}
-	// A slot's display is contents, so the boxes made of what it was given
-	// follow the display above it.
+	// A slot has display: contents, so the boxes of its assigned nodes depend
+	// on the display above the slot.
 	for (const element of passing) {
 		restyleInherited(cascade, element, {notifyLayout, boxes: isSlot(element)});
 	}
 	return restyled;
 }
 
-// The longhands a declared property sets, itself when it is one.
+// Returns the longhands that a property sets, or the property itself if it is
+// a longhand.
 function getLonghandNames(property: string): readonly string[] {
 	const longhands = CSSValues.getLonghands(property);
 	if (longhands === undefined) {
@@ -11199,23 +11218,22 @@ function getLonghandNames(property: string): readonly string[] {
 		longhand === property ? [longhand] : getLonghandNames(longhand));
 }
 
-// What a rule's selector, and the roots of its scopes, test of classes.
+// The classes that a rule's selector and scope roots depend on.
 interface ClassTests {
 	// The classes it names, in arguments too.
 	classes: ReadonlySet<string>;
-	// Whether it reads the class attribute some other way, as `[class]`
-	// in an argument does, or through something not listed here, as a scope
-	// root may.
+	// Whether it may read the class attribute in a way not listed here, such as
+	// `[class]` in an argument or a scope root.
 	opaque: boolean;
-	// The compounds of its own that test `[class]`, with what else each
-	// requires of its element: a class change on an element none could be,
-	// or that none answers otherwise for, changes nothing it matches.
+	// The rule's own compounds that test `[class]`, with what else each
+	// requires of its element. A class change matters only on an element that
+	// could match one of them and whose result changes.
 	byAttribute: ReadonlyArray<{
 		compound: CompiledCompound;
 		required: RequiredKeys;
 	}>;
-	// The classes named in a :has() or `of S` argument, whose answers are
-	// kept from the classes elements have now.
+	// The classes named in a :has() or `of S` argument. Their cached answers
+	// use the elements' current classes.
 	kept: ReadonlySet<string>;
 }
 
@@ -11236,7 +11254,7 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	const last = complex.compounds.length - 1;
 	for (const [index, own] of complex.compounds.entries()) {
 		const places = getSiblingPlaces(own);
-		// What is written after the pseudo-element is asked of it.
+		// Tests written after the pseudo-element apply to it, not to the element.
 		const asked = index === last ? getAskedPlaces(complex.pseudoElement) : null;
 		const beyond = asked === null
 			? places.beyond
@@ -11265,15 +11283,15 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 	return tests;
 }
 
-// Whether the element could be the one a compound requires, by what no
-// batch of changes gives or takes: its name, and being the root.
+// Whether the element meets a compound's requirements that no batch of
+// changes can affect: its tag name, and being the root.
 function couldRequire(element: Element, required: RequiredKeys): boolean {
 	return (required.tag === null || required.tag === getLocalName(element)) &&
 		(!required.root || element === element.ownerDocument.documentElement);
 }
 
-// What a rule requires above its subject, for a change whose rules are
-// not known one by one.
+// What a rule requires above its subject. Used for a change that can't be
+// tested against each rule.
 interface AncestorRequirement {
 	bits: Uint32Array | undefined;
 	classes: ReadonlySet<string>;
@@ -11313,18 +11331,18 @@ function getAncestorRequirement(rule: ParsedCSSRule): AncestorRequirement {
 	return requirement;
 }
 
-// Restyles what under each element whose classes the batch changed a rule
-// testing those classes matches now or matched before. Before is every
-// such element's first class list in the batch, together, since one
-// rule can test two of them.
+// For each element whose classes changed in the batch, restyles what is under
+// it that a rule testing those classes matches now or matched before.
+// "Before" uses the first class list of all the changed elements together,
+// since one rule can test two of them.
 function restyleForClassChanges(
 	cascade: Cascade,
 	batch: MutationBatch,
 	mutations: readonly MutationRecord[],
 ): void {
 	const earlier = new Map<Element, ReadonlySet<string>>();
-	// Every attribute the batch changed, as it was, since a compound can
-	// test a class and another attribute changed with it.
+	// The original value of every attribute changed in the batch, since a
+	// compound can test a class together with another changed attribute.
 	const earlierValues = new Map<Element, Map<string, string | null>>();
 	for (const mutation of mutations) {
 		const target = mutation.target as Element;
@@ -11366,19 +11384,19 @@ function restyleForClassChanges(
 			}
 		}
 	}
-	// Every class read sees the batch's elements as they were, at no cost
-	// per element: swapping each one's tokens in and out cost the batch's
-	// size for every answer asked, quadratic over a batch.
+	// Runs `read` with the batch's elements reading their old classes and
+	// attributes. Swapping each element's tokens in and out for every test was
+	// quadratic in the batch size.
 	const asBefore = <T>(read: () => T): T => readingClassesBefore(earlier, () =>
 		readingAttributesBefore(earlierValues, read));
 	const foldedChanged = new Set(
 		[...batchChanged].map((token) => toASCIILowercase(token)),
 	);
-	// A rule that reads classes some way not followed here, as
-	// `:nth-child(2 of [class])` does, may match anything it could reach:
-	// an element with what the rule requires above it, now or, where the
-	// batch changed one of those, before. A page with ten such rules under
-	// a class nothing had restyled wholly at each class change on <body>.
+	// A rule that reads classes in a way not tracked here, such as
+	// `:nth-child(2 of [class])`, may match any element whose ancestors meet
+	// its requirements, now or before the batch. Without this check, a page
+	// with ten such rules under an unchanged class restyled completely at each
+	// class change on <body>.
 	const couldReach = (candidate: Element, rule: ParsedCSSRule): boolean => {
 		const requirement = getAncestorRequirement(rule);
 		if (requirement.bits === undefined || (requirement.ids && idsChanged)) {
@@ -11435,8 +11453,8 @@ function restyleForClassChanges(
 						tests.byAttribute.some(({compound, required}) =>
 							couldRequire(element, required) && answersOtherwise(compound));
 				}),
-				// What `[class]` matched before is asked with the class
-				// attribute as it was.
+				// Previous matches of `[class]` are tested with the old class
+				// attribute.
 				matches: (candidate, rule, select) => {
 					const tests = getClassTests(rule);
 					return (tests.opaque && couldReach(candidate, rule)) ||
@@ -11454,10 +11472,10 @@ function restyleForClassChanges(
 	}
 }
 
-// Whether a batch already invalidated the element's subtree, as itself
-// or under an ancestor, with layout told when this asks for that. The
-// walk up is the one invalidateSubtree walks down: parents, and from a
-// shadow root to its host.
+// Whether the batch already invalidated the element's subtree, directly or
+// through an ancestor, and notified layout if `notifyLayout` is set. Walks up
+// the same path that invalidateSubtree walks down: parents, and from a shadow
+// root to its host.
 function isInvalidatedUnder(
 	invalidated: Map<Element, boolean>,
 	element: Element,
@@ -11479,18 +11497,18 @@ function isInvalidatedUnder(
 	return false;
 }
 
-// Descendants and the hosted shadow tree too, since inheritance crosses
-// that boundary. With `reattach` false, for a change pseudoContentReached
-// rules out, the descendants keep their ::before and ::after. Only each
-// ::marker, and the ::before and ::after of those whose content reads
-// counters, which the change may renumber, are reconsidered.
+// Invalidates the element, its descendants and its shadow tree, since
+// inheritance crosses that boundary. Pass `reattach` false for a change that
+// pseudoContentReached rules out. Descendants then keep their ::before and
+// ::after, and only markers and content that reads counters are updated,
+// since the change may renumber them.
 function invalidateSubtree(
 	cascade: Cascade,
 	element: Element,
 	notifyLayout = true,
 	reattach = true,
-	// Whether the host's children were walked already, as they are when
-	// the walk came to a shadow tree through its host.
+	// Whether the host's children were already walked, which is true when the
+	// shadow tree was reached through its host.
 	slottedWalked = false,
 ): void {
 	// A paint-only change cannot create or remove a pseudo-element, since
@@ -11524,8 +11542,8 @@ function invalidateSubtree(
 				true,
 			);
 		}
-		// And what a slot was given inherits through the slot. Walked again,
-		// slotted content was visited once for each shadow tree above it.
+		// Slotted content inherits through its slot. It is skipped if already
+		// walked, or it would be visited once for each shadow tree above it.
 		if (!slottedWalked && getHTMLLocalName(node) === "slot") {
 			for (const child of flatChildren(node)) {
 				if (
@@ -11544,9 +11562,9 @@ function invalidateSubtree(
 	}
 }
 
-// The element's style resolved again under `rules`, or null when that is
-// the style it holds: the same shared values, and the same values of its
-// own among those something read.
+// Resolves the element's style again under `rules`. Returns null if nothing
+// changed: the shared values are the same, and so are the element's own
+// values that were read.
 function computeChangedStyle(
 	cascade: Cascade,
 	element: Element,
@@ -11554,9 +11572,9 @@ function computeChangedStyle(
 	rules: CascadedRule[],
 ): Slots<ComputedStyleDeclaration> | null {
 	const fresh = createComputedSlots(cascade, element, rules);
-	// It stands where the style before it stood: the caller walks what is
-	// under the element for whatever differs, so the one after is as good
-	// to compare a later restyle with.
+	// Keep the revision of the previous style. The caller walks the descendants
+	// for any difference, so the new style is just as good to compare a later
+	// restyle with.
 	fresh.madeAt = before.madeAt;
 	if (
 		!cascade.currentDeclarations.has(before) ||
@@ -11565,8 +11583,8 @@ function computeChangedStyle(
 	) {
 		return fresh;
 	}
-	// Its own values read the cache for the element, so the fresh style
-	// stands in it while they resolve.
+	// Resolving the element's own values reads the cache for this element, so
+	// the new style is put there while they resolve.
 	const cache = cascade.computedStyleCache;
 	let same = true;
 	cache.set(element, fresh);
@@ -11591,8 +11609,8 @@ function computeChangedStyle(
 	return same ? null : fresh;
 }
 
-// Whether the style passes other values down than the one before it, or
-// makes other boxes of its children.
+// Whether the new style passes different values to its children, or changes
+// how their boxes are made.
 function changesInheritance(
 	before: Slots<ComputedStyleDeclaration>,
 	fresh: Slots<ComputedStyleDeclaration>,
@@ -11605,15 +11623,16 @@ function changesDisplay(
 	fresh: Slots<ComputedStyleDeclaration>,
 ): boolean {
 	const was = before.own.get("display");
-	// One never read of this style may have been read of the one before
-	// it, and boxes made by it.
+	// If display was never read from this style, it may have been read from the
+	// one before it and used to make boxes.
 	return was === undefined
 		? !holdSameValues(before.resolved, fresh.resolved)
 		: fresh._baseValue("display") !== was;
 }
 
-// The elements that inherit from the element: its children, but those a
-// slot took, the top of its shadow tree, and what a slot was given.
+// Visits the elements that inherit from the element: its children that aren't
+// slotted, the top-level elements of its shadow tree, and a slot's assigned
+// elements.
 function forEachInheritor(
 	element: Element,
 	visit: (child: Element) => void,
@@ -11652,15 +11671,13 @@ interface InheritedRestyle {
 	restyled: Set<Element> | null;
 }
 
-// The element restyles for a change of its own that reaches what is under
-// it only through what it passes down: a value they inherit, or a display
-// that makes other boxes of its children. Each element under it keeps the
-// rules it matched, and one whose style comes to what it was keeps that
-// style, with everything under it. With `soft`, the element itself is
-// matched again and kept when nothing came of it: when its style is next
-// read, and until then the style is marked unsettled. Marking it again
-// costs nothing, where a list matched every item again for each one
-// appended.
+// Restyles an element whose change affects its descendants only through
+// inheritance or a display that changes its children's boxes. Descendants
+// keep their matched rules, and one whose style comes out the same is kept
+// along with everything under it. With `soft`, the element itself is matched
+// again at its next style read, and kept if nothing changed. Until then it is
+// marked unsettled. Marking it twice costs nothing, whereas matching eagerly
+// rematched every item of a list for each one appended.
 function restyleInherited(
 	cascade: Cascade,
 	element: Element,
@@ -11675,13 +11692,13 @@ function restyleInherited(
 		notifyLayout?: boolean;
 		reattach?: boolean;
 		soft?: boolean;
-		// Whether anything under the element is reached at all.
+		// Whether descendants can be affected at all.
 		under?: boolean;
-		// Whether the boxes made of the element's children may have changed
-		// though its own style has not, as under a display above an element
-		// whose display is contents.
+		// Whether the boxes of the element's children may have changed although
+		// its own style has not, as when display changes above an element with
+		// display: contents.
 		boxes?: boolean;
-		// Whether the soft restyle is the read it waited for.
+		// Whether this is the style read that a soft restyle was waiting for.
 		settling?: boolean;
 	} = {},
 ): void {
@@ -11689,17 +11706,18 @@ function restyleInherited(
 	if (soft && !settling) {
 		restyleParts(cascade, element);
 	}
-	// As dropping a style does, before anything is matched: once in a
-	// batch, whose changes are all made before any element is restyled.
-	// The answers a waiting element is given were asked since it was left.
+	// Clear :has() results before matching anything, as dropping a style does.
+	// This happens once per batch, since all of a batch's changes are made
+	// before any restyle. When settling, the results are already newer than the
+	// change.
 	if (!settling && !cascade.answersCurrent) {
 		cascade.hasResults = null;
 		cascade.answersCurrent = cascade.batching;
 	}
 	let before = cascade.computedStyleCache.get(element);
 	let waiting = cascade.unsettled.get(element);
-	// A style made since the change it is compared across says nothing of
-	// what is under the element, which is walked as under one never read.
+	// A style made after the change can't show what changed for descendants, so
+	// they are walked as if the style had never been read.
 	if (
 		before !== undefined &&
 		before.madeAt >= Math.min(cascade.changedSince, waiting?.since ?? Infinity)
@@ -11707,15 +11725,16 @@ function restyleInherited(
 		before = undefined;
 	}
 	let fresh: Slots<ComputedStyleDeclaration> | null = null;
-	// Layout has read the styles of the pass it is in.
+	// Leave the restyle until the next style read, except in a layout pass,
+	// where layout has already read the styles.
 	if (before !== undefined && !settling && !cascade.layout.inPass) {
 		if (!soft) {
 			markStale(cascade, element, notifyLayout);
 			waiting = cascade.unsettled.get(element);
 		}
 		if (waiting === undefined) {
-			// Outside a batch the change is the one being heard of now, and
-			// every style made from here on is of the document after it.
+			// Outside a batch, the change is the one being reported now, and every
+			// style made after this reflects it.
 			cascade.clearAbove = null;
 			cascade.unsettled.set(element, {
 				since: getChangeRevision(cascade),
@@ -11788,8 +11807,8 @@ function restyleInherited(
 		forEachInheritor(element, (child) => {
 			restyleInheritor(cascade, child, display, restyle);
 		});
-		// A counter the element changed renumbers the content of those under
-		// it that read one, whatever their styles came to.
+		// If the element changed a counter, descendants whose content reads it
+		// must update even if their styles didn't change.
 		if (restyle.restyled !== null) {
 			for (const user of [...cascade.counterUsers.keys()]) {
 				if (!restyle.restyled.has(user) && isFlatDescendant(user, element)) {
@@ -11817,8 +11836,8 @@ function isFlatDescendant(element: Element, ancestor: Element): boolean {
 	return false;
 }
 
-// `display` says whether the boxes the parent makes of its children may
-// have changed, which passes through an element whose display is contents.
+// `display` says whether the boxes the parent makes of its children may have
+// changed. This carries through an element with display: contents.
 function restyleInheritor(
 	cascade: Cascade,
 	element: Element,
@@ -11827,10 +11846,10 @@ function restyleInheritor(
 ): void {
 	const before = cascade.computedStyleCache.get(element);
 	let passesDisplay = true;
-	// A style the cascade no longer vouches for matched its rules before
-	// they changed, and one waiting to be matched again may match others:
-	// resolving it under the rules it holds would settle it midway, and
-	// then put the style before back over the one that made.
+	// Skip a style that is no longer current, since its rules may have changed,
+	// and one waiting to be matched again. Resolving the latter under its
+	// current rules would settle it partway through, and the old style would
+	// then overwrite the new one.
 	if (
 		before !== undefined &&
 		cascade.currentDeclarations.has(before) &&
@@ -11885,19 +11904,18 @@ function reattachInheritor(
 	}
 }
 
-// Whether a rule for one of the element's pseudo-elements reads its
-// siblings or children, so that it may match otherwise while the
-// element's own names stay as they are.
+// Whether a rule for one of the element's pseudo-elements depends on siblings
+// or children, and so can change even when the element's own style doesn't.
 function pseudoRulesTestSiblings(cascade: Cascade, element: Element): boolean {
 	if (cascade.pseudoRulesByType.size === 0) {
 		return false;
 	}
-	// A rule through a part reaches only an element that is one.
+	// A rule with ::part() only applies to an element that has a part.
 	if (hasAttributeByName(element, "part")) {
 		return true;
 	}
 	const candidates = getPseudoCandidates(cascade, element).get("")!;
-	// Filed with the names of the pseudo-elements, which "~" is not.
+	// Cached alongside the pseudo-element names, which "~" can't collide with.
 	return narrowCandidates(candidates, "~", (rule) => {
 		const complex = getComplex(rule);
 		return complex.host ||
@@ -11935,16 +11953,16 @@ function nextElementUnder(node: Element, root: Element): Element | null {
 }
 
 function invalidateElement(cascade: Cascade, element: Element): void {
-	// A style change can flip display: contents, which moves the node's
-	// flat-tree BOX parent, so every box enumeration is stale. A change
-	// layout sees repaints what it moves. The element's own rows repaint
-	// for one it does not.
+	// A style change can toggle display: contents, which moves the node's box
+	// parent in the flat tree, so every box list is stale. For a change that
+	// layout sees, layout repaints what moves. For one it doesn't, the
+	// element's own rows repaint.
 	cascade.layout.invalidateFrame(false);
 	markStale(cascade, element, false);
 }
 
-// Whether the element had pseudo-element styles, which become the
-// before-change styles of their transitions.
+// Drops the element's pseudo-element styles, keeping their values as the
+// start values for transitions. Returns whether it had any.
 function dropPseudoStyles(cascade: Cascade, element: Element): boolean {
 	const dropped = cascade.pseudoElementStyleCache.get(element);
 	if (dropped === undefined) {
@@ -11964,8 +11982,9 @@ function dropPseudoStyles(cascade: Cascade, element: Element): boolean {
 	return true;
 }
 
-// The style an element painted under, kept until the next frame compares
-// it with the new one. A pseudo-element's style is not compared.
+// Records the style an element was painted with, to compare with the new one
+// at the next frame. An element with pseudo-element styles is recorded
+// without one, since those aren't compared.
 function recordRestyle(
 	cascade: Cascade,
 	element: Element,
@@ -11975,8 +11994,8 @@ function recordRestyle(
 	if (cascade.layout.built) {
 		cascade.layout.restyledSinceLayout.add(element);
 	}
-	// Past this many, the next frame repaints whole rather than compare
-	// them, and a document that never paints keeps no more.
+	// Past this many, the next frame repaints everything instead of comparing.
+	// This also bounds the map for a document that never paints.
 	if (cascade.layout.restyledForPaint.size >= 256) {
 		cascade.layout.restyledForPaint.clear();
 		cascade.layout.invalidateFrame();
@@ -11987,8 +12006,8 @@ function recordRestyle(
 	if (!cascade.layout.restyledForPaint.has(element)) {
 		const key = dropped && !hadPseudoStyles ? dropped.own : null;
 		cascade.layout.restyledForPaint.set(element, key);
-		// The root's or the body's background is the canvas's, past the rows
-		// of its box, and with no style to compare it may have changed.
+		// The root's or body's background covers the whole canvas, beyond its own
+		// box. With no style to compare, assume it changed.
 		if (
 			key === null &&
 			dropped &&
@@ -11997,7 +12016,8 @@ function recordRestyle(
 			cascade.layout.invalidateFrame();
 		}
 	}
-	// The body's used overflow follows the root's, whatever its own style.
+	// The body's used overflow depends on the root's, even if its own style is
+	// unchanged.
 	if (
 		body &&
 		element === document!.documentElement &&
@@ -12007,15 +12027,14 @@ function recordRestyle(
 	}
 }
 
-// A child that came or went can change what the element's other
-// children match, and the element itself through :empty. Their
-// descendants only follow when a sheet tests siblings outside a subject
-// or inherits through one.
-// Only a child a sibling-tested compound could name restyles, with its
-// subtree when such a rule reaches descendants.
-// The parent, and its children from `from` on, or all of them when a
-// test counts from the end. `li:nth-child(2n)` and `li + li` see only
-// what comes before a child, so a child appended changes none of them.
+// Restyles what adding or removing children can affect: the parent through
+// :empty, and its other children through sibling tests. Only children that a
+// sibling-tested compound could match restyle, and their descendants only if
+// a rule reaches them.
+//
+// Covers the children from `from` on, or all of them if a test counts from
+// the end. `li:nth-child(2n)` and `li + li` depend only on what comes before
+// a child, so appending a child affects neither.
 function invalidateChildren(
 	cascade: Cascade,
 	parent: Element | ShadowRoot,
@@ -12043,8 +12062,8 @@ function invalidateChildren(
 			fromEnd.universal ||
 			fromEnd.keys.size > 0 ||
 			namesUnder(fromEnd, element);
-		// The child before the earliest change, past what it added, is the
-		// only one before it whose following siblings changed.
+		// Only the last existing child before the earliest change can gain or
+		// lose a following sibling.
 		let before: Element | null = null;
 		if (hasAnyKey(index.lastChild)) {
 			const added = new Set<Node>();
@@ -12072,11 +12091,11 @@ function invalidateChildren(
 			}
 		}
 	}
-	// A child that could be no compound before a sibling combinator came or
-	// went: the children after it test only where they stand, but for the
-	// one right after the change, which has another sibling before it.
-	// Reddit's feed restyled every post, with its subtree, for each post
-	// it dropped, under `:not([hidden]) ~ :not([hidden])` and the like.
+	// If no added or removed child could be the compound before a sibling
+	// combinator, later children are affected only by position tests, except
+	// for the one right after the change, whose previous sibling changed.
+	// Without this, Reddit's feed restyled every post and its subtree for each
+	// post it dropped, because of rules like `:not([hidden]) ~ :not([hidden])`.
 	const after = index !== undefined
 		? getChildrenAfterChanges(index, element, records)
 		: null;
@@ -12104,12 +12123,11 @@ function hasAnyKey(keys: SiblingKeys): boolean {
 		keys.ancestorKeys.size > 0;
 }
 
-// The children right after each change, whose sibling before them is now
-// another, when no child that came or went could be the compound before a
-// sibling combinator. Null when one could, or when where a change fell
-// can't be told. A child that left may have changed since, or just before,
-// so its own keys say nothing of what it was: only the parent's can rule
-// it out.
+// Returns the child right after each change, whose previous sibling is now
+// different. Returns null if an added or removed child could be the compound
+// before a sibling combinator, or if a change's position is unknown. A
+// removed child may have changed since, so its own keys can't rule it out,
+// only its parent's.
 function getChildrenAfterChanges(
 	index: SiblingRuleIndex,
 	parent: Element,
@@ -12148,8 +12166,8 @@ function getChildrenAfterChanges(
 	return after;
 }
 
-// The first element child after a childList record's change, read from
-// the tree the batch left, or null when that can't be told.
+// Returns the first element child after a childList record's change, read
+// from the current tree, or null if that is unknown.
 function getFirstChildAfterChange(
 	mutation: MutationRecord,
 ): Element | null | undefined {
@@ -12195,9 +12213,9 @@ function earlierChild(
 	return a.compareDocumentPosition(b) & 4 ? a : b;
 }
 
-// `:focus ~ .card` and `:hover + label` match siblings AFTER the element
-// whose state changed, and their cached styles know nothing of it.
-// With `targets`, only the siblings that have one's keys.
+// Invalidates the siblings after an element whose state or attribute changed,
+// for rules such as `:focus ~ .card` and `:hover + label`. With `targets`,
+// only siblings that have the keys of one of them.
 function invalidateLaterSiblings(
 	cascade: Cascade,
 	element: Element,
@@ -12225,8 +12243,8 @@ function invalidateSibling(cascade: Cascade, element: Element): void {
 	if (index === undefined || !namesSibling(index.tested, element)) {
 		return;
 	}
-	// What is under the element may match other rules than it did, or only
-	// inherit from it.
+	// Descendants may match different rules, or may only inherit from the
+	// element.
 	if (
 		answersOtherwise(cascade, element, "heads") ||
 		namesSibling(index.unasked, element)
@@ -12241,52 +12259,50 @@ function invalidateSibling(cascade: Cascade, element: Element): void {
 }
 
 interface SiblingRuleIndex {
-	// Whether a selector can reach OUTSIDE a mutated element's subtree, to
-	// its following siblings. The string tests are deliberately loose. A
-	// false positive only widens the rebuild.
+	// Whether any selector depends on siblings, so that a change to an element
+	// can affect its later siblings.
 	reachesSiblings: boolean;
-	// The elements a sibling-tested compound could name, so a change among
-	// an element's children restyles only the children such a compound
-	// could name. Of those, the ones that pass down what a rule declares,
-	// and the ones a rule selects under without keeping their answers to
-	// compare. And the ones a rule counting from the end tests, as
-	// :last-child does, whose match changes when a child after them comes
-	// or goes.
+	// `tested`: elements that a sibling-tested compound could match, so a
+	// change among an element's children restyles only those. `descendants`:
+	// the ones whose rule passes values down. `unasked`: the ones a rule
+	// selects under without recording an answer to compare. `fromEnd`: the ones
+	// tested by a rule that counts from the end, whose match changes when a
+	// child after them is added or removed.
 	tested: SiblingKeys;
 	descendants: SiblingKeys;
 	unasked: SiblingKeys;
 	fromEnd: SiblingKeys;
-	// Compounds testing only whether nothing follows them, :last-child and
-	// :only-child: of the children before a change, only the one right
-	// before it can change.
+	// Compounds that only test whether anything follows, as :last-child and
+	// :only-child do. Of the children before a change, only the one right
+	// before it is affected.
 	lastChild: SiblingKeys;
-	// Of those tested, the ones tested by where they stand among their
-	// siblings, as :first-child and :nth-child() test, or by an argument
-	// reading them. Every other compound is tested through a sibling
-	// combinator, and a child that comes or goes changes it only if it
-	// could be the compound before that combinator, which `anchors`
-	// describes, or if it comes right after the change.
+	// `structural`: the tested elements whose position matters, as in
+	// :first-child and :nth-child(), or in an argument that reads siblings. All
+	// others are tested through a sibling combinator. Adding or removing a
+	// child affects those only if it could be the compound before the
+	// combinator, which `anchors` describes, or if they come right after the
+	// change.
 	structural: SiblingKeys;
 	anchors: SiblingKeys;
 	// The class, id and attribute keys of every compound before a sibling
-	// combinator, the `.on` of `.on ~ .light`, whose change on one element
-	// changes what its later siblings match. Universal when that can't be
-	// told from keys: one with a pseudo-class the keys do not decide, or an
-	// `of S` that counts siblings. With a pseudo-class a state attribute
-	// flips, as :checked, any such attribute is a key.
+	// combinator, such as `.on` in `.on ~ .light`. A change to one affects what
+	// later siblings match. `anchorsUniversal` is set when keys can't tell, as
+	// with a pseudo-class that depends on something else. `anchorStates` is set
+	// when a compound uses a pseudo-class that a state attribute controls, such
+	// as :checked, and then any state attribute counts.
 	anchorKeys: Set<string>;
 	anchorsUniversal: boolean;
 	anchorStates: boolean;
-	// For each rule that counts siblings `of S`, what it requires above the
-	// siblings counted: any attribute may be one S reads, but only on an
-	// element with those above it.
+	// For each rule that counts siblings with `of S`, what it requires above
+	// them. S may read any attribute, but only on an element with those
+	// ancestors.
 	anchorsUnder: Uint32Array[];
 	// Whether a rule counts `of S` from the end, so that a change to one
 	// sibling changes what those before it match too.
 	anchorsFromEnd: boolean;
-	// What a compound testing :empty could name, the one test of an
-	// element its children coming or going can change. And of those, the
-	// ones before a sibling combinator, whose later siblings read it.
+	// `empty`: elements that a compound testing :empty could match. It is the
+	// only test on an element that depends on its own children. `emptyBeside`:
+	// those before a sibling combinator, where later siblings are affected too.
 	empty: SiblingKeys;
 	emptyBeside: SiblingKeys;
 }
@@ -12340,21 +12356,22 @@ function copySiblingRuleIndex(
 	};
 }
 
-// The tag, class, id and attribute keys an element a compound names must
-// have one of, or that its parent must have one of, as `.list >
-// :not(:last-child)` names only children of `.list`. Universal when the
-// compound could name any element.
+// Tag, class, id and attribute keys, of which a matching element must have at
+// least one, or its parent must. For example, `.list > :not(:last-child)`
+// matches only children of `.list`. `universal` is set when any element could
+// match.
 interface SiblingKeys {
 	keys: KeySet;
 	parentKeys: KeySet;
 	universal: boolean;
-	// Keys some ancestor of the parent has, for a compound whose nearest
-	// written relation above is a descendant combinator.
+	// Keys that an ancestor must have, for a compound that follows a descendant
+	// combinator.
 	ancestorKeys: KeySet;
 }
 
-// Keys written `tag`, `.class`, `#id` and `[attribute]`, held by kind
-// without the mark, so an element is looked up by its own names.
+// Keys written as `tag`, `.class`, `#id` and `[attribute]`, stored by kind
+// without the punctuation so an element's own names can be looked up
+// directly.
 interface KeySet {
 	tags: Set<string>;
 	classes: Set<string>;
@@ -12396,10 +12413,10 @@ function copySiblingKeys(keys: SiblingKeys | undefined): SiblingKeys {
 	};
 }
 
-// Whether an attribute change could change what a sibling-tested
-// compound makes of the element, and so what its later siblings match.
-// Only a class, id or attribute such a compound names can: `.on ~ .light`
-// cares about `on`, and `summary:first-of-type` about no attribute at all.
+// Whether an attribute change on the element could change what its later
+// siblings match. Only a class, id or attribute named by a compound before a
+// sibling combinator matters: `.on ~ .light` depends on `on`, and
+// `summary:first-of-type` on no attribute.
 function changeReachesLaterSiblings(
 	cascade: Cascade,
 	index: SiblingRuleIndex | undefined,
@@ -12452,8 +12469,8 @@ function changeReachesLaterSiblings(
 	return keys.has(`[${local}]`) || keys.has(`[${toASCIILowercase(local)}]`);
 }
 
-// Whether a compound the keys describe could name the element.
-// As a child of `parent`, the element's own unless a batch moved it on.
+// Whether a compound described by the keys could match the element as a child
+// of `parent`. Pass `parent` if a batch has since moved the element.
 function namesSibling(
 	keys: SiblingKeys,
 	element: Element,
@@ -12465,7 +12482,8 @@ function namesSibling(
 	return parent !== null && namesUnder(keys, parent);
 }
 
-// A :host compound names what is above the children of a shadow root.
+// Returns the parent element, or the host for a top-level element of a shadow
+// tree, which a :host compound can match.
 function getElementAbove(element: Element): Element | null {
 	const parent = element.parentNode as Node | null;
 	return parent !== null && isShadowRoot(parent)
@@ -12526,17 +12544,17 @@ function hasSiblingKey(keys: KeySet, element: Element): boolean {
 }
 
 /**
- * What a control is drawn with (css-ui-4 §7.2). "native" is the look the
- * default sheet gives it, "primitive" what appearance: none leaves, and
- * "devolved" a control the page gave a border or a background of its
- * own. Null for an element that is no control.
+ * How a control is drawn (css-ui-4 §7.2). "native" is the default sheet's
+ * look, "primitive" is the result of appearance: none, and "devolved" is a
+ * control that the page gave its own border or background. Functions return
+ * null for an element that isn't a control.
  */
 export type UsedAppearance = "native" | "devolved" | "primitive";
 
-// The controls that can have a native appearance (HTML §15.5.1), and
-// whether a border or background from the page takes it away. HTML has
-// meter and progress devolve too. Here they keep their bars, as a
-// checkbox keeps its mark, until appearance: none.
+// Returns whether a control that can have a native appearance (HTML §15.5.1)
+// loses it when the page sets a border or background, or null for other
+// elements. In HTML, meter and progress devolve too. Here they keep their
+// bars until appearance: none, as a checkbox keeps its mark.
 function getWidgetKind(element: Element): "devolves" | "keeps" | null {
 	if (getNamespace(element) !== HTML_NAMESPACE) {
 		return null;
@@ -12632,10 +12650,9 @@ function isRevert(value: string): boolean {
 	return keyword === "revert" || keyword === "revert-layer";
 }
 
-// Whether the page's own declarations, cascaded among themselves, leave
-// a value for a property that disables native appearance, once a revert
-// has gone back to the user agent's and a revert-layer to the layer
-// before (css-ui-4 §7.2.1). The value itself is not looked at.
+// Whether the page's own declarations set any property that disables native
+// appearance, after revert falls back to the UA and revert-layer to the
+// previous layer (css-ui-4 §7.2.1). The value itself doesn't matter.
 function disablesNativeAppearance(
 	rules: readonly ParsedCSSRule[],
 	inline: CSSValues.DeclarationBlock,
@@ -12716,7 +12733,10 @@ function disablesNativeAppearance(
 	return false;
 }
 
-/** The appearance a control is drawn with, or null for what is none. */
+/**
+ * Returns the appearance a control is drawn with, or null if the element
+ * isn't a control.
+ */
 export function getUsedAppearance(element: Element): UsedAppearance | null {
 	const kind = getWidgetKind(element);
 	if (kind === null) {
@@ -12732,7 +12752,7 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 	if (used !== undefined) {
 		return used;
 	}
-	// A rule that tests the answer is not among the rules that decide it.
+	// A rule that tests the appearance can't take part in deciding it.
 	if (cascade.resolvingAppearances.has(element)) {
 		return null;
 	}
@@ -12757,8 +12777,8 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 	const read = (): string => _(new ComputedStyleDeclaration(element, rules))
 		._computedValue("appearance");
 	const appearance = isInRealm(null) ? read() : runInRealm(null, read);
-	// A button with nothing in it keeps its brackets, as an image the
-	// terminal cannot draw keeps its alt text.
+	// An empty button keeps its brackets, as an image the terminal can't draw
+	// keeps its alt text.
 	used = appearance === "none"
 		? "primitive"
 		: kind === "devolves" &&
@@ -12810,9 +12830,9 @@ function ruleShowsFocus(rule: ParsedCSSRule): boolean {
 const checkingFocusStyle = new Set<Element>();
 
 /**
- * Whether a page rule that tests focus matches the element and sets
- * something the terminal paints: the page shows the element's focus, and
- * the default sheet's outline gives way to it.
+ * Whether a page rule that tests focus matches the element and sets something
+ * the terminal can paint. If so, the page shows focus itself and the default
+ * sheet's outline is dropped.
  */
 export function hasPageFocusStyle(element: Element): boolean {
 	const document = getOwnerDocument(element);
@@ -12845,10 +12865,10 @@ setPageFocusStyleReader(hasPageFocusStyle);
 
 const WIDGET_SELECTOR = "button, input, select, textarea, meter, progress";
 
-// A control whose used appearance changed is drawn by other rules: its
-// own, its pseudo-elements' and those of the parts inside it. A change
-// that seemed to touch paint alone, a background from the page, moves
-// boxes when the brackets it replaces go.
+// Restyles controls whose used appearance changed, since different rules then
+// apply to the control, its pseudo-elements and its inner parts. A background
+// from the page looks like a paint-only change, but it can move boxes by
+// removing the control's brackets.
 function settleAppearances(cascade: Cascade): void {
 	const before = cascade.appearancesBefore;
 	if (before === null && cascade.staleAppearances.size === 0) {
@@ -12889,8 +12909,8 @@ function settleAppearances(cascade: Cascade): void {
 	}
 }
 
-// The element's style is dropped before it is next read, whatever its
-// rules come to. Layout, paint and the counters hear of it now.
+// Marks the element's style to be dropped before its next read, even if its
+// rules turn out the same. Layout, paint and the counters are notified now.
 function markStale(
 	cascade: Cascade,
 	element: Element,
@@ -12898,7 +12918,8 @@ function markStale(
 ): void {
 	restyleParts(cascade, element);
 	const style = cascade.computedStyleCache.get(element);
-	// Layout has read the styles of the pass it is in.
+	// During a layout pass, drop the style now, since layout has already read
+	// it.
 	if (style === undefined || cascade.layout.inPass) {
 		if (import.meta.litest) {
 			cascade.replacing++;
@@ -12966,7 +12987,7 @@ function dropStyle(
 				}>`,
 			);
 		}
-		// One left stale was counted as it was left.
+		// A stale style was already counted when it was marked.
 		if (
 			cascade.trace !== null &&
 			cascade.computedStyleCache.has(element) &&
@@ -12975,7 +12996,7 @@ function dropStyle(
 			cascade.trace.restyled.add(element);
 		}
 	}
-	// Layout heard of a style left stale as it was left.
+	// Layout was already notified of a stale style when it was marked.
 	let notified = false;
 	const waiting = cascade.unsettled.get(element);
 	if (waiting !== undefined && waiting.stale) {
@@ -12991,8 +13012,8 @@ function dropStyle(
 	if (notifyLayout && !notified) {
 		cascade.layout.styleInvalidated(element);
 	}
-	// A computed style an author still holds is the one this cache handed
-	// out, so it is told the cascade changed rather than merely dropped.
+	// An author may still hold this computed style object, so mark it as out of
+	// date as well as removing it from the cache.
 	const dropped = cascade.computedStyleCache.get(element);
 	recordRestyle(
 		cascade,
@@ -13088,12 +13109,9 @@ function isPaintOnlyProperty(property: string): boolean {
 	return PAINT_ONLY_PROPERTIES.has(property);
 }
 
-// Whether every rule an attribute change can turn on or off declares
-// paint properties only. The style attribute can declare anything; a
-// key no rule tests changes nothing at all.
-// Only a property that inherits, or display or all, which reshape the
-// children, can change a descendant's style. A height or a margin
-// written inline changes the element alone.
+// Whether an inline style change can affect descendants. Only an inherited
+// property, `all`, or `display`, which changes how children are laid out,
+// can. An inline height or margin affects only the element.
 function inlineChangeReachesDescendants(
 	before: string,
 	after: string,
@@ -13125,6 +13143,9 @@ function inlineChangeReachesDescendants(
 	return false;
 }
 
+// Whether every rule an attribute change can turn on or off declares only
+// paint properties. The style attribute can declare anything, and a key no
+// rule tests changes nothing.
 function isPaintOnlyChange(
 	cascade: Cascade,
 	element: Element,
@@ -13200,10 +13221,10 @@ function invalidateEnclosingList(
 	}
 }
 
-// Whether a list's markers, and so its gutter, can be what the change
-// touched: an item has a marker, or one came or went that has or could
-// have one. A list of results styled as blocks has none to renumber,
-// and restyling all of it for each item added cost a page its frames.
+// Whether the change can affect a list's markers, and so its gutter: an item
+// has a marker, or an added or removed node has or could have one. A list of
+// results styled as blocks has none to renumber, and restyling all of it for
+// each added item made a page drop frames.
 function couldChangeMarkers(list: Element, mutation: MutationRecord): boolean {
 	for (const item of list.children) {
 		if (pseudoElement(item, "::marker") !== null) {
@@ -13321,8 +13342,8 @@ function parseAllStylesheets(cascade: Cascade): void {
 	attachPseudoElements(cascade);
 }
 
-// Every tree that holds the same sheets is put in one order, and files
-// its rules again.
+// Sorts all rules into cascade order and drops their filings. Trees with the
+// same sheets get the same order.
 function sortRulesForCascade(cascade: Cascade, compare = compareRules): void {
 	cascade.parsedRules.sort(compare);
 	ruleIndexes.delete(cascade);
@@ -13349,9 +13370,9 @@ function sortRulesForCascade(cascade: Cascade, compare = compareRules): void {
 	fileRulesByPseudoElement(cascade);
 }
 
-// The rules from `start` on were read after the rest, which are in
-// cascade order and ranked as they were, so only they are sorted, and
-// they are merged in after any earlier rule they tie with.
+// Merges the rules from `start` on into the earlier ones, which are already
+// sorted and keep their ranks. Only the new rules are sorted. Each goes after
+// any earlier rule it ties with.
 function fileFreshRules(
 	cascade: Cascade,
 	start: number,
@@ -13359,8 +13380,8 @@ function fileFreshRules(
 ): void {
 	const rules = cascade.parsedRules;
 	const fresh = rules.slice(start).sort(compare);
-	// The old position each fresh rule goes in before: past every earlier
-	// rule it ties with.
+	// The old index each new rule is inserted before, past every earlier rule
+	// it ties with.
 	const at = new Int32Array(fresh.length);
 	let from = 0;
 	for (let order = 0; order < fresh.length; order++) {
@@ -13396,8 +13417,8 @@ function fileFreshRules(
 	filePseudoRules(cascade, fresh, compare);
 }
 
-// Only the lists the fresh rules join, in cascade order, are merged
-// again.
+// Merges new pseudo-element rules into the lists they belong to, in cascade
+// order.
 function filePseudoRules(
 	cascade: Cascade,
 	fresh: readonly ParsedCSSRule[],
@@ -13415,8 +13436,8 @@ function filePseudoRules(
 			}
 		}
 	}
-	// Each goes after every rule it ties with, found by halves, since a
-	// list holds every tree's copies.
+	// Each rule goes after every rule it ties with. A list holds every tree's
+	// copies, so use a binary search.
 	for (const [type, added] of freshByType) {
 		const old = cascade.pseudoRulesByType.get(type) ?? [];
 		const filed: ParsedCSSRule[] = [];
@@ -13444,17 +13465,17 @@ function filePseudoRules(
 	}
 }
 
-// Ranks the rules by their layers, and says whether a rule ranked before
-// moved, which a new layer ranked between the old ones does. The
-// document's rules from `start` on and the fresh trees' are new.
+// Ranks the rules by layer. Returns whether an already ranked rule moved,
+// which happens when a new layer falls between old ones. The new rules are
+// the document's from `start` on and those of the `fresh` trees.
 function rankRules(
 	cascade: Cascade,
 	start: number,
 	fresh: readonly TreeRules[] = [],
 ): boolean {
 	const layerRanks = rankLayers(cascade);
-	// With the layers as they were ranked last, the earlier rules keep
-	// their ranks.
+	// If the layers are the same as last time, the earlier rules keep their
+	// ranks.
 	const layers = cascade.layerPaths.join("\0");
 	const same = rankedLayers.get(cascade) === layers;
 	rankedLayers.set(cascade, layers);
@@ -13492,7 +13513,7 @@ function rankRules(
 	return moved;
 }
 
-// The pseudo-element rules are filed again in cascade order.
+// Files the pseudo-element rules again, in cascade order.
 function fileRulesByPseudoElement(cascade: Cascade): void {
 	cascade.pseudoRulesByType = new Map();
 	const pseudo: ParsedCSSRule[] = [];
@@ -13562,11 +13583,7 @@ function rankLayers(cascade: Cascade): Map<string, number> {
 	return ranks;
 }
 
-// A disabled sheet and an unmatched @media contribute nothing.
-// @supports contributes, since what this engine supports it renders. A
-// grouping rule this walk has no branch for is walked THROUGH: a rule
-// that applies too widely is one an author can see, and one that
-// vanishes with the whole at-rule is not.
+// Evaluates a media query and records the result.
 function readMedia(cascade: Cascade, text: string): boolean {
 	const matches = cascade.mediaQueryMatches(text);
 	cascade.mediaResults.set(text, matches);
@@ -13594,6 +13611,10 @@ function parseStyleSheet(
 	}
 }
 
+// A disabled sheet, or a @media or @supports whose condition fails,
+// contributes nothing. A grouping rule with no branch here still contributes
+// its rules, because an author can see a rule that applies too widely but
+// not one that is missing.
 function parseRule(
 	cascade: Cascade,
 	rule: CSSRule,
@@ -13653,15 +13674,14 @@ function parseRule(
 			scopes: [...context.scopes, readScopeCondition(rule)],
 		});
 	} else if (implementsInterface(rule, CSSStartingStyleRule)) {
-		// `@starting-style` declares the style a box starts a transition
-		// FROM, a moment nothing here gives a rule. A rule inside it would
-		// have no moment to stop applying and would style the box
-		// permanently, so it never reaches the cascade.
+		// `@starting-style` declares the style a transition starts from, which
+		// isn't implemented. Its rules would apply permanently, so they are
+		// skipped.
 		return;
 	} else if (
 		implementsInterface(rule, CSSGroupingRule) && parent === undefined
 	) {
-		// @container, whose condition nothing tests.
+		// @container. Its condition isn't evaluated.
 		parseStyleSheet(cascade, rule, scope, uaOrigin, context);
 	}
 }
@@ -13707,8 +13727,8 @@ function getTerminalBackground(
 	return getDocumentExchange(document)?.terminalBackground ?? null;
 }
 
-// The background a field stands on: the nearest opaque one an ancestor
-// paints, or null where it is the terminal's own.
+// Returns the background color behind a field: the nearest opaque one painted
+// by an ancestor, or null if it is the terminal's own.
 function getFieldBackdrop(element: Element): number | null {
 	for (
 		let ancestor = flatParentElement(element);
@@ -13728,8 +13748,9 @@ function getFieldBackdrop(element: Element): number | null {
 }
 
 /**
- * The color Field paints behind this element: a step from what it stands
- * on, a page's white as a terminal's own dark, toward the other end.
+ * Returns the color Field paints behind this element: the background behind
+ * it, shifted a little lighter if dark or darker if light. A page's
+ * background is treated the same as the terminal's.
  */
 export function getFieldBackground(element: Element, ansi?: boolean): number {
 	const document = element.ownerDocument;
@@ -13796,11 +13817,11 @@ function parseStyleRule(
 	}
 }
 
-// The element a compound's state is tested on, as far as its keys tell:
-// it has every key the compound names outside an argument. A compound
-// whose arguments hold combinators describes other elements too, and could
-// be anyone. :host tests only a shadow host, and :host-context the
-// ancestors of one.
+// Describes the elements a compound's state can be tested on. Such an element
+// has every key the compound names outside its arguments. If an argument
+// contains a combinator, the compound also describes other elements, so it
+// could be any element. :host tests only a shadow host, and :host-context()
+// its ancestors.
 interface StateAnchor {
 	anyElement: boolean;
 	// Whether the element's children restyle with it, as a display change
@@ -13809,25 +13830,25 @@ interface StateAnchor {
 	// For a state tested above a rule's subject, the descendants it can
 	// restyle, or null for any.
 	reach?: StateAnchor | null;
-	// Whether the element's descendants restyle with it, as what it
-	// inherits, and whether its rule may style another element under it,
-	// as one through a part does.
+	// `subtree`: whether the element's descendants restyle with it because they
+	// inherit from it. `selects`: whether its rule may style another element
+	// under it, as one with ::part() does.
 	subtree?: boolean;
 	selects?: boolean;
-	// For a state tested on a rule's subject: the rule reaches below it
-	// only through what the subject passes down.
+	// For a state tested on a rule's subject, whether the rule affects
+	// descendants only through inheritance.
 	passes?: boolean;
-	// The keys of each way the compound can match: the element has every
-	// key of one.
+	// The keys for each way the compound can match. The element must have every
+	// key of at least one.
 	ways: ElementKeys[];
 	// What the shadow trees holding the rule share. An element tested by its
 	// keys alone is in one of them or hosts it.
 	trees?: ScopeRules;
 	// The ancestor filter bits of the compounds left of it in the rule.
 	ancestorBits?: Uint32Array;
-	// For a state before a sibling combinator, the keys of each way the
-	// compound after it can match, one of which a later sibling must have
-	// to be styled through it.
+	// For a state before a sibling combinator, the keys for each way the next
+	// compound can match. A later sibling must have those of at least one to be
+	// affected.
 	siblingTarget?: ElementKeys[];
 }
 
@@ -13846,9 +13867,9 @@ function getStateAnchor(
 	};
 }
 
-// The keys an element has on each way it can match compound `index`, or
-// null past the bound on ways, and through ::slotted() or ::part(), whose
-// compound's keys are the slot's or the host's.
+// Returns the keys an element must have for each way it can match compound
+// `index`. Returns null if there are too many ways, or for ::slotted() and
+// ::part(), whose compound describes the slot or the host.
 function getKeysByWay(
 	complex: CompiledComplex,
 	index: number,
@@ -13921,11 +13942,11 @@ const STATE_PSEUDO_CLASSES = new Set([
 
 const STRUCTURAL_PSEUDO_CLASS = /^(?:nth-|first-|last-|only-|empty)/;
 
-// What these test of an element its keys, its place among its siblings or
-// a state no attribute holds decide, so a change to an attribute the
-// selector does not name leaves it as it was. :is() and :not() name their
-// arguments' keys with their own, as :host() and :host-context() do,
-// and a host is one whatever its attributes say.
+// Pseudo-classes decided by the element's keys, its position, or a state that
+// no attribute controls. A change to an attribute the selector doesn't name
+// can't affect them. The keys in the arguments of :is(), :not(), :host() and
+// :host-context() are recorded with the selector's own, and being a host
+// doesn't depend on attributes.
 const KEYED_PSEUDO_CLASSES = new Set([
 	"is",
 	"where",
@@ -14011,10 +14032,8 @@ const READS_WHERE_IT_STANDS =
 const READS_ACROSS_TREES =
 	READS_WHERE_IT_STANDS | HAS_SIBLING | COUNTS_MATCHING;
 
-// What a rule asks of a change among an element's children, filed by
-// the keys of the elements whose siblings matching it reads: from what a
-// run of each compound's tests reads, and the keys each way it can match
-// has.
+// Records how a rule depends on changes among an element's children, by the
+// keys of the elements whose match reads their siblings.
 function fileSiblingReads(
 	index: SiblingRuleIndex,
 	complex: CompiledComplex,
@@ -14023,8 +14042,9 @@ function fileSiblingReads(
 	scoped: boolean,
 ): void {
 	const count = complex.compounds.length;
-	// One read from a scoping root or a host, or that names another element
-	// than it describes, is not asked again of the element alone.
+	// Answers aren't recorded for a selector that depends on a scoping root or
+	// host, or that describes an element other than the one tested, because
+	// those can't be recomputed from the element alone.
 	const keepsAnswers =
 		!scoped && !complex.host && complex.compounds.every((compound) =>
 			compound.origin === null && !testsScope(compound));
@@ -14035,7 +14055,8 @@ function fileSiblingReads(
 			? getAskedPlaces(complex.pseudoElement)
 			: null;
 		if (asked !== null) {
-			// Asked of the pseudo-element, whose keys are not the element's.
+			// These tests apply to the pseudo-element, whose keys are not the
+			// element's.
 			own.bits |= asked.bits;
 			own.others.push(...asked.others);
 			if (asked.ways === null || asked.ways.some((way) => way.reads)) {
@@ -14114,9 +14135,9 @@ function fileSiblingReads(
 	}
 }
 
-// An element that comes to be a scoping root or limit, or is one no
-// longer, by where it stands or what it holds changes what the rule
-// matches under it.
+// Records sibling and :has() dependencies of @scope selectors. When an
+// element starts or stops being a scoping root or limit because of its
+// position or content, what the rule matches under it changes.
 function fileScopeReads(
 	cascade: Cascade,
 	scopes: readonly CSSValues.ScopeCondition[],
@@ -14144,8 +14165,8 @@ function testsScope(compound: CompiledCompound): boolean {
 	);
 }
 
-// What a rule asks of an attribute change on an element before a
-// sibling combinator, or on one a count matches.
+// Records how a rule depends on attribute changes to an element before a
+// sibling combinator, or to one counted by `of S`.
 function fileAnchorReads(
 	index: SiblingRuleIndex,
 	complex: CompiledComplex,
@@ -14157,10 +14178,10 @@ function fileAnchorReads(
 	}
 	if ((bits & COUNTS_MATCHING) !== 0) {
 		index.anchorsFromEnd ||= (bits & COUNTS_MATCHING_FROM_END) !== 0;
-		// The siblings counted have the ancestors of the first compound
-		// that counts them, which the compounds before it name. One
-		// counted inside an argument, as in `:is(:nth-child(1 of .b) i)`,
-		// is above the rule's compounds, under none of them.
+		// The counted siblings share the ancestors of the first compound that
+		// counts, which the compounds before it describe. Siblings counted inside
+		// an argument, as in `:is(:nth-child(1 of .b) i)`, may be above the
+		// rule's compounds, so nothing can be required above them.
 		const first = places.findIndex((each) =>
 			(each.bits & COUNTS_MATCHING) !== 0);
 		const above = complex.host || (bits & COUNTS_IN_ARGUMENT) !== 0
@@ -14173,16 +14194,16 @@ function fileAnchorReads(
 		if (above !== undefined) {
 			index.anchorsUnder.push(above);
 		} else {
-			// With nothing required above, an element's change counts where
-			// it changes one of the names or states the count reads.
+			// With no ancestor requirement, a change to an element matters only if
+			// it affects a name or state that the count reads.
 			for (const each of places) {
 				addAnchorNames(index, each.counted);
 			}
 		}
 	}
 	for (let at = 0; at < places.length; at++) {
-		// The `.b` of `:not(.b ~ *)` sits before no combinator of the
-		// rule's own.
+		// The `.b` in `:not(.b ~ *)` precedes a combinator inside the argument,
+		// not one of the rule's own.
 		addAnchorNames(index, places[at].anchors);
 		if (isSiblingCombinator(complex.combinators[at])) {
 			addAnchorNames(index, places[at]);
@@ -14198,10 +14219,10 @@ function addAnchorNames(index: SiblingRuleIndex, read: NamesRead): void {
 		if (STATE_PSEUDO_CLASSES.has(name)) {
 			index.anchorStates = true;
 		} else if (
-			// A :has() asks about what is under its element or after it, and
-			// what its arguments read is filed with them, name by name. A page
-			// with hundreds of `.a:has(.b) + .c` rules restyled every later
-			// sibling, and what is under it, at each attribute change.
+			// A :has() depends on what is under or after its element, and the names
+			// in its arguments are recorded with it individually. Treating it as
+			// universal made a page with hundreds of `.a:has(.b) + .c` rules
+			// restyle every later sibling and its subtree at each attribute change.
 			name !== "has" &&
 			!KEYED_PSEUDO_CLASSES.has(name) &&
 			!STRUCTURAL_PSEUDO_CLASS.test(name)
@@ -14211,9 +14232,9 @@ function addAnchorNames(index: SiblingRuleIndex, read: NamesRead): void {
 	}
 }
 
-// The keys of the compound above the run of sibling combinators compound
-// `at` ends, as its parent's or an ancestor's, or failing those any
-// element.
+// Adds the keys of the compound above compound `at`, skipping back over
+// sibling combinators, as keys of the parent or an ancestor. If there are
+// none, any element can match.
 function addKeysAbove(
 	target: SiblingKeys,
 	complex: CompiledComplex,
@@ -14237,8 +14258,9 @@ function addKeysAbove(
 	}
 }
 
-// The elements whose siblings matching compound `at` reads: the others
-// its arguments lead to, and its own on each way that reads them.
+// Adds the keys of the elements whose siblings are read when matching
+// compound `at`: elements reached by its arguments, and its own element for
+// each way of matching that reads siblings.
 function addReaderKeys(
 	target: SiblingKeys,
 	complex: CompiledComplex,
@@ -14262,7 +14284,8 @@ function addReaderKeys(
 	let reading = isSiblingCombinator(complex.combinators[at - 1])
 		? ways
 		: ways.filter((way) => way.reads);
-	// What only a :has() argument reads is under the element or after it.
+	// The sibling reads come only from a :has() argument, which is about
+	// elements under or after this one, so use every way.
 	if (reading.length === 0 && others.length === 0) {
 		reading = ways;
 	}
@@ -14293,9 +14316,9 @@ function addAnchorKeys(
 	}
 }
 
-// A key reaches descendants two ways: tested on a NON-SUBJECT compound,
-// or on a rule declaring an INHERITED property. In neither position, it
-// changes nothing but the element's own box.
+// Records which keys can affect descendants. A key does if it is tested on a
+// compound other than the subject, or if the rule declares an inherited
+// property. Otherwise it affects only the element's own box.
 function indexReachingKeys(
 	cascade: Cascade,
 	complex: CompiledComplex,
@@ -14308,8 +14331,8 @@ function indexReachingKeys(
 	let blockifies = false;
 	let paintsOnly = true;
 	for (const property in declarations) {
-		// `display` is not inherited but reaches descendants anyway. A flex
-		// container isBlockified its children (css-display-3 §2.7).
+		// `display` isn't inherited but still affects children, since a flex
+		// container blockifies them (css-display-3 §2.7).
 		if (property === "display") {
 			blockifies = true;
 		} else if (
@@ -14354,8 +14377,8 @@ function indexReachingKeys(
 	}
 	const last = inherits ? count : count - 1;
 	const trees = scope === undefined ? undefined : getScopeRules(cascade, scope);
-	// The descendants a state above the subject can restyle: those the
-	// subject's keys name, or any when they cannot tell.
+	// The descendants that a state above the subject can restyle: those with
+	// the subject's keys, or null for any if the keys can't tell.
 	const subjectCompound = complex.compounds[count - 1];
 	const subject = getStateAnchor(complex, count - 1, reads[count - 1]);
 	const stateReach: StateAnchor | null =
@@ -14374,11 +14397,12 @@ function indexReachingKeys(
 		if (nestedNames.length === 0) {
 			continue;
 		}
-		// A compound with a combinator inside an argument describes other
-		// elements too, so what it tests can reach anywhere, from anyone.
+		// If an argument of the compound contains a combinator, it also describes
+		// other elements, so its tests can apply to any element and affect any
+		// element.
 		const inner = holdsCombinator(read);
-		// An element none of the compounds left of this one could be above
-		// is matched by none of the rule, whatever its state.
+		// An element whose ancestors can't match the compounds to the left can't
+		// match the rule, whatever its state.
 		const ancestorBits = complex.pseudoElement === null && !complex.host
 			? getAncestorBits({
 				...complex,
@@ -14399,8 +14423,8 @@ function indexReachingKeys(
 			if (!read.outside.includes(name)) {
 				continue;
 			}
-			// A state only ever tested on the matched element reaches no
-			// further than the compound's keys say.
+			// A state tested only on the matched element is limited to elements
+			// with the compound's keys.
 			const reachesAny = inner && read.away.includes(name);
 			const named = reachesAny ? anchor : ownAnchor;
 			if (i < last || reachesAny) {
@@ -14412,8 +14436,8 @@ function indexReachingKeys(
 				});
 			}
 			if (isSiblingCombinator(complex.combinators[i]) || reachesAny) {
-				// The sibling is the next compound's only when no other sibling
-				// combinator follows it.
+				// The next compound describes the affected sibling only if it isn't
+				// followed by another sibling combinator.
 				const target =
 					reachesAny ||
 						isSiblingCombinator(complex.combinators[i + 1])
@@ -14429,8 +14453,8 @@ function indexReachingKeys(
 			}
 		}
 	}
-	// What each compound above the subject names at any depth reaches the
-	// subject from it.
+	// Anything a compound above the subject names, at any depth, can affect the
+	// subject.
 	let reach: StateAnchor | null | undefined;
 	for (let i = 0; i < last; i++) {
 		const read = reads[i];
@@ -14470,10 +14494,10 @@ function indexReachingKeys(
 	}
 }
 
-// What compound `index` of a selector reads at any depth, with what is
-// written after the pseudo-element the selector ends with: the keys, the
-// pseudo-classes and where they are tested, what the run's bits say, and
-// how many of the keys are the compound's own.
+// What compound `index` of a selector reads at any depth, including tests
+// written after the selector's final pseudo-element: the keys, the
+// pseudo-classes and where they are tested, the flag bits, and how many of
+// the keys are the compound's own.
 interface CompoundRead extends NamesRead {
 	outside: string[];
 	away: string[];
@@ -14533,12 +14557,11 @@ interface AttributeReach {
 	subjects: StateAnchor | null;
 }
 
-// An attribute tested on the element a compound matches reaches only from
-// an element with the compound's tag, and with its classes and ids but for
-// the one the attribute is. Attributes the compound needs are left out,
-// since one batch can change them with this one. One tested through
-// :has() or a pseudo-element, or past a combinator, could be on any
-// element.
+// Records an attribute that can affect descendants, limited to elements with
+// the compound's tag, classes and ids where possible. The attribute being
+// tested is left out of those keys, and so are other required attributes,
+// since one batch can change them together. An attribute tested through
+// :has(), a pseudo-element or a combinator could be on any element.
 function addReachingAttribute(
 	cascade: Cascade,
 	complex: CompiledComplex,
@@ -14694,8 +14717,8 @@ function addInputKeys(
 	}
 }
 
-// The custom properties a value's var() calls name, or null when one is
-// written with an escape, whose name is not read here.
+// Returns the custom properties named in a value's var() calls, or null if a
+// name contains an escape, which isn't decoded here.
 function getVarNames(value: string): string[] | null {
 	const names: string[] = [];
 	for (const [, name] of value.matchAll(/var\(\s*([^\s,)]*)/gi)) {
@@ -14707,12 +14730,11 @@ function getVarNames(value: string): string[] | null {
 	return names;
 }
 
-// Whether a change to these keys on an element can give one of its
-// descendants' ::before or ::after other content, or take it away. A
-// key is `.name`, `#name` or `[name]`, folded to lowercase on a
-// quirks-mode page. Content is not inherited, so only a rule testing the
-// key above or beside its subject can, or one declaring an inherited
-// value the content reads, or a custom property such a value names.
+// Whether a change to these keys on an element can change, add or remove the
+// ::before or ::after content of its descendants. A key is `.name`, `#name`
+// or `[name]`, lowercased on a quirks-mode page. Content isn't inherited, so
+// this takes a rule that tests the key above or beside its subject, or one
+// that declares an inherited value or custom property that the content reads.
 function pseudoContentReached(
 	cascade: Cascade,
 	keys: readonly string[],
@@ -14742,9 +14764,10 @@ function pseudoContentReached(
 	return false;
 }
 
-// Whether a change to the attribute can give the element's descendants'
-// ::before or ::after other content. Only a class change is told apart,
-// and only with its old value, which names the classes that left.
+// Whether a change to the attribute can change the ::before or ::after
+// content of the element's descendants. Assumed true except for a class
+// change with a known old value, where the added and removed classes can be
+// checked.
 function attributeReachesPseudoContent(
 	cascade: Cascade,
 	element: Element,
@@ -14803,9 +14826,9 @@ function parseSelector(
 	if (context.scopes.length === 0 && opensWithCombinator(complex)) {
 		return;
 	}
-	// A :has() rule reads DOWN the tree, the one relational direction the
-	// per-target invalidation cannot see, so its anchors enable the
-	// ancestor sweep only for documents that need it.
+	// A :has() rule makes an element depend on its descendants, which
+	// per-target invalidation doesn't cover. Its anchors are recorded so that
+	// only documents that use :has() pay for the ancestor walk.
 	const rules = getScopeRules(cascade, scope);
 	fileHasRules(rules, complex);
 	const reads = complex.compounds.map((_compound, index) =>
@@ -14882,9 +14905,9 @@ function parseSelector(
 	const origin = uaOriginSheet || (scope != null && isUAShadowTree(scope))
 		? "ua"
 		: "author";
-	// The UA sheet's own `li { display: list-item }` is covered by the tag
-	// tests that read this flag. Set by the UA sheet too, the flag was
-	// always on, and every element paid for a ::marker it could not have.
+	// The UA sheet's own `li { display: list-item }` is handled by the tag
+	// tests that read this flag. If that rule set it too, the flag would always
+	// be on, and every element would be checked for a ::marker.
 	const gated = origin === "author" || readingOtherUASheet;
 	if (gated && isListItemBlock(block)) {
 		cascade.summary.listItemRulesExist = true;
@@ -14912,13 +14935,13 @@ function parseSelector(
 // Positions in the rule list, filed by what a rule's subject requires.
 export interface RuleBuckets {
 	keyed: Map<string, number[]>;
-	// The rest by the element name their subject requires, so a span never
-	// tries the rules for inputs and table cells.
+	// The remaining rules by the tag name their subject requires, so a span
+	// never tries the rules for inputs or table cells.
 	tagged: Map<string, number[]>;
 	unkeyedPositions: number[];
-	// A pseudo-element's rules apart, filed by what their subject requires
-	// of the host, since they match through the host and style no element
-	// outside a shadow tree. A rule through ::part() or :host stays unkeyed.
+	// Pseudo-element rules, filed separately by what they require of the host,
+	// since they match through it and don't style ordinary elements. Rules with
+	// ::part() or :host stay unkeyed.
 	pseudoKeyed: Map<string, number[]>;
 	pseudoTagged: Map<string, number[]>;
 	pseudoUnkeyedPositions: number[];
@@ -14927,9 +14950,9 @@ export interface RuleBuckets {
 // Farther from any element than any scoping root can be.
 const UNSCOPED = Number.MAX_SAFE_INTEGER;
 
-// What a candidate list narrows to, by positions in it, the same for
-// every list drawn in one order, as those of trees over the same sheets
-// are.
+// The subset of a candidate list that passes a test, as positions in the
+// list. It is shared by all lists with the same order, such as those of trees
+// with the same sheets.
 export interface Narrowing {
 	at?: Int32Array;
 	byName?: Map<string, Narrowing>;
@@ -14940,17 +14963,17 @@ export interface Narrowing {
 export interface CandidateRules {
 	rules: ParsedCSSRule[];
 	ancestorBits: Array<Uint32Array | undefined>;
-	// What matching against them can read, once asked.
+	// What matching these rules can read. Computed on demand.
 	reads?: CandidateReads;
 }
 
-// What matching an element against a list of candidate rules can read of
-// the document, by where the node read stands: `.name`, `#name` and
-// `@name` for a class, an id and an attribute, `:name` for a state, and
-// `kids:` and `empty` for where a node other than the element stands
-// among its siblings. `places` holds those the element's own place is
-// read by. Derived from the selectors alone, as matchFrom reads them, so
-// it holds whatever a match of any element with these candidates reads.
+// What matching an element against a list of candidate rules can read from
+// the document, grouped by where the node read is relative to the element.
+// Classes, ids and attributes are written `.name`, `#name` and `@name`, and
+// states `:name`. `kids:` and `empty` are for the position of a node other
+// than the element. `places` holds the reads of the element's own position.
+// Derived from the selectors alone, following matchFrom, so it covers every
+// read that any match with these candidates can make.
 export interface CandidateReads {
 	above: Set<string>;
 	before: Set<string>;
@@ -14968,8 +14991,8 @@ function getAncestorFilter(cascade: Cascade, element: Element): Uint32Array {
 	return above === null ? EMPTY_FILTER : getChildFilter(cascade, above);
 }
 
-// The element a filter takes keys from above `element`: its parent, or a
-// shadow tree's host.
+// Returns the element whose keys come next in the ancestor filter: the
+// parent, or the host of a shadow tree.
 function getFilterParent(element: Element): Element | null {
 	const parent: Node | null = element.parentNode;
 	return parent === null
@@ -14979,9 +15002,8 @@ function getFilterParent(element: Element): Element | null {
 		: getNodeType(parent) === ELEMENT_NODE ? parent as Element : null;
 }
 
-// What every child of `parent` has above it, which its children share
-// rather than each keep a copy of: the parent's own keys over its
-// ancestors'.
+// Returns the ancestor filter for the children of `parent`, which contains
+// the keys of `parent` and its ancestors. All children share it.
 function getChildFilter(cascade: Cascade, parent: Element): Uint32Array {
 	const filters = cascade.ancestorFilters;
 	const chain: Element[] = [];
@@ -15010,8 +15032,9 @@ function getChildFilter(cascade: Cascade, parent: Element): Uint32Array {
 	return filter!;
 }
 
-// A filter is kept only with its parent's, so where an element has none,
-// nothing under it has one.
+// Drops the filters of the element and its descendants. A filter is only
+// cached if the parent's is, so if an element has none, neither do its
+// descendants.
 function dropFiltersUnder(cascade: Cascade, element: Element): void {
 	if (!cascade.ancestorFilters.delete(element)) {
 		return;
@@ -15044,20 +15067,20 @@ function hasAncestorBits(filter: Uint32Array, bits: Uint32Array): boolean {
 	return true;
 }
 
-// What tests trace of matching, to find the elements a change failed to
-// restyle: which elements' matches read what of which nodes.
+// A record of what each element's match read from which nodes. Tests use it
+// to find elements that a change should have restyled but didn't.
 interface MatchTrace {
-	// Counts matches, changes and :has() answers asked again, so each is
-	// before or after another.
+	// Counts matches, changes and :has() re-evaluations, so that any two can be
+	// put in order.
 	clock: number;
-	// The list the match under way notes its reads in.
+	// The list that the current match records its reads in.
 	reads: unknown[] | null;
 	// When each element was last matched.
 	matched: WeakMap<Element, number>;
-	// By node and what was read of it, the elements whose match read it,
-	// with when and for which rule.
+	// For each node and what was read of it, the elements whose match read it,
+	// with the time and the rule.
 	readers: WeakMap<Node, Map<string, Map<Element, TracedRead>>>;
-	// When each :has() anchor was last asked again.
+	// When each :has() anchor was last re-evaluated.
 	asked: WeakMap<Element, number>;
 	// The styles already noted as missed.
 	missed: WeakSet<object>;
@@ -15065,16 +15088,16 @@ interface MatchTrace {
 	unmarked: WeakSet<Element>;
 	// The candidates of the match being traced.
 	candidates: CandidateRules | null;
-	// One set of reads for all the candidate lists that read the same.
+	// Read sets, shared by candidate lists that read the same things.
 	readSets: Map<string, CandidateReads>;
 	// The reads each element's last match could make.
 	labels: WeakMap<Element, CandidateReads>;
 	// The elements whose style was dropped or left to be matched again
 	// since the last check.
 	restyled: Set<Element>;
-	// The changes of state not yet checked. A state can change while the
-	// records of other changes wait, so each is checked with the records
-	// handled next, or at the frame.
+	// State changes not yet checked. A state can change while other mutation
+	// records are waiting, so it is checked with the next records handled, or
+	// at the frame.
 	unchecked: TracedChange[];
 }
 
@@ -15147,8 +15170,9 @@ function getParentOrHost(node: Node): Node | null {
 	return parent ?? (isShadowRoot(node) ? node.host as unknown as Node : null);
 }
 
-// A rule the ancestor filter rejects reads, of the document, only the
-// classes and ids above the element. Matched anyway, it names them.
+// Records the reads of a rule that the ancestor filter rejected. The filter
+// reads only the classes and ids above the element, so the rule is matched
+// anyway to find their names.
 function traceFilteredRule(
 	cascade: Cascade,
 	element: Element,
@@ -15160,7 +15184,7 @@ function traceFilteredRule(
 	const kept = {asked: cascade.asked, hasResults: cascade.hasResults};
 	cascade.asked = new WeakMap();
 	cascade.hasResults = null;
-	// What this match reads is no place the page's match read.
+	// This extra match's reads don't count as places the page's match read.
 	const places = takePlacesRead();
 	let matches: boolean;
 	try {
@@ -15194,8 +15218,8 @@ function traceFilteredRule(
 	}
 }
 
-// The rules the element matches now, asked without a trace or an answer
-// kept.
+// Returns the rules the element matches now, without tracing or recording
+// :has() answers.
 function matchUntraced(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	const trace = cascade.trace!;
 	const kept = {asked: cascade.asked, hasResults: cascade.hasResults};
@@ -15304,9 +15328,10 @@ function changeReaches(
 	}
 }
 
-// Whether a change to the attribute can change what the pseudo-class
-// makes of its element, as the rules are filed: a state by an attribute
-// a state depends on, and one neither keys nor place decide by any.
+// Whether a change to the attribute can change whether the pseudo-class
+// matches its element. A state pseudo-class depends only on state attributes.
+// One decided by keys or position depends on none, and any other may depend
+// on any attribute.
 function attributeReachesPseudoClass(attribute: string, read: string): boolean {
 	if (read[0] !== ":" || STATES_NO_ATTRIBUTE_SETS.has(read)) {
 		return false;
@@ -15319,8 +15344,8 @@ function attributeReachesPseudoClass(attribute: string, read: string): boolean {
 		CSSValues.isStateAttribute(attribute);
 }
 
-// Whether a child that came or went changes where the reader stands, as
-// the test that read it counts.
+// Whether adding or removing a child changes the reader's position, as
+// counted by the test that read it.
 function standsWhereChanged(
 	record: MutationRecord,
 	read: string,
@@ -15344,7 +15369,7 @@ function standsWhereChanged(
 			return previousSibling === null ||
 				(previousSibling.compareDocumentPosition(reader) & 4) !== 0;
 		case "kids:prev":
-			// Only the element right after the change has another before it.
+			// Only the element right after the change has a new previous sibling.
 			for (let node = nextSibling; node !== null; node = node.nextSibling) {
 				if (getNodeType(node) === ELEMENT_NODE) {
 					return node === reader;
@@ -15411,7 +15436,8 @@ function forEachReader(
 	}
 	if (change.kind === "children") {
 		visitAt(node, "under:");
-		// Those before where the child came or went have it after them.
+		// For children before the change, the added or removed child comes after
+		// them.
 		const next = change.record!.nextSibling;
 		for (
 			let child = node.firstChild;
@@ -15472,8 +15498,8 @@ function noteMiss(
 	}
 }
 
-// A read as a list of candidates names it: a pseudo-class by what it
-// reads of the document.
+// Returns the names that candidate read sets use for a read. A pseudo-class
+// is replaced by what it reads from the document.
 function getNamedReads(read: string): readonly string[] {
 	if (read[0] !== ":") {
 		return [read];
@@ -15489,10 +15515,9 @@ function countPlaces(places: number): number {
 	return count;
 }
 
-// Every read a match made of the document, as traced, is one the
-// candidates' reads name at the place the node stands from the element,
-// and one of a place the match noted reading. A restyle that asks the two
-// what a change reaches is right only while this holds.
+// Checks that every traced read is covered by the candidates' read sets for
+// that node's position, and that the match noted reading that position. A
+// restyle that relies on these two is only correct if this holds.
 function checkReadsNamed(
 	trace: MatchTrace,
 	element: Element,
@@ -15518,9 +15543,9 @@ function checkReadsNamed(
 			rule = node as unknown as ParsedCSSRule;
 			continue;
 		}
-		// An element's appearance is read as a whole, by matching every
-		// rule of its own, and what follows from it is restyled when it
-		// changes: its reads are no reads of this match's candidates.
+		// An element's appearance is one read, made by matching all of its own
+		// rules, and what depends on it is restyled when it changes. The reads
+		// made while computing it don't belong to this match's candidates.
 		if (read === "appearance" || read === "appearance read") {
 			depth += read === "appearance" ? 1 : -1;
 			continue;
@@ -15528,8 +15553,8 @@ function checkReadsNamed(
 		if (depth > 0) {
 			continue;
 		}
-		// Where the node stands, the places whose reads may name it there,
-		// and the places a match that read it noted.
+		// The node's position relative to the element, the read sets that may
+		// cover it there, and the places a match that read it should have noted.
 		let stands: string;
 		let sets: Array<Set<string>>;
 		let noted: number;
@@ -15538,15 +15563,15 @@ function checkReadsNamed(
 		if (prefix !== null) {
 			read = read.slice(prefix[0].length);
 			if (prefix[1] === "child") {
-				// With no parent, the list is filed on the element.
+				// Without a parent, the list is recorded on the element.
 				const beside = node === (parent ?? own);
 				stands = beside ? "siblings" : "anywhere";
-				// Filed as one list, whichever of it is read above a sibling.
+				// Recorded as one list, even when the part read is above a sibling.
 				sets = beside ? [named.siblings, named.above] : [];
 				noted = READ_SIBLINGS;
 			} else {
-				// A :has() on a node the element's own reached reads under
-				// the element still, or after it.
+				// A :has() on a node reached from the element still reads nodes under
+				// or after the element.
 				stands = "anywhere";
 				if (node === own) {
 					stands = prefix[1];
@@ -15569,7 +15594,8 @@ function checkReadsNamed(
 					: stands === "under" ? READ_UNDER : READ_AFTER;
 			}
 		} else if (node === own) {
-			// With no parent, where it stands is filed on the element.
+			// Without a parent, the element's position is recorded on the element
+			// itself.
 			if (!kids || parent === null) {
 				continue;
 			}
@@ -15580,7 +15606,7 @@ function checkReadsNamed(
 			stands = "places";
 			sets = [named.places, named.before, named.after, named.siblings];
 			noted = READ_BEFORE | READ_AFTER | READ_SIBLINGS;
-			// Where the element itself stands is read with no step taken.
+			// Reading the element's own position doesn't involve another node.
 			if (named.places.has(read)) {
 				continue;
 			}
@@ -15740,7 +15766,7 @@ function getTracedStateChanges(
 	}));
 }
 
-// Whether any of the sets names what the change changed.
+// Whether any of the sets names something that changed.
 function namesChange(
 	sets: ReadonlyArray<Set<string>>,
 	change: TracedChange,
@@ -15774,10 +15800,10 @@ function namesChange(
 	return false;
 }
 
-// Whether a change reaches an element's match, as the reads its
-// candidates name say, apart from how the change is handled. For a
-// child that came or went, the change is of whatever stands where the
-// child does.
+// Whether a change affects an element's match, according to its candidates'
+// read sets. This is independent of how the change is actually handled. For
+// an added or removed child, the change is to whatever is at the child's
+// position.
 function marksReader(
 	element: Element,
 	reads: CandidateReads,
@@ -15788,8 +15814,8 @@ function marksReader(
 	const parent = own.parentNode as Node | null;
 	const within = change.kind === "children" || change.kind === "text";
 	if (node === own) {
-		// What comes under the element comes under whatever above it
-		// reads there too.
+		// A node under the element is also under its ancestors, so reads made
+		// from those count too.
 		return within
 			? reads.places.has("empty") ||
 				namesChange([reads.under, reads.anywhere], change)
@@ -15802,9 +15828,9 @@ function marksReader(
 			return true;
 		}
 	}
-	// What is read where the slot stands is read of the host's tree too,
-	// through :host() and :host-context(), and a slot renamed lets go of
-	// a child the element's slot no longer names.
+	// Reads at the slot's position also cover the host's tree, through :host()
+	// and :host-context(). Renaming a slot can also release a child that was
+	// assigned to the element's slot.
 	const host = parent !== null && getNodeType(parent) === ELEMENT_NODE
 		? getShadowRoot(parent as unknown as Element)
 		: null;
@@ -15826,7 +15852,8 @@ function marksReader(
 			return namesChange([reads.above, reads.anywhere], change);
 		}
 		if (node !== parent) {
-			// A sibling of something above the element, or under one.
+			// The child is a sibling of one of the element's ancestors, or under
+			// such a sibling.
 			if (reads.anywhere.size > 0) {
 				return true;
 			}
@@ -15847,7 +15874,7 @@ function marksReader(
 			}
 			return false;
 		}
-		// A sibling of the element.
+		// The child is a sibling of the element.
 		if (change.kind === "text") {
 			return false;
 		}
@@ -15866,8 +15893,8 @@ function marksReader(
 				(next.compareDocumentPosition(own) &
 					own.DOCUMENT_POSITION_FOLLOWING) !==
 					0);
-		// A sibling on the other side counts the children from the end the
-		// change is at.
+		// A sibling on the other side of the element may count from the end where
+		// the change is.
 		const across = before
 			? reads.after.has("kids:start") || reads.after.has("kids:prev")
 			: reads.before.has("kids:end") || reads.before.has("kids:next");
@@ -15909,9 +15936,8 @@ function marksReader(
 	return namesChange([reads.anywhere], change);
 }
 
-// The elements the changes mark, among those with a style to match
-// again, and how many against how many were restyled for them, by the
-// kinds of change.
+// Returns the elements that the changes should affect according to their read
+// sets, and all the elements that have a style to match again.
 function getMarkedReaders(
 	cascade: Cascade,
 	trace: MatchTrace,
@@ -15937,8 +15963,8 @@ function getMarkedReaders(
 			}
 		}
 	}
-	// A control's parts test its appearance, which any rule of its own
-	// can decide, and restyle when it comes out another.
+	// A control's parts test its appearance, which any of its own rules can
+	// affect, so they are marked with it.
 	for (const element of [...marked]) {
 		const shadow = getWidgetKind(element) === null
 			? null
@@ -15952,8 +15978,8 @@ function getMarkedReaders(
 	return {marked, styled};
 }
 
-// Counts what the reads marked and styles dropped since the last check,
-// by the kinds of change, in a file beside the trace.
+// Counts the elements marked by the read sets and the styles dropped since
+// the last check, by kind of change, in a file next to the trace.
 function noteMarks(
 	trace: MatchTrace,
 	changes: TracedChange[],
@@ -15987,7 +16013,8 @@ function noteMarks(
 	counts.styled += styled.size;
 	counts.marked += marked.size;
 	counts.restyled += restyled;
-	// Written as the process ends, and before in case it does not end well.
+	// Written when the process exits, and also at each power of two in case it
+	// doesn't exit cleanly.
 	if ((counts.checks & (counts.checks - 1)) === 0) {
 		writeTraceFile(
 			"marks",
@@ -15997,11 +16024,11 @@ function noteMarks(
 	}
 }
 
-// Every element whose match read what changed was restyled, matched
-// again or left to be, or it is noted as missed: live when it matches
-// other rules than its style holds, latent when the same. Then, for what
-// the trace does not follow, every style still holds the rules its
-// element matches.
+// Checks that every element whose match read something that changed was
+// restyled, or marked for rematching. Otherwise it is reported as missed:
+// "live" if it now matches different rules than its style holds, or "latent"
+// if the rules are the same. Then checks that every style holds the rules its
+// element matches, to cover what the trace doesn't follow.
 function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 	const trace = cascade.trace;
 	if (
@@ -16039,15 +16066,16 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 			if (trace.matched.get(reader) !== at || at > change.at) {
 				return;
 			}
-			// Every reader the trace knows of is one the reads mark. The
-			// trace files where a child stands on its parent, and cannot tell
-			// a reader under the parent which child that was.
+			// Every reader the trace knows of should be marked by the read sets.
+			// Child positions are traced on the parent, so for a reader deeper
+			// down, the trace can't tell which child was read.
 			if (
 				!marked.has(reader) &&
 				styled.has(reader) &&
 				!trace.unmarked.has(reader) &&
 				!(read.startsWith("kids:") && reader.parentNode !== change.node) &&
-				// What holds the reader was not empty and is not.
+				// An ancestor of the reader contains it, so it isn't empty before or
+				// after.
 				!(read === "empty" && isUnder(reader, change.node))
 			) {
 				trace.unmarked.add(reader);
@@ -16110,8 +16138,9 @@ function matchesSlotted(element: Element, rule: ParsedCSSRule): boolean {
 }
 
 function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
-	// A UA shadow part IS the element its part pseudo styles. The host's
-	// ::placeholder rules cascade onto the [part="placeholder"] span.
+	// The host's part pseudo-elements style the part elements of a UA shadow
+	// tree directly. For example, ::placeholder rules apply to the
+	// [part="placeholder"] span.
 	const root = element.getRootNode();
 	const partPseudos = getPartPseudos(element, root as unknown as Node);
 	const rootNode = root as unknown as Node;
@@ -16197,7 +16226,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			}
 			continue;
 		}
-		// A scope's root is looked for up from the element.
+		// The scoping root is searched for among the element's ancestors.
 		if (import.meta.litest && rule.scopes) {
 			addPlacesRead(READ_ABOVE);
 		}
@@ -16207,7 +16236,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 		}
 	}
 	if (import.meta.litest) {
-		// Again, as a match within this one left its own.
+		// Set this again, since a nested match may have replaced it.
 		if (cascade.trace !== null) {
 			cascade.trace.candidates = listed;
 		}
@@ -16243,11 +16272,10 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	return crossing ? putInnerTreesFirst(matched, rootNode) : matched;
 }
 
-// An author rule from a shadow tree the element hosts or is slotted into,
-// which is inside the element's own tree, loses the normal cascade to the own
-// tree's author rules before layers or specificity are compared
-// (css-cascade-5 §6.1, Context), so it goes ahead of them. The UA's rules
-// come first and keep their order.
+// Moves author rules from inner shadow trees, which the element hosts or is
+// slotted into, before those of the element's own tree. In the normal cascade
+// they lose to the own tree's rules before layers and specificity are
+// compared (css-cascade-5 §6.1, Context). UA rules stay first, in order.
 function putInnerTreesFirst(
 	rules: ParsedCSSRule[],
 	root: Node,
@@ -16293,8 +16321,8 @@ function selectForRule(root: Node, rule: ParsedCSSRule): Element[] {
 	if (opensWithCombinator(getComplex(rule))) {
 		return [];
 	}
-	// Asked this way, an element the rule passes over for its :has() has
-	// that answer kept, as one styled by the rule has.
+	// Passing `asked` records the :has() answers of elements the rule doesn't
+	// match, as for elements it styles.
 	const document = getNodeType(root) === root.DOCUMENT_NODE
 		? root
 		: getOwnerDocument(root as unknown as Element);
@@ -16335,9 +16363,10 @@ function getScopeProximity(element: Element, rule: ParsedCSSRule): number {
 	return generations;
 }
 
-// Read outermost first, each condition taking the HIGHEST root it can
-// (which constrains the roots inside it least). The innermost takes the
-// NEAREST, which the selector and proximity are measured from.
+// Returns the scoping root for a rule, or null if the element is out of
+// scope. Conditions are read outermost first. Each outer one takes the
+// highest root it can, which constrains the inner roots least. The innermost
+// takes the nearest, which the selector and proximity are measured from.
 function getScopingRoot(element: Element, rule: ParsedCSSRule): Element | null {
 	const conditions = rule.scopes!;
 	let outer: Element | null = null;
@@ -16395,9 +16424,9 @@ function getPartPseudos(element: Element, root: Node): string[] {
 	return pseudos;
 }
 
-// A rule matches only elements of the tree its stylesheet belongs to,
-// plus the one deliberate crossing: :host. getMatchingRules tries a
-// ::slotted() rule on the slot.
+// Whether a rule matches the element. A rule matches only elements in its
+// stylesheet's tree, except that :host matches the host. getMatchingRules
+// handles ::slotted() rules by testing the slot.
 function isRuleMatch(
 	element: Element,
 	rule: ParsedCSSRule,
@@ -16426,8 +16455,8 @@ function isRuleMatch(
 	if (rule.scope) {
 		return matchesRule(element, rule);
 	}
-	// The selector itself checks the host the part belongs to. A built-in
-	// control's parts are the UA's alone.
+	// The selector itself tests the host that the part belongs to. Only UA
+	// rules can style a built-in control's parts.
 	if (isOfPart(rule)) {
 		return (rule.origin === "ua" || !isUAShadowTree(root)) &&
 			matchesRule(element, rule);
@@ -16442,14 +16471,15 @@ function isRuleMatch(
 	return !isShadowRoot(root) && matchesRule(element, rule);
 }
 
-// What a pseudo-element no rule matches declares.
+// The declarations of a pseudo-element that no rule matches.
 const NO_PSEUDO_DECLARATIONS: Readonly<Record<string, string>> = Object.freeze(
 	Object.create(null),
 );
 
-// Up to this many rules of one pseudo-element type cost less to match
-// than finding the element's candidates, and past it a sheet of keyed
-// rules, one per icon class, matches fewer through the candidates.
+// Up to this many rules of one pseudo-element type, matching them all is
+// cheaper than finding the element's candidates. Above it, for example in a
+// sheet with one rule per icon class, the candidates leave fewer rules to
+// match.
 const TYPED_PSEUDO_RULES = 16;
 
 // The rules given are the element's candidates for the pseudo-element,
@@ -16488,10 +16518,9 @@ function computePseudoElementStyle(
 		return NO_PSEUDO_DECLARATIONS;
 	}
 
-	// A pseudo-element's declarations are a flat record, not a per-property
-	// cascade, so a flow-relative declaration fills BOTH names of its slot
-	// as it lands, and a later rule declaring either name overwrites in
-	// turn.
+	// The result is a flat record without a per-property cascade, so a
+	// flow-relative declaration sets both of its names, and a later rule that
+	// declares either one overwrites it.
 	const computedStyle: Record<string, string> = Object.create(null);
 	let direction: string | null = null;
 	for (const rule of matchingRules) {
@@ -16529,8 +16558,8 @@ function getNamesInOrder(block: CSSValues.DeclarationBlock): string[] {
 	return names;
 }
 
-// The styles are the pseudo-element's, as computePseudoElementStyle
-// gives them.
+// Returns the pseudo-element's content, or null. `styles` comes from
+// computePseudoElementStyle.
 function getPseudoContent(
 	cascade: Cascade,
 	hostElement: Element,
@@ -16549,8 +16578,9 @@ function getPseudoContent(
 		: null;
 }
 
-// Before the first layout pass nothing reads the nodes, and a page whose
-// sheets arrive one by one would otherwise attach them all for each.
+// Attaches all pseudo-elements, or defers it until the first layout pass.
+// Nothing reads the nodes before then, and a page whose sheets arrive one by
+// one would attach them all for each sheet.
 function attachPseudoElements(cascade: Cascade): void {
 	if (cascade.layout.pass === 0) {
 		cascade.pseudoElementsPending = true;
@@ -16560,8 +16590,9 @@ function attachPseudoElements(cascade: Cascade): void {
 }
 
 /**
- * What waits for a layout pass: the pseudo-elements before the first, and
- * the content whose counts the changes since the last made stale.
+ * Does the work deferred until a layout pass: applies pending sheet and style
+ * changes, attaches pending pseudo-elements, and updates content whose
+ * counters are stale.
  */
 export function settleBeforeLayout(document: Document): void {
 	const cascade = documentCascades.get(document);
@@ -16590,9 +16621,9 @@ export function settleBeforeLayout(document: Document): void {
 
 function attachEveryPseudoElement(cascade: Cascade): void {
 	cascade.pseudoElementsPending = false;
-	// Preserve identity, never clear wholesale. Layout keys a
-	// pseudo-element's boxes by node instance, and a fresh node per sync
-	// orphans every mapped one.
+	// Keep existing nodes instead of clearing them all. Layout keys a
+	// pseudo-element's boxes by its node, so replacing the nodes would orphan
+	// the boxes.
 	if (!cascade.document.documentElement) {
 		return;
 	}
@@ -16614,13 +16645,13 @@ function getPseudoSubjects(cascade: Cascade): Set<string> | null {
 	if (cascade.summary.counterRulesExist || cascade.summary.listItemRulesExist) {
 		return (cascade.pseudoSubjectTags = null);
 	}
-	// A list carries the one counter no rule declares, and its items carry
-	// the markers that counter numbers. A details' summary is a list item
-	// by the UA sheet, for its disclosure marker.
+	// Lists reset the implicit list-item counter, and their items have the
+	// markers it numbers. The UA sheet makes a details' summary a list item for
+	// its disclosure marker.
 	const tags = new Set(["OL", "UL", "LI", "SUMMARY"]);
-	// Only the pseudo-elements this function attaches. ::marker reaches
-	// list items, handled above, and ::placeholder, ::selection and ::part
-	// live on nodes the UA shadow tree trees already hold.
+	// Only the pseudo-elements this function attaches. ::marker belongs to list
+	// items, handled above. ::placeholder, ::selection and ::part style nodes
+	// already in the UA shadow trees.
 	for (const type of ["::before", "::after"]) {
 		for (const rule of cascade.pseudoRulesByType.get(type) ?? []) {
 			if (isOfPart(rule) || !mayGiveContent(rule)) {
@@ -16636,10 +16667,10 @@ function getPseudoSubjects(cascade: Cascade): Set<string> | null {
 	return (cascade.pseudoSubjectTags = tags);
 }
 
-// A few matches() calls instead of building the full pseudo-element
-// declaration just to discover `content` is "none". Over-matching is
-// safe. The win is the early false for a document with no pseudo rules
-// beyond the UA button brackets.
+// Whether a rule could give the pseudo-element content. This avoids building
+// the full pseudo-element style only to find that `content` is "none". False
+// positives are safe. It returns false early when a document has no
+// pseudo-element rules beyond the UA button brackets.
 function pseudoRuleCouldMatch(
 	cascade: Cascade,
 	element: Element,
@@ -16662,8 +16693,8 @@ function pseudoRuleCouldMatch(
 	if (!cascade.pseudoRulesByType.has(pseudoType)) {
 		return false;
 	}
-	// Rules that repeat a selector share its matcher, and one that missed
-	// misses again.
+	// Rules with the same selector share its matcher, so one that failed fails
+	// again.
 	const missed = new Set<CompiledSelector>();
 	const candidates = narrowCandidates(rules, "content", mayGiveContent);
 	for (let index = 0; index < candidates.length; index++) {
@@ -16685,10 +16716,10 @@ function pseudoRuleCouldMatch(
 	return false;
 }
 
-// A list item's list-style-position is inside where its style attribute
-// or a rule of its own may say so, or else where its parent's is, as it
-// inherits. A page's rules seldom set it, so the parent's style, which
-// its items share, is built only when one does.
+// Whether a list item's marker may be inside. That is so if its style
+// attribute or one of its rules may set it, or if its parent's marker is
+// inside, since list-style-position is inherited. Page rules seldom set it,
+// so the parent's style is only computed when one does.
 function markerMayBeInside(cascade: Cascade, element: Element): boolean {
 	if (
 		getHTMLLocalName(element) === "summary" ||
@@ -16710,8 +16741,9 @@ function markerMayBeInside(cascade: Cascade, element: Element): boolean {
 	) !== "outside";
 }
 
-// With no author rule for it, list-style-position is inside only where a
-// style attribute or the UA sheet's summary sets it.
+// Whether an inside marker position may be inherited when no author rule sets
+// it. Then it can only come from a style attribute or the UA sheet's summary
+// rule.
 function mayInheritInsideMarker(element: Element): boolean {
 	for (
 		let at: Element | null = element; at !== null; at = flatParentElement(at)
@@ -16746,8 +16778,9 @@ function setsMarkerPosition(rule: ParsedCSSRule): boolean {
 	return mayPlaceMarkerInside(rule.block);
 }
 
-// A candidate list keeps the same rules until they change, so the few that
-// a test named `name` keeps are found once per list, not once per element.
+// Caches the rules in a candidate list that pass the test called `name`. A
+// list keeps the same rules until they change, so each test runs once per
+// list, not once per element.
 const narrowedCandidates = new WeakMap<
 	readonly ParsedCSSRule[],
 	Map<string, ParsedCSSRule[]>
@@ -16783,10 +16816,10 @@ function narrowCandidates(
 	return kept;
 }
 
-// The pseudo-element rules that could match through the host, by the
-// pseudo-element each styles, in cascade order. A candidate list is filed
-// in one pass the first time it is asked, under the names narrowCandidates
-// keeps by, with the whole list under "".
+// Returns the pseudo-element rules that could match through the host, in
+// cascade order, by pseudo-element. All types are filed in one pass at the
+// first request, in the cache that narrowCandidates uses, with the whole list
+// under "".
 function getPseudoCandidates(
 	cascade: Cascade,
 	host: Element,
@@ -16798,7 +16831,8 @@ function getPseudoCandidates(
 	}
 	if (!byName.has("")) {
 		byName.set("", candidates);
-		// Filed by type under the shared narrowing, marked filed by "".
+		// File the types in the shared narrowing. The "" entry marks them as
+		// filed.
 		const shared: Narrowing = narrowings.get(candidates) ?? {};
 		const types = (shared.byName ??= new Map<string, Narrowing>());
 		if (!types.has("")) {
@@ -16851,9 +16885,9 @@ function anyRuleMatches(
 	return false;
 }
 
-// A pseudo-element rule's compounds describe its host, whose ancestor
-// filter rules it out as an element's rules are, unless the compounds
-// describe a shadow host or a slot.
+// Whether a pseudo-element rule passes the host's ancestor filter. The rule's
+// compounds describe its host, so the filter applies as it does to an
+// element's rules, unless they describe a shadow host or a slot.
 const hostAncestorBits = new WeakMap<ParsedCSSRule, Uint32Array | null>();
 
 function hostAncestorsCouldMatch(
@@ -16873,11 +16907,11 @@ function hostAncestorsCouldMatch(
 		hasAncestorBits(getAncestorFilter(cascade, element), bits);
 }
 
-// The tag the rule's subject requires rules most elements out without
-// running the selector, as the id or class it requires did when the rule
-// was filed among the element's candidates. A rule through ::part()
-// reaches only an element with a part attribute, and its compounds name
-// the host. One through :host names the host too.
+// Whether the element has the tag the rule's subject requires. This rules out
+// most elements without running the selector. Ids and classes were already
+// checked when the candidates were found. A ::part() rule only applies to an
+// element with a part attribute, and its compounds describe the host, as do
+// those of a :host rule.
 function subjectCouldMatch(element: Element, rule: ParsedCSSRule): boolean {
 	if (isOfPart(rule)) {
 		return hasAttributeByName(element, "part");
@@ -16893,30 +16927,30 @@ function subjectCouldMatch(element: Element, rule: ParsedCSSRule): boolean {
 	return local === tag || toASCIILowercase(local) === tag;
 }
 
-// A ::before or ::after exists only while its content is something, and
-// content is not inherited, so only a rule that sets it can make one. The
-// common reset `*, ::before, ::after { box-sizing: border-box }` matches
-// every element's and makes none.
+// Whether the rule can create a ::before or ::after. They exist only if they
+// have content, which isn't inherited, so a rule must set it. The common
+// reset `*, ::before, ::after { box-sizing: border-box }` matches everything
+// and creates none.
 function mayGiveContent(rule: ParsedCSSRule): boolean {
 	return rule.block.declarations.content !== undefined ||
 		rule.block.declarations.all !== undefined;
 }
 
-// The rules given are the element's candidates for the pseudo-element,
-// as getPseudoCandidates files them, found when not given.
+// `rules` are the element's candidates for the pseudo-element, from
+// getPseudoCandidates. They are looked up if omitted.
 function attachPseudoElementToElementForType(
 	cascade: Cascade,
 	element: Element,
 	pseudoType: string,
 	rules?: readonly ParsedCSSRule[],
 ): void {
-	// The test below reads no candidates for a ::marker, so they are found
-	// past it.
+	// The test below doesn't use the candidates of a ::marker, so they are
+	// looked up later if needed.
 	if (pseudoType !== "::marker") {
 		rules ??= getPseudoCandidates(cascade, element).get(pseudoType) ?? NO_RULES;
 	}
-	// An attached pseudo-element still takes the full path, so a rule that
-	// STOPPED matching removes it.
+	// Continue if the pseudo-element already exists, so that it is removed when
+	// its rule stops matching.
 	if (
 		!pseudoRuleCouldMatch(cascade, element, pseudoType, rules ?? NO_RULES) &&
 		!pseudoElement(element, pseudoType)
@@ -16933,9 +16967,8 @@ function attachPseudoElementToElementForType(
 	const content = getPseudoContent(cascade, element, pseudoType, styles);
 	const existing = pseudoElement<Element>(element, pseudoType);
 
-	// Node identity is stable. Layout keys the pseudo-element's boxes by
-	// instance, and a fresh node per attach would orphan the mapped one.
-	// Only the text changes.
+	// Keep the existing node and change only its text. Layout keys the
+	// pseudo-element's boxes by node, so a new node would orphan them.
 	if (content === null) {
 		if (existing) {
 			removePseudoElement(cascade, element, pseudoType);
@@ -17035,8 +17068,7 @@ export function getInlineStyle(
 }
 
 /** The sheets a tree declares, as document.styleSheets lists them. */
-// A shadow root out of the document has no sheets, as its <style>s
-// have none.
+// A disconnected shadow root has no sheets, since its <style>s have none.
 export function getStyleSheets(
 	tree: Document | ShadowRoot,
 ): globalThis.StyleSheetList {
@@ -17061,11 +17093,11 @@ export function adoptStyleSheets(tree: Node, sheets: unknown): void {
 	syncAdoptedSheets(tree, false);
 }
 
-// A shadow tree's sheets are its own to catch up on, and one not yet
-// registered, whose host is not connected, reads them when it registers. The document's adopted
-// sheets come after its others, so ones appended to the list are read
-// alone, as an appended <style> is. A sheet whose rules changed is read
-// again with the rest.
+// Updates the cascade after a tree's adopted sheets change. A shadow tree
+// only updates its own sheets, and one whose host isn't connected reads them
+// when it is registered. The document's adopted sheets come after its other
+// sheets, so appended ones can be parsed alone, like an appended <style>. If
+// a sheet's rules changed, everything is parsed again.
 function syncAdoptedSheets(tree: Node, rulesChanged: boolean): void {
 	const cascade = getTreeCascade(tree);
 	if (cascade === undefined) {
@@ -17090,9 +17122,9 @@ function syncAdoptedSheets(tree: Node, rulesChanged: boolean): void {
 	requestSheetFrame(cascade);
 }
 
-// No record describes a sheet changed through the CSSOM, so the frame
-// that paints what it restyled is asked for here, from a microtask, as a
-// record's delivery asks for one.
+// Requests a frame after a sheet changed through the CSSOM. No mutation
+// record covers such a change, so the request is made from a microtask, as it
+// is when records are delivered.
 function requestSheetFrame(cascade: Cascade): void {
 	if (!cascade.layout.built) {
 		return;

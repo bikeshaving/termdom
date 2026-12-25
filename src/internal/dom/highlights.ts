@@ -330,9 +330,9 @@ function dropRegistration(
 	_(highlight).highlightRegistries.delete(registry);
 }
 
-// A range added to a highlight or taken from one changes the text it
-// covers and nothing else, so only that text's rows repaint, when they
-// can be found.
+// Called when a range is added to or removed from a highlight. Only the text
+// it covers has to repaint, or the whole document if that text can't be
+// determined.
 function highlightRangeChanged(
 	highlight: Highlight,
 	range: AbstractRange,
@@ -352,13 +352,14 @@ function highlightRangeChanged(
 	}
 }
 
-// Marks the boxes of the text a range covers to repaint at the next
-// frame, as a restyle marks its element, or answers false when its rows
-// cannot be bounded. For a live range, whose points follow the tree, and
-// for a static range inside one text node, the text covered now differs
-// from the text covered at the last frame only by text a mutation moved
-// or changed, and that mutation repaints its rows. A static range across
-// nodes can come to cover text no mutation touched.
+// Marks the boxes of the text in a range to repaint at the next frame.
+// Returns false if the affected rows can't be bounded.
+//
+// A live range's boundary points follow the tree, and a static range can stay
+// inside one text node. For both, the covered text can only have changed
+// since the last frame through a mutation, which repaints its own rows. A
+// static range across several nodes can come to cover text that no mutation
+// touched, so it returns false.
 function damageHighlightedText(
 	attached: AttachedDocument,
 	range: AbstractRange,
@@ -382,7 +383,7 @@ function damageHighlightedText(
 			return true;
 		}
 		const element = getFlatTreeParent(textNode as Text);
-		// The cap a restyle keeps, past which a frame repaints whole.
+		// The same cap as for restyles, past which the whole frame is repainted.
 		if (
 			element === null ||
 			(restyled.get(element) !== null && restyled.size >= 256)
