@@ -6,11 +6,10 @@ import * as CSSValues from "../cssvalues.ts";
 import type {
 	AnyObserver,
 	Document,
+	HTMLSlotElement,
 	Node,
-	ObserverOptions,
 	ObserverSlots,
 	ObserverState,
-	RegisteredObserver,
 } from "../dom.ts";
 import type {Layout} from "../layout.ts";
 import {
@@ -35,6 +34,7 @@ import {
 import {seal} from "../webidl.ts";
 import {createStaticNodeList, type NodeList} from "./collections.ts";
 import {
+	callInRealm,
 	constructInternal,
 	isInternalConstruction,
 	toDictionary,
@@ -58,36 +58,126 @@ type MutationCallback = (
 	observer: MutationObserver,
 ) => void;
 
+interface ObserverOptions {
+	childList: boolean;
+	attributes: boolean | undefined;
+	characterData: boolean | undefined;
+	subtree: boolean;
+	attributeOldValue: boolean | undefined;
+	characterDataOldValue: boolean | undefined;
+	attributeFilter: string[] | undefined;
+}
+
+// An entry with a source is transient. It was copied onto the node when
+// the node was removed from a tree an observer was watching with subtree,
+// so mutations inside the removed subtree still reach that observer until
+// it is next notified.
+export interface RegisteredObserver {
+	observer: MutationObserver;
+	options: ObserverOptions;
+	source: RegisteredObserver | null;
+}
+
 // While this is zero, the three queueing call sites return before
 // walking any ancestors, so an unobserved tree pays nothing.
 let registeredObserverCount = 0;
 
 let mutationObserverMicrotaskQueued = false;
 
-export const pendingMutationObservers = new Set<MutationObserver>();
+const pendingMutationObservers = new Set<MutationObserver>();
 
 // Held until the observers that would report on them have been notified.
 // The list turns over every checkpoint.
-export const transientNodes: Node[] = [];
+const transientNodes: Node[] = [];
 
-let notifyMutationObservers: () => void = () => {};
+// slotchange is signalled here rather than fired. The spec fires it from
+// the same microtask that delivers mutation records, after them, so a
+// script observing both sees the records first.
+const signalSlots: HTMLSlotElement[] = [];
 
-/** What the microtask runs: it fires events too, which the DOM dispatches. */
-export function setMutationObserverNotifier(notify: () => void): void {
-	notifyMutationObservers = notify;
-}
-
-function runMutationObserverMicrotask(): void {
-	mutationObserverMicrotaskQueued = false;
-	notifyMutationObservers();
-}
-
-export function queueMutationObserverMicrotask(): void {
+function queueMutationObserverMicrotask(): void {
 	if (mutationObserverMicrotaskQueued) {
 		return;
 	}
 	mutationObserverMicrotaskQueued = true;
-	queueMicrotask(runMutationObserverMicrotask);
+	queueMicrotask(notifyMutationObservers);
+}
+
+export function signalASlotChange(slot: HTMLSlotElement): void {
+	if (!signalSlots.includes(slot)) {
+		signalSlots.push(slot);
+	}
+	queueMutationObserverMicrotask();
+}
+
+// Runs as a microtask, so a script sees the records for everything it
+// did before yielding, in one callback per observer.
+function notifyMutationObservers(): void {
+	mutationObserverMicrotaskQueued = false;
+	const notifySet = [...pendingMutationObservers];
+	pendingMutationObservers.clear();
+	const signalSet = signalSlots.splice(0, signalSlots.length);
+	for (const observer of notifySet) {
+		notifyObserver(observer);
+	}
+	// What remains carries transient registrations for observers this
+	// checkpoint had nothing to deliver to. Those last until their observer
+	// is next notified. A node whose observer is already queued again stays
+	// here; the rest go back to their observer's own node list.
+	let write = 0;
+	for (const node of transientNodes) {
+		const list = _(node).registeredObservers;
+		if (list === null) {
+			continue;
+		}
+		let queued = false;
+		for (const registered of list) {
+			if (registered.source === null) {
+				continue;
+			}
+			if (pendingMutationObservers.has(registered.observer)) {
+				queued = true;
+			} else {
+				_(registered.observer).nodes.add(node);
+			}
+		}
+		if (queued) {
+			transientNodes[write++] = node;
+		}
+	}
+	transientNodes.length = write;
+	for (const slot of signalSet) {
+		_(slot)._fireSlotChange();
+	}
+}
+
+function notifyObserver(observer: MutationObserver): void {
+	const observerSlots = _(observer);
+	const records = observerSlots.records;
+	observerSlots.records = [];
+	// A node the observer knew only through a transient registration is
+	// done with once that registration goes.
+	const own = (entry: RegisteredObserver) => entry.observer === observer;
+	for (const node of [...observerSlots.nodes]) {
+		removeTransientObservers(node, own);
+		if (!(_(node).registeredObservers ?? []).some((registered) =>
+			registered.observer === observer,
+		)) {
+			observerSlots.nodes.delete(node);
+		}
+	}
+	for (const node of transientNodes) {
+		removeTransientObservers(node, own);
+	}
+	if (records.length === 0) {
+		return;
+	}
+	try {
+		callInRealm(observerSlots.callback, observer, records, observer);
+	} catch (error) {
+		const {document} = _((records[0].target as Node));
+		_(document)._reportError(error);
+	}
 }
 
 function getRegisteredObserverList(node: Node): RegisteredObserver[] {
@@ -148,7 +238,7 @@ function appendTransientObserver(node: Node, source: RegisteredObserver): void {
 	queueMutationObserverMicrotask();
 }
 
-export function removeTransientObservers(
+function removeTransientObservers(
 	node: Node,
 	matches: (registered: RegisteredObserver) => boolean,
 ): void {
@@ -505,6 +595,42 @@ export function queueMutationRecord(
 		pendingMutationObservers.add(observer);
 	}
 	queueMutationObserverMicrotask();
+}
+
+export function queueTreeMutationRecord(
+	target: Node,
+	addedNodes: Node[],
+	removedNodes: Node[],
+	previousSibling: Node | null,
+	nextSibling: Node | null,
+): void {
+	queueMutationRecord(
+		"childList",
+		target,
+		null,
+		null,
+		null,
+		addedNodes,
+		removedNodes,
+		previousSibling,
+		nextSibling,
+	);
+}
+
+/** A record's added nodes, without the NodeList a page reads them as. */
+export function getAddedNodes(
+	record: globalThis.MutationRecord,
+): readonly globalThis.Node[] {
+	return _(record as unknown as MutationRecord).addedNodes as
+		unknown as readonly globalThis.Node[];
+}
+
+/** A record's removed nodes, without the NodeList a page reads them as. */
+export function getRemovedNodes(
+	record: globalThis.MutationRecord,
+): readonly globalThis.Node[] {
+	return _(record as unknown as MutationRecord).removedNodes as
+		unknown as readonly globalThis.Node[];
 }
 
 // Cells to the CSS pixels every geometry API reports in.

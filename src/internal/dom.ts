@@ -104,16 +104,15 @@ import {
 } from "./dom/inputvalues.ts";
 import {
 	addTransientObservers,
+	getAddedNodes,
 	IntersectionObserver,
 	MutationObserver,
 	type MutationRecord,
 	observeTarget,
-	pendingMutationObservers,
-	queueMutationObserverMicrotask,
 	queueMutationRecord,
-	removeTransientObservers,
-	setMutationObserverNotifier,
-	transientNodes,
+	queueTreeMutationRecord,
+	type RegisteredObserver,
+	signalASlotChange,
 	unobserveTarget,
 } from "./dom/observers.ts";
 import {serializeFragment, serializeNode} from "./dom/serializer.ts";
@@ -5925,90 +5924,6 @@ function adoptNode(node: Node, document: Document): void {
 // attributes, characterData and their old-value members stay tri-state.
 // A member never given is different from one given as false, and both the
 // defaulting rules and the record filter depend on the difference.
-export interface ObserverOptions {
-	childList: boolean;
-	attributes: boolean | undefined;
-	characterData: boolean | undefined;
-	subtree: boolean;
-	attributeOldValue: boolean | undefined;
-	characterDataOldValue: boolean | undefined;
-	attributeFilter: string[] | undefined;
-}
-
-// An entry with a source is transient. It was copied onto the node when
-// the node was removed from a tree an observer was watching with subtree,
-// so mutations inside the removed subtree still reach that observer until
-// it is next notified.
-export interface RegisteredObserver {
-	observer: MutationObserver;
-	options: ObserverOptions;
-	source: RegisteredObserver | null;
-}
-
-// slotchange is signalled here rather than fired. The spec fires it from
-// the same microtask that delivers mutation records, after them, so a
-// script observing both sees the records first.
-const signalSlots: HTMLSlotElement[] = [];
-
-// Runs as a microtask, so a script sees the records for everything it
-// did before yielding, in one callback per observer.
-setMutationObserverNotifier(() => {
-	const notifySet = [...pendingMutationObservers];
-	pendingMutationObservers.clear();
-	const signalSet = signalSlots.splice(0, signalSlots.length);
-	for (const observer of notifySet) {
-		notifyObserver(observer);
-	}
-	// What remains carries transient registrations for observers this
-	// checkpoint had nothing to deliver to. Those last until their observer
-	// is next notified. A node whose observer is already queued again stays
-	// here; the rest go back to their observer's own node list.
-	let write = 0;
-	for (const node of transientNodes) {
-		const list = _(node).registeredObservers;
-		if (list === null) {
-			continue;
-		}
-		let queued = false;
-		for (const registered of list) {
-			if (registered.source === null) {
-				continue;
-			}
-			if (pendingMutationObservers.has(registered.observer)) {
-				queued = true;
-			} else {
-				_(registered.observer).nodes.add(node);
-			}
-		}
-		if (queued) {
-			transientNodes[write++] = node;
-		}
-	}
-	transientNodes.length = write;
-	for (const slot of signalSet) {
-		const event = constructInternal(() =>
-			new Event("slotchange", {bubbles: true}),
-		);
-		dispatch(slot, event);
-	}
-});
-
-/** A record's added nodes, without the NodeList a page reads them as. */
-export function getAddedNodes(
-	record: globalThis.MutationRecord,
-): readonly globalThis.Node[] {
-	return _(record as unknown as MutationRecord).addedNodes as
-		unknown as readonly globalThis.Node[];
-}
-
-/** A record's removed nodes, without the NodeList a page reads them as. */
-export function getRemovedNodes(
-	record: globalThis.MutationRecord,
-): readonly globalThis.Node[] {
-	return _(record as unknown as MutationRecord).removedNodes as
-		unknown as readonly globalThis.Node[];
-}
-
 /** A shadow root whose host came back is watched again. */
 export function reobserveShadowRoot(root: globalThis.ShadowRoot): void {
 	observeShadowRoot(_((root.host as Element)).document, root);
@@ -6018,54 +5933,6 @@ function isWatchedByDocument(node: Node, document: Document): boolean {
 	const observer = _(document).extra.engineObserver;
 	return (_(node).registeredObservers ?? []).some((registered) =>
 		registered.observer === observer && registered.source === null,
-	);
-}
-
-function notifyObserver(observer: MutationObserver): void {
-	const observerSlots = _(observer);
-	const records = observerSlots.records;
-	observerSlots.records = [];
-	// A node the observer knew only through a transient registration is
-	// done with once that registration goes.
-	const own = (entry: RegisteredObserver) => entry.observer === observer;
-	for (const node of [...observerSlots.nodes]) {
-		removeTransientObservers(node, own);
-		if (!(_(node).registeredObservers ?? []).some((registered) =>
-			registered.observer === observer,
-		)) {
-			observerSlots.nodes.delete(node);
-		}
-	}
-	for (const node of transientNodes) {
-		removeTransientObservers(node, own);
-	}
-	if (records.length === 0) {
-		return;
-	}
-	try {
-		callInRealm(observerSlots.callback, observer, records, observer);
-	} catch (error) {
-		reportError(error, _((records[0].target as Node)).document);
-	}
-}
-
-function queueTreeMutationRecord(
-	target: Node,
-	addedNodes: Node[],
-	removedNodes: Node[],
-	previousSibling: Node | null,
-	nextSibling: Node | null,
-): void {
-	queueMutationRecord(
-		"childList",
-		target,
-		null,
-		null,
-		null,
-		addedNodes,
-		removedNodes,
-		previousSibling,
-		nextSibling,
 	);
 }
 
@@ -11650,13 +11517,6 @@ function assignASlot(slottable: Slottable): void {
 	}
 }
 
-function signalASlotChange(slot: HTMLSlotElement): void {
-	if (!signalSlots.includes(slot)) {
-		signalSlots.push(slot);
-	}
-	queueMutationObserverMicrotask();
-}
-
 function updateSlottableName(
 	element: Element,
 	oldValue: string | null,
@@ -11706,6 +11566,7 @@ interface HTMLSlotElementExtra extends NodeExtra {
 
 interface HTMLSlotElementSlots extends HTMLElementSlots {
 	extra: HTMLSlotElementExtra;
+	_fireSlotChange: Step<HTMLSlotElement["_fireSlotChange"]>;
 }
 
 export interface HTMLSlotElement {
@@ -11798,6 +11659,13 @@ export class HTMLSlotElement extends HTMLElement {
 				_maybe(getAttachedDocument(host))?.extra.layout.invalidate(host);
 			}
 		}
+	}
+
+	_fireSlotChange(this: Slots<HTMLSlotElement>): void {
+		const event = constructInternal(() =>
+			new Event("slotchange", {bubbles: true}),
+		);
+		dispatch(getOwner(this), event);
 	}
 }
 
@@ -24199,6 +24067,7 @@ export interface DocumentExtra extends NodeExtra {
 
 export interface DocumentSlots extends NodeSlots {
 	extra: DocumentExtra;
+	_reportError: Step<Document["_reportError"]>;
 }
 
 export interface Document {
@@ -25518,6 +25387,10 @@ export class Document extends Node implements globalThis.Document {
 			hit = getFlatTreeParent(hit as unknown as Element);
 		}
 		return stack;
+	}
+
+	_reportError(this: Slots<Document>, error: unknown): void {
+		reportError(error, getOwner(this));
 	}
 }
 

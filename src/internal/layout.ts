@@ -37,11 +37,9 @@ import {
 	flatParentElement,
 	flowContent,
 	flowNext,
-	getAddedNodes,
 	getDocumentRange,
 	getFormerSlot,
 	getPseudoHost,
-	getRemovedNodes,
 	getScrollOffset,
 	getShadowRoot,
 	getSlotOf,
@@ -60,6 +58,7 @@ import {
 	type Window,
 } from "./dom.ts";
 import {DOMRectList} from "./dom/geometry.ts";
+import {getAddedNodes, getRemovedNodes} from "./dom/observers.ts";
 import {defineFlags} from "./flags.ts";
 import {
 	type Align,
