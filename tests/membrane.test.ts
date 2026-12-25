@@ -6,7 +6,10 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {SealedAbortController, SealedAbortSignal} from "../src/internal/dom/events.ts";
+import {
+	SealedAbortController,
+	SealedAbortSignal,
+} from "../src/internal/dom/events.ts";
 import {MockProcess} from "./test-utils.js";
 
 function create(html = ""): TermDOM {
