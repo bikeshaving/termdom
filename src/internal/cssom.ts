@@ -153,13 +153,11 @@ import {
 	flatParentElement,
 	flushLayout,
 	flushStyle,
-	getAddedNodes,
 	getClassTokens,
 	getEarliestRevision,
 	getFullscreenElement,
 	getPseudoHost,
 	getPseudoName,
-	getRemovedNodes,
 	getShadowRoot,
 	getSlotOf,
 	getTopLayer,
@@ -182,7 +180,11 @@ import {
 import {constructInternal} from "./dom/conversions.ts";
 import {TransitionEvent} from "./dom/events.ts";
 import {getHighlightRegistry} from "./dom/highlights.ts";
-import {releaseRemovedNodes} from "./dom/observers.ts";
+import {
+	getAddedNodes,
+	getRemovedNodes,
+	releaseRemovedNodes,
+} from "./dom/observers.ts";
 import {LINE_STYLES, type LineStyle} from "./framebuffer.ts";
 import {
 	getPresentationalHints,
