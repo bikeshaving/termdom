@@ -15,11 +15,10 @@ import {beginReactions, endReactions, setAttributeByName} from "../dom.ts";
 import {
 	_,
 	declareSealedRoot,
+	defineSteps,
 	getOwner,
 	implementsInterface,
 	type internals,
-	type Slots,
-	type Step,
 } from "../slots.ts";
 import {toASCIILowercase} from "../text.ts";
 import {getAttributeValue, getHTMLLocalName} from "../tree.ts";
@@ -79,7 +78,7 @@ export class CSSStyleDeclaration {
 		if (slots.computedView !== undefined) {
 			return slots.computedView.length;
 		}
-		slots._sync!();
+		slots.sync!();
 		return slots.declarations.length;
 	}
 
@@ -88,7 +87,7 @@ export class CSSStyleDeclaration {
 		if (slots.computedView !== undefined) {
 			return slots.computedView.cssText;
 		}
-		slots._sync!();
+		slots.sync!();
 		return serializeDeclarations(this);
 	}
 
@@ -98,7 +97,7 @@ export class CSSStyleDeclaration {
 			slots.computedView.cssText = text;
 			return;
 		}
-		slots._sync!();
+		slots.sync!();
 		slots.declarations = NO_DECLARATIONS;
 		slots.byName?.clear();
 		for (const declaration of CSSValues.parseDeclarationText(text ?? "")) {
@@ -121,7 +120,7 @@ export class CSSStyleDeclaration {
 		if (slots.computedView !== undefined) {
 			return slots.computedView.item(index);
 		}
-		slots._sync!();
+		slots.sync!();
 		return slots.declarations[index]?.name ?? "";
 	}
 
@@ -130,7 +129,7 @@ export class CSSStyleDeclaration {
 		if (slots.computedView !== undefined) {
 			return slots.computedView[Symbol.iterator]();
 		}
-		slots._sync!();
+		slots.sync!();
 		return slots.declarations.map((entry) => entry.name)[Symbol.iterator]();
 	}
 
@@ -139,7 +138,7 @@ export class CSSStyleDeclaration {
 		if (slots.computedView !== undefined) {
 			return slots.computedView.getPropertyValue(property);
 		}
-		slots._sync!();
+		slots.sync!();
 		const name = CSSValues.normalizePropertyName(property);
 		const declared = findDeclaration(this, name);
 		if (declared) {
@@ -156,7 +155,7 @@ export class CSSStyleDeclaration {
 		if (slots.computedView !== undefined) {
 			return slots.computedView.getPropertyPriority(property);
 		}
-		slots._sync!();
+		slots.sync!();
 		const name = CSSValues.normalizePropertyName(property);
 		const declared = findDeclaration(this, name);
 		if (declared) {
@@ -178,7 +177,7 @@ export class CSSStyleDeclaration {
 			slots.computedView.setProperty(property, value, priority);
 			return;
 		}
-		slots._sync!();
+		slots.sync!();
 		const name = CSSValues.normalizePropertyName(property);
 		if (!isSupportedDeclaration(this, name)) {
 			return;
@@ -209,7 +208,7 @@ export class CSSStyleDeclaration {
 		if (slots.computedView !== undefined) {
 			return slots.computedView.removeProperty(property);
 		}
-		slots._sync!();
+		slots.sync!();
 		const name = CSSValues.normalizePropertyName(property);
 		const previous = this.getPropertyValue(name);
 		let changed = removeDeclaration(this, name);
@@ -221,12 +220,14 @@ export class CSSStyleDeclaration {
 		}
 		return previous;
 	}
+}
 
+defineSteps(CSSStyleDeclaration, {
 	/**
 	 * Reparse the `style` attribute if it changed since this object last wrote
 	 * it.
 	 */
-	_sync?(this: Slots<CSSStyleDeclaration>): void {
+	sync(): void {
 		const slots = this;
 		if (!slots.element) {
 			return;
@@ -269,8 +270,8 @@ export class CSSStyleDeclaration {
 			);
 		}
 		invalidateDeclaration(getOwner(this));
-	}
-}
+	},
+});
 
 declareSealedRoot(CSSStyleDeclaration);
 
@@ -2249,7 +2250,7 @@ interface CSSStyleSheetSlots {
 	// Computed at version `sharedAt`.
 	shared: boolean;
 	sharedAt: number;
-	_sync: Step<CSSStyleSheet["_sync"]>;
+	sync(): void;
 }
 
 // The number of mutation record batches delivered to any cascade.
@@ -2307,7 +2308,7 @@ export class CSSStyleSheet {
 
 	get cssRules(): CSSRuleList {
 		const slots = _(this);
-		slots._sync!();
+		slots.sync!();
 		return slots.ruleList;
 	}
 
@@ -2370,7 +2371,7 @@ export class CSSStyleSheet {
 			throw typeError("insertRule requires a rule", this);
 		}
 		const slots = _(this);
-		slots._sync!();
+		slots.sync!();
 		if (index > slots.rules.length) {
 			throw domException(
 				`Cannot insert at index ${index}`,
@@ -2411,7 +2412,7 @@ export class CSSStyleSheet {
 			throw typeError("deleteRule requires an index", this);
 		}
 		const slots = _(this);
-		slots._sync!();
+		slots.sync!();
 		if (index >= slots.rules.length) {
 			throw domException(
 				`Cannot delete at index ${index}`,
@@ -2452,7 +2453,7 @@ export class CSSStyleSheet {
 	}
 
 	removeRule(index = 0): void {
-		_(this)._sync!();
+		_(this).sync!();
 		if (index >= this.cssRules.length) {
 			throw domException(
 				`Cannot delete at index ${index}`,
@@ -2496,9 +2497,11 @@ export class CSSStyleSheet {
 		}
 		return Promise.resolve(this);
 	}
+}
 
+defineSteps(CSSStyleSheet, {
 	// Reparse the owner element's text if it changed.
-	_sync?(this: Slots<CSSStyleSheet>): void {
+	sync(): void {
 		const slots = this;
 		if (slots.pendingText !== null) {
 			const text = slots.pendingText;
@@ -2524,8 +2527,8 @@ export class CSSStyleSheet {
 		slots.rules.length = 0;
 		slots.rules.push(...parseRules(text, getOwner(this), null));
 		syncIndexed(slots.ruleList);
-	}
-}
+	},
+});
 
 declareSealedRoot(CSSStyleSheet);
 

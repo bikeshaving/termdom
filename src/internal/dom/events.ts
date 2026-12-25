@@ -15,10 +15,10 @@ import {defineFlags} from "../flags.ts";
 import {
 	_,
 	declareSealedRoot,
+	defineSteps,
 	implementsInterface,
 	type internals,
 	isSealed,
-	type Step,
 } from "../slots.ts";
 import {queueMicrotask, setTimeout} from "../timers.ts";
 import {
@@ -2848,15 +2848,11 @@ export interface EventTargetSlots {
 
 	/** Null until an event handler is set, which is rare. */
 	handlers: Map<string, EventHandlerRecord> | null;
-	_getTheParent: Step<EventTarget["_getTheParent"]>;
-	_hasActivationBehavior: Step<EventTarget["_hasActivationBehavior"]>;
-	_activationBehavior: Step<EventTarget["_activationBehavior"]>;
-	_legacyPreActivationBehavior: Step<
-		EventTarget["_legacyPreActivationBehavior"]
-	>;
-	_legacyCanceledActivationBehavior: Step<
-		EventTarget["_legacyCanceledActivationBehavior"]
-	>;
+	getTheParent(event: Event): EventTarget | null;
+	hasActivationBehavior(): boolean;
+	activationBehavior(event: Event, path: readonly PathItem[]): void;
+	legacyPreActivationBehavior(): void;
+	legacyCanceledActivationBehavior(): void;
 }
 
 export interface EventTarget {
@@ -2955,23 +2951,25 @@ export class EventTarget
 	dispatchEvent(event: Event): boolean {
 		return dispatchFromOutside(this, event, false);
 	}
+}
 
+defineSteps(EventTarget, {
 	// A bare event target ends the path. A node returns its parent.
-	_getTheParent(_event: Event): EventTarget | null {
+	getTheParent(_event: Event): EventTarget | null {
 		return null;
-	}
+	},
 
-	_hasActivationBehavior(): boolean {
+	hasActivationBehavior(): boolean {
 		return false;
-	}
+	},
 
 	/** Runs after a click is dispatched. `path` is the click's event path. */
-	_activationBehavior(_event: Event, _path: readonly PathItem[]): void {}
+	activationBehavior(_event: Event, _path: readonly PathItem[]): void {},
 
-	_legacyPreActivationBehavior(): void {}
+	legacyPreActivationBehavior(): void {},
 
-	_legacyCanceledActivationBehavior(): void {}
-}
+	legacyCanceledActivationBehavior(): void {},
+});
 
 declareSealedRoot(EventTarget);
 
@@ -3591,10 +3589,10 @@ export function dispatch(
 			? (eventTarget as Node)
 			: null;
 		let slotInClosedTree = false;
-		if (isActivationEvent && _(eventTarget)._hasActivationBehavior()) {
+		if (isActivationEvent && _(eventTarget).hasActivationBehavior()) {
 			activationTarget = eventTarget;
 		}
-		let parent = _(eventTarget)._getTheParent(event);
+		let parent = _(eventTarget).getTheParent(event);
 		while (parent !== null) {
 			if (slottable !== null) {
 				slottable = null;
@@ -3621,7 +3619,7 @@ export function dispatch(
 					isActivationEvent &&
 					event.bubbles &&
 					activationTarget === null &&
-					_(parent)._hasActivationBehavior()
+					_(parent).hasActivationBehavior()
 				) {
 					activationTarget = parent;
 				}
@@ -3633,7 +3631,7 @@ export function dispatch(
 				if (
 					isActivationEvent &&
 					activationTarget === null &&
-					_(eventTarget)._hasActivationBehavior()
+					_(eventTarget).hasActivationBehavior()
 				) {
 					activationTarget = eventTarget;
 				}
@@ -3646,7 +3644,7 @@ export function dispatch(
 				);
 			}
 			if (parent !== null) {
-				parent = _(parent)._getTheParent(event);
+				parent = _(parent).getTheParent(event);
 			}
 			slotInClosedTree = false;
 		}
@@ -3663,7 +3661,7 @@ export function dispatch(
 			}
 		}
 		if (activationTarget !== null) {
-			_(activationTarget)._legacyPreActivationBehavior();
+			_(activationTarget).legacyPreActivationBehavior();
 		}
 		for (let index = state.path.length - 1; index >= 0; index--) {
 			const struct = state.path[index];
@@ -3694,9 +3692,9 @@ export function dispatch(
 	state.stopImmediate = false;
 	if (activationTarget !== null) {
 		if (state.canceled) {
-			_(activationTarget)._legacyCanceledActivationBehavior();
+			_(activationTarget).legacyCanceledActivationBehavior();
 		} else {
-			_(activationTarget)._activationBehavior(event, path);
+			_(activationTarget).activationBehavior(event, path);
 		}
 	}
 	recyclePath(path);

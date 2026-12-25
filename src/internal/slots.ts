@@ -9,10 +9,10 @@
  * not forward and reflection does not list. The engine reads the record
  * through `_()`.
  *
- * The record's prototype mirrors the object's class chain. The internal
- * steps and defaults a class defines under names that start with "_"
- * move there from the public prototype, and run with the record as `this`, so a step
- * reads its own slots without a lookup. `getOwner()` gives it the object.
+ * The record's prototype mirrors the object's class chain, and holds the
+ * internal steps defineSteps() gives each class. A step runs with the
+ * record as `this`, so it reads its own slots without a lookup, and
+ * `super` is the parent class's steps. `getOwner()` gives it the object.
  *
  * A family, such as every element, makes its records one way instead:
  * one constructor and one prototype for all of them, and the slots its
@@ -42,14 +42,6 @@ const kSteps = Symbol("steps");
  */
 export type Slots<T extends {readonly [internals]: object}> =
 	T[typeof internals] & {readonly [kObject]: T};
-
-/**
- * An internal step as a record lists it: called on the record, so without
- * the `this` its body declares.
- */
-export type Step<T> = T extends (...args: infer A) => infer R
-	? (...args: A) => R
-	: T;
 
 type SlotRecord = Record<string | symbol, unknown> & {[kObject]: object};
 // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
@@ -94,19 +86,9 @@ class Slot extends Stamp {
 	}
 }
 
+// The steps passed to defineSteps() for each class.
+const classSteps = new WeakMap<Constructor, object>();
 const hiddenPrototypes = new WeakMap<Constructor, object>();
-// The classes given a hidden prototype or a family plan before the modules
-// finished loading, which moveLateMembers() visits once. Every later class
-// is in the weak maps alone, so a page's class, and a frame's realm with
-// it, can be collected.
-const earlyHiddenTypes: Constructor[] = [];
-const earlyPlanTypes: Constructor[] = [];
-let lateMembersMoved = false;
-const roots = new WeakMap<Constructor, Constructor>();
-const superSteps = new Map<
-	Constructor,
-	Map<string, (this: object, ...args: unknown[]) => unknown>
->();
 const recordTypes = new WeakMap<Constructor, new () => SlotRecord>();
 
 interface Family {
@@ -187,9 +169,6 @@ export function seal(
 		if (found === undefined) {
 			found = planFamilyRecord(type, root);
 			familyPlans.set(type, found);
-			if (!lateMembersMoved) {
-				earlyPlanTypes.push(type);
-			}
 		}
 
 		plan = found;
@@ -404,6 +383,20 @@ export function declareSealedRoot(root: Constructor): void {
 }
 
 /**
+ * Defines internal methods on the slots of `type` and its subclasses, where
+ * pages can't reach them. Must be called before any instance is created.
+ */
+export function defineSteps<T extends {readonly [internals]: object}>(
+	type: Constructor & {prototype: T},
+	steps: Partial<T[typeof internals]> & ThisType<Slots<T>>,
+): void {
+	if (hiddenPrototypes.has(type)) {
+		throw new Error(`${type.name} made records before its steps`);
+	}
+	classSteps.set(type, steps);
+}
+
+/**
  * Defines `key` on the hidden prototype of `type`, where every record of
  * the class and the classes below it finds it and no page can.
  */
@@ -437,34 +430,6 @@ function getSealedRoot(type: Constructor): Constructor | null {
 	}
 
 	return null;
-}
-
-/**
- * Moves the steps of every sealed class among `values` off its public
- * prototype, where reflection would list them, before a page can look.
- * A class otherwise moves them when its first object is made.
- */
-export function prepareClasses(values: Iterable<unknown>): void {
-	for (const value of values) {
-		if (typeof value !== "function") {
-			continue;
-		}
-
-		const type = value as Constructor;
-		const root = getSealedRoot(type);
-		if (root !== null && !familyPlans.has(type)) {
-			const plan = planFamilyRecord(type, root);
-			familyPlans.set(type, plan);
-			if (!lateMembersMoved) {
-				earlyPlanTypes.push(type);
-			}
-			lastSealedConstructor = null;
-			priorSealedConstructor = null;
-			if (plan === null) {
-				hiddenPrototype(type, root);
-			}
-		}
-	}
 }
 
 /**
@@ -592,7 +557,7 @@ function getFamily(familyRoot: Constructor, root: Constructor): Family {
 // A step a class below the family's root defines is found through the
 // record's table, since the record's prototype is the family's.
 function addDispatchers(family: Family, hidden: object): void {
-	for (const key of internalKeys(hidden)) {
+	for (const key of Object.getOwnPropertyNames(hidden)) {
 		if (family.dispatched.has(key)) {
 			continue;
 		}
@@ -779,133 +744,20 @@ export function isSealed(value: object): boolean {
 	return Slot.has(value);
 }
 
-/**
- * The internal step `key` as the parent of `type` defines it, for the
- * `super` call of a class that overrides it. Call it with the record as
- * `this`.
- */
-export function superStep(
-	type: Constructor,
-	key: string,
-): (this: object, ...args: unknown[]) => unknown {
-	let steps = superSteps.get(type);
-	if (steps === undefined) {
-		steps = new Map();
-		superSteps.set(type, steps);
-	}
-
-	let step = steps.get(key);
-	if (step === undefined) {
-		step = hiddenMember(getParentClass(type), key);
-		steps.set(key, step);
-	}
-
-	return step;
-}
-
-/** The internal step `key` as `type` defines or inherits it. */
-function hiddenMember(
-	type: Constructor,
-	key: string,
-): (this: object, ...args: unknown[]) => unknown {
-	const hidden = hiddenPrototype(
-		type,
-		roots.get(type) ?? getSealedRoot(type) ?? type,
-	);
-	const member = (hidden as Record<string, unknown>)[key];
-	return member as (this: object, ...args: unknown[]) => unknown;
-}
-
-/**
- * Moves the internal members a module added to public prototypes
- * after their classes were first constructed. Called once the modules
- * have loaded.
- */
-export function moveLateMembers(): void {
-	lateMembersMoved = true;
-	for (const type of earlyHiddenTypes) {
-		const hidden = hiddenPrototypes.get(type)!;
-		if (
-			hasMovableMembers(type.prototype) &&
-			hidden === hiddenPrototypes.get(getParentClass(type))
-		) {
-			throw new Error(
-				`${type.name} gained internal steps after its records were made`,
-			);
-		}
-
-		moveMembers(type.prototype, hidden);
-	}
-
-	for (const type of earlyPlanTypes) {
-		if (familyPlans.get(type) != null) {
-			familyPlans.delete(type);
-			lastSealedConstructor = null;
-			priorSealedConstructor = null;
-		}
-	}
-}
-
 function hiddenPrototype(type: Constructor, root: Constructor): object {
 	let hidden = hiddenPrototypes.get(type);
 	if (hidden === undefined) {
 		const parent = type === root
 			? null
 			: hiddenPrototype(getParentClass(type), root);
-		// A class that defines no internal steps of its own shares its
-		// parent's, so the records of a div and a span share a shape and a
-		// read of either stays fast. A page's class has none: what it names
-		// with "_" is its own, and stays where the page put it.
-		const page = isPageClass(type, root);
-		hidden = parent !== null && (page || !hasMovableMembers(type.prototype))
-			? parent
-			: (Object.create(parent) as object);
+		const steps = classSteps.get(type);
+		// A class without its own steps shares its parent's, so div and span
+		// records have the same shape and reads stay fast.
+		hidden = steps === undefined
+			? parent ?? (Object.create(null) as object)
+			: (Object.setPrototypeOf(steps, parent) as object);
 		hiddenPrototypes.set(type, hidden);
-		if (!lateMembersMoved) {
-			earlyHiddenTypes.push(type);
-		}
-		roots.set(type, root);
-		if (!page) {
-			moveMembers(type.prototype, hidden);
-		}
 	}
 
 	return hidden;
-}
-
-// No Web IDL member's name starts with "_", so none of these is one a
-// page should see.
-// A page reaches the engine's classes through their interface objects,
-// which none of the engine's own classes extends.
-function isPageClass(type: Constructor, root: Constructor): boolean {
-	for (let current = type; current !== root;) {
-		const parent =
-			sealedParents.get(current) ??
-			(Object.getPrototypeOf(current) as Constructor);
-		if (interfaceObjects.has(parent)) {
-			return true;
-		}
-		if (typeof parent !== "function") {
-			return false;
-		}
-		current = getParentClass(current);
-	}
-	return false;
-}
-
-function internalKeys(object: object): string[] {
-	return Object.getOwnPropertyNames(object)
-		.filter((key) => key.startsWith("_"));
-}
-
-function hasMovableMembers(prototype: object): boolean {
-	return internalKeys(prototype).length > 0;
-}
-
-function moveMembers(prototype: object, hidden: object): void {
-	for (const key of internalKeys(prototype)) {
-		const descriptor = Object.getOwnPropertyDescriptor(prototype, key)!;
-		Object.defineProperty(hidden, key, descriptor);
-		delete (prototype as Record<string, unknown>)[key];
-	}
 }
