@@ -3084,11 +3084,14 @@ function stretchFlexItem(
 	);
 }
 
-// A share of free space in whole cells, the nearest, and on a tie the
-// lower, so a cell left over goes after what is placed: centred in an
-// odd space, a box sits a cell left of the middle.
-function wholeCellsOf(value: number): number {
-	return Math.ceil(value - 0.5 - 1e-6);
+// A share of free space, with an exact half a cell nudged down so that it
+// rounds to the lower cell when the grid is snapped. The cell left over then
+// goes after what is placed: centered in an odd space, a box sits a cell left
+// of the middle. The share stays a fraction, so two nested halves add up to a
+// cell.
+function roundTiesDown(value: number): number {
+	const fraction = value - Math.floor(value);
+	return Math.abs(fraction - 0.5) < 1e-6 ? value - 1e-6 : value;
 }
 
 function positionMainAxis(
@@ -3143,13 +3146,9 @@ function positionMainAxis(
 		: 0;
 
 	// The free space handed out so far, kept apart from the items' own
-	// sizes. Each item takes whole cells of it, so a cell left over goes
-	// after the items: centred in an odd space, a box sits a cell left of
-	// the middle, and the later gaps of space-between are the wider ones.
+	// sizes. Ties round down, so a cell left over goes after the items, and
+	// the later gaps of space-between are the wider ones.
 	let shared = leading;
-	const whole = free > 0
-		? (value: number) => wholeCellsOf(value)
-		: (value: number) => value;
 	let cursor = leadingPaddingBorderMain;
 	for (let childIndex = 0; childIndex < line.items.length; childIndex++) {
 		const child = line.items[childIndex];
@@ -3168,7 +3167,7 @@ function positionMainAxis(
 		);
 
 		if (placing) {
-			const at = cursor + whole(shared);
+			const at = cursor + (free > 0 ? roundTiesDown(shared) : shared);
 			if (mainIsRow) {
 				child.result.left = at;
 			} else {
@@ -3325,7 +3324,7 @@ function positionCrossAxis(
 
 			let offset: number;
 			if (leadingAuto && trailingAuto) {
-				offset = wholeCellsOf(Math.max(availableCross, 0) / 2);
+				offset = roundTiesDown(Math.max(availableCross, 0) / 2);
 			} else if (trailingAuto) {
 				offset = 0;
 			} else if (leadingAuto) {
@@ -3335,7 +3334,7 @@ function positionCrossAxis(
 					// A cell left over goes after the item, as on the main axis.
 					case "center":
 						offset = availableCross > 0
-							? wholeCellsOf(availableCross / 2)
+							? roundTiesDown(availableCross / 2)
 							: availableCross / 2;
 						break;
 					case "flex-end":
