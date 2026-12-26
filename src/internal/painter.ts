@@ -108,7 +108,7 @@ import {loadGradients, loadMathML} from "./lazy.ts";
 import type {MathCell} from "./mathml.ts";
 import {isReplacedBox, renderReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
-import {getStringWidth} from "./text.ts";
+import type {ClusterWidths} from "./text.ts";
 import {getLocalName, getNodeType, isMathRoot, nodeContains} from "./tree.ts";
 import {getCellSize} from "./units.ts";
 
@@ -467,8 +467,12 @@ const INSIDE_EDGE_RECT: Rect = {left: 0, top: 0, width: 0, height: 0};
 // The spaces a line hangs past its end are in the fragment's data, for the
 // caret, but not in its rect, and drawing them would cover what lies past
 // the box. Right to left, the end of the line is its left.
-function withoutHangingSpaces(text: string, fragment: TextFragment): string {
-	let excess = getStringWidth(text) - Math.round(fragment.rect.width);
+function withoutHangingSpaces(
+	text: string,
+	fragment: TextFragment,
+	clusterWidths: ClusterWidths,
+): string {
+	let excess = clusterWidths.measure(text) - Math.round(fragment.rect.width);
 	if (fragment.visualBase === "rtl") {
 		let start = 0;
 		while (excess > 0 && text[start] === " ") {
@@ -1014,7 +1018,7 @@ export function checkPartialFrame(
 	previousCaret: Caret | null,
 ): void {
 	const whole = new CellContext(
-		new CellGrid(ctx.rows, ctx.cols),
+		new CellGrid(ctx.rows, ctx.cols, ctx.grid.clusterWidths),
 		ctx.rows,
 		ctx.cols,
 		ctx.viewportOffset,
@@ -2568,6 +2572,7 @@ function paintText(
 		return;
 	}
 	const cell = getDecoratedCell(painter, parentElement);
+	const {clusterWidths} = ctx.grid;
 	let painted = false;
 	for (let index = 0; index < fragments.length; index++) {
 		const fragment = fragments[index];
@@ -2580,9 +2585,9 @@ function paintText(
 			fragment.startOffset,
 			fragment.endOffset,
 			fragment.visualBase,
-			{tabSize: style.tabSize, column: fragment.column},
+			{tabSize: style.tabSize, column: fragment.column, clusterWidths},
 		);
-		text = withoutHangingSpaces(text, fragment);
+		text = withoutHangingSpaces(text, fragment, clusterWidths);
 		if (!text) {
 			continue;
 		}
@@ -2594,7 +2599,7 @@ function paintText(
 			(cell.underline === true || cell.strikethrough === true);
 		drawText(
 			ctx,
-			lined ? " ".repeat(getStringWidth(drawn)) : drawn,
+			lined ? " ".repeat(clusterWidths.measure(drawn)) : drawn,
 			Math.round(fragment.rect.left),
 			Math.round(fragment.rect.top),
 			lined ? {...cell, invisible: false} : cell,
@@ -3280,11 +3285,12 @@ function drawHighlightSegment(
 	const blank =
 		style.invisible === true && (style.bg != null || style.inverse === true);
 	const shown = blank ? {...style, invisible: false} : style;
-	forEachSelectionSpan(from, to, prepared, (text, x, y) => {
+	const {clusterWidths} = ctx.grid;
+	forEachSelectionSpan(clusterWidths, from, to, prepared, (text, x, y) => {
 		const drawn = applyTextTransform(text, textTransform);
 		drawText(
 			ctx,
-			blank ? " ".repeat(getStringWidth(drawn)) : drawn,
+			blank ? " ".repeat(clusterWidths.measure(drawn)) : drawn,
 			x,
 			y,
 			shown,

@@ -17,6 +17,7 @@ import {
 	replaceSpawner,
 } from "../src/internal/pty.ts";
 import {_} from "../src/internal/slots.ts";
+import {getClusterWidths} from "../src/internal/tree.ts";
 import {encodeWithGhostty} from "./ghostty-oracle.ts";
 import {
 	captureRawOutput,
@@ -1406,8 +1407,10 @@ test("a program that asks behind a held answer without end has what is past the 
 	await dom.dispose();
 });
 
-// A keycap, a Devanagari conjunct with a vowel sign, and a letter.
-const CLUSTERS = "1\ufe0f\u20e3|\u0915\u094d\u0937\u093f|x";
+// A keycap, a Devanagari conjunct with a vowel sign, and a letter. The
+// spaces are room for a terminal that draws the clusters wider.
+const CLUSTERS = "1\ufe0f\u20e3 |\u0915\u094d\u0937\u093f |x";
+const DRAWN = CLUSTERS.replaceAll(" |", "|");
 
 test("a TermDOM page in an embed and the embed agree on how wide a cluster is", async () => {
 	const {spawn, pages} = pageSpawner(`<pre>${CLUSTERS}</pre>`);
@@ -1417,8 +1420,8 @@ test("a TermDOM page in an embed and the embed agree on how wide a cluster is", 
 	dom.document.body.innerHTML =
 		`<embed type="application/x-pty" src="page" width="20" height="2">`;
 	await nextFrame(dom);
-	await until(() => rowText(terminal, 0).includes("|x"));
-	expect(rowText(terminal, 0)).toBe(CLUSTERS);
+	await until(() => rowText(terminal, 0) === DRAWN);
+	expect(rowText(terminal, 0)).toBe(DRAWN);
 	expect(
 		(_(pages[0] as never) as {
 			framebuffer: {exchange: {clusterWidthsNegotiated(): boolean}};
@@ -1427,6 +1430,24 @@ test("a TermDOM page in an embed and the embed agree on how wide a cluster is", 
 	for (const page of pages) {
 		page.dispose();
 	}
+	await dom.dispose();
+});
+
+test("a program's screen keeps its widths when the page measures its own terminal", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`,
+		spawn,
+	);
+	const keycap = "1\ufe0f\u20e3";
+	children[0].options.onData(`\x1b[?2027h${keycap}\x1b[6n`);
+	getClusterWidths(document).record(keycap, 2);
+	children[0].options.onData(`\r${keycap}\x1b[6n|${keycap} |x`);
+	expect(children[0].written).toEqual(["\x1b[1;2R", "\x1b[1;2R"]);
+	await nextFrame(dom);
+	// The page's terminal draws the keycap over two cells: over the blank
+	// after it, or cut to its digit where there is text.
+	expect(rowText(terminal, 0)).toBe(`1|${keycap}|x`);
 	await dom.dispose();
 });
 

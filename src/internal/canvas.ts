@@ -49,7 +49,8 @@ import {
 	type internals,
 	type Slots,
 } from "./slots.ts";
-import {getStringWidth, graphemeSegmenter, toVisualOrder} from "./text.ts";
+import {graphemeSegmenter, toVisualOrder} from "./text.ts";
+import {getClusterWidths} from "./tree.ts";
 import {seal} from "./webidl.ts";
 
 // ---------------------------------------------------------------------------
@@ -2815,10 +2816,12 @@ export class CanvasRenderingContext2D {
 		fontBoundingBoxAscent: number;
 		fontBoundingBoxDescent: number;
 	} {
-		const cell = _(this).host.pixelsPerCell();
+		const {host} = _(this);
+		const cell = host.pixelsPerCell();
+		const clusterWidths = getClusterWidths(host.canvas as HTMLCanvasElement);
 		let columns = 0;
 		for (const char of String(text)) {
-			columns += Math.max(0, getStringWidth(char));
+			columns += Math.max(0, clusterWidths.measure(char));
 		}
 		const width = columns * cell.x;
 		return {
@@ -3422,6 +3425,7 @@ export class CanvasCellGridContext {
 		}
 		const cells = slots.gridHost.cells();
 		const rtl = resolveGridDirection(slots) === "rtl";
+		const {clusterWidths} = slots.gridHost.cells().grid;
 		const clusters = [
 			...graphemeSegmenter.segment(
 				toVisualOrder(
@@ -3431,9 +3435,9 @@ export class CanvasCellGridContext {
 			),
 		]
 			.map((segment) => segment.segment)
-			.filter((cluster) => getStringWidth(cluster) > 0);
+			.filter((cluster) => clusterWidths.measure(cluster) > 0);
 		const width = clusters.reduce(
-			(sum, cluster) => sum + getStringWidth(cluster),
+			(sum, cluster) => sum + clusterWidths.measure(cluster),
 			0,
 		);
 		let col = Math.round(x);
@@ -3461,7 +3465,7 @@ export class CanvasCellGridContext {
 		};
 		const {grid} = cells;
 		for (const cluster of clusters) {
-			const columns = getStringWidth(cluster);
+			const columns = clusterWidths.measure(cluster);
 			if (col + columns > limit) {
 				break;
 			}

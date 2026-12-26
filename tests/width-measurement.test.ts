@@ -6,9 +6,6 @@
  * a column it computed, so a DSR query appended to the glyph turns that column
  * into a measurement, and the answer corrects the tables for the rest of the
  * session.
- *
- * Every test here uses clusters of its own: the ledger is append-only and
- * lives as long as the process, which is the whole point of it.
  */
 
 import {expect, test} from "@b9g/libuild/test";
@@ -22,13 +19,19 @@ import {
 	Framebuffer,
 } from "../src/internal/framebuffer.ts";
 import {getPlaceholder} from "../src/internal/kitty.ts";
-import {getStringWidth, recordClusterAdvance} from "../src/internal/text.ts";
+import {ClusterWidths, getStringWidth} from "../src/internal/text.ts";
+import {getClusterWidths} from "../src/internal/tree.ts";
 import {
 	captureRawOutput,
 	MockProcess,
 	nextFrame,
 	scriptReplies,
 } from "./test-utils.js";
+
+/** How wide a TermDOM takes its terminal to draw text. */
+function measure(dom: TermDOM, text: string): number {
+	return getClusterWidths(dom.document).measure(text);
+}
 
 /** A measurer that records what it was offered instead of asking anything. */
 function recordingMeasurer(starved = new Set<string>()): {
@@ -359,20 +362,41 @@ test("a gap crossed by cursor-forward keeps the run it was crossing", () => {
 	expect(probes[0].run).toBe(probes[1].run);
 });
 
-test("the ledger keeps the first answer and only records a correction", () => {
-	const cluster = "\u{1F323}️"; // 🌣️
-	expect(getStringWidth(cluster)).toBe(2);
+test("the first advance reported is kept, and only a correction counts", () => {
+	const widths = new ClusterWidths();
+	const cluster = "\u{1F323}\uFE0F"; // 🌣️
+	expect(widths.measure(cluster)).toBe(2);
 
-	expect(recordClusterAdvance(cluster, 1)).toBe(true);
-	expect(getStringWidth(cluster)).toBe(1);
-	expect(getStringWidth(`x${cluster}x`)).toBe(3);
-
-	// Append-only: a second answer never overwrites the first.
-	expect(recordClusterAdvance(cluster, 2)).toBe(false);
+	expect(widths.record(cluster, 1)).toBe(true);
+	expect(widths.measure(cluster)).toBe(1);
+	expect(widths.measure(`x${cluster}x`)).toBe(3);
+	expect(widths.record(cluster, 2)).toBe(false);
 
 	// A terminal that agrees with the tables records nothing new.
-	const agreeing = "\u{1F324}️"; // 🌤️
-	expect(recordClusterAdvance(agreeing, getStringWidth(agreeing))).toBe(false);
+	const agreeing = "\u{1F324}\uFE0F"; // 🌤️
+	expect(widths.record(agreeing, getStringWidth(agreeing))).toBe(false);
+});
+
+test("what one terminal draws narrow, another still draws wide", async () => {
+	const cluster = "\u{1F323}\uFE0F"; // 🌣️
+	const width = async (reply: string) => {
+		const terminal = new MockProcess({cols: 20, rows: 6});
+		scriptTerminal(terminal, () => reply);
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML = `<div><span>${cluster}</span></div>`;
+		await nextFrame(dom);
+		await settle();
+		return {
+			dom,
+			read: () =>
+				dom.document.querySelector("span")!.getBoundingClientRect().width,
+		};
+	};
+	const narrow = await width("\x1b[1;2R");
+	const wide = await width("\x1b[1;3R");
+	expect([narrow.read(), wide.read()]).toEqual([1, 2]);
+	narrow.dom.dispose();
+	wide.dom.dispose();
 });
 
 test("a terminal that agrees is asked once and nothing repaints", async () => {
@@ -389,7 +413,7 @@ test("a terminal that agrees is asked once and nothing repaints", async () => {
 	await settle();
 
 	expect(script.probeCount()).toBe(1);
-	expect(getStringWidth("\u{1F325}️")).toBe(2);
+	expect(measure(dom, "\u{1F325}️")).toBe(2);
 	// Agreement is not news: no frame follows it.
 	expect(script.written.length).toBe(framesAfterReply);
 
@@ -449,10 +473,10 @@ test("every unmeasured glyph in a run carries its own query", async () => {
 	stdin.simulateResponse("\x1b[1;2R\x1b[1;3R\x1b[1;5R");
 	await settle();
 
-	expect(getStringWidth(repeated)).toBe(1);
+	expect(measure(dom, repeated)).toBe(1);
 	// Two cells, as the tables said: the drift of BOTH earlier glyphs was
 	// accounted for before this reading was taken.
-	expect(getStringWidth(after)).toBe(2);
+	expect(measure(dom, after)).toBe(2);
 
 	dom.dispose();
 });
@@ -474,7 +498,7 @@ test("a reading that cannot be believed takes the rest of its run with it", asyn
 	stdin.simulateResponse("\x1b[1;31R\x1b[1;4R");
 	await settle();
 
-	expect(getStringWidth(first)).toBe(2);
+	expect(measure(dom, first)).toBe(2);
 
 	dom.dispose();
 });
@@ -622,8 +646,8 @@ test("a burst of replies is matched to its probes in order", async () => {
 	stdin.simulateResponse("\x1b[1;2R\x1b[1;4R");
 	await settle();
 
-	expect(getStringWidth(first)).toBe(1);
-	expect(getStringWidth(second)).toBe(2);
+	expect(measure(dom, first)).toBe(1);
+	expect(measure(dom, second)).toBe(2);
 
 	dom.dispose();
 });
@@ -649,7 +673,7 @@ test("right-aligned text against the margin is measured anyway", async () => {
 	// Past the wait a starved cluster gives the document to paint on its own.
 	await settle(800);
 
-	expect(getStringWidth(cluster)).toBe(2);
+	expect(measure(dom, cluster)).toBe(2);
 	const span = dom.document.getElementById("e")!;
 	expect(span.getBoundingClientRect().width).toBe(2);
 
@@ -721,7 +745,7 @@ test("one unanswered probe does not end the measuring of a terminal that answers
 	dom.document.body.innerHTML = `<div>${answered}</div>`;
 	await nextFrame(dom);
 	await settle();
-	expect(getStringWidth(answered)).toBe(1);
+	expect(measure(dom, answered)).toBe(1);
 
 	dom.document.body.innerHTML = `<div>${silent}</div>`;
 	await nextFrame(dom);
@@ -731,14 +755,14 @@ test("one unanswered probe does not end the measuring of a terminal that answers
 	// leaves the queue, and the session keeps asking, because this terminal has
 	// answered before and one unanswered question does not unsay that.
 	await settle(2200);
-	expect(getStringWidth(silent)).toBe(2);
+	expect(measure(dom, silent)).toBe(2);
 
 	dom.document.body.innerHTML = `<div>${later}</div>`;
 	await nextFrame(dom);
 	await settle();
 
 	expect(script.probeCount()).toBe(3);
-	expect(getStringWidth(later)).toBe(1);
+	expect(measure(dom, later)).toBe(1);
 
 	dom.dispose();
 });

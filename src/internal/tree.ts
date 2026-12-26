@@ -22,7 +22,12 @@ import {
 	rememberObject,
 	type Slots,
 } from "./slots.ts";
-import {getParagraphDirection, toASCIILowercase} from "./text.ts";
+import {
+	type ClusterWidths,
+	getParagraphDirection,
+	TABLE_WIDTHS,
+	toASCIILowercase,
+} from "./text.ts";
 import type {CellSizeSetting, PixelRatioSetting} from "./units.ts";
 import {getActiveRealm} from "./webidl.ts";
 
@@ -362,6 +367,12 @@ export function getCellSizeSetting(
 	node: globalThis.Node,
 ): CellSizeSetting | undefined {
 	return _maybe(getAttachedDocument(node))?.extra.cellSize;
+}
+
+/** How wide the terminal showing the node's document draws text. */
+export function getClusterWidths(node: globalThis.Node): ClusterWidths {
+	return _maybe(getAttachedDocument(node))?.extra.layout.clusterWidths ??
+		TABLE_WIDTHS;
 }
 
 /** The devicePixelRatio option of the TermDOM drawing the node's document. */

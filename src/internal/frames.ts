@@ -53,7 +53,7 @@ export function buildFrameRenderer(
 	changed: () => void,
 ): BoxRenderer {
 	const parentSlots = _(parent).extra;
-	const layout = new Layout(window, 0, 0);
+	const layout = new Layout(window, 0, 0, parentSlots.layout.clusterWidths);
 	const cascade = new Cascade(
 		window,
 		layout,
@@ -63,6 +63,7 @@ export function buildFrameRenderer(
 		0,
 		0,
 		parentSlots.framebuffer.writer.colorDepth,
+		layout.clusterWidths,
 	);
 	// Painted again only once something in the frame asked for a frame:
 	// its own mutations, an animation frame, a load, a resize.
@@ -142,7 +143,7 @@ export function buildFrameRenderer(
 		{signal: unloaded.signal},
 	);
 	const painter = new Painter(document, layout, cascade, framebuffer);
-	let grid = new CellGrid(0, 0);
+	let grid = new CellGrid(0, 0, layout.clusterWidths);
 	let layers = new Uint32Array(0);
 	let caret: Caret | null = null;
 	return {
@@ -179,7 +180,7 @@ export function buildFrameRenderer(
 		framebuffer.pixelRatio = parentSlots.framebuffer.pixelRatio;
 		if (cols !== grid.cols || rows !== grid.rows) {
 			resizeFrame(framebuffer, layout, cascade, window, cols, rows);
-			grid = new CellGrid(rows, cols);
+			grid = new CellGrid(rows, cols, layout.clusterWidths);
 			layers = new Uint32Array(rows * cols);
 			stale = true;
 		}
@@ -193,7 +194,7 @@ export function buildFrameRenderer(
 			? parentSlots.framebuffer.graphics
 			: null;
 		if (graphics !== null && !stale && !keepNamedImages(graphics, grid)) {
-			grid = new CellGrid(rows, cols);
+			grid = new CellGrid(rows, cols, layout.clusterWidths);
 			stale = true;
 		}
 		if (!stale) {
