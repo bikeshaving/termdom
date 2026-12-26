@@ -378,6 +378,31 @@ test(":host(selector) applies conditionally", async () => {
 	dom.dispose();
 });
 
+test("the host has no siblings in its own shadow tree's selectors", () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = dom;
+	document.body.innerHTML =
+		"<p class=\"a\">before</p><div id=\"host\"></div>";
+	const host = document.getElementById("host")!;
+	const root = host.attachShadow({mode: "open"});
+	const matched = (selector: string, element: "host" | "t"): boolean => {
+		root.innerHTML =
+			`<style>${selector} { text-transform: uppercase }</style>` +
+			"<span class=\"s\">shadow</span><b class=\"t\">x</b>";
+		const target = element === "host" ? host : root.querySelector(".t")!;
+		return window.getComputedStyle(target).textTransform === "uppercase";
+	};
+	expect(matched(".a + :host", "host")).toBe(false);
+	expect(matched(".a ~ :host", "host")).toBe(false);
+	expect(matched(".a + :host > .t", "t")).toBe(false);
+	expect(matched(".a ~ :host .t", "t")).toBe(false);
+	expect(matched(":host", "host")).toBe(true);
+	expect(matched(":host > .t", "t")).toBe(true);
+	expect(matched(".s + .t", "t")).toBe(true);
+	expect(matched(".s ~ .t", "t")).toBe(true);
+	dom.dispose();
+});
+
 test("inherited properties cross the shadow boundary from the host", async () => {
 	const terminal = new MockProcess({rows: 6, cols: 60});
 	const dom = new TermDOM({transport: terminal.transport});

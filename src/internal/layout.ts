@@ -108,13 +108,11 @@ import type {MathBox} from "./mathml.ts";
 import {getReplacedSize, isReplacedBox, measureReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
 import {
-	getClusterAdvancesRevision,
+	type ClusterWidths,
 	getParagraphDirection,
-	getStringWidth,
 	graphemeSegmenter,
 	hasRTL,
 	toVisualOrder,
-	writeClusterWidths,
 } from "./text.ts";
 import {
 	getAttributeValue,
@@ -605,6 +603,7 @@ function shiftRenderedOffsets(
 interface TabStops {
 	tabSize: number;
 	column: number;
+	clusterWidths: ClusterWidths;
 }
 
 // Applied at paint time, and read back by innerText. Case never changes
@@ -638,7 +637,7 @@ export function renderTextFragment(
 	if (
 		tabs !== undefined && text.includes("\t") && isSpacePreserving(whiteSpace)
 	) {
-		text = expandTabRun(text, null, tabs.tabSize, tabs.column).text;
+		text = expandTabRun(text, null, tabs).text;
 	}
 	return visualBase ? toVisualOrder(text, visualBase) : text;
 }
@@ -4174,12 +4173,17 @@ function getInlineBlockWidth(leaf: InlineBlockLeaf): number {
 function getPrefixWidths(
 	items: ProcessedContent["items"],
 	text: string,
+	clusterWidths: ClusterWidths,
 ): Float64Array {
 	const widths = new Float64Array(text.length + 1);
 	for (let index = 0; index < items.length; index++) {
 		const item = items[index];
 		if (item.leafNode.type === "text") {
-			writeClusterWidths(text.slice(item.start, item.end), widths, item.start);
+			clusterWidths.measureClusters(
+				text.slice(item.start, item.end),
+				widths,
+				item.start,
+			);
 		} else if (item.leafNode.type === "inline-block") {
 			// The placeholder stands for the whole margin box. A <br>'s newline
 			// stands for nothing.
@@ -5167,19 +5171,18 @@ function breakNodes(
 // A preserved tab advances to the next tab stop, measured in cells from
 // the start of its line across every leaf on it (css-text-3 §5.2). Each
 // space it becomes maps back to the tab's own data offset.
-function expandTabRun(
-	text: string,
-	offsets: Int32Array | null,
-	tabSize: number,
-	column: number,
-): {text: string; offsets: Int32Array; column: number} {
+function expandTabRun(text: string, offsets: Int32Array | null, {
+	tabSize,
+	column,
+	clusterWidths,
+}: TabStops): {text: string; offsets: Int32Array; column: number} {
 	const mapped: number[] = [];
 	let expanded = "";
 	let lineStart = 0;
 	for (let i = 0; i < text.length; i++) {
 		const char = text[i];
 		if (char === "\t") {
-			column += getStringWidth(expanded.slice(lineStart));
+			column += clusterWidths.measure(expanded.slice(lineStart));
 			const count = tabSize > 0 ? tabSize - (column % tabSize) : 0;
 			for (let k = 0; k < count; k++) {
 				expanded += " ";
@@ -5196,13 +5199,16 @@ function expandTabRun(
 			mapped.push(getDataOffset(offsets, i));
 		}
 	}
-	column += getStringWidth(expanded.slice(lineStart));
+	column += clusterWidths.measure(expanded.slice(lineStart));
 	return {text: expanded, offsets: Int32Array.from(mapped), column};
 }
 
 // Collapsing leaves already rendered their tabs as spaces, so only the
 // preserving ones expand, at the column the leaves before them reached.
-function expandTabs(items: ProcessedContent["items"]): string {
+function expandTabs(
+	items: ProcessedContent["items"],
+	clusterWidths: ClusterWidths,
+): string {
 	let text = "";
 	let column = 0;
 	for (const item of items) {
@@ -5216,12 +5222,11 @@ function expandTabs(items: ProcessedContent["items"]): string {
 			content.includes("\t") &&
 			isSpacePreserving(getWhiteSpace(leaf.node))
 		) {
-			const expanded = expandTabRun(
-				content,
-				item.dataOffsets ?? null,
-				getTextTabSize(leaf.node),
+			const expanded = expandTabRun(content, item.dataOffsets ?? null, {
+				tabSize: getTextTabSize(leaf.node),
 				column,
-			);
+				clusterWidths,
+			});
 			item.processedContent = expanded.text;
 			item.dataOffsets = expanded.offsets;
 			column = expanded.column;
@@ -5235,8 +5240,8 @@ function expandTabs(items: ProcessedContent["items"]): string {
 			newline--;
 		}
 		column = newline === -1
-			? column + getStringWidth(content)
-			: getStringWidth(content.slice(newline + 1));
+			? column + clusterWidths.measure(content)
+			: clusterWidths.measure(content.slice(newline + 1));
 		text += content;
 		item.start = start;
 		item.end = text.length;
@@ -5372,7 +5377,7 @@ function processWhitespace(
 	}
 
 	if (text.includes("\t")) {
-		text = expandTabs(items);
+		text = expandTabs(items, layout.clusterWidths);
 	}
 
 	// The spaces a run opens and closes on sit at a line's edge, and
@@ -5438,7 +5443,7 @@ function processWhitespace(
 	return {
 		items,
 		text,
-		getPrefixWidths: getPrefixWidths(items, text),
+		getPrefixWidths: getPrefixWidths(items, text, layout.clusterWidths),
 		keepsEndSpaces,
 	};
 }
@@ -5720,7 +5725,12 @@ function buildLines(
 
 			const hang = getHangingSpaces(content, lineStart, bestBreak);
 			bestBreakWidth = measureText(content, lineStart, bestBreak - hang);
-			lineNodes = getNodesInRange(content.items, lineStart, bestBreak);
+			lineNodes = getNodesInRange(
+				content.items,
+				lineStart,
+				bestBreak,
+				layout.clusterWidths,
+			);
 			const last = lineNodes[lineNodes.length - 1];
 			if (hang > 0 && last?.leaf.type === "text") {
 				last.width = Math.max(0, last.width - hang);
@@ -6053,7 +6063,7 @@ function toVisualLine(
 			// one glyph). Pin the RIGHT edge, the RTL flush edge, and let the
 			// spare cell fall on the left, where an RTL reader expects ragged.
 			if (segment.leaf.type === "text") {
-				const shaped = getStringWidth(segment.processedText);
+				const shaped = layout.clusterWidths.measure(segment.processedText);
 				const delta = segment.width - shaped;
 				if (delta > 0) {
 					segment.x += delta;
@@ -6991,6 +7001,7 @@ function getNodesInRange(
 	items: ProcessedContent["items"],
 	start: number,
 	end: number,
+	clusterWidths: ClusterWidths,
 ): LineResult["segments"] {
 	const nodes: LineResult["segments"] = [];
 	let x = 0;
@@ -7015,7 +7026,7 @@ function getNodesInRange(
 				const portion = item.processedContent
 					.slice(relativeStart, relativeEnd)
 					.replace(TRAILING_BREAKS, "");
-				width = getStringWidth(portion);
+				width = clusterWidths.measure(portion);
 
 				// The data range that renders back to `portion`. An empty
 				// fragment still reports where it sits, since that is a blank
@@ -7187,8 +7198,9 @@ export class Layout {
 	readingPainted: boolean;
 	// A box scrolled since the rows sticky boxes are painted on were taken.
 	scrolled: boolean;
-	// The revision of the ledger of cluster advances text was measured by,
-	// which a page in an embed of another may see change.
+	// How wide the terminal draws text, which a page's frames share with it,
+	// and how many advances were known when text was last measured.
+	clusterWidths: ClusterWidths;
 	measuredAdvances: number;
 	// Under TERMDOM_TRACE: what each pass marked and what it changed.
 	declare trace: LayoutTrace | null | undefined;
@@ -7318,10 +7330,16 @@ export class Layout {
 	// The rows the selection covered at the last frame, from its ends.
 	selectionRows: [number, number] | null;
 
-	constructor(window: Window, width: number, height: number) {
+	constructor(
+		window: Window,
+		width: number,
+		height: number,
+		clusterWidths: ClusterWidths,
+	) {
+		this.clusterWidths = clusterWidths;
 		this.readingPainted = false;
 		this.scrolled = false;
-		this.measuredAdvances = getClusterAdvancesRevision();
+		this.measuredAdvances = clusterWidths.advances.size;
 		this.geometryMoved = false;
 		this.pass = 0;
 		this.inPass = false;
@@ -7446,8 +7464,8 @@ export class Layout {
 			settleBeforeLayout(this.rootElement.ownerDocument);
 		}
 		this.pass++;
-		if (this.measuredAdvances !== getClusterAdvancesRevision()) {
-			this.measuredAdvances = getClusterAdvancesRevision();
+		if (this.measuredAdvances !== this.clusterWidths.advances.size) {
+			this.measuredAdvances = this.clusterWidths.advances.size;
 			if (this.built) {
 				invalidateTextMeasurement(this);
 			}
@@ -8817,7 +8835,12 @@ export function checkLayoutFromScratch(layout: Layout): void {
 	});
 	const before = describe(layout);
 	const {width, height} = layout.initialContainingBlock;
-	const scratch = new Layout(layout.window, width, height);
+	const scratch = new Layout(
+		layout.window,
+		width,
+		height,
+		layout.clusterWidths,
+	);
 	scratch.terminalReordersText = layout.terminalReordersText;
 	scratch.trace = null;
 	let after: string[];
@@ -10945,6 +10968,7 @@ function findCaret(
 			return {node: text, offset: candidate.offset};
 		}
 		const found = getOffsetInFragment(
+			layout,
 			text,
 			getWhiteSpace(text),
 			candidate.fragment!,
@@ -11078,7 +11102,13 @@ export function caretPositionByWalk(
 			if (!clampToNearestLine && fragment.endOffset <= fragment.startOffset) {
 				continue;
 			}
-			const found = getOffsetInFragment(textNode, whiteSpace, fragment, x);
+			const found = getOffsetInFragment(
+				layout,
+				textNode,
+				whiteSpace,
+				fragment,
+				x,
+			);
 			if (!best || found.distance < best.distance) {
 				best = {node: textNode, offset: found.offset, distance: found.distance};
 			}
@@ -11096,6 +11126,7 @@ export function caretPositionByWalk(
 	return {
 		node: near.node,
 		offset: getOffsetInFragment(
+			layout,
 			near.node,
 			getWhiteSpace(near.node),
 			near.fragment,
@@ -11585,15 +11616,20 @@ function getCaretRectInFragment(
 		line.startOffset,
 		Math.max(line.startOffset, Math.min(offset, line.endOffset)),
 		null,
-		{tabSize: getTextTabSize(textNode), column: line.column},
+		{
+			tabSize: getTextTabSize(textNode),
+			column: line.column,
+			clusterWidths: layout.clusterWidths,
+		},
 	);
-	const x = Math.round(line.rect.x) + getStringWidth(before);
+	const x = Math.round(line.rect.x) + layout.clusterWidths.measure(before);
 	return new layout.domRect(x, Math.round(line.rect.y), 0, line.rect.height);
 }
 
 // The distance is zero when the point landed on the line, which is what
 // picks between two lines painted on the same row.
 function getOffsetInFragment(
+	layout: Layout,
 	textNode: Text,
 	whiteSpace: string,
 	fragment: LineFragment,
@@ -11604,12 +11640,11 @@ function getOffsetInFragment(
 		whiteSpace,
 	);
 	if (text.includes("\t") && isSpacePreserving(whiteSpace)) {
-		({text, offsets} = expandTabRun(
-			text,
-			offsets,
-			getTextTabSize(textNode),
-			fragment.column,
-		));
+		({text, offsets} = expandTabRun(text, offsets, {
+			tabSize: getTextTabSize(textNode),
+			column: fragment.column,
+			clusterWidths: layout.clusterWidths,
+		}));
 	}
 	let cellX = fragment.rect.x;
 	let index = 0;
@@ -11617,7 +11652,7 @@ function getOffsetInFragment(
 		if (cellX >= x) {
 			break;
 		}
-		const width = getStringWidth(segment);
+		const width = layout.clusterWidths.measure(segment);
 		if (cellX + width > x) {
 			break;
 		}
@@ -11722,12 +11757,11 @@ export function prepareTextFragments(
 		const clusters = getClusterStarts(text);
 		let shown = {text, offsets, clusters};
 		if (expandsTabs && text.includes("\t")) {
-			const expanded = expandTabRun(
-				text,
-				offsets,
-				getTextTabSize(textNode),
-				fragment.column,
-			);
+			const expanded = expandTabRun(text, offsets, {
+				tabSize: getTextTabSize(textNode),
+				column: fragment.column,
+				clusterWidths: layout.clusterWidths,
+			});
 			shown = {...expanded, clusters: getClusterStarts(expanded.text)};
 		}
 		return {fragment, text, offsets, clusters, shown};
@@ -11744,14 +11778,21 @@ function getSelectionSpans(
 	prepared = prepareTextFragments(layout, textNode),
 ): Array<{rect: DOMRect; text: string}> {
 	const runs: Array<{rect: DOMRect; text: string}> = [];
-	forEachSelectionSpan(from, to, prepared, (text, x, y, width, height) => {
-		runs.push({rect: new layout.domRect(x, y, width, height), text});
-	});
+	forEachSelectionSpan(
+		layout.clusterWidths,
+		from,
+		to,
+		prepared,
+		(text, x, y, width, height) => {
+			runs.push({rect: new layout.domRect(x, y, width, height), text});
+		},
+	);
 	return runs;
 }
 
 // getSelectionSpans for a painter, which draws each run as it is found.
 export function forEachSelectionSpan(
+	clusterWidths: ClusterWidths,
 	from: number,
 	to: number,
 	prepared: PreparedFragment[],
@@ -11777,6 +11818,7 @@ export function forEachSelectionSpan(
 			const last = Math.min(text.length, to - fragment.startOffset);
 			if (first < last) {
 				visitSelectionRun(
+					clusterWidths,
 					fragment,
 					text,
 					clusterStarts.at(first),
@@ -11796,7 +11838,7 @@ export function forEachSelectionSpan(
 				runStart = clusterStarts.at(i);
 			} else if (!selected && runStart !== -1) {
 				i = clusterStarts.after(i);
-				visitSelectionRun(fragment, text, runStart, i, visit);
+				visitSelectionRun(clusterWidths, fragment, text, runStart, i, visit);
 				runStart = -1;
 			}
 		}
@@ -11804,6 +11846,7 @@ export function forEachSelectionSpan(
 }
 
 function visitSelectionRun(
+	clusterWidths: ClusterWidths,
 	fragment: LineFragment,
 	text: string,
 	start: number,
@@ -11816,7 +11859,8 @@ function visitSelectionRun(
 		height: number,
 	) => void,
 ): void {
-	const x = Math.round(fragment.rect.x) + getStringWidth(text.slice(0, start));
+	const x =
+		Math.round(fragment.rect.x) + clusterWidths.measure(text.slice(0, start));
 	const run = text.slice(start, end);
 	visit(
 		// Painted order. A selected run of a bidirectional line reverses
@@ -11824,7 +11868,7 @@ function visitSelectionRun(
 		fragment.visualBase ? toVisualOrder(run, fragment.visualBase) : run,
 		x,
 		Math.round(fragment.rect.y),
-		getStringWidth(run),
+		clusterWidths.measure(run),
 		fragment.rect.height,
 	);
 }

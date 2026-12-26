@@ -6,7 +6,7 @@
  * are the ones xterm documents in ctlseqs that full-screen programs use.
  */
 
-import {getStringWidth, graphemeSegmenter} from "./text.ts";
+import {type ClusterWidths, graphemeSegmenter, TABLE_WIDTHS} from "./text.ts";
 
 export const BOLD = 1;
 export const DIM = 2;
@@ -761,6 +761,9 @@ export class Terminal {
 	// termdom measures it. Without it, they join as terminals that measure
 	// each character do.
 	graphemeClusters: boolean;
+	// How wide the terminal this one is drawn on draws text. Under mode
+	// 2027 the tables decide, as they do for a TermDOM page in the program.
+	clusterWidths: ClusterWidths;
 	// Whether an OSC 8 link is open, which underlines what is printed.
 	link: boolean;
 	// The character printed last, which a mark, a joiner or a selector
@@ -786,6 +789,7 @@ export class Terminal {
 		this.cols = Math.max(1, cols);
 		this.rows = Math.max(1, rows);
 		this.reply = reply;
+		this.clusterWidths = TABLE_WIDTHS;
 		this.colors = null;
 		this.graphics = null;
 		this.cellPixels = null;
@@ -1016,7 +1020,8 @@ export class Terminal {
 		if (code >= 0x5f && code <= 0x7e && this.charsets[this.shift] === "0") {
 			char = DEC_GRAPHICS[code - 0x5f];
 		} else if (code >= 0x7f) {
-			width = Math.min(getStringWidth(char), 2);
+			const widths = this.graphemeClusters ? TABLE_WIDTHS : this.clusterWidths;
+			width = Math.min(widths.measure(char), 2);
 		}
 		const preceding = this.preceding;
 		if (preceding !== null) {
@@ -1080,8 +1085,8 @@ export class Terminal {
 
 	// Under mode 2027, how wide the cluster before grows to with `char`
 	// after it, or null for a character that starts a cluster of its own.
-	// The cluster is as wide as termdom measures it, so a page in the
-	// program and this screen agree on where every cell is. A cluster
+	// The cluster is as wide as the tables say, so a page in the program
+	// and this screen agree on where every cell is. A cluster
 	// never narrows, and none is wider than two cells.
 	clusterWidth(
 		char: string,
@@ -1095,7 +1100,10 @@ export class Terminal {
 		if (first === undefined || first.segment.length !== cluster.length) {
 			return null;
 		}
-		return Math.max(preceding.width, Math.min(getStringWidth(cluster), 2));
+		return Math.max(
+			preceding.width,
+			Math.min(TABLE_WIDTHS.measure(cluster), 2),
+		);
 	}
 
 	// What a printed cell takes: the SGR attributes, underlined in a link.

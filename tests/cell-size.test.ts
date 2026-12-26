@@ -329,6 +329,44 @@ test("at the unit cell borders and margins are as written", () => {
 	dom.dispose();
 });
 
+// Each box is centered half a row down, which rounds away on its own. Two of
+// them, one inside the other, put the text a whole row down.
+test("half rows from nested centering add up to a row", () => {
+	const inner: Array<[string, number]> = [
+		["display: flex; align-items: center; height: 32px", 16],
+		[
+			"display: flex; align-items: center; height: 32px; padding: 8px 0; " +
+			"box-sizing: border-box",
+			16,
+		],
+		[
+			"display: flex; flex-direction: column; justify-content: center; " +
+			"height: 32px",
+			16,
+		],
+		["height: 32px", 0],
+	];
+	for (const outer of [
+		"display: flex; align-items: center; height: 48px",
+		"display: flex; flex-direction: column; justify-content: center; " +
+		"height: 48px",
+	]) {
+		for (const [style, top] of inner) {
+			const terminal = new MockProcess({rows: 12, cols: 40});
+			const dom = new TermDOM({
+				transport: terminal.transport,
+				cellSize: {width: 8, height: 16},
+			});
+			dom.document.body.innerHTML =
+				`<div style="${outer}"><div style="${style}">` +
+				"<div id=\"text\" style=\"height: 16px\">x</div></div></div>";
+			const text = dom.document.getElementById("text")!;
+			expect(text.getBoundingClientRect().top).toBe(top);
+			dom.dispose();
+		}
+	}
+});
+
 // Padding the same on both sides stays the same once drawn.
 test("equal padding on opposite sides draws as equal rows", () => {
 	const {dom} = make({width: 7, height: 15});

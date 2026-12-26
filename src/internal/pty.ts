@@ -22,6 +22,7 @@ import {
 import type {GridImage} from "./images.ts";
 import {readPlaceholder} from "./kitty.ts";
 import {type ProgramImage, ProgramImages} from "./ptyimages.ts";
+import type {ClusterWidths} from "./text.ts";
 import {clearTimeout, setTimeout} from "./timers.ts";
 import {
 	BLINK,
@@ -796,6 +797,8 @@ export interface PTYSessionListeners {
 	bell(): void;
 	// The colors the embed draws a cell with no colors of its own in.
 	colors(): DefaultColors;
+	// How wide the terminal the embed is drawn on draws text.
+	clusterWidths: ClusterWidths;
 	// One cell in the terminal's pixels, or null where none is known, or
 	// a promise of one while the terminal is being asked.
 	cellPixels(): CellPixels | null | Promise<CellPixels | null>;
@@ -866,6 +869,7 @@ export class PTYSession {
 			this.images.answer(data),
 		);
 		this.terminal.colors = listeners.colors;
+		this.terminal.clusterWidths = listeners.clusterWidths;
 		this.terminal.cellPixels = listeners.cellPixels;
 		this.terminal.clipboard = (selection, data) =>
 			this.clipboard(selection, data);

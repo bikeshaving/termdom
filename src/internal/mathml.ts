@@ -8,9 +8,10 @@
 import {getComputedValue, resolveLength} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import type {CellStyle} from "./framebuffer.ts";
-import {getStringWidth, graphemeSegmenter} from "./text.ts";
+import {type ClusterWidths, graphemeSegmenter, TABLE_WIDTHS} from "./text.ts";
 import {
 	getAttributeValue,
+	getClusterWidths,
 	getDocumentExchange,
 	getLocalName,
 	getNamespace,
@@ -538,6 +539,7 @@ interface MathContext {
 	overline: boolean;
 	// Inside a script or a limit, where operators get no spacing.
 	tight: boolean;
+	clusterWidths: ClusterWidths;
 }
 
 interface Operator {
@@ -579,6 +581,7 @@ export function layoutMath(element: Element, display: boolean): MathBox {
 		overline:
 			getDocumentExchange(element.ownerDocument)?.overlineNegotiated ?? false,
 		tight: false,
+		clusterWidths: getClusterWidths(element),
 	};
 	return layoutRow(getLayoutChildren(element), element, context);
 }
@@ -599,8 +602,9 @@ function blankRow(width: number): MathCell[] {
 	return row;
 }
 
+// Text the engine draws itself, which it counts a cell a character.
 export function createTextBox(text: string, style: CellStyle | null): MathBox {
-	return createSourcedBox(unsourced(text), style);
+	return createSourcedBox(unsourced(text), style, TABLE_WIDTHS);
 }
 
 function unsourced(text: string): SourcedChar[] {
@@ -610,6 +614,7 @@ function unsourced(text: string): SourcedChar[] {
 function createSourcedBox(
 	chars: SourcedChar[],
 	style: CellStyle | null,
+	clusterWidths: ClusterWidths,
 ): MathBox {
 	let text = "";
 	const sources: Array<CellSource | null> = [];
@@ -622,7 +627,7 @@ function createSourcedBox(
 	const cells: MathCell[] = [];
 	let width = 0;
 	for (const {segment, index} of graphemeSegmenter.segment(text)) {
-		const cellWidth = getStringWidth(segment);
+		const cellWidth = clusterWidths.measure(segment);
 		if (cellWidth <= 0) {
 			if (cells.length > 0) {
 				const last = cells[cells.length - 1];
@@ -889,6 +894,7 @@ function layoutNode(node: Node, context: MathContext): MathBox {
 		return createSourcedBox(
 			collapseChars(readTextChars(node as Text)),
 			parent ? getTokenStyle(parent, null) : null,
+			context.clusterWidths,
 		);
 	}
 	const element = node as Element;
@@ -1024,6 +1030,7 @@ function layoutTextToken(
 	return createSourcedBox(
 		letters,
 		getTokenStyle(element, variant === null ? null : {bold, italic}),
+		context.clusterWidths,
 	);
 }
 
@@ -1434,7 +1441,7 @@ function layoutRow(
 			return createSourcedBox([{ch: "-", source}], getTokenStyle(
 				child as Element,
 				null,
-			));
+			), context.clusterWidths);
 		}
 		return layoutNode(child, context);
 	});
@@ -1685,7 +1692,11 @@ function layoutRadical(element: Element, context: MathContext): MathBox {
 		if (index === null) {
 			return beside(sign, body);
 		}
-		const indexCharacters = toScriptCharacters(index, "sup");
+		const indexCharacters = toScriptCharacters(
+			index,
+			"sup",
+			context.clusterWidths,
+		);
 		if (indexCharacters !== null) {
 			return beside(beside(indexCharacters, sign), body);
 		}
@@ -1720,7 +1731,7 @@ function layoutRadical(element: Element, context: MathContext): MathBox {
 	}
 	// The index is a superscript before the sign when it has the
 	// characters, and otherwise sits above the sign.
-	const superscript = toScriptCharacters(index, "sup");
+	const superscript = toScriptCharacters(index, "sup", context.clusterWidths);
 	if (superscript !== null) {
 		return beside(superscript, result);
 	}
@@ -1757,6 +1768,7 @@ function layoutUnderOver(element: Element, context: MathContext): MathBox {
 			overNode,
 			"over",
 			getAttributeValue(element, "accent"),
+			context.clusterWidths,
 		);
 		if (combined !== null) {
 			result = combined;
@@ -1769,6 +1781,7 @@ function layoutUnderOver(element: Element, context: MathContext): MathBox {
 			underNode,
 			"under",
 			getAttributeValue(element, "accentunder"),
+			context.clusterWidths,
 		);
 		if (combined !== null) {
 			result = combined;
@@ -1875,6 +1888,7 @@ function combineAccent(
 	node: Node,
 	side: "over" | "under",
 	accentAttribute: string | null,
+	clusterWidths: ClusterWidths,
 ): MathBox | null {
 	const operator = getAccentOperator(node);
 	const accentFlag = accentAttribute?.trim().toLowerCase();
@@ -1893,7 +1907,9 @@ function combineAccent(
 		operator.text
 	];
 	const cell = base.cells[0][0];
-	if (mark === undefined || getStringWidth(cell.text + mark) !== cell.width) {
+	if (
+		mark === undefined || clusterWidths.measure(cell.text + mark) !== cell.width
+	) {
 		return null;
 	}
 	return {...base, cells: [[{...cell, text: cell.text + mark}]]};
@@ -2121,7 +2137,11 @@ function scriptContext(context: MathContext): MathContext {
  * A one-row script as Unicode superscript or subscript characters, or
  * null when any grapheme in it has no such form.
  */
-function toScriptCharacters(box: MathBox, kind: "sub" | "sup"): MathBox | null {
+function toScriptCharacters(
+	box: MathBox,
+	kind: "sub" | "sup",
+	clusterWidths: ClusterWidths,
+): MathBox | null {
 	if (box.height !== 1 || box.width === 0) {
 		return null;
 	}
@@ -2133,7 +2153,7 @@ function toScriptCharacters(box: MathBox, kind: "sub" | "sup"): MathBox | null {
 		if (mapped === undefined) {
 			return null;
 		}
-		const cellWidth = Math.max(1, getStringWidth(mapped));
+		const cellWidth = Math.max(1, clusterWidths.measure(mapped));
 		cells.push({text: mapped, width: cellWidth, style: cell.style});
 		width += cellWidth;
 	}
@@ -2192,8 +2212,10 @@ function attachScripts(
 	context: MathContext,
 	pre = false,
 ): MathBox {
-	const subCharacters = sub && toScriptCharacters(sub, "sub");
-	const supCharacters = sup && toScriptCharacters(sup, "sup");
+	const subCharacters =
+		sub && toScriptCharacters(sub, "sub", context.clusterWidths);
+	const supCharacters =
+		sup && toScriptCharacters(sup, "sup", context.clusterWidths);
 	const shiftedSub = subCharacters ? null : sub;
 	const shiftedSup = supCharacters ? null : sup;
 	const joinTo = (box: MathBox, part: MathBox): MathBox =>

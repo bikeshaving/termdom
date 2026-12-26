@@ -166,8 +166,8 @@ import {
 	type RequestPolicy,
 	setDocumentLoader,
 } from "./internal/resources.ts";
-import {_, type internals, moveLateMembers} from "./internal/slots.ts";
-import {showControlBytes} from "./internal/text.ts";
+import {_, type internals} from "./internal/slots.ts";
+import {ClusterWidths, showControlBytes} from "./internal/text.ts";
 import {queueMicrotask, queueTask, setTimeout} from "./internal/timers.ts";
 import {getCellSizeSetting} from "./internal/tree.ts";
 import {
@@ -842,6 +842,7 @@ export class TermDOM extends EventTarget {
 			window,
 			slots.transport.cols,
 			slots.transport.rows,
+			new ClusterWidths(),
 		);
 		slots.cascade = new Cascade(window, slots.layout, userAgentStyles);
 
@@ -849,6 +850,7 @@ export class TermDOM extends EventTarget {
 			slots.transport.rows,
 			slots.transport.cols,
 			slots.colorDepth ?? "256",
+			slots.layout.clusterWidths,
 		);
 
 		const exchange = slots.exchange = new Exchange(
@@ -2666,5 +2668,3 @@ export function installGlobals(termDOM: TermDOM): () => void {
 		delete global[kGlobalsInstalled];
 	};
 }
-
-moveLateMembers();

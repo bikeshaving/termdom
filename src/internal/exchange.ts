@@ -26,7 +26,7 @@ import {
 	type Layout,
 } from "./layout.ts";
 import {CSI_KEYS, getChordKey, PASTE_END, SS3_KEYS, TILDE_KEYS} from "./pty.ts";
-import {isUnwritable, recordClusterAdvance} from "./text.ts";
+import {isUnwritable} from "./text.ts";
 import {
 	clearInterval,
 	clearTimeout,
@@ -2177,7 +2177,7 @@ export function ownAutowrap(exchange: Exchange): void {
 }
 
 /**
- * Mode 2027: measure by grapheme cluster, as getStringWidth does, rather
+ * Mode 2027: measure by grapheme cluster, as ClusterWidths does, rather
  * than per code point as wcwidth does. A terminal that does not know the
  * mode leaves our measurements as they are. Only whether it agrees
  * changes.
@@ -2559,7 +2559,7 @@ function settleWidthProbe(
 	// column after it on a painted row is off. The previous frame described
 	// a screen that was never drawn. Drop it and paint again from the
 	// corrected measurements.
-	if (recordClusterAdvance(probe.cluster, advance)) {
+	if (session.layout.clusterWidths.record(probe.cluster, advance)) {
 		invalidateTextMeasurement(session.layout);
 		repaintAll(session.framebuffer);
 		requestRender(session.window.document);

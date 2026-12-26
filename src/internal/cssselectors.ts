@@ -879,6 +879,9 @@ function compileComplex(
 		if (pending.length === 0) {
 			throw new SelectorError("two combinators in a row");
 		}
+		if (pending.some((part) => part.type === "PseudoElementSelector")) {
+			throw new SelectorError("no combinator follows a pseudo-element");
+		}
 		compounds.push(compileCompound(pending, compiling));
 		combinators.push(combinator as Combinator);
 		pending = [];
@@ -3244,7 +3247,7 @@ function matchStep(
 			if (import.meta.litest) {
 				matchReads?.push(getParentNode(subject) ?? subject, "kids:prev");
 			}
-			const sibling = getPreviousElement(subject);
+			const sibling = getPreviousStep(subject, state);
 			return sibling === null
 				? FAILS_ALL_SIBLINGS
 				: matchFrom(complex, index - 1, sibling, state, false);
@@ -3254,7 +3257,7 @@ function matchStep(
 				matchReads?.push(getParentNode(subject) ?? subject, "kids:start");
 			}
 			for (
-				let sibling = getPreviousElement(subject);
+				let sibling = getPreviousStep(subject, state);
 				sibling !== null;
 				sibling = getPreviousElement(sibling)
 			) {
@@ -3310,6 +3313,13 @@ function getParentStep(element: Element, state: MatchState): Element | null {
 		return getShadowHost(parent);
 	}
 	return null;
+}
+
+// The host is the root of its shadow tree, so it has no siblings there.
+function getPreviousStep(element: Element, state: MatchState): Element | null {
+	return state.shadow !== null && getShadowHost(state.shadow) === element
+		? null
+		: getPreviousElement(element);
 }
 
 // The search space is the anchor's subtree for a selector reaching

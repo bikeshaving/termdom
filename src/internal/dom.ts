@@ -37,7 +37,8 @@ import {
 	getDescendantElements,
 	HTMLCollection,
 	initLiveList,
-	LiveList,
+	type LiveList,
+	liveListSteps,
 	NodeList,
 } from "./dom/collections.ts";
 import {
@@ -205,6 +206,7 @@ import {
 	declareSealedRoot,
 	defineFamilies,
 	defineHiddenMember,
+	defineSteps,
 	getObject,
 	getOwner,
 	getSlotClass,
@@ -214,14 +216,11 @@ import {
 	isSealed,
 	rememberObject,
 	type Slots,
-	type Step,
-	superStep,
 } from "./slots.ts";
 import {
 	ASCII_WHITESPACE,
 	getNextGraphemeBoundary,
 	getPreviousGraphemeBoundary,
-	getStringWidth,
 	splitOnASCIIWhitespace,
 	toASCIILowercase,
 	trimASCIIWhitespace,
@@ -242,6 +241,7 @@ import {
 	getAttachedDocument,
 	getAttributeByName,
 	getAttributeValue,
+	getClusterWidths,
 	getDirectionality,
 	getElementChildren,
 	getHTMLLocalName,
@@ -323,7 +323,7 @@ function getBoxModel(element: Element): CSSValues.BoxModel | undefined {
 // this returns. A control that was removed and re-inserted keeps its tree and
 // only updates the state it missed.
 function ensureUAShadowTree(element: globalThis.Element): void {
-	_(element as Element)._ensureUAShadowTree?.();
+	_(element as Element).ensureUAShadowTree?.();
 }
 
 // Built-in tags that get a UA shadow tree when they connect.
@@ -365,7 +365,7 @@ export function setUASelection(
 	end: number,
 	direction?: string,
 ): void {
-	_(control as Element)._setUASelection!(start, end, direction);
+	_(control as Element).setUASelection!(start, end, direction);
 }
 
 // The pseudo-classes that depend on a control's state rather than its
@@ -429,7 +429,7 @@ function reportControlStates(element: Element): void {
 // selection. Updates its shadow tree and restyles for the pseudo-classes that
 // changed, since no mutation record reports this.
 function syncUAShadowTree(element: Element): void {
-	_(element)._syncUAShadowTree?.();
+	_(element).syncUAShadowTree?.();
 	// The validity of a form or fieldset depends on the controls in it, so
 	// their states are reported too.
 	reportAsOneChange(element, () => {
@@ -559,7 +559,7 @@ export function getTextControlSelectionRange(
 	const range =
 		_(
 			(active as HTMLInputElement | HTMLTextAreaElement),
-		)._uaSelectionRange?.() ??
+		).uaSelectionRange?.() ??
 		null;
 	if (!range || range.startContainer !== textNode) {
 		return null;
@@ -586,7 +586,9 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	if (attached === undefined) {
 		return;
 	}
-	const content = _(attached).extra.layout.contentRect(active);
+	const {layout} = _(attached).extra;
+	const {clusterWidths} = layout;
+	const content = layout.contentRect(active);
 	if (!content) {
 		return;
 	}
@@ -604,7 +606,7 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	);
 	let scrollOffset = 0;
 	for (let acc = 0; scrollOffset < shown.length && acc < currentScroll;) {
-		acc += getStringWidth(shown[scrollOffset]);
+		acc += clusterWidths.measure(shown[scrollOffset]);
 		scrollOffset++;
 	}
 	// The caret offset indexes the same text as `shown`.
@@ -619,17 +621,17 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	}
 	while (
 		scrollOffset < cursor &&
-		getStringWidth(shown.slice(scrollOffset, cursor)) > contentWidth
+		clusterWidths.measure(shown.slice(scrollOffset, cursor)) > contentWidth
 	) {
 		scrollOffset++;
 	}
 	while (
 		scrollOffset > 0 &&
-		getStringWidth(shown.slice(scrollOffset - 1)) < contentWidth
+		clusterWidths.measure(shown.slice(scrollOffset - 1)) < contentWidth
 	) {
 		scrollOffset--;
 	}
-	const scrollLeft = getStringWidth(shown.slice(0, scrollOffset));
+	const scrollLeft = clusterWidths.measure(shown.slice(0, scrollOffset));
 	if (scrollLeft !== currentScroll) {
 		setScrollOffset(
 			valueSpan,
@@ -763,7 +765,7 @@ function applyTextControlEdit(
 	kind: TextControlEditKind = {inputType: "", asked: true},
 ): void {
 	const textControlSlots = _(textControl);
-	const value = textControlSlots._uaValue;
+	const value = textControlSlots.uaValue;
 	const {start, end, direction} = getSelectionRecord(textControl)!;
 	if (result.value !== value) {
 		const init = {
@@ -784,8 +786,8 @@ function applyTextControlEdit(
 			return;
 		}
 		textControlSlots.editedSinceChange = true;
-		textControlSlots._setUAValue!(result.value);
-		textControlSlots._setUASelection!(
+		textControlSlots.setUAValue!(result.value);
+		textControlSlots.setUASelection!(
 			result.start,
 			result.end,
 			result.direction,
@@ -799,7 +801,7 @@ function applyTextControlEdit(
 		result.end !== end ||
 		(result.start !== result.end && result.direction !== direction)
 	) {
-		textControlSlots._setUASelection!(
+		textControlSlots.setUASelection!(
 			result.start,
 			result.end,
 			result.direction,
@@ -2095,16 +2097,6 @@ function isDocumentVisible(document: Document): boolean {
 	return attached === undefined || _(attached).extra.visible;
 }
 
-export interface LiveCollection {
-	_sync(): void;
-	_childrenChangedSteps(
-		point: Node,
-		changed: readonly Node[] | null,
-		added: boolean,
-	): void;
-	_attributeSync(element: Element, localName: string): void;
-}
-
 // Walking the change's inclusive ancestors reaches exactly the collections
 // whose node contains the change. A change in a tree the document does not
 // contain (a subtree under construction, a shadow tree, a pseudo-element's
@@ -2132,14 +2124,14 @@ function runChildrenChangedSteps(
 				continue;
 			}
 			for (const collection of held) {
-				_(collection)._childrenChangedSteps(point, changed, added);
+				_(collection).childrenChangedSteps(point, changed, added);
 			}
 		}
 	}
 	const wide = _(pointSlots.document).extra.documentWideLists;
 	if (wide !== null) {
 		for (const collection of wide) {
-			_(collection)._childrenChangedSteps(point, changed, added);
+			_(collection).childrenChangedSteps(point, changed, added);
 		}
 	}
 }
@@ -2152,16 +2144,16 @@ function syncAttributeCollections(element: Element, localName: string): void {
 	const elementSlots = _(element);
 	const map = elementSlots.attributesMap;
 	if (map !== null) {
-		_(map)._sync();
+		_(map).sync();
 	}
 	const classList = elementSlots.classList;
 	if (classList !== null) {
-		_(classList)._sync();
+		_(classList).sync();
 	}
 	const lists = elementSlots.tokenLists;
 	if (lists !== null) {
 		for (const list of lists.values()) {
-			_(list)._sync();
+			_(list).sync();
 		}
 	}
 	if (_(elementSlots.document).extra.heldLists === true) {
@@ -2173,14 +2165,14 @@ function syncAttributeCollections(element: Element, localName: string): void {
 				continue;
 			}
 			for (const collection of held) {
-				_(collection)._attributeSync(element, localName);
+				_(collection).attributeSync(element, localName);
 			}
 		}
 	}
 	const wide = _(elementSlots.document).extra.documentWideLists;
 	if (wide !== null) {
 		for (const collection of wide) {
-			_(collection)._attributeSync(element, localName);
+			_(collection).attributeSync(element, localName);
 		}
 	}
 }
@@ -2228,16 +2220,16 @@ export interface NodeSlots extends EventTargetSlots {
 	next: Slots<Node> | null;
 	document: Document;
 	childNodes: NodeList | null;
-	liveLists: Set<LiveCollection> | null;
+	liveLists: Set<LiveList> | null;
 	serial: number;
 	// What nodeType reports, read here by the engine's hot paths.
 	nodeType: number;
 	registeredObservers: RegisteredObserver[] | null;
-	_insertionSteps: Step<Node["_insertionSteps"]>;
-	_removingSteps: Step<Node["_removingSteps"]>;
-	_adoptingSteps: Step<Node["_adoptingSteps"]>;
-	_cloningSteps: Step<Node["_cloningSteps"]>;
-	_cloneSingle: Step<Node["_cloneSingle"]>;
+	insertionSteps(): void;
+	removingSteps(oldParent: Node): void;
+	adoptingSteps(oldDocument: Document): void;
+	cloningSteps(copy: Node, document: Document, deep: boolean): void;
+	cloneSingle(document: Document): Node;
 	children: HTMLCollection | null;
 	// Created with the first collection requested from the node by kind and
 	// name.
@@ -2629,27 +2621,29 @@ export class Node extends EventTarget implements globalThis.Node {
 	removeChild<T extends globalThis.Node>(child: T): T {
 		return preRemove(child as unknown as Node, this) as unknown as T;
 	}
+}
 
+defineSteps(Node, {
 	// Assigned slottables override this to return their slot.
-	override _getTheParent(this: Slots<Node>, _event: Event): EventTarget | null {
+	getTheParent(_event: Event): EventTarget | null {
 		return getObject(this.parent);
-	}
+	},
 
 	// The spec's per-node steps, called by the tree algorithms and overridden
 	// by subclasses.
 
-	_insertionSteps(): void {}
+	insertionSteps(): void {},
 
-	_removingSteps(_oldParent: Node): void {}
+	removingSteps(_oldParent: Node): void {},
 
-	_adoptingSteps(_oldDocument: Document): void {}
+	adoptingSteps(_oldDocument: Document): void {},
 
-	_cloningSteps(_copy: Node, _document: Document, _deep: boolean): void {}
+	cloningSteps(_copy: Node, _document: Document, _deep: boolean): void {},
 
-	_cloneSingle(_document: Document): Node {
+	cloneSingle(_document: Document): Node {
 		throw domError("NotSupportedError", "That node cannot be cloned");
-	}
-}
+	},
+});
 
 for (const [name, value] of [
 	["ELEMENT_NODE", ELEMENT_NODE],
@@ -3176,7 +3170,7 @@ export function insertNode(
 			)
 		) {
 			descendantSlots.connected = connected;
-			descendantSlots._insertionSteps();
+			descendantSlots.insertionSteps();
 			if (!connected) {
 				continue;
 			}
@@ -3486,7 +3480,7 @@ export function removeNode(node: Node, suppressObservers = false): void {
 	const parentWasConnected = _(parent).connected;
 	for (const descendant of shadowIncludingInclusiveDescendants(node)) {
 		_(descendant).connected = false;
-		_(descendant)._removingSteps(parent);
+		_(descendant).removingSteps(parent);
 		if (
 			parentWasConnected &&
 			getNodeType(descendant) === ELEMENT_NODE &&
@@ -3572,7 +3566,7 @@ function adoptNode(node: Node, document: Document): void {
 				document,
 			]);
 		}
-		_(descendant)._adoptingSteps(oldDocument);
+		_(descendant).adoptingSteps(oldDocument);
 	}
 }
 
@@ -3588,31 +3582,13 @@ function isWatchedByDocument(node: Node, document: Document): boolean {
 	);
 }
 
-// Copies an internal base class's methods onto an interface's prototype,
-// except those the interface defines itself. This shares the code without
-// putting the base in the interface's prototype chain.
-function shareMethods(
-	target: abstract new (...args: never[]) => unknown,
-	source: abstract new (...args: never[]) => unknown,
-): void {
-	for (const key of Reflect.ownKeys(source.prototype)) {
-		if (key !== "constructor" && !Object.hasOwn(target.prototype, key)) {
-			Object.defineProperty(
-				target.prototype,
-				key,
-				Object.getOwnPropertyDescriptor(source.prototype, key)!,
-			);
-		}
-	}
-}
-
 // A live list is computed once and cached until a change invalidates it. A
 // collection registers for the changes that can affect it, and drops or
 // patches its list when one arrives. Indexed access uses own accessors rather
 // than a proxy. The accessors recompute the list if it was dropped, so reads
 // are always live. A change must update the own properties themselves (which
 // indices and names are defined), because they are observable without a read.
-export interface LiveListSlots {
+export interface LiveListSlots extends LiveListSteps {
 	items: Node[];
 	defined: number;
 	registered: Node | null;
@@ -3623,20 +3599,21 @@ export interface LiveListSlots {
 	documentWide: boolean;
 	watched: string | symbol | null;
 	names: string[];
-	_listMembers(): Node[];
-	_listNames(items: Node[]): Map<string, Node> | null;
-	_changedMembers(changed: readonly Node[]): Node[] | null;
-	_membersMoved(): void;
-	_sync(): void;
-	_childrenChangedSteps(
+}
+
+export interface LiveListSteps {
+	listMembers(): Node[];
+	listNames(items: Node[]): Map<string, Node> | null;
+	changedMembers(changed: readonly Node[]): Node[] | null;
+	membersMoved(): void;
+	sync(): void;
+	childrenChangedSteps(
 		point: Node,
 		changed: readonly Node[] | null,
 		added: boolean,
 	): void;
-	_attributeSync(element: Element, localName: string): void;
+	attributeSync(element: Element, localName: string): void;
 }
-
-shareMethods(NodeList, LiveList);
 
 // lib.dom's NodeListOf, whose `item` is typed as never returning null, unlike
 // NodeList's.
@@ -3661,14 +3638,12 @@ export interface HTMLCollectionSlots extends LiveListSlots {
 	root?: Node;
 	matches?: (element: Element) => boolean;
 	members?: Set<Node> | null;
-	_listMembers: Step<HTMLCollection["_listMembers"]>;
-	_changedMembers: Step<HTMLCollection["_changedMembers"]>;
-	_listNames: Step<HTMLCollection["_listNames"]>;
-	_attributeSync: Step<HTMLCollection["_attributeSync"]>;
-	_membersMoved: Step<HTMLCollection["_membersMoved"]>;
+	listMembers(): Node[];
+	changedMembers(changed: readonly Node[]): Node[] | null;
+	listNames(items: Node[]): Map<string, Node>;
+	attributeSync(element: Element, localName: string): void;
+	membersMoved(): void;
 }
-
-shareMethods(HTMLCollection, LiveList);
 
 export interface HTMLCollectionOf<T>
 	extends Omit<
@@ -3818,8 +3793,8 @@ interface DOMTokenListSlots extends LiveListSlots {
 	element: Element;
 	attribute: string;
 	supported: Set<string> | null;
-	_changedMembers: Step<DOMTokenList["_changedMembers"]>;
-	_listMembers: Step<DOMTokenList["_listMembers"]>;
+	changedMembers(): Node[];
+	listMembers(): Node[];
 }
 
 function getTokens(list: DOMTokenList): string[] {
@@ -3953,13 +3928,17 @@ export class DOMTokenList implements globalThis.DOMTokenList {
 	toString(): string {
 		return this.value;
 	}
+}
+
+defineSteps(DOMTokenList, {
+	...liveListSteps,
 
 	// Tree changes don't affect an attribute's tokens.
-	_changedMembers(): Node[] {
+	changedMembers(): Node[] {
 		return [];
-	}
+	},
 
-	_listMembers(this: Slots<DOMTokenList>): Node[] {
+	listMembers(): Node[] {
 		const slots = this;
 		const value = getAttributeValue(slots.element, slots.attribute);
 		const tokens = value === null ? [] : splitOnASCIIWhitespace(value);
@@ -3970,12 +3949,10 @@ export class DOMTokenList implements globalThis.DOMTokenList {
 			}
 		}
 		return ordered as unknown as Node[];
-	}
-}
+	},
+});
 
 declareSealedRoot(DOMTokenList);
-
-shareMethods(DOMTokenList, LiveList);
 
 function writeTokenList(list: DOMTokenList, tokens: string[]): void {
 	const listSlots = _(list);
@@ -4231,18 +4208,20 @@ export class Text extends CharacterData implements globalThis.Text {
 		replaceData(this, start, count, "");
 		return created;
 	}
+}
 
-	override _getTheParent(this: Slots<Text>, _event: Event): EventTarget | null {
+defineSteps(Text, {
+	getTheParent(_event: Event): EventTarget | null {
 		const slots = this;
 		return slots.assignedSlot ?? getObject(slots.parent);
-	}
+	},
 
-	override _cloneSingle(this: Slots<Text>, document: Document): Node {
+	cloneSingle(document: Document): Node {
 		const copy = new Text(this.data);
 		setNodeDocument(copy, document);
 		return copy;
-	}
-}
+	},
+});
 
 declareExtraSlots(Text);
 
@@ -4261,13 +4240,15 @@ export class CDATASection extends Text {
 	override get nodeName(): string {
 		return "#cdata-section";
 	}
+}
 
-	override _cloneSingle(this: Slots<CDATASection>, document: Document): Node {
+defineSteps(CDATASection, {
+	cloneSingle(document: Document): Node {
 		const copy = new CDATASection(this.data);
 		setNodeDocument(copy, document);
 		return copy;
-	}
-}
+	},
+});
 
 export interface CommentSlots extends CharacterDataSlots {
 }
@@ -4289,13 +4270,15 @@ export class Comment extends CharacterData implements globalThis.Comment {
 	override get nodeName(): string {
 		return "#comment";
 	}
+}
 
-	override _cloneSingle(this: Slots<Comment>, document: Document): Node {
+defineSteps(Comment, {
+	cloneSingle(document: Document): Node {
 		const copy = new Comment(this.data);
 		setNodeDocument(copy, document);
 		return copy;
-	}
-}
+	},
+});
 
 interface ProcessingInstructionExtra extends NodeExtra {
 	target: string;
@@ -4332,17 +4315,16 @@ export class ProcessingInstruction extends CharacterData {
 	override get nodeName(): string {
 		return _(this).extra.target;
 	}
+}
 
-	override _cloneSingle(
-		this: Slots<ProcessingInstruction>,
-		document: Document,
-	): Node {
+defineSteps(ProcessingInstruction, {
+	cloneSingle(document: Document): Node {
 		const slots = this;
 		const copy = new ProcessingInstruction(slots.extra.target, slots.data);
 		setNodeDocument(copy, document);
 		return copy;
-	}
-}
+	},
+});
 
 declareExtraSlots(ProcessingInstruction);
 
@@ -4395,8 +4377,10 @@ export class DocumentType extends Node {
 	override get nodeName(): string {
 		return _(this).extra.name;
 	}
+}
 
-	override _cloneSingle(this: Slots<DocumentType>, document: Document): Node {
+defineSteps(DocumentType, {
+	cloneSingle(document: Document): Node {
 		const slots = this;
 		const copy = new DocumentType(
 			slots.extra.name,
@@ -4405,8 +4389,8 @@ export class DocumentType extends Node {
 		);
 		setNodeDocument(copy, document);
 		return copy;
-	}
-}
+	},
+});
 
 declareExtraSlots(DocumentType);
 
@@ -4466,13 +4450,15 @@ export class DocumentFragment
 			? null
 			: findElementById(this, id) as globalThis.HTMLElement | null;
 	}
+}
 
-	override _cloneSingle(document: Document): Node {
+defineSteps(DocumentFragment, {
+	cloneSingle(document: Document): Node {
 		const copy = new DocumentFragment();
 		setNodeDocument(copy, document);
 		return copy;
-	}
-}
+	},
+});
 
 declareExtraSlots(DocumentFragment);
 
@@ -4512,7 +4498,7 @@ interface AttrExtra extends NodeExtra {
 
 interface AttrSlots extends NodeSlots {
 	extra: AttrExtra;
-	_qualifiedName: Step<Attr["_qualifiedName"]>;
+	qualifiedName: string;
 }
 
 export interface Attr {
@@ -4550,7 +4536,7 @@ export class Attr extends Node implements globalThis.Attr {
 	}
 
 	get name(): string {
-		return _(this)._qualifiedName;
+		return _(this).qualifiedName;
 	}
 
 	get value(): string {
@@ -4574,7 +4560,7 @@ export class Attr extends Node implements globalThis.Attr {
 	}
 
 	override get nodeName(): string {
-		return _(this)._qualifiedName;
+		return _(this).qualifiedName;
 	}
 
 	override get nodeValue(): string | null {
@@ -4592,15 +4578,17 @@ export class Attr extends Node implements globalThis.Attr {
 	override set textContent(value: string | null) {
 		setExistingAttributeValue(this, nullableString(value));
 	}
+}
 
-	get _qualifiedName(): string {
+defineSteps(Attr, {
+	get qualifiedName(): string {
 		const slots = this as unknown as Slots<Attr>;
 		return slots.extra.prefix === null
 			? slots.extra.localName
 			: `${slots.extra.prefix}:${slots.extra.localName}`;
-	}
+	},
 
-	override _cloneSingle(this: Slots<Attr>, document: Document): Node {
+	cloneSingle(document: Document): Node {
 		const slots = this;
 		const copy = new Attr(
 			slots.extra.namespace,
@@ -4610,8 +4598,8 @@ export class Attr extends Node implements globalThis.Attr {
 		);
 		setNodeDocument(copy, document);
 		return copy;
-	}
-}
+	},
+});
 
 declareExtraSlots(Attr);
 
@@ -4640,7 +4628,7 @@ function changeAttribute(attribute: Attr, value: string): void {
 	const oldValue = attributeSlots.extra.value;
 	queueAttributeMutationRecord(element, attribute, oldValue);
 	attributeSlots.extra.value = value;
-	_(element)._attributeChangeSteps(
+	_(element).attributeChangeSteps(
 		attributeSlots.extra.localName,
 		oldValue,
 		value,
@@ -4659,7 +4647,7 @@ export function appendAttribute(element: Element, attribute: Attr): void {
 	const attributeSlots = _(attribute);
 	attributeSlots.extra.ownerElement = element;
 	attributeSlots.document = elementSlots.document;
-	elementSlots._attributeChangeSteps(
+	elementSlots.attributeChangeSteps(
 		attributeSlots.extra.localName,
 		null,
 		attributeSlots.extra.value,
@@ -4680,7 +4668,7 @@ function removeAttributeNode(element: Element, attribute: Attr): void {
 		list.splice(index, 1);
 	}
 	attributeSlots.extra.ownerElement = null;
-	elementSlots._attributeChangeSteps(
+	elementSlots.attributeChangeSteps(
 		attributeSlots.extra.localName,
 		oldValue,
 		null,
@@ -4708,7 +4696,7 @@ function replaceAttribute(
 	newAttributeSlots.extra.ownerElement = element;
 	newAttributeSlots.document = elementSlots.document;
 	oldAttributeSlots.extra.ownerElement = null;
-	elementSlots._attributeChangeSteps(
+	elementSlots.attributeChangeSteps(
 		newAttributeSlots.extra.localName,
 		oldAttributeSlots.extra.value,
 		newAttributeSlots.extra.value,
@@ -4783,9 +4771,9 @@ function setAttributeNode(element: Element, attribute: Attr): Attr | null {
 
 interface NamedNodeMapSlots extends LiveListSlots {
 	element: Element;
-	_changedMembers: Step<NamedNodeMap["_changedMembers"]>;
-	_listMembers: Step<NamedNodeMap["_listMembers"]>;
-	_listNames: Step<NamedNodeMap["_listNames"]>;
+	changedMembers(): Node[];
+	listMembers(): Node[];
+	listNames(items: Node[]): Map<string, Node>;
 }
 
 export interface NamedNodeMap extends LiveList {
@@ -4854,19 +4842,23 @@ export class NamedNodeMap implements globalThis.NamedNodeMap {
 		removeAttributeNode(slots.element, attribute);
 		return attribute;
 	}
+}
+
+defineSteps(NamedNodeMap, {
+	...liveListSteps,
 
 	// Tree changes don't affect an element's attributes.
-	_changedMembers(): Node[] {
+	changedMembers(): Node[] {
 		return [];
-	}
+	},
 
-	_listMembers(this: Slots<NamedNodeMap>): Node[] {
+	listMembers(): Node[] {
 		return _(this.element).attributeList.map((attribute) =>
 			getObject(attribute),
 		);
-	}
+	},
 
-	_listNames(this: Slots<NamedNodeMap>, items: Node[]): Map<string, Node> {
+	listNames(items: Node[]): Map<string, Node> {
 		const named = new Map<string, Node>();
 		const slots = this;
 		const html =
@@ -4874,7 +4866,7 @@ export class NamedNodeMap implements globalThis.NamedNodeMap {
 			isHTMLDocument(_(slots.element).document);
 		for (const item of items) {
 			const attribute = item as Attr;
-			const name = _(attribute)._qualifiedName;
+			const name = _(attribute).qualifiedName;
 			if (html && toASCIILowercase(name) !== name) {
 				continue;
 			}
@@ -4883,12 +4875,10 @@ export class NamedNodeMap implements globalThis.NamedNodeMap {
 			}
 		}
 		return named;
-	}
-}
+	},
+});
 
 declareSealedRoot(NamedNodeMap);
-
-shareMethods(NamedNodeMap, LiveList);
 
 installArrayIteration(NodeList.prototype, true);
 installArrayIteration(DOMTokenList.prototype, true);
@@ -5054,19 +5044,22 @@ export interface ElementSlots extends NodeSlots {
 	pseudoElements: Map<string, Element> | null;
 	pseudoHost: Element | null;
 	pseudoName: string | null;
-	_qualifiedName: Step<Element["_qualifiedName"]>;
-	_attributeChangeSteps: Step<Element["_attributeChangeSteps"]>;
-	// The steps of UA controls and replaced elements. defineFamilies installs a
-	// dispatcher for each on every element, so a method step is always callable
-	// and returns undefined on a class that does not define it. The getter step
-	// _uaValueText reads as undefined there.
-	_ensureUAShadowTree?: () => void;
-	_syncUAShadowTree?: () => void;
-	_uaSelection?: () => {start: number; end: number; direction: string};
-	_setUASelection?: (start: number, end: number, direction?: string) => void;
-	_uaSelectionRange?: () => globalThis.Range | null;
-	_resetControl?: () => void;
-	readonly _uaValueText?: globalThis.Text | null;
+	qualifiedName: string;
+	attributeChangeSteps(
+		localName: string,
+		oldValue: string | null,
+		value: string | null,
+		namespace: string | null,
+	): void;
+	// Steps for UA controls and replaced elements. Every element has these
+	// methods, and calling one its class doesn't define returns undefined.
+	ensureUAShadowTree?: () => void;
+	syncUAShadowTree?: () => void;
+	uaSelection?: () => {start: number; end: number; direction: string};
+	setUASelection?: (start: number, end: number, direction?: string) => void;
+	uaSelectionRange?: () => globalThis.Range | null;
+	resetControl?: () => void;
+	readonly uaValueText?: globalThis.Text | null;
 	// Whether a selectionchange event is queued for the text control.
 	textSelectionChangeScheduled?: boolean;
 	// The state pseudo-classes the element matched when last reported. A state
@@ -5227,11 +5220,11 @@ export class Element extends Node implements globalThis.Element {
 	get tagName(): string {
 		const slots = _(this);
 		if (slots.namespace !== HTML_NAMESPACE || !isHTMLDocument(slots.document)) {
-			return slots._qualifiedName;
+			return slots.qualifiedName;
 		}
 		let upper = slots.upperName;
 		if (upper === null) {
-			upper = toASCIIUppercase(slots._qualifiedName);
+			upper = toASCIIUppercase(slots.qualifiedName);
 			slots.upperName = upper;
 		}
 		return upper;
@@ -5348,13 +5341,6 @@ export class Element extends Node implements globalThis.Element {
 	/** A terminal has no zoom, so this is always 1. */
 	get currentCSSZoom(): number {
 		return 1;
-	}
-
-	get _qualifiedName(): string {
-		const slots = this;
-		return slots.prefix === null
-			? slots.localName
-			: `${slots.prefix}:${slots.localName}`;
 	}
 
 	// How far a box is scrolled from its content origin. html and body scroll
@@ -5516,7 +5502,7 @@ export class Element extends Node implements globalThis.Element {
 	}
 
 	getAttributeNames(): string[] {
-		return _(this).attributeList.map((attribute) => attribute._qualifiedName);
+		return _(this).attributeList.map((attribute) => attribute.qualifiedName);
 	}
 
 	getAttribute(qualifiedName: string): string | null {
@@ -5582,7 +5568,7 @@ export class Element extends Node implements globalThis.Element {
 			name = toASCIILowercase(name);
 		}
 		for (const attribute of slots.attributeList) {
-			if (attribute._qualifiedName === name) {
+			if (attribute.qualifiedName === name) {
 				return true;
 			}
 		}
@@ -5794,175 +5780,6 @@ export class Element extends Node implements globalThis.Element {
 		throw domError("NotSupportedError", "Pointer lock is not implemented");
 	}
 
-	/** An assigned slottable returns its slot instead of its parent. */
-	override _getTheParent(
-		this: Slots<Element>,
-		_event: Event,
-	): EventTarget | null {
-		const slots = this;
-		return slots.assignedSlot ?? getObject(slots.parent);
-	}
-
-	override _insertionSteps(this: Slots<Element>): void {
-		const root = getRoot(getOwner(this));
-		if (getNodeType(root) === DOCUMENT_NODE) {
-			addToIdMap(root as Document, getOwner(this));
-		}
-		// These steps run for every element of an inserted tree, so each one only
-		// handles itself.
-		const rootSlots = _(root);
-		const slots = this;
-		if (slots.registry === null && rootSlots.registry !== null) {
-			slots.registry = rootSlots.registry;
-			tryToUpgrade(getOwner(this));
-		}
-		noteListedChange(getOwner(this));
-		resetTheFormOwner(getOwner(this));
-		syncFormDisabled(getOwner(this));
-		// A form that joins a tree becomes the owner of the controls already
-		// there that name it, and a fieldset disables the controls it contains.
-		if (
-			implementsInterface(getOwner(this), HTMLFormElement) ||
-			implementsInterface(getOwner(this), HTMLFieldSetElement)
-		) {
-			resetFormOwners(root);
-		}
-	}
-
-	override _removingSteps(this: Slots<Element>, oldParent: Node): void {
-		const root = getRoot(oldParent);
-		if (getNodeType(root) === DOCUMENT_NODE) {
-			removeFromIdMap(root as Document, getOwner(this));
-		}
-		// These steps run for every element of a removed tree, so each one only
-		// resets itself.
-		noteListedChange(getOwner(this));
-		resetTheFormOwner(getOwner(this));
-		syncFormDisabled(getOwner(this));
-		if (
-			implementsInterface(getOwner(this), HTMLFormElement) ||
-			implementsInterface(getOwner(this), HTMLFieldSetElement)
-		) {
-			resetFormOwners(root);
-		}
-	}
-
-	_attributeChangeSteps(
-		this: Slots<Element>,
-		localName: string,
-		oldValue: string | null,
-		value: string | null,
-		namespace: string | null,
-	): void {
-		const slots = this;
-		if (localName === "class" && namespace === null) {
-			slots.classTokens = null;
-		}
-		// A control's form attribute can name any id, and an image input isn't
-		// one of its form's listed controls. So changes to id, form and type can
-		// all change a form's list.
-		if (
-			namespace === null &&
-			(localName === "id" ||
-				((localName === "form" || localName === "type") &&
-					isListed(getOwner(this))))
-		) {
-			countListedChange();
-		}
-		if (
-			namespace === null &&
-			HANDLER_ATTRIBUTES.has(localName) &&
-			slots.namespace === HTML_NAMESPACE
-		) {
-			handlerAttributeChanged(getOwner(this), localName, value);
-		}
-		if (localName === "id" && namespace === null) {
-			const root = getRoot(getOwner(this));
-			if (getNodeType(root) === DOCUMENT_NODE) {
-				const document = root as Document;
-				if (oldValue !== null) {
-					removeIdEntry(document, oldValue, getOwner(this));
-				}
-				if (value !== null && value !== "") {
-					addIdEntry(document, value, getOwner(this));
-				}
-			}
-		}
-		if (
-			localName === "name" &&
-			namespace === null &&
-			isNamedByName(getOwner(this))
-		) {
-			const root = getRoot(getOwner(this));
-			if (getNodeType(root) === DOCUMENT_NODE) {
-				const document = root as Document;
-				if (oldValue !== null && oldValue !== "") {
-					removeNameEntry(document, oldValue, getOwner(this));
-				}
-				if (value !== null && value !== "") {
-					addNameEntry(document, value, getOwner(this));
-				}
-			}
-		}
-		if (namespace === null && localName === "slot") {
-			updateSlottableName(getOwner(this), oldValue, value);
-		}
-		const owner = getOwner(this);
-		if (
-			namespace === null &&
-			localName === "name" &&
-			implementsInterface(owner, HTMLSlotElement)
-		) {
-			updateSlotName(owner, oldValue, value);
-		}
-		if (namespace === null && (localName === "form" || localName === "id")) {
-			resetFormOwners(getRoot(getOwner(this)));
-		}
-		if (namespace === null && localName === "disabled") {
-			syncFormDisabled(getOwner(this));
-			if (implementsInterface(getOwner(this), HTMLFieldSetElement)) {
-				for (const node of descendants(getOwner(this))) {
-					if (getNodeType(node) === ELEMENT_NODE) {
-						syncFormDisabled(node as Element);
-					}
-				}
-			}
-		}
-		if (slots.customState === "custom") {
-			enqueueCallbackReaction(getOwner(this), "attributeChangedCallback", [
-				localName,
-				oldValue,
-				value,
-				namespace,
-			]);
-		}
-		syncUAShadowTree(getOwner(this));
-	}
-
-	override _cloneSingle(this: Slots<Element>, document: Document): Node {
-		const slots = this;
-		const copy = createElementInternal(
-			document,
-			slots.localName,
-			slots.namespace,
-			slots.prefix,
-			slots.isValue,
-			false,
-			document === slots.document ? slots.registry : undefined,
-		);
-		for (const attribute of slots.attributeList) {
-			const copiedAttribute = new Attr(
-				attribute.extra.namespace,
-				attribute.extra.prefix,
-				attribute.extra.localName,
-				attribute.extra.value,
-			);
-			setNodeDocument(copiedAttribute, document);
-			appendAttribute(copy, copiedAttribute);
-		}
-		return copy;
-	}
-
 	scrollBy(options?: globalThis.ScrollToOptions): void;
 	scrollBy(x: number, y: number): void;
 	scrollBy(xOrOptions?: number | globalThis.ScrollToOptions, y?: number): void {
@@ -6080,6 +5897,180 @@ export class Element extends Node implements globalThis.Element {
 		return _(attached).extra.layout.getRects(this).length > 0;
 	}
 }
+
+defineSteps(Element, {
+	get qualifiedName(): string {
+		const slots = this;
+		return slots.prefix === null
+			? slots.localName
+			: `${slots.prefix}:${slots.localName}`;
+	},
+
+	/** An assigned slottable returns its slot instead of its parent. */
+	getTheParent(_event: Event): EventTarget | null {
+		const slots = this;
+		return slots.assignedSlot ?? getObject(slots.parent);
+	},
+
+	insertionSteps(): void {
+		const root = getRoot(getOwner(this));
+		if (getNodeType(root) === DOCUMENT_NODE) {
+			addToIdMap(root as Document, getOwner(this));
+		}
+		// These steps run for every element of an inserted tree, so each one only
+		// handles itself.
+		const rootSlots = _(root);
+		const slots = this;
+		if (slots.registry === null && rootSlots.registry !== null) {
+			slots.registry = rootSlots.registry;
+			tryToUpgrade(getOwner(this));
+		}
+		noteListedChange(getOwner(this));
+		resetTheFormOwner(getOwner(this));
+		syncFormDisabled(getOwner(this));
+		// A form that joins a tree becomes the owner of the controls already
+		// there that name it, and a fieldset disables the controls it contains.
+		if (
+			implementsInterface(getOwner(this), HTMLFormElement) ||
+			implementsInterface(getOwner(this), HTMLFieldSetElement)
+		) {
+			resetFormOwners(root);
+		}
+	},
+
+	removingSteps(oldParent: Node): void {
+		const root = getRoot(oldParent);
+		if (getNodeType(root) === DOCUMENT_NODE) {
+			removeFromIdMap(root as Document, getOwner(this));
+		}
+		// These steps run for every element of a removed tree, so each one only
+		// resets itself.
+		noteListedChange(getOwner(this));
+		resetTheFormOwner(getOwner(this));
+		syncFormDisabled(getOwner(this));
+		if (
+			implementsInterface(getOwner(this), HTMLFormElement) ||
+			implementsInterface(getOwner(this), HTMLFieldSetElement)
+		) {
+			resetFormOwners(root);
+		}
+	},
+
+	attributeChangeSteps(
+		localName: string,
+		oldValue: string | null,
+		value: string | null,
+		namespace: string | null,
+	): void {
+		const slots = this;
+		if (localName === "class" && namespace === null) {
+			slots.classTokens = null;
+		}
+		// A control's form attribute can name any id, and an image input isn't
+		// one of its form's listed controls. So changes to id, form and type can
+		// all change a form's list.
+		if (
+			namespace === null &&
+			(localName === "id" ||
+				((localName === "form" || localName === "type") &&
+					isListed(getOwner(this))))
+		) {
+			countListedChange();
+		}
+		if (
+			namespace === null &&
+			HANDLER_ATTRIBUTES.has(localName) &&
+			slots.namespace === HTML_NAMESPACE
+		) {
+			handlerAttributeChanged(getOwner(this), localName, value);
+		}
+		if (localName === "id" && namespace === null) {
+			const root = getRoot(getOwner(this));
+			if (getNodeType(root) === DOCUMENT_NODE) {
+				const document = root as Document;
+				if (oldValue !== null) {
+					removeIdEntry(document, oldValue, getOwner(this));
+				}
+				if (value !== null && value !== "") {
+					addIdEntry(document, value, getOwner(this));
+				}
+			}
+		}
+		if (
+			localName === "name" &&
+			namespace === null &&
+			isNamedByName(getOwner(this))
+		) {
+			const root = getRoot(getOwner(this));
+			if (getNodeType(root) === DOCUMENT_NODE) {
+				const document = root as Document;
+				if (oldValue !== null && oldValue !== "") {
+					removeNameEntry(document, oldValue, getOwner(this));
+				}
+				if (value !== null && value !== "") {
+					addNameEntry(document, value, getOwner(this));
+				}
+			}
+		}
+		if (namespace === null && localName === "slot") {
+			updateSlottableName(getOwner(this), oldValue, value);
+		}
+		const owner = getOwner(this);
+		if (
+			namespace === null &&
+			localName === "name" &&
+			implementsInterface(owner, HTMLSlotElement)
+		) {
+			updateSlotName(owner, oldValue, value);
+		}
+		if (namespace === null && (localName === "form" || localName === "id")) {
+			resetFormOwners(getRoot(getOwner(this)));
+		}
+		if (namespace === null && localName === "disabled") {
+			syncFormDisabled(getOwner(this));
+			if (implementsInterface(getOwner(this), HTMLFieldSetElement)) {
+				for (const node of descendants(getOwner(this))) {
+					if (getNodeType(node) === ELEMENT_NODE) {
+						syncFormDisabled(node as Element);
+					}
+				}
+			}
+		}
+		if (slots.customState === "custom") {
+			enqueueCallbackReaction(getOwner(this), "attributeChangedCallback", [
+				localName,
+				oldValue,
+				value,
+				namespace,
+			]);
+		}
+		syncUAShadowTree(getOwner(this));
+	},
+
+	cloneSingle(document: Document): Node {
+		const slots = this;
+		const copy = createElementInternal(
+			document,
+			slots.localName,
+			slots.namespace,
+			slots.prefix,
+			slots.isValue,
+			false,
+			document === slots.document ? slots.registry : undefined,
+		);
+		for (const attribute of slots.attributeList) {
+			const copiedAttribute = new Attr(
+				attribute.extra.namespace,
+				attribute.extra.prefix,
+				attribute.extra.localName,
+				attribute.extra.value,
+			);
+			setNodeDocument(copiedAttribute, document);
+			appendAttribute(copy, copiedAttribute);
+		}
+		return copy;
+	},
+});
 
 defineFamilies("extra", [Node, CharacterData, Element]);
 
@@ -7018,23 +7009,18 @@ export class HTMLElement extends Element {
 		}
 		return isShowingPopover(this);
 	}
+}
 
+defineSteps(HTMLElement, {
 	// Hides a showing popover when its popover attribute changes state. No
 	// events are fired.
-	override _attributeChangeSteps(
-		this: Slots<HTMLElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (namespace !== null || localName !== "popover") {
 			return;
 		}
@@ -7045,11 +7031,11 @@ export class HTMLElement extends Element {
 			return;
 		}
 		hidePopover(getOwner(this), true, true, false, null);
-	}
+	},
 
 	// A removed popover leaves the top layer and is hidden.
-	override _removingSteps(this: Slots<HTMLElement>, oldParent: Node): void {
-		superStep(HTMLElement, "_removingSteps").call(this, oldParent);
+	removingSteps(oldParent: Node): void {
+		super.removingSteps(oldParent);
 		if (!isShowingPopover(getOwner(this))) {
 			return;
 		}
@@ -7059,22 +7045,18 @@ export class HTMLElement extends Element {
 		state.mode = null;
 		state.previouslyFocused = null;
 		popoverStateChanged(getOwner(this));
-	}
+	},
 
-	override _hasActivationBehavior(this: Slots<HTMLElement>): boolean {
+	hasActivationBehavior(): boolean {
 		return isDetailsSummary(getOwner(this));
-	}
+	},
 
 	// Runs only for a details' summary. Other elements without a class of their
 	// own have no activation behavior.
-	override _activationBehavior(
-		this: Slots<HTMLElement>,
-		_event: Event,
-		_path: readonly PathItem[],
-	): void {
+	activationBehavior(_event: Event, _path: readonly PathItem[]): void {
 		toggleTheDetails(getOwner(this));
-	}
-}
+	},
+});
 
 // HTML's focusing steps: moves the focus and fires its events. focus() also
 // scrolls the element into view.
@@ -8773,13 +8755,12 @@ export class ShadowRoot
 	getAnimations(): globalThis.Animation[] {
 		return [];
 	}
+}
 
+defineSteps(ShadowRoot, {
 	// Dispatch leaves a shadow tree through the host, unless the event was
 	// dispatched inside this tree and is not composed.
-	override _getTheParent(
-		this: Slots<ShadowRoot>,
-		event: Event,
-	): EventTarget | null {
+	getTheParent(event: Event): EventTarget | null {
 		const path = _(event).state.path;
 		if (
 			!event.composed &&
@@ -8790,12 +8771,12 @@ export class ShadowRoot
 			return null;
 		}
 		return this.extra.host;
-	}
+	},
 
-	override _cloneSingle(_document: Document): Node {
+	cloneSingle(_document: Document): Node {
 		throw domError("NotSupportedError", "A shadow root cannot be cloned");
-	}
-}
+	},
+});
 
 declareExtraFlags(ShadowRoot, [
 	"uaShadowTree",
@@ -9380,24 +9361,18 @@ export class HTMLTemplateElement extends HTMLElement {
 	set shadowRootSlotAssignment(value: string) {
 		setAttributeByName(this, "shadowrootslotassignment", String(value));
 	}
+}
 
-	override _adoptingSteps(
-		this: Slots<HTMLTemplateElement>,
-		_oldDocument: Document,
-	): void {
+defineSteps(HTMLTemplateElement, {
+	adoptingSteps(_oldDocument: Document): void {
 		const slots = this;
 		const content = slots.extra.templateContent;
 		if (content !== null) {
 			adoptNode(content, slots.document);
 		}
-	}
+	},
 
-	override _cloningSteps(
-		this: Slots<HTMLTemplateElement>,
-		copy: Node,
-		document: Document,
-		_deep: boolean,
-	): void {
+	cloningSteps(copy: Node, document: Document, _deep: boolean): void {
 		const content = this.extra.templateContent;
 		if (content === null) {
 			return;
@@ -9411,8 +9386,8 @@ export class HTMLTemplateElement extends HTMLElement {
 			const child = getObject(childSlots);
 			appendNode(cloneNode(child, document, true), target);
 		}
-	}
-}
+	},
+});
 
 declareExtraSlots(HTMLTemplateElement);
 
@@ -9740,21 +9715,20 @@ export class HTMLAnchorElement extends HTMLElement {
 	set text(value: string) {
 		setDescendantText(this, String(value));
 	}
+}
 
-	override _hasActivationBehavior(): boolean {
+defineSteps(HTMLAnchorElement, {
+	hasActivationBehavior(): boolean {
 		return true;
-	}
+	},
 
-	override _activationBehavior(
-		this: Slots<HTMLAnchorElement>,
-		event: Event,
-	): void {
+	activationBehavior(event: Event): void {
 		const link = getOwner(this);
 		if (hasAttributeByName(link, "href")) {
 			followHyperlink(link, event);
 		}
-	}
-}
+	},
+});
 
 const HYPERLINK_PARTS = [
 	"protocol",
@@ -9857,21 +9831,20 @@ export class HTMLAreaElement extends HTMLElement {
 	declare target: globalThis.HTMLAreaElement["target"];
 	declare toString: globalThis.HTMLAreaElement["toString"];
 	declare username: globalThis.HTMLAreaElement["username"];
+}
 
-	override _hasActivationBehavior(): boolean {
+defineSteps(HTMLAreaElement, {
+	hasActivationBehavior(): boolean {
 		return true;
-	}
+	},
 
-	override _activationBehavior(
-		this: Slots<HTMLAreaElement>,
-		event: Event,
-	): void {
+	activationBehavior(event: Event): void {
 		const link = getOwner(this);
 		if (hasAttributeByName(link, "href")) {
 			followHyperlink(link, event);
 		}
-	}
-}
+	},
+});
 
 Object.defineProperties(HTMLAreaElement.prototype, hyperlinkMembers);
 
@@ -10041,18 +10014,17 @@ export class HTMLButtonElement extends HTMLElement {
 	set commandForElement(value: Element | null) {
 		setAttributeElement(this, "commandfor", value);
 	}
-
-	override _hasActivationBehavior(): boolean {
-		return true;
-	}
-
-	override _activationBehavior(
-		this: Slots<HTMLButtonElement>,
-		event: Event,
-	): void {
-		activateButton(getOwner(this), event);
-	}
 }
+
+defineSteps(HTMLButtonElement, {
+	hasActivationBehavior(): boolean {
+		return true;
+	},
+
+	activationBehavior(event: Event): void {
+		activateButton(getOwner(this), event);
+	},
+});
 
 installMembers(HTMLButtonElement.prototype, ConstraintValidation);
 
@@ -10280,21 +10252,16 @@ export class HTMLCanvasElement extends HTMLElement {
 	transferControlToOffscreen(): globalThis.OffscreenCanvas {
 		return noMediaPipeline("bitmap");
 	}
+}
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLCanvasElement>,
+defineSteps(HTMLCanvasElement, {
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLCanvasElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		// Setting width or height clears the canvas and resets its context's
 		// state, even if the size is the same.
 		const slots = this;
@@ -10313,8 +10280,8 @@ export class HTMLCanvasElement extends HTMLElement {
 			slots.extra.canvasVersion++;
 			invalidateReplaced(getOwner(this), true);
 		}
-	}
-}
+	},
+});
 
 declareExtraSlots(HTMLCanvasElement);
 
@@ -10372,10 +10339,21 @@ function fitCanvasGrid(
 	}
 	const canvasSlots = _(canvas);
 	const previous = canvasSlots.extra.canvasGrid;
-	if (previous !== null && previous.cols === cols && previous.rows === rows) {
+	const clusterWidths = getClusterWidths(canvas);
+	if (
+		previous !== null &&
+		previous.cols === cols &&
+		previous.rows === rows &&
+		previous.grid.clusterWidths === clusterWidths
+	) {
 		return previous;
 	}
-	const cells = new CellContext(new CellGrid(rows, cols), rows, cols, 0);
+	const cells = new CellContext(
+		new CellGrid(rows, cols, clusterWidths),
+		rows,
+		cols,
+		0,
+	);
 	if (previous !== null) {
 		drawGrid(cells, previous.grid, 0, 0);
 	}
@@ -10489,8 +10467,8 @@ interface HTMLDetailsElementExtra extends NodeExtra {
 
 interface HTMLDetailsElementSlots extends HTMLElementSlots {
 	extra: HTMLDetailsElementExtra;
-	_ensureUAShadowTree: Step<HTMLDetailsElement["_ensureUAShadowTree"]>;
-	_syncUAShadowTree: Step<HTMLDetailsElement["_syncUAShadowTree"]>;
+	ensureUAShadowTree(): void;
+	syncUAShadowTree(): void;
 }
 
 export interface HTMLDetailsElement {
@@ -10508,8 +10486,10 @@ export class HTMLDetailsElement extends HTMLElement {
 		slots.extra.upgraded = false;
 		slots.extra.content = null;
 	}
+}
 
-	_ensureUAShadowTree?(this: Slots<HTMLDetailsElement>): void {
+defineSteps(HTMLDetailsElement, {
+	ensureUAShadowTree(): void {
 		if (this.extra.upgraded) {
 			syncUAShadowTree(getOwner(this));
 			return;
@@ -10537,9 +10517,9 @@ export class HTMLDetailsElement extends HTMLElement {
 		appendChildNode(root, content);
 		this.extra.content = content;
 		syncUAShadowTree(getOwner(this));
-	}
+	},
 
-	_syncUAShadowTree?(this: Slots<HTMLDetailsElement>): void {
+	syncUAShadowTree(): void {
 		const content = this.extra.content;
 		if (content === null) {
 			return;
@@ -10550,22 +10530,15 @@ export class HTMLDetailsElement extends HTMLElement {
 		if (content.style.display !== display) {
 			content.style.display = display;
 		}
-	}
+	},
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLDetailsElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLDetailsElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (namespace !== null || localName !== "open") {
 			return;
 		}
@@ -10595,8 +10568,8 @@ export class HTMLDetailsElement extends HTMLElement {
 				);
 			});
 		}
-	}
-}
+	},
+});
 
 declareExtraFlags(HTMLDetailsElement, ["toggleQueued", "upgraded"]);
 
@@ -10680,9 +10653,12 @@ export class HTMLDialogElement extends HTMLElement {
 				"A dialog must be connected to show modally",
 			);
 		}
-		// A dialog is modal while it is in the top layer. Everything else
-		// (`:modal`, the backdrop, the hit testing that stops clicks reaching the
-		// page) checks that instead of a separate flag.
+		if (isShowingPopover(this)) {
+			throw domError(
+				"InvalidStateError",
+				"That dialog is showing as a popover",
+			);
+		}
 		getTopLayer(_(this).document).add(this);
 		stateChanged(this, ["modal"]);
 		setAttributeByName(this, "open", "");
@@ -10706,33 +10682,25 @@ export class HTMLDialogElement extends HTMLElement {
 		}
 		closeDialog(this, returnValue);
 	}
+}
 
+defineSteps(HTMLDialogElement, {
 	// A removed dialog leaves the top layer and is no longer modal.
-	override _removingSteps(
-		this: Slots<HTMLDialogElement>,
-		oldParent: Node,
-	): void {
-		superStep(HTMLDialogElement, "_removingSteps").call(this, oldParent);
+	removingSteps(oldParent: Node): void {
+		super.removingSteps(oldParent);
 		getTopLayer(this.document).delete(getOwner(this));
-	}
+	},
 
 	// Removing `open` by hand ends a modal dialog's modality too: it leaves
 	// the top layer, and the page behind it is no longer inert (HTML's
 	// dialog attribute change steps).
-	override _attributeChangeSteps(
-		this: Slots<HTMLDialogElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLDialogElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (
 			namespace !== null ||
 			localName !== "open" ||
@@ -10741,13 +10709,12 @@ export class HTMLDialogElement extends HTMLElement {
 		) {
 			return;
 		}
-		const topLayer = getTopLayer(this.document);
-		if (topLayer.has(getOwner(this))) {
-			topLayer.delete(getOwner(this));
+		if (isModalDialog(getOwner(this))) {
+			getTopLayer(this.document).delete(getOwner(this));
 			stateChanged(getOwner(this), ["modal"]);
 		}
-	}
-}
+	},
+});
 
 declareExtraSlots(HTMLDialogElement);
 
@@ -10801,8 +10768,8 @@ function closeDialog(
 	const document = dialogSlots.document;
 	const wasModal = isModalDialog(dialog);
 	removeAttributeByName(dialog, "open");
-	getTopLayer(document).delete(dialog);
 	if (wasModal) {
+		getTopLayer(document).delete(dialog);
 		stateChanged(dialog, ["modal"]);
 	}
 	// Restore the previous focus if the dialog was modal or contains the focus.
@@ -10856,14 +10823,14 @@ export function renderedTopLayer(
 }
 
 /**
- * The state `:modal` matches. A dialog is modal exactly while it is in its
- * document's top layer. `show()` never adds it and `closeDialog()` removes it,
- * so no second flag needs to be kept in sync.
+ * The state `:modal` matches. A dialog is modal while it is in its document's
+ * top layer, unless it is there as a popover.
  */
 export function isModalDialog(node: globalThis.Node): boolean {
 	return (
 		implementsInterface(node, HTMLDialogElement) &&
-		getTopLayer(_(node).document).has(node as Element)
+		getTopLayer(_(node).document).has(node as Element) &&
+		!isShowingPopover(node)
 	);
 }
 
@@ -10956,26 +10923,21 @@ export class HTMLEmbedElement extends HTMLElement {
 		}
 		program.receive(message);
 	}
+}
 
-	override _insertionSteps(this: Slots<HTMLEmbedElement>): void {
-		superStep(HTMLEmbedElement, "_insertionSteps").call(this);
+defineSteps(HTMLEmbedElement, {
+	insertionSteps(): void {
+		super.insertionSteps();
 		startProgram(getOwner(this));
-	}
+	},
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLEmbedElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLEmbedElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (namespace !== null || oldValue === value) {
 			return;
 		}
@@ -10990,13 +10952,13 @@ export class HTMLEmbedElement extends HTMLElement {
 		} else if (localName === "scrollback") {
 			this.extra.program?.setScrollback(getScrollbackLimit(getOwner(this)));
 		}
-	}
+	},
 
-	override _removingSteps(this: Slots<HTMLEmbedElement>, parent: Node): void {
-		superStep(HTMLEmbedElement, "_removingSteps").call(this, parent);
+	removingSteps(parent: Node): void {
+		super.removingSteps(parent);
 		stopProgram(getOwner(this));
-	}
-}
+	},
+});
 
 declareExtraSlots(HTMLEmbedElement);
 
@@ -11249,6 +11211,7 @@ function startProgram(embed: HTMLEmbedElement): void {
 				),
 			bell: () => fire("bell"),
 			colors: () => getProgramColors(embed, attachedSlots.extra.exchange),
+			clusterWidths: attachedSlots.extra.layout.clusterWidths,
 			// Returns null if the terminal's cell size is unknown, and the program
 			// guesses it. While the terminal is being queried, returns the pending
 			// query, and the program waits for the answer.
@@ -11807,7 +11770,7 @@ function resetControl(control: Element): void {
 	if (isFormAssociatedCustom(control)) {
 		enqueueCallbackReaction(control, "formResetCallback", []);
 	} else {
-		_(control)._resetControl?.();
+		_(control).resetControl?.();
 	}
 }
 
@@ -12435,7 +12398,7 @@ function constructEntryList(
 export class HTMLFormControlsCollection
 	extends (HTMLCollection as new (
 		...args: ConstructorParameters<typeof HTMLCollection>
-	) => Omit<HTMLCollection, "namedItem" | "_listNames">) {
+	) => Omit<HTMLCollection, "namedItem" | "listNames">) {
 	constructor(compute: () => Element[], owner: Node | null = null) {
 		// The form attribute can associate a control anywhere in the tree, and
 		// what counts as a control depends on its attributes, so the list is
@@ -12462,11 +12425,10 @@ export class HTMLFormControlsCollection
 				createMatchingCollection(this, key), _(this).owner),
 		) as unknown as Element;
 	}
+}
 
-	_listNames(
-		this: Slots<HTMLFormControlsCollection>,
-		items: Node[],
-	): Map<string, Node> {
+defineSteps(HTMLFormControlsCollection, {
+	listNames(items: Node[]): Map<string, Node> {
 		const counts = new Map<string, Node[]>();
 		for (const item of items) {
 			const element = item as Element;
@@ -12498,8 +12460,8 @@ export class HTMLFormControlsCollection
 			);
 		}
 		return named;
-	}
-}
+	},
+});
 
 function createMatchingCollection(
 	collection: HTMLFormControlsCollection,
@@ -12805,9 +12767,11 @@ export class HTMLIFrameElement extends HTMLElement {
 	getSVGDocument(): Document | null {
 		return null;
 	}
+}
 
-	override _insertionSteps(this: Slots<HTMLIFrameElement>): void {
-		superStep(HTMLIFrameElement, "_insertionSteps").call(this);
+defineSteps(HTMLIFrameElement, {
+	insertionSteps(): void {
+		super.insertionSteps();
 		if (!getOwner(this).isConnected) {
 			return;
 		}
@@ -12816,24 +12780,17 @@ export class HTMLIFrameElement extends HTMLElement {
 		// re-enter the parser while a parse containing this iframe is still
 		// running.
 		scheduleFrameLoad(getOwner(this));
-	}
+	},
 
 	// A new srcdoc or src navigates the frame. Its document and window are
 	// discarded, the next read or paint builds new ones, and load fires.
-	override _attributeChangeSteps(
-		this: Slots<HTMLIFrameElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLIFrameElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (
 			namespace !== null ||
 			(localName !== "srcdoc" && localName !== "src") ||
@@ -12844,14 +12801,14 @@ export class HTMLIFrameElement extends HTMLElement {
 		discardFrame(getOwner(this));
 		scheduleFrameLoad(getOwner(this));
 		frameChanged(getOwner(this));
-	}
+	},
 
-	override _removingSteps(this: Slots<HTMLIFrameElement>, parent: Node): void {
-		superStep(HTMLIFrameElement, "_removingSteps").call(this, parent);
+	removingSteps(parent: Node): void {
+		super.removingSteps(parent);
 		discardFrame(getOwner(this));
 		syncFrameIndexes(this.document);
-	}
-}
+	},
+});
 
 declareExtraSlots(HTMLIFrameElement);
 
@@ -13253,7 +13210,7 @@ interface HTMLImageElementExtra extends NodeExtra {
 
 interface HTMLImageElementSlots extends HTMLElementSlots {
 	extra: HTMLImageElementExtra;
-	_ensureUAShadowTree: Step<HTMLImageElement["_ensureUAShadowTree"]>;
+	ensureUAShadowTree(): void;
 }
 
 export interface HTMLImageElement {
@@ -13395,11 +13352,13 @@ export class HTMLImageElement extends HTMLElement {
 			domError("EncodingError", "There is no image data to decode"),
 		);
 	}
+}
 
+defineSteps(HTMLImageElement, {
 	// An image that isn't showing and has alt text is laid out as that text,
 	// like an inline element, unless HTML's rendering rules keep it a box. The
 	// text is in the image's UA shadow tree, which is built when first needed.
-	_ensureUAShadowTree?(this: Slots<HTMLImageElement>): void {
+	ensureUAShadowTree(): void {
 		const alt = getAttributeValue(getOwner(this), "alt") ?? "";
 		const slots = this;
 		const text = slots.extra.altText;
@@ -13419,10 +13378,10 @@ export class HTMLImageElement extends HTMLElement {
 		const root = buildUAShadowTree(getOwner(this), attached);
 		slots.extra.altText = slots.document.createTextNode(alt) as unknown as Text;
 		appendChildNode(root, slots.extra.altText as unknown as globalThis.Text);
-	}
+	},
 
-	override _insertionSteps(this: Slots<HTMLImageElement>): void {
-		superStep(HTMLImageElement, "_insertionSteps").call(this);
+	insertionSteps(): void {
+		super.insertionSteps();
 		const parent = getOwner(this).parentNode as Node | null;
 		if (this.extra.imageState.pending) {
 			updateImageData(getOwner(this));
@@ -13430,13 +13389,10 @@ export class HTMLImageElement extends HTMLElement {
 			reselectImage(getOwner(this));
 		}
 		watchLazyImage(getOwner(this));
-	}
+	},
 
-	override _removingSteps(
-		this: Slots<HTMLImageElement>,
-		oldParent: Node,
-	): void {
-		superStep(HTMLImageElement, "_removingSteps").call(this, oldParent);
+	removingSteps(oldParent: Node): void {
+		super.removingSteps(oldParent);
 		unwatchLazyImage(getOwner(this), this.document);
 		if (
 			getOwner(this).parentNode === null &&
@@ -13444,13 +13400,10 @@ export class HTMLImageElement extends HTMLElement {
 		) {
 			reselectImage(getOwner(this));
 		}
-	}
+	},
 
-	override _adoptingSteps(
-		this: Slots<HTMLImageElement>,
-		oldDocument: Document,
-	): void {
-		superStep(HTMLImageElement, "_adoptingSteps").call(this, oldDocument);
+	adoptingSteps(oldDocument: Document): void {
+		super.adoptingSteps(oldDocument);
 		if (this.extra.imageState.startLazy !== null) {
 			updateImageData(getOwner(this));
 			return;
@@ -13464,22 +13417,15 @@ export class HTMLImageElement extends HTMLElement {
 		) {
 			updateImageData(getOwner(this));
 		}
-	}
+	},
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLImageElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLImageElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (namespace !== null) {
 			return;
 		}
@@ -13497,8 +13443,8 @@ export class HTMLImageElement extends HTMLElement {
 				this.extra.imageState.status !== "complete",
 			);
 		}
-	}
-}
+	},
+});
 
 declareExtraSlots(HTMLImageElement);
 
@@ -13946,15 +13892,15 @@ export interface HTMLInputElementExtra extends NodeExtra {
 
 export interface HTMLInputElementSlots extends HTMLElementSlots {
 	extra: HTMLInputElementExtra;
-	_uaValue: Step<HTMLInputElement["_uaValue"]>;
-	_uaValueText: Step<HTMLInputElement["_uaValueText"]>;
-	_setUAValue: Step<HTMLInputElement["_setUAValue"]>;
-	_uaSelection: Step<HTMLInputElement["_uaSelection"]>;
-	_setUASelection: Step<HTMLInputElement["_setUASelection"]>;
-	_resetControl: Step<HTMLInputElement["_resetControl"]>;
-	_uaSelectionRange: Step<HTMLInputElement["_uaSelectionRange"]>;
-	_ensureUAShadowTree: Step<HTMLInputElement["_ensureUAShadowTree"]>;
-	_syncUAShadowTree: Step<HTMLInputElement["_syncUAShadowTree"]>;
+	uaValue: string;
+	uaValueText: globalThis.Text | null;
+	setUAValue(value: string): void;
+	uaSelection(): {start: number; end: number; direction: string};
+	setUASelection(start: number, end: number, direction?: string): void;
+	resetControl(): void;
+	uaSelectionRange(): globalThis.Range | null;
+	ensureUAShadowTree(): void;
+	syncUAShadowTree(): void;
 }
 
 export interface HTMLInputElement {
@@ -14307,17 +14253,6 @@ export class HTMLInputElement extends HTMLElement {
 					: type === "week" ? formatWeekString(value) : iso.slice(11, 19);
 	}
 
-	get _uaValue(): string {
-		const slots = this as unknown as Slots<HTMLInputElement>;
-		return getInputValueMode(getOwner(slots).type) === "value"
-			? slots.extra.value
-			: "";
-	}
-
-	get _uaValueText(): globalThis.Text | null {
-		return (this as unknown as Slots<HTMLInputElement>).extra.valueText;
-	}
-
 	showPicker(): void {}
 
 	stepUp(n = 1): void {
@@ -14341,7 +14276,7 @@ export class HTMLInputElement extends HTMLElement {
 		direction?: SelectionDirection,
 	): void {
 		requireSelectable(this);
-		_(this)._setUASelection!(start ?? 0, end ?? 0, direction);
+		_(this).setUASelection!(start ?? 0, end ?? 0, direction);
 	}
 
 	setRangeText(replacement: string): void;
@@ -14376,12 +14311,25 @@ export class HTMLInputElement extends HTMLElement {
 		syncUAShadowTree(this);
 		scheduleTextSelectionChange(this);
 	}
+}
+
+defineSteps(HTMLInputElement, {
+	get uaValue(): string {
+		const slots = this as unknown as Slots<HTMLInputElement>;
+		return getInputValueMode(getOwner(slots).type) === "value"
+			? slots.extra.value
+			: "";
+	},
+
+	get uaValueText(): globalThis.Text | null {
+		return (this as unknown as Slots<HTMLInputElement>).extra.valueText;
+	},
 
 	// Applies a user edit: sets the value and the dirty value flag only. The
 	// edit sets the selection itself, whereas the IDL setter would collapse it
 	// to the end. Does nothing for a control with no editable value, such as a
 	// file input.
-	_setUAValue?(this: Slots<HTMLInputElement>, value: string): void {
+	setUAValue(value: string): void {
 		if (getInputValueMode(getOwner(this).type) !== "value") {
 			return;
 		}
@@ -14397,30 +14345,21 @@ export class HTMLInputElement extends HTMLElement {
 			: sanitizeInputValue(getOwner(this), value);
 		slots.extra.dirtyValue = true;
 		syncUAShadowTree(getOwner(this));
-	}
+	},
 
 	// The selection APIs work for the five types the HTML Standard lists and
 	// throw for the rest. But email and number inputs also have a caret, and
 	// the UA shadow tree edits through it, so this skips the type check.
-	_uaSelection?(this: Slots<HTMLInputElement>): {
-		start: number;
-		end: number;
-		direction: string;
-	} {
+	uaSelection(): {start: number; end: number; direction: string} {
 		const slots = this;
 		return {
 			start: slots.extra.selectionStart,
 			end: slots.extra.selectionEnd,
 			direction: slots.extra.selectionDirection,
 		};
-	}
+	},
 
-	_setUASelection?(
-		this: Slots<HTMLInputElement>,
-		start: number,
-		end: number,
-		direction?: string,
-	): void {
+	setUASelection(start: number, end: number, direction?: string): void {
 		const slots = this;
 		setTextSelection(
 			getOwner(this),
@@ -14434,22 +14373,15 @@ export class HTMLInputElement extends HTMLElement {
 				slots.extra.selectionDirection = selection[2];
 			},
 		);
-	}
+	},
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLInputElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLInputElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (namespace !== null) {
 			return;
 		}
@@ -14468,9 +14400,9 @@ export class HTMLInputElement extends HTMLElement {
 			slots.extra.value = sanitizeInputValue(getOwner(this), slots.extra.value);
 			syncUAShadowTree(getOwner(this));
 		}
-	}
+	},
 
-	override _cloningSteps(this: Slots<HTMLInputElement>, copy: Node): void {
+	cloningSteps(copy: Node): void {
 		const clone = copy as HTMLInputElement;
 		const slots = this;
 		const cloneSlots = _(clone);
@@ -14478,9 +14410,9 @@ export class HTMLInputElement extends HTMLElement {
 		cloneSlots.extra.dirtyValue = slots.extra.dirtyValue;
 		cloneSlots.extra.checked = slots.extra.checked;
 		cloneSlots.extra.dirtyChecked = slots.extra.dirtyChecked;
-	}
+	},
 
-	_resetControl?(this: Slots<HTMLInputElement>): void {
+	resetControl(): void {
 		const slots = this;
 		slots.extra.value = sanitizeInputValue(
 			getOwner(this),
@@ -14492,13 +14424,13 @@ export class HTMLInputElement extends HTMLElement {
 		slots.extra.indeterminate = false;
 		slots.extra.files = null;
 		syncUAShadowTree(getOwner(this));
-	}
+	},
 
-	_uaSelectionRange?(this: Slots<HTMLInputElement>): globalThis.Range | null {
+	uaSelectionRange(): globalThis.Range | null {
 		return getTextSelectionRange(getOwner(this), this.extra.valueText);
-	}
+	},
 
-	_ensureUAShadowTree?(this: Slots<HTMLInputElement>): void {
+	ensureUAShadowTree(): void {
 		const slots = this;
 		if (slots.extra.upgraded) {
 			// A control that left the tree and came back keeps its tree. Only
@@ -14512,13 +14444,13 @@ export class HTMLInputElement extends HTMLElement {
 		}
 		slots.extra.upgraded = true;
 		buildInputWidget(getOwner(this));
-	}
+	},
 
 	// Updates the shadow tree from the control's state. A width:auto input is
 	// measured from this content. The placeholder shows only when the value is
 	// empty. A toggle's glyph is also written here, so that the mutation
 	// schedules a frame.
-	_syncUAShadowTree?(this: Slots<HTMLInputElement>): void {
+	syncUAShadowTree(): void {
 		const slots = this;
 		if (!slots.extra.upgraded) {
 			return;
@@ -14553,7 +14485,7 @@ export class HTMLInputElement extends HTMLElement {
 		if (!slots.extra.valueText) {
 			return;
 		}
-		const value = slots._uaValue;
+		const value = slots.uaValue;
 		const placeholder = getAttributeValue(getOwner(this), "placeholder") ?? "";
 		// For a password, put one bullet per UTF-16 code unit in the shadow tree
 		// instead of the value, so that only the mask is laid out, painted and
@@ -14592,23 +14524,20 @@ export class HTMLInputElement extends HTMLElement {
 				getOwner(this),
 			);
 		}
-	}
+	},
 
-	override _hasActivationBehavior(): boolean {
+	hasActivationBehavior(): boolean {
 		return true;
-	}
+	},
 
-	override _activationBehavior(
-		this: Slots<HTMLInputElement>,
-		event: Event,
-	): void {
+	activationBehavior(event: Event): void {
 		activateInput(getOwner(this), event);
-	}
+	},
 
 	// A checkbox or radio button changes before the click is dispatched, so
 	// a listener sees the new state, and changes back if the click is
 	// canceled.
-	override _legacyPreActivationBehavior(this: Slots<HTMLInputElement>): void {
+	legacyPreActivationBehavior(): void {
 		const input = getOwner(this);
 		// Clear the reference left by an earlier click, because canceling
 		// restores it.
@@ -14624,14 +14553,14 @@ export class HTMLInputElement extends HTMLElement {
 			this.extra.dirtyChecked = true;
 			setCheckedness(input, true);
 		}
-	}
+	},
 
 	// Reads the type again because a listener may have changed it during the
 	// click, and the current type decides which state to restore. The previous
 	// radio button is checked again only if it is still in this element's
 	// group.
-	override _legacyCanceledActivationBehavior(
-		this: Slots<HTMLInputElement>,
+	legacyCanceledActivationBehavior(
+
 	): void {
 		const input = getOwner(this);
 		if (input.type === "checkbox") {
@@ -14651,8 +14580,8 @@ export class HTMLInputElement extends HTMLElement {
 			_(previous).extra.checked = true;
 			syncUAShadowTree(previous);
 		}
-	}
-}
+	},
+});
 
 installMembers(HTMLInputElement.prototype, ConstraintValidation);
 
@@ -14798,7 +14727,7 @@ function insertTextControlText(
 	if (!text) {
 		return;
 	}
-	const value = _(textControl)._uaValue;
+	const value = _(textControl).uaValue;
 	const {start, end} = getSelectionRecord(textControl)!;
 	const next = value.slice(0, start) + text + value.slice(end);
 	if (textControl.type === "number" && !isFloatPrefix(next)) {
@@ -14967,7 +14896,7 @@ function getSteppedValue(
 	const min = parseFloatingPoint(getAttributeValue(input, "min")?.trim() ?? "");
 	const max = parseFloatingPoint(getAttributeValue(input, "max")?.trim() ?? "");
 	const inputSlots = _(input);
-	const current = parseFloatingPoint(inputSlots._uaValue) ?? 0;
+	const current = parseFloatingPoint(inputSlots.uaValue) ?? 0;
 	const base = min ?? 0;
 
 	// The offset in grid units, rounded so that floating-point error doesn't
@@ -14989,7 +14918,7 @@ function getSteppedValue(
 	const places = Math.max(
 		getDecimalPlaces(stepAttribute),
 		getDecimalPlaces(getAttributeValue(input, "min")),
-		getDecimalPlaces(inputSlots._uaValue),
+		getDecimalPlaces(inputSlots.uaValue),
 	);
 	return String(Number(next.toFixed(Math.min(places, 20))));
 }
@@ -15273,22 +15202,20 @@ export class HTMLLabelElement extends HTMLElement {
 		}
 		return null;
 	}
+}
 
-	override _hasActivationBehavior(): boolean {
+defineSteps(HTMLLabelElement, {
+	hasActivationBehavior(): boolean {
 		return true;
-	}
+	},
 
-	override _activationBehavior(
-		this: Slots<HTMLLabelElement>,
-		event: Event,
-		path: readonly PathItem[],
-	): void {
+	activationBehavior(event: Event, path: readonly PathItem[]): void {
 		const label = getOwner(this);
 		if (!usesContentOfLabel(path, label)) {
 			activateLabel(label, event);
 		}
-	}
-}
+	},
+});
 
 export class HTMLLegendElement extends HTMLElement {
 	declare align: globalThis.HTMLLegendElement["align"];
@@ -15783,11 +15710,13 @@ export class HTMLMetaElement extends HTMLElement {
 	declare content: globalThis.HTMLMetaElement["content"];
 	declare httpEquiv: globalThis.HTMLMetaElement["httpEquiv"];
 	declare scheme: globalThis.HTMLMetaElement["scheme"];
+}
 
+defineSteps(HTMLMetaElement, {
 	// HTML section 4.2.5.3: the Content-Security-Policy pragma runs when the
 	// element is inserted into a document as a child of its head.
-	override _insertionSteps(this: Slots<HTMLMetaElement>): void {
-		superStep(HTMLMetaElement, "_insertionSteps").call(this);
+	insertionSteps(): void {
+		super.insertionSteps();
 		const content = getAttributeValue(getOwner(this), "content");
 		if (
 			getOwner(this).isConnected &&
@@ -15800,8 +15729,8 @@ export class HTMLMetaElement extends HTMLElement {
 		) {
 			addDocumentPolicy(getOwner(this).ownerDocument, content);
 		}
-	}
-}
+	},
+});
 
 // Repeats the glyph enough times to fill any bar on the screen.
 function getGaugeGlyphs(host: Element, glyph: string): string {
@@ -15884,8 +15813,8 @@ interface HTMLMeterElementExtra extends NodeExtra {
 
 interface HTMLMeterElementSlots extends HTMLElementSlots {
 	extra: HTMLMeterElementExtra;
-	_ensureUAShadowTree: Step<HTMLMeterElement["_ensureUAShadowTree"]>;
-	_syncUAShadowTree: Step<HTMLMeterElement["_syncUAShadowTree"]>;
+	ensureUAShadowTree(): void;
+	syncUAShadowTree(): void;
 }
 
 export interface HTMLMeterElement {
@@ -15968,12 +15897,14 @@ export class HTMLMeterElement extends HTMLElement {
 	get labels(): NodeListOf<HTMLLabelElement> {
 		return getLabels(this);
 	}
+}
 
-	_ensureUAShadowTree?(this: Slots<HTMLMeterElement>): void {
+defineSteps(HTMLMeterElement, {
+	ensureUAShadowTree(): void {
 		ensureGauge(this);
-	}
+	},
 
-	_syncUAShadowTree?(this: Slots<HTMLMeterElement>): void {
+	syncUAShadowTree(): void {
 		const slots = this;
 		if (!slots.extra.upgraded) {
 			return;
@@ -15987,27 +15918,20 @@ export class HTMLMeterElement extends HTMLElement {
 		if (getAttributeValue(bar, "part") !== part) {
 			setAttributeByName(bar, "part", part);
 		}
-	}
+	},
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLMeterElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLMeterElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (namespace === null && METER_ATTRIBUTES.has(localName)) {
 			syncUAShadowTree(getOwner(this));
 		}
-	}
-}
+	},
+});
 
 declareExtraSlots(HTMLMeterElement);
 
@@ -16118,7 +16042,7 @@ interface HTMLOptionElementExtra extends NodeExtra {
 
 interface HTMLOptionElementSlots extends HTMLElementSlots {
 	extra: HTMLOptionElementExtra;
-	_selectedness: Step<HTMLOptionElement["_selectedness"]>;
+	selectedness: boolean;
 }
 
 export interface HTMLOptionElement {
@@ -16181,38 +16105,40 @@ export class HTMLOptionElement extends HTMLElement {
 		if (select !== null) {
 			askForAReset(select);
 		}
-		return _(this)._selectedness;
+		return _(this).selectedness;
 	}
 
 	set selected(value: boolean) {
 		const slots = _(this);
 		slots.extra.optionDirty = true;
-		slots._selectedness = Boolean(value);
+		slots.selectedness = Boolean(value);
 		const select = getSelect(this);
 		if (select === null) {
 			return;
 		}
-		if (slots._selectedness && !hasAttributeByName(select, "multiple")) {
+		if (slots.selectedness && !hasAttributeByName(select, "multiple")) {
 			for (const option of getOptions(select)) {
 				if (option !== this) {
-					_(option)._selectedness = false;
+					_(option).selectedness = false;
 				}
 			}
 		}
 		askForAReset(select);
 		syncUAShadowTree(select);
 	}
+}
 
+defineSteps(HTMLOptionElement, {
 	// Selectedness is neither an attribute nor part of the tree, so the setter
 	// notifies the one live list that depends on it, the select's
 	// `selectedOptions`.
-	get _selectedness(): boolean {
+	get selectedness(): boolean {
 		return (this as unknown as Slots<
 			HTMLOptionElement
 		>).extra.selectednessValue;
-	}
+	},
 
-	set _selectedness(value: boolean) {
+	set selectedness(value: boolean) {
 		const slots = this as unknown as Slots<HTMLOptionElement>;
 		if (slots.extra.selectednessValue === value) {
 			return;
@@ -16221,44 +16147,37 @@ export class HTMLOptionElement extends HTMLElement {
 		const select = getSelect(getOwner(slots));
 		const selected = select === null ? null : _(select).extra.selectedOptions;
 		if (selected !== null) {
-			_(selected)._sync();
+			_(selected).sync();
 		}
-	}
+	},
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLOptionElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLOptionElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		const slots = this;
 		if (
 			namespace === null && localName === "selected" && !slots.extra.optionDirty
 		) {
-			slots._selectedness = value !== null;
+			slots.selectedness = value !== null;
 		}
 		const select = getSelect(getOwner(this));
 		if (select !== null) {
 			syncUAShadowTree(select);
 		}
-	}
+	},
 
-	override _cloningSteps(this: Slots<HTMLOptionElement>, copy: Node): void {
+	cloningSteps(copy: Node): void {
 		const clone = copy as HTMLOptionElement;
 		const slots = this;
 		const cloneSlots = _(clone);
-		cloneSlots._selectedness = slots._selectedness;
+		cloneSlots.selectedness = slots.selectedness;
 		cloneSlots.extra.optionDirty = slots.extra.optionDirty;
-	}
-}
+	},
+});
 
 declareExtraFlags(HTMLOptionElement, ["selectednessValue", "optionDirty"]);
 
@@ -16394,7 +16313,7 @@ interface HTMLOutputElementExtra extends NodeExtra {
 
 interface HTMLOutputElementSlots extends HTMLElementSlots {
 	extra: HTMLOutputElementExtra;
-	_resetControl: Step<HTMLOutputElement["_resetControl"]>;
+	resetControl(): void;
 }
 
 export interface HTMLOutputElement {
@@ -16455,15 +16374,17 @@ export class HTMLOutputElement extends HTMLElement {
 		slots.extra.dirty = true;
 		setDescendantText(this, String(value));
 	}
+}
 
-	_resetControl?(this: Slots<HTMLOutputElement>): void {
+defineSteps(HTMLOutputElement, {
+	resetControl(): void {
 		const slots = this;
 		if (slots.extra.dirty) {
 			setDescendantText(getOwner(this), slots.extra.stored);
 		}
 		slots.extra.dirty = false;
-	}
-}
+	},
+});
 
 installMembers(HTMLOutputElement.prototype, ConstraintValidation);
 
@@ -16496,8 +16417,8 @@ interface HTMLProgressElementExtra extends NodeExtra {
 
 interface HTMLProgressElementSlots extends HTMLElementSlots {
 	extra: HTMLProgressElementExtra;
-	_ensureUAShadowTree: Step<HTMLProgressElement["_ensureUAShadowTree"]>;
-	_syncUAShadowTree: Step<HTMLProgressElement["_syncUAShadowTree"]>;
+	ensureUAShadowTree(): void;
+	syncUAShadowTree(): void;
 }
 
 export interface HTMLProgressElement {
@@ -16540,39 +16461,34 @@ export class HTMLProgressElement extends HTMLElement {
 	get labels(): NodeListOf<HTMLLabelElement> {
 		return getLabels(this);
 	}
+}
 
-	_ensureUAShadowTree?(this: Slots<HTMLProgressElement>): void {
+defineSteps(HTMLProgressElement, {
+	ensureUAShadowTree(): void {
 		ensureGauge(this);
-	}
+	},
 
-	_syncUAShadowTree?(this: Slots<HTMLProgressElement>): void {
+	syncUAShadowTree(): void {
 		const slots = this;
 		if (!slots.extra.upgraded) {
 			return;
 		}
 		const position = getOwner(this).position;
 		setGaugeFill(slots.extra.bar!, position < 0 ? null : position);
-	}
+	},
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLProgressElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLProgressElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		if (namespace === null && (localName === "value" || localName === "max")) {
 			syncUAShadowTree(getOwner(this));
 		}
-	}
-}
+	},
+});
 
 declareExtraSlots(HTMLProgressElement);
 
@@ -16648,11 +16564,11 @@ export interface HTMLSelectElementExtra extends NodeExtra {
 
 export interface HTMLSelectElementSlots extends HTMLElementSlots {
 	extra: HTMLSelectElementExtra;
-	_uaValueText: Step<HTMLSelectElement["_uaValueText"]>;
-	_uaSelection: Step<HTMLSelectElement["_uaSelection"]>;
-	_resetControl: Step<HTMLSelectElement["_resetControl"]>;
-	_ensureUAShadowTree: Step<HTMLSelectElement["_ensureUAShadowTree"]>;
-	_syncUAShadowTree: Step<HTMLSelectElement["_syncUAShadowTree"]>;
+	uaValueText: globalThis.Text | null;
+	uaSelection(): {start: number; end: number; direction: string};
+	resetControl(): void;
+	ensureUAShadowTree(): void;
+	syncUAShadowTree(): void;
 }
 
 export interface HTMLSelectElement {
@@ -16732,7 +16648,7 @@ export class HTMLSelectElement extends HTMLElement {
 		if (selected === null) {
 			selected = live(
 				new HTMLCollection(() =>
-					getOptions(this).filter((option) => _(option)._selectedness), this),
+					getOptions(this).filter((option) => _(option).selectedness), this),
 			) as HTMLCollectionOf<HTMLOptionElement>;
 			slots.extra.selectedOptions = selected;
 		}
@@ -16742,18 +16658,18 @@ export class HTMLSelectElement extends HTMLElement {
 
 	get selectedIndex(): number {
 		askForAReset(this);
-		return getOptions(this).findIndex((option) => _(option)._selectedness);
+		return getOptions(this).findIndex((option) => _(option).selectedness);
 	}
 
 	set selectedIndex(value: number) {
 		const index = toLong(value);
 		const options = getOptions(this);
 		for (let at = 0; at < options.length; at++) {
-			_(options[at])._selectedness = false;
+			_(options[at]).selectedness = false;
 			_(options[at]).extra.optionDirty = true;
 		}
 		if (index >= 0 && index < options.length) {
-			_(options[index])._selectedness = true;
+			_(options[index]).selectedness = true;
 		}
 		syncUAShadowTree(this);
 	}
@@ -16761,7 +16677,7 @@ export class HTMLSelectElement extends HTMLElement {
 	get value(): string {
 		askForAReset(this);
 		for (const option of getOptions(this)) {
-			if (_(option)._selectedness) {
+			if (_(option).selectedness) {
 				return option.value;
 			}
 		}
@@ -16774,18 +16690,14 @@ export class HTMLSelectElement extends HTMLElement {
 		let found = false;
 		for (const option of options) {
 			if (!found && option.value === wanted) {
-				_(option)._selectedness = true;
+				_(option).selectedness = true;
 				_(option).extra.optionDirty = true;
 				found = true;
 			} else {
-				_(option)._selectedness = false;
+				_(option).selectedness = false;
 			}
 		}
 		syncUAShadowTree(this);
-	}
-
-	get _uaValueText(): globalThis.Text | null {
-		return (this as unknown as Slots<HTMLSelectElement>).extra.valueText;
 	}
 
 	// HTML's showPicker(). Throws if the select is disabled or there was no
@@ -16820,23 +16732,29 @@ export class HTMLSelectElement extends HTMLElement {
 	): void {
 		this.options.add(element, before);
 	}
+}
+
+defineSteps(HTMLSelectElement, {
+	get uaValueText(): globalThis.Text | null {
+		return (this as unknown as Slots<HTMLSelectElement>).extra.valueText;
+	},
 
 	// A select's selection is always collapsed at the start of its label, so
 	// that caret placement can treat a select like a text control.
-	_uaSelection?(): {start: number; end: number; direction: string} {
+	uaSelection(): {start: number; end: number; direction: string} {
 		return {start: 0, end: 0, direction: "none"};
-	}
+	},
 
-	_resetControl?(this: Slots<HTMLSelectElement>): void {
+	resetControl(): void {
 		for (const option of getOptions(getOwner(this))) {
-			_(option)._selectedness = hasAttributeByName(option, "selected");
+			_(option).selectedness = hasAttributeByName(option, "selected");
 			_(option).extra.optionDirty = false;
 		}
 		askForAReset(getOwner(this));
 		syncUAShadowTree(getOwner(this));
-	}
+	},
 
-	_ensureUAShadowTree?(this: Slots<HTMLSelectElement>): void {
+	ensureUAShadowTree(): void {
 		const slots = this;
 		if (slots.extra.upgraded) {
 			// The document's observer stopped watching the select when it was
@@ -16870,22 +16788,19 @@ export class HTMLSelectElement extends HTMLElement {
 		observeOptionList(getOwner(this));
 
 		syncUAShadowTree(getOwner(this));
-	}
+	},
 
 	// Closes the picker when the select is removed, as losing focus does.
-	override _removingSteps(
-		this: Slots<HTMLSelectElement>,
-		oldParent: Node,
-	): void {
-		superStep(HTMLSelectElement, "_removingSteps").call(this, oldParent);
+	removingSteps(oldParent: Node): void {
+		super.removingSteps(oldParent);
 		const slots = this;
 		if (slots.extra.pickerHighlight !== null) {
 			slots.extra.pickerHighlight = null;
 			syncUAShadowTree(getOwner(this));
 		}
-	}
+	},
 
-	_syncUAShadowTree?(this: Slots<HTMLSelectElement>): void {
+	syncUAShadowTree(): void {
 		const slots = this;
 		const picker = slots.extra.picker;
 		if (!slots.extra.upgraded || picker === null) {
@@ -16922,8 +16837,8 @@ export class HTMLSelectElement extends HTMLElement {
 		// An open picker paints in the top layer, above following content. Update
 		// the membership here, along with display, so the two stay in step.
 		getTopLayer(slots.document).add(picker as unknown as Element);
-	}
-}
+	},
+});
 
 installMembers(HTMLSelectElement.prototype, ConstraintValidation);
 
@@ -17337,7 +17252,7 @@ function getDisplaySize(select: HTMLSelectElement): number {
 // selected.
 function askForAReset(select: HTMLSelectElement): void {
 	const options = getOptions(select);
-	const selected = options.filter((option) => _(option)._selectedness);
+	const selected = options.filter((option) => _(option).selectedness);
 	if (
 		!hasAttributeByName(select, "multiple") &&
 		getDisplaySize(select) === 1 &&
@@ -17345,13 +17260,13 @@ function askForAReset(select: HTMLSelectElement): void {
 	) {
 		const first = options.find((option) => !isActuallyDisabled(option));
 		if (first !== undefined) {
-			_(first)._selectedness = true;
+			_(first).selectedness = true;
 		}
 		return;
 	}
 	if (selected.length >= 2 && !hasAttributeByName(select, "multiple")) {
 		for (let index = 0; index < selected.length - 1; index++) {
-			_(selected[index])._selectedness = false;
+			_(selected[index]).selectedness = false;
 		}
 	}
 }
@@ -17368,42 +17283,34 @@ export class HTMLSourceElement extends HTMLElement {
 	declare media: globalThis.HTMLSourceElement["media"];
 	declare height: globalThis.HTMLSourceElement["height"];
 	declare width: globalThis.HTMLSourceElement["width"];
+}
 
-	override _insertionSteps(this: Slots<HTMLSourceElement>): void {
-		superStep(HTMLSourceElement, "_insertionSteps").call(this);
+defineSteps(HTMLSourceElement, {
+	insertionSteps(): void {
+		super.insertionSteps();
 		const parent = getOwner(this).parentNode as Node | null;
 		if (parent !== null && canBeChosen(getOwner(this), parent)) {
 			reselectPictureImages(parent, getOwner(this) as unknown as Node);
 		}
-	}
+	},
 
-	override _removingSteps(
-		this: Slots<HTMLSourceElement>,
-		oldParent: Node,
-	): void {
-		superStep(HTMLSourceElement, "_removingSteps").call(this, oldParent);
+	removingSteps(oldParent: Node): void {
+		super.removingSteps(oldParent);
 		if (
 			getOwner(this).parentNode === null &&
 			canBeChosen(getOwner(this), oldParent)
 		) {
 			reselectPictureImages(oldParent);
 		}
-	}
+	},
 
-	override _attributeChangeSteps(
-		this: Slots<HTMLSourceElement>,
+	attributeChangeSteps(
 		localName: string,
 		oldValue: string | null,
 		value: string | null,
 		namespace: string | null,
 	): void {
-		superStep(HTMLSourceElement, "_attributeChangeSteps").call(
-			this,
-			localName,
-			oldValue,
-			value,
-			namespace,
-		);
+		super.attributeChangeSteps(localName, oldValue, value, namespace);
 		const parent = getOwner(this).parentNode as Node | null;
 		if (
 			namespace === null &&
@@ -17412,8 +17319,8 @@ export class HTMLSourceElement extends HTMLElement {
 		) {
 			reselectPictureImages(parent, getOwner(this) as unknown as Node);
 		}
-	}
-}
+	},
+});
 
 export class HTMLSpanElement extends HTMLElement {}
 
@@ -17438,28 +17345,27 @@ export class HTMLStyleElement extends HTMLElement {
 	set disabled(_value: boolean) {
 		void _value;
 	}
+}
 
-	override _insertionSteps(this: Slots<HTMLStyleElement>): void {
-		superStep(HTMLStyleElement, "_insertionSteps").call(this);
+defineSteps(HTMLStyleElement, {
+	insertionSteps(): void {
+		super.insertionSteps();
 		if (this.connected) {
 			_(this.document).extra.styleTrees.add(this.treeRoot);
 		}
-	}
+	},
 
 	// A style removed along with its shadow host stays in that host's tree.
 	// Otherwise the tree it left is found from its old parent.
-	override _removingSteps(
-		this: Slots<HTMLStyleElement>,
-		oldParent: Node,
-	): void {
-		superStep(HTMLStyleElement, "_removingSteps").call(this, oldParent);
+	removingSteps(oldParent: Node): void {
+		super.removingSteps(oldParent);
 		if (_(oldParent).connected) {
 			_(this.document).extra.styleTrees.add(
 				isShadowRoot(this.treeRoot) ? this.treeRoot : getRoot(oldParent),
 			);
 		}
-	}
-}
+	},
+});
 
 /**
  * Whether a style element has joined or left a tree since the last
@@ -18052,15 +17958,15 @@ export interface HTMLTextAreaElementExtra extends NodeExtra {
 
 export interface HTMLTextAreaElementSlots extends HTMLElementSlots {
 	extra: HTMLTextAreaElementExtra;
-	_uaValue: Step<HTMLTextAreaElement["_uaValue"]>;
-	_uaValueText: Step<HTMLTextAreaElement["_uaValueText"]>;
-	_setUAValue: Step<HTMLTextAreaElement["_setUAValue"]>;
-	_uaSelection: Step<HTMLTextAreaElement["_uaSelection"]>;
-	_setUASelection: Step<HTMLTextAreaElement["_setUASelection"]>;
-	_resetControl: Step<HTMLTextAreaElement["_resetControl"]>;
-	_uaSelectionRange: Step<HTMLTextAreaElement["_uaSelectionRange"]>;
-	_ensureUAShadowTree: Step<HTMLTextAreaElement["_ensureUAShadowTree"]>;
-	_syncUAShadowTree: Step<HTMLTextAreaElement["_syncUAShadowTree"]>;
+	uaValue: string;
+	uaValueText: globalThis.Text | null;
+	setUAValue(value: string): void;
+	uaSelection(): {start: number; end: number; direction: string};
+	setUASelection(start: number, end: number, direction?: string): void;
+	resetControl(): void;
+	uaSelectionRange(): globalThis.Range | null;
+	ensureUAShadowTree(): void;
+	syncUAShadowTree(): void;
 }
 
 export interface HTMLTextAreaElement {
@@ -18124,13 +18030,13 @@ export class HTMLTextAreaElement extends HTMLElement {
 	}
 
 	get value(): string {
-		return _(this)._uaValue;
+		return _(this).uaValue;
 	}
 
 	set value(value: string) {
 		_(this).editedSinceChange = false;
 		const slots = _(this);
-		const previous = slots._uaValue;
+		const previous = slots.uaValue;
 		slots.extra.value = normalizeNewlines(value === null ? "" : String(value));
 		slots.extra.dirty = true;
 		if (previous !== slots.extra.value) {
@@ -18185,17 +18091,6 @@ export class HTMLTextAreaElement extends HTMLElement {
 		);
 	}
 
-	get _uaValue(): string {
-		const slots = this as unknown as Slots<HTMLTextAreaElement>;
-		return slots.extra.dirty
-			? slots.extra.value
-			: normalizeNewlines(getChildText(getOwner(slots) as Element));
-	}
-
-	get _uaValueText(): globalThis.Text | null {
-		return (this as unknown as Slots<HTMLTextAreaElement>).extra.valueText;
-	}
-
 	select(): void {
 		this.setSelectionRange(0, this.value.length, "none");
 	}
@@ -18205,7 +18100,7 @@ export class HTMLTextAreaElement extends HTMLElement {
 		end: number | null,
 		direction?: SelectionDirection,
 	): void {
-		_(this)._setUASelection!(start ?? 0, end ?? 0, direction);
+		_(this).setUASelection!(start ?? 0, end ?? 0, direction);
 	}
 
 	setRangeText(replacement: string): void;
@@ -18239,73 +18134,77 @@ export class HTMLTextAreaElement extends HTMLElement {
 		syncUAShadowTree(this);
 		scheduleTextSelectionChange(this);
 	}
+}
+
+defineSteps(HTMLTextAreaElement, {
+	get uaValue(): string {
+		const slots = this as unknown as Slots<HTMLTextAreaElement>;
+		return slots.extra.dirty
+			? slots.extra.value
+			: normalizeNewlines(getChildText(getOwner(slots) as Element));
+	},
+
+	get uaValueText(): globalThis.Text | null {
+		return (this as unknown as Slots<HTMLTextAreaElement>).extra.valueText;
+	},
 
 	// Applies a user edit: sets the raw value and the dirty value flag. The
 	// edit sets the selection itself.
-	_setUAValue?(this: Slots<HTMLTextAreaElement>, value: string): void {
+	setUAValue(value: string): void {
 		const slots = this;
 		slots.extra.value = normalizeNewlines(value);
 		slots.extra.dirty = true;
 		syncUAShadowTree(getOwner(this));
-	}
+	},
 
 	// A textarea always supports selection, so no type check is needed.
-	_uaSelection?(this: Slots<HTMLTextAreaElement>): {
-		start: number;
-		end: number;
-		direction: string;
-	} {
+	uaSelection(): {start: number; end: number; direction: string} {
 		const slots = this;
 		return {
 			start: slots.extra.selectionStart,
 			end: slots.extra.selectionEnd,
 			direction: slots.extra.selectionDirection,
 		};
-	}
+	},
 
-	_setUASelection?(
-		this: Slots<HTMLTextAreaElement>,
-		start: number,
-		end: number,
-		direction?: string,
-	): void {
+	setUASelection(start: number, end: number, direction?: string): void {
 		const slots = this;
 		setTextSelection(
 			getOwner(this),
 			toUnsignedLong(start),
 			toUnsignedLong(end),
 			direction,
-			slots._uaValue.length,
+			slots.uaValue.length,
 			(selection) => {
 				slots.extra.selectionStart = selection[0];
 				slots.extra.selectionEnd = selection[1];
 				slots.extra.selectionDirection = selection[2];
 			},
 		);
-	}
+	},
 
-	override _cloningSteps(this: Slots<HTMLTextAreaElement>, copy: Node): void {
+	cloningSteps(copy: Node): void {
 		const clone = copy as HTMLTextAreaElement;
 		const slots = this;
 		const cloneSlots = _(clone);
 		cloneSlots.extra.value = slots.extra.value;
 		cloneSlots.extra.dirty = slots.extra.dirty;
-	}
+	},
 
-	_resetControl?(this: Slots<HTMLTextAreaElement>): void {
+	resetControl(): void {
 		const slots = this;
 		slots.extra.value = "";
 		slots.extra.dirty = false;
 		syncUAShadowTree(getOwner(this));
-	}
+	},
 
-	_uaSelectionRange?(
-		this: Slots<HTMLTextAreaElement>,
+	uaSelectionRange(
+
 	): globalThis.Range | null {
 		return getTextSelectionRange(getOwner(this), this.extra.valueText);
-	}
+	},
 
-	_ensureUAShadowTree?(this: Slots<HTMLTextAreaElement>): void {
+	ensureUAShadowTree(): void {
 		const slots = this;
 		if (slots.extra.upgraded) {
 			syncUAShadowTree(getOwner(this));
@@ -18332,17 +18231,17 @@ export class HTMLTextAreaElement extends HTMLElement {
 		appendChildNode(root, document.createElement("br"));
 
 		syncUAShadowTree(getOwner(this));
-	}
+	},
 
 	// Hides the placeholder with an inline display:none, so layout and paint
 	// need no special case for it.
-	_syncUAShadowTree?(this: Slots<HTMLTextAreaElement>): void {
+	syncUAShadowTree(): void {
 		const slots = this;
 		if (!slots.extra.upgraded) {
 			return;
 		}
 		const attached = getAttachedDocument(getOwner(this))!;
-		const value = slots._uaValue;
+		const value = slots.uaValue;
 		const placeholder = getAttributeValue(getOwner(this), "placeholder") ?? "";
 		let changed = false;
 		if (slots.extra.valueText!.data !== value) {
@@ -18365,8 +18264,8 @@ export class HTMLTextAreaElement extends HTMLElement {
 		// on a microtask, and an edit can read the new geometry in the same tick
 		// (vertical motion, Home/End).
 		_(attached).extra.layout.invalidate(getOwner(this));
-	}
-}
+	},
+});
 
 installMembers(HTMLTextAreaElement.prototype, ConstraintValidation);
 
@@ -18414,7 +18313,7 @@ function handleTextAreaKeydown(
 		slots.extra.goalColumn = null;
 	}
 
-	const value = slots._uaValue;
+	const value = slots.uaValue;
 	const {start, end, direction} = getSelectionRecord(textarea)!;
 	const backward = direction === "backward";
 	const caret = backward ? start : end;
@@ -18476,10 +18375,8 @@ function getVerticalTarget(
 	caret: number,
 	direction: 1 | -1,
 ): number {
-	const visual = getTextareaVisualLines(
-		textarea,
-		_(getAttachedDocument(textarea)!).extra.layout,
-	);
+	const {layout} = _(getAttachedDocument(textarea)!).extra;
+	const visual = getTextareaVisualLines(textarea, layout);
 	if (!visual) {
 		return caret;
 	}
@@ -18493,7 +18390,7 @@ function getVerticalTarget(
 	}
 	const line = visual.lines[lineIndex];
 	const lineText = visual.value.slice(line.startOffset, line.endOffset);
-	const currentColumn = getStringWidth(
+	const currentColumn = layout.clusterWidths.measure(
 		lineText.slice(0, Math.max(0, caret - line.startOffset)),
 	);
 	// Consecutive vertical moves aim for the column the first one started at,
@@ -18505,7 +18402,7 @@ function getVerticalTarget(
 	const targetText = visual.value.slice(target.startOffset, target.endOffset);
 	let cells = 0;
 	for (let i = 0; i < targetText.length; i++) {
-		const charCells = getStringWidth(targetText[i]);
+		const charCells = layout.clusterWidths.measure(targetText[i]);
 		if (cells + charCells > column) {
 			return target.startOffset + i;
 		}
@@ -20770,7 +20667,7 @@ function collectSelectValidity(
 		return;
 	}
 	const options = getOptions(select);
-	const selected = options.filter((option) => _(option)._selectedness);
+	const selected = options.filter((option) => _(option).selectedness);
 	if (selected.length === 0) {
 		flags.valueMissing = true;
 		return;
@@ -21370,7 +21267,7 @@ export interface ObserverSlots<TState, TEntry, TOptions> {
 	>;
 	// The documents the observer has targets in.
 	homes: Set<object>;
-	_measure(
+	measure(
 		target: globalThis.Element,
 		last: TState | null,
 		layout: Layout,
@@ -21394,7 +21291,7 @@ function checkObserver<TState, TEntry, TOptions>(
 ): void {
 	const entries: TEntry[] = [];
 	for (const [target, observation] of _(observer).targets) {
-		const result = _(observer)._measure(
+		const result = _(observer).measure(
 			target,
 			observation.last,
 			layout,
@@ -21522,7 +21419,7 @@ export interface DocumentExtra extends NodeExtra {
 	// attribute, which the Window's named properties include.
 	nameMap: Map<string, Element[]>;
 	designMode: boolean;
-	documentWideLists: Set<LiveCollection> | null;
+	documentWideLists: Set<LiveList> | null;
 	selection: Selection | null;
 	selectionChangeScheduled: boolean;
 	highlights: HighlightRegistry | null;
@@ -22869,26 +22766,6 @@ export class Document extends Node implements globalThis.Document {
 		throw domError("NotSupportedError", "View transitions are not implemented");
 	}
 
-	// A document's parent in the event path is its window, for every event
-	// but load.
-	override _getTheParent(
-		this: Slots<Document>,
-		event: Event,
-	): EventTarget | null {
-		if (event.type === "load") {
-			return null;
-		}
-		return this.extra.defaultView as EventTarget | null;
-	}
-
-	override _cloneSingle(this: Slots<Document>, _document: Document): Node {
-		const copy = createDocumentIn(getDocumentRealm(getOwner(this)), () =>
-			new Document(),
-		);
-		copyDocumentState(getOwner(this), copy);
-		return copy;
-	}
-
 	elementFromPoint(x: number, y: number): globalThis.Element | null {
 		const attached = getAttachedDocument(this);
 		if (attached === undefined) {
@@ -22927,6 +22804,25 @@ export class Document extends Node implements globalThis.Document {
 		return stack;
 	}
 }
+
+defineSteps(Document, {
+	// A document's parent in the event path is its window, for every event
+	// but load.
+	getTheParent(event: Event): EventTarget | null {
+		if (event.type === "load") {
+			return null;
+		}
+		return this.extra.defaultView as EventTarget | null;
+	},
+
+	cloneSingle(_document: Document): Node {
+		const copy = createDocumentIn(getDocumentRealm(getOwner(this)), () =>
+			new Document(),
+		);
+		copyDocumentState(getOwner(this), copy);
+		return copy;
+	},
+});
 
 declareExtraSlots(Document);
 
@@ -23046,9 +22942,9 @@ function isAllNamed(element: Element, name: string): boolean {
 // also falsy and reports its typeof as "undefined", which no JavaScript
 // object can do, so here it is an ordinary collection.
 interface HTMLAllCollectionSlots extends LiveListSlots {
-	_listMembers: Step<HTMLAllCollection["_listMembers"]>;
-	_listNames: Step<HTMLAllCollection["_listNames"]>;
-	_attributeSync: Step<HTMLAllCollection["_attributeSync"]>;
+	listMembers(): Node[];
+	listNames(items: Node[]): Map<string, Node>;
+	attributeSync(element: Element, localName: string): void;
 }
 
 export interface HTMLAllCollection extends LiveList {
@@ -23114,12 +23010,16 @@ export class HTMLAllCollection {
 				), document, null, ANY_ATTRIBUTE),
 		);
 	}
+}
 
-	_listMembers(this: Slots<HTMLAllCollection>): Node[] {
+defineSteps(HTMLAllCollection, {
+	...liveListSteps,
+
+	listMembers(): Node[] {
 		return getDescendantElements(this.owner as Document, []);
-	}
+	},
 
-	_listNames(items: Node[]): Map<string, Node> {
+	listNames(items: Node[]): Map<string, Node> {
 		const named = new Map<string, Node>();
 		for (const item of items) {
 			const element = item as Element;
@@ -23138,27 +23038,21 @@ export class HTMLAllCollection {
 			}
 		}
 		return named;
-	}
+	},
 
 	// An id or name change affects the named properties but not the members.
-	_attributeSync(
-		this: Slots<HTMLAllCollection>,
-		element: Element,
-		localName: string,
-	): void {
+	attributeSync(element: Element, localName: string): void {
 		if (localName !== "id" && localName !== "name") {
-			LiveList.prototype._attributeSync.call(this, element, localName);
+			liveListSteps.attributeSync.call(this, element, localName);
 			return;
 		}
 		if (this.exact) {
 			defineListProperties(getOwner(this));
 		}
-	}
-}
+	},
+});
 
 declareSealedRoot(HTMLAllCollection);
-
-shareMethods(HTMLAllCollection, LiveList);
 
 /**
  * Returns the topmost modal dialog, which is the last one in the top layer.
@@ -23403,14 +23297,17 @@ export interface XMLDocument {
 }
 
 export class XMLDocument extends Document {
-	override _cloneSingle(this: Slots<XMLDocument>, _document: Document): Node {
+}
+
+defineSteps(XMLDocument, {
+	cloneSingle(_document: Document): Node {
 		const copy = createDocumentIn(getDocumentRealm(getOwner(this)), () =>
 			new XMLDocument(),
 		);
 		copyDocumentState(getOwner(this), copy);
 		return copy;
-	}
-}
+	},
+});
 
 function stripAndCollapseWhitespace(value: string): string {
 	return value.replace(/[\t\n\f\r ]+/g, " ").replace(/^ | $/g, "");
@@ -24382,12 +24279,12 @@ function cloneNode(
 ): Node {
 	const nodeSlots = _(node);
 	const target = document ?? nodeSlots.document;
-	const copy = nodeSlots._cloneSingle(target);
+	const copy = nodeSlots.cloneSingle(target);
 	const copySlots = _(copy);
 	if (getNodeType(copy) === DOCUMENT_NODE) {
 		copySlots.document = copy as Document;
 	}
-	nodeSlots._cloningSteps(copy, target, deep);
+	nodeSlots.cloningSteps(copy, target, deep);
 	if (getNodeType(node) === ELEMENT_NODE) {
 		const shadow = _((node as Element)).shadowRoot;
 		if (shadow !== null && _(shadow).extra.clonable) {
@@ -28548,14 +28445,14 @@ function createTreeAdapter(document: Document | null) {
 		},
 		getAttrList(element: Element): ParseAttribute[] {
 			return _(element).attributeList.map((attribute) => ({
-				name: attribute._qualifiedName,
+				name: attribute.qualifiedName,
 				value: attribute.extra.value,
 				namespace: attribute.extra.namespace ?? undefined,
 				prefix: attribute.extra.prefix ?? undefined,
 			}));
 		},
 		getTagName(element: Element): string {
-			return _(element)._qualifiedName;
+			return _(element).qualifiedName;
 		},
 		getNamespaceURI(element: Element): string {
 			return _(element).namespace as string;
@@ -33920,7 +33817,7 @@ export function setAttributeByName(
 	const string = value === null ? "null" : String(value);
 	for (let index = 0; index < slots.attributeList.length; index++) {
 		const attribute = slots.attributeList[index];
-		if (attribute._qualifiedName === name) {
+		if (attribute.qualifiedName === name) {
 			changeAttribute(getObject(attribute), string);
 			return;
 		}

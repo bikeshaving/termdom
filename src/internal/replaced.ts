@@ -45,7 +45,8 @@ import {
 	MAX_PLACEHOLDER_CELLS,
 	placeKittyImage,
 } from "./kitty.ts";
-import {getStringWidth} from "./text.ts";
+import type {ClusterWidths} from "./text.ts";
+import {getClusterWidths} from "./tree.ts";
 import {getCellSize, getImageCellSize} from "./units.ts";
 
 /**
@@ -81,7 +82,14 @@ export function getNaturalSize(
 	if (content.kind === "text") {
 		// The alt text on one line inside a border, or an empty cell
 		// inside one when there is none.
-		return {width: Math.max(1, textWidth(content.text)) + 2, height: 3};
+		return {
+			width:
+				Math.max(
+					1,
+					textWidth(content.text, getClusterWidths(element as unknown as Node)),
+				) + 2,
+			height: 3,
+		};
 	}
 	const {width, height} = getNaturalPixels(content);
 	if (width === 0 || height === 0) {
@@ -134,10 +142,10 @@ function getPixelCellSize(element: Element): {width: number; height: number} {
 		: getImageCellSize(element as unknown as Node);
 }
 
-function textWidth(text: string): number {
+function textWidth(text: string, clusterWidths: ClusterWidths): number {
 	let width = 0;
 	for (const char of text) {
-		width += Math.max(0, getStringWidth(char));
+		width += Math.max(0, clusterWidths.measure(char));
 	}
 	return width;
 }
@@ -886,8 +894,9 @@ function drawPlaceholder(
 	ctx: CellContext,
 	style: CellStyle,
 ): void {
+	const {clusterWidths} = ctx.grid;
 	if (cols < 3 || rows < 3) {
-		drawText(ctx, fitText(text, cols), left, top, style);
+		drawText(ctx, fitText(text, cols, clusterWidths), left, top, style);
 		return;
 	}
 	const side = {style: "solid" as const, color: style.fg};
@@ -897,12 +906,22 @@ function drawPlaceholder(
 		bottom: side,
 		left: side,
 	});
-	drawText(ctx, fitText(text, cols - 2), left + 1, top + 1, style);
+	drawText(
+		ctx,
+		fitText(text, cols - 2, clusterWidths),
+		left + 1,
+		top + 1,
+		style,
+	);
 }
 
 // The text cut to `width` columns, with an ellipsis where it was cut.
-function fitText(text: string, width: number): string {
-	if (textWidth(text) <= width) {
+function fitText(
+	text: string,
+	width: number,
+	clusterWidths: ClusterWidths,
+): string {
+	if (textWidth(text, clusterWidths) <= width) {
 		return text;
 	}
 	if (width <= 0) {
@@ -911,7 +930,7 @@ function fitText(text: string, width: number): string {
 	let out = "";
 	let used = 0;
 	for (const char of text) {
-		const columns = Math.max(0, getStringWidth(char));
+		const columns = Math.max(0, clusterWidths.measure(char));
 		if (used + columns > width - 1) {
 			break;
 		}
@@ -947,7 +966,7 @@ function paintTextRuns(
 		if (run.color.a < 0.5) {
 			continue;
 		}
-		const width = textWidth(run.text);
+		const width = textWidth(run.text, ctx.grid.clusterWidths);
 		const anchorCol = place.x + run.x * perCol;
 		// Text sits above an alphabetic, ideographic or bottom baseline, so
 		// a baseline on a row's top edge puts the text in the row above.
