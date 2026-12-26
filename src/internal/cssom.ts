@@ -206,16 +206,13 @@ import {
 	type internals,
 	type Slots,
 } from "./slots.ts";
-import {
-	getStringWidth,
-	splitOnASCIIWhitespace,
-	toASCIILowercase,
-} from "./text.ts";
+import {splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";
 import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
 import {
 	ELEMENT_NODE,
 	getAttributeList,
 	getAttributeValue,
+	getClusterWidths,
 	getDefaultView,
 	getDocumentExchange,
 	getHTMLLocalName,
@@ -265,9 +262,10 @@ export function getElementDefaults(
 	}
 	if (name === "select") {
 		const select = element as HTMLSelectElement;
+		const clusterWidths = getClusterWidths(element);
 		let widest = 0;
 		for (const option of select.options) {
-			widest = Math.max(widest, getStringWidth(option.label));
+			widest = Math.max(widest, clusterWidths.measure(option.label));
 		}
 		return {width: `${widest + 2}ch`};
 	}
@@ -1127,6 +1125,7 @@ function getListGutterWidth(listElement: Element): number {
 	listGutterInProgress.add(listElement);
 	try {
 		const cascade = documentCascades.get(listElement.ownerDocument);
+		const clusterWidths = getClusterWidths(listElement);
 
 		let widest = 0;
 		for (const child of Array.from(listElement.children)) {
@@ -1139,7 +1138,7 @@ function getListGutterWidth(listElement: Element): number {
 			if (!marker) {
 				continue;
 			}
-			widest = Math.max(widest, getStringWidth(marker));
+			widest = Math.max(widest, clusterWidths.measure(marker));
 		}
 		return Math.max(DEFAULT_LIST_GUTTER, widest);
 	} finally {

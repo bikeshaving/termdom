@@ -137,35 +137,6 @@ export function getGraphemes(text: string): string[] {
 	return graphemes;
 }
 
-// Advances the attached terminal reported that disagree with the tables
-// (Terminal.app advances ☀️ one cell and ⛅️ two, and no rule separates
-// them). Not a cache: a measurement of the one terminal, written once,
-// never stale.
-const clusterAdvances = new Map<string, number>();
-// Counts the ledger's changes, so a layout that measured by an older one
-// knows to measure again.
-let clusterAdvancesRevision = 0;
-
-export function getClusterAdvancesRevision(): number {
-	return clusterAdvancesRevision;
-}
-
-// Returns whether the ledger changed. The first reading is kept, and
-// agreement with the tables is not stored.
-export function recordClusterAdvance(
-	cluster: string,
-	advance: number,
-): boolean {
-	if (clusterAdvances.has(cluster) || advance === getGraphemeWidth(cluster)) {
-		return false;
-	}
-
-	clusterAdvances.set(cluster, advance);
-	clusterAdvancesRevision++;
-	widthCache.clear();
-	return true;
-}
-
 // Whether a glyph is one cell of text or two of emoji is what terminals
 // disagree about.
 const DEFAULT_EMOJI = /\p{Emoji_Presentation}/u;
@@ -209,7 +180,8 @@ export function isWidthUncertain(cluster: string): boolean {
 	return DEFAULT_EMOJI.test(cluster);
 }
 
-// Bun.stringWidth charges a cell per code point, so "שָׁלוֹם" measures 7
+// The width the tables give. What a terminal draws is ClusterWidths' to
+// say. Bun.stringWidth charges a cell per code point, so "שָׁלוֹם" measures 7
 // instead of 4. It is used only where no mark can be.
 export function getStringWidth(str: string): number {
 	if (PRINTABLE_ASCII.test(str)) {
@@ -221,35 +193,11 @@ export function getStringWidth(str: string): number {
 		return cached;
 	}
 
-	// Bun knows the tables, not the ledger.
-	const width =
-		bun !== undefined &&
-		clusterAdvances.size === 0 &&
-		!COMBINING.test(str)
-			? bun.stringWidth(str)
-			: getStringWidthFallback(str);
+	const width = bun !== undefined && !COMBINING.test(str)
+		? bun.stringWidth(str)
+		: getStringWidthFallback(str);
 	widthCache.set(str, width);
 	return width;
-}
-
-// A cluster's whole width lands on its last code unit and the rest get
-// zero, so a cumulative array can answer any range at cluster
-// boundaries.
-export function writeClusterWidths(
-	str: string,
-	out: Float64Array,
-	offset: number,
-): void {
-	if (PRINTABLE_ASCII.test(str)) {
-		for (let i = 0; i < str.length; i++) {
-			out[offset + i] = 1;
-		}
-		return;
-	}
-
-	for (const {index, segment} of graphemeSegmenter.segment(str)) {
-		out[offset + index + segment.length - 1] = getGraphemeWidth(segment);
-	}
 }
 
 // Must agree with Bun.stringWidth wherever Bun is still consulted, or
@@ -267,13 +215,6 @@ function getStringWidthFallback(str: string): number {
 const SPACING_MARK = /[\p{Mc}\u0e33\u0eb3]/gu;
 
 function getGraphemeWidth(cluster: string): number {
-	if (clusterAdvances.size !== 0) {
-		const measured = clusterAdvances.get(cluster);
-		if (measured !== undefined) {
-			return measured;
-		}
-	}
-
 	const code = cluster.codePointAt(0)!;
 
 	if (isUnwritable(code)) {
@@ -311,6 +252,68 @@ function getGraphemeWidth(cluster: string): number {
 	}
 	return base + spacing;
 }
+
+/**
+ * How wide one terminal draws text: as the tables say, except for the
+ * clusters it was measured drawing otherwise (Terminal.app advances ☀️ one
+ * cell and ⛅️ two, and no rule separates them).
+ */
+export class ClusterWidths {
+	// Only the advances that disagree with the tables. Each is written once,
+	// so the size tells whether any was added.
+	advances: Map<string, number>;
+	measured: LRUCache<string, number>;
+
+	constructor() {
+		this.advances = new Map();
+		this.measured = new LRUCache(2 ** 14);
+	}
+
+	measure(text: string): number {
+		if (this.advances.size === 0 || PRINTABLE_ASCII.test(text)) {
+			return getStringWidth(text);
+		}
+		let width = this.measured.get(text);
+		if (width === undefined) {
+			width = 0;
+			for (const {segment} of graphemeSegmenter.segment(text)) {
+				width += this.advances.get(segment) ?? getGraphemeWidth(segment);
+			}
+			this.measured.set(text, width);
+		}
+		return width;
+	}
+
+	// A cluster's whole width lands on its last code unit and the rest get
+	// zero, so a cumulative array can answer any range at cluster
+	// boundaries.
+	measureClusters(text: string, out: Float64Array, offset: number): void {
+		if (PRINTABLE_ASCII.test(text)) {
+			for (let i = 0; i < text.length; i++) {
+				out[offset + i] = 1;
+			}
+			return;
+		}
+
+		for (const {index, segment} of graphemeSegmenter.segment(text)) {
+			out[offset + index + segment.length - 1] =
+				this.advances.get(segment) ?? getGraphemeWidth(segment);
+		}
+	}
+
+	/** Keeps the first advance reported, and returns whether it is news. */
+	record(cluster: string, advance: number): boolean {
+		if (this.advances.has(cluster) || advance === getGraphemeWidth(cluster)) {
+			return false;
+		}
+		this.advances.set(cluster, advance);
+		this.measured.clear();
+		return true;
+	}
+}
+
+/** The tables alone, for cells no terminal has measured. */
+export const TABLE_WIDTHS = new ClusterWidths();
 
 // For caret motion and deletion. A step snaps to a cluster boundary, so
 // Backspace deletes a whole emoji.

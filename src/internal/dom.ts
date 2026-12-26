@@ -221,7 +221,6 @@ import {
 	ASCII_WHITESPACE,
 	getNextGraphemeBoundary,
 	getPreviousGraphemeBoundary,
-	getStringWidth,
 	splitOnASCIIWhitespace,
 	toASCIILowercase,
 	trimASCIIWhitespace,
@@ -242,6 +241,7 @@ import {
 	getAttachedDocument,
 	getAttributeByName,
 	getAttributeValue,
+	getClusterWidths,
 	getDirectionality,
 	getElementChildren,
 	getHTMLLocalName,
@@ -586,7 +586,9 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	if (attached === undefined) {
 		return;
 	}
-	const content = _(attached).extra.layout.contentRect(active);
+	const {layout} = _(attached).extra;
+	const {clusterWidths} = layout;
+	const content = layout.contentRect(active);
 	if (!content) {
 		return;
 	}
@@ -604,7 +606,7 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	);
 	let scrollOffset = 0;
 	for (let acc = 0; scrollOffset < shown.length && acc < currentScroll;) {
-		acc += getStringWidth(shown[scrollOffset]);
+		acc += clusterWidths.measure(shown[scrollOffset]);
 		scrollOffset++;
 	}
 	// The caret offset indexes the same text as `shown`.
@@ -619,17 +621,17 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 	}
 	while (
 		scrollOffset < cursor &&
-		getStringWidth(shown.slice(scrollOffset, cursor)) > contentWidth
+		clusterWidths.measure(shown.slice(scrollOffset, cursor)) > contentWidth
 	) {
 		scrollOffset++;
 	}
 	while (
 		scrollOffset > 0 &&
-		getStringWidth(shown.slice(scrollOffset - 1)) < contentWidth
+		clusterWidths.measure(shown.slice(scrollOffset - 1)) < contentWidth
 	) {
 		scrollOffset--;
 	}
-	const scrollLeft = getStringWidth(shown.slice(0, scrollOffset));
+	const scrollLeft = clusterWidths.measure(shown.slice(0, scrollOffset));
 	if (scrollLeft !== currentScroll) {
 		setScrollOffset(
 			valueSpan,
@@ -10337,10 +10339,21 @@ function fitCanvasGrid(
 	}
 	const canvasSlots = _(canvas);
 	const previous = canvasSlots.extra.canvasGrid;
-	if (previous !== null && previous.cols === cols && previous.rows === rows) {
+	const clusterWidths = getClusterWidths(canvas);
+	if (
+		previous !== null &&
+		previous.cols === cols &&
+		previous.rows === rows &&
+		previous.grid.clusterWidths === clusterWidths
+	) {
 		return previous;
 	}
-	const cells = new CellContext(new CellGrid(rows, cols), rows, cols, 0);
+	const cells = new CellContext(
+		new CellGrid(rows, cols, clusterWidths),
+		rows,
+		cols,
+		0,
+	);
 	if (previous !== null) {
 		drawGrid(cells, previous.grid, 0, 0);
 	}
@@ -11198,6 +11211,7 @@ function startProgram(embed: HTMLEmbedElement): void {
 				),
 			bell: () => fire("bell"),
 			colors: () => getProgramColors(embed, attachedSlots.extra.exchange),
+			clusterWidths: attachedSlots.extra.layout.clusterWidths,
 			// Returns null if the terminal's cell size is unknown, and the program
 			// guesses it. While the terminal is being queried, returns the pending
 			// query, and the program waits for the answer.
@@ -18361,10 +18375,8 @@ function getVerticalTarget(
 	caret: number,
 	direction: 1 | -1,
 ): number {
-	const visual = getTextareaVisualLines(
-		textarea,
-		_(getAttachedDocument(textarea)!).extra.layout,
-	);
+	const {layout} = _(getAttachedDocument(textarea)!).extra;
+	const visual = getTextareaVisualLines(textarea, layout);
 	if (!visual) {
 		return caret;
 	}
@@ -18378,7 +18390,7 @@ function getVerticalTarget(
 	}
 	const line = visual.lines[lineIndex];
 	const lineText = visual.value.slice(line.startOffset, line.endOffset);
-	const currentColumn = getStringWidth(
+	const currentColumn = layout.clusterWidths.measure(
 		lineText.slice(0, Math.max(0, caret - line.startOffset)),
 	);
 	// Consecutive vertical moves aim for the column the first one started at,
@@ -18390,7 +18402,7 @@ function getVerticalTarget(
 	const targetText = visual.value.slice(target.startOffset, target.endOffset);
 	let cells = 0;
 	for (let i = 0; i < targetText.length; i++) {
-		const charCells = getStringWidth(targetText[i]);
+		const charCells = layout.clusterWidths.measure(targetText[i]);
 		if (cells + charCells > column) {
 			return target.startOffset + i;
 		}

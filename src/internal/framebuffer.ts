@@ -12,11 +12,12 @@ import {
 	type KittyImages,
 } from "./kitty.ts";
 import {
+	type ClusterWidths,
 	getGraphemes,
-	getStringWidth,
 	isUnwritable,
 	isWidthUncertain,
 	PRINTABLE_ASCII,
+	TABLE_WIDTHS,
 } from "./text.ts";
 
 function rgbTo256(color: number): number {
@@ -783,8 +784,11 @@ export class CellGrid {
 	readonly bg: Uint32Array;
 	readonly attrs: Uint16Array;
 	readonly border: Uint32Array;
+	// What the cells' text is measured by.
+	readonly clusterWidths: ClusterWidths;
 
-	constructor(rows: number, cols: number) {
+	constructor(rows: number, cols: number, clusterWidths = TABLE_WIDTHS) {
+		this.clusterWidths = clusterWidths;
 		this.rows = rows;
 		this.cols = cols;
 		const size = rows * cols;
@@ -801,7 +805,7 @@ export class CellGrid {
 		style?: CellStyle,
 		background?: number,
 	): void {
-		const width = getGraphemeColumns(grapheme);
+		const width = getGraphemeColumns(grapheme, this.clusterWidths);
 		this.cluster[index] = encodeGrapheme(grapheme);
 		this.fg[index] = (style?.fg ?? 0) & COLOR_MASK;
 		this.bg[index] = background !== undefined
@@ -888,13 +892,13 @@ function copyGridFrom(
 }
 
 export function cloneGrid(grid: CellGrid): CellGrid {
-	const copy = new CellGrid(grid.rows, grid.cols);
+	const copy = new CellGrid(grid.rows, grid.cols, grid.clusterWidths);
 	copyGridFrom(copy, grid, {to: 0, start: 0, end: grid.rows * grid.cols});
 	return copy;
 }
 
 function bottomRows(grid: CellGrid, rows: number): CellGrid {
-	const kept = new CellGrid(rows, grid.cols);
+	const kept = new CellGrid(rows, grid.cols, grid.clusterWidths);
 	copyGridFrom(kept, grid, {
 		to: 0,
 		start: (grid.rows - rows) * grid.cols,
@@ -939,10 +943,55 @@ function setFrom(
 	grid.border[index] = source.border[sourceIndex];
 }
 
+// Copies a cell from a grid measured by other widths. A glyph wider here
+// covers the blank cells after it, and before anything else it is cut to
+// its base character, or to a space where that is too wide as well.
+function setMeasured(
+	grid: CellGrid,
+	index: number,
+	source: CellGrid,
+	from: number,
+): void {
+	setFrom(grid, index, source, from);
+	const code = source.cluster[from];
+	if (code <= 0x7e || source.border[from] !== 0 || isPlaceholderChar(code)) {
+		return;
+	}
+	let glyph = decodeGrapheme(code);
+	let width = grid.clusterWidths.measure(glyph);
+	if (!hasRoom(source, from, width)) {
+		glyph = String.fromCodePoint(glyph.codePointAt(0)!);
+		width = grid.clusterWidths.measure(glyph);
+		if (!hasRoom(source, from, width)) {
+			glyph = " ";
+			width = 1;
+		}
+		grid.cluster[index] = encodeGrapheme(glyph);
+	}
+	grid.attrs[index] =
+		(grid.attrs[index] & ~ATTR.WidthMask) |
+		(Math.min(width, ATTR.WidthWide) << ATTR.WidthShift);
+}
+
+// Whether a glyph `width` columns wide covers only its own cells and
+// blank ones after them.
+function hasRoom(grid: CellGrid, index: number, width: number): boolean {
+	const end = index + width;
+	if (end > index - (index % grid.cols) + grid.cols) {
+		return false;
+	}
+	for (let at = index + Math.max(1, widthAt(grid, index)); at < end; at++) {
+		if (grid.cluster[at] > 0x20 || grid.border[at] !== 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
 function widthAt(grid: CellGrid, index: number): number {
 	const width = (grid.attrs[index] & ATTR.WidthMask) >>> ATTR.WidthShift;
 	return width === ATTR.WidthWide
-		? getStringWidth(decodeGrapheme(grid.cluster[index]))
+		? grid.clusterWidths.measure(decodeGrapheme(grid.cluster[index]))
 		: width;
 }
 
@@ -1199,14 +1248,17 @@ function encodeGrapheme(grapheme: string): number {
 	return CHAR_INTERNED | internGrapheme(grapheme);
 }
 
-function getGraphemeColumns(grapheme: string): number {
+function getGraphemeColumns(
+	grapheme: string,
+	clusterWidths: ClusterWidths,
+): number {
 	// Printable ASCII is the common case and always 1, so skip the tests
-	// getStringWidth starts with.
+	// measuring starts with.
 	const code = grapheme.charCodeAt(0);
 	if (grapheme.length === 1 && code >= 0x20 && code <= 0x7e) {
 		return 1;
 	}
-	return getStringWidth(grapheme);
+	return clusterWidths.measure(grapheme);
 }
 
 // Default-ignorable characters (Unicode §5.21) that ride along in the
@@ -1285,7 +1337,7 @@ export class CellContext {
 		}
 		let width = 0;
 		for (const grapheme of getGraphemes(text)) {
-			width += getStringWidth(grapheme);
+			width += this.grid.clusterWidths.measure(grapheme);
 		}
 		return {width};
 	}
@@ -1468,7 +1520,7 @@ export function drawText(
 			continue;
 		}
 
-		const width = getStringWidth(char);
+		const width = context.grid.clusterWidths.measure(char);
 
 		// A soft hyphen or a lone format character has no width and takes
 		// no cell. A cell holding one would send every walk over the row
@@ -1511,10 +1563,12 @@ export function drawGrid(
 ): void {
 	const grid = context.grid;
 	const fg = (fallback?.fg ?? 0) & COLOR_MASK;
+	const sameWidths = source.clusterWidths === grid.clusterWidths;
 	for (let row = 0; row < source.rows; row++) {
+		let covered = 0;
 		for (let col = 0; col < source.cols; col++) {
 			const from = row * source.cols + col;
-			if (source.cluster[from] === 0) {
+			if (col < covered || source.cluster[from] === 0) {
 				continue;
 			}
 			const index = getGuardedWriteIndex(context, y + row, x + col);
@@ -1522,8 +1576,14 @@ export function drawGrid(
 				continue;
 			}
 			const under = grid.cluster[index] !== 0 ? grid.bg[index] : 0;
-			setFrom(grid, index, source, from);
-			settleWide(grid, index, widthAt(grid, index));
+			if (sameWidths) {
+				setFrom(grid, index, source, from);
+			} else {
+				setMeasured(grid, index, source, from);
+			}
+			const width = widthAt(grid, index);
+			settleWide(grid, index, width);
+			covered = col + width;
 			if (grid.fg[index] === 0) {
 				grid.fg[index] = fg;
 			}
@@ -2191,7 +2251,12 @@ function probeDeferred(
 		run++;
 		output +=
 			writer.text(cluster).take() +
-			measurer.probeWidth(cluster, run, cell.col, getStringWidth(cluster));
+			measurer.probeWidth(
+				cluster,
+				run,
+				cell.col,
+				grid.clusterWidths.measure(cluster),
+			);
 	}
 	output += writer.carriageReturn().take();
 	return {output, row: cell.row, run: run + 1};
@@ -2530,6 +2595,7 @@ export class Framebuffer {
 	// Device pixels a CSS pixel, from the width of the reported cell.
 	pixelRatio: number | null;
 	writer: FrameWriter;
+	clusterWidths: ClusterWidths;
 	frameScroll: number;
 	dirty: boolean;
 	// Whether the next frame repaints every row, because something changed
@@ -2539,7 +2605,13 @@ export class Framebuffer {
 	// known to draw them.
 	graphics: KittyImages | null;
 
-	constructor(rows: number, cols: number, colorDepth: ColorDepth = "rgb") {
+	constructor(
+		rows: number,
+		cols: number,
+		colorDepth: ColorDepth = "rgb",
+		clusterWidths = TABLE_WIDTHS,
+	) {
+		this.clusterWidths = clusterWidths;
 		this.probesWaiting = false;
 		this.exchange = null;
 		this.prev = null;
@@ -2648,7 +2720,7 @@ export class Framebuffer {
 		const lines: string[] = [];
 		for (let top = 0; top < rows; top += STATIC_BAND_ROWS) {
 			const height = Math.min(STATIC_BAND_ROWS, rows - top);
-			const grid = new CellGrid(height, cols);
+			const grid = new CellGrid(height, cols, this.clusterWidths);
 			paint(new CellContext(grid, height, cols, -top));
 			for (let row = 0; row < height; row++) {
 				lines.push(getGridLine(grid, row, this.writer));
@@ -2974,7 +3046,7 @@ export function beginFrame(
 		// there is nothing to diff against. Print all of it.
 		let diff = framebuffer.diff;
 		if (diff === null || diff.rows !== frameRows || diff.cols !== cols) {
-			diff = new CellGrid(frameRows, cols);
+			diff = new CellGrid(frameRows, cols, framebuffer.clusterWidths);
 			framebuffer.diff = diff;
 		} else {
 			clearGrid(diff);
@@ -3478,7 +3550,7 @@ function takeGrid(screen: Framebuffer, rows: number, cols: number): CellGrid {
 		clearGrid(spare);
 		return spare;
 	}
-	return new CellGrid(rows, cols);
+	return new CellGrid(rows, cols, screen.clusterWidths);
 }
 
 function isProbingUseful(exchange: Exchange): boolean {
