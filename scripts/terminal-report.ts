@@ -28,7 +28,10 @@ import {
 	type Observation,
 	OBSERVATIONS,
 	QUERIES,
+	readWidths,
 	type Report,
+	startsUnclustered,
+	WIDTH_BYTES,
 } from "../terminals/queries.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -55,6 +58,18 @@ function save(report: Report): void {
 
 const today = new Date().toISOString().slice(0, 10);
 
+/** The widths a report keeps, asked with `ask`. */
+async function measureWidths(
+	answers: Record<string, string>,
+	ask: (bytes: string) => Promise<string>,
+): Promise<Pick<Report, "widths" | "clusterWidths">> {
+	const widths = readWidths(await ask(WIDTH_BYTES));
+	const clusterWidths = startsUnclustered(answers)
+		? readWidths(await ask(`\x1b[?2027h${WIDTH_BYTES}\x1b[?2027l`))
+		: undefined;
+	return {...(widths && {widths}), ...(clusterWidths && {clusterWidths})};
+}
+
 async function reportXterm(): Promise<Report> {
 	const terminal = new xtermPkg.Terminal({
 		cols: 80,
@@ -67,12 +82,16 @@ async function reportXterm(): Promise<Report> {
 		reply += data;
 	});
 	const answers: Record<string, string> = {};
-	for (const query of QUERIES) {
+	const ask = async (bytes: string) => {
 		reply = "";
-		await new Promise<void>((resolve) => terminal.write(query.bytes, resolve));
+		await new Promise<void>((resolve) => terminal.write(bytes, resolve));
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		answers[query.id] = reply;
+		return reply;
+	};
+	for (const query of QUERIES) {
+		answers[query.id] = await ask(query.bytes);
 	}
+	const widths = await measureWidths(answers, ask);
 
 	terminal.dispose();
 	return {
@@ -81,6 +100,7 @@ async function reportXterm(): Promise<Report> {
 		how: "Headless, in process",
 		date: today,
 		answers,
+		...widths,
 	};
 }
 
@@ -216,10 +236,12 @@ async function reportThisTerminal(
 	process.stdout.write("\x1b[?1049h");
 	const answers: Record<string, string> = {};
 	const observed: Record<string, boolean> = {};
+	let widths: Pick<Report, "widths" | "clusterWidths">;
 	try {
 		for (const query of QUERIES) {
 			answers[query.id] = await ask(query.bytes);
 		}
+		widths = await measureWidths(answers, ask);
 		process.stdout.write("\x1b[?1049l");
 		if (observer !== undefined) {
 			for (const observation of OBSERVATIONS) {
@@ -251,6 +273,7 @@ async function reportThisTerminal(
 		how: `In the terminal, on ${process.platform}`,
 		date: today,
 		answers,
+		...widths,
 		...((watch || observer !== undefined) && {observed}),
 	};
 }

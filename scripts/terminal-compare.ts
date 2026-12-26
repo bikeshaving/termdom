@@ -112,6 +112,12 @@ function normal(report: Report): Record<string, string> {
 	for (const [id, saw] of Object.entries(report.observed ?? {})) {
 		answers[`observed ${id}`] = saw ? "seen" : "not seen";
 	}
+	for (const [id, width] of Object.entries(report.widths ?? {})) {
+		answers[`width of ${id}`] = String(width);
+	}
+	for (const [id, width] of Object.entries(report.clusterWidths ?? {})) {
+		answers[`width of ${id} in mode 2027`] = String(width);
+	}
 	return answers;
 }
 
