@@ -25,7 +25,11 @@ import {
 	queriesFor,
 	spell,
 } from "../../../terminals/matrix.ts";
-import {QUERIES, type Report} from "../../../terminals/queries.ts";
+import {
+	QUERIES,
+	type Report,
+	WIDTH_CASES,
+} from "../../../terminals/queries.ts";
 import {
 	type History,
 	asHistory,
@@ -54,6 +58,7 @@ import {
 const REFERENCE = "/reference/";
 const WEB = "/reference/web/";
 const BASE = "/reference/terminals/";
+const WIDTHS = `${BASE}character-widths/`;
 
 function featureURL(feature: Feature): string {
 	return `${BASE}${feature.slug}/`;
@@ -68,6 +73,7 @@ export function referenceURLs(): string[] {
 		REFERENCE,
 		WEB,
 		BASE,
+		WIDTHS,
 		...NOTATION.map(notationURL),
 		...FEATURES.map(featureURL),
 	];
@@ -108,6 +114,7 @@ function sidebarDocs(compatibility: string): DocInfo[] {
 			entry(`${WEB}#${anchor(heading)}`, heading, "Web platform"),
 		),
 		entry(BASE, "All sequences", "Terminal sequences"),
+		entry(WIDTHS, "Character widths", "Terminal sequences"),
 		...NOTATION.map((notation) =>
 			entry(notationURL(notation), notation.written, "Notation"),
 		),
@@ -500,6 +507,9 @@ function overview(
 						]),
 					),
 				].join("\n"),
+		"",
+		`How many cells each terminal gives emoji, accents and other text`,
+		`they disagree about is under [character widths](${WIDTHS}).`,
 		"",
 		"## Reports",
 		"",
@@ -906,6 +916,86 @@ function notationPage(
 	return lines.join("\n");
 }
 
+/** One terminal's width for a case, and in mode 2027 where that differs. */
+function width(report: Report, id: string): string {
+	const plain = report.widths?.[id];
+	const clustered = report.clusterWidths?.[id];
+	if (plain === undefined) {
+		return "?";
+	}
+	return clustered === undefined || clustered === plain
+		? String(plain)
+		: `${plain}, ${clustered} in mode 2027`;
+}
+
+function codePoints(text: string): string {
+	return Array.from(
+		text,
+		(char) =>
+			`U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`,
+	).join(" ");
+}
+
+function widthsPage(reports: Report[]): string {
+	const groups = byTerminal(
+		reports.filter((report) => report.widths !== undefined),
+	);
+	const changes = groups.flatMap(({terminal, reports}) =>
+		WIDTH_CASES.flatMap(({id, name}) => {
+			const steps = reports.map((report) => ({
+				version: report.version,
+				text: width(report, id),
+			})).filter(({text}, index, all) => text !== all[index - 1]?.text);
+			return steps.length < 2
+				? []
+				: [
+					`- ${terminal}, ${name}: ${steps.map(({version, text}) => `${text} (${version})`).join(" · ")}`,
+				];
+		}),
+	);
+	return [
+		"How many cells a terminal moves its cursor for a piece of text. A",
+		"program that lays out text has to know, and terminals disagree. Each",
+		"row is one kind of text they disagree about, except the ideograph,",
+		"which every terminal should draw in two.",
+		"",
+		"Each was written at the start of a row, and the terminal was asked",
+		"where its cursor was, with `CSI 6 n`. The number is how far the cursor",
+		"moved, which is not always how wide the font drew it. Where",
+		`[mode 2027](${BASE}decset-2027/) changes the answer, both are given.`,
+		"",
+		...(groups.length === 0
+			? ["No terminal has been measured yet."]
+			: [
+				"## Newest versions",
+				"",
+				table(
+					[
+						"Text",
+						...groups.map(
+							({terminal, reports}) => `${terminal} ${reports.at(-1)!.version}`,
+						),
+					],
+					WIDTH_CASES.map(({id, name, text}) => [
+						`${name} (${codePoints(text)})`,
+						...groups.map(({reports}) => width(reports.at(-1)!, id)),
+					]),
+				),
+			]),
+		...(changes.length === 0
+			? []
+			: [
+				"",
+				"## Changes between versions",
+				"",
+				"The width in each version measured where it became different from",
+				"the version measured before it.",
+				"",
+				...changes,
+			]),
+	].join("\n");
+}
+
 function plain(markdown: string): string {
 	return markdown.replace(/`/g, "");
 }
@@ -1034,7 +1124,30 @@ async function NotationView({url, notation}: {url: string; notation: Notation}) 
 	`;
 }
 
+async function WidthsView({url}: {url: string}) {
+	const [reports, compatibility] = await Promise.all([
+		readReports(),
+		readCompatibility(),
+	]);
+	return jsx`
+		<${Root}
+			title="Character widths | Terminal reference | TermDOM"
+			url=${url}
+			description="How many cells each terminal gives emoji, keycaps, flags, accents and other text terminals disagree about, measured."
+		>
+			<${Sidebar} docs=${sidebarDocs(compatibility)} url=${url} title="Reference" />
+			<${Main}>
+				<h1>Character widths</h1>
+				<${Marked} markdown=${widthsPage(reports)} components=${components} />
+			<//Main>
+		<//Root>
+	`;
+}
+
 export async function TerminalView({url}: {url: string}) {
+	if (url === WIDTHS) {
+		return WidthsView({url});
+	}
 	const notation = NOTATION.find((notation) => notationURL(notation) === url);
 	if (notation !== undefined) {
 		return NotationView({url, notation});

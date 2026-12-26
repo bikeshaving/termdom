@@ -73,6 +73,79 @@ export const QUERIES: Query[] = [
 ];
 
 /**
+ * Text that terminals give different widths, one case of each kind, and
+ * an ideograph that every terminal should draw in two cells.
+ */
+export interface WidthCase {
+	id: string;
+	name: string;
+	text: string;
+}
+
+export const WIDTH_CASES: WidthCase[] = [
+	{id: "ideograph", name: "CJK ideograph", text: "\u6f22"},
+	{id: "emoji", name: "Emoji", text: "\u26c5"},
+	{id: "newEmoji", name: "Emoji from Unicode 16", text: "\u{1fae9}"},
+	{id: "emojiStyle", name: "Symbol with U+FE0F", text: "\u2600\ufe0f"},
+	{id: "textStyle", name: "Emoji with U+FE0E", text: "\u26c5\ufe0e"},
+	{id: "keycap", name: "Keycap", text: "1\ufe0f\u20e3"},
+	{id: "skinTone", name: "Emoji with a skin tone", text: "\u{1f44d}\u{1f3fd}"},
+	{
+		id: "family",
+		name: "Emoji joined with U+200D",
+		text: "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}",
+	},
+	{id: "flag", name: "Flag", text: "\u{1f1fa}\u{1f1f8}"},
+	{id: "halfFlag", name: "Half of a flag", text: "\u{1f1fa}"},
+	{
+		id: "tagFlag",
+		name: "Flag of England, spelled with tags",
+		text:
+			"\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+	},
+	{id: "accented", name: "Precomposed accent", text: "\u00e9"},
+	{id: "combining", name: "Combining accent", text: "e\u0301"},
+	{id: "mathSymbol", name: "Math symbol", text: "\u221a"},
+	{id: "boxDrawing", name: "Box drawing", text: "\u2500"},
+	{id: "circled", name: "Circled digit", text: "\u2460"},
+	{id: "powerline", name: "Powerline glyph", text: "\ue0b0"},
+	{id: "jamo", name: "Hangul from jamo", text: "\u1112\u1161\u11ab"},
+	{id: "halfwidthKana", name: "Halfwidth kana, voiced", text: "\uff76\uff9e"},
+	{
+		id: "devanagari",
+		name: "Devanagari conjunct",
+		text: "\u0915\u094d\u0937\u093f",
+	},
+	{id: "thai", name: "Thai with SARA AM", text: "\u0e01\u0e33"},
+	{id: "arabic", name: "Arabic lam and alef", text: "\u0644\u0627"},
+	{id: "longDash", name: "Three-em dash", text: "\u2e3b"},
+	{id: "softHyphen", name: "Soft hyphen", text: "\u00ad"},
+	{id: "zeroWidthSpace", name: "Zero width space", text: "\u200b"},
+];
+
+/**
+ * Writes each case at the start of a row and asks where the cursor is
+ * after it, then clears the row.
+ */
+export const WIDTH_BYTES = `${WIDTH_CASES.map(({text}) => `\r\x1b[K${text}\x1b[6n`).join("")}\r\x1b[K`;
+
+/** The cells the cursor moved for each case, or undefined for lost replies. */
+export function readWidths(reply: string): Record<string, number> | undefined {
+	const columns = [...reply.matchAll(/\x1b\[\d+;(\d+)R/g)];
+	if (columns.length !== WIDTH_CASES.length) {
+		return undefined;
+	}
+	return Object.fromEntries(
+		WIDTH_CASES.map(({id}, index) => [id, Number(columns[index][1]) - 1]),
+	);
+}
+
+/** Whether a terminal knows mode 2027 and starts with it off. */
+export function startsUnclustered(answers: Record<string, string>): boolean {
+	return (answers.mode2027 ?? "").includes(";2$y");
+}
+
+/**
  * What no query settles, so a person watches for it. `does` is written,
  * and then either the person says whether they saw `see`, or they press
  * `press` and the bytes that arrive are held against `sent`.
@@ -129,6 +202,10 @@ export interface Report {
 	how: string;
 	date: string;
 	answers: Record<string, string>;
+	// The cells each of WIDTH_CASES takes, as the terminal starts, and with
+	// mode 2027 on where it starts with it off.
+	widths?: Record<string, number>;
+	clusterWidths?: Record<string, number>;
 	// What the person running it saw, by observation.
 	observed?: Record<string, boolean>;
 	// The lab's row that made it, and the questions it was asked.

@@ -13,6 +13,9 @@ rather than typed in, and the release each feature arrived in, which
   terminal (an empty DA1 answer means it did not).
 - `observe.ts`: on a runner, watches for what a person would: the window
   title, the cursor colour, the clipboard, and the bytes Shift+Enter sends.
+- `WIDTH_CASES` in `../queries.ts`: text terminals give different widths,
+  one case of each kind. A report keeps the cells the cursor moved for
+  each, and again with mode 2027 on where the terminal starts with it off.
 - `exceptions.json`: measurements that contradict the history for a known
   reason, such as tmux run with no outer terminal. They are printed with
   the reason, not hidden. `needs` names the setting that turns a feature
