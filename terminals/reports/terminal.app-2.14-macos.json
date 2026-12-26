@@ -2,7 +2,7 @@
 	"terminal": "Terminal.app",
 	"version": "2.14",
 	"how": "In Terminal.app 2.14, on macOS 15.8.3 (GitHub Actions)",
-	"date": "2026-12-15",
+	"date": "2026-12-26",
 	"answers": {
 		"da1": "\u001b[?1;2c",
 		"cpr": "\u001b[1;1R",
@@ -15,6 +15,7 @@
 		"tcapRGB": "",
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
+		"kittyVirtualPlacement": "\u001b[1;1R\u001b[1;69R",
 		"overline": "",
 		"cursorStyle": "",
 		"standardMode8": "",
@@ -27,11 +28,38 @@
 		"mode2026": "",
 		"mode2027": ""
 	},
+	"widths": {
+		"ideograph": 2,
+		"emoji": 2,
+		"newEmoji": 2,
+		"emojiStyle": 1,
+		"textStyle": 2,
+		"keycap": 2,
+		"skinTone": 4,
+		"family": 8,
+		"flag": 2,
+		"halfFlag": 1,
+		"tagFlag": 8,
+		"accented": 1,
+		"combining": 1,
+		"mathSymbol": 1,
+		"boxDrawing": 1,
+		"circled": 1,
+		"powerline": 1,
+		"jamo": 2,
+		"halfwidthKana": 2,
+		"devanagari": 3,
+		"thai": 2,
+		"arabic": 2,
+		"longDash": 1,
+		"softHyphen": 1,
+		"zeroWidthSpace": 1
+	},
 	"observed": {
 		"title": true,
 		"clipboard": false,
 		"modifyOtherKeys": false
 	},
 	"row": "terminal-app-macos-15-macos-15",
-	"asked": "cb9ee134f687"
+	"asked": "9443e27567ac"
 }

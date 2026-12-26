@@ -2,7 +2,7 @@
 	"terminal": "Windows Terminal",
 	"version": "1.24.12741.0",
 	"how": "In Windows Terminal 1.24.12741.0, from its release binary, on Windows 10.0.26100 (GitHub Actions)",
-	"date": "2026-12-11",
+	"date": "2026-12-26",
 	"answers": {
 		"da1": "\u001b[?61;4;6;7;14;21;22;23;24;28;32;42;52c",
 		"cpr": "\u001b[1;1R",
@@ -15,7 +15,9 @@
 		"tcapRGB": "",
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
+		"kittyVirtualPlacement": "\u001b[1;1R\u001b[1;1R",
 		"overline": "\u001bP1$r0;53m\u001b\\",
+		"cursorStyle": "\u001bP1$r4 q\u001b\\",
 		"standardMode8": "\u001b[8;0$y",
 		"mode1002": "\u001b[?1002;2$y",
 		"mode1003": "\u001b[?1003;2$y",
@@ -26,6 +28,33 @@
 		"mode2026": "\u001b[?2026;2$y",
 		"mode2027": "\u001b[?2027;3$y"
 	},
+	"widths": {
+		"ideograph": 2,
+		"emoji": 2,
+		"newEmoji": 2,
+		"emojiStyle": 2,
+		"textStyle": 2,
+		"keycap": 2,
+		"skinTone": 2,
+		"family": 2,
+		"flag": 2,
+		"halfFlag": 1,
+		"tagFlag": 2,
+		"accented": 1,
+		"combining": 1,
+		"mathSymbol": 1,
+		"boxDrawing": 1,
+		"circled": 1,
+		"powerline": 1,
+		"jamo": 2,
+		"halfwidthKana": 2,
+		"devanagari": 2,
+		"thai": 2,
+		"arabic": 2,
+		"longDash": 1,
+		"softHyphen": 1,
+		"zeroWidthSpace": 1
+	},
 	"row": "windows-terminal-1.24.12741.0-windows-2025",
-	"asked": "d27f6788fd9f"
+	"asked": "9443e27567ac"
 }
