@@ -2,7 +2,7 @@
 	"terminal": "Alacritty",
 	"version": "0.12.3",
 	"how": "In Alacritty 0.12.3, from its release binary, on macOS 15.8.3 (GitHub Actions)",
-	"date": "2026-12-11",
+	"date": "2026-12-26",
 	"answers": {
 		"da1": "\u001b[?6c",
 		"cpr": "\u001b[1;1R",
@@ -15,7 +15,9 @@
 		"tcapRGB": "",
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
+		"kittyVirtualPlacement": "\u001b[1;1R\u001b[1;1R",
 		"overline": "",
+		"cursorStyle": "",
 		"standardMode8": "",
 		"mode1002": "",
 		"mode1003": "",
@@ -26,11 +28,38 @@
 		"mode2026": "",
 		"mode2027": ""
 	},
+	"widths": {
+		"ideograph": 2,
+		"emoji": 2,
+		"newEmoji": 1,
+		"emojiStyle": 1,
+		"textStyle": 2,
+		"keycap": 1,
+		"skinTone": 4,
+		"family": 6,
+		"flag": 2,
+		"halfFlag": 1,
+		"tagFlag": 2,
+		"accented": 1,
+		"combining": 1,
+		"mathSymbol": 1,
+		"boxDrawing": 1,
+		"circled": 1,
+		"powerline": 1,
+		"jamo": 2,
+		"halfwidthKana": 2,
+		"devanagari": 3,
+		"thai": 2,
+		"arabic": 2,
+		"longDash": 1,
+		"softHyphen": 1,
+		"zeroWidthSpace": 0
+	},
 	"observed": {
 		"title": true,
 		"clipboard": true,
 		"modifyOtherKeys": false
 	},
 	"row": "alacritty-0.12.3-macos-15",
-	"asked": "d27f6788fd9f"
+	"asked": "9443e27567ac"
 }

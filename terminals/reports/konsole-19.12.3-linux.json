@@ -2,7 +2,7 @@
 	"terminal": "Konsole",
 	"version": "19.12.3",
 	"how": "In Konsole 19.12.3, from the distribution's package, under Xvfb, in a ubuntu:20.04 container (GitHub Actions)",
-	"date": "2026-12-14",
+	"date": "2026-12-26",
 	"answers": {
 		"da1": "\u001b[?1;2c",
 		"cpr": "\u001b[1;1R",
@@ -15,6 +15,7 @@
 		"tcapRGB": "",
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
+		"kittyVirtualPlacement": "\u001b[1;1R\u001b[1;69R",
 		"overline": "",
 		"cursorStyle": "",
 		"standardMode8": "",
@@ -27,11 +28,38 @@
 		"mode2026": "",
 		"mode2027": ""
 	},
+	"widths": {
+		"ideograph": 2,
+		"emoji": 2,
+		"newEmoji": 1,
+		"emojiStyle": 1,
+		"textStyle": 2,
+		"keycap": 1,
+		"skinTone": 4,
+		"family": 6,
+		"flag": 4,
+		"halfFlag": 2,
+		"tagFlag": 2,
+		"accented": 1,
+		"combining": 1,
+		"mathSymbol": 1,
+		"boxDrawing": 1,
+		"circled": 1,
+		"powerline": 1,
+		"jamo": 4,
+		"halfwidthKana": 2,
+		"devanagari": 3,
+		"thai": 2,
+		"arabic": 2,
+		"longDash": 1,
+		"softHyphen": 1,
+		"zeroWidthSpace": 0
+	},
 	"observed": {
 		"title": false,
 		"clipboard": false,
 		"modifyOtherKeys": false
 	},
 	"row": "konsole-19.12.3-ubuntu-20.04",
-	"asked": "cb9ee134f687"
+	"asked": "9443e27567ac"
 }

@@ -241,7 +241,7 @@ export const TERMINALS: Terminal[] = [
 		display: "desktop",
 		install: {
 			release:
-				"fetch $URL $LAB/wt.zip && unzip -q $LAB/wt.zip -d $LAB/wt && " +
+				"fetch $URL $LAB/wt.zip && mkdir $LAB/wt && /c/Windows/System32/tar.exe -xf $LAB/wt.zip -C $LAB/wt && " +
 				'mv "$(dirname "$(find $LAB/wt -name WindowsTerminal.exe | head -n 1)")" $LAB/wt-app && touch $LAB/wt-app/.portable',
 		},
 		version: "echo $VERSION",

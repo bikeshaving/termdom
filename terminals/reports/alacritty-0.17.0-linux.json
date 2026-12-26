@@ -2,7 +2,7 @@
 	"terminal": "Alacritty",
 	"version": "0.17.0",
 	"how": "In Alacritty 0.17.0, from the distribution's package, under Xvfb, in a archlinux:latest container (GitHub Actions)",
-	"date": "2026-12-14",
+	"date": "2026-12-26",
 	"answers": {
 		"da1": "\u001b[?6c",
 		"cpr": "\u001b[1;1R",
@@ -15,6 +15,7 @@
 		"tcapRGB": "",
 		"kittyGraphics": "",
 		"kittyPlaceholders": "",
+		"kittyVirtualPlacement": "\u001b[1;1R\u001b[1;1R",
 		"overline": "",
 		"cursorStyle": "",
 		"standardMode8": "\u001b[8;0$y",
@@ -27,11 +28,38 @@
 		"mode2026": "\u001b[?2026;2$y",
 		"mode2027": "\u001b[?2027;0$y"
 	},
+	"widths": {
+		"ideograph": 2,
+		"emoji": 2,
+		"newEmoji": 2,
+		"emojiStyle": 1,
+		"textStyle": 2,
+		"keycap": 1,
+		"skinTone": 4,
+		"family": 6,
+		"flag": 2,
+		"halfFlag": 1,
+		"tagFlag": 2,
+		"accented": 1,
+		"combining": 1,
+		"mathSymbol": 1,
+		"boxDrawing": 1,
+		"circled": 1,
+		"powerline": 1,
+		"jamo": 2,
+		"halfwidthKana": 1,
+		"devanagari": 3,
+		"thai": 2,
+		"arabic": 2,
+		"longDash": 1,
+		"softHyphen": 0,
+		"zeroWidthSpace": 0
+	},
 	"observed": {
 		"title": true,
 		"clipboard": false,
 		"modifyOtherKeys": false
 	},
 	"row": "alacritty-0.17.0-archlinux-latest",
-	"asked": "cb9ee134f687"
+	"asked": "9443e27567ac"
 }

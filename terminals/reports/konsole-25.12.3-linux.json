@@ -2,7 +2,7 @@
 	"terminal": "Konsole",
 	"version": "25.12.3",
 	"how": "In Konsole 25.12.3, from the distribution's package, under Xvfb, in a ubuntu:26.04 container (GitHub Actions)",
-	"date": "2026-12-14",
+	"date": "2026-12-26",
 	"answers": {
 		"da1": "\u001b[?62;1;4c",
 		"cpr": "\u001b[1;1R",
@@ -15,6 +15,7 @@
 		"tcapRGB": "",
 		"kittyGraphics": "\u001b_Gi=31;OK\u001b\\",
 		"kittyPlaceholders": "\u001b_Gi=32;OK\u001b\\",
+		"kittyVirtualPlacement": "\u001b[1;1R\u001b_Gi=16777214;OK\u001b\\\u001b[1;4R",
 		"overline": "",
 		"cursorStyle": "",
 		"standardMode8": "",
@@ -27,11 +28,38 @@
 		"mode2026": "",
 		"mode2027": ""
 	},
+	"widths": {
+		"ideograph": 2,
+		"emoji": 2,
+		"newEmoji": 1,
+		"emojiStyle": 2,
+		"textStyle": 2,
+		"keycap": 2,
+		"skinTone": 2,
+		"family": 2,
+		"flag": 2,
+		"halfFlag": 2,
+		"tagFlag": 2,
+		"accented": 1,
+		"combining": 1,
+		"mathSymbol": 1,
+		"boxDrawing": 1,
+		"circled": 1,
+		"powerline": 1,
+		"jamo": 2,
+		"halfwidthKana": 2,
+		"devanagari": 3,
+		"thai": 2,
+		"arabic": 2,
+		"longDash": 1,
+		"softHyphen": 1,
+		"zeroWidthSpace": 0
+	},
 	"observed": {
 		"title": false,
 		"clipboard": true,
 		"modifyOtherKeys": false
 	},
 	"row": "konsole-25.12.3-ubuntu-26.04",
-	"asked": "cb9ee134f687"
+	"asked": "9443e27567ac"
 }
