@@ -804,8 +804,8 @@ export class CellGrid {
 		grapheme: string,
 		style?: CellStyle,
 		background?: number,
+		width = getGraphemeColumns(grapheme, this.clusterWidths),
 	): void {
-		const width = getGraphemeColumns(grapheme, this.clusterWidths);
 		this.cluster[index] = encodeGrapheme(grapheme);
 		this.fg[index] = (style?.fg ?? 0) & COLOR_MASK;
 		this.bg[index] = background !== undefined
@@ -1543,6 +1543,22 @@ export function drawText(
 	}
 }
 
+/** One character at (x, y), in the `width` cells it already has there. */
+export function drawCharacter(
+	context: CellContext,
+	text: string,
+	x: number,
+	y: number,
+	width: number,
+	style: CellStyle,
+): void {
+	const index = getGuardedWriteIndex(context, y, x);
+	const char = getGraphemes(text)[0];
+	if (index >= 0 && !isUnwritable(char.codePointAt(0)!)) {
+		context.grid.setCell(index, getCellText(char), style, undefined, width);
+	}
+}
+
 // The most rows renderANSI() writes, far past any page meant to be read
 // in a terminal, and the rows it paints at a time.
 const MAX_STATIC_ROWS = 100000;
@@ -1552,7 +1568,8 @@ const STATIC_BAND_ROWS = 1000;
  * Another grid's cells with its top left at (x, y). An empty cell
  * leaves what is under it, one with no background takes the
  * background under it, and one in the default foreground takes
- * `fallback.fg`.
+ * `fallback.fg`. A glyph narrower here than in its own grid leaves
+ * blanks in its colors.
  */
 export function drawGrid(
 	context: CellContext,
@@ -1584,6 +1601,17 @@ export function drawGrid(
 			const width = widthAt(grid, index);
 			settleWide(grid, index, width);
 			covered = col + width;
+			const end = col + widthAt(source, from);
+			for (let left = covered; left < end; left++) {
+				const blank = getGuardedWriteIndex(context, y + row, x + left);
+				if (blank >= 0) {
+					const below = grid.cluster[blank] !== 0 ? grid.bg[blank] : 0;
+					setBlank(grid, blank);
+					grid.fg[blank] = source.fg[from] || fg;
+					grid.bg[blank] = source.bg[from] || below;
+					grid.attrs[blank] |= source.attrs[from] & ~ATTR.WidthMask;
+				}
+			}
 			if (grid.fg[index] === 0) {
 				grid.fg[index] = fg;
 			}

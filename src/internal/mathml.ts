@@ -602,9 +602,14 @@ function blankRow(width: number): MathCell[] {
 	return row;
 }
 
-// Text the engine draws itself, which it counts a cell a character.
-export function createTextBox(text: string, style: CellStyle | null): MathBox {
-	return createSourcedBox(unsourced(text), style, TABLE_WIDTHS);
+// Text the engine draws itself. Only ASCII may leave out the terminal's
+// widths: it may draw a radical sign or a rule over two cells.
+export function createTextBox(
+	text: string,
+	style: CellStyle | null,
+	clusterWidths = TABLE_WIDTHS,
+): MathBox {
+	return createSourcedBox(unsourced(text), style, clusterWidths);
 }
 
 function unsourced(text: string): SourcedChar[] {
@@ -1058,7 +1063,12 @@ function getLargeOperatorRows(
 	const rows = buildVerticalGlyph(text, height, baseline, context.overline);
 	return rows === null
 		? null
-		: createRowsBox(rows, baseline, getTokenStyle(element, null));
+		: createRowsBox(
+			rows,
+			baseline,
+			getTokenStyle(element, null),
+			context.clusterWidths,
+		);
 }
 
 // The middle row, or the upper of the two middle rows: beside a drawn
@@ -1592,23 +1602,33 @@ function layoutStretchedOperator(
 	if (rows === null) {
 		return layoutTextToken(element, operator.text, context);
 	}
-	return createRowsBox(rows, baseline, getTokenStyle(element, null));
+	return createRowsBox(
+		rows,
+		baseline,
+		getTokenStyle(element, null),
+		context.clusterWidths,
+	);
 }
 
 function createRowsBox(
 	rows: Array<string | GlyphRow>,
 	baseline: number,
 	style: CellStyle | null,
+	clusterWidths: ClusterWidths,
 ): MathBox {
 	let box: MathBox | null = null;
 	for (const row of rows) {
 		const line = typeof row === "string"
-			? createTextBox(row, style)
-			: createTextBox(row.text, {
-				...style,
-				...(row.underline ? {underline: true} : {}),
-				...(row.overline ? {overline: true} : {}),
-			});
+			? createTextBox(row, style, clusterWidths)
+			: createTextBox(
+				row.text,
+				{
+					...style,
+					...(row.underline ? {underline: true} : {}),
+					...(row.overline ? {overline: true} : {}),
+				},
+				clusterWidths,
+			);
 		box = box === null ? line : stack(box, line, "left", 0);
 	}
 	return {...box!, baseline};
@@ -1688,7 +1708,7 @@ function layoutRadical(element: Element, context: MathContext): MathBox {
 			beside(createTextBox("(", null), radicand),
 			createTextBox(")", null),
 		);
-		const sign = createTextBox("√", null);
+		const sign = createTextBox("√", null, context.clusterWidths);
 		if (index === null) {
 			return beside(sign, body);
 		}
@@ -1713,7 +1733,12 @@ function layoutRadical(element: Element, context: MathContext): MathBox {
 	for (let row = 0; row < height; row++) {
 		rows.push(row === height - 1 ? RADICAL_FOOT : RADICAL_STEM);
 	}
-	const column = createRowsBox(rows, radicand.baseline, null);
+	const column = createRowsBox(
+		rows,
+		radicand.baseline,
+		null,
+		context.clusterWidths,
+	);
 	const body = beside(column, radicand);
 	// An overline along the radicand's top row needs no row of its own.
 	let result: MathBox;
@@ -1829,6 +1854,7 @@ function layoutUnderOver(element: Element, context: MathContext): MathBox {
 		children[0],
 		result,
 		Math.max(over?.width ?? 0, under?.width ?? 0),
+		context.clusterWidths,
 	);
 	if (over !== null) {
 		result = attachUnderOver(result, over, "over");
@@ -1843,6 +1869,7 @@ function stretchAcross(
 	node: Node | undefined,
 	base: MathBox,
 	width: number,
+	clusterWidths: ClusterWidths,
 ): MathBox {
 	if (node === undefined || !isOperatorElement(node)) {
 		return base;
@@ -1867,6 +1894,7 @@ function stretchAcross(
 	return createTextBox(
 		buildHorizontalGlyph(text, target)!,
 		getTokenStyle(element, null),
+		clusterWidths,
 	);
 }
 
@@ -1930,6 +1958,7 @@ function layoutUnderOverScript(
 		? createTextBox(
 			buildHorizontalGlyph(operator!.text, base.width)!,
 			getTokenStyle(node as Element, null),
+			context.clusterWidths,
 		)
 		: layoutNode(node, context);
 }
@@ -2392,7 +2421,7 @@ function layoutFraction(element: Element, context: MathContext): MathBox {
 	// leaves the row empty.
 	const bar = thickness === 0
 		? createEmptyBox(width)
-		: createTextBox("─".repeat(width), null);
+		: createTextBox("─".repeat(width), null, context.clusterWidths);
 	const barred = stack(top, bar, "left", top.height);
 	return stack(barred, bottom, "left", barred.baseline);
 }
@@ -2508,19 +2537,23 @@ function frameBox(
 	box: MathBox,
 	lines: BoxLines,
 	style: CellStyle | null,
+	clusterWidths: ClusterWidths,
 ): MathBox {
 	const top = createTextBox(
 		lines.topLeft + lines.horizontal.repeat(box.width) + lines.topRight,
 		style,
+		clusterWidths,
 	);
 	const bottom = createTextBox(
 		lines.bottomLeft + lines.horizontal.repeat(box.width) + lines.bottomRight,
 		style,
+		clusterWidths,
 	);
 	const side = createRowsBox(
 		new Array<string>(box.height).fill(lines.vertical),
 		box.baseline,
 		style,
+		clusterWidths,
 	);
 	const body = beside(beside(side, box), side);
 	return stack(stack(top, body, "left", 0), bottom, "left", body.baseline + 1);
@@ -2704,11 +2737,16 @@ function layoutTable(element: Element, context: MathContext): MathBox {
 		for (let x = 0; x < width; x++) {
 			text += ruleColumns.includes(x) ? lines.cross : lines.horizontal;
 		}
-		return createTextBox(text, null);
+		return createTextBox(text, null, context.clusterWidths);
 	};
 	let result: MathBox | null = null;
 	rowBoxes.forEach((rowBox, index) => {
-		const ruled = drawVerticalRules(rowBox, ruleColumns, lines);
+		const ruled = drawVerticalRules(
+			rowBox,
+			ruleColumns,
+			lines,
+			context.clusterWidths,
+		);
 		if (result === null) {
 			result = ruled;
 			return;
@@ -2725,7 +2763,7 @@ function layoutTable(element: Element, context: MathContext): MathBox {
 	});
 	let table = result!;
 	if (framed) {
-		table = frameTable(table, ruleColumns, lines);
+		table = frameTable(table, ruleColumns, lines, context.clusterWidths);
 	}
 	const align = getAttributeValue(element, "align")?.trim().toLowerCase();
 	const baseline = align === "top"
@@ -2757,11 +2795,12 @@ function drawVerticalRules(
 	row: MathBox,
 	columns: number[],
 	lines: BoxLines,
+	clusterWidths: ClusterWidths,
 ): MathBox {
 	if (columns.length === 0) {
 		return row;
 	}
-	const rule = createTextBox(lines.vertical, null);
+	const rule = createTextBox(lines.vertical, null, clusterWidths);
 	let result = row;
 	for (const x of columns) {
 		for (let y = 0; y < row.height; y++) {
@@ -2775,26 +2814,33 @@ function frameTable(
 	table: MathBox,
 	columns: number[],
 	lines: BoxLines,
+	clusterWidths: ClusterWidths,
 ): MathBox {
 	const edge = (join: string, left: string, right: string): MathBox => {
 		let text = left;
 		for (let x = 0; x < table.width; x++) {
 			text += columns.includes(x) ? join : lines.horizontal;
 		}
-		return createTextBox(text + right, null);
+		return createTextBox(text + right, null, clusterWidths);
 	};
 	const side = createRowsBox(
 		new Array<string>(table.height).fill(lines.vertical),
 		table.baseline,
 		null,
+		clusterWidths,
 	);
 	let body = beside(beside(side, table), side);
 	for (let y = 0; y < table.height; y++) {
 		if (table.cells[y][0]?.text === lines.horizontal) {
-			body = overlay(body, createTextBox(lines.leftJoin, null), 0, y);
 			body = overlay(
 				body,
-				createTextBox(lines.rightJoin, null),
+				createTextBox(lines.leftJoin, null, clusterWidths),
+				0,
+				y,
+			);
+			body = overlay(
+				body,
+				createTextBox(lines.rightJoin, null, clusterWidths),
 				table.width + 1,
 				y,
 			);
@@ -2880,5 +2926,5 @@ function layoutError(element: Element, context: MathContext): MathBox {
 			),
 		};
 	}
-	return frameBox(box, BOX_LINES, red);
+	return frameBox(box, BOX_LINES, red, context.clusterWidths);
 }

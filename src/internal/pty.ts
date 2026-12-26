@@ -17,6 +17,7 @@ import {
 	CellGrid,
 	type CellStyle,
 	clearGrid,
+	drawCharacter,
 	drawText,
 } from "./framebuffer.ts";
 import type {GridImage} from "./images.ts";
@@ -1289,7 +1290,14 @@ function drawScreen(
 			}
 			const chars = line.attrs[col] & INVISIBLE ? "" : line.chars[col];
 			if (!isBlank(chars, style)) {
-				drawText(cells, chars === "" ? " " : chars, col, row, style);
+				drawCharacter(
+					cells,
+					chars === "" ? " " : chars,
+					col,
+					row,
+					line.widths[col],
+					style,
+				);
 			}
 		}
 	}
