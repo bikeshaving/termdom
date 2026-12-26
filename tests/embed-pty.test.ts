@@ -1451,6 +1451,36 @@ test("a program's screen keeps its widths when the page measures its own termina
 	await dom.dispose();
 });
 
+test("a glyph the page's terminal draws narrow keeps the last column", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, terminal, document} = await mount(
+		`<embed type="application/x-pty" src="sh" width="5" height="1">`,
+		spawn,
+	);
+	getClusterWidths(document).record("\u26c5", 1);
+	children[0].options.onData("abcd\u26c5");
+	await nextFrame(dom);
+	expect(rowText(terminal, 0)).toBe("abcd\u26c5");
+	await dom.dispose();
+});
+
+test("a glyph drawn narrower than its cells leaves no gap in the background", async () => {
+	const sun = "\u2600\ufe0f";
+	for (const mode of ["\x1b[?2027h", ""]) {
+		const {spawn, children} = fakeSpawner();
+		const {dom, terminal, document} = await mount(
+			`<embed type="application/x-pty" src="sh" width="5" height="1">`,
+			spawn,
+		);
+		getClusterWidths(document).record(sun, 1);
+		const written = captureRawOutput(terminal);
+		children[0].options.onData(`${mode}\x1b[44m${sun}ab `);
+		await nextFrame(dom);
+		expect(written().replaceAll("\x1b[6n", "")).toContain(`${sun} ab `);
+		await dom.dispose();
+	}
+});
+
 test("a paste goes to a focused program, bracketed when it asks", async () => {
 	const {spawn, children} = fakeSpawner();
 	const {dom, terminal, document} = await mount(

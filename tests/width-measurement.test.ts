@@ -902,3 +902,22 @@ test("a row that gains a disputed cluster is erased before it is written", async
 	expect(written().slice(before)).toContain(`\r\x1b[K${bell}`);
 	dom.dispose();
 });
+
+test("math makes room for the symbols a terminal draws wide", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	for (const symbol of ["\u221a", "\u2502"]) {
+		getClusterWidths(document).record(symbol, 2);
+	}
+	document.body.innerHTML =
+		"<math><msqrt><mi>x</mi></msqrt></math><br>" +
+		`<math display="block"><mtable columnlines="solid"><mtr>` +
+		"<mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr></mtable></math>";
+	const written = captureRawOutput(terminal);
+	await nextFrame(dom);
+	const text = written().replace(/\x1b\[[\d;?]*[A-Za-z]/g, "");
+	expect(text).toContain("\u221a(x)");
+	expect(text).toContain("a\u2502b");
+	await dom.dispose();
+});
