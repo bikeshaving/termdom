@@ -449,3 +449,18 @@ test("a keyless sibling subject is scoped by the parent before its run of siblin
 	expect(changed.map((element) => element.id)).not.toContain("deep");
 	termdom.dispose();
 });
+
+test("a float hidden in a grid item leaves the item's text laid out", async () => {
+	const {termdom, terminal, document} = await mount(
+		"",
+		"<div style=\"display: grid; grid-template-columns: 1fr 2fr\">" +
+		"<div>text<em id=\"float\" style=\"float: left\">one</em></div></div>",
+	);
+	const float = document.getElementById("float")!;
+	float.textContent = "two";
+	float.style.display = "none";
+	await nextFrame(termdom);
+	expect(terminal.getScreenContents()).toContain("text");
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	termdom.dispose();
+});
