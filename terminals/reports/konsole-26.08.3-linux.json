@@ -2,7 +2,7 @@
 	"terminal": "Konsole",
 	"version": "26.08.3",
 	"how": "In Konsole 26.08.3, from the distribution's package, under Xvfb, in a archlinux:latest container (GitHub Actions)",
-	"date": "2026-12-26",
+	"date": "2026-12-27",
 	"answers": {
 		"da1": "\u001b[?62;1;4c",
 		"cpr": "\u001b[1;1R",
@@ -57,6 +57,7 @@
 	},
 	"observed": {
 		"title": false,
+		"cursorColor": false,
 		"clipboard": true,
 		"modifyOtherKeys": false
 	},

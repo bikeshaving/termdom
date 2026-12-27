@@ -2,7 +2,7 @@
 	"terminal": "Alacritty",
 	"version": "0.17.0",
 	"how": "In Alacritty 0.17.0, from the distribution's package, under Xvfb, in a archlinux:latest container (GitHub Actions)",
-	"date": "2026-12-26",
+	"date": "2026-12-27",
 	"answers": {
 		"da1": "\u001b[?6c",
 		"cpr": "\u001b[1;1R",
@@ -57,6 +57,7 @@
 	},
 	"observed": {
 		"title": true,
+		"cursorColor": false,
 		"clipboard": false,
 		"modifyOtherKeys": false
 	},
