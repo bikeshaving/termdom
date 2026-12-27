@@ -52,7 +52,7 @@ const ghostty = (version: string, tag: string, tests: string): Row => ({
 	os: "linux",
 	install: "release",
 	version,
-	image: "ubuntu:24.04",
+	image: "ubuntu:26.04",
 	url: `${GHOSTTY}/${tag}/Ghostty-${version}-x86_64.AppImage`,
 	tests,
 });

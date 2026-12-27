@@ -20,8 +20,14 @@ const CANNOT = 2;
 const TEXT = "TermDOM report";
 const TMUX = ["-L", "termdom-lab"];
 
+// macOS holds osascript until someone answers whether the terminal may
+// control System Events, and on a runner no one does.
 function run(command: string, args: string[]): {ok: boolean; out: Buffer} {
-	const result = spawnSync(command, args, {maxBuffer: 1 << 28});
+	const result = spawnSync(command, args, {
+		maxBuffer: 1 << 28,
+		timeout: 5000,
+		killSignal: "SIGKILL",
+	});
 	return {ok: result.status === 0, out: result.stdout ?? Buffer.alloc(0)};
 }
 

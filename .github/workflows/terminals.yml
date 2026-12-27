@@ -49,6 +49,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container:
       image: ${{ matrix.image }}
+      # Ghostty before 1.2 needs io_uring, which Docker's filter refuses.
+      options: --security-opt seccomp=unconfined
     timeout-minutes: 30
     strategy:
       fail-fast: false
