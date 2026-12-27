@@ -238,6 +238,7 @@ export const TERMINALS: Terminal[] = [
 				"defaults write com.googlecode.iterm2 SUEnableAutomaticChecks -bool false && " +
 				"defaults write com.googlecode.iterm2 PromptOnQuit -bool false && " +
 				"defaults write com.googlecode.iterm2 NoSyncOnboardingWindowHasBeenShown -bool true && " +
+				"defaults write com.googlecode.iterm2 moveToApplicationsFolderAlertSuppress -bool true && " +
 				ITERM2_PROFILE,
 		},
 		version:
