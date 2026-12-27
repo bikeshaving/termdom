@@ -1,0 +1,25 @@
+name: Audit
+
+# Fails when a package TermDOM installs with has a high or critical
+# advisory. The daily run finds one published after the last push.
+# Packages used only to develop TermDOM are left out.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 6 * * *"
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun audit --prod --audit-level=high
