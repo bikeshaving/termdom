@@ -1408,8 +1408,8 @@ test("a program that asks behind a held answer without end has what is past the 
 });
 
 // A keycap, a Devanagari conjunct with a vowel sign, and a letter. The
-// spaces are room for a terminal that draws the clusters wider.
-const CLUSTERS = "1\ufe0f\u20e3 |\u0915\u094d\u0937\u093f |x";
+// space after the conjunct is room for a terminal that draws it wider.
+const CLUSTERS = "1\ufe0f\u20e3|\u0915\u094d\u0937\u093f |x";
 const DRAWN = CLUSTERS.replaceAll(" |", "|");
 
 test("a TermDOM page in an embed and the embed agree on how wide a cluster is", async () => {
@@ -1439,15 +1439,26 @@ test("a program's screen keeps its widths when the page measures its own termina
 		`<embed type="application/x-pty" src="sh" width="10" height="2">`,
 		spawn,
 	);
-	const keycap = "1\ufe0f\u20e3";
-	children[0].options.onData(`\x1b[?2027h${keycap}\x1b[6n`);
-	getClusterWidths(document).record(keycap, 2);
-	children[0].options.onData(`\r${keycap}\x1b[6n|${keycap} |x`);
+	const digit = "1\ufe0f";
+	children[0].options.onData(`\x1b[?2027h${digit}\x1b[6n`);
+	getClusterWidths(document).record(digit, 2);
+	children[0].options.onData(`\r${digit}\x1b[6n|${digit} |x`);
 	expect(children[0].written).toEqual(["\x1b[1;2R", "\x1b[1;2R"]);
 	await nextFrame(dom);
-	// The page's terminal draws the keycap over two cells: over the blank
-	// after it, or cut to its digit where there is text.
-	expect(rowText(terminal, 0)).toBe(`1|${keycap}|x`);
+	// The page's terminal draws the digit over two cells: over the blank
+	// after it, or cut to a plain digit where there is text.
+	expect(rowText(terminal, 0)).toBe(`1|${digit}|x`);
+	await dom.dispose();
+});
+
+test("a program that draws a keycap finds the cursor two cells on", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom} = await mount(
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`,
+		spawn,
+	);
+	children[0].options.onData("\x1b[?2027h#\ufe0f\u20e3\x1b[6n");
+	expect(children[0].written).toEqual(["\x1b[1;3R"]);
 	await dom.dispose();
 });
 

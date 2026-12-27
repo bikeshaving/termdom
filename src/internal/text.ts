@@ -221,10 +221,13 @@ function getGraphemeWidth(cluster: string): number {
 		return 0;
 	}
 
-	// U+FE0F after a non-ASCII base asks for emoji presentation: two cells.
-	// Checked after the base, so a cluster led by a bare U+FE0F does not
-	// promote itself.
-	if (code >= 0x80 && cluster.indexOf("\uFE0F") > 0) {
+	// U+FE0F after a base asks for emoji presentation: two cells. A digit, #
+	// or * has one only as a keycap. Checked after the base, so a cluster led
+	// by a bare U+FE0F does not promote itself.
+	if (
+		cluster.indexOf("\uFE0F") > 0 &&
+		(code >= 0x80 || cluster.endsWith("\u20E3"))
+	) {
 		return 2;
 	}
 

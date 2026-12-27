@@ -220,9 +220,17 @@ test("the characters every terminal agrees about are never asked about", () => {
 	expect(output).not.toContain("\x1b[6n");
 });
 
+test("a keycap is two cells, and its digit alone is one", () => {
+	for (const base of ["1", "#", "*"]) {
+		expect(getStringWidth(`${base}\uFE0F\u20E3`)).toBe(2);
+		expect(getStringWidth(`${base}\uFE0F`)).toBe(1);
+	}
+});
+
 test("the characters terminals disagree about are all asked about", () => {
 	const uncertain: Array<[string, string]> = [
 		["emoji presentation selector", "\u2764\uFE0F"], // ❤️
+		["keycap", "1\uFE0F\u20E3"], // 1️⃣
 		["text presentation selector", "\u26C5\uFE0E"], // ⛅︎
 		["ZWJ sequence", "\u{1F468}\u200D\u{1F4BB}"], // 👨‍💻
 		["regional indicator pair", "\u{1F1EF}\u{1F1F5}"], // 🇯🇵
