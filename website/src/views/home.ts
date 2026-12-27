@@ -134,9 +134,29 @@ export default async function Home({url}: {url: string}) {
 				`}>termdom</h1>
 				<p class=${css`
 					color: var(--muted-color);
-					margin: 0 0 2lh;
+					margin: 0 0 1lh;
 				`}>
 					Build terminal apps with HTML, CSS, and DOM.
+				</p>
+				<p class=${css`
+					margin: 0 0 2lh;
+				`}>
+					<a
+						href="https://github.com/bikeshaving/termdom"
+						class=${css`
+							color: var(--text-color);
+							text-decoration: none;
+							white-space: nowrap;
+
+							&::before {
+								content: "[ ";
+							}
+
+							&::after {
+								content: " ]";
+							}
+						`}
+					>${"★"} Star on GitHub</a>
 				</p>
 
 				<div class=${content}>
