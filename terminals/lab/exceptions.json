@@ -79,5 +79,12 @@
 		"how": "from the distribution's package",
 		"measured": "no",
 		"reason": "Ubuntu's packaged xterm did not answer in 353 or 407, while xterm built from source answered in 332 and 414. The package's defaults are the likely cause; which setting is not established."
+	},
+	{
+		"terminal": "iTerm2",
+		"feature": "osc-52",
+		"measured": "no",
+		"needs": "clipboard access on",
+		"reason": "Off by default: \"Applications in terminal may access clipboard\" is a setting."
 	}
 ]

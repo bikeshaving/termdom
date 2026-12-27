@@ -62,10 +62,8 @@ function hasMagenta(ppm: Buffer): boolean {
 	return false;
 }
 
-function screenshot(kind: Kind): Buffer | undefined {
-	const result = kind === "x11"
-		? run("sh", ["-c", "xwd -root -silent | xwdtopnm 2>/dev/null"])
-		: run("grim", ["-t", "ppm", "-"]);
+function screenshot(): Buffer | undefined {
+	const result = run("grim", ["-t", "ppm", "-"]);
 	return result.ok ? result.out : undefined;
 }
 
@@ -112,12 +110,13 @@ async function clipboard(kind: Kind): Promise<number> {
 }
 
 async function cursorColor(kind: Kind): Promise<number> {
-	if (kind !== "x11" && kind !== "wayland") {
+	// Under Xvfb the magenta is not found even where the terminal supports it.
+	if (kind !== "wayland") {
 		return CANNOT;
 	}
 	// Four looks over more than a blink.
 	for (let i = 0; i < 4; i++) {
-		const image = screenshot(kind);
+		const image = screenshot();
 		if (image === undefined) {
 			return CANNOT;
 		}
