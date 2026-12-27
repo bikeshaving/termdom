@@ -35,7 +35,7 @@ display_x11() {
 display_wayland() {
 	if command -v apt-get >/dev/null; then
 		pkg cage || true
-		pkg weston
+		pkg weston xvfb
 		pkg wl-clipboard dbus fonts-dejavu-core
 		pkg wtype grim || true
 	else
