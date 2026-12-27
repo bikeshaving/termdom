@@ -57,6 +57,7 @@
 	},
 	"observed": {
 		"title": true,
+		"cursorColor": false,
 		"clipboard": true,
 		"modifyOtherKeys": true
 	},
