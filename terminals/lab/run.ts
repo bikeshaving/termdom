@@ -263,7 +263,13 @@ async function startDisplay(terminal: Terminal, dir: string): Promise<Display> {
 			WLR_RENDERER: "pixman",
 			WLR_RENDERER_ALLOW_SOFTWARE: "1",
 		};
-		if (spawnSync("sh", ["-c", "command -v cage"]).status === 0) {
+		// cage before 0.1.5 will not run as root, which a container is.
+		const cage = spawnSync(
+			"cage",
+			["--", "true"],
+			{env: {...process.env, ...env}, timeout: 10000},
+		);
+		if (cage.status === 0) {
 			return {
 				env,
 				wrap: ["cage", "--"],
@@ -299,6 +305,18 @@ async function startDisplay(terminal: Terminal, dir: string): Promise<Display> {
 		name: "",
 		observer: OS_NAME === "macos" ? "macos" : undefined,
 	};
+}
+
+/** Keeps what the screen shows when no report came, for whoever reads the run. */
+function screenshot(out: string, env: Record<string, string>): void {
+	mkdirSync(out, {recursive: true});
+	const path = quote(join(out, "screen.png"));
+	const command = OS_NAME === "macos"
+		? `screencapture -x ${path}`
+		: `xwd -root -silent | xwdtopnm | pnmtopng > ${path}`;
+	if (OS_NAME !== "windows") {
+		spawnSync("sh", ["-c", command], {env: {...process.env, ...env}});
+	}
 }
 
 /** A copy of the report script whose reports land in `dir`, not the repository's. */
@@ -446,6 +464,9 @@ async function main(args: string[]): Promise<void> {
 	);
 
 	const found = await waitFor(() => readdirSync(reports).length > 0, timeout);
+	if (!found && CI) {
+		screenshot(out, display.env);
+	}
 	// Time to finish writing the report, and for the terminal to close.
 	await new Promise((resolve) => setTimeout(resolve, 500));
 	await waitFor(() => exited(launch), found ? 10 : 0);

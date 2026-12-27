@@ -64,6 +64,11 @@ jobs:
       - name: Prepare the container
         shell: sh
         run: |
+          # Debian 11's updates are gone from the mirrors. Its image names
+          # the snapshot it was made from, which still has them.
+          if grep -q '^VERSION_ID="11"' /etc/os-release; then
+            sed -i -e '/^deb /d' -e 's|^# deb http://snapshot|deb [check-valid-until=no] http://snapshot|' /etc/apt/sources.list
+          fi
           if command -v apt-get >/dev/null; then
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends ca-certificates curl git unzip xz-utils procps
@@ -81,6 +86,13 @@ jobs:
 
       - name: Report
         run: bun terminals/lab/run.ts ${{ matrix.id }} --out lab-reports --install --observe
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screen-${{ matrix.id }}
+          path: lab-reports/screen.png
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
@@ -110,6 +122,13 @@ jobs:
 
       - name: Report
         run: bun terminals/lab/run.ts ${{ matrix.id }} --out lab-reports --install --observe
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screen-${{ matrix.id }}
+          path: lab-reports/screen.png
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
