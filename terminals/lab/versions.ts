@@ -45,8 +45,7 @@ const wezterm = (version: string, build: string, tests: string): Row => ({
 	tests,
 });
 
-// Ghostty releases no Linux binary; these are the ones its download page
-// links to.
+// Ghostty releases no Linux binary. These are the pkgforge-dev project's.
 const ghostty = (
 	version: string,
 	tag: string,
