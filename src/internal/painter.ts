@@ -14,7 +14,7 @@ import {
 	getComputedValue,
 	getDeclaredDisplay,
 	getFieldBackground,
-	getFixedMargins,
+	getLineMargins,
 	getMarkerContent,
 	getPseudoStyleGroup,
 	getStyleGroup,
@@ -2143,7 +2143,7 @@ function paintRun(
 		box.styledFrom === head &&
 		isAtomicInline(getPaintStyle(painter, head as Element).display as Display)
 	) {
-		x -= getFixedMargins(head as Element).left;
+		x -= getLineMargins(head as Element).marginLeft;
 	}
 	paintLines(
 		painter,

@@ -3471,6 +3471,11 @@ export interface BoxModel {
 	paddingRight: number;
 	paddingBottom: number;
 	paddingLeft: number;
+	marginLeft: number;
+	marginRight: number;
+	// Whether a margin overlaps two borders, so that its size in cells
+	// depends on the boxes around the element.
+	overlapMargins: boolean;
 	borderTopWidth: number;
 	borderRightWidth: number;
 	borderBottomWidth: number;

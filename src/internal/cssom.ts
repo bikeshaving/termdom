@@ -424,14 +424,23 @@ export function getCellMargins(
 	};
 }
 
-/** Returns an element's margins in cells, 0 for one with no fixed size. */
-export function getFixedMargins(element: Element): Record<Edge, number> {
-	const {top, right, bottom, left} = getCellMargins(element);
+/**
+ * Returns the margins an inline-level box takes on its line, in cells, 0 for
+ * one with no fixed size.
+ */
+export function getLineMargins(element: Element): {
+	marginLeft: number;
+	marginRight: number;
+} {
+	const box = getBoxModel(element);
+	if (!box.overlapMargins) {
+		return box;
+	}
+	const left = readMargin(element, "left", false);
+	const right = readMargin(element, "right", false);
 	return {
-		top: typeof top === "number" ? top : 0,
-		right: typeof right === "number" ? right : 0,
-		bottom: typeof bottom === "number" ? bottom : 0,
-		left: typeof left === "number" ? left : 0,
+		marginLeft: typeof left === "number" ? left : 0,
+		marginRight: typeof right === "number" ? right : 0,
 	};
 }
 
@@ -474,8 +483,8 @@ function isOverlapMargin(
 	);
 }
 
-/** Whether a margin's size in cells depends on the boxes around the element. */
-export function hasOverlapMargin(element: Element): boolean {
+// Whether a margin's size in cells depends on the boxes around the element.
+function hasOverlapMargin(element: Element): boolean {
 	return EDGES.some((edge) =>
 		isOverlapMargin(
 			CSSValues.parseSignedUnitValue(
@@ -1151,9 +1160,9 @@ const BOX_MODEL: StyleGroup<CSSValues.BoxModel> = {
 };
 
 /**
- * Returns an element's borders and padding in cells. The result is shared
- * with elements of the same style and frozen, so copy it before changing it.
- * Margins are not in it, as they can depend on the boxes around the element.
+ * Returns an element's borders and padding in cells, and its horizontal
+ * margins as getLineMargins() reads them. The result is shared with elements
+ * of the same style and frozen, so copy it before changing it.
  */
 export function getBoxModel(element: Element): CSSValues.BoxModel {
 	return getStyleGroup(element, BOX_MODEL);
@@ -1172,6 +1181,8 @@ function readBoxModel(element: Element): CSSValues.BoxModel {
 		);
 	const widthValue = length("width", false);
 	const heightValue = getCellBlockSize(element, "height");
+	const marginLeft = length("margin-left", false, true);
+	const marginRight = length("margin-right", false, true);
 
 	const {
 		top: paddingTop,
@@ -1194,6 +1205,9 @@ function readBoxModel(element: Element): CSSValues.BoxModel {
 		paddingRight: typeof paddingRight === "number" ? paddingRight : 0,
 		paddingBottom: typeof paddingBottom === "number" ? paddingBottom : 0,
 		paddingLeft: typeof paddingLeft === "number" ? paddingLeft : 0,
+		marginLeft: typeof marginLeft === "number" ? marginLeft : 0,
+		marginRight: typeof marginRight === "number" ? marginRight : 0,
+		overlapMargins: hasOverlapMargin(element),
 		borderTopWidth,
 		borderRightWidth,
 		borderBottomWidth,
