@@ -10442,8 +10442,13 @@ function applyRestyles(layout: Layout): void {
 }
 
 // How a box with a node of its own is placed among its parent's: out of
-// flow, floated, or in flow as a block.
-function getPlacementKind(style: Style): "out of flow" | "float" | "block" {
+// flow, floated, in flow as a block, or not at all.
+function getPlacementKind(
+	style: Style,
+): "none" | "out of flow" | "float" | "block" {
+	if (style.displayType === "none") {
+		return "none";
+	}
 	return style.positionType === "absolute" || style.positionType === "fixed"
 		? "out of flow"
 		: style.floatType !== "none" ? "float" : "block";
@@ -10453,7 +10458,10 @@ function getPlacementKind(style: Style): "out of flow" | "float" | "block" {
 // run has no node to hold one.
 function getElementPlacementKind(
 	element: Element,
-): "inline" | "out of flow" | "float" | "block" {
+): "none" | "inline" | "out of flow" | "float" | "block" {
+	if (getLayoutDisplay(element) === "none") {
+		return "none";
+	}
 	return isInlineLevel(element)
 		? "inline"
 		: isOutOfFlow(element)
