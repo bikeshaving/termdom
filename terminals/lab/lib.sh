@@ -21,12 +21,12 @@ fetch() {
 
 display_x11() {
 	if command -v apt-get >/dev/null; then
-		pkg xvfb xauth xdotool xclip x11-utils netpbm dbus dbus-x11 \
+		pkg xvfb xauth xdotool xclip x11-apps x11-utils netpbm dbus dbus-x11 \
 			libgl1-mesa-dri libgl1 libglx-mesa0 libegl1 libgles2 \
 			libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libxinerama1 \
 			libxcb-image0 libxcb-util1 libwayland-client0 fonts-dejavu-core
 	else
-		pkg xorg-server-xvfb xdotool xclip xorg-xprop netpbm dbus mesa \
+		pkg xorg-server-xvfb xdotool xclip xorg-xprop xorg-xwd netpbm dbus mesa \
 			libxkbcommon-x11 libxcursor libxi libxrandr libxinerama ttf-dejavu
 	fi
 }

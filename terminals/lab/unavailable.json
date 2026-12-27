@@ -10,5 +10,13 @@
 	{
 		"row": "kitty-0.51.1-macos-15",
 		"reason": "GitHub's macOS runners have no OpenGL driver kitty accepts: \"NSGL: Failed to find a suitable pixel format\". The Linux row measures the same version."
+	},
+	{
+		"row": "wezterm-20200503-171512-b13ef15f-macos-15",
+		"reason": "GitHub's macOS runners have no OpenGL driver WezTerm accepts: \"failed to create NSOpenGLPixelFormat\". The Linux rows cover the later releases."
+	},
+	{
+		"row": "wezterm-20240203-110809-5046fc22-macos-15",
+		"reason": "GitHub's macOS runners have no OpenGL driver WezTerm accepts: \"failed to create NSOpenGLPixelFormat\". The Linux rows cover the later releases."
 	}
 ]
