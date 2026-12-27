@@ -47,12 +47,17 @@ const wezterm = (version: string, build: string, tests: string): Row => ({
 
 // Ghostty releases no Linux binary; these are the ones its download page
 // links to.
-const ghostty = (version: string, tag: string, tests: string): Row => ({
+const ghostty = (
+	version: string,
+	tag: string,
+	image: string,
+	tests: string,
+): Row => ({
 	terminal: "ghostty",
 	os: "linux",
 	install: "release",
 	version,
-	image: "ubuntu:26.04",
+	image,
 	url: `${GHOSTTY}/${tag}/Ghostty-${version}-x86_64.AppImage`,
 	tests,
 });
@@ -166,9 +171,9 @@ export const ROWS: Row[] = [
 		"decset-2027 since 20240127: yes; the history's latest",
 	),
 
-	ghostty("1.0.1", "v1.0.1%2B4", "every claim, which is 1.0.0"),
-	ghostty("1.1.3", "v1.1.3%2B3", "every claim, which is 1.0.0"),
-	ghostty("1.2.3", "v1.2.3", "every claim, which is 1.0.0"),
+	ghostty("1.0.1", "v1.0.1%2B4", "ubuntu:24.04", "every claim, which is 1.0.0"),
+	ghostty("1.1.3", "v1.1.3%2B3", "ubuntu:24.04", "every claim, which is 1.0.0"),
+	ghostty("1.2.3", "v1.2.3", "archlinux:latest", "every claim, which is 1.0.0"),
 	distro("ghostty", "ubuntu:26.04", "1.3.0", "every claim, which is 1.0.0"),
 	distro("ghostty", "archlinux:latest", "1.4.0", "the newest Arch has"),
 
