@@ -41,19 +41,19 @@ test("the box model follows an inline style change", async () => {
 
 test("the box model follows a class that changes which rule matches", async () => {
 	const {dom, document} = await mount(
-		"<style>.wide { margin-left: 4px; border: 1px solid }</style><div id=a>a</div>",
+		"<style>.wide { width: 4px; border: 1px solid }</style><div id=a>a</div>",
 	);
 	const a = document.getElementById("a");
-	expect([getBoxModel(a).marginLeft, getBoxModel(a).borderLeftWidth])
-		.toEqual([0, 0]);
+	expect([getBoxModel(a).width, getBoxModel(a).borderLeftWidth])
+		.toEqual([undefined, 0]);
 	a.classList.add("wide");
 	await nextFrame(dom);
-	expect([getBoxModel(a).marginLeft, getBoxModel(a).borderLeftWidth])
+	expect([getBoxModel(a).width, getBoxModel(a).borderLeftWidth])
 		.toEqual([4, 1]);
 	a.classList.remove("wide");
 	await nextFrame(dom);
-	expect([getBoxModel(a).marginLeft, getBoxModel(a).borderLeftWidth])
-		.toEqual([0, 0]);
+	expect([getBoxModel(a).width, getBoxModel(a).borderLeftWidth])
+		.toEqual([undefined, 0]);
 	dom.dispose();
 });
 

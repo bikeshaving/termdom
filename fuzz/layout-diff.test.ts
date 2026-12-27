@@ -74,7 +74,9 @@ const PROPERTIES: Array<[string, string[]]> = [
 	["width", ["5ch", "12ch", "50%", "auto", "min-content", "max-content"]],
 	["height", ["1em", "3em", "auto"]],
 	["padding-left", ["0", "1ch", "2ch"]],
-	["margin-top", ["0", "1em", "-1em"]],
+	["margin-top", ["0", "1em", "-1em", "-1px"]],
+	["margin-bottom", ["0", "-1px"]],
+	["margin-left", ["0", "-1px"]],
 	["position", ["static", "relative", "absolute", "fixed", "sticky"]],
 	["top", ["0", "1em", "auto"]],
 	["left", ["0", "2ch", "auto"]],
@@ -90,6 +92,8 @@ const PROPERTIES: Array<[string, string[]]> = [
 	["writing-mode", ["horizontal-tb"]],
 	["box-sizing", ["content-box", "border-box"]],
 	["border", ["none", "1px solid"]],
+	["border-top", ["none", "1px solid"]],
+	["border-bottom", ["none", "1px solid"]],
 ];
 
 const WORDS = ["a", "bb", "ccc dd", "eeee ffff gg", "h i j k l m n o p"];
@@ -228,11 +232,17 @@ function edit(draw: Draw, dom: TermDOM): void {
 	}
 }
 
+// Half the seeds measure cells in pixels, where a thin border takes a cell
+// and a negative margin overlaps two of them.
+type CellSize = "unit" | {width: number; height: number};
+const CELL_SIZES: CellSize[] = ["unit", {width: 8, height: 16}];
+
 async function freshFrom(
 	dom: TermDOM,
+	cellSize: CellSize,
 ): Promise<{fresh: TermDOM; terminal: MockProcess}> {
 	const terminal = new MockProcess({cols: 40, rows: 20});
-	const fresh = new TermDOM({transport: terminal.transport});
+	const fresh = new TermDOM({transport: terminal.transport, cellSize});
 	fresh.document.head.innerHTML = dom.document.head.innerHTML;
 	fresh.document.body.setHTMLUnsafe(
 		dom.document.body.getHTML({serializableShadowRoots: true}),
@@ -245,11 +255,12 @@ async function freshFrom(
 const SEEDS = Array.from({length: DEEP ? 60 : 3}, (_, index) => 7000 +
 	index * 17);
 
-for (const seed of SEEDS) {
+for (const [index, seed] of SEEDS.entries()) {
+	const cellSize = CELL_SIZES[index % 2];
 	test(`random layouts over random edits lay out and paint as a fresh page, seed ${seed}`, async () => {
 		const draw = createDraw(seed);
 		const terminal = new MockProcess({cols: 40, rows: 20});
-		const dom = new TermDOM({transport: terminal.transport});
+		const dom = new TermDOM({transport: terminal.transport, cellSize});
 		const document = dom.document as unknown as Document;
 		dom.document.head.innerHTML = `<style>${SHEET}</style>`;
 		const root = document.createElement("div");
@@ -270,7 +281,7 @@ for (const seed of SEEDS) {
 					edit(draw, dom);
 				}
 				await nextFrame(dom);
-				const {fresh, terminal: freshTerminal} = await freshFrom(dom);
+				const {fresh, terminal: freshTerminal} = await freshFrom(dom, cellSize);
 				pages.push(fresh);
 				const markup =
 					dom.document.body.getHTML({serializableShadowRoots: true});

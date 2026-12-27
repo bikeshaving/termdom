@@ -3471,10 +3471,6 @@ export interface BoxModel {
 	paddingRight: number;
 	paddingBottom: number;
 	paddingLeft: number;
-	marginTop: number;
-	marginRight: number;
-	marginBottom: number;
-	marginLeft: number;
 	borderTopWidth: number;
 	borderRightWidth: number;
 	borderBottomWidth: number;

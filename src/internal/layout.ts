@@ -13,12 +13,14 @@ import {
 	getElementDefaults,
 	getWhiteSpace as getElementWhiteSpace,
 	getFixedContainingBlock,
+	getFixedMargins,
 	getStyleGroup,
 	getTabSize,
 	getThinBorderFloor,
 	getUsedOverflow,
 	givesViewportOverflow,
 	hasLayoutOrPaintContainment,
+	hasOverlapMargin,
 	readStyleAgain,
 	replayStyleReads,
 	resolveLength,
@@ -2065,6 +2067,11 @@ function styleNode(
 ): void {
 	const wasHidden = layoutNode.style.displayType === "none";
 	styleLayoutNode(element, layoutNode, layout.positionedElements, layout.pass);
+	if (hasOverlapMargin(element)) {
+		layout.overlapElements.add(element);
+	} else {
+		layout.overlapElements.delete(element);
+	}
 	const context = layout.boxes.get(element)?.independentFormattingContext;
 	if (context) {
 		styleContextRoot(element, context);
@@ -3582,6 +3589,7 @@ function untrackNode(layout: Layout, domNode: Node): void {
 	layout.nodeMap.delete(domNode);
 	if (getNodeType(domNode) === domNode.ELEMENT_NODE) {
 		layout.positionedElements.delete(domNode as Element);
+		layout.overlapElements.delete(domNode as Element);
 	}
 }
 
@@ -3919,6 +3927,8 @@ export interface InlineBlockLeaf {
 	node: Element;
 	breakResult?: BreakResult;
 	boxModel: CSSValues.BoxModel;
+	marginLeft: number;
+	marginRight: number;
 	contentWidth: number;
 	contentHeight: number;
 }
@@ -3962,7 +3972,7 @@ function pushEdge(
 		type: "edge",
 		node: element,
 		side,
-		margin: left ? box.marginLeft : box.marginRight,
+		margin: getFixedMargins(element)[left ? "left" : "right"],
 		border: left ? box.borderLeftWidth : box.borderRightWidth,
 		padding: left ? box.paddingLeft : box.paddingRight,
 	};
@@ -4165,8 +4175,8 @@ function getInlineBlockWidth(leaf: InlineBlockLeaf): number {
 		leaf.boxModel.paddingRight +
 		leaf.boxModel.borderLeftWidth +
 		leaf.boxModel.borderRightWidth +
-		leaf.boxModel.marginLeft +
-		leaf.boxModel.marginRight
+		leaf.marginLeft +
+		leaf.marginRight
 	);
 }
 
@@ -4518,12 +4528,10 @@ function measureAtomicInline(
 
 	const boxModel = {...getBoxModel(element)};
 	// A flex or grid item's margins are its layout node's, around the run.
-	if (getMaskedEdges(element).length > 0) {
-		boxModel.marginTop = 0;
-		boxModel.marginRight = 0;
-		boxModel.marginBottom = 0;
-		boxModel.marginLeft = 0;
-	}
+	const {left: marginLeft, right: marginRight} =
+		getMaskedEdges(element).length > 0
+			? {left: 0, right: 0}
+			: getFixedMargins(element);
 	const usedHeight = getUsedBlockSize(element, "height");
 	if (typeof usedHeight === "number") {
 		boxModel.height = usedHeight;
@@ -4614,10 +4622,7 @@ function measureAtomicInline(
 		// offers less the box's own edges (css2 §10.3.9, §10.3.5).
 		contentWidth = Math.max(
 			0,
-			availableWidth -
-			horizontalBoxSpace -
-			boxModel.marginLeft -
-			boxModel.marginRight,
+			availableWidth - horizontalBoxSpace - marginLeft - marginRight,
 		);
 		contentWidthMode = "shrink-to-fit";
 	} else if (getHTMLLocalName(element) === "textarea") {
@@ -4890,6 +4895,8 @@ function measureAtomicInline(
 		node: element,
 		breakResult: inlineBlockResult,
 		boxModel,
+		marginLeft,
+		marginRight,
 		contentWidth: finalContentWidth,
 		contentHeight: finalContentHeight,
 	};
@@ -4953,10 +4960,13 @@ function collectLeaves(
 				const box = isReplacedBox(element)
 					? getReplacedSize(element, availableWidth)
 					: measureMath(layout, element);
+				const margins = getFixedMargins(element);
 				leafNodes.push({
 					type: "inline-block",
 					node: element,
 					boxModel: getBoxModel(element),
+					marginLeft: margins.left,
+					marginRight: margins.right,
 					contentWidth: box.width,
 					contentHeight: box.height,
 				});
@@ -6987,9 +6997,7 @@ function getInlineCursorBefore(
 					start +
 					segment.x +
 					segment.width +
-					(segment.leaf.type === "inline-block"
-						? segment.leaf.boxModel.marginRight
-						: 0),
+					(segment.leaf.type === "inline-block" ? segment.leaf.marginRight : 0),
 				y: line.y + line.textTop,
 			};
 		}
@@ -7056,7 +7064,7 @@ function getNodesInRange(
 				// The placeholder advances by the margin box, so the line fits it
 				// whole; the segment is the border box, which is what a rect,
 				// a paint and a nested offset are of.
-				const {marginLeft, marginRight} = item.leafNode.boxModel;
+				const {marginLeft, marginRight} = item.leafNode;
 				width = getInlineBlockWidth(item.leafNode);
 				let processedText = "";
 				if (item.leafNode.breakResult) {
@@ -7233,6 +7241,11 @@ export class Layout {
 	// side's grouping is O(positioned), never O(document).
 	positionedElements: Set<Element>;
 
+	// The elements whose margins depend on the boxes around them, and
+	// whether any box has changed since they were last read.
+	overlapElements: Set<Element>;
+	overlapsStale: boolean;
+
 	// The terminal reorders bidirectional text itself (negotiateBidi), so
 	// lines stay logical. One reordering is correct and two is backwards
 	// again.
@@ -7356,6 +7369,8 @@ export class Layout {
 		this.stickyRows = new Map();
 		this.selectionRows = null;
 		this.positionedElements = new Set<Element>();
+		this.overlapElements = new Set<Element>();
+		this.overlapsStale = false;
 		this.terminalReordersText = false;
 		this.rectTextIndices =
 			new WeakMap<object, Map<Node, TextFragmentEntry[]>>();
@@ -7482,6 +7497,7 @@ export class Layout {
 		}
 		// The cascade has finished for this frame, so the boxes it unsettled
 		// can be resolved against the current styles.
+		restyleOverlaps(this);
 		applyRestyles(this);
 		flushStaleHosts(this);
 		if (import.meta.litest) {
@@ -8331,6 +8347,7 @@ export class Layout {
 				);
 			}
 		}
+		this.overlapsStale = true;
 		const measured = new Set<Node>();
 		for (const record of mutations) {
 			invalidateForRecord(this, record, measured);
@@ -8352,6 +8369,7 @@ export class Layout {
 			noteLayoutChange(this, "style");
 		}
 		this.restyled.add(element);
+		this.overlapsStale = true;
 	}
 
 	// A chain reaching a fixed box puts the geometry in viewport space
@@ -10248,6 +10266,28 @@ function invalidateMeasureReaders(elements: Iterable<Element>): void {
 	}
 }
 
+// A box laid over another's border moves when that border comes or goes,
+// though its own style is as it was.
+function restyleOverlaps(layout: Layout): void {
+	if (!layout.overlapsStale) {
+		return;
+	}
+	layout.overlapsStale = false;
+	for (const element of layout.overlapElements) {
+		const layoutNode = layout.nodeMap.get(element);
+		if (layoutNode === undefined || !flatIsConnected(element)) {
+			continue;
+		}
+		const margins = getCellMargins(element);
+		if (EDGES.some((edge) =>
+			typeof margins[edge] === "number" &&
+				margins[edge] !== layoutNode.style.margin[edge].value,
+		)) {
+			layout.restyled.add(element);
+		}
+	}
+}
+
 function applyRestyles(layout: Layout): void {
 	if (layout.restyledSinceLayout.size === 0 && layout.restyled.size === 0) {
 		return;
@@ -11196,7 +11236,7 @@ function getRunOrigin(
 	}
 	if (isAtomicInline(getLayoutDisplay(head))) {
 		if (anonymous !== undefined) {
-			position.x -= getBoxModel(head).marginLeft;
+			position.x -= getFixedMargins(head).left;
 		}
 		return position;
 	}
@@ -11561,8 +11601,7 @@ function getCaretRectBetween(
 		}
 		const rect = layout.getRects(node).at(-1);
 		if (rect !== undefined) {
-			const x =
-				Math.round(rect.right) + getBoxModel(node as Element).marginRight;
+			const x = Math.round(rect.right) + getFixedMargins(node as Element).right;
 			return new layout.domRect(x, Math.round(rect.y), 0, rect.height);
 		}
 	}
@@ -11579,7 +11618,7 @@ function getCaretRectBetween(
 		}
 		const rect = layout.getRects(node)[0];
 		if (rect !== undefined) {
-			const x = Math.round(rect.left) - getBoxModel(node as Element).marginLeft;
+			const x = Math.round(rect.left) - getFixedMargins(node as Element).left;
 			return new layout.domRect(x, Math.round(rect.y), 0, rect.height);
 		}
 	}

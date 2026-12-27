@@ -6,6 +6,7 @@ import {
 import {
 	type Cascade,
 	declaredPseudoProperties,
+	type Edge,
 	getBoxModel,
 	getCellBorderWidths,
 	getCellMargins,
@@ -13,12 +14,14 @@ import {
 	getComputedValue,
 	getDeclaredDisplay,
 	getFieldBackground,
+	getFixedMargins,
 	getMarkerContent,
 	getPseudoStyleGroup,
 	getStyleGroup,
 	getTabSize,
 	getUsedOverflow,
 	getWhiteSpace,
+	OPPOSITE_EDGE,
 	type PseudoStyleGroup,
 	resolveBorderSides,
 	resolveLength,
@@ -1760,14 +1763,6 @@ function visibleChildren(
 	return visible;
 }
 
-type Edge = "top" | "right" | "bottom" | "left";
-const OPPOSITE_EDGE: Record<Edge, Edge> = {
-	top: "bottom",
-	right: "left",
-	bottom: "top",
-	left: "right",
-};
-
 // Whether a negative margin lays the box's edge over what is beside it:
 // its own, a neighbour's toward it, or that of a box around it whose
 // edge is the same edge.
@@ -2148,7 +2143,7 @@ function paintRun(
 		box.styledFrom === head &&
 		isAtomicInline(getPaintStyle(painter, head as Element).display as Display)
 	) {
-		x -= getBoxModel(head as Element).marginLeft;
+		x -= getFixedMargins(head as Element).left;
 	}
 	paintLines(
 		painter,
