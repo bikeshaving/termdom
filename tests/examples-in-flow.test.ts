@@ -48,6 +48,7 @@ const NAMES = [
 	"progress-bar",
 	"rtl",
 	"shell",
+	"sneakers",
 	"sticky",
 	"styling",
 	"table",
