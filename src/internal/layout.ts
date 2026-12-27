@@ -13,14 +13,13 @@ import {
 	getElementDefaults,
 	getWhiteSpace as getElementWhiteSpace,
 	getFixedContainingBlock,
-	getFixedMargins,
+	getLineMargins,
 	getStyleGroup,
 	getTabSize,
 	getThinBorderFloor,
 	getUsedOverflow,
 	givesViewportOverflow,
 	hasLayoutOrPaintContainment,
-	hasOverlapMargin,
 	readStyleAgain,
 	replayStyleReads,
 	resolveLength,
@@ -2067,7 +2066,7 @@ function styleNode(
 ): void {
 	const wasHidden = layoutNode.style.displayType === "none";
 	styleLayoutNode(element, layoutNode, layout.positionedElements, layout.pass);
-	if (hasOverlapMargin(element)) {
+	if (getBoxModel(element).overlapMargins) {
 		layout.overlapElements.add(element);
 	} else {
 		layout.overlapElements.delete(element);
@@ -3972,7 +3971,7 @@ function pushEdge(
 		type: "edge",
 		node: element,
 		side,
-		margin: getFixedMargins(element)[left ? "left" : "right"],
+		margin: getLineMargins(element)[left ? "marginLeft" : "marginRight"],
 		border: left ? box.borderLeftWidth : box.borderRightWidth,
 		padding: left ? box.paddingLeft : box.paddingRight,
 	};
@@ -4528,10 +4527,9 @@ function measureAtomicInline(
 
 	const boxModel = {...getBoxModel(element)};
 	// A flex or grid item's margins are its layout node's, around the run.
-	const {left: marginLeft, right: marginRight} =
-		getMaskedEdges(element).length > 0
-			? {left: 0, right: 0}
-			: getFixedMargins(element);
+	const {marginLeft, marginRight} = getMaskedEdges(element).length > 0
+		? {marginLeft: 0, marginRight: 0}
+		: getLineMargins(element);
 	const usedHeight = getUsedBlockSize(element, "height");
 	if (typeof usedHeight === "number") {
 		boxModel.height = usedHeight;
@@ -4960,13 +4958,13 @@ function collectLeaves(
 				const box = isReplacedBox(element)
 					? getReplacedSize(element, availableWidth)
 					: measureMath(layout, element);
-				const margins = getFixedMargins(element);
+				const margins = getLineMargins(element);
 				leafNodes.push({
 					type: "inline-block",
 					node: element,
 					boxModel: getBoxModel(element),
-					marginLeft: margins.left,
-					marginRight: margins.right,
+					marginLeft: margins.marginLeft,
+					marginRight: margins.marginRight,
 					contentWidth: box.width,
 					contentHeight: box.height,
 				});
@@ -11244,7 +11242,7 @@ function getRunOrigin(
 	}
 	if (isAtomicInline(getLayoutDisplay(head))) {
 		if (anonymous !== undefined) {
-			position.x -= getFixedMargins(head).left;
+			position.x -= getLineMargins(head).marginLeft;
 		}
 		return position;
 	}
@@ -11609,7 +11607,8 @@ function getCaretRectBetween(
 		}
 		const rect = layout.getRects(node).at(-1);
 		if (rect !== undefined) {
-			const x = Math.round(rect.right) + getFixedMargins(node as Element).right;
+			const x =
+				Math.round(rect.right) + getLineMargins(node as Element).marginRight;
 			return new layout.domRect(x, Math.round(rect.y), 0, rect.height);
 		}
 	}
@@ -11626,7 +11625,8 @@ function getCaretRectBetween(
 		}
 		const rect = layout.getRects(node)[0];
 		if (rect !== undefined) {
-			const x = Math.round(rect.left) - getFixedMargins(node as Element).left;
+			const x =
+				Math.round(rect.left) - getLineMargins(node as Element).marginLeft;
 			return new layout.domRect(x, Math.round(rect.y), 0, rect.height);
 		}
 	}

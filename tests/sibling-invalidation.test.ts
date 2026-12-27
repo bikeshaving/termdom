@@ -454,13 +454,15 @@ test("a float hidden in a grid item leaves the item's text laid out", async () =
 	const {termdom, terminal, document} = await mount(
 		"",
 		"<div style=\"display: grid; grid-template-columns: 1fr 2fr\">" +
-		"<div>text<em id=\"float\" style=\"float: left\">one</em></div></div>",
+		"<b style=\"float: left; width: 6ch\">h i j k l m n o p" +
+		"<em id=\"float\" style=\"float: left\">ccc dd</em></b>" +
+		"<em style=\"float: right\">ccc dd</em></div>",
 	);
 	const float = document.getElementById("float")!;
-	float.textContent = "two";
+	float.firstChild!.nodeValue = "bb";
 	float.style.display = "none";
 	await nextFrame(termdom);
-	expect(terminal.getScreenContents()).toContain("text");
+	expect(terminal.getScreenContents()).toContain("h i j");
 	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
 	termdom.dispose();
 });
