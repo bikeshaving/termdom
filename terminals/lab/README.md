@@ -77,7 +77,7 @@ branch, with the comparison as its body. A person merges it.
 | | Xvfb | cage | macOS | tmux | Windows |
 | --- | --- | --- | --- | --- | --- |
 | Window title | xdotool | a person | System Events | pane title | a person |
-| Cursor colour | screenshot | screenshot | a person | a person | a person |
+| Cursor colour | a person | screenshot | a person | a person | a person |
 | Clipboard | xclip | wl-paste | pbpaste | tmux buffer | a person |
 | Shift+Enter | xdotool | wtype | System Events | send-keys | a person |
 
