@@ -46,7 +46,7 @@ const TMUX = {
 	setting: "detached",
 } as const;
 
-// The .command file Terminal.app and iTerm2 open runs $REPORT.
+// The .command file Terminal.app, iTerm2 and Ghostty open runs $REPORT.
 const COMMAND_FILE =
 	'f="$TERMINAL_DIR/report.command"; printf \'#!/bin/sh\\n%s\\nexit\\n\' "$REPORT" > "$f"; chmod +x "$f"';
 
@@ -108,9 +108,11 @@ export const TERMINALS: Terminal[] = [
 		install: {distro: "pkg ghostty", release: "appimage $URL ghostty"},
 		version:
 			"ghostty +version | head -n 1 | sed 's/^Ghostty \\([0-9.]*\\).*/\\1/'",
+		// Ghostty 1.1 splits what -e gives it at the spaces.
 		launch:
+			`${COMMAND_FILE} && ` +
 			"dbus-run-session -- ghostty --config-default-files=false --gtk-single-instance=false " +
-			'-e sh -c "$REPORT"',
+			'--command="$f"',
 	},
 	{
 		...LINUX,

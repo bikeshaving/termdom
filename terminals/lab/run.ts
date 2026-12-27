@@ -82,7 +82,7 @@ function moving(row: Row): boolean {
 	return (
 		row.install === "local" ||
 		row.install === "brew" ||
-		(row.image ?? "").startsWith("archlinux")
+		(row.install === "distro" && (row.image ?? "").startsWith("archlinux"))
 	);
 }
 
