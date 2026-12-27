@@ -235,3 +235,20 @@ test("editing commands answer as a browser does for ones it does not support", (
 	const xml = new realm.DOMParser().parseFromString("<a/>", "application/xml");
 	expect(() => xml.queryCommandSupported("copy")).toThrow();
 });
+
+test("the parser takes two low surrogates in a row anywhere in markup", () => {
+	const low = "\udc00\udc00";
+	const document = createHTMLDocument();
+	for (const markup of [
+		`<p ${low}=1>text</p>`,
+		`<p title="${low}">text</p>`,
+		`<x${low}>text</x${low}>`,
+		`<!doctype ${low}><p>text</p>`,
+		`<!--${low}--><p>text</p>`,
+	]) {
+		document.body.innerHTML = markup;
+		expect(document.body.textContent).toBe("text");
+		const parsed = new realm.DOMParser().parseFromString(markup, "text/html");
+		expect(parsed.body.textContent).toBe("text");
+	}
+});
