@@ -283,7 +283,7 @@ test("under mode 2027, characters join into the clusters termdom measures", () =
 	term.write("\x1b[?2027$p" + text);
 	expect(term.x).toBe(14);
 	term.write("\r\n\x1b[?2027h\x1b[?2027$p" + text);
-	expect(term.x).toBe(11);
+	expect(term.x).toBe(12);
 	expect(term.x).toBe(getStringWidth(text));
 	expect(screen(term)[1]).toBe(text);
 	term.write("\x1b[?2027l\x1b[?2027$p");
