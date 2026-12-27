@@ -21,6 +21,8 @@ const KITTY = "https://github.com/kovidgoyal/kitty/releases/download";
 const WEZTERM = "https://github.com/wezterm/wezterm/releases/download";
 const CONTOUR = "https://github.com/contour-terminal/contour/releases/download";
 const ALACRITTY = "https://github.com/alacritty/alacritty/releases/download";
+const GHOSTTY =
+	"https://github.com/pkgforge-dev/ghostty-appimage/releases/download";
 const WT = "https://github.com/microsoft/terminal/releases/download";
 
 const kitty = (version: string, tests: string): Row => ({
@@ -40,6 +42,18 @@ const wezterm = (version: string, build: string, tests: string): Row => ({
 	version,
 	image: "ubuntu:24.04",
 	url: `${WEZTERM}/${version}/WezTerm-${version}-${build}.AppImage`,
+	tests,
+});
+
+// Ghostty releases no Linux binary; these are the ones its download page
+// links to.
+const ghostty = (version: string, tag: string, tests: string): Row => ({
+	terminal: "ghostty",
+	os: "linux",
+	install: "release",
+	version,
+	image: "ubuntu:24.04",
+	url: `${GHOSTTY}/${tag}/Ghostty-${version}-x86_64.AppImage`,
 	tests,
 });
 
@@ -151,6 +165,12 @@ export const ROWS: Row[] = [
 		"Ubuntu20.04",
 		"decset-2027 since 20240127: yes; the history's latest",
 	),
+
+	ghostty("1.0.1", "v1.0.1%2B4", "every claim, which is 1.0.0"),
+	ghostty("1.1.3", "v1.1.3%2B3", "every claim, which is 1.0.0"),
+	ghostty("1.2.3", "v1.2.3", "every claim, which is 1.0.0"),
+	distro("ghostty", "ubuntu:26.04", "1.3.0", "every claim, which is 1.0.0"),
+	distro("ghostty", "archlinux:latest", "1.4.0", "the newest Arch has"),
 
 	distro(
 		"foot",
@@ -380,14 +400,6 @@ export const ROWS: Row[] = [
 		"https://iterm2.com/downloads/stable/iTerm2-3_7_9.zip",
 		"xtwinops-16 since 3.7.5: yes; the history's latest",
 	),
-	{
-		terminal: "terminal-app",
-		os: "macos",
-		install: "local",
-		version: "macOS 14",
-		runner: "macos-14",
-		tests: "no research: the measurement is the evidence",
-	},
 	{
 		terminal: "terminal-app",
 		os: "macos",

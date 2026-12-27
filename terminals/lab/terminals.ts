@@ -50,6 +50,14 @@ const TMUX = {
 const COMMAND_FILE =
 	'f="$TERMINAL_DIR/report.command"; printf \'#!/bin/sh\\n%s\\nexit\\n\' "$REPORT" > "$f"; chmod +x "$f"';
 
+// iTerm2 asks before it runs a file it is told to open, so on a runner the
+// file is its default profile's command.
+const ITERM2_PROFILE =
+	'profiles="$HOME/Library/Application Support/iTerm2/DynamicProfiles" && mkdir -p "$profiles" && ' +
+	'printf \'{"Profiles":[{"Name":"lab","Guid":"termdom-lab","Custom Command":"Yes","Command":"%s"}]}\' ' +
+	'"$TERMINAL_DIR/report.command" > "$profiles/lab.json" && ' +
+	'defaults write com.googlecode.iterm2 "Default Bookmark Guid" -string termdom-lab';
+
 export const TERMINALS: Terminal[] = [
 	{
 		...LINUX,
@@ -89,11 +97,20 @@ export const TERMINALS: Terminal[] = [
 		...LINUX,
 		id: "wezterm",
 		name: "WezTerm",
-		install: {
-			release: "pkg libegl1 libwayland-client0 && appimage $URL wezterm",
-		},
+		install: {release: "appimage $URL wezterm"},
 		version: "wezterm --version | cut -d' ' -f2",
 		launch: 'wezterm start -- sh -c "$REPORT"',
+	},
+	{
+		...LINUX,
+		id: "ghostty",
+		name: "Ghostty",
+		install: {distro: "pkg ghostty", release: "appimage $URL ghostty"},
+		version:
+			"ghostty +version | head -n 1 | sed 's/^Ghostty \\([0-9.]*\\).*/\\1/'",
+		launch:
+			"dbus-run-session -- ghostty --config-default-files=false --gtk-single-instance=false " +
+			'-e sh -c "$REPORT"',
 	},
 	{
 		...LINUX,
@@ -129,7 +146,11 @@ export const TERMINALS: Terminal[] = [
 		...LINUX,
 		id: "contour",
 		name: "Contour",
-		install: {release: "deb $URL"},
+		// The older packages leave out libraries they load.
+		install: {
+			release:
+				"deb $URL && if ldd $(command -v contour) | grep 'not found'; then pkg libyaml-cpp0.7 libssh2-1; fi",
+		},
 		version: "contour version | grep -o '[0-9][0-9.]*' | head -n 1",
 		launch: 'QT_QPA_PLATFORM=xcb contour terminal sh -c "$REPORT"',
 	},
@@ -169,9 +190,11 @@ export const TERMINALS: Terminal[] = [
 		},
 		version:
 			"$LAB/Ghostty.app/Contents/MacOS/ghostty +version | head -n 1 | sed 's/^Ghostty //'",
+		// Ghostty asks before it runs what -e gives it, but not `command`.
 		launch:
+			`${COMMAND_FILE} && ` +
 			'open -na "$LAB/Ghostty.app" --args --config-default-files=false --quit-after-last-window-closed=true ' +
-			'--wait-after-command=false --abnormal-command-exit-runtime=0 -e sh -c "$REPORT"',
+			'--wait-after-command=false --abnormal-command-exit-runtime=0 --command="$f"',
 	},
 	{
 		...MAC,
@@ -212,11 +235,14 @@ export const TERMINALS: Terminal[] = [
 				"mac_app $URL iTerm && " +
 				"defaults write com.googlecode.iterm2 SUEnableAutomaticChecks -bool false && " +
 				"defaults write com.googlecode.iterm2 PromptOnQuit -bool false && " +
-				"defaults write com.googlecode.iterm2 NoSyncOnboardingWindowHasBeenShown -bool true",
+				"defaults write com.googlecode.iterm2 NoSyncOnboardingWindowHasBeenShown -bool true && " +
+				ITERM2_PROFILE,
 		},
 		version:
 			"defaults read $LAB/iTerm.app/Contents/Info.plist CFBundleShortVersionString",
-		launch: `${COMMAND_FILE} && open -a "$LAB/iTerm.app" "$f"`,
+		launch:
+			`${COMMAND_FILE} && ` +
+			'if [ -n "$URL" ]; then open -a "$LAB/iTerm.app"; else open -a "$LAB/iTerm.app" "$f"; fi',
 	},
 	{
 		...MAC,

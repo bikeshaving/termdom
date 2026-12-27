@@ -15,16 +15,6 @@ pkg() {
 	fi
 }
 
-# The first of the packages the distribution has.
-pkg_first() {
-	for name in "$@"; do
-		if pkg "$name"; then
-			return 0
-		fi
-	done
-	return 1
-}
-
 fetch() {
 	curl -fsSL --retry 3 -o "$2" "$1"
 }
@@ -32,16 +22,20 @@ fetch() {
 display_x11() {
 	if command -v apt-get >/dev/null; then
 		pkg xvfb xauth xdotool xclip x11-utils netpbm dbus dbus-x11 \
-			libgl1-mesa-dri libegl1 libxkbcommon-x11-0 fonts-dejavu-core
+			libgl1-mesa-dri libgl1 libglx-mesa0 libegl1 libgles2 \
+			libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libxinerama1 \
+			libxcb-image0 libxcb-util1 libwayland-client0 fonts-dejavu-core
 	else
 		pkg xorg-server-xvfb xdotool xclip xorg-xprop netpbm dbus mesa \
-			libxkbcommon-x11 ttf-dejavu
+			libxkbcommon-x11 libxcursor libxi libxrandr libxinerama ttf-dejavu
 	fi
 }
 
+# weston as well, for the releases whose cage does not run as root.
 display_wayland() {
 	if command -v apt-get >/dev/null; then
-		pkg_first cage weston
+		pkg cage || true
+		pkg weston
 		pkg wl-clipboard dbus fonts-dejavu-core
 		pkg wtype grim || true
 	else
@@ -49,13 +43,15 @@ display_wayland() {
 	fi
 }
 
-# An AppImage, unpacked: there is no FUSE in a container.
+# An AppImage, unpacked: there is no FUSE in a container. AppRun finds its
+# files from its own path, so it is run by that path and not a link.
 appimage() {
 	fetch "$1" "$LAB/app.AppImage"
 	chmod +x "$LAB/app.AppImage"
 	(cd "$LAB" && ./app.AppImage --appimage-extract >/dev/null)
-	mkdir -p "$LAB/bin"
-	ln -sf "$LAB/squashfs-root/AppRun" "$LAB/bin/$2"
+	root=$(find "$LAB" -maxdepth 2 -name AppRun | head -n 1)
+	printf '#!/bin/sh\nexec "%s" "$@"\n' "$root" > "/usr/local/bin/$2"
+	chmod +x "/usr/local/bin/$2"
 }
 
 deb() {

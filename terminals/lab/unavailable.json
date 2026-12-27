@@ -8,7 +8,7 @@
 		"reason": "Does not compile with Ubuntu 20.04's gcc 9: button.c includes xutf8.h before X11/Xlib.h."
 	},
 	{
-		"row": "xterm-366-debian-11",
-		"reason": "Debian 11 is past support and its security archive answers 404, so the container cannot install packages."
+		"row": "kitty-0.51.1-macos-15",
+		"reason": "GitHub's macOS runners have no OpenGL driver kitty accepts: \"NSGL: Failed to find a suitable pixel format\". The Linux row measures the same version."
 	}
 ]
