@@ -396,14 +396,22 @@ export function toWholeCells(cells: number): number {
 // is treated as overlapping two borders. A larger one just moves the box.
 const MAX_OVERLAP_MARGIN = 3;
 
-type Edge = "top" | "right" | "bottom" | "left";
+export type Edge = "top" | "right" | "bottom" | "left";
+
+const EDGES: readonly Edge[] = ["top", "right", "bottom", "left"];
+export const OPPOSITE_EDGE: Record<Edge, Edge> = {
+	top: "bottom",
+	right: "left",
+	bottom: "top",
+	left: "right",
+};
 
 /**
  * Returns an element's margins in cells, or toCellLength's result for a side
  * that can't be resolved yet. Vertical margins are rounded to whole rows, so
  * equal margins draw equal gaps. Pages overlap two borders with a negative
- * margin of the border's width, so where a thin border takes a cell, such a
- * margin is also one cell.
+ * margin of the border's width, so where two thin borders of a cell meet,
+ * such a margin is also one cell. Anywhere else a cell would cover content.
  */
 export function getCellMargins(
 	element: Element,
@@ -416,6 +424,17 @@ export function getCellMargins(
 	};
 }
 
+/** Returns an element's margins in cells, 0 for one with no fixed size. */
+export function getFixedMargins(element: Element): Record<Edge, number> {
+	const {top, right, bottom, left} = getCellMargins(element);
+	return {
+		top: typeof top === "number" ? top : 0,
+		right: typeof right === "number" ? right : 0,
+		bottom: typeof bottom === "number" ? bottom : 0,
+		left: typeof left === "number" ? left : 0,
+	};
+}
+
 function readMargin(
 	element: Element,
 	edge: Edge,
@@ -425,10 +444,9 @@ function readMargin(
 		getComputedValue(element, `margin-${edge}`),
 	);
 	if (
-		typeof px === "number" &&
-		px < 0 &&
-		px >= -MAX_OVERLAP_MARGIN &&
-		isThinBorder(-px, vertical, element)
+		isOverlapMargin(px, vertical, element) &&
+		hasThinEdge(element, edge) &&
+		meetsThinEdge(element, edge)
 	) {
 		return -1;
 	}
@@ -441,6 +459,182 @@ function readMargin(
 	}
 	const margin = toCellLength(px, vertical, element);
 	return vertical && typeof margin === "number" ? toWholeCells(margin) : margin;
+}
+
+function isOverlapMargin(
+	px: ReturnType<typeof CSSValues.parseSignedUnitValue>,
+	vertical: boolean,
+	element: Element,
+): boolean {
+	return (
+		typeof px === "number" &&
+		px < 0 &&
+		px >= -MAX_OVERLAP_MARGIN &&
+		isThinBorder(-px, vertical, element)
+	);
+}
+
+/** Whether a margin's size in cells depends on the boxes around the element. */
+export function hasOverlapMargin(element: Element): boolean {
+	return EDGES.some((edge) =>
+		isOverlapMargin(
+			CSSValues.parseSignedUnitValue(
+				getComputedValue(element, `margin-${edge}`),
+			),
+			isVerticalEdge(edge),
+			element,
+		),
+	);
+}
+
+function isVerticalEdge(edge: Edge): boolean {
+	return edge === "top" || edge === "bottom";
+}
+
+function isOutOfFlow(element: Element): boolean {
+	const position = getComputedValue(element, "position");
+	return position === "absolute" || position === "fixed";
+}
+
+function isFloated(element: Element): boolean {
+	return getComputedValue(element, "float") !== "none";
+}
+
+function isFlexRow(element: Element): boolean {
+	return /flex/.test(getComputedValue(element, "display")) &&
+		!getComputedValue(element, "flex-direction").startsWith("column");
+}
+
+function hasText(node: Node): boolean {
+	return node.nodeType === 3 && /[^\t\n\f\r ]/.test(node.nodeValue!);
+}
+
+// Whether a box's outermost line on `edge` is a border of one cell that the
+// page counted as thinner, either its own or that of the box at its end
+// where nothing is between the two.
+function hasThinEdge(element: Element, edge: Edge): boolean {
+	const vertical = isVerticalEdge(edge);
+	for (let box: Element | null = element; box !== null;) {
+		const border = readBorderEdge(box, edge, vertical);
+		if (border.cells > 0) {
+			return border.thin && border.cells === 1;
+		}
+		if (readPadding(box, edge, vertical) !== 0) {
+			return false;
+		}
+		const children = flatChildren(box);
+		if (edge === "bottom" || edge === "right") {
+			children.reverse();
+		}
+		const end = children.find((child) =>
+			child.nodeType === 1 ? isInFlow(child as Element) : hasText(child),
+		);
+		box = end?.nodeType === 1 ? end as Element : null;
+	}
+	return false;
+}
+
+function isInFlow(element: Element): boolean {
+	return getComputedValue(element, "display") !== "none" &&
+		!isOutOfFlow(element) &&
+		!isFloated(element);
+}
+
+// Whether the edge that a box's margin on `edge` lays it over is thin: that
+// of the box beside it or, at its container's end, the container's own. An
+// out-of-flow box is laid over whatever it was placed by.
+function meetsThinEdge(element: Element, edge: Edge): boolean {
+	if (isOutOfFlow(element)) {
+		return true;
+	}
+	const vertical = isVerticalEdge(edge);
+	for (let box = element; ;) {
+		const parent = flatParentElement(box);
+		if (parent === null) {
+			return false;
+		}
+		let container = parent;
+		while (getComputedValue(container, "display") === "contents") {
+			const outer = flatParentElement(container);
+			if (outer === null) {
+				return false;
+			}
+			container = outer;
+		}
+		const display = getComputedValue(container, "display");
+		const row = isFlexRow(container);
+		const flex = /flex/.test(display);
+		// Boxes that may be on another line than the one before them can meet
+		// it or the container.
+		const wraps =
+			/grid/.test(display) ||
+			(flex && getComputedValue(container, "flex-wrap") !== "nowrap") ||
+			(!flex && vertical && isFloated(box));
+		const inline = /^inline/.test(getComputedValue(box, "display"));
+		const besideAlong = flex
+			? row !== vertical
+			: (inline || isFloated(box)) !== vertical;
+		if (wraps || besideAlong) {
+			const reversed =
+				flex &&
+				getComputedValue(container, "flex-direction").endsWith("reverse");
+			const beside = getBoxBeside(
+				box,
+				(edge === "top" || edge === "left") !== reversed,
+			);
+			if (beside !== null) {
+				const meets =
+					beside.nodeType === 1 &&
+					!hasMarginToward(beside as Element, OPPOSITE_EDGE[edge]) &&
+					hasThinEdge(beside as Element, OPPOSITE_EDGE[edge]);
+				if (meets || !wraps) {
+					return meets;
+				}
+			}
+		}
+		if (parent !== container) {
+			box = parent;
+			continue;
+		}
+		const border = readBorderEdge(parent, edge, vertical);
+		if (border.cells > 0) {
+			return border.thin && border.cells === 1;
+		}
+		if (readPadding(parent, edge, vertical) !== 0) {
+			return false;
+		}
+		box = parent;
+	}
+}
+
+function hasMarginToward(element: Element, edge: Edge): boolean {
+	const px = CSSValues.parseSignedUnitValue(
+		getComputedValue(element, `margin-${edge}`),
+	);
+	return typeof px !== "number" || px > 0;
+}
+
+// The box or text before or after a box in its parent. A float is beside
+// other floats only, and a box in the flow beside no float.
+function getBoxBeside(element: Element, before: boolean): Node | null {
+	const parent = flatParentElement(element);
+	const floated = isFloated(element);
+	const step = before ? "previousSibling" : "nextSibling";
+	for (let node = element[step]; node !== null; node = node[step]) {
+		if (hasText(node) && !floated) {
+			return node;
+		}
+		if (
+			node.nodeType === 1 &&
+			flatParentElement(node) === parent &&
+			getComputedValue(node as Element, "display") !== "none" &&
+			!isOutOfFlow(node as Element) &&
+			isFloated(node as Element) === floated
+		) {
+			return node;
+		}
+	}
+	return null;
 }
 
 // Whether a box has a definite height, either its own or from being stretched
@@ -494,29 +688,17 @@ export function sharesBorderRow(
 	if (!border.thin || border.cells !== 1) {
 		return false;
 	}
-	const position = getComputedValue(element, "position");
-	if (
-		position === "absolute" ||
-		position === "fixed" ||
-		getComputedValue(element, "float") !== "none"
-	) {
+	if (isOutOfFlow(element) || isFloated(element)) {
 		return false;
 	}
 	// In a flex row, every item touches the top and bottom edges. Otherwise
 	// only the first box touches the top and only the last touches the bottom.
-	const display = getComputedValue(parent, "display");
-	if (
-		/flex/.test(display) &&
-		!getComputedValue(parent, "flex-direction").startsWith("column")
-	) {
+	if (isFlexRow(parent)) {
 		return true;
 	}
 	const step = edge === "top" ? "previousSibling" : "nextSibling";
 	for (let node = element[step]; node !== null; node = node[step]) {
-		if (node.nodeType === 1) {
-			return false;
-		}
-		if (node.nodeType === 3 && /[^\t\n\f\r ]/.test(node.nodeValue!)) {
+		if (node.nodeType === 1 || hasText(node)) {
 			return false;
 		}
 	}
@@ -969,8 +1151,9 @@ const BOX_MODEL: StyleGroup<CSSValues.BoxModel> = {
 };
 
 /**
- * Returns an element's margins, borders and padding in cells. The result is
- * shared and frozen, so copy it before changing it.
+ * Returns an element's borders and padding in cells. The result is shared
+ * with elements of the same style and frozen, so copy it before changing it.
+ * Margins are not in it, as they can depend on the boxes around the element.
  */
 export function getBoxModel(element: Element): CSSValues.BoxModel {
 	return getStyleGroup(element, BOX_MODEL);
@@ -998,13 +1181,6 @@ function readBoxModel(element: Element): CSSValues.BoxModel {
 	} = getCellPadding(element);
 
 	const {
-		top: marginTop,
-		right: marginRight,
-		bottom: marginBottom,
-		left: marginLeft,
-	} = getCellMargins(element);
-
-	const {
 		top: borderTopWidth,
 		right: borderRightWidth,
 		bottom: borderBottomWidth,
@@ -1018,10 +1194,6 @@ function readBoxModel(element: Element): CSSValues.BoxModel {
 		paddingRight: typeof paddingRight === "number" ? paddingRight : 0,
 		paddingBottom: typeof paddingBottom === "number" ? paddingBottom : 0,
 		paddingLeft: typeof paddingLeft === "number" ? paddingLeft : 0,
-		marginTop: typeof marginTop === "number" ? marginTop : 0,
-		marginRight: typeof marginRight === "number" ? marginRight : 0,
-		marginBottom: typeof marginBottom === "number" ? marginBottom : 0,
-		marginLeft: typeof marginLeft === "number" ? marginLeft : 0,
 		borderTopWidth,
 		borderRightWidth,
 		borderBottomWidth,

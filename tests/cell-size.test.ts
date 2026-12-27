@@ -246,6 +246,62 @@ test("a negative margin as thin as a thin border overlaps by a cell", () => {
 	dom.dispose();
 });
 
+// The row would cover the last line of the box above it.
+test("a negative margin with no border to overlap covers no text", () => {
+	const row = "margin-top: -1px; border-top: 1px solid";
+	const above = "<div>above</div>";
+	const line = "────────";
+	for (const [markup, rows] of [
+		[`${above}<div style="${row}">row</div>`, ["above", line, "row"]],
+		[
+			`${above}<div><div style="${row}">row</div></div>`,
+			["above", line, "row"],
+		],
+		[
+			"<div style=\"border-bottom: 1px solid\">above</div>" +
+			"<div style=\"margin-top: -1px\">row</div>",
+			["above", line, "row"],
+		],
+		[
+			"<div style=\"border-bottom: 1px solid\">above</div>" +
+			`<div><div style="${row}">row</div></div>`,
+			["above", line, "row"],
+		],
+		[
+			"<div style=\"display: flex\"><div>above</div>" +
+			"<div style=\"margin-left: -1px; border-left: 1px solid\">b</div></div>",
+			["above│b"],
+		],
+	] as Array<[string, string[]]>) {
+		const {dom} = make(EIGHT_BY_SIXTEEN);
+		dom.document.body.innerHTML = `<div style="width: 64px">${markup}</div>`;
+		expect(drawn(dom).slice(0, rows.length)).toEqual(rows);
+		dom.dispose();
+	}
+});
+
+test("a negative margin follows the borders around it as they change", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=\"above\">above</div>" +
+		"<div id=\"row\" style=\"margin-top: -1px; border-top: 1px solid\">row</div>";
+	const above = document.getElementById("above")!;
+	const top = () =>
+		document.getElementById("row")!.getBoundingClientRect().top;
+	expect(top()).toBe(16);
+	above.style.borderBottom = "1px solid";
+	expect(top()).toBe(16);
+	expect(above.offsetHeight).toBe(32);
+	above.insertAdjacentHTML("afterend", "<p style=\"margin: 0\">between</p>");
+	expect(top()).toBe(48);
+	above.nextElementSibling!.remove();
+	expect(top()).toBe(16);
+	above.style.borderBottom = "none";
+	expect(top()).toBe(16);
+	dom.dispose();
+});
+
 test("a frame, a field and a button laid over each other are one box", () => {
 	const {dom} = make(EIGHT_BY_SIXTEEN);
 	dom.document.body.innerHTML =
