@@ -232,7 +232,7 @@ interface Display {
 	wrap: string[];
 	name: string;
 	observer?: string;
-	server?: ChildProcess;
+	servers: ChildProcess[];
 }
 
 async function startXvfb(): Promise<ChildProcess> {
@@ -255,7 +255,7 @@ async function startDisplay(terminal: Terminal, dir: string): Promise<Display> {
 			wrap: [],
 			name: "under Xvfb",
 			observer: "x11",
-			server,
+			servers: [server],
 		};
 	}
 	if (terminal.display === "wayland") {
@@ -280,6 +280,7 @@ async function startDisplay(terminal: Terminal, dir: string): Promise<Display> {
 				wrap: ["cage", "--"],
 				name: "under cage, headless",
 				observer: "wayland",
+				servers: [],
 			};
 		}
 		// Headless weston has no keyboard, and foot will not start without one.
@@ -303,17 +304,18 @@ async function startDisplay(terminal: Terminal, dir: string): Promise<Display> {
 			env: {...env, WAYLAND_DISPLAY: "wayland-lab"},
 			wrap: [],
 			name: "under weston in Xvfb",
-			server,
+			servers: [weston, server],
 		};
 	}
 	if (terminal.display === "none") {
-		return {env: {}, wrap: [], name: "", observer: "tmux"};
+		return {env: {}, wrap: [], name: "", observer: "tmux", servers: []};
 	}
 	return {
 		env: {},
 		wrap: [],
 		name: "",
 		observer: OS_NAME === "macos" ? "macos" : undefined,
+		servers: [],
 	};
 }
 
@@ -494,8 +496,8 @@ async function main(args: string[]): Promise<void> {
 		quit(terminal.app);
 	}
 	killGroup(launch);
-	if (display.server !== undefined) {
-		display.server.kill();
+	for (const server of display.servers) {
+		server.kill("SIGKILL");
 	}
 	const launched = readFileSync(join(dir, "launch.log"), "utf8").trim();
 	if (launched !== "") {
