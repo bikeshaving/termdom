@@ -235,16 +235,21 @@ interface Display {
 	server?: ChildProcess;
 }
 
+async function startXvfb(): Promise<ChildProcess> {
+	const server = spawn(
+		"Xvfb",
+		[":99", "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+		{stdio: "ignore"},
+	);
+	if (!(await waitFor(() => existsSync("/tmp/.X11-unix/X99"), 15))) {
+		fail("Xvfb did not start");
+	}
+	return server;
+}
+
 async function startDisplay(terminal: Terminal, dir: string): Promise<Display> {
 	if (terminal.display === "x11") {
-		const server = spawn(
-			"Xvfb",
-			[":99", "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
-			{stdio: "ignore"},
-		);
-		if (!(await waitFor(() => existsSync("/tmp/.X11-unix/X99"), 15))) {
-			fail("Xvfb did not start");
-		}
+		const server = await startXvfb();
 		return {
 			env: {DISPLAY: ":99"},
 			wrap: [],
@@ -277,22 +282,27 @@ async function startDisplay(terminal: Terminal, dir: string): Promise<Display> {
 				observer: "wayland",
 			};
 		}
-		const server = spawn(
+		// Headless weston has no keyboard, and foot will not start without one.
+		const server = await startXvfb();
+		const weston = spawn(
 			"weston",
 			[
-				"--backend=headless-backend.so",
+				"--backend=x11-backend.so",
+				"--use-pixman",
 				"--socket=wayland-lab",
 				"--idle-time=0",
 			],
-			{stdio: "ignore", env: {...process.env, ...env}},
+			{stdio: "ignore", env: {...process.env, ...env, DISPLAY: ":99"}},
 		);
 		if (!(await waitFor(() => existsSync(join(runtime, "wayland-lab")), 15))) {
+			weston.kill();
+			server.kill();
 			fail("weston did not start");
 		}
 		return {
 			env: {...env, WAYLAND_DISPLAY: "wayland-lab"},
 			wrap: [],
-			name: "under weston, headless",
+			name: "under weston in Xvfb",
 			server,
 		};
 	}
