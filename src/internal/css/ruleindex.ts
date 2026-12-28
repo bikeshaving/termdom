@@ -789,6 +789,8 @@ function hashFilterKey(key: string): number {
 // followed by a sibling combinator need not match an ancestor.
 export function getAncestorBits(
 	complex: CompiledComplex,
+	// Lowercase class names to leave out.
+	without?: ReadonlySet<string>,
 ): Uint32Array | undefined {
 	const bits = new Uint32Array(FILTER_WORDS);
 	let any = false;
@@ -806,7 +808,11 @@ export function getAncestorBits(
 			any = true;
 		}
 		for (const name of classes) {
-			addFilterKey(bits, `.${toASCIILowercase(name)}`);
+			const folded = toASCIILowercase(name);
+			if (without?.has(folded)) {
+				continue;
+			}
+			addFilterKey(bits, `.${folded}`);
 			any = true;
 		}
 	}
