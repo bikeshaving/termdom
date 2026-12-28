@@ -467,6 +467,38 @@ test("a resize listener reads the row the document starts at now", async () => {
 	dom.dispose();
 });
 
+test("a document closed by a resize listener stays in the scrollback", async () => {
+	for (const rows of [10, 20]) {
+		const terminal = new MockProcess({rows: 30 - rows, cols: 30});
+		terminal.stdout.write("before\r\n".repeat(4));
+		const dom = new TermDOM({transport: terminal.sharedTransport});
+		const {document, window} = dom;
+		document.body.innerHTML = "<div>closed</div>".repeat(4);
+		await nextFrame(dom);
+		window.addEventListener(
+			"resize",
+			() => {
+				document.close();
+				document.body.innerHTML = "<div>next</div>";
+			},
+			{once: true},
+		);
+
+		terminal.resize(30, rows);
+		terminal.emit("SIGWINCH");
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		await nextFrame(dom);
+
+		const screen = read(terminal, rows);
+		expect([...screen.scrollback, ...screen.viewport].filter(Boolean)).toEqual([
+			...Array(4).fill("before"),
+			...Array(4).fill("closed"),
+			"next",
+		]);
+		await dom.dispose();
+	}
+});
+
 test("close() twice with nothing changed writes the document once", async () => {
 	const {terminal, dom} = await withPriorOutput();
 	dom.document.body.innerHTML = "<div>only</div>";
