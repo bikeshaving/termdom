@@ -572,17 +572,16 @@ test("the pointer's moves wait for the wheel to stop", async () => {
 	await send(proc, motion(2, 3));
 	await nextFrame(termdom);
 	moves.length = overs = 0;
-	const ended = new Promise((resolve) =>
-		document.addEventListener("scrollend", resolve, {once: true}),
-	);
 	for (let i = 0; i < 5; i++) {
 		await send(proc, motion(3 + i, 3) + wheel(3 + i, 3));
 		await nextFrame(termdom);
 	}
 	expect(moves).toEqual([]);
 	expect(overs).toBe(0);
-	await ended;
-	await nextFrame(termdom);
+	// Not scrollend, which a slow frame can bring between two ticks.
+	await new Promise((resolve) =>
+		document.addEventListener("mousemove", resolve, {once: true}),
+	);
 	const under = document.elementFromPoint(6, 2)!;
 	expect(moves).toEqual([[under, 2, 5, 0]]);
 	expect(overs).toBe(1);
