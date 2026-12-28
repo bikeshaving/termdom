@@ -9,7 +9,13 @@
  */
 import {expect, test} from "@b9g/libuild/test";
 
-import {type Document, HTMLElement, Text, Window} from "../src/internal/dom.ts";
+import {
+	type Document,
+	HTMLElement,
+	HTMLFormElement,
+	Text,
+	Window,
+} from "../src/internal/dom.ts";
 import {
 	CustomEvent as DOMCustomEvent,
 	Event as DOMEvent,
@@ -1866,6 +1872,57 @@ test("a form attribute names the owner, and an unknown one leaves none", () => {
 	expect(document.getElementById("b").form).toBe(null);
 	expect(other.elements.length).toBe(1);
 	expect(document.getElementById("outer").elements.length).toBe(0);
+});
+
+test("a form has its controls by name and index", () => {
+	const document = make();
+	document.body.innerHTML =
+		"<form id=f method=post><input name=a><input id=b><img name=pic>" +
+		"<input type=radio name=r value=1><input type=radio name=r value=2>" +
+		"<input type=image name=go><input name=name><input name=method>" +
+		"<input name=parentNode><input name=submit></form>" +
+		"<input form=f name=far>";
+	const form = document.querySelector("form") as any;
+	const a = document.querySelector("[name=a]") as HTMLInputElement;
+	form.a.value = "1";
+	expect(a.value).toBe("1");
+	expect(form[0]).toBe(a);
+	expect(form[99]).toBe(undefined);
+	expect(form.b).toBe(document.getElementById("b"));
+	expect(form.far.getAttribute("name")).toBe("far");
+	expect(form.pic.localName).toBe("img");
+	expect(form.go).toBe(undefined);
+	expect(form.r.length).toBe(2);
+	form.r.value = "2";
+	expect(form.r[1].checked).toBe(true);
+	expect(form.name.localName).toBe("input");
+	expect(form.method.localName).toBe("input");
+	expect(form.parentNode).toBe(document.body);
+	expect(typeof form.submit).toBe("function");
+	expect("a" in form && "0" in form && !("missing" in form)).toBe(true);
+	expect(form instanceof HTMLFormElement).toBe(true);
+	expect(form.length).toBe(9);
+
+	// A name found before still finds its control, until it leaves the form.
+	a.name = "renamed";
+	expect(form.a).toBe(a);
+	expect(form.renamed).toBe(a);
+	a.remove();
+	expect(form.a).toBe(undefined);
+	expect(form.renamed).toBe(undefined);
+
+	form.own = 1;
+	expect(form.own).toBe(1);
+});
+
+test("a control named method does not change how its form submits", () => {
+	const document = make();
+	document.body.innerHTML =
+		"<dialog open><form method=dialog><input name=method><button>x</button>" +
+		"</form></dialog>";
+	const dialog = document.querySelector("dialog") as any;
+	document.querySelector("form").requestSubmit();
+	expect(dialog.open).toBe(false);
 });
 
 test("a form's controls follow every change that moves one in or out", () => {
