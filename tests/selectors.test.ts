@@ -672,7 +672,9 @@ test("a selector with a combinator after a pseudo-element is invalid", () => {
 });
 
 test(":indeterminate follows a radio group as its buttons change", () => {
-	const {document} = new TermDOM({transport: "headless"});
+	const terminal = new MockProcess({rows: 8, cols: 40});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
 	const {body} = document;
 	body.innerHTML =
 		"<form id=other></form><div id=holder></div>" +
@@ -704,4 +706,6 @@ test(":indeterminate follows a radio group as its buttons change", () => {
 
 	added.parentElement!.remove();
 	expect(unchecked()).toEqual(["a", "b"]);
+
+	dom.dispose();
 });
