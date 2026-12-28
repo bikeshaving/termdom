@@ -1398,3 +1398,30 @@ test("a flex item holding a row of clipped text keeps the text's width beside on
 		dom.dispose();
 	}
 });
+
+// A maximum on its own left the items packed at the start.
+test("a column flex box justifies what overflows its maximum height", () => {
+	const terminal = new MockProcess({cols: 80, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	const tops = (style: string) => {
+		document.body.innerHTML =
+			`<div style="display: flex; flex-direction: column; ${style}">` +
+			"<p style=\"margin: 0; flex-shrink: 0\">x</p>".repeat(8) +
+			"</div>";
+		return [...document.querySelectorAll("p")].map(
+			(item) => item.getBoundingClientRect().top,
+		);
+	};
+	for (const justify of ["flex-start", "flex-end", "center", "space-between"]) {
+		const style = `justify-content: ${justify}; overflow: hidden;`;
+		expect(tops(`${style} max-height: 4px`)).toEqual(
+			tops(`${style} height: 4px`),
+		);
+	}
+	expect(tops("justify-content: flex-end; max-height: 4px")[0]).toBe(-4);
+	expect(
+		tops("justify-content: flex-end; max-height: 4px; row-gap: 1px")[7],
+	).toBe(3);
+	dom.dispose();
+});

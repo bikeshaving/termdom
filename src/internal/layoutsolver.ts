@@ -2439,13 +2439,13 @@ function layoutFlexbox(
 		return;
 	}
 
-	// Its size can still pass its content's, by a minimum, and the lines
-	// are justified within what it came to.
+	// A minimum or a maximum can leave its size over or under its content's,
+	// and the lines are justified within what it came to.
 	if (mainSpace !== "definite") {
 		const innerMeasured = measuredMain - paddingBorderMain;
 		for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
 			const line = lines[lineIndex];
-			if (innerMeasured > line.mainDim) {
+			if (innerMeasured !== line.mainDim) {
 				positionMainAxis(
 					node,
 					line,
