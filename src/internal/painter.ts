@@ -1204,11 +1204,6 @@ function renderContextLayers(
 			if (context) {
 				renderStackingContext(painter, element, ctx, layers);
 			} else {
-				// A sticky or fixed box is a layer of its own with no z-index too.
-				const position = getComputedValue(element, "position");
-				if (position === "sticky" || position === "fixed") {
-					ctx.layer = getLayerNumber(element);
-				}
 				paintEntry(painter, element, ctx);
 			}
 		} finally {

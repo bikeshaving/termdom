@@ -628,3 +628,38 @@ test("a scroll's end in an iframe hovers what is under the still pointer", async
 	expect(inner.elementFromPoint(1, 1)).toBe(after);
 	await termdom.dispose();
 });
+
+test("what a fixed bar or a dialog holds takes the press on a scrolled page", async () => {
+	const {proc, termdom, document} = makeApp({
+		html:
+			"<div id=bar style='position: fixed; top: 0; z-index: 1'>" +
+			"<a style='position: relative; display: block'>" +
+			"<span style='position: relative; z-index: 1'><b id=b>GIVE</b></span>" +
+			"</a></div>" +
+			"<dialog id=dialog><p><b id=plain>a</b></p>" +
+			"<p style='position: relative'><b id=placed>b</b></p></dialog>" +
+			"<p>line</p>".repeat(100),
+	});
+	await nextFrame(termdom);
+	const pressed: string[] = [];
+	document.addEventListener("mousedown", (event) => {
+		pressed.push((event.target as Element).id);
+	});
+	const press = async (id: string): Promise<void> => {
+		const rect = document.getElementById(id)!.getBoundingClientRect();
+		const at = `${rect.x + 1};${rect.y + 1}`;
+		await send(proc, `\x1b[<0;${at}M\x1b[<0;${at}m`);
+	};
+	for (const top of [0, 40]) {
+		document.defaultView!.scrollTo(0, top);
+		await nextFrame(termdom);
+		await press("b");
+	}
+	(document.getElementById("dialog") as HTMLDialogElement).showModal();
+	await nextFrame(termdom);
+	await press("plain");
+	await press("placed");
+	expect(document.defaultView!.scrollY).toBe(40);
+	expect(pressed).toEqual(["b", "b", "plain", "placed"]);
+	termdom.dispose();
+});

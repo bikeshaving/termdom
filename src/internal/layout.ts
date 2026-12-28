@@ -7677,7 +7677,7 @@ export class Layout {
 			renderedTopLayer(root.ownerDocument!) as unknown as Element[];
 		for (const element of rendered) {
 			if (isModalDialog(element)) {
-				return this.initialBlock.style.height.value;
+				height = Math.max(height, this.initialBlock.style.height.value);
 			}
 			const rect = this.getRect(element);
 			if (rect) {
@@ -8274,7 +8274,7 @@ export class Layout {
 				this,
 				element,
 				x,
-				y,
+				this.isInFixedSpace(element) ? y - documentScrollTop : y,
 				layers,
 				documentScrollTop,
 			);
@@ -9797,7 +9797,7 @@ export function collectStackingLayers(
 				root = known;
 				break;
 			}
-			if (isStackingContext(ancestor)) {
+			if (isStackingContext(ancestor) || topLayer.has(ancestor)) {
 				root = ancestor;
 				break;
 			}
@@ -9947,8 +9947,8 @@ function getZIndexValue(element: Element): number | "auto" {
 	return CSSValues.parseCSSInteger(zIndex) ?? "auto";
 }
 
-// Positioned with a non-auto z-index, or isolated. opacity/transform/filter
-// have no terminal meaning. The root context belongs to <body>, the paint
+// Fixed, sticky, positioned with a non-auto z-index, or isolated.
+// opacity/transform/filter have no terminal meaning. The root context belongs to <body>, the paint
 // root.
 export function isStackingContext(element: Element): boolean {
 	if (element === element.ownerDocument.body) {
@@ -9957,7 +9957,10 @@ export function isStackingContext(element: Element): boolean {
 	if (isIsolated(element)) {
 		return true;
 	}
-	return isPositioned(element) && getZIndexValue(element) !== "auto";
+	const position = getComputedValue(element, "position");
+	return position === "fixed" ||
+		position === "sticky" ||
+		(isPositioned(element) && getZIndexValue(element) !== "auto");
 }
 
 // Isolated by isolation, or by layout or paint containment, which forms a
@@ -12144,6 +12147,8 @@ export function getPositionedClip(
 	return clip;
 }
 
+// `y` is in the space `root` is laid out in, the viewport's for a root in a
+// fixed box and the document's for any other.
 function hitTestContext(
 	layout: Layout,
 	root: Element,
@@ -12154,11 +12159,14 @@ function hitTestContext(
 	contextClip: ClipRect | null = null,
 ): Element | null {
 	const bucket = layers.get(root) ?? null;
+	const fixedRoot = layout.isInFixedSpace(root);
 	const probeMember = (element: Element): Element | null => {
 		// A fixed box's layout lives in viewport space, and fixed-space is a
 		// property of the chain. An absolute box inside a fixed bar lives there
 		// too.
-		const probeY = layout.isInFixedSpace(element) ? y - documentScrollTop : y;
+		const probeY = !fixedRoot && layout.isInFixedSpace(element)
+			? y - documentScrollTop
+			: y;
 		const context = isStackingContext(element);
 		// Most members are nowhere near the point, so the clip is found only
 		// for one that is, unless a context passes it to its own members.
