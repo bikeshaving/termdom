@@ -1783,3 +1783,67 @@ test(
 	},
 	120000,
 );
+
+// A row's trailing blanks are written or left unwritten depending on what
+// it showed before.
+function trimEnds(rows: string[]): string[] {
+	const trimmed = rows.map((row) => row.trimEnd());
+	while (trimmed.at(-1) === "") {
+		trimmed.pop();
+	}
+	return trimmed;
+}
+
+function shown(page: Page): string[] {
+	return trimEnds(page.rows());
+}
+
+// Neither float the text meets ends below the block's top, so the floats
+// beside the block are the same before and after.
+for (
+	const [name, clear, change] of [
+		["beside", "none", (short: HTMLElement) => (short.style.width = "20ch")],
+		["cleared by", "left", (short: HTMLElement) => (short.style.height = "0")],
+	] as Array<[string, string, (short: HTMLElement) => void]>
+) {
+	test(`text pulled above its block follows a float it is ${name}`, async () => {
+		const page = await render(
+			"<style>p{margin:0}</style>" +
+				"<div id=short style='float:left;width:10ch;height:16px'></div>" +
+				"<div style='float:right;width:5ch;height:128px'></div>" +
+				"<p>top</p>" +
+				"<div style='padding-top:32px'>" +
+				`<p style='margin-top:-48px;clear:${clear}'>pulled up</p></div>`,
+		);
+		const before = shown(page);
+		change(page.el("short"));
+		await page.frame();
+		expect(shown(page)).not.toEqual(before);
+		expect(shown(page)).toEqual(trimEnds(await page.fresh()));
+	});
+}
+
+test("a block beside a float follows it as it moves, grows and leaves", async () => {
+	const page = await render(
+		"<style>p{margin:0}</style><p id=above>above</p>" +
+			"<div id=float style='float:left;width:10ch;height:64px'></div>" +
+			`<div><p>${LOREM}</p></div>`,
+		40,
+	);
+	const float = page.el("float");
+	for (
+		const change of [
+			() => (page.el("above").innerHTML = "above<br>and more"),
+			() => (float.style.width = "14ch"),
+			() => (float.style.height = "32px"),
+			() => (float.style.cssFloat = "right"),
+			() => float.remove(),
+		]
+	) {
+		const before = shown(page);
+		change();
+		await page.frame();
+		expect(shown(page)).not.toEqual(before);
+		expect(shown(page)).toEqual(trimEnds(await page.fresh()));
+	}
+});

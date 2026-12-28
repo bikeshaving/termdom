@@ -916,9 +916,14 @@ export class LayoutNode {
 	floats: FloatContext | null;
 	// Whether the last layout met floats of the context around the box, or
 	// placed floats in it. Neither is in what the cache is keyed by, so the
-	// box answers from no cache until a layout finds it clear of both.
+	// box answers from no cache until a layout finds it clear of both, except
+	// as floatShape allows.
 	declare floatShaped: boolean;
 	declare holdsFloats: boolean;
+	// The floats beside the box in its placed layout, which stands while they
+	// are the same. Null when it can't be kept that way: the box holds a
+	// float, clears one, or reads the rows above its top.
+	floatShape: FloatShape | null;
 
 	constructor(pool: CachePool = sharedPool) {
 		this.flags = 0;
@@ -951,6 +956,7 @@ export class LayoutNode {
 		this.extent = undefined;
 		this.onStale = null;
 		this.floats = null;
+		this.floatShape = null;
 		this.currentStyle = getDefaultStyle();
 		this.result = createResult();
 	}
@@ -6924,6 +6930,17 @@ function getAbsoluteGridArea(
 // takes no room from lines or later floats.
 const MAX_FLOATS = 1000;
 
+// The most floats a box keeps to know its layout by.
+const MAX_SHAPE_FLOATS = 16;
+
+// The floats beside a box when it was laid out, from its border box's left
+// and top: each one's top, bottom and the edge facing the content. Those on
+// the left come first, and `lefts` is where they end.
+interface FloatShape {
+	edges: number[];
+	lefts: number;
+}
+
 // The most steps a float, a line or a box takes down past floats before it
 // goes below them all.
 export const MAX_FLOAT_MOVES = 64;
@@ -6951,6 +6968,9 @@ export class FloatContext {
 	lastTop: number;
 	lowestLeft: number;
 	lowestRight: number;
+	// The highest row asked about since layoutNode last reset it. Clearance
+	// asks about every row.
+	highestRead: number;
 	// The room the last query found.
 	roomLeft: number;
 	roomRight: number;
@@ -6967,6 +6987,7 @@ export class FloatContext {
 		this.lastTop = -Infinity;
 		this.lowestLeft = -Infinity;
 		this.lowestRight = -Infinity;
+		this.highestRead = Infinity;
 		this.roomLeft = 0;
 		this.roomRight = 0;
 		this.floatBeside = false;
@@ -6980,6 +7001,61 @@ export class FloatContext {
 
 	get lowest(): number {
 		return Math.max(this.lowestLeft, this.lowestRight);
+	}
+
+	// The floats that end below top, from left and top, or null when there
+	// are too many to keep.
+	readShape(left: number, top: number): FloatShape | null {
+		if (this.count >= MAX_FLOATS) {
+			return null;
+		}
+		const edges: number[] = [];
+		let lefts = 0;
+		for (let side = 0; side < 2; side++) {
+			const list = side === 0 ? this.left : this.right;
+			for (let i = 0; i < list.length; i += 3) {
+				if (list[i + 1] > top) {
+					edges.push(list[i] - top, list[i + 1] - top, list[i + 2] - left);
+				}
+			}
+			if (edges.length > MAX_SHAPE_FLOATS * 3) {
+				return null;
+			}
+			if (side === 0) {
+				lefts = edges.length;
+			}
+		}
+		return {edges, lefts};
+	}
+
+	matchesShape(shape: FloatShape, left: number, top: number): boolean {
+		if (this.count >= MAX_FLOATS) {
+			return false;
+		}
+		const {edges} = shape;
+		let at = 0;
+		for (let side = 0; side < 2; side++) {
+			const list = side === 0 ? this.left : this.right;
+			const end = side === 0 ? shape.lefts : edges.length;
+			for (let i = 0; i < list.length; i += 3) {
+				if (list[i + 1] <= top) {
+					continue;
+				}
+				if (
+					at >= end ||
+					edges[at] !== list[i] - top ||
+					edges[at + 1] !== list[i + 1] - top ||
+					edges[at + 2] !== list[i + 2] - left
+				) {
+					return false;
+				}
+				at += 3;
+			}
+			if (at !== end) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	reset(): void {
@@ -7018,6 +7094,7 @@ export class FloatContext {
 	// The room between the floats whose margin boxes reach rows
 	// [top, top + height), within [lo, hi]. Whether any float narrowed it.
 	room(top: number, height: number, lo: number, hi: number): boolean {
+		this.highestRead = Math.min(this.highestRead, top);
 		const bottom = top + (height > 0 ? height : NO_HEIGHT_QUERY);
 		const left = lo;
 		const right = hi;
@@ -7055,6 +7132,7 @@ export class FloatContext {
 	// The first row below top where a float that reaches rows
 	// [top, top + height) ends, or Infinity when none does.
 	nextBottom(top: number, height: number): number {
+		this.highestRead = Math.min(this.highestRead, top);
 		const bottom = top + (height > 0 ? height : NO_HEIGHT_QUERY);
 		let next = Infinity;
 		for (let side = 0; side < 2; side++) {
@@ -7072,6 +7150,9 @@ export class FloatContext {
 	}
 
 	clearBottom(clear: ClearType): number {
+		if (clear !== "none") {
+			this.highestRead = -Infinity;
+		}
 		let bottom = -Infinity;
 		if (clear === "left" || clear === "both") {
 			bottom = this.lowestLeft;
@@ -8340,6 +8421,12 @@ function layoutNode(
 	// Floats beside the box, or in it, decide its layout and are not in
 	// what its cache is keyed by. Without either, it joins no context.
 	const reached = isReachedByFloats();
+	const floats = pendingFloatRoot === null ? null : pendingFloatRoot.floats;
+	const floatLeft = pendingFloatLeft;
+	const floatTop = pendingFloatTop;
+	if (floats !== null) {
+		floats.highestRead = Math.min(floats.highestRead, floatTop);
+	}
 	const floatBound =
 		reached ||
 		node.floatShaped ||
@@ -8387,7 +8474,15 @@ function layoutNode(
 	// placed no children.
 	const widthCode = getSpaceCode(widthSpace);
 	const heightCode = getSpaceCode(heightSpace);
-	if (!node.stale && !floatBound) {
+	// A box that holds no float lays out the same beside the same floats.
+	const sameFloats =
+		reached &&
+		placing &&
+		node.floatCount === 0 &&
+		!node.holdsFloats &&
+		node.floatShape !== null &&
+		floats!.matchesShape(node.floatShape, floatLeft, floatTop);
+	if (!node.stale && (!floatBound || sameFloats)) {
 		const cache = node.pool.data;
 		const base = node.cacheAt * ENTRY;
 		const count = hasCache(node) ? node.cachedSizeCount : 0;
@@ -8520,6 +8615,11 @@ function layoutNode(
 	activeFloatLeft = pendingFloatLeft;
 	activeFloatTop = pendingFloatTop;
 	takenFloatRoot = null;
+	const readAbove = floats === null ? Infinity : floats.highestRead;
+	if (floats !== null) {
+		floats.highestRead = Infinity;
+	}
+	node.floatShape = null;
 	try {
 		layoutNodeImpl(
 			node,
@@ -8534,7 +8634,19 @@ function layoutNode(
 		skipped = heightSkipped;
 		activeFloatRoot = null;
 		node.floatShaped = reached;
+		if (
+			reached &&
+			placing &&
+			node.floatCount === 0 &&
+			!node.holdsFloats &&
+			floats!.highestRead >= floatTop
+		) {
+			node.floatShape = floats!.readShape(floatLeft, floatTop);
+		}
 	} finally {
+		if (floats !== null) {
+			floats.highestRead = Math.min(floats.highestRead, readAbove);
+		}
 		widthOnly = outer;
 		heightSkipped = skippedAbove || skipped;
 	}
