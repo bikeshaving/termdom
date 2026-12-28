@@ -232,3 +232,24 @@ test("a button's children changed many times in one batch are checked once", asy
 	expect(Date.now() - start).toBeLessThan(3000);
 	dom.dispose();
 });
+
+test("a long selector list costs in proportion to its length", async () => {
+	const time = async (count: number): Promise<number> => {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 80, rows: 24}).transport,
+		});
+		await nextFrame(dom);
+		const list = Array.from({length: count}, (_, index) => `.a${index} .b`);
+		const start = performance.now();
+		dom.document.body.innerHTML =
+			`<style>${list.join(",")}{color:red}</style><p class="b">x</p>`;
+		await nextFrame(dom);
+		const elapsed = performance.now() - start;
+		await dom.dispose();
+		return elapsed;
+	};
+	await time(1000);
+	const small = Math.min(await time(4000), await time(4000));
+	const large = Math.min(await time(16000), await time(16000));
+	expect(large).toBeLessThan(small * 7 + 100);
+});

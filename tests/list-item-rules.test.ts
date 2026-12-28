@@ -55,3 +55,15 @@ test("a rule that puts markers inside reaches only the items it styles", async (
 		),
 	).toEqual(["  • one", "    • two", "    • three", "    • four"]);
 });
+
+test("a shadow host its own sheet makes a list item gets a marker", async () => {
+	const terminal = new MockProcess({cols: 24, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const host = dom.document.createElement("x-item");
+	host.attachShadow({mode: "open"}).innerHTML =
+		"<style>:host { display: list-item; list-style: square inside }</style>one";
+	dom.document.body.append(host);
+	await nextFrame(dom);
+	expect(terminal.getPlainText().trimEnd()).toBe("▪ one");
+	await dom.dispose();
+});
