@@ -12,11 +12,11 @@ import {
 	adoptCellPixels,
 	flushProbes,
 	type Framebuffer,
+	measureRewrap,
 	repaintAll,
 	replaced,
 	resize,
 	scrolled,
-	wrappedRowsAbovePark,
 } from "./framebuffer.ts";
 import {dispatchInput, type Input} from "./input.ts";
 import {wrapForTmux} from "./kitty.ts";
@@ -1003,6 +1003,9 @@ export class Exchange extends EventTarget {
 	// A token per resize burst, so a redraw that lands after a newer burst
 	// began is abandoned. Null between bursts.
 	settlingResize: object | null;
+	// document.close() sealed the document into the scrollback. The next
+	// mutation starts a fresh one below it.
+	sealed: boolean;
 	transportClosed: boolean;
 	defersResize: boolean;
 	input: Input | null;
@@ -1105,6 +1108,7 @@ export class Exchange extends EventTarget {
 		this.input = null;
 		this.resizeTimer = null;
 		this.settlingResize = null;
+		this.sealed = false;
 		this.transportClosed = false;
 		this.defersResize = false;
 	}
@@ -2673,12 +2677,19 @@ function terminalResized(
 function handleResize(session: Exchange): void {
 	const {cols: newWidth, rows: newHeight} = session.transport;
 	terminalResized(session, newWidth, newHeight);
+	// The frame on screen before was closed into the scrollback, so its rows
+	// say nothing of where the next one goes. That frame asks the terminal.
+	if (session.sealed) {
+		session.settlingResize = null;
+		requestRender(session.window.document);
+		return;
+	}
 	// Where the frame is after the resize, for the re-anchor.
 	const framebuffer = session.framebuffer;
 	const layout = session.layout;
 	layout.performLayout();
 	const contentHeight = layout.documentPaintHeight();
-	const wrappedRowsAbove = wrappedRowsAbovePark(framebuffer, newWidth);
+	const rewrap = measureRewrap(framebuffer, newWidth);
 	const documentTop = framebuffer.documentTop;
 	const settling = session.settlingResize;
 
@@ -2703,30 +2714,31 @@ function handleResize(session: Exchange): void {
 		return Math.max(0, documentTop - scrolledUp);
 	};
 
-	// The anchor holds only while the frame fits below it. When it does
-	// not, the terminal scrolled by an amount DSR cannot report, and making
-	// room on the mis-anchor strands a copy of our rows. Start at the top,
-	// at the cost of the output above.
-	const place = (startRow: number) => {
-		redraw(startRow + contentHeight <= newHeight ? startRow : 0);
+	// A new frame too tall for the rows below the anchor scrolls earlier
+	// output away as it is drawn. An old one the rewrap made too tall already
+	// scrolled the terminal, by an amount DSR cannot report, and making room
+	// on the mis-anchor strands a copy of our rows. Start at the top, at the
+	// cost of the output above.
+	const place = (startRow: number, oldHeight: number) => {
+		redraw(startRow + oldHeight <= newHeight ? startRow : 0);
 	};
 
-	if (session.anchorDetectionEnabled && wrappedRowsAbove !== null) {
+	if (session.anchorDetectionEnabled && rewrap !== null) {
 		queryCursorRow(session)
 			.then((cursorRow) => {
 				if (settling !== session.settlingResize) {
 					return;
 				}
-				place(Math.max(0, cursorRow - wrappedRowsAbove));
+				place(Math.max(0, cursorRow - rewrap.above), rewrap.height);
 			})
 			.catch(() => {
 				if (settling !== session.settlingResize) {
 					return;
 				}
-				place(computedReanchor());
+				place(computedReanchor(), contentHeight);
 			});
 	} else {
-		place(computedReanchor());
+		place(computedReanchor(), contentHeight);
 	}
 }
 
