@@ -5911,7 +5911,7 @@ export class Cascade {
 					markStale(this, button);
 				}
 			}
-			if (batch.classWalks.size > 0) {
+			if (batch.classWalks.size > 0 || batch.hasWalks.size > 0) {
 				restyleForClassChanges(this, batch, mutations);
 			}
 			if (batch.slotMoved) {
@@ -6177,6 +6177,8 @@ interface MutationBatch {
 	// Elements whose class change can restyle their descendants, walked once
 	// the batch's records are read. The value is whether to notify layout.
 	classWalks: Map<Element, boolean>;
+	// Elements whose :has() answers changed, walked with those.
+	hasWalks: Set<Element>;
 	// Elements whose inline style change already restyled their descendants, so
 	// a later record in the batch can skip comparing the text.
 	inlineWalks: Set<Element>;
@@ -6205,6 +6207,7 @@ function createMutationBatch(): MutationBatch {
 		invalidated: new Map(),
 		reattached: new Map(),
 		classWalks: new Map(),
+		hasWalks: new Set(),
 		inlineWalks: new Set(),
 		laterSiblings: new Set(),
 		earlierSiblings: new Set(),
@@ -6441,8 +6444,8 @@ function changesHasAnswer(mutation: MutationRecord, named: HasNames): boolean {
 interface HasAnchorWalk {
 	reachesAbove: boolean;
 	siblings: boolean;
-	// Visits an element a :has() could be tested on, at most once, and restyles
-	// it if its answer changed.
+	// Visits an element a :has() could be tested on, at most once, and adds it
+	// to the batch's `hasWalks` if its answer changed.
 	visit(element: Element): void;
 	// Visits the anchors a change on `start` can reach: its ancestors, and the
 	// earlier siblings that :has(+ x) and :has(~ x) are tested on.
@@ -6486,7 +6489,16 @@ function createHasAnchorWalk(
 		}
 		anchors.add(element);
 		if (hasAnswersChanged(cascade, element, added)) {
-			invalidateOnce(cascade, batch, element);
+			// The rules' candidates are read by the classes elements had before,
+			// which quirks mode folds.
+			if (
+				holdsUntestableHas(cascade, element) ||
+				cascade.document.compatMode === "BackCompat"
+			) {
+				invalidateOnce(cascade, batch, element);
+			} else {
+				batch.hasWalks.add(element);
+			}
 			// A slot's ::slotted() rules style its assigned nodes.
 			if (getHTMLLocalName(element) === "slot") {
 				for (const child of flatChildren(element)) {
@@ -7697,6 +7709,11 @@ function answersOtherwise(
 	);
 }
 
+function holdsUntestableHas(cascade: Cascade, element: Element): boolean {
+	return getReachingScopeRules(cascade, element).some((rules) =>
+		rules.hasUntestable);
+}
+
 // Whether any of the element's :has() answers changed since it was last
 // tested.
 function hasAnswersChanged(
@@ -7704,8 +7721,7 @@ function hasAnswersChanged(
 	element: Element,
 	added: readonly DOMElement[] | null,
 ): boolean {
-	if (getReachingScopeRules(cascade, element).some((rules) =>
-		rules.hasUntestable)) {
+	if (holdsUntestableHas(cascade, element)) {
 		return true;
 	}
 	if (import.meta.litest) {
@@ -8913,7 +8929,8 @@ function restyleHasStateAnchors(
 	cascade: Cascade,
 	changed: Iterable<Element>,
 ): void {
-	const walk = createHasAnchorWalk(cascade, createMutationBatch(), null);
+	const batch = createMutationBatch();
+	const walk = createHasAnchorWalk(cascade, batch, null);
 	if (walk === null) {
 		return;
 	}
@@ -8930,6 +8947,7 @@ function restyleHasStateAnchors(
 			}
 		}
 	}
+	restyleForClassChanges(cascade, batch, []);
 }
 
 // Whether an attribute change can affect a descendant's style, either through
@@ -11421,6 +11439,8 @@ interface ClassTests {
 	// The classes named in a :has() or `of S` argument. Their cached answers
 	// use the elements' current classes.
 	kept: ReadonlySet<string>;
+	// Whether its selector or a scope root may hold a :has().
+	has: boolean;
 }
 
 const ruleClassTests = new WeakMap<ParsedCSSRule, ClassTests>();
@@ -11437,6 +11457,7 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 		{compound: CompiledCompound; required: RequiredKeys}
 	> = [];
 	let opaque = rule.scopes !== undefined;
+	let has = opaque;
 	const last = complex.compounds.length - 1;
 	for (const [index, own] of complex.compounds.entries()) {
 		const places = getSiblingPlaces(own);
@@ -11452,6 +11473,7 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 			beyond.includes("[class]") ||
 			((places.bits | (asked?.bits ?? 0)) & THROUGH_SLOTTED) !== 0;
 		for (const read of asked === null ? [places] : [places, asked]) {
+			has ||= read.tested.includes("has");
 			for (const key of read.names) {
 				if (key.startsWith(".")) {
 					classes.add(key.slice(1));
@@ -11464,7 +11486,7 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 			}
 		}
 	}
-	tests = {classes, opaque, kept, byAttribute};
+	tests = {classes, opaque, kept, byAttribute, has};
 	ruleClassTests.set(rule, tests);
 	return tests;
 }
@@ -11485,7 +11507,9 @@ function requiresIdAbove(complex: CompiledComplex): boolean {
 // For each element whose classes changed in the batch, restyles what is under
 // it that a rule testing those classes matches now or matched before.
 // "Before" uses the first class list of all the changed elements together,
-// since one rule can test two of them.
+// since one rule can test two of them. Also restyles what a rule with a :has()
+// could match at or under each element whose :has() answers changed. What such
+// a rule matched before is not known, so it is not tested.
 function restyleForClassChanges(
 	cascade: Cascade,
 	batch: MutationBatch,
@@ -11564,6 +11588,33 @@ function restyleForClassChanges(
 		return bits === undefined ||
 			hasAncestorBits(getAncestorFilter(cascade, candidate), bits);
 	};
+	const listEarlier = (
+		candidate: Element,
+		host: Element | null,
+	): CandidateLists | null =>
+		earlier.has(candidate)
+			? asBefore(() => getCandidateLists(cascade, candidate, host))
+			: null;
+	for (const element of batch.hasWalks) {
+		if (
+			!element.isConnected ||
+			isInvalidatedUnder(batch.invalidated, element, true)
+		) {
+			continue;
+		}
+		const root = element.getRootNode();
+		restyleWhereRulesMatch(
+			cascade,
+			element,
+			isShadowRoot(root) ? root.host : null,
+			{
+				among: (rules) => rules.filter((rule) => getClassTests(rule).has),
+				matches: couldReach,
+				earlier: listEarlier,
+			},
+			true,
+		);
+	}
 	for (const [element, notifyLayout] of batch.classWalks) {
 		if (
 			!element.isConnected ||
@@ -11617,10 +11668,7 @@ function restyleForClassChanges(
 						select(candidate, rule) ||
 						asBefore(() => select(candidate, rule));
 				},
-				earlier: (candidate, host) =>
-					earlier.has(candidate)
-						? asBefore(() => getCandidateLists(cascade, candidate, host))
-						: null,
+				earlier: listEarlier,
 			},
 			notifyLayout,
 		);
