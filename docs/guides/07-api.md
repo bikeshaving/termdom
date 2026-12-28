@@ -94,6 +94,10 @@ Options:
   background is light or dark, as `prefers-color-scheme` reports it.
   `"auto"` (default) asks the terminal, and again when its theme changes
   or it gains focus. Dark until something answers.
+- `mouse?: boolean`: whether the document takes the mouse. With `false`,
+  the wheel, text selection, and links are left to the terminal, no
+  mouse events fire, and `@media (hover)` and `(pointer)` report `none`.
+  Defaults to `true`.
 - `failFast?: boolean`: whether an uncaught exception ends the session.
   With `false` (default), it's reported and the program continues. With
   `true`, the first one restores the terminal, prints the error, and
@@ -105,7 +109,7 @@ Options:
   `:-termdom-primitive-appearance`, which no page can. Read once, when
   the TermDOM is made. See "Changing the defaults" in the styling guide.
 
-Invalid values for `colorDepth`, `colorScheme`, `failFast`, and
+Invalid values for `colorDepth`, `colorScheme`, `mouse`, `failFast`, and
 `userAgentStyles` throw a `TypeError`.
 
 TermDOM reads no environment variables. It asks the terminal what it
