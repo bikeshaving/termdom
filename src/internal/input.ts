@@ -35,6 +35,7 @@ import {
 	programsWantMotion,
 	requestRender,
 	runControlDefaultAction,
+	SCROLL_END_MS,
 	scrollDocumentTo,
 	type SelectionUnit,
 	selectsText,
@@ -400,6 +401,10 @@ export class Input {
 		quiet: boolean;
 	} | null;
 
+	// Set while the wheel is turning. A hand on the wheel jogs the pointer, so
+	// motion waits for the wheel to stop, as browsers hold hover in a scroll.
+	wheelTimer: ReturnType<typeof setTimeout> | undefined;
+
 	// The last motion with no button held, which a program under it hears
 	// once a frame, and before whatever else arrives.
 	pendingProgramMotion: {x: number; y: number; code: number} | null;
@@ -470,6 +475,7 @@ export class Input {
 		this.suspend = suspend;
 		this.lastMouse = null;
 		this.pendingHover = null;
+		this.wheelTimer = undefined;
 		this.pendingProgramMotion = null;
 		this.hoverElement = null;
 		this.hoveredByDocument = new Map();
@@ -594,11 +600,23 @@ function sendPendingProgramMotion(input: Input): void {
 	sendMouseToProgram(level, x, y, {code, isRelease: false, ticks: 1}, "inside");
 }
 
+function holdHover(input: Input): void {
+	clearTimeout(input.wheelTimer);
+	input.wheelTimer = setTimeout(() => {
+		input.wheelTimer = undefined;
+		requestRender(input.document);
+	}, SCROLL_END_MS);
+}
+
 /**
- * One hit-test at the last reported position, at the start of the frame.
+ * One hit-test at the last reported position, at the start of the frame,
+ * unless the wheel is turning.
  */
 export function resolvePendingHover(input: Input): void {
 	sendPendingProgramMotion(input);
+	if (input.wheelTimer !== undefined) {
+		return;
+	}
 	// The hovered element leaving the page, or a scroll ending, moves hover to
 	// what is under the pointer now, as a browser's synthesized move does.
 	const stale = takeHoverStale(input.document);
@@ -898,6 +916,12 @@ function deliverMouseReport(input: Input, {
 		buttons,
 	} = decodeMouseReport(code, isRelease, ticks);
 
+	// A press or a drag means the pointer is in use.
+	if (base <= 2 && wheelDeltaY === null && wheelDeltaX === null) {
+		clearTimeout(input.wheelTimer);
+		input.wheelTimer = undefined;
+	}
+
 	const {x, y, isInDocument} = getDocumentPoint(input, col, row);
 	const viewportY = y - input.framebuffer.scrollTop;
 
@@ -983,6 +1007,7 @@ function deliverMouseReport(input: Input, {
 			requestRender(input.document);
 			return;
 		}
+		holdHover(input);
 		scrollByWheel(input, hit, wheelDeltaY);
 		return;
 	}
@@ -995,6 +1020,7 @@ function deliverMouseReport(input: Input, {
 			? getWheelScroller(input, hit, wheelDeltaX, "left")
 			: null;
 		if (scroller !== null) {
+			holdHover(input);
 			setScrollOffset(
 				scroller,
 				"left",
