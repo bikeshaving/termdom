@@ -11536,9 +11536,9 @@ declareExtraFlags(HTMLFormElement, ["firingReset", "constructingEntryList"]);
 // until it changes. Every frame checks form validity, so this matters on a
 // long page.
 let listedVersion = 0;
-interface ListedElements {
+interface ListedElements<T extends Element = Element> {
 	version: number;
-	controls: Element[];
+	controls: T[];
 }
 
 function countListedChange(): void {
@@ -15147,23 +15147,33 @@ function getRadioGroup(input: HTMLInputElement): HTMLInputElement[] {
 	}
 	const owner = getFormOwner(input);
 	const root = getRoot(input);
-	const group: HTMLInputElement[] = [];
-	for (const node of descendants(root)) {
-		if (!(implementsInterface(node, HTMLInputElement))) {
-			continue;
-		}
-		if (node.type !== "radio") {
-			continue;
-		}
-		if (getAttributeValue(node, "name") !== name) {
-			continue;
-		}
-		if (getFormOwner(node) !== owner) {
-			continue;
-		}
-		group.push(node);
+	return getRadios(root).filter(
+		(radio) =>
+			getAttributeValue(radio, "name") === name &&
+			getFormOwner(radio) === owner,
+	);
+}
+
+// Every radio button in the tree. A document keeps its list, since every
+// frame checks each group for a checked button.
+function getRadios(root: Node): HTMLInputElement[] {
+	const document = getNodeType(root) === DOCUMENT_NODE
+		? (root as Document)
+		: null;
+	const known = document === null ? undefined : _(document).extra.radios;
+	if (known !== undefined && known.version === listedVersion) {
+		return known.controls;
 	}
-	return group;
+	const controls: HTMLInputElement[] = [];
+	for (const node of descendants(root)) {
+		if (implementsInterface(node, HTMLInputElement) && node.type === "radio") {
+			controls.push(node);
+		}
+	}
+	if (document !== null) {
+		_(document).extra.radios = {version: listedVersion, controls};
+	}
+	return controls;
 }
 
 function getCheckedRadio(
@@ -21353,6 +21363,7 @@ function checkEditingCommands(document: Document): void {
 }
 
 export interface DocumentExtra extends NodeExtra {
+	radios?: ListedElements<HTMLInputElement>;
 	// The attached document's renderer, set by attachDocument. A headless
 	// document has none and behaves like a document with no browsing context.
 	render: () => Promise<void>;

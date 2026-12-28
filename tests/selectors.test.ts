@@ -670,3 +670,38 @@ test("a selector with a combinator after a pseudo-element is invalid", () => {
 	}
 	dom.dispose();
 });
+
+test(":indeterminate follows a radio group as its buttons change", () => {
+	const {document} = new TermDOM({transport: "headless"});
+	const {body} = document;
+	body.innerHTML =
+		"<form id=other></form><div id=holder></div>" +
+		"<input type=radio name=size id=a><input type=radio name=size id=b>";
+	const unchecked = (): string[] =>
+		Array.from(document.querySelectorAll(":indeterminate"), ({id}) => id);
+	expect(unchecked()).toEqual(["a", "b"]);
+
+	const added = document.createElement("input");
+	added.id = "c";
+	added.type = "radio";
+	added.name = "size";
+	added.checked = true;
+	document.getElementById("holder")!.append(added);
+	expect(unchecked()).toEqual([]);
+
+	added.type = "text";
+	expect(unchecked()).toEqual(["a", "b"]);
+	added.type = "radio";
+	expect(unchecked()).toEqual([]);
+
+	added.name = "color";
+	expect(unchecked()).toEqual(["a", "b"]);
+	added.name = "size";
+	added.setAttribute("form", "other");
+	expect(unchecked()).toEqual(["a", "b"]);
+	added.removeAttribute("form");
+	expect(unchecked()).toEqual([]);
+
+	added.parentElement!.remove();
+	expect(unchecked()).toEqual(["a", "b"]);
+});
