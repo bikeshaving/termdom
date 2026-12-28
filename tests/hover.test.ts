@@ -554,20 +554,52 @@ test("a scroll's end hovers what is under the still pointer", async () => {
 	await termdom.dispose();
 });
 
-test("a move and a wheel tick in one frame hover what is under the pointer", async () => {
+test("the pointer's moves wait for the wheel to stop", async () => {
 	const {proc, termdom, document} = makeApp();
 	makeRows(document, 100);
 	await nextFrame(termdom);
-	const moves: Array<[Element, number, number]> = [];
+	const moves: Array<[Element, number, number, number]> = [];
+	let overs = 0;
+	document.addEventListener("mouseover", () => overs++);
 	document.addEventListener("mousemove", (event) => {
-		moves.push([event.target as Element, event.clientY, event.movementY]);
+		moves.push([
+			event.target as Element,
+			event.clientY,
+			event.movementX,
+			event.movementY,
+		]);
 	});
 	await send(proc, motion(2, 3));
 	await nextFrame(termdom);
-	moves.length = 0;
-	await send(proc, motion(3, 3) + wheel(3, 3));
+	moves.length = overs = 0;
+	const ended = new Promise((resolve) =>
+		document.addEventListener("scrollend", resolve, {once: true}),
+	);
+	for (let i = 0; i < 5; i++) {
+		await send(proc, motion(3 + i, 3) + wheel(3 + i, 3));
+		await nextFrame(termdom);
+	}
+	expect(moves).toEqual([]);
+	expect(overs).toBe(0);
+	await ended;
 	await nextFrame(termdom);
-	expect(moves).toEqual([[document.elementFromPoint(2, 2)!, 2, 0]]);
+	const under = document.elementFromPoint(6, 2)!;
+	expect(moves).toEqual([[under, 2, 5, 0]]);
+	expect(overs).toBe(1);
+	expect(under.matches(":hover")).toBe(true);
+	await termdom.dispose();
+});
+
+test("a press ends the wait for the wheel", async () => {
+	const {proc, termdom, document} = makeApp();
+	makeRows(document, 100);
+	await nextFrame(termdom);
+	await send(proc, motion(2, 3));
+	await nextFrame(termdom);
+	const under = (): Element => document.elementFromPoint(1, 4)!;
+	await send(proc, wheel(2, 3) + motion(2, 5) + "\x1b[<0;2;5M\x1b[<0;2;5m");
+	await nextFrame(termdom);
+	expect(under().matches(":hover")).toBe(true);
 	await termdom.dispose();
 });
 

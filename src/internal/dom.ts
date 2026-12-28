@@ -24119,7 +24119,7 @@ export function runScrollSteps(document: globalThis.Document): void {
 // A scroll ends when nothing has scrolled for a moment. A wheel's ticks
 // arrive a few frames apart, so each one restarts the wait, and the
 // gesture ends once.
-const SCROLL_END_MS = 100;
+export const SCROLL_END_MS = 100;
 
 function awaitScrollEnd(document: Document, target: Document | Element): void {
 	const extra = _(document).extra;
