@@ -367,6 +367,15 @@ test(":lang filters by RFC 4647 extended matching", () => {
 	expect(ids(html, ":lang(en, fr)")).toEqual(["d1", "i1", "d2", "d3"]);
 });
 
+test(":lang() never skips a one-letter subtag", () => {
+	const html = `<p id=a lang="de-x-DE"></p><p id=b lang="de-x-goethe"></p>
+		<p id=c lang="en-a-US"></p><p id=d lang="de-Latn-DE"></p>`;
+	expect(ids(html, "p:lang(de-DE)")).toEqual(["d"]);
+	expect(ids(html, "p:lang(en-US)")).toEqual([]);
+	expect(ids(html, "p:lang(de-x-goethe)")).toEqual(["b"]);
+	expect(ids(html, "p:lang(de)")).toEqual(["a", "b", "d"]);
+});
+
 /* ----------------------------------------------------------- getDirectionality */
 
 test(":dir reads the direction HTML computes, not the text it can see", () => {
