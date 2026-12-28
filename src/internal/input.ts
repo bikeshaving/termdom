@@ -48,6 +48,7 @@ import {
 	settleScrollOffset,
 	setUASelection,
 	takeFocusStartingPoint,
+	takeHoverStale,
 	takesTextCursor,
 	topmostModalDialog,
 	type Window,
@@ -384,7 +385,9 @@ export class Input {
 	// Ctrl+Z's default action: hand the terminal back, as a shell's job
 	// control does, where the transport can.
 	suspend: () => void;
-	// What movementX/movementY measure from.
+	// Where the pointer last was, which movementX/movementY measure from. As
+	// in the motion below, `y` counts from the top of the viewport, so it
+	// still names the same place on the screen after a scroll.
 	lastMouse: {x: number; y: number} | null;
 	// Motion coalesced to one hit-test per frame. `quiet` marks a drag's
 	// motion, whose mousemove the report already dispatched.
@@ -584,7 +587,8 @@ function sendPendingProgramMotion(input: Input): void {
 	if (!programsWantMotion(input.document)) {
 		return;
 	}
-	const {x, y, code} = pending;
+	const {x, code} = pending;
+	const y = pending.y + input.framebuffer.scrollTop;
 	const level =
 		elementAtPointThroughFrames(input.document, x, y).levels.at(-1)!;
 	sendMouseToProgram(level, x, y, {code, isRelease: false, ticks: 1}, "inside");
@@ -595,13 +599,14 @@ function sendPendingProgramMotion(input: Input): void {
  */
 export function resolvePendingHover(input: Input): void {
 	sendPendingProgramMotion(input);
-	// The hovered element leaving the page moves hover to what is under the
-	// pointer now, as a browser's move synthesized after layout does.
+	// The hovered element leaving the page, or a scroll ending, moves hover to
+	// what is under the pointer now, as a browser's synthesized move does.
+	const stale = takeHoverStale(input.document);
 	if (
 		input.pendingHover === null &&
 		input.lastMouse !== null &&
 		input.hoverElement !== null &&
-		!isInPage(input, input.hoverElement)
+		(stale || !isInPage(input, input.hoverElement))
 	) {
 		input.pendingHover = {
 			...input.lastMouse,
@@ -616,7 +621,8 @@ export function resolvePendingHover(input: Input): void {
 		return;
 	}
 	input.pendingHover = null;
-	const {x, y, shiftKey, altKey, ctrlKey} = pending;
+	const {x, shiftKey, altKey, ctrlKey} = pending;
+	const y = pending.y + input.framebuffer.scrollTop;
 	processPendingPointerCapture(input);
 	const buttons = getPointerState(input.document).buttons;
 	const active = getPointerState(input.document).active;
@@ -722,7 +728,7 @@ export function resolvePendingHover(input: Input): void {
 			button: -1,
 		});
 		dispatchMouseLike(input, "mouse", "mousemove", target, moveInit);
-		input.lastMouse = {x, y};
+		input.lastMouse = {x, y: pending.y};
 	}
 }
 
@@ -893,14 +899,24 @@ function deliverMouseReport(input: Input, {
 	} = decodeMouseReport(code, isRelease, ticks);
 
 	const {x, y, isInDocument} = getDocumentPoint(input, col, row);
+	const viewportY = y - input.framebuffer.scrollTop;
 
 	// A report arrives per cell crossed, so motion is coalesced to one
 	// hit-test per frame. A drag's motion also falls through. Its mousemove
 	// and selection updates are per report.
 	if (isMotion) {
-		input.pendingHover = {x, y, shiftKey, altKey, ctrlKey, quiet: base <= 2};
+		input.pendingHover = {
+			x,
+			y: viewportY,
+			shiftKey,
+			altKey,
+			ctrlKey,
+			quiet: base <= 2,
+		};
 		if (base > 2) {
-			input.pendingProgramMotion = isInDocument ? {x, y, code} : null;
+			input.pendingProgramMotion = isInDocument
+				? {x, y: viewportY, code}
+				: null;
 			requestRender(input.document);
 			return;
 		}
@@ -1040,7 +1056,7 @@ function deliverMouseReport(input: Input, {
 		cancelable: true,
 		composed: true,
 	};
-	input.lastMouse = {x, y};
+	input.lastMouse = {x, y: viewportY};
 
 	processPendingPointerCapture(input);
 	const target = state.active ?? hit;
@@ -1327,7 +1343,11 @@ function getMovement(
 		? {movementX: 0, movementY: 0}
 		: {
 			movementX: pxFromCells(x - last.x, false, input.document),
-			movementY: pxFromCells(y - last.y, true, input.document),
+			movementY: pxFromCells(
+				y - input.framebuffer.scrollTop - last.y,
+				true,
+				input.document,
+			),
 		};
 }
 
