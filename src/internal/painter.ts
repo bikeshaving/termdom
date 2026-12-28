@@ -1078,7 +1078,11 @@ function paintBand(
 	renderStackingContext(painter, root, ctx, layers);
 	for (const element of rendered) {
 		const previousClip = ctx.clipRect;
+		const previousOffset = ctx.viewportOffset;
 		ctx.clipRect = null;
+		if (painter.layout.isInFixedSpace(element)) {
+			ctx.viewportOffset += painter.framebuffer.scrollTop;
+		}
 		// Entered from outside its ancestor chain, so seed the culling
 		// shift.
 		painter.scrolledRows = scrolledAncestorRows(painter.layout, element);
@@ -1087,6 +1091,7 @@ function paintBand(
 			renderStackingContext(painter, element, ctx, layers);
 		} finally {
 			ctx.clipRect = previousClip;
+			ctx.viewportOffset = previousOffset;
 			painter.scrolledRows = 0;
 		}
 	}

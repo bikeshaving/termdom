@@ -398,3 +398,105 @@ test("a host that delegates focus passes over a hidden control", async () => {
 	expect(root.activeElement?.id).toBe("want");
 	dom.dispose();
 });
+
+test("the top layer draws the same on a scrolled page", async () => {
+	const lines = Array.from({length: 60}, (_, i) => `<div>line ${i}</div>`);
+	const {terminal, dom, dialog} = await open(
+		`${lines.join("")}<dialog><p id=text>Save?</p>` +
+			"<p style='position: relative'><button id=ok>OK</button></p></dialog>" +
+			"<div id=pop popover>menu</div>",
+		30,
+		12,
+	);
+	const {document} = dom;
+	const pop = document.getElementById("pop")!;
+	const text = document.getElementById("text")!;
+	const screens: string[] = [];
+	const popRows: string[] = [];
+	const pressed: string[] = [];
+	document.addEventListener("click", (event) => {
+		pressed.push((event.target as Element).id);
+	});
+	for (const top of [0, 25]) {
+		document.defaultView!.scrollTo(0, top);
+		await nextFrame(dom);
+		dialog.showModal();
+		await nextFrame(dom);
+		screens.push(terminal.getVisibleText());
+		const ok = document.getElementById("ok")!.getBoundingClientRect();
+		await press(
+			terminal,
+			`\x1b[<0;${ok.x + 2};${ok.y + 1}M\x1b[<0;${ok.x + 2};${ok.y + 1}m`,
+		);
+		text.textContent = "Saved";
+		await nextFrame(dom);
+		screens.push(terminal.getVisibleText());
+		text.textContent = "Save?";
+		dialog.close();
+		await nextFrame(dom);
+		expect(document.defaultView!.scrollY).toBe(top);
+		expect(terminal.getVisibleText().split("\n")[0].trim()).toBe(`line ${top}`);
+
+		pop.showPopover();
+		await nextFrame(dom);
+		const rect = pop.getBoundingClientRect();
+		popRows.push(
+			terminal
+				.getVisibleText()
+				.split("\n")
+				.slice(rect.top, rect.bottom)
+				.map((row) => row.slice(rect.left, rect.right))
+				.join("\n"),
+		);
+		pop.hidePopover();
+		await nextFrame(dom);
+	}
+	expect(screens[0]).toContain("Save?");
+	expect(screens[0]).toContain("OK");
+	expect(screens[1]).toContain("Saved");
+	expect(screens.slice(2)).toEqual(screens.slice(0, 2));
+	expect(popRows[0]).toContain("menu");
+	expect(popRows[1]).toBe(popRows[0]);
+	expect(pressed).toEqual(["ok", "ok"]);
+	dom.dispose();
+});
+
+test("a dialog stays put while the page scrolls behind it", async () => {
+	const lines = Array.from({length: 60}, (_, i) => `<div>line ${i}</div>`);
+	const {terminal, dom, dialog} = await open(
+		"<style>dialog::backdrop { background-color: transparent }</style>" +
+			`${lines.join("")}<dialog><p>Save?</p></dialog>`,
+		30,
+		9,
+	);
+	const window = dom.document.defaultView!;
+	window.scrollTo(0, 20);
+	dialog.showModal();
+	await nextFrame(dom);
+	const {top} = dialog.getBoundingClientRect();
+	for (const row of [20, 21, 24, 23, 0]) {
+		window.scrollTo(0, row);
+		await nextFrame(dom);
+		const rows = terminal.getVisibleText().split("\n");
+		expect(rows[0].trim()).toBe(`line ${row}`);
+		expect(rows[top + 1]).toContain("Save?");
+	}
+	dom.dispose();
+});
+
+test("a fullscreen element draws from the top on a scrolled page", async () => {
+	const lines = Array.from({length: 60}, (_, i) => `<div>line ${i}</div>`);
+	const {terminal, dom} = await open(
+		`<div id=full>all of it</div>${lines.join("")}`,
+	);
+	const {document} = dom;
+	document.defaultView!.scrollTo(0, 20);
+	await nextFrame(dom);
+	await document.getElementById("full")!.requestFullscreen();
+	await nextFrame(dom);
+	expect(terminal.getVisibleText().split("\n")[0].trim()).toBe("all of it");
+	await document.exitFullscreen();
+	await nextFrame(dom);
+	expect(terminal.getVisibleText().split("\n")[0].trim()).toBe("line 19");
+	dom.dispose();
+});
