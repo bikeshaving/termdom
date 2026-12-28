@@ -584,12 +584,41 @@ test("state and attribute changes restyle what they reach", async () => {
 		await restyled(() => {
 			box.checked = true;
 		}),
-	).toEqual(["m7", "c7", "span", "input"]);
+	).toEqual(["m7", "c7", "span"]);
 	await restyled(() => document.body.setAttribute("data-x", "1"));
 	expect(await restyled(() => document.body.setAttribute("data-x", "2")))
 		.toEqual(["body"]);
 	expect(await restyled(() => document.getElementById("m3")!.dataset.y = "1"))
 		.toEqual([]);
+	dom.dispose();
+});
+
+test("a changed :has() answer restyles only what its rules could match", async () => {
+	const cells = "<tr><th>h</th><td>a<i>b</i></td></tr>".repeat(5);
+	const {dom, document} = await mount(
+		html(
+			".js .box:not(.made):has(.toggle) th { padding-left: 2px }" +
+				".other .box:has(.toggle) td { padding-left: 2px }" +
+				".box td { color: rgb(0, 0, 255) }",
+			`<table class=box id=box><tbody id=rows>${cells}</tbody></table>`,
+		),
+	);
+	document.documentElement.className = "js";
+	const restyled = restyleRecorder(dom);
+	const toggle = document.createElement("b");
+	toggle.className = "toggle";
+	const names = await restyled(() => {
+		document.querySelector("th")!.append(toggle);
+	});
+	expect(names.filter((name) => name === "th").length).toBe(5);
+	expect(names).not.toContain("td");
+	expect(names).not.toContain("i");
+	const window = document.defaultView!;
+	expect(window.getComputedStyle(document.querySelector("th")!).paddingLeft)
+		.toBe("2px");
+	toggle.remove();
+	expect(window.getComputedStyle(document.querySelector("th")!).paddingLeft)
+		.toBe("1px");
 	dom.dispose();
 });
 
