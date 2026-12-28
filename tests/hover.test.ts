@@ -512,3 +512,87 @@ test(":hover through an :is() list, a rule's ancestors, a sibling combinator and
 	expect(style("out", "text-decoration-line")).not.toBe("underline");
 	termdom.dispose();
 });
+
+function wheel(col: number, row: number): string {
+	return `\x1b[<65;${col};${row}M`;
+}
+
+function makeRows(document: Document, count: number): HTMLElement[] {
+	return Array.from({length: count}, (_, i) => {
+		const row = document.createElement("div");
+		row.textContent = `row ${i}`;
+		document.body.appendChild(row);
+		return row;
+	});
+}
+
+test("a scroll's end hovers what is under the still pointer", async () => {
+	const {proc, termdom, document} = makeApp();
+	const rows = makeRows(document, 100);
+	await nextFrame(termdom);
+	await send(proc, motion(2, 3));
+	await nextFrame(termdom);
+	expect(rows[2].matches(":hover")).toBe(true);
+
+	const events: string[] = [];
+	for (const type of ["mouseover", "mouseout", "mousemove"]) {
+		document.addEventListener(type, (event) => {
+			events.push(`${type} ${(event.target as Element).textContent}`);
+		});
+	}
+	const ended = new Promise((resolve) =>
+		document.addEventListener("scrollend", resolve, {once: true}),
+	);
+	await send(proc, wheel(2, 3) + wheel(2, 3));
+	await ended;
+	await nextFrame(termdom);
+	const under = document.elementFromPoint(1, 2)!;
+	expect(under).not.toBe(rows[2]);
+	expect(rows[2].matches(":hover")).toBe(false);
+	expect(under.matches(":hover")).toBe(true);
+	expect(events).toEqual(["mouseout row 2", `mouseover ${under.textContent}`]);
+	await termdom.dispose();
+});
+
+test("a move and a wheel tick in one frame hover what is under the pointer", async () => {
+	const {proc, termdom, document} = makeApp();
+	makeRows(document, 100);
+	await nextFrame(termdom);
+	const moves: Array<[Element, number, number]> = [];
+	document.addEventListener("mousemove", (event) => {
+		moves.push([event.target as Element, event.clientY, event.movementY]);
+	});
+	await send(proc, motion(2, 3));
+	await nextFrame(termdom);
+	moves.length = 0;
+	await send(proc, motion(3, 3) + wheel(3, 3));
+	await nextFrame(termdom);
+	expect(moves).toEqual([[document.elementFromPoint(2, 2)!, 2, 0]]);
+	await termdom.dispose();
+});
+
+test("a scroll's end in an iframe hovers what is under the still pointer", async () => {
+	const lines = Array.from({length: 40}, (_, i) => `<div>row ${i}</div>`);
+	const {proc, termdom, document} = makeApp({
+		html:
+			`<iframe srcdoc="<body style='margin: 0'>${lines.join("")}" ` +
+			"style=\"display: block; border: 0; width: 20ch; height: 6lh\">" +
+			"</iframe>",
+	});
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	await nextFrame(termdom);
+	const inner = document.querySelector("iframe")!.contentDocument!;
+	await send(proc, motion(2, 2));
+	await nextFrame(termdom);
+	const before = inner.querySelector("div:hover")!;
+	const ended = new Promise((resolve) =>
+		inner.addEventListener("scrollend", resolve, {once: true}),
+	);
+	await send(proc, wheel(2, 2));
+	await ended;
+	await nextFrame(termdom);
+	const after = inner.querySelector("div:hover")!;
+	expect(after).not.toBe(before);
+	expect(inner.elementFromPoint(1, 1)).toBe(after);
+	await termdom.dispose();
+});

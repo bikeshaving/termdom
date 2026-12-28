@@ -2087,13 +2087,7 @@ export function setSystemFocus(
 // A frame's document has the visibility of the top-level document, as in
 // HTML.
 function isDocumentVisible(document: Document): boolean {
-	let top = document;
-	for (let owner = getFrameOwner(top);
-		owner !== null;
-		owner = getFrameOwner(top)) {
-		top = _(owner).document;
-	}
-	const attached = getAttachedDocument(top);
+	const attached = getAttachedDocument(getTopDocument(document));
 	return attached === undefined || _(attached).extra.visible;
 }
 
@@ -12868,6 +12862,17 @@ export function getFrameOwner(
 	return window === null ? null : _(window).frameOwner;
 }
 
+/** Returns the document of the page the document's frame is in, or itself. */
+function getTopDocument(document: Document): Document {
+	let top = document;
+	for (let owner = getFrameOwner(top);
+		owner !== null;
+		owner = getFrameOwner(top)) {
+		top = _(owner).document;
+	}
+	return top;
+}
+
 /**
  * Returns the document of an iframe that has a renderer, or null for any
  * other element.
@@ -21486,6 +21491,9 @@ export interface DocumentExtra extends NodeExtra {
 	// the engine sets this as motion reports arrive. Undefined if the terminal
 	// doesn't report motion or the pointer has left.
 	hoveredElement?: Element;
+	// Whether a scroll has ended since the element under the pointer was
+	// last looked up.
+	hoverStale?: boolean;
 	pointerState?: PointerState;
 	focusVisible?: boolean;
 	fullscreenStack?: Element[];
@@ -24146,6 +24154,7 @@ function awaitScrollEnd(document: Document, target: Document | Element): void {
 				);
 			}
 		}
+		refreshHover(document);
 	}, SCROLL_END_MS);
 	extra.scrollEnd = {targets, timer};
 }
@@ -27639,6 +27648,25 @@ function movePointerStatesOffRemoval(
 	}
 }
 
+// Looks up what is under the pointer again in the next frame. The pointer
+// is over the top-level document, whichever frame in it scrolled.
+function refreshHover(document: Document): void {
+	const top = getTopDocument(document);
+	const {extra} = _(top);
+	if (extra.hoveredElement !== undefined) {
+		extra.hoverStale = true;
+		requestRender(top as unknown as globalThis.Document);
+	}
+}
+
+/** Returns whether hover is stale, and marks it fresh. */
+export function takeHoverStale(document: globalThis.Document): boolean {
+	const extra = _(document as Document).extra;
+	const stale = extra.hoverStale === true;
+	extra.hoverStale = false;
+	return stale;
+}
+
 /** Record what `:hover` should match. */
 export function setHoveredElement(
 	document: globalThis.Document,
@@ -27677,13 +27705,9 @@ function getFocusChainStart(element: Element): Element | null {
 // Whether the terminal has the system focus. A frame's document uses the
 // value from its top-level document.
 export function hasSystemFocus(document: globalThis.Document): boolean {
-	let top = document as unknown as Document;
-	for (let owner = getFrameOwner(top);
-		owner !== null;
-		owner = getFrameOwner(top)) {
-		top = _(owner).document;
-	}
-	const attached = getAttachedDocument(top as unknown as Node);
+	const attached = getAttachedDocument(
+		getTopDocument(document as unknown as Document),
+	);
 	return attached === undefined || _(attached).extra.systemFocused;
 }
 
