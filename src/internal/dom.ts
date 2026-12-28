@@ -27,6 +27,7 @@ import {
 	ANY_ATTRIBUTE,
 	createChildNodeList,
 	createMatchingHTMLCollection,
+	createMatchingNodeList,
 	createStaticNodeList,
 	createTagNameCollection,
 	createTagNameNSCollection,
@@ -22223,34 +22224,13 @@ export class Document extends Node implements globalThis.Document {
 	): globalThis.NodeListOf<globalThis.HTMLElement> {
 		const name = String(elementName);
 		return live(
-			new NodeList(() => {
-				// Walk the tree instead of reading the all-elements collection. Live
-				// lists are resynchronized in the order they were first read, so a
-				// list built on another live list could see stale contents.
-				const matches: Node[] = [];
-				const visit = (node: Node): void => {
-					for (
-						let childSlots = _(node).firstChild;
-						childSlots !== null;
-						childSlots = childSlots.next
-					) {
-						const child = getObject(childSlots);
-						if (getNodeType(child) !== ELEMENT_NODE) {
-							continue;
-						}
-						const element = child as Element;
-						if (
-							getNamespace(element) === HTML_NAMESPACE &&
-							getAttributeValue(element, "name") === name
-						) {
-							matches.push(child);
-						}
-						visit(child);
-					}
-				};
-				visit(this as unknown as Node);
-				return matches;
-			}, true, this, null, "name"),
+			createMatchingNodeList(
+				this as unknown as Node,
+				"name",
+				(element) =>
+					getNamespace(element) === HTML_NAMESPACE &&
+					getAttributeValue(element, "name") === name,
+			),
 		) as unknown as globalThis.NodeListOf<globalThis.HTMLElement>;
 	}
 

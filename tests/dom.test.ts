@@ -2394,3 +2394,76 @@ test("deleting the last row or cell of none does nothing", () => {
 	table.deleteRow(-1);
 	expect(table.rows.length).toBe(0);
 });
+
+test("getElementsByName's list stays what a fresh lookup finds", () => {
+	const document = make();
+	document.body.innerHTML = "<div><p name=r></p></div><p></p>";
+	const list = document.getElementsByName("r");
+	let seed = 7;
+	const random = (limit: number): number => {
+		seed = (seed * 48271) % 2147483647;
+		return seed % limit;
+	};
+	const pick = (): any => {
+		const all = document.body.querySelectorAll("*");
+		return all[random(all.length)] ?? document.body;
+	};
+	for (let step = 0; step < 1500; step++) {
+		const target = pick();
+		switch (random(7)) {
+			case 0:
+				target.setAttribute("name", random(2) === 0 ? "r" : "s");
+				break;
+			case 1:
+				target.removeAttribute("name");
+				break;
+			case 2:
+				target.remove();
+				break;
+			case 3: {
+				const box = document.createElement("div");
+				box.innerHTML = "<i name=r></i><b></b><i name=r><u name=r></u></i>";
+				target.append(box);
+				break;
+			}
+			case 4:
+				target.before(document.createElement("p"));
+				break;
+			case 5: {
+				const moved = pick();
+				if (!moved.contains(target)) {
+					target.prepend(moved);
+				}
+				break;
+			}
+			default: {
+				const svg = document.createElementNS("http://www.w3.org/2000/svg", "g");
+				svg.setAttribute("name", "r");
+				target.after(svg);
+			}
+		}
+		const fresh = [...document.querySelectorAll("[name=r]")]
+			.filter((element: any) => element.localName !== "g");
+		// The indices are read before the length, as a page may.
+		expect(fresh.every((element, index) => list[index] === element)).toBe(true);
+		expect(list.length).toBe(fresh.length);
+		expect(list[fresh.length]).toBe(undefined);
+	}
+});
+
+test("a list from getElementsByName doesn't make each insertion walk the page", () => {
+	const time = (listed: boolean): number => {
+		const document = make();
+		document.body.innerHTML = "<p>x</p>".repeat(8000);
+		const list = listed ? document.getElementsByName("r") : null;
+		const start = performance.now();
+		for (let i = 0; i < 1000; i++) {
+			document.body.append(document.createElement("p"));
+		}
+		const elapsed = performance.now() - start;
+		expect(list?.length ?? 0).toBe(0);
+		return elapsed;
+	};
+	time(true);
+	expect(time(true)).toBeLessThan(time(false) * 5 + 100);
+});
