@@ -151,6 +151,10 @@ const INTERNAL_PREFIX = "-termdom-";
  * and the class `.a\:-termdom-x` does not.
  */
 export function namesInternalPseudoClass(text: string): boolean {
+	// Without an escape, the prefix can only be written out.
+	if (!/\\|-termdom-/i.test(text)) {
+		return false;
+	}
 	for (let index = 0; index < text.length; index++) {
 		const char = text[index];
 		if (char === "\\") {

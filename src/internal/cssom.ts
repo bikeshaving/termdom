@@ -9147,12 +9147,15 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 	const pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
 	let count = 0;
 	for (const rule of allRules(cascade)) {
+		const pseudoType = getPseudoElement(rule);
 		if (
-			generatesPseudoElement(getPseudoElement(rule)) && mayGiveContent(rule)
+			generatesPseudoElement(pseudoType) &&
+			pseudoType !== "::marker" &&
+			mayGiveContent(rule)
 		) {
-			const rules = pseudoRulesByType.get(getPseudoElement(rule)!) || [];
+			const rules = pseudoRulesByType.get(pseudoType) || [];
 			rules.push(rule);
-			pseudoRulesByType.set(getPseudoElement(rule)!, rules);
+			pseudoRulesByType.set(pseudoType, rules);
 			count++;
 		}
 	}
@@ -9193,10 +9196,7 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 			rule.block.declarations["display"] === "list-item" &&
 			(rule.origin !== "ua" || !ownUASheet)
 		) {
-			const scope = (rule.scope ?? cascade.document) as Node;
-			for (const element of selectForRule(scope, rule)) {
-				listItems.add(element);
-			}
+			addMatchingElements(cascade, rule, listItems);
 		}
 	}
 	for (const element of listItems) {
@@ -9209,37 +9209,43 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 	}
 }
 
+// Adds every element the rule matches, in whatever tree it is.
+function addMatchingElements(
+	cascade: Cascade,
+	rule: ParsedCSSRule,
+	elements: Set<Element>,
+): void {
+	const scope = (rule.scope ?? cascade.document) as Node;
+	for (const element of selectForRule(scope, rule)) {
+		elements.add(element);
+	}
+	// A ::part() rule reaches into the trees below, and a UA rule matches in
+	// every tree.
+	if (isOfPart(rule) || rule.origin === "ua") {
+		for (const root of cascade.shadowRoots) {
+			for (const element of selectForRule(root, rule)) {
+				elements.add(element);
+			}
+		}
+	}
+	// A :host rule reaches the one element outside its tree.
+	const host = reachesHost(rule)
+		? ((rule.scope as ShadowRoot).host as Element | null)
+		: null;
+	if (host && ruleSelectorMatches(host, rule)) {
+		elements.add(host);
+	}
+}
+
 function attachPseudoElementsFromRules(
 	cascade: Cascade,
 	pseudoRulesByType: Map<string, ParsedCSSRule[]>,
 ): void {
 	for (const [pseudoType, rules] of pseudoRulesByType) {
 		const matchingElements = new Set<Element>();
-
 		for (const rule of rules) {
-			// Within the rule's own tree scope. A :host rule reaches the one
-			// element outside it.
-			const scope = (rule.scope ?? cascade.document) as Node;
-			for (const element of selectForRule(scope, rule)) {
-				matchingElements.add(element);
-			}
-			// A ::part() rule reaches into the trees below, and a UA rule
-			// matches in every tree.
-			if (isOfPart(rule) || rule.origin === "ua") {
-				for (const root of cascade.shadowRoots) {
-					for (const element of selectForRule(root, rule)) {
-						matchingElements.add(element);
-					}
-				}
-			}
-			const host = reachesHost(rule)
-				? ((rule.scope as ShadowRoot).host as Element | null)
-				: null;
-			if (host && ruleSelectorMatches(host, rule)) {
-				matchingElements.add(host);
-			}
+			addMatchingElements(cascade, rule, matchingElements);
 		}
-
 		for (const element of matchingElements) {
 			attachPseudoElementToElementForType(cascade, element, pseudoType);
 		}
@@ -13946,10 +13952,8 @@ function parseStyleRule(
 		);
 	// One selector a page may not write makes its whole list invalid.
 	const internal = uaOriginSheet || (scope != null && isUAShadowTree(scope));
-	for (const selector of selectors) {
-		if (!internal && selectors.some(namesInternalPseudoClass)) {
-			break;
-		}
+	const invalid = !internal && selectors.some(namesInternalPseudoClass);
+	for (const selector of invalid ? [] : selectors) {
 		parseSelector(
 			cascade,
 			selector,
