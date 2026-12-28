@@ -379,6 +379,59 @@ test("a block closed while the frame after the last waits on its anchor lands be
 	dom.dispose();
 });
 
+test("a resize before the frame after close() leaves the closed block whole", async () => {
+	const {terminal, dom} = await withPriorOutput();
+	const rows = (label: string, count: number) =>
+		Array.from({length: count}, (_, i) => `<div>${label}${i}</div>`).join("");
+	dom.document.body.innerHTML = rows("tall", 6);
+	await nextFrame(dom);
+
+	dom.document.body.innerHTML = rows("block", 12);
+	dom.document.close();
+	dom.document.body.innerHTML = "<div>live</div>";
+	// Down and back up before the program reads the signal, so the size it
+	// finds is the one it had.
+	const {cols} = (terminal as any).terminal;
+	terminal.resize(cols, 8);
+	terminal.resize(cols, 10);
+	terminal.emit("SIGWINCH");
+	await new Promise((resolve) => setTimeout(resolve, 150));
+	await nextFrame(dom);
+
+	const screen = read(terminal, 10);
+	const all = [...screen.scrollback, ...screen.viewport].filter(Boolean);
+	expect(all.slice(-13)).toEqual([
+		...Array.from({length: 12}, (_, i) => `block${i}`),
+		"live",
+	]);
+
+	dom.dispose();
+});
+
+test("a page that grows on a resize scrolls the output above it, and keeps it", async () => {
+	const terminal = new MockProcess({rows: 10, cols: 30});
+	const before = Array.from({length: 9}, (_, i) => `before${i}`);
+	terminal.stdout.write(before.map((line) => `${line}\r\n`).join(""));
+	const dom = new TermDOM({transport: terminal.sharedTransport});
+	dom.document.body.innerHTML = "<div>live0</div>";
+	await nextFrame(dom);
+	dom.window.addEventListener("resize", () => {
+		dom.document.body.innerHTML =
+			"<div>live0</div><div>live1</div><div>live2</div>";
+	});
+
+	terminal.resize(30, 8);
+	terminal.emit("SIGWINCH");
+	await new Promise((resolve) => setTimeout(resolve, 150));
+	await nextFrame(dom);
+
+	const screen = read(terminal, 8);
+	const all = [...screen.scrollback, ...screen.viewport].filter(Boolean);
+	expect(all).toEqual([...before, "live0", "live1", "live2"]);
+
+	dom.dispose();
+});
+
 test("close() twice with nothing changed writes the document once", async () => {
 	const {terminal, dom} = await withPriorOutput();
 	dom.document.body.innerHTML = "<div>only</div>";

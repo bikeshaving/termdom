@@ -671,9 +671,6 @@ interface TermDOMSlots extends EventTargetSlots {
 	layout: Layout;
 	cascade: Cascade;
 	painter: Painter;
-	// document.close() sealed the document into the scrollback. The next
-	// mutation starts a fresh one below it.
-	sealed: boolean;
 	// Counts the blocks written, so a frame waiting on the anchor sees one
 	// written in the wait.
 	seals: number;
@@ -781,7 +778,6 @@ export class TermDOM extends EventTarget {
 			canvas: canvas.protocol,
 		};
 		const url = toDocumentURL(options.url);
-		slots.sealed = false;
 		slots.seals = 0;
 		slots.covered = false;
 
@@ -1155,14 +1151,14 @@ export class TermDOM extends EventTarget {
 			return slots.exchange.write(output);
 		}
 		// Over the region's rows, which the next frame paints again below.
-		if (slots.renderCount > 0 && !slots.sealed) {
+		if (slots.renderCount > 0 && !slots.exchange.sealed) {
 			void cursorToRow(slots.exchange, slots.framebuffer.documentTop + 1);
 		}
 		void writeLines(slots.exchange, output);
 		setPageBelowCursor(slots.exchange, null);
 		const written = eraseBelow(slots.exchange);
 		forgetGraphics(this);
-		slots.sealed = true;
+		slots.exchange.sealed = true;
 		slots.covered = true;
 		slots.seals++;
 		requestRender(this.document);
@@ -1303,7 +1299,7 @@ function listenToExchange(term: TermDOM, exchange: Exchange): void {
 		}
 		flushDocument(term);
 		forgetGraphics(term);
-		slots.sealed = true;
+		slots.exchange.sealed = true;
 		slots.seals++;
 	});
 	exchange.addEventListener("schemechange", (event) => {
@@ -1495,7 +1491,7 @@ async function suspendTermDOM(termDOM: TermDOM): Promise<void> {
 	const fullscreen = isFullscreen(termDOM);
 	if (!fullscreen && termDOMSlots.renderCount > 0) {
 		flushDocument(termDOM);
-		termDOMSlots.sealed = true;
+		termDOMSlots.exchange.sealed = true;
 	}
 	forgetGraphics(termDOM);
 	releaseModes(termDOMSlots.exchange);
@@ -2025,7 +2021,9 @@ function flushDocument(termDOM: TermDOM): void {
 
 	// A block written since the last frame left the cursor under it. The
 	// document sealed and not changed since is that block.
-	const top = termDOMSlots.sealed ? -1 : termDOMSlots.framebuffer.documentTop;
+	const top = termDOMSlots.exchange.sealed
+		? -1
+		: termDOMSlots.framebuffer.documentTop;
 	const changed = applyMutations(termDOM.document);
 	if (top < 0 && !termDOMSlots.covered && !changed) {
 		return;
@@ -2126,7 +2124,7 @@ function chooseBands(
 async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	// close() sealed the previous document. Start a fresh one below it.
 	const termDOMSlots = _(termDOM);
-	if (termDOMSlots.sealed) {
+	if (termDOMSlots.exchange.sealed) {
 		scrollDocument(termDOMSlots, 0);
 		repaintAll(termDOMSlots.framebuffer);
 		// detectAnchor reads a reply, so the listener must be attached.
@@ -2143,9 +2141,14 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 				if (termDOMSlots.lifecycle === "disposed") {
 					return;
 				}
+				// The rows moved since. The resize asks for a frame once it
+				// settles, which finds the anchor again.
+				if (termDOMSlots.exchange.resizing) {
+					return;
+				}
 			} while (seals !== termDOMSlots.seals);
 		}
-		termDOMSlots.sealed = false;
+		termDOMSlots.exchange.sealed = false;
 		termDOMSlots.covered = false;
 	}
 
@@ -2313,7 +2316,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 			if (
 				!isAttached(termDOM) ||
 				termDOMSlots.suspended ||
-				termDOMSlots.sealed ||
+				termDOMSlots.exchange.sealed ||
 				termDOMSlots.exchange.resizing ||
 				termDOMSlots.framebuffer.rows !== rows ||
 				termDOMSlots.framebuffer.cols !== cols

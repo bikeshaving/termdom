@@ -15,10 +15,10 @@ import {
 	drawRect,
 	drawText,
 	Framebuffer,
+	measureRewrap,
 	repaintAll,
 	replaced,
 	setCaret,
-	wrappedRowsAbovePark,
 } from "../src/internal/framebuffer.ts";
 import {renderFrame, renderStatic} from "./test-utils.js";
 
@@ -258,7 +258,7 @@ export const scenarios: Scenario[] = [
 				drawText(ctx, "last", 0, 3);
 			});
 			const before = [20, 10, 7, 5].map((cols) =>
-				wrappedRowsAbovePark(framebuffer, cols),
+				measureRewrap(framebuffer, cols)!.above,
 			);
 			// A caret park moves the measurement point.
 			renderFrame(framebuffer, {offset: 0}, (ctx) => {
@@ -269,7 +269,7 @@ export const scenarios: Scenario[] = [
 				setCaret(ctx, 3, 1);
 			});
 			const after = [20, 10, 7, 5].map((cols) =>
-				wrappedRowsAbovePark(framebuffer, cols),
+				measureRewrap(framebuffer, cols)!.above,
 			);
 			return JSON.stringify({before, after});
 		},

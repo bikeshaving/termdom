@@ -2864,26 +2864,31 @@ export function insetShiftPays(
 	return beside < inside;
 }
 
-export function wrappedRowsAbovePark(
+// The rows the last frame takes once the terminal has rewrapped it, and how
+// many of them are above the cursor. The resize re-anchor asks the terminal
+// where the cursor is and subtracts those to find the frame's top row.
+export function measureRewrap(
 	framebuffer: Framebuffer,
 	cols: number,
-): number | null {
-	// The resize re-anchor asks the terminal where the cursor is after the
-	// rewrap and subtracts this to find the frame's new top row.
+): {above: number; height: number} | null {
 	const grid = framebuffer.prev;
 	if (grid === null || framebuffer.prevContentHeight === 0 || cols <= 0) {
 		return null;
 	}
-	const limit = Math.min(
-		framebuffer.park.row,
-		framebuffer.prevContentHeight,
-		grid.rows,
-	);
-	let wrapped = 0;
-	for (let row = 0; row < limit; row++) {
-		wrapped += Math.max(1, Math.ceil(getLineLength(grid, row) / cols));
+	const {row: parkRow, col: parkCol} = framebuffer.park;
+	const rows = Math.min(framebuffer.prevContentHeight, grid.rows);
+	let above = 0;
+	let height = 0;
+	for (let row = 0; row < rows; row++) {
+		if (row === parkRow) {
+			above = height;
+		}
+		height += Math.max(1, Math.ceil(getLineLength(grid, row) / cols));
 	}
-	return wrapped + Math.floor(framebuffer.park.col / cols);
+	if (parkRow >= rows) {
+		above = height;
+	}
+	return {above: above + Math.floor(parkCol / cols), height};
 }
 
 export function replaced(framebuffer: Framebuffer, fromRow = 0): void {
@@ -3315,7 +3320,7 @@ export function beginFrame(
 
 // A diff leaves the cursor at the last changed cell, and a resize
 // scrolls just enough to keep the cursor on screen, so the park is
-// what wrappedRowsAbovePark re-anchors from. A caret parks the real
+// what measureRewrap re-anchors from. A caret parks the real
 // cursor there, shown, because IME composition anchors at the real
 // cursor.
 function parkCursor(
