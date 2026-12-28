@@ -11470,45 +11470,10 @@ function couldRequire(element: Element, required: RequiredKeys): boolean {
 		(!required.root || element === element.ownerDocument.documentElement);
 }
 
-// What a rule requires above its subject. Used for a change that can't be
-// tested against each rule.
-interface AncestorRequirement {
-	bits: Uint32Array | undefined;
-	classes: ReadonlySet<string>;
-	ids: boolean;
-}
-
-const ruleAncestorRequirements = new WeakMap<
-	ParsedCSSRule,
-	AncestorRequirement
->();
-
-function getAncestorRequirement(rule: ParsedCSSRule): AncestorRequirement {
-	let requirement = ruleAncestorRequirements.get(rule);
-	if (requirement === undefined) {
-		const complex = getComplex(rule);
-		const classes = new Set<string>();
-		let ids = false;
-		for (let index = 0; index < complex.compounds.length - 1; index++) {
-			if (isSiblingCombinator(complex.combinators[index])) {
-				continue;
-			}
-			const required = getRequiredKeys(complex.compounds[index]);
-			ids ||= required.ids.length > 0;
-			for (const name of required.classes) {
-				classes.add(toASCIILowercase(name));
-			}
-		}
-		requirement = {
-			bits: complex.pseudoElement !== null || complex.host || rule.scopes
-				? undefined
-				: getAncestorBits(complex),
-			classes,
-			ids,
-		};
-		ruleAncestorRequirements.set(rule, requirement);
-	}
-	return requirement;
+// Whether a compound above the rule's subject requires an id.
+function requiresIdAbove(complex: CompiledComplex): boolean {
+	return complex.compounds.slice(0, -1).some((compound) =>
+		getRequiredKeys(compound).ids.length > 0);
 }
 
 // For each element whose classes changed in the batch, restyles what is under
@@ -11572,25 +11537,26 @@ function restyleForClassChanges(
 	const foldedChanged = new Set(
 		[...batchChanged].map((token) => toASCIILowercase(token)),
 	);
-	// A rule that reads classes in a way not tracked here, such as
-	// `:nth-child(2 of [class])`, may match any element whose ancestors meet
-	// its requirements, now or before the batch. Without this check, a page
-	// with ten such rules under an unchanged class restyled completely at each
-	// class change on <body>.
+	// Whether the element's ancestors meet what a rule requires of them, now
+	// or before the batch, apart from the classes that changed. Most rules
+	// under a changed class on <html> name another part of the page or
+	// another skin, and this rejects them without matching.
+	const bitsAbove = new Map<ParsedCSSRule, Uint32Array | undefined>();
 	const couldReach = (candidate: Element, rule: ParsedCSSRule): boolean => {
-		const requirement = getAncestorRequirement(rule);
-		if (requirement.bits === undefined || (requirement.ids && idsChanged)) {
-			return true;
+		let bits = bitsAbove.get(rule);
+		if (bits === undefined && !bitsAbove.has(rule)) {
+			const complex = getComplex(rule);
+			bits =
+				complex.pseudoElement !== null ||
+				complex.host ||
+				rule.scopes ||
+				(idsChanged && requiresIdAbove(complex))
+					? undefined
+					: getAncestorBits(complex, foldedChanged);
+			bitsAbove.set(rule, bits);
 		}
-		for (const name of requirement.classes) {
-			if (foldedChanged.has(name)) {
-				return true;
-			}
-		}
-		return hasAncestorBits(
-			getAncestorFilter(cascade, candidate),
-			requirement.bits,
-		);
+		return bits === undefined ||
+			hasAncestorBits(getAncestorFilter(cascade, candidate), bits);
 	};
 	for (const [element, notifyLayout] of batch.classWalks) {
 		if (
@@ -11636,8 +11602,11 @@ function restyleForClassChanges(
 				// Previous matches of `[class]` are tested with the old class
 				// attribute.
 				matches: (candidate, rule, select) => {
+					if (!couldReach(candidate, rule)) {
+						return false;
+					}
 					const tests = getClassTests(rule);
-					return (tests.opaque && couldReach(candidate, rule)) ||
+					return tests.opaque ||
 						[...tests.kept].some((token) => batchChanged.has(token)) ||
 						select(candidate, rule) ||
 						asBefore(() => select(candidate, rule));
