@@ -622,6 +622,29 @@ test("a changed :has() answer restyles only what its rules could match", async (
 	dom.dispose();
 });
 
+test("hiding an element does not match what is in it again", async () => {
+	const {dom, document} = await mount(
+		html(
+			".fold [hidden='until-found'] { display: block; height: 0 }" +
+				"[lang=x] { color: rgb(255, 0, 0) } [data-k] .in { color: blue }",
+			"<div class=fold><div id=box><p id=p><b id=b class=in>x</b></p></div></div>",
+		),
+	);
+	const restyled = restyleRecorder(dom);
+	const box = document.getElementById("box")!;
+	expect(await restyled(() => box.setAttribute("hidden", "until-found")))
+		.toEqual(["box"]);
+	expect(await restyled(() => box.setAttribute("hidden", "")))
+		.toEqual(["box"]);
+	expect(await restyled(() => box.removeAttribute("hidden")))
+		.toEqual(["box"]);
+	expect(await restyled(() => box.setAttribute("lang", "x")))
+		.toEqual(["box", "p", "b"]);
+	expect(await restyled(() => box.setAttribute("data-k", "")))
+		.toContain("b");
+	dom.dispose();
+});
+
 // A :focus rule naming no keys that sets an inherited property, as
 // CodeMirror's `.cm-content :focus { caret-color }`, reaches the focused
 // element's subtree. The ancestors change only :focus-within, and the body

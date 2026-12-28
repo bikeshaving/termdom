@@ -6941,6 +6941,8 @@ function handleAttributeMutation(
 			// descendants only through inherited values.
 			batch.inlineWalks.add(element);
 			restyleInherited(cascade, element, {notifyLayout});
+		} else if (attributeOnlyPasses(cascade, element, mutation.attributeName!)) {
+			restyleInherited(cascade, element, {notifyLayout});
 		} else {
 			invalidateOnce(
 				cascade,
@@ -14756,6 +14758,9 @@ function readsSiblings(
 interface AttributeReach {
 	anchor: StateAnchor;
 	subjects: StateAnchor | null;
+	// Whether the rule styles the tested element itself, so its descendants
+	// only take what they inherit from it.
+	passes: boolean;
 }
 
 // Records an attribute that can affect descendants, limited to elements with
@@ -14792,6 +14797,8 @@ function addReachingAttribute(
 			})),
 		},
 		subjects,
+		passes:
+			index === complex.compounds.length - 1 && !styledThroughPseudo(complex),
 	};
 	const reaches = cascade.summary.attributeReaches.get(name);
 	if (reaches === undefined) {
@@ -14814,6 +14821,25 @@ function attributeReaches(
 	const reaches = cascade.summary.attributeReaches.get(name);
 	return reaches !== undefined &&
 		reaches.some(({anchor}) => couldAnchor(cascade, element, anchor));
+}
+
+// Whether a change to the attribute can restyle the element's descendants only
+// through what they inherit from it. Classes, ids and inline styles are
+// checked on their own.
+function attributeOnlyPasses(
+	cascade: Cascade,
+	element: Element,
+	name: string,
+): boolean {
+	const {summary} = cascade;
+	return name !== "class" &&
+		name !== "id" &&
+		name !== "style" &&
+		!isHintAttribute(element, name) &&
+		!summary.reachingAttributes.has(name) &&
+		!(summary.reachingStates && CSSValues.isStateAttribute(name)) &&
+		(summary.attributeReaches.get(name) ?? []).every(({anchor, passes}) =>
+			passes || !couldAnchor(cascade, element, anchor));
 }
 
 // What a rule adds to the summary pseudoContentReached reads.
