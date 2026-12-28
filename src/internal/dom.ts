@@ -38,6 +38,7 @@ import {
 	getDescendantElements,
 	HTMLCollection,
 	initLiveList,
+	isArrayIndex,
 	type LiveList,
 	liveListSteps,
 	NodeList,
@@ -11394,6 +11395,9 @@ interface HTMLFormElementExtra extends NodeExtra {
 	firingReset: boolean;
 	constructingEntryList: boolean;
 	listed?: ListedElements;
+	// The controls found by name before, which keep answering to a name they
+	// no longer have (HTML's past names map).
+	pastNames?: Map<string, Element>;
 	// The pending navigation of the last submission. A later submission
 	// replaces it.
 	plannedNavigation?: object;
@@ -11403,13 +11407,53 @@ interface HTMLFormElementSlots extends HTMLElementSlots {
 	extra: HTMLFormElementExtra;
 }
 
+// The attributes a control's name hides, as `form.name.value` expects. Every
+// other member hides the control instead, where the spec has the control win:
+// an input named parentNode or submit would break code that has a form.
+const HIDDEN_BY_CONTROLS = new Set([
+	"action",
+	"id",
+	"method",
+	"name",
+	"target",
+	"title",
+]);
+
+// A form's own prototype object, between it and its interface's, which looks
+// up the form's controls by name and index.
+class FormControlsHandler implements ProxyHandler<object> {
+	form: HTMLFormElement;
+
+	constructor(form: HTMLFormElement) {
+		this.form = form;
+	}
+
+	find(prototype: object, key: string | symbol): unknown {
+		if (
+			typeof key !== "string" ||
+			(key in prototype && !HIDDEN_BY_CONTROLS.has(key))
+		) {
+			return undefined;
+		}
+		return isArrayIndex(key)
+			? getListedElements(this.form)[Number(key)]
+			: findNamedControl(this.form, key) ?? undefined;
+	}
+
+	get(prototype: object, key: string | symbol, receiver: unknown): unknown {
+		return this.find(prototype, key) ?? Reflect.get(prototype, key, receiver);
+	}
+
+	has(prototype: object, key: string | symbol): boolean {
+		return key in prototype || this.find(prototype, key) !== undefined;
+	}
+}
+
 export interface HTMLFormElement {
 	readonly [internals]: HTMLFormElementSlots;
 }
 
 export class HTMLFormElement extends HTMLElement {
-	// lib.dom's named and indexed getters. Declared for parity, not
-	// installed: form.name and form[0] are undefined here.
 	[index: number]: Element;
 	[name: string]: any;
 	declare acceptCharset: string;
@@ -11428,18 +11472,18 @@ export class HTMLFormElement extends HTMLElement {
 		slots.extra.elements = null;
 		slots.extra.firingReset = false;
 		slots.extra.constructingEntryList = false;
+		Object.setPrototypeOf(
+			this,
+			// eslint-disable-next-line no-restricted-globals
+			new Proxy(
+				Object.create(Object.getPrototypeOf(this) as object) as object,
+				new FormControlsHandler(this),
+			),
+		);
 	}
 
 	get elements(): HTMLFormControlsCollection {
-		const slots = _(this);
-		let elements = slots.extra.elements;
-		if (elements === null) {
-			elements = live(
-				new HTMLFormControlsCollection(() => getListedElements(this), this),
-			);
-			slots.extra.elements = elements;
-		}
-		return elements;
+		return getFormControls(this);
 	}
 
 	get length(): number {
@@ -11546,6 +11590,56 @@ function noteListedChange(element: Element): void {
 	}
 }
 
+function getFormControls(form: HTMLFormElement): HTMLFormControlsCollection {
+	return _(form).extra.elements ??= live(
+		new HTMLFormControlsCollection(() => getListedElements(form), form),
+	);
+}
+
+// What `form[name]` is: the control with that name or id, a list of them if
+// there are several, or else an image, or a control that had the name when it
+// was last looked up.
+function findNamedControl(
+	form: HTMLFormElement,
+	name: string,
+): RadioNodeList | Element | null {
+	if (name === "") {
+		return null;
+	}
+	const pastNames = _(form).extra.pastNames ??= new Map();
+	const found =
+		findNamedItem(getFormControls(form), name) ?? findNamedImage(form, name);
+	if (found !== null) {
+		if (implementsInterface(found, Element)) {
+			pastNames.set(name, found);
+		}
+		return found;
+	}
+	const past = pastNames.get(name);
+	if (past === undefined) {
+		return null;
+	}
+	if (getFormOwner(past) !== form) {
+		pastNames.delete(name);
+		return null;
+	}
+	return past;
+}
+
+function findNamedImage(form: HTMLFormElement, name: string): Element | null {
+	for (const node of descendants(form)) {
+		if (
+			implementsInterface(node, HTMLImageElement) &&
+			(getAttributeValue(node, "id") === name ||
+				getAttributeValue(node, "name") === name) &&
+			getFormOwner(node) === form
+		) {
+			return node;
+		}
+	}
+	return null;
+}
+
 function getListedElements(form: HTMLFormElement): Element[] {
 	const known = _(form).extra.listed;
 	if (known !== undefined && known.version === listedVersion) {
@@ -11589,6 +11683,12 @@ function isSubmitButton(element: Element): boolean {
 		return type === "submit" || type === "image";
 	}
 	return false;
+}
+
+// `form.method`, which a control with that name hides.
+function getFormMethod(form: HTMLFormElement): string {
+	const method = toASCIILowercase(getAttributeValue(form, "method") ?? "");
+	return method === "post" || method === "dialog" ? method : "get";
 }
 
 // Validates the form and fires the submit event, unless the caller was
@@ -11641,7 +11741,7 @@ function submitForm(
 		submitter !== null &&
 		hasAttributeByName(submitter, "formmethod")
 			? (submitter as HTMLButtonElement).formMethod
-			: form.method;
+			: getFormMethod(form);
 	if (method === "dialog") {
 		let dialog = form.parentElement;
 		while (
@@ -12403,23 +12503,26 @@ export class HTMLFormControlsCollection
 	}
 
 	namedItem(name: string): RadioNodeList | Element | null {
-		const key = String(name);
-		if (key === "") {
-			return null;
-		}
-		const matches = createMatchingCollection(this, key);
-		if (matches.length === 0) {
-			return null;
-		}
-		if (matches.length === 1) {
-			return matches[0] as Element;
-		}
-		// If several elements share the name, return a list of all of them.
-		return live(
-			new RadioNodeList(() =>
-				createMatchingCollection(this, key), _(this).owner),
-		) as unknown as Element;
+		return findNamedItem(this, String(name));
 	}
+}
+
+function findNamedItem(
+	collection: HTMLFormControlsCollection,
+	name: string,
+): RadioNodeList | Element | null {
+	if (name === "") {
+		return null;
+	}
+	const matches = createMatchingCollection(collection, name);
+	if (matches.length < 2) {
+		return (matches[0] as Element | undefined) ?? null;
+	}
+	return live(
+		new RadioNodeList(() => createMatchingCollection(collection, name), _(
+			collection,
+		).owner),
+	);
 }
 
 defineSteps(HTMLFormControlsCollection, {
