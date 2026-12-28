@@ -372,7 +372,11 @@ export function ensureList(list: LiveList): Node[] {
 
 export interface NodeListSlots extends LiveListSlots {
 	compute: () => Node[];
+	// The test a list over a whole tree makes of each element.
+	matches?: (element: Element) => boolean;
 	listMembers(): Node[];
+	changedMembers(changed: readonly Node[]): Node[] | null;
+	attributeSync(element: Element, localName: string): void;
 }
 
 export interface NodeList extends LiveList {
@@ -423,6 +427,27 @@ defineSteps(NodeList, {
 
 	listMembers(): Node[] {
 		return this.compute();
+	},
+
+	changedMembers(changed: readonly Node[]): Node[] | null {
+		return this.matches === undefined
+			? liveListSteps.changedMembers.call(this, changed)
+			: findMatchesAmong(this.matches, changed);
+	},
+
+	attributeSync(element: Element, localName: string): void {
+		const slots = this;
+		if (slots.matches === undefined || localName !== slots.watched) {
+			liveListSteps.attributeSync.call(this, element, localName);
+			return;
+		}
+		if (
+			!slots.exact ||
+			(slots.matches(element) !== slots.items.includes(element) &&
+				isInclusiveAncestor(slots.owner!, element))
+		) {
+			slots.sync();
+		}
 	},
 });
 
@@ -489,7 +514,8 @@ defineSteps(HTMLCollection, {
 	changedMembers(changed: readonly Node[]): Node[] | null {
 		const matches = this.matches;
 		if (matches !== undefined) {
-			return matchingChangedMembers(matches, changed);
+			const members = findMatchesAmong(matches, changed);
+			return isNameless(members) ? members : null;
 		}
 		const members = liveListSteps.changedMembers.call(this, changed);
 		if (members === null || isNameless(members)) {
@@ -603,15 +629,8 @@ export function createMatchingHTMLCollection(
 	watched: string | null,
 	matches: (element: Element) => boolean,
 ): HTMLCollection {
-	const collection = new HTMLCollection(() => {
-		const found: Element[] = [];
-		for (const element of getDescendantElements(root, [])) {
-			if (matches(element)) {
-				found.push(element);
-			}
-		}
-		return found;
-	}, root, null, watched);
+	const collection = new HTMLCollection(() =>
+		getDescendantElements(root, []).filter(matches), root, null, watched);
 	const collectionSlots = _(collection);
 	collectionSlots.members = null;
 	collectionSlots.root = root;
@@ -619,12 +638,24 @@ export function createMatchingHTMLCollection(
 	return collection;
 }
 
+/** As createMatchingHTMLCollection, for a list with no named properties. */
+export function createMatchingNodeList(
+	root: Node,
+	watched: string | null,
+	matches: (element: Element) => boolean,
+): NodeList {
+	const list = new NodeList(() =>
+		getDescendantElements(root, []).filter(matches), true, root, null, watched);
+	_(list).matches = matches;
+	return list;
+}
+
 // Runs the test over the changed subtree rather than over the tree it
 // moved in or out of.
-function matchingChangedMembers(
+function findMatchesAmong(
 	matches: (element: Element) => boolean,
 	changed: readonly Node[],
-): Node[] | null {
+): Node[] {
 	const members: Node[] = [];
 	for (const node of changed) {
 		const elements = getNodeType(node) === ELEMENT_NODE
@@ -636,7 +667,7 @@ function matchingChangedMembers(
 			}
 		}
 	}
-	return isNameless(members) ? members : null;
+	return members;
 }
 
 function matchingAttributeSync(
