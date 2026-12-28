@@ -432,6 +432,41 @@ test("a page that grows on a resize scrolls the output above it, and keeps it", 
 	dom.dispose();
 });
 
+test("a resize listener reads the row the document starts at now", async () => {
+	const terminal = new MockProcess({rows: 20, cols: 30});
+	terminal.stdout.write("before\r\n".repeat(12));
+	const dom = new TermDOM({transport: terminal.sharedTransport});
+	const {document, window} = dom;
+	document.body.innerHTML = "<div>live</div>".repeat(4);
+	await nextFrame(dom);
+	expect(window.screenTop).toBe(12);
+	const heard: number[][] = [];
+	window.addEventListener("resize", () => {
+		heard.push([window.innerHeight, window.screenTop]);
+		document.body.innerHTML = Array.from(
+			{length: window.innerHeight - window.screenTop},
+			(_, i) => `<div>live${i}</div>`,
+		).join("");
+	});
+
+	terminal.resize(30, 10);
+	terminal.emit("SIGWINCH");
+	await new Promise((resolve) => setTimeout(resolve, 150));
+	await nextFrame(dom);
+
+	expect(heard).toHaveLength(1);
+	expect(heard[0]).toEqual([10, window.screenTop]);
+	const screen = read(terminal, 10);
+	expect(screen.viewport.at(-1)).toBe(`live${9 - window.screenTop}`);
+	expect(
+		[...screen.scrollback, ...screen.viewport].filter(
+			(row) => row === "before",
+		),
+	).toHaveLength(12);
+
+	dom.dispose();
+});
+
 test("close() twice with nothing changed writes the document once", async () => {
 	const {terminal, dom} = await withPriorOutput();
 	dom.document.body.innerHTML = "<div>only</div>";

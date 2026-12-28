@@ -403,6 +403,15 @@ export interface TermDOMOptions {
 	colorScheme?: "auto" | "light" | "dark";
 
 	/**
+	 * Whether the document takes the mouse. With `false`, TermDOM never asks
+	 * for mouse reports, so the wheel, selection and links stay the
+	 * terminal's own, no mouse event fires, and `@media (hover)` and
+	 * `(pointer)` report `none`. Defaults to `true`. Any value but a boolean
+	 * throws a TypeError.
+	 */
+	mouse?: boolean;
+
+	/**
 	 * Whether an exception the page lets escape ends the session. With
 	 * `false`, the default, the error is reported and the app goes on, as
 	 * in a browser. With `true`, the first one hands the terminal back,
@@ -574,6 +583,13 @@ function toFailFast(option: unknown): boolean {
 		return option === true;
 	}
 	throw new TypeError("failFast must be a boolean");
+}
+
+function toMouse(option: unknown): boolean {
+	if (option === undefined || typeof option === "boolean") {
+		return option !== false;
+	}
+	throw new TypeError("mouse must be a boolean");
 }
 
 function isSameCell(a: Readonly<CellSize>, b: Readonly<CellSize>): boolean {
@@ -856,6 +872,7 @@ export class TermDOM extends EventTarget {
 			slots.cascade,
 			slots.framebuffer,
 			toColorScheme(options.colorScheme),
+			toMouse(options.mouse),
 		);
 
 		// The framebuffer measures widths over the exchange's probe channel.
@@ -1683,6 +1700,7 @@ function syncMouseReporting(termDOM: TermDOM): void {
 	const wanted =
 		isAttached(termDOM) &&
 		termDOMSlots.transport.interactive &&
+		termDOMSlots.exchange.takesMouse &&
 		!termDOMSlots.input.mouseCaptureYielded;
 	setDisplayType(termDOMSlots.exchange, "mouseCapture", wanted);
 }

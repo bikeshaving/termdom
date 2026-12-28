@@ -1003,11 +1003,15 @@ export class Exchange extends EventTarget {
 	// A token per resize burst, so a redraw that lands after a newer burst
 	// began is abandoned. Null between bursts.
 	settlingResize: object | null;
+	// The terminal's size changed and the page has not heard yet.
+	resizeUnannounced: boolean;
 	// document.close() sealed the document into the scrollback. The next
 	// mutation starts a fresh one below it.
 	sealed: boolean;
 	transportClosed: boolean;
 	defersResize: boolean;
+	// Whether the page takes the mouse, or leaves it to the terminal.
+	takesMouse: boolean;
 	input: Input | null;
 	writer: WritableStreamDefaultWriter<string> | null;
 	reader: ReadableStreamDefaultReader<string> | null;
@@ -1057,8 +1061,10 @@ export class Exchange extends EventTarget {
 		styles: Cascade,
 		framebuffer: Framebuffer,
 		colorScheme?: "light" | "dark",
+		takesMouse = true,
 	) {
 		super();
+		this.takesMouse = takesMouse;
 		this.statedColorScheme = colorScheme;
 		const interactive = transport.interactive;
 		const asking =
@@ -1108,6 +1114,7 @@ export class Exchange extends EventTarget {
 		this.input = null;
 		this.resizeTimer = null;
 		this.settlingResize = null;
+		this.resizeUnannounced = false;
 		this.sealed = false;
 		this.transportClosed = false;
 		this.defersResize = false;
@@ -1642,7 +1649,8 @@ export function startExchange(exchange: Exchange, input: Input): void {
 	if (
 		transport.cols !== framebuffer.cols || transport.rows !== framebuffer.rows
 	) {
-		terminalResized(exchange, transport.cols, transport.rows);
+		resizeViewport(exchange, transport.cols, transport.rows);
+		announceResize(exchange);
 	}
 
 	exchange.reader = exchange.transport.readable.getReader();
@@ -2642,19 +2650,26 @@ function scheduleResize(session: Exchange): void {
 	}, RESIZE_DEBOUNCE_MS);
 }
 
-function terminalResized(
+function resizeViewport(
 	session: Exchange,
 	width: number,
 	height: number,
 ): void {
 	const framebuffer = session.framebuffer;
 	// A SIGWINCH with an unchanged size still redraws but fires no event.
-	const sizeChanged = width !== framebuffer.cols || height !== framebuffer.rows;
-	const window = session.window;
-	applyMutations(window.document);
+	if (width !== framebuffer.cols || height !== framebuffer.rows) {
+		session.resizeUnannounced = true;
+	}
+	applyMutations(session.window.document);
 	resize(framebuffer, height, width);
 	session.layout.resize(width, height);
 	session.cascade.viewportResized();
+}
+
+function announceResize(session: Exchange): void {
+	const window = session.window;
+	const sizeChanged = session.resizeUnannounced;
+	session.resizeUnannounced = false;
 	if (sizeChanged && !session.defersResize) {
 		dispatchAsUserAgent(
 			window,
@@ -2676,27 +2691,27 @@ function terminalResized(
 // exact for height changes.
 function handleResize(session: Exchange): void {
 	const {cols: newWidth, rows: newHeight} = session.transport;
-	terminalResized(session, newWidth, newHeight);
+	resizeViewport(session, newWidth, newHeight);
 	// The frame on screen before was closed into the scrollback, so its rows
 	// say nothing of where the next one goes. That frame asks the terminal.
 	if (session.sealed) {
+		announceResize(session);
 		session.settlingResize = null;
 		requestRender(session.window.document);
 		return;
 	}
 	// Where the frame is after the resize, for the re-anchor.
 	const framebuffer = session.framebuffer;
-	const layout = session.layout;
-	layout.performLayout();
-	const contentHeight = layout.documentPaintHeight();
 	const rewrap = measureRewrap(framebuffer, newWidth);
 	const documentTop = framebuffer.documentTop;
 	const settling = session.settlingResize;
 
-	// The frame now starts at startRow. Repaint it from there.
+	// The frame now starts at startRow. Repaint it from there. The page hears
+	// of the resize once screenTop is right, since it may size itself by it.
 	const redraw = (startRow: number) => {
 		framebuffer.documentTop = startRow;
 		replaced(framebuffer, startRow);
+		announceResize(session);
 		requestRender(session.window.document);
 
 		// The frame is placed by the screen reset. Cursor detection is
@@ -2709,10 +2724,8 @@ function handleResize(session: Exchange): void {
 		});
 	};
 
-	const computedReanchor = () => {
-		const scrolledUp = Math.max(0, documentTop + contentHeight - newHeight);
-		return Math.max(0, documentTop - scrolledUp);
-	};
+	const superseded = () =>
+		session.disposed || settling !== session.settlingResize;
 
 	// A new frame too tall for the rows below the anchor scrolls earlier
 	// output away as it is drawn. An old one the rewrap made too tall already
@@ -2723,22 +2736,27 @@ function handleResize(session: Exchange): void {
 		redraw(startRow + oldHeight <= newHeight ? startRow : 0);
 	};
 
+	const placeByContent = () => {
+		session.layout.performLayout();
+		const contentHeight = session.layout.documentPaintHeight();
+		const scrolledUp = Math.max(0, documentTop + contentHeight - newHeight);
+		place(Math.max(0, documentTop - scrolledUp), contentHeight);
+	};
+
 	if (session.anchorDetectionEnabled && rewrap !== null) {
 		queryCursorRow(session)
 			.then((cursorRow) => {
-				if (settling !== session.settlingResize) {
-					return;
+				if (!superseded()) {
+					place(Math.max(0, cursorRow - rewrap.above), rewrap.height);
 				}
-				place(Math.max(0, cursorRow - rewrap.above), rewrap.height);
 			})
 			.catch(() => {
-				if (settling !== session.settlingResize) {
-					return;
+				if (!superseded()) {
+					placeByContent();
 				}
-				place(computedReanchor(), contentHeight);
 			});
 	} else {
-		place(computedReanchor(), contentHeight);
+		placeByContent();
 	}
 }
 

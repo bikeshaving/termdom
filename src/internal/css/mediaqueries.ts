@@ -101,6 +101,10 @@ export function getColorScheme(
 	return getDocumentExchange(document)?.colorScheme ?? "dark";
 }
 
+function hasMouse(window: Window): boolean {
+	return getDocumentExchange(window.document)?.takesMouse ?? true;
+}
+
 // The current value of each range feature. Lengths are in CSS pixels.
 const MEDIA_RANGE_FEATURES: Record<
 	string,
@@ -143,17 +147,25 @@ const MEDIA_DISCRETE_FEATURES: Record<
 		value: (window) =>
 			window.innerHeight >= window.innerWidth ? "portrait" : "landscape",
 	},
-	hover: {values: ["none", "hover"], falsy: "none", value: () => "hover"},
-	"any-hover": {values: ["none", "hover"], falsy: "none", value: () => "hover"},
+	hover: {
+		values: ["none", "hover"],
+		falsy: "none",
+		value: (window) => hasMouse(window) ? "hover" : "none",
+	},
+	"any-hover": {
+		values: ["none", "hover"],
+		falsy: "none",
+		value: (window) => hasMouse(window) ? "hover" : "none",
+	},
 	pointer: {
 		values: ["none", "coarse", "fine"],
 		falsy: "none",
-		value: () => "fine",
+		value: (window) => hasMouse(window) ? "fine" : "none",
 	},
 	"any-pointer": {
 		values: ["none", "coarse", "fine"],
 		falsy: "none",
-		value: () => "fine",
+		value: (window) => hasMouse(window) ? "fine" : "none",
 	},
 	scan: {values: ["interlace", "progressive"], value: () => "progressive"},
 	update: {

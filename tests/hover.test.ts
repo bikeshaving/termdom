@@ -354,6 +354,26 @@ test("@media (hover) answers hover, unconditionally", async () => {
 	termdom.dispose();
 });
 
+test("with mouse: false the terminal keeps the mouse", async () => {
+	const proc = new MockProcess();
+	const written = captureRawOutput(proc);
+	const termdom = new TermDOM({
+		transport: proc.transport,
+		mouse: false,
+		html: "<style>p:hover { color: red }</style><p>target</p>",
+	});
+	await nextFrame(termdom);
+	const matches = (query: string) => termdom.window.matchMedia(query).matches;
+	expect(matches("(hover: none) and (any-hover: none)")).toBe(true);
+	expect(matches("(pointer: none) and (any-pointer: none)")).toBe(true);
+	expect(matches("(hover)")).toBe(false);
+	await termdom.dispose();
+	expect(written()).not.toMatch(/\x1b\[\?100[0-36]h/);
+	expect(() => new TermDOM({mouse: "none" as unknown as boolean})).toThrow(
+		TypeError,
+	);
+});
+
 test("@media (hover: none) rules never apply", async () => {
 	const html =
 		"<style>@media (hover: none) { div { color: rgb(1, 2, 3); } }</style>" +
@@ -572,13 +592,15 @@ test("the pointer's moves wait for the wheel to stop", async () => {
 	await send(proc, motion(2, 3));
 	await nextFrame(termdom);
 	moves.length = overs = 0;
-	for (let i = 0; i < 5; i++) {
-		await send(proc, motion(3 + i, 3) + wheel(3 + i, 3));
-		await nextFrame(termdom);
-	}
+	// In one burst, or a slow machine leaves the wheel still between ticks.
+	await send(
+		proc,
+		[3, 4, 5, 6, 7].map((col) => motion(col, 3) + wheel(col, 3)).join(""),
+	);
+	await nextFrame(termdom);
 	expect(moves).toEqual([]);
 	expect(overs).toBe(0);
-	// Not scrollend, which a slow frame can bring between two ticks.
+	// Not scrollend, which can come a moment before the move.
 	await new Promise((resolve) =>
 		document.addEventListener("mousemove", resolve, {once: true}),
 	);
