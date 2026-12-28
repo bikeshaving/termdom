@@ -2710,8 +2710,13 @@ function handleResize(session: Exchange): void {
 	// of the resize once screenTop is right, since it may size itself by it.
 	const redraw = (startRow: number) => {
 		framebuffer.documentTop = startRow;
-		replaced(framebuffer, startRow);
 		announceResize(session);
+		if (session.sealed) {
+			session.settlingResize = null;
+			requestRender(session.window.document);
+			return;
+		}
+		replaced(framebuffer, startRow);
 		requestRender(session.window.document);
 
 		// The frame is placed by the screen reset. Cursor detection is
