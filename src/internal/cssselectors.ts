@@ -2271,9 +2271,6 @@ function rangeMatchesTag(range: string, tag: string): boolean {
 		if (subtag === "*") {
 			continue;
 		}
-		while (index < have.length && have[index].length === 1) {
-			index++;
-		}
 		while (index < have.length && have[index] !== subtag) {
 			// A range's subtag may skip over a tag's subtag, but never over a
 			// singleton, which starts a private or extension sequence.
