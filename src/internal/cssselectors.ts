@@ -3811,7 +3811,7 @@ export function compileSelector(
 				? error
 				: new SelectorError(String((error as Error).message));
 		}
-		if (compiled.size > 16384) {
+		if (compiled.size > 8192) {
 			compiled.clear();
 		}
 		compiled.set(key, entry);
