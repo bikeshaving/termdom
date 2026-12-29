@@ -8434,8 +8434,9 @@ function storeSizeEntry(
 	entry: CacheEntry,
 	slot: number,
 ): void {
+	reserveCache(node, Math.max(getCachedSizeCount(node) + 2, 3));
+	// Making room can drop the node's cache.
 	const count = getCachedSizeCount(node);
-	reserveCache(node, Math.max(count + 2, 3));
 	const cache = node.pool.data;
 	const base = node.cacheAt * ENTRY;
 	let start = 1;
