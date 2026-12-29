@@ -94,10 +94,10 @@ Options:
   background is light or dark, as `prefers-color-scheme` reports it.
   `"auto"` (default) asks the terminal, and again when its theme changes
   or it gains focus. Dark until something answers.
-- `mouse?: boolean`: whether the document takes the mouse. With `false`,
+- `mouse?: "auto" | "none"`: whether the document takes the mouse. With
+  `"auto"` (default), it does while it's on the screen. With `"none"`,
   the wheel, text selection, and links are left to the terminal, no
   mouse events fire, and `@media (hover)` and `(pointer)` report `none`.
-  Defaults to `true`.
 - `failFast?: boolean`: whether an uncaught exception ends the session.
   With `false` (default), it's reported and the program continues. With
   `true`, the first one restores the terminal, prints the error, and

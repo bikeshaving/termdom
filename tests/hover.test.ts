@@ -354,12 +354,12 @@ test("@media (hover) answers hover, unconditionally", async () => {
 	termdom.dispose();
 });
 
-test("with mouse: false the terminal keeps the mouse", async () => {
+test('with mouse: "none" the terminal keeps the mouse', async () => {
 	const proc = new MockProcess();
 	const written = captureRawOutput(proc);
 	const termdom = new TermDOM({
 		transport: proc.transport,
-		mouse: false,
+		mouse: "none",
 		html: "<style>p:hover { color: red }</style><p>target</p>",
 	});
 	await nextFrame(termdom);
@@ -369,7 +369,7 @@ test("with mouse: false the terminal keeps the mouse", async () => {
 	expect(matches("(hover)")).toBe(false);
 	await termdom.dispose();
 	expect(written()).not.toMatch(/\x1b\[\?100[0-36]h/);
-	expect(() => new TermDOM({mouse: "none" as unknown as boolean})).toThrow(
+	expect(() => new TermDOM({mouse: false as unknown as "none"})).toThrow(
 		TypeError,
 	);
 });

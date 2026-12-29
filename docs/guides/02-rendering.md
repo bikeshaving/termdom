@@ -35,7 +35,7 @@ on the next key, paste, or return of focus. Until then,
 
 A document as tall as the terminal leaves no rows above it to turn the
 wheel over. If yours has no use for the mouse, `new TermDOM({mouse:
-false})` leaves it to the terminal, and the scrollback works as usual.
+"none"})` leaves it to the terminal, and the scrollback works as usual.
 
 When the program ends, by `window.close()`, `dispose()`, or Ctrl-C,
 TermDOM erases the region and prints the document once more as plain

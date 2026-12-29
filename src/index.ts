@@ -403,13 +403,17 @@ export interface TermDOMOptions {
 	colorScheme?: "auto" | "light" | "dark";
 
 	/**
-	 * Whether the document takes the mouse. With `false`, TermDOM never asks
-	 * for mouse reports, so the wheel, selection and links stay the
-	 * terminal's own, no mouse event fires, and `@media (hover)` and
-	 * `(pointer)` report `none`. Defaults to `true`. Any value but a boolean
-	 * throws a TypeError.
+	 * Whether the document takes the mouse.
+	 *
+	 * - `"auto"` (the default): it does while it is on the screen, and asks
+	 *   for the pointer's moves only when the page uses them.
+	 * - `"none"`: never. The wheel, selection and links stay the terminal's
+	 *   own, no mouse event fires, and `@media (hover)` and `(pointer)`
+	 *   report `none`.
+	 *
+	 * Any other value throws a TypeError.
 	 */
-	mouse?: boolean;
+	mouse?: "auto" | "none";
 
 	/**
 	 * Whether an exception the page lets escape ends the session. With
@@ -585,11 +589,14 @@ function toFailFast(option: unknown): boolean {
 	throw new TypeError("failFast must be a boolean");
 }
 
-function toMouse(option: unknown): boolean {
-	if (option === undefined || typeof option === "boolean") {
-		return option !== false;
+function toMouse(option: TermDOMOptions["mouse"]): boolean {
+	if (option === undefined || option === "auto") {
+		return true;
 	}
-	throw new TypeError("mouse must be a boolean");
+	if (option === "none") {
+		return false;
+	}
+	throw new TypeError('mouse must be "auto" or "none"');
 }
 
 function isSameCell(a: Readonly<CellSize>, b: Readonly<CellSize>): boolean {
