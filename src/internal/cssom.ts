@@ -2849,6 +2849,8 @@ function blockInheritsReset(
 // rather than copied, because a style is dropped on every restyle but only
 // read here when a transition is declared.
 interface DroppedValues {
+	// The pseudo-element the style was for, or "".
+	pseudo: string;
 	own: OwnValues | null;
 	resolved: ResolvedValues;
 }
@@ -5500,10 +5502,8 @@ export class Cascade {
 	// The last filter made, which the next element often makes again: one
 	// list item or table cell after another.
 	lastFilter: Uint32Array;
-	pseudoElementStyleCache: WeakMap<
-		Element,
-		Map<string, PseudoStyleDeclaration>
-	>;
+	// Each element's few, by the pseudo-element each is for.
+	pseudoElementStyleCache: WeakMap<Element, PseudoStyleDeclaration[]>;
 
 	// What the matching rules declare for each element's pseudo-elements, by
 	// type. Dropped with the element's style.
@@ -5630,7 +5630,7 @@ export class Cascade {
 	// snapshot can't cover. These are the original tables instead of copies,
 	// which is safe because the declaration gets a new table when it
 	// re-resolves.
-	transitionFallback: WeakMap<Element, Map<string, DroppedValues>>;
+	transitionFallback: WeakMap<Element, DroppedValues[]>;
 
 	// The styles dropped by each drop of the whole cache, newest first. A
 	// rebuilt style takes its transitions' before-change values from here,
@@ -5736,10 +5736,7 @@ export class Cascade {
 		this.passedTokens = new Map();
 		this.ancestorFilters = new WeakMap();
 		this.lastFilter = EMPTY_FILTER;
-		this.pseudoElementStyleCache = new WeakMap<
-			Element,
-			Map<string, PseudoStyleDeclaration>
-		>();
+		this.pseudoElementStyleCache = new WeakMap();
 		this.pseudoDeclared = new Map();
 		this.parsedRules = [];
 		this.trees = new Map();
@@ -8892,7 +8889,7 @@ function checkReadFromScratch(
 
 interface DroppedStyles {
 	styles: WeakMap<Element, Slots<ComputedStyleDeclaration>>;
-	pseudoStyles: WeakMap<Element, Map<string, PseudoStyleDeclaration>>;
+	pseudoStyles: WeakMap<Element, PseudoStyleDeclaration[]>;
 	// The layout pass the drop came in, or the one running then.
 	pass: number;
 }
@@ -9161,6 +9158,13 @@ function toPxRect(rect: DOMRect | null, node: Node): DOMRect | null {
 	);
 }
 
+function findPseudoStyle(
+	styles: readonly PseudoStyleDeclaration[] | undefined,
+	pseudoElement: string,
+): PseudoStyleDeclaration | undefined {
+	return styles?.find((style) => _(style).pseudoElement === pseudoElement);
+}
+
 // Returns a pseudo-element's declaration, for internal reads.
 function getPseudoDeclaration(
 	cascade: Cascade,
@@ -9168,8 +9172,10 @@ function getPseudoDeclaration(
 	pseudoElement: string,
 ): PseudoStyleDeclaration {
 	settleAbove(cascade, element);
-	const cached = cascade.pseudoElementStyleCache
-		.get(element)?.get(pseudoElement);
+	const cached = findPseudoStyle(
+		cascade.pseudoElementStyleCache.get(element),
+		pseudoElement,
+	);
 	if (cached) {
 		return cached;
 	}
@@ -9180,18 +9186,22 @@ function getPseudoDeclaration(
 			new PseudoStyleDeclaration(declarations, element, cascade, pseudoElement),
 		);
 	// Get the cache only now. Resolving the host's style can reparse the
-	// stylesheets, which replaces every cache, so a map fetched earlier could
-	// be stale.
-	let elementCache = cascade.pseudoElementStyleCache.get(element);
-	if (!elementCache) {
-		elementCache = new Map();
-		cascade.pseudoElementStyleCache.set(element, elementCache);
+	// stylesheets, which replaces every cache, so a list fetched earlier could
+	// be stale. It can also have made this declaration, which is replaced.
+	const styles = cascade.pseudoElementStyleCache.get(element);
+	const made = findPseudoStyle(styles, pseudoElement);
+	if (styles === undefined) {
+		cascade.pseudoElementStyleCache.set(element, [declaration]);
+	} else if (made === undefined) {
+		styles.push(declaration);
+	} else {
+		styles[styles.indexOf(made)] = declaration;
 	}
-	elementCache.set(pseudoElement, declaration);
 	for (const {pseudoStyles} of cascade.droppedStyles) {
-		const dropped = pseudoStyles.get(element)?.get(pseudoElement);
-		if (dropped !== undefined) {
-			pseudoStyles.get(element)!.delete(pseudoElement);
+		const styles = pseudoStyles.get(element);
+		const dropped = findPseudoStyle(styles, pseudoElement);
+		if (styles !== undefined && dropped !== undefined) {
+			styles.splice(styles.indexOf(dropped), 1);
 			storeTransitionFallback(
 				cascade,
 				element,
@@ -10378,12 +10388,18 @@ function storeTransitionFallback(
 	if (kept === null && resolved.size === 0) {
 		return;
 	}
-	let byPseudo = cascade.transitionFallback.get(element);
-	if (!byPseudo) {
-		byPseudo = new Map();
-		cascade.transitionFallback.set(element, byPseudo);
+	const values: DroppedValues = {pseudo, own: kept, resolved};
+	const fallbacks = cascade.transitionFallback.get(element);
+	if (fallbacks === undefined) {
+		cascade.transitionFallback.set(element, [values]);
+		return;
 	}
-	byPseudo.set(pseudo, {own: kept, resolved});
+	const at = fallbacks.findIndex((each) => each.pseudo === pseudo);
+	if (at === -1) {
+		fallbacks.push(values);
+	} else {
+		fallbacks[at] = values;
+	}
 }
 
 // Handles one style change event: compares the new base values with the last
@@ -10408,9 +10424,13 @@ function processTransitionStyle(
 	let snapshots = cascade.transitionSnapshots.get(element);
 	const previous = snapshots?.get(pseudo);
 	const fallbacks = cascade.transitionFallback.get(element);
-	const fallback = fallbacks?.get(pseudo);
-	if (fallbacks?.delete(pseudo) && fallbacks.size === 0) {
-		cascade.transitionFallback.delete(element);
+	const fallback = fallbacks?.find((each) => each.pseudo === pseudo);
+	if (fallbacks !== undefined && fallback !== undefined) {
+		if (fallbacks.length === 1) {
+			cascade.transitionFallback.delete(element);
+		} else {
+			fallbacks.splice(fallbacks.indexOf(fallback), 1);
+		}
 	}
 	if (!candidates && !active && !previous) {
 		return;
@@ -12327,14 +12347,15 @@ function dropPseudoStyles(cascade: Cascade, element: Element): boolean {
 	if (dropped === undefined) {
 		return false;
 	}
-	for (const [name, declaration] of dropped) {
-		_(declaration).era = 0;
+	for (const declaration of dropped) {
+		const slots = _(declaration);
+		slots.era = 0;
 		storeTransitionFallback(
 			cascade,
 			element,
-			name,
+			slots.pseudoElement,
 			null,
-			_(declaration).resolved,
+			slots.resolved,
 		);
 	}
 	cascade.pseudoElementStyleCache.delete(element);
