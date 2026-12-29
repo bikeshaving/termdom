@@ -2487,6 +2487,7 @@ function getHintRule(element: Element): CascadedRule | null {
 			},
 			origin: "author",
 			layerRank: -1,
+			reach: null,
 			id: 0,
 		};
 		if (hintRules.size > 1024) {
@@ -4532,7 +4533,7 @@ function resolvePropertyValueRaw(
 			continue;
 		}
 		const inner =
-			rule.scope !== undefined &&
+			rule.reach !== null &&
 			isFromInnerTree(rule, declarationSlots.element.getRootNode());
 		if (
 			importantRuleValue === "" ||
@@ -5087,13 +5088,13 @@ export interface ParsedCSSRule {
 	// sheet's gray even though the UA selector is more specific.
 	origin: "ua" | "author";
 
-	// The tree scope whose stylesheet declared this rule, or undefined for
-	// document rules. A rule normally matches only elements of its own tree,
-	// which encapsulates styles in both directions. Also undefined for the
-	// rule that trees with the same sheets share, which has `inTree` set.
+	// What a shadow tree's rule can match, or null for a document rule. Trees
+	// with the same sheets share their rules, so for "own" and "host" the tree
+	// is read from the element: the one it is in, or the one it hosts.
+	reach: RuleReach | null;
+	// The shadow tree of a rule that isn't shared. A "beyond" rule is copied
+	// for each tree.
 	scope?: Node;
-	// Whether a shadow tree's stylesheet declared this rule.
-	inTree: boolean;
 
 	// The document sheet that holds this rule, directly or through an @import.
 	// Used to order document rules that tie in the cascade.
@@ -5119,11 +5120,15 @@ export interface ParsedCSSRule {
 	id: number;
 }
 
+// "own" matches elements in the rule's tree, and "host" the tree's host.
+// "beyond" is any other: `::slotted()`, `::part()` and `:is(:host, .a)`.
+export type RuleReach = "own" | "host" | "beyond";
+
 // The parts of a matched rule that the cascade reads. A presentational hint
 // has these but no selector or layer.
 type CascadedRule = Pick<
 	ParsedCSSRule,
-	"block" | "origin" | "layerRank" | "scope" | "id"
+	"block" | "origin" | "layerRank" | "reach" | "scope" | "id"
 >;
 
 // Returns the pseudo-element the rule styles, named as in getComputedStyle(),
@@ -8222,9 +8227,7 @@ export interface TreeRules {
 	// different trees.
 	serial: number;
 	kept: RootRules;
-	// This tree's own copy of each kept rule that could match one of its
-	// elements. A feed has hundreds of trees over the same thousands of rules,
-	// and copying them all ran to a million objects.
+	// This tree's own copy of each kept rule that needs to name its tree.
 	scoped: Map<ParsedCSSRule, ParsedCSSRule>;
 }
 
@@ -8555,8 +8558,8 @@ const RECENT_RULE_LISTS = 16;
 
 // Siblings such as list items or table cells usually match the same rules, so
 // a finished list is compared with the last few shared lists and reused if
-// equal. Shared lists are frozen. A list with a shadow tree's rule isn't
-// shared, since the cascade outlives the tree.
+// equal. Shared lists are frozen. A list with a rule that names its tree
+// isn't shared, since the cascade outlives the tree.
 function isSameRuleList(
 	recent: readonly CascadedRule[],
 	rules: readonly CascadedRule[],
@@ -15352,13 +15355,39 @@ function parseSelector(
 		block,
 		origin,
 		scope,
-		inTree: scope != null,
+		reach: scope == null ? null : getRuleReach(complex),
 		layer,
 		layerRank: 0,
 		scopes,
 		classTests: null,
 		id: 0,
 	});
+}
+
+function getRuleReach(complex: CompiledComplex): RuleReach {
+	const subject = complex.compounds[complex.compounds.length - 1];
+	if (
+		complex.pseudoElement?.name === "slotted" || subject.pseudoElement !== null
+	) {
+		return "beyond";
+	}
+	if (!complex.host) {
+		return "own";
+	}
+	return requiresHost(subject)
+		? "host"
+		: subject.pseudoClasses.some(({args}) => args?.some((arg) => arg.host))
+		? "beyond"
+		: "own";
+}
+
+// Whether the compound can match only a shadow host. Nesting writes
+// `:host { &:hover {} }` as `:is(:host):hover`.
+function requiresHost(compound: CompiledCompound): boolean {
+	return compound.pseudoClasses.some(({name, args}) =>
+		name.startsWith("host") ||
+		((name === "is" || name === "where") && args!.every((arg) =>
+			requiresHost(arg.compounds[arg.compounds.length - 1]))));
 }
 
 // Positions in the rule list, filed by what a rule's subject requires.
@@ -16734,8 +16763,7 @@ function putInnerTreesFirst(
 
 function isFromInnerTree(rule: CascadedRule, root: Node): boolean {
 	return rule.origin !== "ua" &&
-		rule.scope !== undefined &&
-		rule.scope !== root;
+		(rule.scope === undefined ? rule.reach === "host" : rule.scope !== root);
 }
 
 function ruleSelectorMatches(
@@ -16752,7 +16780,7 @@ function ruleSelectorMatches(
 		element,
 		rule.selector,
 		root ?? element,
-		ruleShadow(rule),
+		getRuleShadow(element, rule),
 	);
 }
 
@@ -16768,13 +16796,21 @@ function selectForRule(root: Node, rule: ParsedCSSRule): Element[] {
 	const cascade = documentCascades.get(document as object);
 	return selectAllCompiled(root as unknown as DOMNode, rule.selector, {
 		scope: root as unknown as DOMNode,
-		shadow: ruleShadow(rule) as DOMNode | null,
+		shadow: (reachesHost(rule) ? rule.scope! : null) as DOMNode | null,
 		asked: cascade?.asked ?? null,
 	}) as unknown as Element[];
 }
 
-function ruleShadow(rule: ParsedCSSRule): Node | null {
-	return (reachesHost(rule) ? rule.scope : null) ?? null;
+// The shadow root that `:host` in the rule stands for.
+function getRuleShadow(element: Element, rule: ParsedCSSRule): Node | null {
+	if (!reachesHost(rule)) {
+		return null;
+	}
+	return rule.scope ??
+		(rule.reach === "host"
+			? getShadowRoot(element)
+			: element.getRootNode()) as Node |
+			null;
 }
 
 function matchesRule(element: Element, rule: ParsedCSSRule): boolean {
@@ -16864,8 +16900,9 @@ function getPartPseudos(element: Element, root: Node): string[] {
 }
 
 // Whether a rule matches the element. A rule matches only elements in its
-// stylesheet's tree, except that :host matches the host. getMatchingRules
-// handles ::slotted() rules by testing the slot.
+// stylesheet's tree, except that :host matches the host. A tree's rule with no
+// scope must be one of the element's candidates, which come from the right
+// tree. getMatchingRules handles ::slotted() rules by testing the slot.
 function isRuleMatch(
 	element: Element,
 	rule: ParsedCSSRule,
@@ -16891,7 +16928,7 @@ function isRuleMatch(
 			return false;
 		}
 	}
-	if (rule.scope) {
+	if (rule.reach !== null) {
 		return matchesRule(element, rule);
 	}
 	// The selector itself tests the host that the part belongs to. Only UA
@@ -17023,7 +17060,9 @@ function combineDeclarations(
 		}
 		combined = {rules, declarations};
 		// Which tree an important rule is from decides whether it wins.
-		if (rules.some((rule) => rule.scope && rule.block.important !== null)) {
+		if (
+			rules.some((rule) => rule.reach !== null && rule.block.important !== null)
+		) {
 			return combined;
 		}
 		if (combinedDeclarations.size >= COMBINED_DECLARATIONS) {
