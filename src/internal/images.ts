@@ -302,6 +302,13 @@ export function createBitmap(width: number, height: number): Bitmap {
 // ---------------------------------------------------------------------------
 // Sampling into cells.
 
+let samplings = 0;
+
+/** How many times an image has been scaled, for tests to count. */
+export function getSamplings(): number {
+	return samplings;
+}
+
 /**
  * The image's pixels averaged down (or repeated up) to `outWidth` by
  * `outHeight` pixels, from the source rectangle. Each output pixel is
@@ -322,6 +329,9 @@ export function sampleBitmap(
 	},
 	smooth = true,
 ): Uint8ClampedArray {
+	if (import.meta.litest) {
+		samplings++;
+	}
 	const out = new Uint8ClampedArray(Math.max(0, outWidth * outHeight * 4));
 	if (
 		outWidth <= 0 || outHeight <= 0 || natural.width <= 0 || natural.height <= 0

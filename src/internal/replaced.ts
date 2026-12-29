@@ -402,9 +402,13 @@ function placeImage(
 	};
 }
 
+// How many sizes and placements of an image are kept. Pages often show one
+// twice, such as sharp over a blurred copy that fills the box.
+const MAX_BITMAP_GRIDS = 4;
+
 interface CellCache {
-	key: string;
-	cells: CellGrid;
+	version: number;
+	grids: Map<string, CellGrid>;
 }
 
 const bitmapCells = new WeakMap<Bitmap, CellCache>();
@@ -434,8 +438,8 @@ function getPlacement(
 	return {place, smooth};
 }
 
-// The bitmap as cells over a content box `cols` by `rows`, kept until
-// the pixels, the box or the placement change.
+// The bitmap as cells over a content box `cols` by `rows`, kept until the
+// pixels change or other sizes push it out.
 function getBitmapCells(
 	element: Element,
 	content: Extract<ReplacedContent, {kind: "bitmap"}>,
@@ -446,7 +450,6 @@ function getBitmapCells(
 	const {bitmap} = content;
 	const {place, smooth} = getPlacement(element, content, cols, rows);
 	const key = [
-		content.version,
 		cols,
 		rows,
 		under,
@@ -456,9 +459,15 @@ function getBitmapCells(
 		place.height,
 		smooth,
 	].join(",");
-	const cached = bitmapCells.get(bitmap);
-	if (cached !== undefined && cached.key === key) {
-		return cached.cells;
+	let cached = bitmapCells.get(bitmap);
+	if (cached === undefined || cached.version !== content.version) {
+		cached = {version: content.version, grids: new Map()};
+		bitmapCells.set(bitmap, cached);
+	}
+	const {grids} = cached;
+	const kept = grids.get(key);
+	if (kept !== undefined) {
+		return kept;
 	}
 	const pixels = drawPlaced(bitmap, place, cols, rows * 2, 1, 1, smooth);
 	const cells = new CellContext(new CellGrid(rows, cols), rows, cols, 0);
@@ -475,7 +484,10 @@ function getBitmapCells(
 			}
 		}
 	}
-	bitmapCells.set(bitmap, {key, cells: cells.grid});
+	if (grids.size >= MAX_BITMAP_GRIDS) {
+		grids.delete(grids.keys().next().value!);
+	}
+	grids.set(key, cells.grid);
 	return cells.grid;
 }
 

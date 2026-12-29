@@ -16,6 +16,7 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {encodePNG} from "../src/internal/imagecodecs.ts";
+import {getSamplings} from "../src/internal/images.ts";
 import {IMAGES} from "./fixtures/images.ts";
 import {MockProcess, nextFrame, scriptReplies, until} from "./test-utils.ts";
 
@@ -1644,5 +1645,22 @@ test("a picture's images choose again when a source they could choose comes or g
 	expect(image.currentSrc).toBe("data:,z");
 	image.before(source);
 	expect(image.currentSrc).toBe("data:,c");
+	dom.dispose();
+});
+
+test("an image shown at two sizes is scaled once for each, not on every paint", async () => {
+	const {dom, document, terminal} = await mount(
+		`<img src="${BANDS}"><img src="${BANDS}" style="width: 4ch; height: 4lh">`,
+	);
+	await Promise.all(Array.from(document.images, loaded));
+	await nextFrame(dom);
+	expect(rowText(terminal, 3).length).toBe(6);
+	const before = getSamplings();
+	for (const color of ["red", "green", "blue"]) {
+		document.body.style.background = color;
+		await nextFrame(dom);
+	}
+	// The background isn't part of either image's cells.
+	expect(getSamplings()).toBe(before);
 	dom.dispose();
 });
