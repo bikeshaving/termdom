@@ -100,6 +100,15 @@ import {
 import {loadMathML} from "./lazy.ts";
 import {forEachLineBreak} from "./linebreak.ts";
 import {
+	drawsSameLines,
+	type EdgeLeaf,
+	type InlineBlockLeaf,
+	type Leaf,
+	type Line,
+	Lines,
+	type Segment,
+} from "./lines.ts";
+import {
 	createInvariantError,
 	getElementLabel,
 	getEnvVar,
@@ -1371,7 +1380,7 @@ function getStoredExtent(node: LayoutNode): Extent | undefined {
 
 // The lines a measured box painted at the last paint extents, to tell a
 // box laid out again into the same lines from one whose text changed.
-const lineRecords = new WeakMap<LayoutNode, BreakResult>();
+const lineRecords = new WeakMap<LayoutNode, Lines>();
 
 function computePaintExtents(
 	layout: Layout,
@@ -1588,7 +1597,7 @@ const NO_SHIFT: {readonly x: number; readonly y: number} = Object.freeze({
 // `end` is the box the lines are in.
 function addLineReaches(
 	layout: Layout,
-	lines: BreakResult,
+	lines: Lines,
 	end: Element | null,
 	from: number,
 	reaches: Array<[number, number]>,
@@ -1596,32 +1605,33 @@ function addLineReaches(
 	let shifts = "";
 	let parent: Element | null = null;
 	let parentShift = NO_SHIFT;
-	for (let lineIndex = 0; lineIndex < lines.lines.length; lineIndex++) {
-		const line = lines.lines[lineIndex];
-		const segments = line.segments;
-		for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
-			const segment = segments[segmentIndex];
-			const leaf = segment.leaf;
-			const box = leaf.type === "text" || leaf.type === "br"
-				? flatParentElement(leaf.node)
-				: leaf.node;
+	for (let line = 0; line < lines.count; line++) {
+		const lineTop = from + lines.getY(line);
+		const segmentEnd = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < segmentEnd; segment++) {
+			const type = lines.getType(segment);
+			const node = lines.getNode(segment);
+			const box = type === "text" || type === "br"
+				? flatParentElement(node)
+				: node as Element;
 			if (box !== parent) {
 				parent = box;
 				parentShift = sumRelativeOffsets(layout, box, end);
 			}
 			const {x, y} = parentShift;
 			if (parentShift !== NO_SHIFT) {
-				shifts += `${lineIndex}:${segmentIndex}:${x},${y};`;
+				shifts += `${segment}:${x},${y};`;
 			}
-			if (leaf.type !== "inline-block") {
+			const leaf = lines.getInlineBlock(segment);
+			if (leaf === null) {
 				if (y !== 0) {
-					reaches.push([from + line.y + y, from + line.y + line.height + y]);
+					reaches.push([lineTop + y, lineTop + lines.getLineHeight(line) + y]);
 				}
 				continue;
 			}
-			const boxTop = from + line.y + segment.dy + y;
+			const boxTop = lineTop + lines.getDY(segment) + y;
 			if (y !== 0) {
-				reaches.push([boxTop, boxTop + segment.height]);
+				reaches.push([boxTop, boxTop + lines.getHeight(segment)]);
 			}
 			const top =
 				boxTop + leaf.boxModel.borderTopWidth + leaf.boxModel.paddingTop;
@@ -1639,7 +1649,7 @@ function addLineReaches(
 					reaches,
 				);
 				if (inner !== "") {
-					shifts += `${lineIndex}:${segmentIndex}(${inner})`;
+					shifts += `${segment}(${inner})`;
 				}
 			}
 		}
@@ -2156,7 +2166,7 @@ export class Box {
 
 	// The lines of the last PLACING measurement. A probe at another width
 	// never becomes what the painter sees.
-	fragments: BreakResult | null;
+	fragments: Lines | null;
 
 	constructor(kind: BoxKind, node: Node | null, parent: Box | null = null) {
 		this.parent = null;
@@ -2580,7 +2590,7 @@ function runLayoutNode(layout: Layout, node: Node): LayoutNode | undefined {
 	return layout.nodeMap.get(node);
 }
 
-function runBreakResult(layout: Layout, node: Node): BreakResult | undefined {
+function runBreakResult(layout: Layout, node: Node): Lines | undefined {
 	const box = getBox(layout, node);
 	if (box) {
 		return box.head === node ? (box.fragments ?? undefined) : undefined;
@@ -3921,35 +3931,6 @@ function markRunMeasureDirty(layout: Layout, runHead: Node): void {
 	}
 }
 
-export interface InlineBlockLeaf {
-	type: "inline-block";
-	node: Element;
-	breakResult?: BreakResult;
-	boxModel: CSSValues.BoxModel;
-	marginLeft: number;
-	marginRight: number;
-	contentWidth: number;
-	contentHeight: number;
-}
-
-// Where an inline box opens or closes on its line (css2 §10.3.1): its
-// margin, border and padding on that side, which take cells of the line.
-// Only the first fragment has the start edge and only the last the end.
-interface EdgeLeaf {
-	type: "edge";
-	node: Element;
-	side: "start" | "end";
-	margin: number;
-	border: number;
-	padding: number;
-}
-
-type Leaf =
-	InlineBlockLeaf |
-	EdgeLeaf |
-	{type: "text"; node: Text; content: string} |
-	{type: "br"; node: HTMLBRElement};
-
 function getEdgeWidth(leaf: EdgeLeaf): number {
 	return Math.max(0, leaf.margin + leaf.border + leaf.padding);
 }
@@ -4008,57 +3989,6 @@ function pushExitedEdges(
 			pushEdge(leafNodes, node as Element, "end");
 		}
 	}
-}
-
-interface LineResult {
-	segments: Array<
-		{
-			leaf: Leaf;
-			start: number;
-			end: number;
-			x: number;
-			width: number;
-			processedText: string;
-
-			// The raw-data range this segment renders, trimmed to begin and end on
-			// a rendered character, so rendering it reproduces processedText
-			// exactly. Both zero for a leaf that is not text.
-			dataStart: number;
-			dataEnd: number;
-
-			// The direction the characters were reordered into. Null in logical
-			// order (no bidi on the line, or a terminal that reorders for itself).
-			visualBase: "ltr" | "rtl" | null;
-
-			// An atomic inline's top below the line's, and its height, as
-			// vertical-align puts it on the line. Zero for anything else.
-			dy: number;
-			height: number;
-		}
-	>;
-	y: number;
-	width: number;
-	height: number;
-	// The row the line's text sits on, below the line's top: its baseline,
-	// which an atomic inline taller above it pushes down.
-	textTop: number;
-	// Where floats beside the line leave it room: its first column from the
-	// content box's left edge, and how many columns, NaN without floats.
-	left: number;
-	available: number;
-}
-
-export interface BreakResult {
-	lines: LineResult[];
-	maxLineWidth: number;
-	totalHeight: number;
-	// Whether a line ended where nothing forced it to, so the text is wider
-	// unbroken than the width it broke against.
-	wrapped?: boolean;
-
-	// The width lines broke against, for text-align to offset within. Unset
-	// when the constraint was not finite (nothing to center within).
-	containerWidth?: number;
 }
 
 interface ProcessedContent {
@@ -4140,7 +4070,6 @@ interface TextFragmentEntry {
 	x: number;
 	column: number;
 	width: number;
-	text: string;
 	startOffset: number;
 	endOffset: number;
 	visualBase: "ltr" | "rtl" | null;
@@ -4214,17 +4143,12 @@ function getPrefixWidths(
 
 // The lines a run that holds floats last broke into, placing or not.
 // Its floats are placed from them.
-const floatHolderLines = new WeakMap<Box, BreakResult>();
+const floatHolderLines = new WeakMap<Box, Lines>();
 // Where the last float was met, on which lines, for the next float of the
 // same run to search on from.
-let lastAnchor: {
-	lines: BreakResult;
-	float: Node;
-	line: number;
-	segment: number;
-} |
+let lastAnchor: {lines: Lines; float: Node; line: number; segment: number} |
 	null = null;
-let lastRunBreak: BreakResult | null = null;
+let lastRunBreak: Lines | null = null;
 
 function readRunFloatAnchor(
 	run: LayoutNode,
@@ -4239,8 +4163,7 @@ function readRunFloatAnchor(
 	if (lines === null) {
 		return null;
 	}
-	const all = lines.lines;
-	if (all.length === 0) {
+	if (lines.count === 0) {
 		return {top: 0, height: 0, used: 0};
 	}
 	// A run's floats are asked for in document order, and a later float is
@@ -4257,46 +4180,58 @@ function readRunFloatAnchor(
 		fromLine = lastAnchor.line;
 		fromSegment = lastAnchor.segment;
 	}
-	for (let index = fromLine; index < all.length; index++) {
-		const line = all[index];
-		const segments = line.segments;
+	for (let line = fromLine; line < lines.count; line++) {
+		const end = lines.getEnd(line);
 		for (
-			let at = index === fromLine ? fromSegment : 0; at < segments.length; at++
+			let segment = Math.max(fromSegment, lines.getStart(line));
+			segment < end;
+			segment++
 		) {
-			const segment = segments[at];
-			if (followsFloat(element, segment.leaf)) {
-				lastAnchor = {lines, float: element, line: index, segment: at};
-				return {top: line.y, height: line.height, used: segment.x};
+			if (followsFloat(element, lines, segment)) {
+				lastAnchor = {lines, float: element, line, segment};
+				return {
+					top: lines.getY(line),
+					height: lines.getLineHeight(line),
+					used: lines.getX(segment),
+				};
 			}
 		}
 	}
-	lastAnchor = {lines, float: element, line: all.length, segment: 0};
+	lastAnchor = {
+		lines,
+		float: element,
+		line: lines.count,
+		segment: lines.leaves.length,
+	};
 	// After everything: on the last line, or on the one a break ending it
 	// opens.
-	const last = all[all.length - 1];
-	return endsInForcedBreak(last)
-		? {top: last.y + last.height, height: last.height, used: 0}
-		: {top: last.y, height: last.height, used: last.width};
+	const last = lines.count - 1;
+	const top = lines.getY(last);
+	const height = lines.getLineHeight(last);
+	return endsInForcedBreak(lines, last)
+		? {top: top + height, height, used: 0}
+		: {top, height, used: lines.getLineWidth(last)};
 }
 
-function endsInForcedBreak(line: LineResult): boolean {
-	const segment = line.segments[line.segments.length - 1];
-	if (segment === undefined) {
+function endsInForcedBreak(lines: Lines, line: number): boolean {
+	const segment = lines.getEnd(line) - 1;
+	if (segment < lines.getStart(line)) {
 		return false;
 	}
-	if (segment.leaf.type === "br") {
+	const type = lines.getType(segment);
+	if (type === "br") {
 		return true;
 	}
-	if (segment.leaf.type !== "text") {
+	if (type !== "text") {
 		return false;
 	}
-	const text = segment.leaf.node as Text;
+	const text = lines.getNode(segment) as Text;
 	const parent = text.parentElement;
 	if (parent === null) {
 		return false;
 	}
 	const {whiteSpace} = getTextStyle(parent);
-	const rest = text.data.slice(segment.dataEnd);
+	const rest = text.data.slice(lines.getDataEnd(segment));
 	if (SEPARATOR.test(rest)) {
 		return true;
 	}
@@ -4304,10 +4239,10 @@ function endsInForcedBreak(line: LineResult): boolean {
 		rest.includes("\n");
 }
 
-function followsFloat(float: Node, leaf: Leaf): boolean {
-	const position = float.compareDocumentPosition(leaf.node);
+function followsFloat(float: Node, lines: Lines, segment: number): boolean {
+	const position = float.compareDocumentPosition(lines.getNode(segment));
 	if (position & float.DOCUMENT_POSITION_CONTAINS) {
-		return leaf.type === "edge" && leaf.side === "end";
+		return lines.getEdge(segment)?.side === "end";
 	}
 	return (position & float.DOCUMENT_POSITION_FOLLOWING) !== 0;
 }
@@ -4362,7 +4297,7 @@ function measureInlineRun(
 	// the space offered, so text that had to wrap takes all the space, not
 	// its longest line.
 	const fills =
-		widthSpace === "shrink-to-fit" && width > 0 && breakResult.wrapped === true;
+		widthSpace === "shrink-to-fit" && width > 0 && breakResult.wrapped;
 	return {
 		width: fills
 			? Math.max(breakResult.maxLineWidth, width)
@@ -4371,7 +4306,7 @@ function measureInlineRun(
 		columns: widthSpace !== "indefinite" && width > 0
 			? getDrawnColumns(left, width)
 			: undefined,
-		wrapped: breakResult.wrapped === true,
+		wrapped: breakResult.wrapped,
 		lineColumns: Math.round(breakResult.maxLineWidth),
 		widthDependent,
 	};
@@ -4707,7 +4642,7 @@ function measureAtomicInline(
 	// The COMPOSED first child. A shadow host renders its shadow
 	// content, and measuring the light children sized it to zero.
 	const independentFormattingContext = ownBox.independentFormattingContext;
-	let inlineBlockResult: BreakResult | undefined;
+	let inlineBlockResult: Lines | undefined;
 	let finalContentWidth: number;
 	let finalContentHeight: number;
 
@@ -4750,7 +4685,7 @@ function measureAtomicInline(
 			widthSizing === "fit-content" &&
 			contentWidthMode === "shrink-to-fit" &&
 			inlineBlockResult !== undefined &&
-			inlineBlockResult.lines.length > 1 &&
+			inlineBlockResult.count > 1 &&
 			finalContentWidth < contentWidth
 		) {
 			const preferred = breakNodes(
@@ -5106,10 +5041,10 @@ function breakNodes(
 	widthSpace: AvailableSpace,
 	left = NaN,
 	lineFloats: LineFloats | null = null,
-): BreakResult {
+): Lines {
 	const split = splitRun(layout, source, width, widthSpace);
 	if (split === null) {
-		return {lines: [], totalHeight: 0, maxLineWidth: 0};
+		return new Lines();
 	}
 	const {
 		styleElement,
@@ -5166,14 +5101,7 @@ function breakNodes(
 		widthSpace === "indefinite" ? null : lineFloats,
 	);
 
-	let maxLineWidth = 0;
-	for (let index = 0; index < lines.length; index++) {
-		maxLineWidth = Math.max(
-			maxLineWidth,
-			lines[index].left + lines[index].width,
-		);
-	}
-	return {lines, totalHeight: height, maxLineWidth, wrapped};
+	return new Lines(lines, processedContent.text, height, wrapped);
 }
 
 // A preserved tab advances to the next tab stop, measured in cells from
@@ -5597,8 +5525,8 @@ function buildLines(
 	block: Element,
 	base: "ltr" | "rtl" = "ltr",
 	lineFloats: LineFloats | null = null,
-): {lines: LineResult[]; wrapped: boolean; height: number} {
-	const lines: LineResult[] = [];
+): {lines: Line[]; wrapped: boolean; height: number} {
+	const lines: Line[] = [];
 	let wrapped = false;
 	const blockRows = getTextStyle(block).lineHeightRows;
 	const rowsByElement = new Map<Element, number>([[block, blockRows]]);
@@ -5624,7 +5552,7 @@ function buildLines(
 		// all of its rows, once.
 		let queryRows = blockRows;
 		let bestBreak: number;
-		let lineNodes: LineResult["segments"];
+		let lineNodes: Segment[];
 		let lineHeight = 0;
 		let textTop = 0;
 		let leading = 0;
@@ -5795,16 +5723,17 @@ function buildLines(
 		if (lineNodes.length > 0) {
 			// Visual order here rather than at paint time, so hit-testing and
 			// selection read the coordinates the user is looking at.
-			toVisualLine(layout, lineNodes, bestBreakWidth, base);
+			const visualBase = toVisualLine(layout, lineNodes, bestBreakWidth, base);
 
 			lines.push({
-				segments: fitToLength(lineNodes),
+				segments: lineNodes,
 				y: currentY + Math.floor(leading / 2),
 				height: lineHeight,
 				width: bestBreakWidth,
 				textTop,
 				left: lineLeft,
 				available,
+				visualBase,
 			});
 
 			currentY += lineHeight + leading;
@@ -5829,7 +5758,7 @@ function buildLines(
 		}
 	}
 
-	return {lines: fitToLength(lines), wrapped, height: currentY};
+	return {lines, wrapped, height: currentY};
 }
 
 const ONE_LINE_CONTROLS = new Set(["button", "input", "select"]);
@@ -5863,12 +5792,12 @@ function getControlRows(element: Element): number {
 // below it. In whole rows: text is a row, with the baseline its bottom.
 function placeOnLine(
 	layout: Layout,
-	segments: LineResult["segments"],
+	segments: Segment[],
 ): {lineHeight: number; textTop: number} {
 	let above = 1;
 	let below = 0;
 	const atomics: Array<{
-		segment: LineResult["segments"][number];
+		segment: Segment;
 		height: number;
 		baseline: number;
 		align: string;
@@ -5940,9 +5869,9 @@ function getAtomicBaseline(
 	const context = layout.boxes.get(element)?.independentFormattingContext;
 	const line = context
 		? getLineInTree(layout, context, first)
-		: leaf.breakResult === undefined || leaf.breakResult.lines.length === 0
+		: leaf.breakResult === undefined || leaf.breakResult.count === 0
 		? null
-		: first ? leaf.breakResult.lines[0].y : leaf.breakResult.lines.at(-1)!.y;
+		: leaf.breakResult.getY(first ? 0 : leaf.breakResult.count - 1);
 	return line === null
 		? height
 		: Math.min(height, Math.max(1, Math.round(inset + line + 1)));
@@ -5967,8 +5896,8 @@ function getLineInTree(
 		const lines = child.measure === null
 			? undefined
 			: getMeasuredLines(layout, child);
-		const line = lines !== undefined && lines.lines.length > 0
-			? (first ? lines.lines[0] : lines.lines.at(-1)!).y +
+		const line = lines !== undefined && lines.count > 0
+			? lines.getY(first ? 0 : lines.count - 1) +
 				child.style.border.top +
 				child.result.paddingTop
 			: getLineInTree(layout, child, first);
@@ -6039,7 +5968,7 @@ function measureText(
 // Reordering stays within each leaf. Whole-line reordering would merge
 // and re-split segments, losing the leaf identity painting, hit-testing
 // and selection key on.
-function someSegmentHasRTL(segments: LineResult["segments"]): boolean {
+function someSegmentHasRTL(segments: Segment[]): boolean {
 	for (let index = 0; index < segments.length; index++) {
 		if (hasRTL(segments[index].processedText)) {
 			return true;
@@ -6050,22 +5979,21 @@ function someSegmentHasRTL(segments: LineResult["segments"]): boolean {
 
 function toVisualLine(
 	layout: Layout,
-	segments: LineResult["segments"],
+	segments: Segment[],
 	lineWidth: number,
 	base: "ltr" | "rtl",
-): void {
+): "ltr" | "rtl" | null {
 	if (layout.terminalReordersText) {
-		return;
+		return null;
 	}
 	// The common case pays one scan.
 	if (base === "ltr" && !someSegmentHasRTL(segments)) {
-		return;
+		return null;
 	}
 
 	for (const segment of segments) {
 		if (segment.leaf.type === "text") {
 			segment.processedText = toVisualOrder(segment.processedText, base);
-			segment.visualBase = base;
 		}
 	}
 
@@ -6085,6 +6013,7 @@ function toVisualLine(
 			}
 		}
 	}
+	return base;
 }
 
 // justify is not implemented. It would redistribute space during
@@ -6151,22 +6080,15 @@ export function getLineIndent(
 }
 
 function findInlineBlockSegment(
-	breakResult: BreakResult,
+	lines: Lines,
 	element: Element,
-): {
-	line: LineResult;
-	segment: LineResult["segments"][number] & {leaf: InlineBlockLeaf};
-} | null {
-	for (const line of breakResult.lines) {
-		for (const segment of line.segments) {
-			if (
-				segment.leaf.type === "inline-block" && segment.leaf.node === element
-			) {
-				return {
-					line,
-					segment: segment as LineResult["segments"][number] &
-					{leaf: InlineBlockLeaf},
-				};
+): {line: number; segment: number; leaf: InlineBlockLeaf} | null {
+	for (let line = 0; line < lines.count; line++) {
+		const end = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < end; segment++) {
+			const leaf = lines.getInlineBlock(segment);
+			if (leaf?.node === element) {
+				return {line, segment, leaf};
 			}
 		}
 	}
@@ -6178,17 +6100,18 @@ function findInlineBlockSegment(
 // line's indent, as the painter places them.
 export function getLineStart(
 	container: Element | null,
-	lines: BreakResult,
-	line: LineResult,
+	lines: Lines,
+	line: number,
 ): number {
+	const available = lines.getAvailable(line);
 	return (
-		line.left +
+		lines.getLeft(line) +
 		getLineAlignOffset(
 			container,
-			Number.isNaN(line.available) ? lines.containerWidth : line.available,
-			line.width,
+			Number.isNaN(available) ? lines.containerWidth : available,
+			lines.getLineWidth(line),
 		) +
-		getLineIndent(line === lines.lines[0], container, lines.containerWidth)
+		getLineIndent(line === 0, container, lines.containerWidth)
 	);
 }
 
@@ -6460,7 +6383,7 @@ function getAbsolutePosition(
 
 function getBreakResultTextIndex(
 	layout: Layout,
-	breakResult: BreakResult,
+	breakResult: Lines,
 ): Map<Node, TextFragmentEntry[]> {
 	let index = layout.rectTextIndices.get(breakResult);
 	if (index) {
@@ -6468,44 +6391,46 @@ function getBreakResultTextIndex(
 	}
 	index = new Map();
 	let ord = 0;
-	const visit = (segments: any[], baseX: number, lineIndex: number): void => {
-		for (const segment of segments) {
-			const {leaf} = segment;
-			const edge = leaf.type === "edge";
-			if (edge || leaf.type === "text" || leaf.type === "br") {
-				let entries = index!.get(leaf.node);
+	// `within` is the line of the run that an inline-block's own lines are on.
+	const visit = (lines: Lines, baseX: number, within: number | null): void => {
+		for (let line = 0; line < lines.count; line++) {
+			const end = lines.getEnd(line);
+			for (let segment = lines.getStart(line); segment < end; segment++) {
+				const x = lines.getX(segment);
+				const block = lines.getInlineBlock(segment);
+				if (block !== null) {
+					if (block.breakResult !== undefined) {
+						visit(
+							block.breakResult,
+							baseX + x + block.boxModel.paddingLeft,
+							within ?? line,
+						);
+					}
+					continue;
+				}
+				const node = lines.getNode(segment);
+				const edge = lines.getEdge(segment);
+				let entries = index!.get(node);
 				if (!entries) {
-					index!.set(leaf.node, (entries = []));
+					index!.set(node, (entries = []));
 				}
 				entries.push({
-					line: lineIndex,
-					x: baseX + segment.x,
-					column: segment.x,
-					width: segment.width,
-					text: edge ? "" : segment.processedText,
-					startOffset: edge ? 0 : segment.dataStart,
-					endOffset: edge ? 0 : segment.dataEnd,
-					visualBase: edge ? null : segment.visualBase,
+					line: within ?? line,
+					x: baseX + x,
+					column: x,
+					width: lines.getWidth(segment),
+					startOffset: lines.getDataStart(segment),
+					endOffset: lines.getDataEnd(segment),
+					visualBase: edge === null && lines.getType(segment) === "text"
+						? lines.getVisualBase(line)
+						: null,
 					ord: ord++,
-					edge: edge ? leaf : undefined,
+					edge: edge ?? undefined,
 				});
-			} else if (
-				segment.leaf.type === "inline-block" && segment.leaf.breakResult
-			) {
-				const paddingLeft = segment.leaf.boxModel.paddingLeft;
-				for (const nestedLine of segment.leaf.breakResult.lines) {
-					visit(
-						nestedLine.segments,
-						baseX + segment.x + paddingLeft,
-						lineIndex,
-					);
-				}
 			}
 		}
 	};
-	for (let i = 0; i < breakResult.lines.length; i++) {
-		visit(breakResult.lines[i].segments, 0, i);
-	}
+	visit(breakResult, 0, null);
 	layout.rectTextIndices.set(breakResult, index);
 	return index;
 }
@@ -6862,18 +6787,18 @@ function getInlineContainingArea(
 	const atomic = isAtomicInline(getLayoutDisplay(block));
 	let first = -1;
 	let last = -1;
-	for (let index = 0; index < lines.lines.length; index++) {
-		if (
-			lines.lines[index].segments.some((segment) =>
-				atomic
-					? segment.leaf.node === block
-					: block.contains(segment.leaf.node),
-			)
-		) {
-			if (first < 0) {
-				first = index;
+	const isIn = (node: Node): boolean =>
+		atomic ? node === block : block.contains(node);
+	for (let line = 0; line < lines.count; line++) {
+		const end = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < end; segment++) {
+			if (isIn(lines.getNode(segment))) {
+				if (first < 0) {
+					first = line;
+				}
+				last = line;
+				break;
 			}
-			last = index;
 		}
 	}
 	let left = Infinity;
@@ -6890,29 +6815,28 @@ function getInlineContainingArea(
 		top = cursor.y;
 		bottom = cursor.y + 1;
 	}
-	for (const line of first < 0
-		? []
-		: new Set([lines.lines[first], lines.lines[last]])) {
+	for (const line of first < 0 ? [] : new Set([first, last])) {
 		const start = getLineStart(container, lines, line);
-		for (const segment of line.segments) {
-			if (
-				atomic
-					? segment.leaf.node !== block
-					: !block.contains(segment.leaf.node)
-			) {
+		const end = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < end; segment++) {
+			if (!isIn(lines.getNode(segment))) {
 				continue;
 			}
 			// Only an atomic inline has a height of its own. Text takes a row.
-			const y = line.y + (segment.height > 0 ? segment.dy : line.textTop);
-			left = Math.min(left, start + segment.x);
-			right = Math.max(right, start + segment.x + segment.width);
+			const height = lines.getHeight(segment);
+			const y =
+				lines.getY(line) +
+				(height > 0 ? lines.getDY(segment) : lines.getTextTop(line));
+			const x = start + lines.getX(segment);
+			left = Math.min(left, x);
+			right = Math.max(right, x + lines.getWidth(segment));
 			top = Math.min(top, y);
-			bottom = Math.max(bottom, y + (segment.height > 0 ? segment.height : 1));
+			bottom = Math.max(bottom, y + (height > 0 ? height : 1));
 		}
 	}
 	// The padding box: inside an atomic inline's border.
 	const border = atomic
-		? findInlineBlockSegment(lines, block)!.segment.leaf.boxModel
+		? findInlineBlockSegment(lines, block)!.leaf.boxModel
 		: null;
 	const origin = getAbsolutePosition(layout, runNode, true);
 	const nodeOrigin = getAbsolutePosition(layout, node, true);
@@ -6939,17 +6863,16 @@ function getAtomicContentRects(layout: Layout, element: Element): DOMRect[] {
 	}
 	const origin = getAbsolutePosition(layout, run.layoutNode);
 	const rects: DOMRect[] = [];
-	for (const line of lines.lines) {
+	for (let line = 0; line < lines.count; line++) {
 		let left = Infinity;
 		let right = -Infinity;
-		for (const segment of line.segments) {
-			if (
-				segment.leaf.type === "inline-block" &&
-				segment.leaf.node !== element &&
-				element.contains(segment.leaf.node)
-			) {
-				left = Math.min(left, segment.x);
-				right = Math.max(right, segment.x + segment.width);
+		const end = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < end; segment++) {
+			const node = lines.getInlineBlock(segment)?.node;
+			if (node !== undefined && node !== element && element.contains(node)) {
+				const x = lines.getX(segment);
+				left = Math.min(left, x);
+				right = Math.max(right, x + lines.getWidth(segment));
 			}
 		}
 		if (left <= right) {
@@ -6957,7 +6880,7 @@ function getAtomicContentRects(layout: Layout, element: Element): DOMRect[] {
 			rects.push(
 				new layout.domRect(
 					origin.x + start + left,
-					origin.y + line.y + line.textTop,
+					origin.y + lines.getY(line) + lines.getTextTop(line),
 					right - left,
 					1,
 				),
@@ -6975,31 +6898,32 @@ function getInlineCursorBefore(
 	run: Box,
 	element: Element,
 ): {x: number; y: number} {
-	const breakResult = run.fragments;
-	if (!breakResult) {
+	const lines = run.fragments;
+	if (!lines) {
 		return ZERO_OFFSET;
 	}
 	// Lines count from where floats, alignment and indent start them.
 	const container = run.parent !== null ? run.container : null;
 	let cursor = ZERO_OFFSET;
-	for (let index = 0; index < breakResult.lines.length; index++) {
-		const line = breakResult.lines[index];
-		const start = getLineStart(container, breakResult, line);
-		if (index === 0) {
-			cursor = {x: start, y: line.y + line.textTop};
+	for (let line = 0; line < lines.count; line++) {
+		const start = getLineStart(container, lines, line);
+		const y = lines.getY(line) + lines.getTextTop(line);
+		if (line === 0) {
+			cursor = {x: start, y};
 		}
-		for (const segment of line.segments) {
-			const position = element.compareDocumentPosition(segment.leaf.node);
+		const end = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < end; segment++) {
+			const position = element.compareDocumentPosition(lines.getNode(segment));
 			if (!(position & element.DOCUMENT_POSITION_PRECEDING)) {
 				return cursor;
 			}
 			cursor = {
 				x:
 					start +
-					segment.x +
-					segment.width +
-					(segment.leaf.type === "inline-block" ? segment.leaf.marginRight : 0),
-				y: line.y + line.textTop,
+					lines.getX(segment) +
+					lines.getWidth(segment) +
+					(lines.getInlineBlock(segment)?.marginRight ?? 0),
+				y,
 			};
 		}
 	}
@@ -7011,8 +6935,8 @@ function getNodesInRange(
 	start: number,
 	end: number,
 	clusterWidths: ClusterWidths,
-): LineResult["segments"] {
-	const nodes: LineResult["segments"] = [];
+): Segment[] {
+	const nodes: Segment[] = [];
 	let x = 0;
 
 	for (let index = 0; index < items.length; index++) {
@@ -7050,14 +6974,11 @@ function getNodesInRange(
 
 				nodes.push({
 					leaf: item.leafNode,
-					start: relativeStart,
-					end: relativeEnd,
 					x,
 					width,
 					processedText: portion,
 					dataStart,
 					dataEnd,
-					visualBase: null,
 					dy: 0,
 					height: 0,
 				});
@@ -7067,24 +6988,13 @@ function getNodesInRange(
 				// a paint and a nested offset are of.
 				const {marginLeft, marginRight} = item.leafNode;
 				width = getInlineBlockWidth(item.leafNode);
-				let processedText = "";
-				if (item.leafNode.breakResult) {
-					for (const line of item.leafNode.breakResult.lines) {
-						for (const segment of line.segments) {
-							processedText += segment.processedText;
-						}
-					}
-				}
 				nodes.push({
 					leaf: item.leafNode,
-					start: 0,
-					end: 0,
 					x: x + marginLeft,
 					width: width - marginLeft - marginRight,
-					processedText,
+					processedText: "",
 					dataStart: 0,
 					dataEnd: 0,
-					visualBase: null,
 					dy: 0,
 					height: 0,
 				});
@@ -7092,28 +7002,22 @@ function getNodesInRange(
 				width = getEdgeWidth(item.leafNode);
 				nodes.push({
 					leaf: item.leafNode,
-					start: 0,
-					end: 0,
 					x,
 					width,
 					processedText: "",
 					dataStart: 0,
 					dataEnd: 0,
-					visualBase: null,
 					dy: 0,
 					height: 0,
 				});
 			} else if (item.leafNode.type === "br") {
 				nodes.push({
 					leaf: item.leafNode,
-					start: 0,
-					end: 0,
 					x,
 					width: 0,
 					processedText: "",
 					dataStart: 0,
 					dataEnd: 0,
-					visualBase: null,
 					dy: 0,
 					height: 0,
 				});
@@ -8619,8 +8523,8 @@ function pushDamage(
 
 function isSameLines(
 	node: LayoutNode,
-	a: BreakResult | undefined,
-	b: BreakResult | undefined,
+	a: Lines | undefined,
+	b: Lines | undefined,
 ): boolean {
 	if (a === b) {
 		return true;
@@ -8628,57 +8532,11 @@ function isSameLines(
 	if (
 		a === undefined ||
 		b === undefined ||
-		a.lines.length !== b.lines.length ||
 		(a.containerWidth !== b.containerWidth && !isStartAligned(node))
 	) {
 		return false;
 	}
-	for (let index = 0; index < a.lines.length; index++) {
-		const x = a.lines[index];
-		const y = b.lines[index];
-		if (
-			x.y !== y.y ||
-			x.left !== y.left ||
-			!Object.is(x.available, y.available) ||
-			x.width !== y.width ||
-			x.height !== y.height ||
-			x.segments.length !== y.segments.length
-		) {
-			return false;
-		}
-		for (let at = 0; at < x.segments.length; at++) {
-			const p = x.segments[at];
-			const q = y.segments[at];
-			if (
-				!isSameLeaf(p.leaf, q.leaf) ||
-				p.x !== q.x ||
-				p.width !== q.width ||
-				p.processedText !== q.processedText ||
-				p.dataStart !== q.dataStart ||
-				p.dataEnd !== q.dataEnd ||
-				p.visualBase !== q.visualBase
-			) {
-				return false;
-			}
-		}
-	}
-	return true;
-}
-
-// Leaves are made again whenever a run breaks. An inline-block lays its
-// content out apart, so a line holding one never counts as the same.
-function isSameLeaf(a: Leaf, b: Leaf): boolean {
-	if (a.type !== b.type || a.node !== b.node || a.type === "inline-block") {
-		return false;
-	}
-	if (a.type === "edge") {
-		const edge = b as EdgeLeaf;
-		return a.side === edge.side &&
-			a.margin === edge.margin &&
-			a.border === edge.border &&
-			a.padding === edge.padding;
-	}
-	return true;
+	return drawsSameLines(a, b);
 }
 
 // Whether a box's lines start at its left edge whatever width they broke
@@ -11478,16 +11336,17 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 		originX +=
 			(ancestor === runHead && headsOwnBox
 				? 0
-				: getLineStart(alignContainer, breakResult, hop.line) + hop.segment.x) +
-			hop.segment.leaf.boxModel.paddingLeft +
-			hop.segment.leaf.boxModel.borderLeftWidth;
+				: getLineStart(alignContainer, breakResult, hop.line) +
+					breakResult.getX(hop.segment)) +
+			hop.leaf.boxModel.paddingLeft +
+			hop.leaf.boxModel.borderLeftWidth;
 		originY +=
-			hop.line.y +
-			hop.segment.dy +
-			hop.segment.leaf.boxModel.paddingTop +
-			hop.segment.leaf.boxModel.borderTopWidth;
-		if (hop.segment.leaf.breakResult) {
-			breakResult = hop.segment.leaf.breakResult;
+			breakResult.getY(hop.line) +
+			breakResult.getDY(hop.segment) +
+			hop.leaf.boxModel.paddingTop +
+			hop.leaf.boxModel.borderTopWidth;
+		if (hop.leaf.breakResult) {
+			breakResult = hop.leaf.breakResult;
 			alignContainer = ancestor;
 			descended = true;
 		}
@@ -11503,19 +11362,23 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 	// a box heads in a block is not its box.
 	const ownLayoutNode = descended ? undefined : runLayoutNode(layout, element);
 	const anonymous = ownLayoutNode && layout.anonymousBoxes.get(ownLayoutNode);
-	const height = target.segment.height;
+	const width = breakResult.getWidth(target.segment);
+	const height = breakResult.getHeight(target.segment);
 	if (ownLayoutNode && (!anonymous || anonymous.styledFrom === element)) {
 		const {x, y} = getDocumentPosition(layout, element, ownLayoutNode);
-		return new layout.domRect(x, y, target.segment.width, height);
+		return new layout.domRect(x, y, width, height);
 	}
 	const shift = getRunShift(layout, element, headLayoutNode);
 	return new layout.domRect(
 		originX +
 		getLineStart(alignContainer, breakResult, target.line) +
-			target.segment.x +
+			breakResult.getX(target.segment) +
 			shift.x,
-		originY + target.line.y + target.segment.dy + shift.y,
-		target.segment.width,
+		originY +
+			breakResult.getY(target.line) +
+			breakResult.getDY(target.segment) +
+			shift.y,
+		width,
 		height,
 	);
 }
@@ -12338,36 +12201,27 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		// segment is found below.
 		accumulatedOffsetX -= getScrollOffset(parent as Element, "left");
 		accumulatedOffsetY -= getScrollOffset(parent as Element, "top");
-		let found = false;
-		for (const line of currentBreakResult.lines) {
-			for (const segment of line.segments) {
-				if (
-					segment.leaf.type === "inline-block" && segment.leaf.node === parent
-				) {
-					// To the CONTENT edge. Border and padding occupy cells.
-					accumulatedOffsetX +=
-						(parent === runHead && headsOwnBox
-							? 0
-							: getLineStart(alignContainer, currentBreakResult, line) +
-								segment.x) +
-						segment.leaf.boxModel.paddingLeft +
-						segment.leaf.boxModel.borderLeftWidth;
-					accumulatedOffsetY +=
-						line.y +
-						segment.dy +
-						segment.leaf.boxModel.paddingTop +
-						segment.leaf.boxModel.borderTopWidth;
-					if (segment.leaf.breakResult) {
-						currentBreakResult = segment.leaf.breakResult;
-						alignContainer = parent;
-					}
-					found = true;
-					break;
-				}
-			}
-			if (found) {
-				break;
-			}
+		const hop = findInlineBlockSegment(currentBreakResult, parent);
+		if (hop === null) {
+			continue;
+		}
+		// To the CONTENT edge. Border and padding occupy cells.
+		const {line, segment, leaf} = hop;
+		accumulatedOffsetX +=
+			(parent === runHead && headsOwnBox
+				? 0
+				: getLineStart(alignContainer, currentBreakResult, line) +
+					currentBreakResult.getX(segment)) +
+			leaf.boxModel.paddingLeft +
+			leaf.boxModel.borderLeftWidth;
+		accumulatedOffsetY +=
+			currentBreakResult.getY(line) +
+			currentBreakResult.getDY(segment) +
+			leaf.boxModel.paddingTop +
+			leaf.boxModel.borderTopWidth;
+		if (leaf.breakResult) {
+			currentBreakResult = leaf.breakResult;
+			alignContainer = parent;
 		}
 	}
 
@@ -12433,8 +12287,6 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		while (end < entries.length && entries[end].line === lineIndex) {
 			end++;
 		}
-		const line = breakResult.lines[lineIndex];
-
 		let minX = Infinity;
 		let maxX = -Infinity;
 		let first: TextFragmentEntry | null = null;
@@ -12460,14 +12312,19 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		first ??= entries[start];
 		last ??= entries[end - 1];
 
-		const lineStart = getLineStart(alignContainer, currentBreakResult, line);
+		const lineStart = getLineStart(
+			alignContainer,
+			currentBreakResult,
+			lineIndex,
+		);
+		const textTop = breakResult.getTextTop(lineIndex);
 
 		rectTexts.push({
 			rect: createLineRect(
 				containerX + minX + lineStart,
-				containerY + line.y + line.textTop,
+				containerY + breakResult.getY(lineIndex) + textTop,
 				maxX - minX,
-				line.height - line.textTop,
+				breakResult.getLineHeight(lineIndex) - textTop,
 			),
 			column: first.column,
 			startOffset: first.startOffset,
@@ -12574,10 +12431,7 @@ function measureScrollExtent(
 
 // The lines a measured node broke: an anonymous run's, or those of the
 // element whose own box is the run.
-function getMeasuredLines(
-	layout: Layout,
-	node: LayoutNode,
-): BreakResult | undefined {
+function getMeasuredLines(layout: Layout, node: LayoutNode): Lines | undefined {
 	const anonymous = layout.anonymousBoxes.get(node);
 	if (anonymous !== undefined) {
 		return anonymous.fragments ?? undefined;
