@@ -11203,7 +11203,7 @@ function getKeyHolderTest(
 		if (attributes.size > 0) {
 			const list = getAttributeList(element);
 			for (let index = 0; index < list.length; index++) {
-				if (attributes.has(getAttributeKey(list[index].extra.localName))) {
+				if (attributes.has(getAttributeKey(list[index].localName))) {
 					return true;
 				}
 			}
