@@ -510,3 +510,49 @@ test("a component nested in itself keeps its shared sheet's :host and own rules 
 	expect(style(outer.querySelector("b")!).color).toBe("rgb(255, 255, 255)");
 	dom.dispose();
 });
+
+test("a changed sheet restyles every tree that adopts it", async () => {
+	const dom = created("<p>x</p><div></div><div></div><div></div>");
+	dom.attach();
+	const {document, window} = dom;
+	const sheet = new window.CSSStyleSheet();
+	sheet.replaceSync("p { color: red }");
+	document.adoptedStyleSheets = [sheet];
+	const hosts = [...document.querySelectorAll("div")];
+	const paragraphs = [document.querySelector("p")!];
+	for (const host of hosts) {
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [sheet];
+		root.innerHTML = "<p>x</p>";
+		paragraphs.push(root.querySelector("p")!);
+	}
+	const colors = (): string[] =>
+		paragraphs.map((p) => window.getComputedStyle(p).color);
+	await nextFrame(dom);
+	expect(colors()).toEqual(Array(4).fill("rgb(255, 0, 0)"));
+
+	sheet.replaceSync("p { color: blue }");
+	expect(colors()).toEqual(Array(4).fill("rgb(0, 0, 255)"));
+
+	sheet.insertRule("p { color: green }", 1);
+	expect(colors()).toEqual(Array(4).fill("rgb(0, 128, 0)"));
+
+	// A change made while a card is out of the page applies when it returns.
+	hosts[0].remove();
+	await nextFrame(dom);
+	sheet.replaceSync("p { color: red }");
+	document.body.append(hosts[0]);
+	expect(colors()).toEqual(Array(4).fill("rgb(255, 0, 0)"));
+
+	// A tree that drops the sheet no longer follows it.
+	hosts[1].shadowRoot!.adoptedStyleSheets = [];
+	sheet.replaceSync("p { color: blue }");
+	expect(colors()).toEqual([
+		"rgb(0, 0, 255)",
+		"rgb(0, 0, 255)",
+		window.getComputedStyle(document.body).color,
+		"rgb(0, 0, 255)",
+	]);
+	await nextFrame(dom);
+	dom.dispose();
+});
