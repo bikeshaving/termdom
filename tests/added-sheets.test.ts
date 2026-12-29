@@ -446,3 +446,67 @@ test("a host slotted into another tree takes the rules of both trees in cascade 
 	expect(style.backgroundColor).toBe("rgb(255, 0, 0)");
 	dom.dispose();
 });
+
+test("a component nested in itself keeps its shared sheet's :host and own rules apart", () => {
+	const dom = created(
+		"<style>x-c { color: white } x-c::part(p) { margin-left: 5px }</style>" +
+			"<x-c id=top class=on></x-c>",
+	);
+	const {document, window} = dom;
+	const sheet = new window.CSSStyleSheet();
+	sheet.replaceSync(
+		`
+		x-c { color: red; width: 1px !important; height: 1px }
+		:host { display: block; color: blue; width: 2px !important; height: 2px !important }
+		:host(.on) b { color: lime }
+		:is(:host, i) { margin-top: 3px }
+		:host { &::before { content: "h" } }
+		x-c::part(p) { margin-left: 4px }
+		::slotted(u) { color: teal }
+	`,
+	);
+	const build = (host: Element, depth: number): ShadowRoot => {
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [sheet];
+		root.innerHTML =
+			"<b>b</b><i>i</i><em part=p>p</em><slot></slot>" +
+			(depth === 0 ? "" : "<x-c><u>u</u></x-c>");
+		const inner = root.querySelector("x-c");
+		if (inner !== null) {
+			build(inner, depth - 1);
+		}
+		return root;
+	};
+	const top = document.getElementById("top")!;
+	const outer = build(top, 1);
+	const style = (node: Element, pseudo?: string): CSSStyleDeclaration =>
+		window.getComputedStyle(node, pseudo);
+	const nested = outer.querySelector("x-c")!;
+	const inner = nested.shadowRoot!;
+
+	// The document's rules beat :host, unless :host's are important.
+	expect(style(top).color).toBe("rgb(255, 255, 255)");
+	expect(style(top).width).toBe("2px");
+	expect(style(top).marginTop).toBe("3px");
+	expect(style(top, "::before").content).toBe("\"h\"");
+	// One sheet styles the nested host from outside it and from inside.
+	expect(style(nested).color).toBe("rgb(255, 0, 0)");
+	expect(style(nested).width).toBe("2px");
+	expect(style(nested).height).toBe("2px");
+	expect(style(nested).marginTop).toBe("3px");
+	expect(style(nested, "::before").content).toBe("\"h\"");
+	expect(style(nested.querySelector("u")!).color).toBe("rgb(0, 128, 128)");
+
+	expect(style(outer.querySelector("b")!).color).toBe("rgb(0, 255, 0)");
+	expect(style(inner.querySelector("b")!).color).toBe("rgb(255, 0, 0)");
+	expect(style(inner.querySelector("i")!).marginTop).toBe("3px");
+	expect(style(inner.querySelector("b")!).marginTop).toBe("0px");
+	expect(style(outer.querySelector("em")!).marginLeft).toBe("5px");
+	expect(style(inner.querySelector("em")!).marginLeft).toBe("4px");
+
+	nested.className = "on";
+	expect(style(inner.querySelector("b")!).color).toBe("rgb(0, 255, 0)");
+	top.className = "";
+	expect(style(outer.querySelector("b")!).color).toBe("rgb(255, 255, 255)");
+	dom.dispose();
+});
