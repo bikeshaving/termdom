@@ -75,6 +75,26 @@ test("adoptedStyleSheets with replaceSync repaints", async () => {
 	dom.dispose();
 });
 
+test("replaceSync repaints every shadow tree that adopts the sheet", async () => {
+	const {terminal, dom} = makeDOM("<div></div><div></div>");
+	const sheet = new dom.window.CSSStyleSheet();
+	sheet.replaceSync("p { color: red }");
+	for (const host of dom.document.querySelectorAll("div")) {
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [sheet];
+		root.innerHTML = "<p>card</p>";
+	}
+	await nextFrame(dom);
+	expect(terminal.getScreenContents().split("38;2;255;0;0").length).toBe(3);
+
+	sheet.replaceSync("p { color: blue }");
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).not.toContain("38;2;255;0;0");
+	expect(terminal.getScreenContents().split("38;2;0;0;255").length).toBe(3);
+
+	dom.dispose();
+});
+
 test("writing a rule's declaration block repaints", async () => {
 	const {dom} = makeDOM("<div class=\"box\">Boxed</div>");
 	const style = dom.document.createElement("style");

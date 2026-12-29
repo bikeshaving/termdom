@@ -1833,6 +1833,8 @@ for (const [atRule, descriptors] of Object.entries(CSS_AT_RULE_DESCRIPTORS)) {
 const elementSheets = new WeakMap<Element, CSSStyleSheet>();
 
 const adoptedSheets = new WeakMap<Node, CSSStyleSheet[]>();
+// The documents that read each adopted sheet, for themselves or a shadow tree.
+const adoptedSheetReaders = new WeakMap<CSSStyleSheet, Set<Document>>();
 
 function getSheet(element: Element): CSSStyleSheet {
 	let sheet = elementSheets.get(element);
@@ -1870,17 +1872,44 @@ function getDeclaredStyleSheets(root: Document | ShadowRoot): CSSStyleSheet[] {
 	return Array.from(root.querySelectorAll("style"), getSheet);
 }
 
+// Returns the sheets a tree adopts, and has each tell the document when its
+// rules change. A sheet can be adopted by many trees. It keeps only their
+// documents, so it doesn't hold on to shadow roots the page has dropped.
+function getAdoptedSheets(
+	tree: Node,
+	document: Document,
+): readonly CSSStyleSheet[] {
+	const sheets = adoptedSheets.get(tree) ?? [];
+	for (const sheet of sheets) {
+		let readers = adoptedSheetReaders.get(sheet);
+		if (readers === undefined) {
+			const documents = readers = new Set<Document>();
+			adoptedSheetReaders.set(sheet, documents);
+			sheetNotifiers.set(sheet, () => {
+				for (const reader of documents) {
+					adoptedSheetChanged(reader, sheet);
+				}
+			});
+		}
+		readers.add(document);
+	}
+	return sheets;
+}
+
 // A `<link>` never resolves to a sheet, because a terminal document has no
 // network.
 function getDocumentStyleSheets(document: Document): CSSStyleSheet[] {
 	return [
 		...getDeclaredStyleSheets(document),
-		...(adoptedSheets.get(document) ?? []),
+		...getAdoptedSheets(document, document),
 	];
 }
 
 function getShadowStyleSheets(root: ShadowRoot): CSSStyleSheet[] {
-	return [...getDeclaredStyleSheets(root), ...(adoptedSheets.get(root) ?? [])];
+	return [
+		...getDeclaredStyleSheets(root),
+		...getAdoptedSheets(root, getOwnerDocument(root)!),
+	];
 }
 
 function getTreeCascade(tree: Node): Cascade | undefined {
@@ -1890,7 +1919,7 @@ function getTreeCascade(tree: Node): Cascade | undefined {
 	return document ? documentCascades.get(document) : undefined;
 }
 
-function checkAdoptable(tree: Node, sheet: unknown): CSSStyleSheet {
+function checkAdoptable(sheet: unknown): CSSStyleSheet {
 	if (!(implementsInterface(sheet, CSSStyleSheet))) {
 		throw typeError("adoptedStyleSheets takes CSSStyleSheet objects");
 	}
@@ -1901,7 +1930,6 @@ function checkAdoptable(tree: Node, sheet: unknown): CSSStyleSheet {
 			sheet,
 		);
 	}
-	sheetNotifiers.set(sheet, () => syncAdoptedSheets(tree, true));
 	return sheet;
 }
 
@@ -1909,7 +1937,7 @@ function checkAdoptable(tree: Node, sheet: unknown): CSSStyleSheet {
 // it is adopted.
 function adopt(target: Node, sheets: unknown): void {
 	const adopted = Array.from(sheets as Iterable<unknown>)
-		.map((sheet) => checkAdoptable(target, sheet));
+		.map((sheet) => checkAdoptable(sheet));
 	// Each tree has one array, which is updated in place, so the observable
 	// array an author holds is still the same object after the property is
 	// reassigned.
@@ -1953,7 +1981,7 @@ function observableAdopted(
 		return proxy;
 	}
 	const changed = (): void => {
-		syncAdoptedSheets(target, false);
+		syncAdoptedSheets(target);
 	};
 	// Assignment to arbitrary indices of adoptedStyleSheets must be
 	// observed.
@@ -1961,7 +1989,7 @@ function observableAdopted(
 	proxy = new Proxy(list, {
 		set(array, property, value) {
 			if (typeof property === "string" && /^\d+$/.test(property)) {
-				checkAdoptable(target, value);
+				checkAdoptable(value);
 				const defined = defineIndex(array, property, value);
 				if (defined) {
 					changed();
@@ -17872,15 +17900,14 @@ export function getAdoptedStyleSheets(tree: Node): globalThis.CSSStyleSheet[] {
 
 export function adoptStyleSheets(tree: Node, sheets: unknown): void {
 	adopt(tree, sheets);
-	syncAdoptedSheets(tree, false);
+	syncAdoptedSheets(tree);
 }
 
 // Updates the cascade after a tree's adopted sheets change. A shadow tree
 // only updates its own sheets, and one whose host isn't connected reads them
 // when it is registered. The document's adopted sheets come after its other
-// sheets, so appended ones can be parsed alone, like an appended <style>. If
-// a sheet's rules changed, everything is parsed again.
-function syncAdoptedSheets(tree: Node, rulesChanged: boolean): void {
+// sheets, so appended ones can be parsed alone, like an appended <style>.
+function syncAdoptedSheets(tree: Node): void {
 	const cascade = getTreeCascade(tree);
 	if (cascade === undefined) {
 		return;
@@ -17893,13 +17920,30 @@ function syncAdoptedSheets(tree: Node, rulesChanged: boolean): void {
 		return;
 	}
 	if (
-		rulesChanged ||
 		cascade.stylesheetsDirty ||
 		cascade.documentSheets === null ||
 		cascade.parsing ||
 		!appendDocumentSheets(cascade)
 	) {
 		cascade.syncStylesheets();
+	}
+	requestSheetFrame(cascade);
+}
+
+// Updates a document's cascade after the rules of a sheet it or its shadow
+// trees adopt change.
+function adoptedSheetChanged(document: Document, sheet: CSSStyleSheet): void {
+	const cascade = documentCascades.get(document);
+	if (cascade === undefined) {
+		return;
+	}
+	if (adoptedSheets.get(document)?.includes(sheet)) {
+		cascade.syncStylesheets();
+	}
+	for (const root of cascade.shadowRoots) {
+		if (adoptedSheets.get(root)?.includes(sheet)) {
+			syncShadowRoot(cascade, root);
+		}
 	}
 	requestSheetFrame(cascade);
 }
