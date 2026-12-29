@@ -1347,12 +1347,10 @@ interface Extent {
 	// positioned children push it outside the box.
 	top: number;
 	bottom: number;
-	// Children whose extent need not follow document order: positioned
-	// ones, and display:none ones, whose result.top is never updated. The
-	// children are sorted by extent top only when this is 0.
-	unstackedChildren: number;
 	// Whether the children's extents never move up, top or bottom, in
-	// document order, so a binary search can find the ones on some rows.
+	// document order, so a binary search can find the ones on some rows. A
+	// positioned child need not follow that order, nor a display:none one,
+	// whose result.top is never updated, so it is false with either.
 	rowOrdered: boolean;
 	// Where the box and its scrollable overflow reach, from the box's own
 	// origin: its border box, and past it the lines it measures and the
@@ -1363,9 +1361,8 @@ interface Extent {
 	// For a box that clips, where its content reaches from its own origin:
 	// what it scrolls through. The right edge is null when a line inside
 	// took the width it was offered and the true one is unknowable, and
-	// both are null when the box's own lines are not broken yet.
-	scrollRight: number | null;
-	scrollBottom: number | null;
+	// the whole is null when the box's own lines are not broken yet.
+	scroll: {right: number | null; bottom: number} | null;
 	// How far relative positioning moves what is on the box's own lines, to
 	// tell when it changes. Empty when nothing on them is positioned so.
 	shifts: string;
@@ -1460,19 +1457,16 @@ function computePaintExtents(
 			height: 0,
 			top,
 			bottom: top,
-			unstackedChildren: 0,
 			rowOrdered: true,
 			overflowRight: 0,
 			overflowBottom: 0,
-			scrollRight: null,
-			scrollBottom: null,
+			scroll: null,
 			shifts: "",
 		};
 		node.extent = extent;
 	}
 	let highest = top;
 	let lowest = top + getComputedHeight(node);
-	let unstacked = 0;
 	let right = getComputedWidth(node);
 	let bottom = getComputedHeight(node);
 	const lines = node.style.clipsOverflow ? undefined : measured;
@@ -1547,7 +1541,7 @@ function computePaintExtents(
 			child.style.positionType !== "static" ||
 			child.style.displayType === "none"
 		) {
-			unstacked++;
+			rowOrdered = false;
 		}
 		if (childExtent.top < highest) {
 			highest = childExtent.top;
@@ -1576,12 +1570,12 @@ function computePaintExtents(
 		addDamage(layout, node, highest, lowest, fixed);
 	}
 	extent.shifts = shifts;
-	extent.unstackedChildren = unstacked;
 	extent.rowOrdered = rowOrdered;
 	extent.overflowRight = right;
 	extent.overflowBottom = bottom;
-	extent.scrollRight = clips ? scrollRight : null;
-	extent.scrollBottom = clips ? scrollBottom : null;
+	extent.scroll = clips && scrollBottom !== null
+		? {right: scrollRight, bottom: scrollBottom}
+		: null;
 	return extent;
 }
 
@@ -9391,8 +9385,7 @@ function getVisibleChildren(
 		// A measure-function leaf never decomposes into layout children, so
 		// empty children[] means "not decomposed," not "nothing to paint."
 		layoutNode.measure !== null ||
-		extent?.unstackedChildren !== 0 ||
-		!extent.rowOrdered ||
+		!extent?.rowOrdered ||
 		layoutNode.style.displayType !== "block" ||
 		// Cheap proxy for "every DOM child has exactly one children[]
 		// entry". A run member owns no layout node, and a pseudo-element is a
@@ -12355,11 +12348,10 @@ function measureScrollExtent(
 		: undefined;
 	if (extent !== undefined) {
 		// The layout pass found it.
-		if (extent.scrollBottom === null) {
+		if (extent.scroll === null) {
 			return null;
 		}
-		right = extent.scrollRight;
-		bottom = extent.scrollBottom;
+		({right, bottom} = extent.scroll);
 	} else {
 		if (layoutNode.measure !== null) {
 			// Its own lines are its content.

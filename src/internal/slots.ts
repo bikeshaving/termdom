@@ -26,15 +26,14 @@
 import {defineFlags} from "./flags.ts";
 
 const kObject = Symbol("object");
-// The class whose constructor made the object.
-const kType = Symbol("type");
+// What the class whose constructor made the object gives its records.
+const kKind = Symbol("kind");
 
 /**
  * The key a class's merged interface names its internals type under, for
  * _() to return. It exists only in types, and nothing holds it at runtime.
  */
 export declare const internals: unique symbol;
-const kSteps = Symbol("steps");
 
 /**
  * A record: the internals its class names, and the object they belong to,
@@ -89,22 +88,29 @@ class Slot extends Stamp {
 // The steps passed to defineSteps() for each class.
 const classSteps = new WeakMap<Constructor, object>();
 const hiddenPrototypes = new WeakMap<Constructor, object>();
-const recordTypes = new WeakMap<Constructor, new () => SlotRecord>();
+const recordTypes = new WeakMap<Constructor, RecordType>();
+
+// One for each class, which its records share.
+interface Kind {
+	type: Constructor;
+	// The steps a family's dispatchers call. Null outside a family.
+	steps: object | null;
+}
+
+interface RecordType {
+	Record: new () => SlotRecord;
+	kind: Kind;
+}
 
 interface Family {
 	prototype: object;
-	Record: new (
-		object: object,
-		type: Constructor,
-		steps: object,
-		extra: object | null,
-	) => SlotRecord;
+	Record: new (object: object, kind: Kind, extra: object | null) => SlotRecord;
 	dispatched: Set<string>;
 }
 
 interface FamilyPlan {
 	Record: Family["Record"];
-	steps: object;
+	kind: Kind;
 	Extra: (new () => object) | null;
 }
 
@@ -186,29 +192,29 @@ export function seal(
 			target,
 			new plan.Record(
 				target,
-				type,
-				plan.steps,
+				plan.kind,
 				plan.Extra === null ? null : new plan.Extra(),
 			),
 		);
 		return type;
 	}
 
-	let Record = recordTypes.get(type);
-	if (Record === undefined) {
+	let recordType = recordTypes.get(type);
+	if (recordType === undefined) {
 		const hidden = hiddenPrototype(type, root);
-		Record = recordTypesByPrototype.get(hidden);
+		let Record = recordTypesByPrototype.get(hidden);
 		if (Record === undefined) {
 			Record = createRecordType(hidden);
 			recordTypesByPrototype.set(hidden, Record);
 		}
 
-		recordTypes.set(type, Record);
+		recordType = {Record, kind: {type, steps: null}};
+		recordTypes.set(type, recordType);
 	}
 
-	const record = new Record();
+	const record = new recordType.Record();
 	record[kObject] = target;
-	record[kType] = type;
+	record[kKind] = recordType.kind;
 	new Slot(target, record);
 	return type;
 }
@@ -237,11 +243,11 @@ export function isInterfaceObject(value: unknown): boolean {
  */
 export function getSlotClass(value: unknown): Constructor | null {
 	if (value === newestObject) {
-		return newestRecord![kType] as Constructor | null;
+		return getRecordClass(newestRecord!);
 	}
 
 	if (value === olderObject) {
-		return olderRecord![kType] as Constructor | null;
+		return getRecordClass(olderRecord!);
 	}
 
 	if (
@@ -256,7 +262,12 @@ export function getSlotClass(value: unknown): Constructor | null {
 	}
 
 	remember(value, record);
-	return record[kType] as Constructor | null;
+	return getRecordClass(record);
+}
+
+function getRecordClass(record: SlotRecord): Constructor | null {
+	const kind = record[kKind] as Kind | null;
+	return kind === null ? null : kind.type;
 }
 
 // The classes each class takes its slots from, itself included.
@@ -349,8 +360,8 @@ export function implementsInterface<T extends object>(
 	} else {
 		record = Slot.find(value);
 	}
-	const made = record?.[kType] as Constructor | null | undefined;
-	return made != null && (made === type || getLineage(made).has(type));
+	const made = record === null ? null : getRecordClass(record);
+	return made !== null && (made === type || getLineage(made).has(type));
 }
 
 /**
@@ -517,7 +528,7 @@ function planFamilyRecord(
 
 	return {
 		Record: family.Record,
-		steps,
+		kind: {type, steps},
 		Extra: extra ? createExtraType(flags) : null,
 	};
 }
@@ -532,13 +543,11 @@ function getFamily(familyRoot: Constructor, root: Constructor): Family {
 		function FamilyRecord(
 			this: SlotRecord,
 			object: object,
-			type: Constructor,
-			steps: object,
+			kind: Kind,
 			extra: object | null,
 		): void {
 			this[kObject] = object;
-			this[kType] = type;
-			this[kSteps] = steps;
+			this[kKind] = kind;
 			this[key] = extra;
 		}
 
@@ -567,17 +576,18 @@ function addDispatchers(family: Family, hidden: object): void {
 		if (descriptor.get !== undefined || descriptor.set !== undefined) {
 			Object.defineProperty(family.prototype, key, {
 				get(this: SlotRecord): unknown {
-					return Reflect.get(this[kSteps] as object, key, this);
+					return Reflect.get((this[kKind] as Kind).steps!, key, this);
 				},
 				set(this: SlotRecord, value: unknown): void {
-					Reflect.set(this[kSteps] as object, key, value, this);
+					Reflect.set((this[kKind] as Kind).steps!, key, value, this);
 				},
 				configurable: true,
 			});
 		} else {
 			Object.defineProperty(family.prototype, key, {
 				value(this: SlotRecord, ...args: unknown[]): unknown {
-					const step = (this[kSteps] as Record<string, unknown>)[key] as
+					const {steps} = this[kKind] as Kind;
+					const step = (steps as Record<string, unknown>)[key] as
 						((...stepArgs: unknown[]) => unknown) | undefined;
 					return step === undefined ? undefined : step.apply(this, args);
 				},
@@ -727,7 +737,7 @@ export function adopt(
 ): void {
 	const record = Object.assign(Object.create(null), state) as SlotRecord;
 	record[kObject] = target;
-	record[kType] = null;
+	record[kKind] = null;
 	new Slot(target, record);
 }
 

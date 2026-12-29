@@ -3195,8 +3195,6 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.cascade = null;
 		slots.resolved = cascade ? UNRESOLVED : new ResolvedValues();
 		slots.own = new OwnValues();
-		slots.custom = null;
-		slots.pseudoElement = "";
 		slots.element = element;
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
@@ -3321,6 +3319,9 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 }
 
 defineSteps(ComputedStyleDeclaration, {
+	custom: null,
+	pseudoElement: "",
+
 	// Measured after the same flush that geometry reads use, and memoized so a
 	// caller reading many properties measures once per layout. The memo is
 	// stored on the cascade so a flush can drop every entry at once.
@@ -3356,7 +3357,9 @@ defineSteps(ComputedStyleDeclaration, {
 		slots.madeAt = slots.cascade.revision;
 		slots.cssRules = getCascadeRules(slots.cascade, slots.element);
 		slots.inlineBlock = null;
-		slots.custom = null;
+		if (slots.custom !== null) {
+			slots.custom = null;
+		}
 		storeTransitionFallback(
 			slots.cascade,
 			slots.element,
@@ -5138,8 +5141,7 @@ function resolveBaseValue(
 
 // One selector of a style rule, compiled, with the rule's declarations and
 // its place in the cascade. A CSSStyleRule with n selectors makes n of these.
-export interface ParsedCSSRule {
-
+export class ParsedCSSRule {
 	// Compiled once at parse, against the sheet's declared namespaces. It is
 	// relative to a scoping root, as in `@scope { > .a { } }`. Outside an
 	// @scope, a selector starting with a combinator matches nothing, so no rule
@@ -5160,17 +5162,17 @@ export interface ParsedCSSRule {
 	reach: RuleReach | null;
 	// The shadow tree of a rule that isn't shared. A "beyond" rule is copied
 	// for each tree.
-	scope?: Node;
+	declare scope?: Node;
 
 	// The document sheet that holds this rule, directly or through an @import.
 	// Used to order document rules that tie in the cascade.
-	documentSheet?: CSSStyleSheet;
+	declare documentSheet?: CSSStyleSheet;
 	// The position in its sheet of the rule this came from.
-	order?: number;
+	declare order?: number;
 
 	// The names of every enclosing @layer, joined with dots. Null for a rule in
 	// no layer.
-	layer: string | null;
+	declare layer: string | null;
 
 	// The layer's position in declaration order. Unlayered rules rank last, so
 	// they win the normal cascade. Set once all layers are known.
@@ -5178,13 +5180,37 @@ export interface ParsedCSSRule {
 
 	// The @scope conditions around the rule, outermost first. Absent for a rule
 	// outside any @scope, which applies everywhere.
-	scopes?: readonly CSSValues.ScopeCondition[];
+	declare scopes?: readonly CSSValues.ScopeCondition[];
 
 	// Null until a class change asks for them.
-	classTests: ClassTests | null;
+	declare classTests: ClassTests | null;
 	// See getRuleId. 0 until one is given.
-	id: number;
+	declare id: number;
+
+	constructor(
+		selector: CompiledSelector,
+		block: CSSValues.DeclarationBlock,
+		origin: "ua" | "author",
+		reach: RuleReach | null,
+	) {
+		this.selector = selector;
+		this.block = block;
+		this.origin = origin;
+		this.reach = reach;
+		this.layerRank = 0;
+	}
 }
+
+// Few rules hold these, so the rest read them here.
+Object.assign(ParsedCSSRule.prototype, {
+	scope: undefined,
+	documentSheet: undefined,
+	order: undefined,
+	layer: null,
+	scopes: undefined,
+	classTests: null,
+	id: 0,
+});
 
 // "own" matches elements in the rule's tree, and "host" the tree's host.
 // "beyond" is any other: `::slotted()`, `::part()` and `:is(:host, .a)`.
@@ -15506,11 +15532,9 @@ function parseSelector(
 			}
 		}
 	}
-	let scopes: readonly CSSValues.ScopeCondition[] | undefined;
 	if (context.scopes.length > 0) {
-		scopes = context.scopes;
 		cascade.summary.scopedRulesExist = true;
-		fileScopeReads(cascade, scopes, scope);
+		fileScopeReads(cascade, context.scopes, scope);
 	}
 	indexReachingKeys(
 		cascade,
@@ -15549,17 +15573,19 @@ function parseSelector(
 	if (scope != null) {
 		cascade.scopedTrees.add(scope);
 	}
-	cascade.parsedRules.push({
-		selector: compiled,
+	const rule = new ParsedCSSRule(
+		compiled,
 		block,
 		origin,
-		reach: scope == null ? null : getRuleReach(complex),
-		layer,
-		layerRank: 0,
-		scopes,
-		classTests: null,
-		id: 0,
-	});
+		scope == null ? null : getRuleReach(complex),
+	);
+	if (layer !== null) {
+		rule.layer = layer;
+	}
+	if (context.scopes.length > 0) {
+		rule.scopes = context.scopes;
+	}
+	cascade.parsedRules.push(rule);
 }
 
 function getRuleReach(complex: CompiledComplex): RuleReach {

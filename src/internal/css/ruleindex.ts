@@ -81,7 +81,11 @@ export function getScopedRule(
 ): ParsedCSSRule {
 	let scoped = tree.scoped?.get(rule);
 	if (scoped === undefined) {
-		scoped = {...rule, scope: tree.root, id: 0};
+		scoped = Object.assign(
+			Object.create(Object.getPrototypeOf(rule) as object) as ParsedCSSRule,
+			rule,
+			{scope: tree.root, id: 0},
+		);
 		(tree.scoped ??= new Map()).set(rule, scoped);
 	}
 	return scoped;
