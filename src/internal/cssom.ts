@@ -3178,12 +3178,9 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		// engine reads through getComputedValue, which doesn't flush, because
 		// layout resolves styles and a flush would re-enter it.
 		const slots = _(this);
-		if (slots.cascade) {
-			flushCascadeStyle(slots.cascade);
-			settleAbove(slots.cascade, slots.element);
-		}
-		if (!isCurrent(slots)) {
-			slots.syncResolved();
+		const live = getLiveStyle(this);
+		if (live !== null) {
+			return live.getPropertyValue(property);
 		}
 		// A flow-relative longhand resolves as the physical longhand it maps to.
 		property = toPhysicalProperty(this, property);
@@ -4607,13 +4604,11 @@ const NO_CUSTOM_NAMES: string[] = Object.freeze([]) as unknown as string[];
 // Returns the names of this element's custom properties and its ancestors',
 // since custom properties inherit.
 function getCustomNames(computed: ComputedStyleDeclaration): string[] {
+	const live = getLiveStyle(computed);
+	if (live !== null) {
+		return [...live].slice(CSS_LONGHANDS.length);
+	}
 	const computedSlots = _(computed);
-	if (computedSlots.cascade) {
-		settleAbove(computedSlots.cascade, computedSlots.element);
-	}
-	if (!isCurrent(computedSlots)) {
-		computedSlots.syncResolved();
-	}
 	if (computedSlots.custom) {
 		return computedSlots.custom;
 	}
@@ -4707,9 +4702,11 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	}
 
 	override getPropertyValue(property: string): string {
+		const live = getLiveStyle(this);
+		if (live !== null) {
+			return live.getPropertyValue(property);
+		}
 		const slots = _(this);
-		flushCascadeStyle(slots.cascade);
-		settleAbove(slots.cascade, slots.element);
 		const computed = this.nodeValue(property);
 		if (USED_VALUE_PROPERTIES.has(property)) {
 			return slots.usedValue(property, computed);
@@ -10371,6 +10368,26 @@ function isBeingRendered(element: Element): boolean {
 		}
 	}
 	return true;
+}
+
+// Returns the style a page's read of the declaration must come from, or null
+// if the declaration is up to date. A change to the element drops its
+// declaration for a new one. The dropped one isn't told of later changes, so
+// a page that still holds it reads the new one.
+function getLiveStyle(
+	declaration: StyleDeclaration,
+): globalThis.CSSStyleDeclaration | null {
+	const slots = _(declaration);
+	const {cascade, element, pseudoElement} = slots;
+	if (cascade !== null) {
+		flushCascadeStyle(cascade);
+		parseStylesheetsIfStale(cascade);
+		settleAbove(cascade, element);
+		if (!isCurrent(slots) || !element.isConnected) {
+			return getResolvedStyle(cascade, element, pseudoElement);
+		}
+	}
+	return null;
 }
 
 // Implements window.getComputedStyle. Despite the name, it returns the
