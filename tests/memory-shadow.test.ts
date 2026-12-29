@@ -110,3 +110,34 @@ import {nextFrame} from "./test-utils.js";
 		expect(grown).toBeLessThan(MB);
 	},
 );
+
+// A feed puts the same sheets in hundreds of components, and each uses a few
+// of their rules. A copy of every rule for every component took 40 MB here.
+(collect === null ? test.skip : test)(
+	"components over one large sheet do not each hold its rules",
+	async () => {
+		const dom = create();
+		const window = dom.window as any;
+		const shared = new window.CSSStyleSheet();
+		shared.replaceSync(
+			Array.from({length: 4000}, (_, n) => `.k${n} { padding: ${n % 3}px }`)
+				.join(" "),
+		);
+		const mount = async (count: number) => {
+			for (let n = 0; n < count; n++) {
+				const host = dom.document.createElement("x-part");
+				const root = host.attachShadow({mode: "open"});
+				root.adoptedStyleSheets = [shared];
+				root.innerHTML = "<p class=k1>part</p>";
+				dom.document.body.append(host);
+			}
+			await nextFrame(dom);
+		};
+		await mount(10);
+		const before = await heldHeap();
+		await mount(100);
+		const grown = (await heldHeap() - before) / 1e6;
+		dom.dispose();
+		expect(grown).toBeLessThan(MB);
+	},
+);

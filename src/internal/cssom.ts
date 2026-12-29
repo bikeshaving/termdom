@@ -67,6 +67,7 @@ import {
 	getIdValue,
 	getRequiredKeys,
 	getRuleFiling,
+	getScopedRule,
 	isOfPart,
 	isOfSlotted,
 	narrowings,
@@ -4978,8 +4979,11 @@ export interface ParsedCSSRule {
 
 	// The tree scope whose stylesheet declared this rule, or undefined for
 	// document rules. A rule normally matches only elements of its own tree,
-	// which encapsulates styles in both directions.
+	// which encapsulates styles in both directions. Also undefined for the
+	// rule that trees with the same sheets share, which has `inTree` set.
 	scope?: Node;
+	// Whether a shadow tree's stylesheet declared this rule.
+	inTree: boolean;
 
 	// The document sheet that holds this rule, directly or through an @import.
 	// Used to order document rules that tie in the cascade.
@@ -7820,27 +7824,22 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 }
 
 // The rules parsed from a root's sheets, with the summaries filed for them.
-// Shared by every root that holds the same sheets.
+// Shared by every root that holds the same sheets, such as the instances of a
+// component that adopts them.
 interface RootRules {
 	// The sheets' versions when they were read.
 	versions: string;
-	// How the first root with these sheets filed its rules. The other roots
-	// reuse it.
-	filed?: TreeFiling;
 	// Without a scope. In cascade order once `ordered` is set, and in parse
 	// order before that.
 	rules: ParsedCSSRule[];
 	ordered: boolean;
+	filing: TreeFiling | undefined;
 	scopeRules: ScopeRules | undefined;
 	siblingIndex: SiblingRuleIndex | undefined;
 	scoped: boolean;
 }
 
-// A shadow tree's rules, filed for lookup. Roots that hold the same sheets,
-// such as instances of a component that adopts them, share one filing and one
-// set of summaries. Only the first root's sheets are parsed, and the others
-// copy its rules with their own scope. Without this, a feed of 845 components
-// over 40 shared sheets parsed every sheet once per component.
+// A shadow tree's rules, filed for lookup.
 export interface TreeFiling {
 	// Unique to this filing, so candidate lists can be keyed by it.
 	id: number;
@@ -7849,8 +7848,8 @@ export interface TreeFiling {
 	quirks: boolean;
 }
 
-// Parses the root's sheets, or copies the rules of another root that holds
-// the same sheets.
+// Parses the root's sheets, or takes the rules of another root that holds the
+// same sheets.
 function parseRootSheets(
 	cascade: Cascade,
 	root: ShadowRoot,
@@ -7871,10 +7870,9 @@ function parseRootSheets(
 		sheets.map((sheet) => _(sheet).version).join(" ");
 	const known = key === null ? undefined : summary.rootRules.get(key);
 	let kept = known;
-	let rules: ParsedCSSRule[];
 	if (known === undefined || known.versions !== versions()) {
 		const document = cascade.parsedRules;
-		rules = cascade.parsedRules = [];
+		const rules = cascade.parsedRules = [] as ParsedCSSRule[];
 		try {
 			for (const sheet of sheets) {
 				parseStyleSheet(cascade, sheet, root);
@@ -7882,18 +7880,20 @@ function parseRootSheets(
 		} finally {
 			cascade.parsedRules = document;
 		}
-		kept = key === null
-			? undefined
-			: {
-				versions: versions(),
-				rules: rules.map((rule) => ({...rule, scope: undefined})),
-				ordered: false,
-				scopeRules: summary.scopeRules.get(root),
-				siblingIndex: summary.siblingRuleIndexes.get(root),
-				scoped: cascade.scopedTrees.has(root),
-			};
-		if (kept !== undefined) {
-			summary.rootRules.set(key!, kept);
+		for (const rule of rules) {
+			rule.scope = undefined;
+		}
+		kept = {
+			versions: versions(),
+			rules,
+			ordered: false,
+			filing: undefined,
+			scopeRules: summary.scopeRules.get(root),
+			siblingIndex: summary.siblingRuleIndexes.get(root),
+			scoped: cascade.scopedTrees.has(root),
+		};
+		if (key !== null) {
+			summary.rootRules.set(key, kept);
 		}
 	} else {
 		if (known.scopeRules !== undefined) {
@@ -7905,17 +7905,15 @@ function parseRootSheets(
 		if (known.scoped) {
 			cascade.scopedTrees.add(root);
 		}
-		rules = known.rules.map((rule) => ({...rule, scope: root}));
 	}
-	if (rules.length === 0) {
+	if (kept!.rules.length === 0) {
 		return undefined;
 	}
 	const tree: TreeRules = {
-		rules,
+		root,
 		serial: ++cascade.treesRead,
-		sorted: kept !== undefined && kept.ordered,
-		kept,
-		filing: undefined,
+		kept: kept!,
+		scoped: new Map(),
 	};
 	cascade.trees.set(root, tree);
 	return tree;
@@ -8087,100 +8085,51 @@ function isAssignedTo(child: globalThis.Node, slot: Element): boolean {
 		flatParentElement(child) === slot;
 }
 
-// A shadow tree's rules, scoped to it.
 export interface TreeRules {
-	rules: ParsedCSSRule[];
+	root: ShadowRoot;
 	// The order in which trees were read, which breaks ties between rules of
 	// different trees.
 	serial: number;
-	// Whether the rules are in cascade order. If the tree has `kept`, its rules
-	// are in the same order as `kept`'s either way.
-	sorted: boolean;
-	kept: RootRules | undefined;
-	filing: TreeFiling | undefined;
+	kept: RootRules;
+	// This tree's own copy of each kept rule that could match one of its
+	// elements. A feed has hundreds of trees over the same thousands of rules,
+	// and copying them all ran to a million objects.
+	scoped: Map<ParsedCSSRule, ParsedCSSRule>;
 }
 
-// Sorts the new trees' rules into cascade order. Trees with the same sheets
-// get the same order, so they can share one filing.
+// The rules of every tree, once each.
+function getKeptRules(cascade: Cascade): Set<RootRules> {
+	const kept = new Set(cascade.summary.rootRules.values());
+	for (const tree of cascade.trees.values()) {
+		kept.add(tree.kept);
+	}
+	return kept;
+}
+
+// Sorts the new trees' rules into cascade order, and files those that style
+// pseudo-elements.
 function appendScopedRules(
 	cascade: Cascade,
 	trees: readonly TreeRules[],
 ): void {
-	const orders = new Map<RootRules, Int32Array>();
 	const pseudo: ParsedCSSRule[] = [];
-	const pseudoAt = new Map<RootRules, number[]>();
+	const pseudoOf = new Map<RootRules, ParsedCSSRule[]>();
 	for (const tree of trees) {
-		if (!tree.sorted) {
-			const kept = tree.kept;
-			if (kept === undefined) {
-				tree.rules.sort(compareRules);
-			} else {
-				// The tree's rules are already ranked and in the same order as the
-				// kept ones.
-				tree.rules = reorderRules(
-					tree.rules,
-					getKeptOrder(orders, kept, tree.rules),
-				);
-			}
-			tree.sorted = true;
+		const {kept} = tree;
+		if (!kept.ordered) {
+			kept.rules.sort(compareRules);
+			kept.ordered = true;
 		}
-		// Trees over the same sheets have their pseudo-element rules at the
-		// same positions.
-		let at = tree.kept === undefined ? undefined : pseudoAt.get(tree.kept);
-		if (at === undefined) {
-			at = [];
-			for (let position = 0; position < tree.rules.length; position++) {
-				if (getPseudoElement(tree.rules[position]) !== undefined) {
-					at.push(position);
-				}
-			}
-			if (tree.kept !== undefined) {
-				pseudoAt.set(tree.kept, at);
-			}
+		let rules = pseudoOf.get(kept);
+		if (rules === undefined) {
+			rules = kept.rules.filter((rule) => getPseudoElement(rule) !== undefined);
+			pseudoOf.set(kept, rules);
 		}
-		for (const position of at) {
-			pseudo.push(tree.rules[position]);
+		for (const rule of rules) {
+			pseudo.push(getScopedRule(tree, rule));
 		}
 	}
-	reorderKeptRules(orders);
 	filePseudoRules(cascade, pseudo.sort(compareRules), compareRules);
-}
-
-// The cascade order of the rules over `kept`'s sheets, found from the
-// first `rules` given for it.
-function getKeptOrder(
-	orders: Map<RootRules, Int32Array>,
-	kept: RootRules,
-	rules: readonly ParsedCSSRule[],
-): Int32Array {
-	let order = orders.get(kept);
-	if (order === undefined) {
-		orders.set(kept, (order = getCascadeOrder(rules)));
-	}
-	return order;
-}
-
-function reorderKeptRules(orders: Map<RootRules, Int32Array>): void {
-	for (const [kept, order] of orders) {
-		kept.rules = reorderRules(kept.rules, order);
-		kept.ordered = true;
-	}
-}
-
-// The positions of the rules in cascade order, those that tie in the
-// order they stand.
-function getCascadeOrder(rules: readonly ParsedCSSRule[]): Int32Array {
-	return Int32Array.from(
-		Array.from(rules.keys()).sort((a, b) =>
-			compareRules(rules[a], rules[b]) || a - b),
-	);
-}
-
-function reorderRules(
-	rules: readonly ParsedCSSRule[],
-	order: Int32Array,
-): ParsedCSSRule[] {
-	return Array.from(order, (position) => rules[position]);
 }
 
 // Everything restyles, as it does when a stylesheet changes.
@@ -9155,32 +9104,41 @@ function generatesPseudoElement(
 // checked once against the rules its host could match.
 const RULE_DRIVEN_PSEUDO_RULES = 16;
 
-// The document's rules, then each tree's.
-function *allRules(cascade: Cascade): Generator<ParsedCSSRule> {
-	yield *cascade.parsedRules;
+// The document's rules that pass the test, then each tree's.
+function findRules(
+	cascade: Cascade,
+	test: (rule: ParsedCSSRule) => boolean,
+): ParsedCSSRule[] {
+	const found = cascade.parsedRules.filter(test);
+	const passing = new Map<RootRules, ParsedCSSRule[]>();
 	for (const tree of cascade.trees.values()) {
-		yield *tree.rules;
+		let rules = passing.get(tree.kept);
+		if (rules === undefined) {
+			passing.set(tree.kept, (rules = tree.kept.rules.filter(test)));
+		}
+		for (const rule of rules) {
+			found.push(getScopedRule(tree, rule));
+		}
 	}
+	return found;
 }
 
 function attachPseudoElementsToDocument(cascade: Cascade): void {
 	const pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
-	let count = 0;
-	for (const rule of allRules(cascade)) {
+	const generating = findRules(cascade, (rule) => {
 		const pseudoType = getPseudoElement(rule);
-		if (
-			generatesPseudoElement(pseudoType) &&
+		return generatesPseudoElement(pseudoType) &&
 			pseudoType !== "::marker" &&
-			mayGiveContent(rule)
-		) {
-			const rules = pseudoRulesByType.get(pseudoType) || [];
-			rules.push(rule);
-			pseudoRulesByType.set(pseudoType, rules);
-			count++;
-		}
+			mayGiveContent(rule);
+	});
+	for (const rule of generating) {
+		const pseudoType = getPseudoElement(rule)!;
+		const rules = pseudoRulesByType.get(pseudoType) || [];
+		rules.push(rule);
+		pseudoRulesByType.set(pseudoType, rules);
 	}
 
-	if (count > RULE_DRIVEN_PSEUDO_RULES) {
+	if (generating.length > RULE_DRIVEN_PSEUDO_RULES) {
 		const elements: Element[] = [...cascade.document.querySelectorAll("*")];
 		for (const root of cascade.shadowRoots) {
 			elements.push(...root.querySelectorAll("*"));
@@ -9211,13 +9169,12 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 		}
 	}
 	const ownUASheet = hasOwnUASheet(cascade);
-	for (const rule of allRules(cascade)) {
-		if (
-			rule.block.declarations["display"] === "list-item" &&
-			(rule.origin !== "ua" || !ownUASheet)
-		) {
-			addMatchingElements(cascade, rule, listItems);
-		}
+	const isListItemRule = (rule: ParsedCSSRule): boolean =>
+		rule.block.declarations["display"] === "list-item" &&
+		(rule.origin !== "ua" || !ownUASheet);
+	const listItemRules = findRules(cascade, isListItemRule);
+	for (const rule of listItemRules) {
+		addMatchingElements(cascade, rule, listItems);
 	}
 	for (const element of listItems) {
 		if (!markerMayBeInside(cascade, element)) {
@@ -13547,30 +13504,14 @@ function parseAllStylesheets(cascade: Cascade): void {
 	attachPseudoElements(cascade);
 }
 
-// Sorts all rules into cascade order and drops their filings. Trees with the
-// same sheets get the same order.
+// Sorts all rules into cascade order and drops their filings.
 function sortRulesForCascade(cascade: Cascade, compare = compareRules): void {
 	cascade.parsedRules.sort(compare);
 	ruleIndexes.delete(cascade);
-	const orders = new Map<RootRules, Int32Array>();
-	for (const tree of cascade.trees.values()) {
-		if (tree.kept === undefined) {
-			tree.rules.sort(compareRules);
-		} else {
-			tree.rules = reorderRules(
-				tree.rules,
-				getKeptOrder(orders, tree.kept, tree.kept.rules),
-			);
-		}
-		tree.sorted = true;
-		tree.filing = undefined;
-	}
-	for (const kept of cascade.summary.rootRules.values()) {
-		getKeptOrder(orders, kept, kept.rules);
-	}
-	reorderKeptRules(orders);
-	for (const kept of orders.keys()) {
-		kept.filed = undefined;
+	for (const kept of getKeptRules(cascade)) {
+		kept.rules.sort(compareRules);
+		kept.ordered = true;
+		kept.filing = undefined;
 	}
 	fileRulesByPseudoElement(cascade);
 }
@@ -13703,17 +13644,20 @@ function rankRules(
 	};
 	rank(cascade.parsedRules, same ? start : 0, start);
 	if (same) {
-		for (const tree of fresh) {
-			rank(tree.rules, 0, 0);
+		for (const {kept} of fresh) {
+			if (!kept.ordered) {
+				rank(kept.rules, 0, 0);
+			}
 		}
 		return false;
 	}
-	const isFresh = new Set(fresh);
-	for (const tree of cascade.trees.values()) {
-		rank(tree.rules, 0, isFresh.has(tree) ? 0 : tree.rules.length);
-	}
-	for (const kept of cascade.summary.rootRules.values()) {
+	for (const kept of getKeptRules(cascade)) {
 		rank(kept.rules, 0, kept.ordered ? kept.rules.length : 0);
+	}
+	for (const tree of cascade.trees.values()) {
+		for (const [rule, scoped] of tree.scoped) {
+			scoped.layerRank = rule.layerRank;
+		}
 	}
 	return moved;
 }
@@ -13721,12 +13665,8 @@ function rankRules(
 // Files the pseudo-element rules again, in cascade order.
 function fileRulesByPseudoElement(cascade: Cascade): void {
 	cascade.pseudoRulesByType = new Map();
-	const pseudo: ParsedCSSRule[] = [];
-	for (const rule of allRules(cascade)) {
-		if (getPseudoElement(rule) !== undefined) {
-			pseudo.push(rule);
-		}
-	}
+	const pseudo = findRules(cascade, (rule) =>
+		getPseudoElement(rule) !== undefined);
 	if (cascade.trees.size > 0) {
 		pseudo.sort(compareRules);
 	}
@@ -15153,6 +15093,7 @@ function parseSelector(
 		block,
 		origin,
 		scope,
+		inTree: scope != null,
 		layer,
 		layerRank: 0,
 		scopes,
