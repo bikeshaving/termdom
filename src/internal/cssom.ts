@@ -1514,7 +1514,7 @@ export interface CSSStyleDeclarationSlots {
 	// Declarations indexed by name. `all` expands to every longhand, and
 	// scanning on each lookup would make serializing such a block cubic in its
 	// size.
-	byName: Map<string, CSSValues.CSSDeclaration> | null;
+	byName: Record<string, CSSValues.CSSDeclaration> | null;
 	// The `style` attribute text this object last serialized or parsed.
 	attributeText: string | null;
 	// The declaration count and last entry when attributeText was serialized,
@@ -2584,7 +2584,9 @@ class ResolvedValues {
 	readonly common: number[];
 	// Alternating place and value.
 	others: Array<number | string> | null;
-	custom: Map<string, string> | null;
+	// An element's custom properties, over its parent's as a prototype. One it
+	// declares is undefined until it is read.
+	custom: Record<string, string | undefined> | null;
 	size: number;
 	groups: object[] | null;
 	// For shared values, what they are filed under. `key` is the element's
@@ -2624,7 +2626,7 @@ class ResolvedValues {
 	get(property: string): string | undefined {
 		const place = propertyPlaces.get(property);
 		return place === undefined
-			? this.custom?.get(property)
+			? this.custom?.[property]
 			: this.getPlaced(place);
 	}
 
@@ -2646,10 +2648,11 @@ class ResolvedValues {
 	set(property: string, value: string): void {
 		const place = getPropertyPlace(property);
 		if (place === -1) {
-			this.custom ??= new Map();
-			const size = this.custom.size;
-			this.custom.set(property, value);
-			this.size += this.custom.size - size;
+			this.custom ??= Object.create(null) as Record<string, string>;
+			if (this.custom[property] === undefined) {
+				this.size++;
+			}
+			this.custom[property] = value;
 		} else {
 			if (this.getPlaced(place) !== undefined) {
 				return;
@@ -2672,8 +2675,10 @@ class ResolvedValues {
 				yield placedProperties[place];
 			}
 		}
-		if (this.custom !== null) {
-			yield *this.custom.keys();
+		for (const name in this.custom) {
+			if (this.custom[name] !== undefined) {
+				yield name;
+			}
 		}
 	}
 }
@@ -2936,15 +2941,26 @@ function getResolvedValues(
 	return cascade.getStyleKey(element) === null ? null : values;
 }
 
-// Whether a rule or the inline style declares a custom property. One that
-// doesn't has its parent's, in its parent's map.
-function declaresCustom(
+// Returns the custom properties the rules and the inline style declare, each
+// undefined, or null if there are none.
+function getDeclaredCustom(
 	rules: readonly CascadedRule[],
 	inline: CSSValues.DeclarationBlock,
-): boolean {
-	const declares = (block: CSSValues.DeclarationBlock): boolean =>
-		Object.keys(block.declarations).some((name) => name.startsWith("--"));
-	return rules.some((rule) => declares(rule.block)) || declares(inline);
+): Record<string, undefined> | null {
+	let declared: Record<string, undefined> | null = null;
+	const add = (block: CSSValues.DeclarationBlock): void => {
+		for (const name in block.declarations) {
+			if (name.startsWith("--")) {
+				(declared ??= Object.create(null) as Record<string, undefined>)[name] =
+					undefined;
+			}
+		}
+	};
+	for (const rule of rules) {
+		add(rule.block);
+	}
+	add(inline);
+	return declared;
 }
 
 function getSharedResolved(
@@ -3076,10 +3092,15 @@ function findSharedResolved(
 		shared = new ResolvedValues();
 		shared.key = key;
 		shared.under = under;
-		if (parent !== null && !declaresCustom(rules, inline)) {
-			const above = getResolvedValues(cascade, parent);
-			if (above !== null) {
-				shared.custom = above.custom ??= new Map();
+		const above = parent === null ? null : getResolvedValues(cascade, parent);
+		if (above !== null) {
+			shared.custom = above.custom ??= Object.create(null) as Record<
+				string,
+				string
+			>;
+			const declared = getDeclaredCustom(rules, inline);
+			if (declared !== null) {
+				shared.custom = Object.assign(Object.create(shared.custom), declared);
 			}
 		}
 		table.set(key, shared);
@@ -4352,7 +4373,7 @@ function resolvePendingValue(
 // makes finding a cascaded value a lookup instead of a scan of every rule.
 // Lists of the same blocks share one index, whichever trees their rules are in.
 interface RuleListIndex {
-	lastNormal: Map<string, number>;
+	lastNormal: Record<string, number>;
 	withImportant: number[];
 }
 
@@ -4384,7 +4405,7 @@ function getRuleListIndex(rules: readonly CascadedRule[]): RuleListIndex {
 	const key = getBlockListKey(rules);
 	index = blockListIndexes.get(key);
 	if (index === undefined) {
-		index = {lastNormal: new Map(), withImportant: []};
+		index = {lastNormal: Object.create(null), withImportant: []};
 		for (let at = 0; at < rules.length; at++) {
 			const rule = rules[at];
 			let important = false;
@@ -4392,7 +4413,7 @@ function getRuleListIndex(rules: readonly CascadedRule[]): RuleListIndex {
 				if (rule.block.important?.[name]) {
 					important = true;
 				} else {
-					index.lastNormal.set(name, at);
+					index.lastNormal[name] = at;
 				}
 			}
 			if (important) {
@@ -4549,7 +4570,7 @@ function resolvePropertyValueRaw(
 	let winner = -1;
 	for (let position = 0; position < names.length; position++) {
 		const name = names[position];
-		const at = index.lastNormal.get(name);
+		const at: number | undefined = index.lastNormal[name];
 		if (
 			at !== undefined &&
 			at > winner &&
@@ -5071,7 +5092,7 @@ function readBaseValue(
 	if (own !== null) {
 		value = own.get(property);
 	} else if (place === undefined) {
-		value = values.custom?.get(property);
+		value = values.custom?.[property];
 	} else {
 		value = values.getPlaced(place);
 	}
@@ -7761,7 +7782,7 @@ function addReads<T extends object>(to: T, from: T): void {
 		} else if (typeof value === "number") {
 			to[name] = (held as number) + value as T[keyof T];
 		} else if (typeof value === "object" && value !== null) {
-			addReads(held as object, value);
+			addReads((to[name] ??= Object.create(null) as T[keyof T])!, value);
 		}
 	}
 }
@@ -8148,7 +8169,7 @@ function parseRootSheets(
 		root,
 		serial: ++cascade.treesRead,
 		kept,
-		scoped: new Map(),
+		scoped: null,
 	};
 	cascade.trees.set(root, tree);
 	treesChanged(cascade);
@@ -8383,7 +8404,7 @@ export interface TreeRules {
 	serial: number;
 	kept: RootRules;
 	// This tree's own copy of each kept rule that needs to name its tree.
-	scoped: Map<ParsedCSSRule, ParsedCSSRule>;
+	scoped: Map<ParsedCSSRule, ParsedCSSRule> | null;
 }
 
 // The sheets of every tree, once each.
@@ -12918,33 +12939,40 @@ interface SiblingKeys {
 // without the punctuation so an element's own names can be looked up
 // directly.
 interface KeySet {
-	tags: Set<string>;
-	classes: Set<string>;
-	ids: Set<string>;
-	attributes: Set<string>;
+	tags: Record<string, true> | null;
+	classes: Record<string, true> | null;
+	ids: Record<string, true> | null;
+	attributes: Record<string, true> | null;
 	size: number;
+}
+
+function copyNames(
+	names: Record<string, true> | null | undefined,
+): Record<string, true> | null {
+	return names ? Object.assign(Object.create(null), names) : null;
 }
 
 function copyKeySet(keys: KeySet | undefined): KeySet {
 	return {
-		tags: new Set(keys?.tags),
-		classes: new Set(keys?.classes),
-		ids: new Set(keys?.ids),
-		attributes: new Set(keys?.attributes),
+		tags: copyNames(keys?.tags),
+		classes: copyNames(keys?.classes),
+		ids: copyNames(keys?.ids),
+		attributes: copyNames(keys?.attributes),
 		size: keys?.size ?? 0,
 	};
 }
 
 function addKey(keys: KeySet, key: string): void {
 	const kind = key[0];
-	const set = kind === "."
-		? keys.classes
-		: kind === "#" ? keys.ids : kind === "[" ? keys.attributes : keys.tags;
-	const name = set === keys.tags
+	const field = kind === "."
+		? "classes"
+		: kind === "#" ? "ids" : kind === "[" ? "attributes" : "tags";
+	const name = field === "tags"
 		? key
-		: set === keys.attributes ? key.slice(1, -1) : key.slice(1);
-	if (!set.has(name)) {
-		set.add(name);
+		: field === "attributes" ? key.slice(1, -1) : key.slice(1);
+	const names = (keys[field] ??= Object.create(null) as Record<string, true>);
+	if (!names[name]) {
+		names[name] = true;
 		keys.size++;
 	}
 }
@@ -13060,27 +13088,27 @@ function hasSiblingKey(keys: KeySet, element: Element): boolean {
 	if (keys.size === 0) {
 		return false;
 	}
-	if (keys.tags.size > 0 && keys.tags.has(getLocalName(element))) {
+	if (keys.tags?.[getLocalName(element)]) {
 		return true;
 	}
-	if (keys.classes.size > 0) {
+	if (keys.classes !== null) {
 		for (const name of getClassTokens(element)) {
-			if (keys.classes.has(name)) {
+			if (keys.classes[name]) {
 				return true;
 			}
 		}
 	}
-	if (keys.ids.size > 0) {
+	if (keys.ids !== null) {
 		const id = getAttributeValue(element, "id");
-		if (id !== null && keys.ids.has(id)) {
+		if (id !== null && keys.ids[id]) {
 			return true;
 		}
 	}
-	if (keys.attributes.size > 0) {
+	if (keys.attributes !== null) {
 		const attributes = getAttributeList(element);
 		for (let index = 0; index < attributes.length; index++) {
 			const name = attributes[index].qualifiedName;
-			if (keys.attributes.has(name.slice(name.indexOf(":") + 1))) {
+			if (keys.attributes[name.slice(name.indexOf(":") + 1)]) {
 				return true;
 			}
 		}
@@ -14033,7 +14061,7 @@ function rankRules(
 		sheet.ranked = true;
 	}
 	for (const tree of cascade.trees.values()) {
-		for (const [rule, scoped] of tree.scoped) {
+		for (const [rule, scoped] of tree.scoped ?? []) {
 			scoped.layerRank = rule.layerRank;
 		}
 	}
@@ -15562,16 +15590,16 @@ function requiresHost(compound: CompiledCompound): boolean {
 
 // Positions in the rule list, filed by what a rule's subject requires.
 export interface RuleBuckets {
-	keyed: Map<string, number[]>;
+	keyed: Record<string, number[] | undefined>;
 	// The remaining rules by the tag name their subject requires, so a span
 	// never tries the rules for inputs or table cells.
-	tagged: Map<string, number[]>;
+	tagged: Record<string, number[] | undefined>;
 	unkeyedPositions: number[];
 	// Pseudo-element rules, filed separately by what they require of the host,
 	// since they match through it and don't style ordinary elements. Rules with
 	// ::part() or :host stay unkeyed.
-	pseudoKeyed: Map<string, number[]>;
-	pseudoTagged: Map<string, number[]>;
+	pseudoKeyed: Record<string, number[] | undefined>;
+	pseudoTagged: Record<string, number[] | undefined>;
 	pseudoUnkeyedPositions: number[];
 }
 

@@ -448,7 +448,7 @@ function findDeclaration(
 	const {byName, declarations} = _(declaration);
 	return byName === null
 		? declarations.find((entry) => entry.name === property)
-		: byName.get(property);
+		: byName[property];
 }
 
 // Most blocks declare a few properties, which are searched. A longer one gets
@@ -457,9 +457,13 @@ const SEARCHED_DECLARATIONS = 8;
 
 function indexDeclarations(slots: CSSStyleDeclarationSlots): void {
 	if (slots.declarations.length > SEARCHED_DECLARATIONS) {
-		slots.byName = new Map(
-			slots.declarations.map((entry) => [entry.name, entry]),
-		);
+		slots.byName = Object.create(null) as Record<
+			string,
+			CSSValues.CSSDeclaration
+		>;
+		for (const entry of slots.declarations) {
+			slots.byName[entry.name] = entry;
+		}
 	}
 }
 
@@ -521,7 +525,7 @@ function storeDeclaration(
 	if (declarationSlots.byName === null) {
 		indexDeclarations(declarationSlots);
 	} else {
-		declarationSlots.byName.set(name, entry);
+		declarationSlots.byName[name] = entry;
 	}
 	return true;
 }
@@ -538,7 +542,9 @@ function removeDeclaration(
 		return false;
 	}
 	declarationSlots.declarations.splice(index, 1);
-	declarationSlots.byName?.delete(name);
+	if (declarationSlots.byName !== null) {
+		delete declarationSlots.byName[name];
+	}
 	return true;
 }
 
