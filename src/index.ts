@@ -118,8 +118,9 @@ import {
 } from "./internal/framebuffer.ts";
 import {buildFrameRenderer} from "./internal/frames.ts";
 import {
-	releaseDecoder,
-	retainDecoder,
+	getImageDecoder,
+	type ImageDecoder,
+	type ImageWorker,
 	setDecodeWorkerURL,
 } from "./internal/images.ts";
 import {Input, resolvePendingHover} from "./internal/input.ts";
@@ -183,6 +184,7 @@ import {runInRealm} from "./internal/webidl.ts";
 import {createWindow} from "./internal/window.ts";
 
 export type {CanvasCellGridContext} from "./internal/canvas.ts";
+export type {ImageWorker} from "./internal/images.ts";
 export type {CellSize} from "./internal/units.ts";
 export {
 	HistoryChangeEvent,
@@ -348,6 +350,16 @@ export interface TermDOMOptions {
 	 *   text, as HTML renders one when images are disabled.
 	 */
 	images?: "auto" | "cells" | "kitty" | "none";
+
+	/**
+	 * A worker of the app's own to decode images on, running
+	 * `@b9g/termdom/image-worker` from the same version of TermDOM. A
+	 * bundled program sets one, since TermDOM can't find its own worker's
+	 * file there. The app starts and ends it. If it fails to start, images
+	 * decode on this thread. Left out, TermDOM starts its own where it can.
+	 * Anything but a worker throws a TypeError.
+	 */
+	imageWorker?: ImageWorker;
 
 	/**
 	 * How a canvas's "2d" context draws, with the same values as `images`.
@@ -578,7 +590,8 @@ function toUserAgentStyles(option: unknown): string {
 // carry under this key.
 const inheritedUserAgentStyles = Symbol("userAgentStyles");
 
-interface StaticOptions extends Pick<TermDOMOptions, "csp" | "url"> {
+interface StaticOptions extends
+	Pick<TermDOMOptions, "csp" | "url" | "imageWorker"> {
 	[inheritedUserAgentStyles]?: UserAgentStyles;
 }
 
@@ -587,6 +600,21 @@ function toFailFast(option: unknown): boolean {
 		return option === true;
 	}
 	throw new TypeError("failFast must be a boolean");
+}
+
+function toImageWorker(option: unknown): ImageWorker | null {
+	if (option === undefined) {
+		return null;
+	}
+	const worker = option as ImageWorker | null;
+	if (
+		typeof worker?.postMessage !== "function" ||
+		typeof worker.addEventListener !== "function" ||
+		typeof worker.removeEventListener !== "function"
+	) {
+		throw new TypeError("imageWorker must be a web Worker");
+	}
+	return worker;
 }
 
 function toMouse(option: TermDOMOptions["mouse"]): boolean {
@@ -755,6 +783,7 @@ interface TermDOMSlots extends EventTargetSlots {
 	// What the engine behind renderANSI and print is built with, so markup
 	// rendered through it is held to the same policy and base URL.
 	staticOptions: StaticOptions;
+	imageDecoder: ImageDecoder;
 	// Where the document's loads dispatch "fetch", and whose dispose()
 	// waits for what its listeners passed to waitUntil(). The engine behind
 	// renderANSI and print hands its loads to the TermDOM it renders for.
@@ -789,6 +818,7 @@ export class TermDOM extends EventTarget {
 		const devicePixelRatio = toPixelRatioSetting(options.devicePixelRatio);
 		const images = toGraphicsOption("images", options.images);
 		const canvas = toGraphicsOption("canvas", options.canvas);
+		const imageWorker = toImageWorker(options.imageWorker);
 		const pty = toPTYSpawner(options.ptyEmbeds);
 		const userAgentStyles =
 			(options as StaticOptions)[inheritedUserAgentStyles] ??
@@ -826,12 +856,14 @@ export class TermDOM extends EventTarget {
 		slots.staticOptions = {
 			csp: options.csp,
 			url: options.url,
+			imageWorker: options.imageWorker,
 			[inheritedUserAgentStyles]: userAgentStyles,
 		};
 		slots.fetchTarget = this;
 		slots.lifetimes = new Set();
 		slots.disposal = Promise.resolve();
-		retainDecoder();
+		slots.imageDecoder = getImageDecoder(imageWorker);
+		slots.imageDecoder.retain();
 		slots.loads = new AbortController();
 		slots.transport = options.transport ?? transportFromProcess();
 
@@ -914,6 +946,7 @@ export class TermDOM extends EventTarget {
 			allowsPlugin: (element, violations) =>
 				checkPlugin(element, requestPolicy, violations),
 			loadSignal: slots.loads.signal,
+			imageDecoder: slots.imageDecoder,
 			buildFrameRenderer,
 			render: () => render(this),
 			reportUncaught: (error) => {
@@ -1215,7 +1248,7 @@ export class TermDOM extends EventTarget {
 		const wasAttached = isAttached(this);
 		slots.lifecycle = "disposed";
 		slots.loads.abort();
-		releaseDecoder();
+		slots.imageDecoder.release();
 		setDocumentVisible(this.document, false);
 
 		// Frames painted in place, so nothing reached the scrollback. Write the

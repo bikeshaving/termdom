@@ -185,15 +185,16 @@ import {
 import {
 	type Bitmap,
 	createBitmap,
-	decodeImageOffThread,
 	getNaturalHeight,
 	getNaturalWidth,
 	IMAGE_ACCEPT,
+	type ImageDecoder,
 	loadImageCodecs,
 	MAX_IMAGE_PIXELS,
 	readImageResponse,
 	registerReplacedContent,
 	resolveImageURL,
+	sharedDecoder,
 	unregisterReplacedContent,
 } from "./images.ts";
 import type {Layout} from "./layout.ts";
@@ -14031,7 +14032,7 @@ function startImageLoad(
 	const bitmap = extra
 		.load(request, {initiator: image as unknown as globalThis.Element})
 		.then((response) => readImageResponse(response))
-		.then((bytes) => decodeImageOffThread(
+		.then((bytes) => extra.imageDecoder.decode(
 			bytes,
 			abort.signal,
 			() => repaintAll(extra),
@@ -14088,7 +14089,9 @@ export function getBackgroundBitmap(
 		.load(request, {initiator: document.documentElement})
 		.then((response) => readImageResponse(response))
 		.then((bytes) =>
-			decodeImageOffThread(bytes, extra.loadSignal, () => repaintAll(extra)),
+			extra.imageDecoder.decode(bytes, extra.loadSignal, () =>
+				repaintAll(extra),
+			),
 		)
 		.then((bitmap) => {
 			bitmaps.set(url, bitmap);
@@ -21692,6 +21695,8 @@ export interface DocumentExtra extends NodeExtra {
 	drawnFrames: Set<HTMLIFrameElement>;
 	load: ResourceLoader;
 	loadSignal: globalThis.AbortSignal;
+	// Decodes the document's images.
+	imageDecoder: ImageDecoder;
 	// Whether the document's policies let an element's inline handler run.
 	allowsInlineHandler?: (element: globalThis.Element) => boolean;
 	// Whether the document's policies allow an <embed> to run its program.
@@ -29362,6 +29367,8 @@ export interface DocumentEngine {
 	): boolean;
 	// Aborts when the TermDOM is disposed, which cancels the document's loads.
 	loadSignal: globalThis.AbortSignal;
+	// Decodes the document's images.
+	imageDecoder: ImageDecoder;
 	render(): Promise<void>;
 	// The engine of a frame's document, given the attached document the
 	// iframe is in and what to call when the frame changes.
@@ -29407,6 +29414,7 @@ export function attachDocument(
 	attachedSlots.extra.allowsPlugin = (element, violations) =>
 		engine.allowsPlugin(element, violations);
 	attachedSlots.extra.loadSignal = engine.loadSignal;
+	attachedSlots.extra.imageDecoder = engine.imageDecoder;
 	attachedSlots.extra.visible = false;
 	attachedSlots.extra.systemFocused = true;
 	attachedSlots.extra.layout = layout;
@@ -33729,8 +33737,12 @@ export class Window extends EventTarget {
 			) as unknown as globalThis.ImageBitmap;
 		// A Blob is decoded first; an image still loading is waited for.
 		if (image instanceof Blob) {
+			// A page can call this without its window.
+			const window = this as Window | undefined;
+			const attached = window && getAttachedDocument(window.document);
+			const decoder = _maybe(attached)?.extra.imageDecoder ?? sharedDecoder;
 			return image.arrayBuffer()
-				.then((buffer) => decodeImageOffThread(new Uint8Array(buffer)))
+				.then((buffer) => decoder.decode(new Uint8Array(buffer)))
 				.then((bitmap) => settle(new ImageBitmap(bitmap)));
 		}
 		if (implementsInterface(image, HTMLImageElement) && !image.complete) {

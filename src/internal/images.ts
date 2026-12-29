@@ -53,6 +53,7 @@ interface KeptPixels {
 interface PixelSource {
 	file: Uint8Array;
 	repaint: () => void;
+	decoder: ImageDecoder;
 	pixels: "decoded" | "shrunk" | "decoding";
 	// Whether a canvas asked for the full pixels, which it does once.
 	full: "unasked" | "wanted" | "given";
@@ -257,19 +258,28 @@ export function setKeptBudget(bytes?: number, lasting = bytes): void {
 
 /**
  * Counts `bitmap` against the budget, keeping others smaller past it. With
- * its `file` and a `repaint`, its pixels can come back. `lasting` is for an
- * image a canvas is likely to draw.
+ * its `file`, a `repaint` and a `decoder`, its pixels can come back.
+ * `lasting` is for an image a canvas is likely to draw.
  */
 export function keepWithinBudget(
 	bitmap: Bitmap,
 	file: Uint8Array | null = null,
 	repaint: (() => void) | null = null,
+	decoder: ImageDecoder | null = null,
 	lasting = false,
 ): Bitmap {
 	const bytes = bitmap.data.length;
 	// Keeping a file larger than the pixels would save nothing.
-	if (repaint !== null && file !== null && file.length < bytes) {
-		bitmap.source = {file, repaint, pixels: "decoded", full: "unasked"};
+	if (
+		repaint !== null && decoder !== null && file !== null && file.length < bytes
+	) {
+		bitmap.source = {
+			file,
+			repaint,
+			decoder,
+			pixels: "decoded",
+			full: "unasked",
+		};
 	}
 	bitmap.kept = {
 		// eslint-disable-next-line no-restricted-globals
@@ -384,7 +394,7 @@ export function noteRead(bitmap: Bitmap): void {
 
 function decodeAgain(bitmap: Bitmap, source: PixelSource): void {
 	source.pixels = "decoding";
-	queueDecode(source.file).then(
+	source.decoder.queue(source.file).then(
 		(decoded) => restorePixels(bitmap, source, decoded),
 		// The pixels it still has are all it will have.
 		() => {
@@ -823,7 +833,21 @@ export const DECODE_TIMEOUT_MS = 10_000;
 // a second at most.
 const WORKER_IDLE_MS = 1_000;
 
-let workerURL: URL | null = null;
+/**
+ * A thread of the app's own that runs `@b9g/termdom/image-worker`: a web
+ * Worker, or anything that passes messages to one and back.
+ */
+export interface ImageWorker {
+	postMessage(message: unknown, transfer: Transferable[]): void;
+	addEventListener(
+		type: "message" | "error",
+		listener: (event: any) => void,
+	): void;
+	removeEventListener(
+		type: "message" | "error",
+		listener: (event: any) => void,
+	): void;
+}
 
 interface DecodeWorker {
 	post(message: unknown, transfer: Transferable[]): void;
@@ -845,249 +869,375 @@ interface WorkerState {
 	idle: ReturnType<typeof setTimeout> | null;
 }
 
-// Images decode one at a time, in the order they ask. A decode's time
-// limit then counts its own work and not the line ahead of it, and one
-// decode's memory is all the decoding a page holds at once.
-const waiting: Job[] = [];
-let running: {
+interface RunningDecode {
 	job: Job;
-	id: number;
+	id: string;
 	timer: ReturnType<typeof setTimeout> | null;
-} |
-	null = null;
-let current: WorkerState | null = null;
-// False for good once a worker fails to start: decoding stays here.
-let workersWork = true;
+}
+
+let workerURL: URL | null = null;
 let nextRequest = 0;
+// Two copies of this module can share an app's worker, and each hears all
+// its answers.
+const REQUESTS = Math.random().toString(36).slice(2);
+
+/** What marks TermDOM's messages, on a worker that may carry others. */
+export const MESSAGE_TYPE = "termdom-image";
+
+/**
+ * Decodes images one at a time, in the order they ask. A decode's time
+ * limit then counts its own work and not the line ahead of it, and one
+ * decode's memory is all the decoding a page holds at once.
+ */
+export class ImageDecoder {
+	// The app's worker, or null to start TermDOM's own.
+	given: ImageWorker | null;
+	waiting: Job[];
+	running: RunningDecode | null;
+	current: WorkerState | null;
+	// False once a worker fails to start, and decoding stays here. An app's
+	// worker that fails is asked whether it still runs, and used again once it
+	// answers.
+	workersWork: boolean;
+	users: number;
+
+	constructor(given: ImageWorker | null) {
+		this.given = given;
+		this.waiting = [];
+		this.running = null;
+		this.current = null;
+		this.workersWork = true;
+		this.users = 0;
+	}
+
+	/**
+	 * Decode on a worker thread, where the runtime has one, so a large image
+	 * does not stall the page. Where no worker starts, the decode runs here,
+	 * a slice at a time. Either way it stops past DECODE_TIMEOUT_MS. A page that
+	 * shows the image passes `repaint`, called when pixels it let go come back,
+	 * and `lasting` for one a canvas is likely to draw.
+	 */
+	async decode(
+		bytes: Uint8Array,
+		signal?: AbortSignal,
+		repaint?: () => void,
+		lasting = false,
+	): Promise<Bitmap> {
+		const bitmap = await this.queue(bytes, signal);
+		return keepFull(keepWithinBudget(bitmap, bytes, repaint, this, lasting));
+	}
+
+	queue(bytes: Uint8Array, signal?: AbortSignal): Promise<Bitmap> {
+		return new Promise<Bitmap>((resolve, reject) => {
+			if (signal?.aborted) {
+				reject(signal.reason);
+				return;
+			}
+			const job: Job = {bytes, resolve, reject, started: () => {}};
+			// A decode that has not started is dropped, with its bytes. One
+			// that has runs to its end or its time limit.
+			if (signal !== undefined) {
+				const onAbort = () => {
+					const index = this.waiting.indexOf(job);
+					if (index !== -1) {
+						this.waiting.splice(index, 1);
+						reject(signal.reason);
+					}
+				};
+				signal.addEventListener("abort", onAbort, {once: true});
+				job.started = () => signal.removeEventListener("abort", onAbort);
+			}
+			this.waiting.push(job);
+			this.startNext();
+		});
+	}
+
+	startNext(): void {
+		if (this.running !== null) {
+			return;
+		}
+		const job = this.waiting.shift();
+		job?.started();
+		if (job === undefined) {
+			const idle = this.current;
+			if (this.given !== null) {
+				if (idle !== null && this.users === 0) {
+					this.endWorker(idle);
+				}
+			} else if (idle !== null && idle.idle === null) {
+				idle.idle = setTimeout(() => this.endWorker(idle), WORKER_IDLE_MS);
+			}
+			return;
+		}
+		const id = `${REQUESTS}-${nextRequest++}`;
+		const state = this.workersWork ? this.getWorker() : null;
+		if (state === null) {
+			this.running = {job, id, timer: null};
+			decodeImageForPage(job.bytes, Date.now() + DECODE_TIMEOUT_MS)
+				.then(job.resolve, job.reject)
+				.finally(() => {
+					this.running = null;
+					this.startNext();
+				});
+			return;
+		}
+		if (state.idle !== null) {
+			clearTimeout(state.idle);
+			state.idle = null;
+		}
+		this.running = {job, id, timer: this.startTimer(id, state)};
+		// A copy the worker can take, whatever buffer the bytes sit in. The
+		// job keeps its own, in case the worker never starts.
+		const copy = job.bytes.slice();
+		try {
+			state.worker.post(
+				{type: MESSAGE_TYPE, id, bytes: copy.buffer},
+				[copy.buffer],
+			);
+		} catch (_error) {
+			this.decodeHere();
+		}
+	}
+
+	// Decodes the running image on this thread, and those after it.
+	decodeHere(): void {
+		this.workersWork = false;
+		if (this.running !== null) {
+			const {job, timer} = this.running;
+			if (timer !== null) {
+				clearTimeout(timer);
+			}
+			this.running = null;
+			this.waiting.unshift(job);
+		}
+		this.startNext();
+	}
+
+	// Leaves an app's worker unused until it answers that it runs.
+	askWhetherReady(state: WorkerState): void {
+		this.workersWork = false;
+		try {
+			state.worker.post({type: MESSAGE_TYPE}, []);
+		} catch (_error) {
+			// It can't be reached.
+		}
+	}
+
+	// The running decode's time limit, counted again once the worker is
+	// ready, so a worker's start does not count against its first image.
+	startTimer(id: string, state: WorkerState): ReturnType<typeof setTimeout> {
+		return setTimeout(() => {
+			if (this.running?.id !== id) {
+				return;
+			}
+			if (this.given !== null && !state.ready) {
+				this.decodeHere();
+				return;
+			}
+			const {job} = this.running;
+			this.running = null;
+			job.reject(
+				new Error(`The image took more than ${DECODE_TIMEOUT_MS} ms to decode`),
+			);
+			// Ending the worker ends the decode. A new one takes the next image.
+			// An app's worker stops the decode itself.
+			if (this.given === null) {
+				this.endWorker(state);
+			} else {
+				this.askWhetherReady(state);
+			}
+			this.startNext();
+		}, DECODE_TIMEOUT_MS);
+	}
+
+	finish(id: string, settle: (job: Job) => void): void {
+		if (this.running?.id !== id) {
+			return;
+		}
+		const {job, timer} = this.running;
+		if (timer !== null) {
+			clearTimeout(timer);
+		}
+		this.running = null;
+		settle(job);
+		this.startNext();
+	}
+
+	getWorker(): WorkerState | null {
+		if (this.current !== null) {
+			return this.current;
+		}
+		const url = workerURL;
+		if (this.given === null && url === null) {
+			return null;
+		}
+		let state: WorkerState | null = null;
+		const onMessage = (data: unknown) => {
+			if (
+				state === null ||
+				this.current !== state ||
+				typeof data !== "object" ||
+				data === null
+			) {
+				return;
+			}
+			const message = data as {
+				type?: unknown;
+				ready?: boolean;
+				id?: string;
+				width?: number;
+				height?: number;
+				naturalWidth?: number;
+				naturalHeight?: number;
+				data?: ArrayBuffer;
+				full?: ArrayBuffer;
+				error?: string;
+			};
+			if (message.type !== MESSAGE_TYPE) {
+				return;
+			}
+			state.ready = true;
+			if (this.given !== null) {
+				this.workersWork = true;
+			}
+			if (message.ready) {
+				if (this.running !== null && this.running.timer !== null) {
+					clearTimeout(this.running.timer);
+					this.running.timer = this.startTimer(this.running.id, state);
+				}
+				return;
+			}
+			if (message.id === undefined) {
+				return;
+			}
+			this.finish(message.id, (job) => {
+				if (message.error !== undefined) {
+					job.reject(new Error(message.error));
+				} else {
+					job.resolve(
+						keepFull({
+							width: message.width!,
+							height: message.height!,
+							data: new Uint8ClampedArray(message.data!),
+							naturalWidth: message.naturalWidth,
+							naturalHeight: message.naturalHeight,
+							full: message.full && new Uint8ClampedArray(message.full),
+						}),
+					);
+				}
+			});
+		};
+		const onError = (error: unknown) => {
+			if (state === null || this.current !== state) {
+				return;
+			}
+			const started = state.ready;
+			if (this.given === null) {
+				this.endWorker(state);
+			} else {
+				state.ready = false;
+				this.askWhetherReady(state);
+			}
+			if (!started) {
+				this.decodeHere();
+				return;
+			}
+			// It started and then failed on this image. The image fails, and a
+			// new worker takes the next.
+			if (this.running !== null) {
+				this.finish(this.running.id, (job) =>
+					job.reject(
+						new Error(
+							(error as {message?: string} | null)?.message ||
+								"The image decoder failed",
+						),
+					),
+				);
+			}
+		};
+		const worker = this.given === null
+			? startWorker(url!, onMessage, onError)
+			: listenTo(this.given, onMessage, onError);
+		if (worker === null) {
+			this.workersWork = false;
+			return null;
+		}
+		state = {worker, ready: false, idle: null};
+		this.current = state;
+		return state;
+	}
+
+	endWorker(state: WorkerState): void {
+		if (this.current === state) {
+			this.current = null;
+		}
+		if (state.idle !== null) {
+			clearTimeout(state.idle);
+			state.idle = null;
+		}
+		state.worker.terminate();
+	}
+
+	// An app's worker is heard from the start, so that one that fails to load
+	// is known to by the first image. It is sent nothing until then, since an
+	// app can start its thread for the first message.
+	retain(): void {
+		this.users++;
+		if (this.given !== null) {
+			this.getWorker();
+		}
+	}
+
+	// A running worker keeps the runtime alive, so when the last TermDOM that
+	// may decode is disposed the worker ends with it, and with it any decode
+	// still running.
+	release(): void {
+		this.users = Math.max(0, this.users - 1);
+		if (this.users > 0 || this.current === null) {
+			return;
+		}
+		if (this.running !== null && this.running.timer !== null) {
+			clearTimeout(this.running.timer);
+			const {job} = this.running;
+			this.running = null;
+			job.reject(new DOMException("The decoder was closed", "AbortError"));
+		}
+		this.endWorker(this.current);
+	}
+}
+
+/** Decodes for every TermDOM given no worker of its own. */
+export const sharedDecoder = new ImageDecoder(null);
+
+const givenDecoders = new WeakMap<ImageWorker, ImageDecoder>();
+
+/** The one decoder of an app's worker, however many TermDOMs share it. */
+export function getImageDecoder(worker: ImageWorker | null): ImageDecoder {
+	if (worker === null) {
+		return sharedDecoder;
+	}
+	let decoder = givenDecoders.get(worker);
+	if (decoder === undefined) {
+		givenDecoders.set(worker, (decoder = new ImageDecoder(worker)));
+	}
+	return decoder;
+}
 
 /** The module src/image-decode.worker.ts builds to, which decodes off-thread. */
 export function setDecodeWorkerURL(url: URL | null): void {
-	if (current !== null) {
-		endWorker(current);
+	const decoder = sharedDecoder;
+	if (decoder.current !== null) {
+		decoder.endWorker(decoder.current);
 	}
 	workerURL = url;
-	workersWork = url !== null;
+	decoder.workersWork = url !== null;
 	// An image the ended worker had goes to whatever decodes next.
-	if (running !== null && running.timer !== null) {
-		clearTimeout(running.timer);
-		waiting.unshift(running.job);
-		running = null;
-		startNextDecode();
+	if (decoder.running !== null && decoder.running.timer !== null) {
+		clearTimeout(decoder.running.timer);
+		decoder.waiting.unshift(decoder.running.job);
+		decoder.running = null;
+		decoder.startNext();
 	}
-}
-
-/**
- * Decode on a worker thread, where the runtime has one, so a large image
- * does not stall the page. Where no worker starts, the decode runs here,
- * a slice at a time. Either way it stops past DECODE_TIMEOUT_MS. A page that
- * shows the image passes `repaint`, called when pixels it let go come back,
- * and `lasting` for one a canvas is likely to draw.
- */
-export async function decodeImageOffThread(
-	bytes: Uint8Array,
-	signal?: AbortSignal,
-	repaint?: () => void,
-	lasting = false,
-): Promise<Bitmap> {
-	const bitmap = await queueDecode(bytes, signal);
-	return keepFull(keepWithinBudget(bitmap, bytes, repaint, lasting));
-}
-
-function queueDecode(bytes: Uint8Array, signal?: AbortSignal): Promise<Bitmap> {
-	return new Promise<Bitmap>((resolve, reject) => {
-		if (signal?.aborted) {
-			reject(signal.reason);
-			return;
-		}
-		const job: Job = {bytes, resolve, reject, started: () => {}};
-		// A decode that has not started is dropped, with its bytes. One
-		// that has runs to its end or its time limit.
-		if (signal !== undefined) {
-			const onAbort = () => {
-				const index = waiting.indexOf(job);
-				if (index !== -1) {
-					waiting.splice(index, 1);
-					reject(signal.reason);
-				}
-			};
-			signal.addEventListener("abort", onAbort, {once: true});
-			job.started = () => signal.removeEventListener("abort", onAbort);
-		}
-		waiting.push(job);
-		startNextDecode();
-	});
-}
-
-function startNextDecode(): void {
-	if (running !== null) {
-		return;
-	}
-	const job = waiting.shift();
-	job?.started();
-	if (job === undefined) {
-		const idle = current;
-		if (idle !== null && idle.idle === null) {
-			idle.idle = setTimeout(() => endWorker(idle), WORKER_IDLE_MS);
-		}
-		return;
-	}
-	const id = nextRequest++;
-	const state = workersWork ? getWorker() : null;
-	if (state === null) {
-		running = {job, id, timer: null};
-		decodeImageForPage(job.bytes, Date.now() + DECODE_TIMEOUT_MS)
-			.then(job.resolve, job.reject)
-			.finally(() => {
-				running = null;
-				startNextDecode();
-			});
-		return;
-	}
-	if (state.idle !== null) {
-		clearTimeout(state.idle);
-		state.idle = null;
-	}
-	running = {job, id, timer: startDecodeTimer(id, state)};
-	// A copy the worker can take, whatever buffer the bytes sit in. The
-	// job keeps its own, in case the worker never starts.
-	const copy = job.bytes.slice();
-	state.worker.post({id, bytes: copy.buffer}, [copy.buffer]);
-}
-
-// The running decode's time limit, counted again once the worker is
-// ready, so a worker's start does not count against its first image.
-function startDecodeTimer(
-	id: number,
-	state: WorkerState,
-): ReturnType<typeof setTimeout> {
-	return setTimeout(() => {
-		if (running?.id !== id) {
-			return;
-		}
-		const {job} = running;
-		running = null;
-		job.reject(
-			new Error(`The image took more than ${DECODE_TIMEOUT_MS} ms to decode`),
-		);
-		// Ending the worker ends the decode. A new one takes the next image.
-		endWorker(state);
-		startNextDecode();
-	}, DECODE_TIMEOUT_MS);
-}
-
-function finishDecode(id: number, settle: (job: Job) => void): void {
-	if (running?.id !== id) {
-		return;
-	}
-	const {job, timer} = running;
-	if (timer !== null) {
-		clearTimeout(timer);
-	}
-	running = null;
-	settle(job);
-	startNextDecode();
-}
-
-function getWorker(): WorkerState | null {
-	if (current !== null) {
-		return current;
-	}
-	const url = workerURL;
-	if (url === null) {
-		return null;
-	}
-	let state: WorkerState | null = null;
-	const onMessage = (data: unknown) => {
-		if (state === null || current !== state) {
-			return;
-		}
-		const message = data as {
-			ready?: boolean;
-			id?: number;
-			width?: number;
-			height?: number;
-			naturalWidth?: number;
-			naturalHeight?: number;
-			data?: ArrayBuffer;
-			full?: ArrayBuffer;
-			error?: string;
-		};
-		if (message.ready) {
-			state.ready = true;
-			if (running !== null && running.timer !== null) {
-				clearTimeout(running.timer);
-				running.timer = startDecodeTimer(running.id, state);
-			}
-			return;
-		}
-		finishDecode(message.id!, (job) => {
-			if (message.error !== undefined) {
-				job.reject(new Error(message.error));
-			} else {
-				job.resolve({
-					width: message.width!,
-					height: message.height!,
-					data: new Uint8ClampedArray(message.data!),
-					naturalWidth: message.naturalWidth,
-					naturalHeight: message.naturalHeight,
-					full: message.full && new Uint8ClampedArray(message.full),
-				});
-			}
-		});
-	};
-	const onError = (error: unknown) => {
-		if (state === null || current !== state) {
-			return;
-		}
-		const started = state.ready;
-		endWorker(state);
-		if (!started) {
-			// It never started: the image in hand decodes here, and so does
-			// every one after it.
-			workersWork = false;
-			if (running !== null) {
-				const {job, timer} = running;
-				if (timer !== null) {
-					clearTimeout(timer);
-				}
-				running = null;
-				waiting.unshift(job);
-			}
-			startNextDecode();
-			return;
-		}
-		// It started and then failed on this image. The image fails, and a
-		// new worker takes the next.
-		if (running !== null) {
-			finishDecode(running.id, (job) =>
-				job.reject(
-					new Error(
-						(error as {message?: string} | null)?.message ||
-							"The image decoder failed",
-					),
-				),
-			);
-		}
-	};
-	const worker = startWorker(url, onMessage, onError);
-	if (worker === null) {
-		workersWork = false;
-		return null;
-	}
-	state = {worker, ready: false, idle: null};
-	current = state;
-	return state;
-}
-
-function endWorker(state: WorkerState): void {
-	if (current === state) {
-		current = null;
-	}
-	if (state.idle !== null) {
-		clearTimeout(state.idle);
-		state.idle = null;
-	}
-	state.worker.terminate();
 }
 
 interface WebWorker {
@@ -1129,25 +1279,26 @@ function startWorker(
 	}
 }
 
-// The TermDOMs alive that may decode. A running worker keeps the runtime
-// alive, so when the last is disposed the worker ends with it, and with
-// it any decode still running.
-let decoderUsers = 0;
-
-export function retainDecoder(): void {
-	decoderUsers++;
-}
-
-export function releaseDecoder(): void {
-	decoderUsers = Math.max(0, decoderUsers - 1);
-	if (decoderUsers > 0 || current === null) {
-		return;
-	}
-	if (running !== null && running.timer !== null) {
-		clearTimeout(running.timer);
-		const {job} = running;
-		running = null;
-		job.reject(new DOMException("The decoder was closed", "AbortError"));
-	}
-	endWorker(current);
+// An app's worker is the app's to end, so ending it here only stops
+// listening to it.
+function listenTo(
+	given: ImageWorker,
+	onMessage: (data: unknown) => void,
+	onError: (error: unknown) => void,
+): DecodeWorker {
+	const hear = (event: {data: unknown}) => onMessage(event.data);
+	const fail = (event: {error?: unknown; preventDefault?(): void}) => {
+		// Deno ends the program on a worker's error nothing handled.
+		event.preventDefault?.();
+		onError(event.error ?? event);
+	};
+	given.addEventListener("message", hear);
+	given.addEventListener("error", fail);
+	return {
+		post: (message, transfer) => given.postMessage(message, transfer),
+		terminate: () => {
+			given.removeEventListener("message", hear);
+			given.removeEventListener("error", fail);
+		},
+	};
 }

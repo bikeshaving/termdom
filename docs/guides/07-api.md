@@ -82,6 +82,9 @@ Options:
   context. With `"none"`, `getContext("2d")` returns `null`. The
   `"termdom-cellgrid"` context always works, but its `drawImage()`
   draws nothing under `"none"`.
+- `imageWorker?: ImageWorker`: a worker the app started to decode images
+  on, for a program that is bundled. See "Decoding" in the images and
+  canvas guide.
 - `ptyEmbeds?: "none" | "shell"`: whether `<embed type="application/x-pty">`
   runs a program that no `"ptyembed"` listener takes. `"none"` (default)
   runs nothing. `"shell"` runs `src` as a shell command; `"auto"`, its
@@ -109,8 +112,8 @@ Options:
   `:-termdom-primitive-appearance`, which no page can. Read once, when
   the TermDOM is made. See "Changing the defaults" in the styling guide.
 
-Invalid values for `colorDepth`, `colorScheme`, `mouse`, `failFast`, and
-`userAgentStyles` throw a `TypeError`.
+Invalid values for `colorDepth`, `colorScheme`, `mouse`, `failFast`,
+`imageWorker`, and `userAgentStyles` throw a `TypeError`.
 
 TermDOM reads no environment variables. It asks the terminal what it
 can, and everything else is an option.

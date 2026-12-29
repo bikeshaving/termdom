@@ -117,6 +117,7 @@ export function buildFrameRenderer(
 		allowsInlineHandler: () => false,
 		allowsPlugin: () => false,
 		loadSignal: AbortSignal.any([parentSlots.loadSignal, unloaded.signal]),
+		imageDecoder: parentSlots.imageDecoder,
 		buildFrameRenderer,
 		render: () => {
 			stale = true;

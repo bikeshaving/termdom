@@ -283,6 +283,30 @@ import {Worker} from "@b9g/node-webworker";
 globalThis.Worker ??= Worker;
 ```
 
+A bundled program has no worker file beside it, so its images decode on
+the main thread. To keep them off it, bundle
+`@b9g/termdom/image-worker` as a second file, start it, and pass it to
+TermDOM:
+
+```ts
+const imageWorker = new Worker(new URL("./image-worker.js", import.meta.url), {
+  type: "module",
+});
+const term = new TermDOM({imageWorker});
+```
+
+The worker has to come from the same version of TermDOM as the program.
+Several TermDOMs can share one. TermDOM never ends it, so call
+`imageWorker.terminate()` when you're done, or it can keep the program
+running. If it fails, images decode on the main thread until it works
+again. If you share it with work of your own, leave messages whose `type`
+is `"termdom-image"` alone.
+
+Anything with a worker's `postMessage()`, `addEventListener()`, and
+`removeEventListener()` works too, such as an object that passes messages
+to a thread started somewhere else. Pass them along unchanged. What they
+hold can change in any release.
+
 Changing an image's `src` cancels the old request, and its decode if it
 hasn't started.
 
