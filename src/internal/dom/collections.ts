@@ -12,6 +12,8 @@ import type {
 import {
 	_,
 	declareSealedRoot,
+	defineRecord,
+	defineSlotFlags,
 	defineSteps,
 	getObject,
 	getOwner,
@@ -165,6 +167,8 @@ export const liveListSteps: Omit<LiveListSteps, "listMembers"> &
 		},
 	};
 
+const LIST_FLAGS = ["exact", "live", "documentWide"];
+
 // Initializes a live list's fields. List interfaces call this in place of a
 // base class constructor. childMember: set if the list only holds direct
 // children of the owner that pass this test, so changes deeper in the tree
@@ -183,11 +187,12 @@ export function initLiveList(
 	listSlots.items = [];
 	listSlots.defined = 0;
 	listSlots.registered = null;
-	listSlots.exact = false;
-	listSlots.names = null;
+	listSlots.flags = 0;
 	listSlots.live = live;
 	listSlots.owner = owner;
-	listSlots.childMember = childMember;
+	if (childMember !== null) {
+		listSlots.childMember = childMember;
+	}
 	listSlots.watched = watched;
 	listSlots.documentWide = wide;
 }
@@ -305,7 +310,9 @@ export function defineListProperties(list: LiveList): void {
 	for (const name of listSlots.names ?? []) {
 		delete record[name];
 	}
-	listSlots.names = null;
+	if (listSlots.names !== null) {
+		listSlots.names = null;
+	}
 	const named = listSlots.listNames(items);
 	if (named !== null) {
 		for (const [name, node] of named) {
@@ -424,6 +431,8 @@ export class NodeList {
 
 defineSteps(NodeList, {
 	...liveListSteps,
+	childMember: null,
+	names: null,
 
 	listMembers(): Node[] {
 		return this.compute();
@@ -452,6 +461,7 @@ defineSteps(NodeList, {
 });
 
 declareSealedRoot(NodeList);
+defineSlotFlags(NodeList, LIST_FLAGS);
 
 export interface HTMLCollection extends LiveList {
 	readonly [internals]: HTMLCollectionSlots;
@@ -506,6 +516,8 @@ export class HTMLCollection {
 
 defineSteps(HTMLCollection, {
 	...liveListSteps,
+	childMember: null,
+	names: null,
 
 	listMembers(): Node[] {
 		return this.compute();
@@ -578,6 +590,25 @@ defineSteps(HTMLCollection, {
 });
 
 declareSealedRoot(HTMLCollection);
+defineSlotFlags(HTMLCollection, LIST_FLAGS);
+
+interface HTMLCollectionRecord extends HTMLCollectionSlots {}
+
+class HTMLCollectionRecord {
+	constructor() {
+		this.items = [];
+		this.defined = 0;
+		this.registered = null;
+		this.flags = 0;
+		this.owner = null;
+		this.watched = null;
+		this.compute = null!;
+		this.root = undefined;
+		this.matches = undefined;
+	}
+}
+
+defineRecord(HTMLCollection, HTMLCollectionRecord);
 
 export function createChildNodeList(node: Node): NodeList {
 	const list =
@@ -634,7 +665,6 @@ export function createMatchingHTMLCollection(
 	const collection = new HTMLCollection(() =>
 		getDescendantElements(root, []).filter(matches), root, null, watched);
 	const collectionSlots = _(collection);
-	collectionSlots.members = null;
 	collectionSlots.root = root;
 	collectionSlots.matches = matches;
 	return collection;

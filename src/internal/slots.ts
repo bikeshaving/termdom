@@ -97,14 +97,16 @@ interface Kind {
 	steps: object | null;
 }
 
+type RecordClass = new () => SlotRecord;
+
 interface RecordType {
-	Record: new () => SlotRecord;
+	Record: RecordClass;
 	kind: Kind;
 }
 
 interface Family {
 	prototype: object;
-	Record: new (object: object, kind: Kind, extra: object | null) => SlotRecord;
+	Record: RecordClass;
 	dispatched: Set<string>;
 }
 
@@ -125,7 +127,8 @@ const extraTypes = new WeakSet<Constructor>();
 // The booleans a class's extra holds as bits.
 const extraFlags = new WeakMap<Constructor, readonly string[]>();
 let extraKey: string | symbol = Symbol("unused extra");
-const recordTypesByPrototype = new WeakMap<object, new () => SlotRecord>();
+const recordTypesByPrototype = new WeakMap<object, RecordClass>();
+const definedRecords = new WeakMap<Constructor, RecordClass>();
 // The two objects looked up most recently, newest first, since the
 // engine often goes back and forth between two, such as an element and
 // its computed style. Reading #record sees every element class's shape,
@@ -188,14 +191,11 @@ export function seal(
 	}
 
 	if (plan !== null) {
-		new Slot(
-			target,
-			new plan.Record(
-				target,
-				plan.kind,
-				plan.Extra === null ? null : new plan.Extra(),
-			),
-		);
+		const record = new plan.Record();
+		record[kObject] = target;
+		record[kKind] = plan.kind;
+		record[extraKey] = plan.Extra === null ? null : new plan.Extra();
+		new Slot(target, record);
 		return type;
 	}
 
@@ -204,7 +204,7 @@ export function seal(
 		const hidden = hiddenPrototype(type, root);
 		let Record = recordTypesByPrototype.get(hidden);
 		if (Record === undefined) {
-			Record = createRecordType(hidden);
+			Record = createRecordType(type, hidden);
 			recordTypesByPrototype.set(hidden, Record);
 		}
 
@@ -463,6 +463,28 @@ export function defineFamilies(
 }
 
 /**
+ * Makes the records of `type` with `Record`, whose constructor assigns the
+ * slots they hold. JavaScriptCore keeps a field in the object only if the
+ * constructor names it. The rest go in a second block, twice as large as the
+ * last each time it fills. A subclass of a record class loses that, so none
+ * extends another.
+ */
+export function defineRecord(
+	type: Constructor,
+	Record: new () => object,
+): void {
+	definedRecords.set(type, Record as RecordClass);
+}
+
+/** Holds `names`, booleans of `type`'s slots, as bits of their `flags`. */
+export function defineSlotFlags(
+	type: Constructor,
+	names: readonly string[],
+): void {
+	defineFlags(hiddenPrototype(type, getSealedRoot(type) ?? type), names);
+}
+
+/**
  * Marks `type` as declaring slots of its own, which its records keep in
  * their extra.
  */
@@ -523,7 +545,12 @@ function planFamilyRecord(
 		current !== familyRoot;
 		current = getParentClass(current)
 	) {
-		addDispatchers(family, hiddenPrototype(current, root));
+		// A class without steps shares its parent's, down to the family root's,
+		// which the record already inherits.
+		const hidden = hiddenPrototype(current, root);
+		if (hidden !== Object.getPrototypeOf(family.prototype)) {
+			addDispatchers(family, hidden);
+		}
 	}
 
 	return {
@@ -536,27 +563,10 @@ function planFamilyRecord(
 function getFamily(familyRoot: Constructor, root: Constructor): Family {
 	let family = families.get(familyRoot);
 	if (family === undefined) {
-		const prototype =
-			Object.create(hiddenPrototype(familyRoot, root)) as object;
-		const key = extraKey;
-
-		function FamilyRecord(
-			this: SlotRecord,
-			object: object,
-			kind: Kind,
-			extra: object | null,
-		): void {
-			this[kObject] = object;
-			this[kKind] = kind;
-			this[key] = extra;
-		}
-
-		FamilyRecord.prototype = prototype;
-		family = {
-			prototype,
-			Record: FamilyRecord as unknown as Family["Record"],
-			dispatched: new Set(),
-		};
+		const Record = definedRecords.get(familyRoot)!;
+		const prototype = Record.prototype as object;
+		Object.setPrototypeOf(prototype, hiddenPrototype(familyRoot, root));
+		family = {prototype, Record, dispatched: new Set()};
 		families.set(familyRoot, family);
 	}
 
@@ -611,13 +621,17 @@ function createExtraType(flags: readonly string[]): new () => object {
 	return Type as unknown as new () => object;
 }
 
-// Records made by a constructor keep their fields in the object, where
-// ones from Object.create() spill all but a few into a separate store.
-function createRecordType(hidden: object): new () => SlotRecord {
+function createRecordType(type: Constructor, hidden: object): RecordClass {
+	const Defined = definedRecords.get(type);
+	if (Defined !== undefined) {
+		Object.setPrototypeOf(Defined.prototype as object, hidden);
+		return Defined;
+	}
+
 	function SlotRecord(): void {}
 
 	SlotRecord.prototype = hidden;
-	return SlotRecord as unknown as new () => SlotRecord;
+	return SlotRecord as unknown as RecordClass;
 }
 
 /**

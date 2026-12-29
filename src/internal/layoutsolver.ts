@@ -340,26 +340,6 @@ interface GridTracks {
 	rowOffset: number;
 }
 
-interface LayoutResult {
-	left: number;
-	top: number;
-	width: number;
-	height: number;
-	// NO_EDGES for the many boxes with none.
-	margin: Readonly<Edges<number>>;
-	padding: Readonly<Edges<number>>;
-	computedFlexBasis: number;
-
-	// css-flexbox-1 §4.5, along the parent's main axis.
-	automaticMinimumSize: number;
-
-	// Null when not a grid container.
-	grid: GridTracks | null;
-
-	// NO_COLLAPSE for the many boxes nothing escapes.
-	collapse: MarginCollapse;
-}
-
 // The margins escaping a box's top and bottom edges, each stored as its
 // largest positive and most negative member (css2 §8.3.1). The block
 // container above reads them to place the box.
@@ -386,6 +366,42 @@ const NO_COLLAPSE: MarginCollapse = Object.freeze({
 	bottomPositive: 0,
 	bottomNegative: 0,
 	through: false,
+});
+
+class LayoutResult {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+	// NO_EDGES for the many boxes with none.
+	margin: Readonly<Edges<number>>;
+	padding: Readonly<Edges<number>>;
+	declare computedFlexBasis: number;
+
+	// css-flexbox-1 §4.5, along the parent's main axis.
+	declare automaticMinimumSize: number;
+
+	// Null when not a grid container.
+	declare grid: GridTracks | null;
+
+	// NO_COLLAPSE for the many boxes nothing escapes.
+	declare collapse: MarginCollapse;
+
+	constructor() {
+		this.left = 0;
+		this.top = 0;
+		this.width = NaN;
+		this.height = NaN;
+		this.margin = NO_EDGES;
+		this.padding = NO_EDGES;
+	}
+}
+
+Object.assign(LayoutResult.prototype, {
+	computedFlexBasis: NaN,
+	automaticMinimumSize: NaN,
+	grid: null,
+	collapse: NO_COLLAPSE,
 });
 
 // Returns `last` if it holds the same edges.
@@ -848,21 +864,21 @@ function getCacheSlot(
 const NO_CHILDREN: LayoutNode[] = Object.freeze([]) as unknown as LayoutNode[];
 
 export class LayoutNode {
-	measureFn: Measure | null;
+	declare measureFn: Measure | null;
 	// What the measure reads its box from, for a measure every node shares
 	// rather than one each. Null once the layout stops measuring the node.
-	measureSubject: object | null;
+	declare measureSubject: object | null;
 	declare staticPositionFn: StaticPosition | null;
 	declare containingArea: ContainingArea | null;
 	currentStyle: Style;
 	// How many absolutely or fixed positioned boxes the subtree holds, this
 	// one included, kept as boxes join, leave and change position. A search
 	// for the boxes a container places skips a subtree that holds none.
-	outOfFlowCount: number;
+	declare outOfFlowCount: number;
 	// How many floats the subtree holds, this box included, kept as the
 	// out-of-flow count is. A block with none, in a context with none
 	// beside it, lays out as though floats did not exist.
-	floatCount: number;
+	declare floatCount: number;
 
 	result: LayoutResult;
 	children: LayoutNode[];
@@ -939,8 +955,8 @@ export class LayoutNode {
 	// What the last measure broke the box's text to: the width it was
 	// given, and the Size fields that say whether another edge would break
 	// it differently.
-	measuredWidth: number;
-	measured: Size | null;
+	declare measuredWidth: number;
+	declare measured: Size | null;
 	// Whether a child left since the last paint extents, whose rows then
 	// show nothing it painted.
 	declare lostChild: boolean;
@@ -968,8 +984,6 @@ export class LayoutNode {
 		this.flags = 0;
 		this.children = NO_CHILDREN;
 		this.parent = null;
-		this.measureFn = null;
-		this.measureSubject = null;
 		this.stale = true;
 		this.selfStale = true;
 		this.pool = pool;
@@ -979,8 +993,6 @@ export class LayoutNode {
 		this.cachedSizeCount = 0;
 		this.owner = null;
 		this.measuresText = true;
-		this.outOfFlowCount = 0;
-		this.floatCount = 0;
 		this.movedSinceExtents = true;
 		this.snappedLeft = 0;
 		this.snappedTop = 0;
@@ -988,11 +1000,9 @@ export class LayoutNode {
 		this.snappedHeight = 0;
 		this.rawAbsoluteLeft = NaN;
 		this.rawAbsoluteTop = NaN;
-		this.measuredWidth = NaN;
-		this.measured = null;
 		this.extent = undefined;
 		this.currentStyle = getDefaultStyle();
-		this.result = createResult();
+		this.result = new LayoutResult();
 	}
 
 	// Replaced whole by a restyle or written in place, with invalidate()
@@ -1090,6 +1100,12 @@ export class LayoutNode {
 
 // Few nodes hold these, so the rest read them here.
 Object.assign(LayoutNode.prototype, {
+	measureFn: null,
+	measureSubject: null,
+	measuredWidth: NaN,
+	measured: null,
+	outOfFlowCount: 0,
+	floatCount: 0,
 	staticPositionFn: null,
 	containingArea: null,
 	cellBaselineShift: 0,
@@ -1404,36 +1420,16 @@ class LayoutStyle {
 		this.justifyContent = "flex-start";
 		this.alignContent = "stretch";
 		this.alignItems = "stretch";
-		this.alignSelf = "auto";
 		this.positionType = "relative";
-		this.flexWrap = "nowrap";
 		this.displayType = "flex";
 		this.translate = NO_TRANSLATION;
 
 		this.gap = {column: 0, row: 0};
 
-		this.justifyItems = "normal";
-		this.justifySelf = "auto";
-
-		this.gridTemplateColumns = EMPTY_TRACK_LIST;
-		this.gridTemplateRows = EMPTY_TRACK_LIST;
-		this.gridTemplateAreas = null;
-		this.gridAutoColumns = AUTO_TRACKS;
-		this.gridAutoRows = AUTO_TRACKS;
-
-		this.gridRowStart = AUTO_PLACEMENT;
-		this.gridRowEnd = AUTO_PLACEMENT;
-		this.gridColumnStart = AUTO_PLACEMENT;
-		this.gridColumnEnd = AUTO_PLACEMENT;
-
-		this.colSpan = 1;
-		this.rowSpan = 1;
-
 		this.floatType = "none";
 		this.clearType = "none";
 
 		this.flexGrow = NaN;
-		this.order = 0;
 		this.flexShrink = NaN;
 		this.flexBasis = AUTO_VALUE;
 
@@ -1456,8 +1452,6 @@ class LayoutStyle {
 			bottom: UNDEFINED_VALUE,
 		};
 		this.border = {left: 0, top: 0, right: 0, bottom: 0};
-		this.measuredEdgesRow = 0;
-		this.measuredEdgesColumn = 0;
 
 		this.width = AUTO_VALUE;
 		this.widthSizing = "none";
@@ -1466,11 +1460,34 @@ class LayoutStyle {
 		this.minHeight = UNDEFINED_VALUE;
 		this.maxWidth = UNDEFINED_VALUE;
 		this.maxHeight = UNDEFINED_VALUE;
-		this.aspectRatio = NaN;
 	}
 }
 
 interface LayoutStyle extends Style {}
+
+// Few styles change these, so the rest read them here.
+const RARE_STYLES = {
+	justifyItems: "normal",
+	justifySelf: "auto",
+	gridTemplateColumns: EMPTY_TRACK_LIST,
+	gridTemplateRows: EMPTY_TRACK_LIST,
+	gridTemplateAreas: null,
+	gridAutoColumns: AUTO_TRACKS,
+	gridAutoRows: AUTO_TRACKS,
+	gridRowStart: AUTO_PLACEMENT,
+	gridRowEnd: AUTO_PLACEMENT,
+	gridColumnStart: AUTO_PLACEMENT,
+	gridColumnEnd: AUTO_PLACEMENT,
+	colSpan: 1,
+	rowSpan: 1,
+	order: 0,
+	measuredEdgesRow: 0,
+	measuredEdgesColumn: 0,
+	aspectRatio: NaN,
+	alignSelf: "auto",
+	flexWrap: "nowrap",
+};
+Object.assign(LayoutStyle.prototype, RARE_STYLES);
 
 defineFlags(LayoutStyle.prototype, [
 	"clipsOverflow",
@@ -1555,28 +1572,32 @@ export function shareStyle(style: Style): Style {
 			}
 		}
 	}
-	Object.freeze(style);
-	rememberRecentRecord("style", style);
-	return style;
+	const shared = copyChanged(style);
+	Object.freeze(shared);
+	rememberRecentRecord("style", shared);
+	return shared;
+}
+
+// Copies a style without the rare fields that were set to their defaults.
+function copyChanged(style: Style): Style {
+	const copy = new LayoutStyle();
+	for (const key of Object.keys(style)) {
+		const name = key as keyof typeof RARE_STYLES;
+		if (!(key in RARE_STYLES && Object.is(style[name], RARE_STYLES[name]))) {
+			copy[name] = style[name] as never;
+		}
+	}
+	return copy;
 }
 
 function getDefaultStyle(): Style {
 	return DEFAULT_STYLE;
 }
 
-function createResult(): LayoutResult {
-	return {
-		left: 0,
-		top: 0,
-		width: NaN,
-		height: NaN,
-		margin: NO_EDGES,
-		padding: NO_EDGES,
-		computedFlexBasis: NaN,
-		automaticMinimumSize: NaN,
-		grid: null,
-		collapse: NO_COLLAPSE,
-	};
+function clearCollapse(result: LayoutResult): void {
+	if (result.collapse !== NO_COLLAPSE) {
+		result.collapse = NO_COLLAPSE;
+	}
 }
 
 function countFloats(start: LayoutNode, change: number): void {
@@ -3621,7 +3642,7 @@ function zeroLayout(node: LayoutNode): void {
 	node.result.width = 0;
 	node.result.height = 0;
 	node.result.computedFlexBasis = 0;
-	node.result.collapse = NO_COLLAPSE;
+	clearCollapse(node.result);
 	for (const child of node.children) {
 		zeroLayout(child);
 	}
@@ -8921,10 +8942,10 @@ function layoutNodeImpl(
 	resolveNodeMargins(node, ownerWidth);
 
 	// Only block layout writes this, so every other mode must clear it.
-	node.result.collapse = NO_COLLAPSE;
+	clearCollapse(node.result);
 
 	// A box that stopped being a grid container must stop reporting them.
-	if (node.style.displayType !== "grid") {
+	if (node.style.displayType !== "grid" && node.result.grid !== null) {
 		node.result.grid = null;
 	}
 

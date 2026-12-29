@@ -2124,7 +2124,7 @@ export class Box {
 	// walk. A walk would have to decide where the run ends, which the
 	// derivation already decided, from a node that may since have left the
 	// tree.
-	members: Node[];
+	declare members: Node[];
 
 	// Null until a derivation has run, which is not the same as none.
 	children: Box[] | null;
@@ -2132,7 +2132,7 @@ export class Box {
 	// The anonymous table each of a container's children falls in, for
 	// those that fall in one. The children stay in the container's list,
 	// in order, and their layout nodes hang from the table's.
-	tables: Map<Box, Box> | null;
+	declare tables: Map<Box, Box> | null;
 
 	// An inline broken around a block-level box lays out none of its own
 	// content. The fragments and the block between them are the container's
@@ -2143,39 +2143,31 @@ export class Box {
 	// correspond to the child nodes it was written with.
 	declare holdsFragments: boolean;
 	// The booleans above defineFlags holds, as bits.
-	flags: number;
+	declare flags: number;
 
 	// An anonymous box's own layout node. A principal box's lives in
 	// nodeMap. Use getOwnLayoutNode rather than either store.
-	layoutNode: LayoutNode | null;
+	declare layoutNode: LayoutNode | null;
 
 	// The element an anonymous box's layout node took its style from. Null
 	// while a text node heads the run.
-	styledFrom: Element | null;
+	declare styledFrom: Element | null;
 
 	// The root an atomic inline's own children lay out under. The run
 	// measures the box as one opaque unit, so only the box's own measurement
 	// can lay them out, relative to its content edge.
-	independentFormattingContext: LayoutNode | null;
+	declare independentFormattingContext: LayoutNode | null;
 
 	// The lines of the last PLACING measurement. A probe at another width
 	// never becomes what the painter sees.
-	fragments: Lines | null;
+	declare fragments: Lines | null;
 
 	constructor(kind: BoxKind, node: Node | null, parent: Box | null = null) {
-		this.parent = null;
-		this.members = NO_MEMBERS;
-		this.children = null;
-		this.heads = null;
-		this.tables = null;
-		this.flags = 0;
-		this.layoutNode = null;
-		this.styledFrom = null;
-		this.independentFormattingContext = null;
-		this.fragments = null;
 		this.kind = kind;
 		this.node = node;
 		this.parent = parent;
+		this.children = null;
+		this.heads = null;
 	}
 
 	// The node that opens the box, and so where its styles, if any, come
@@ -2188,6 +2180,17 @@ export class Box {
 		return this.parent!.node as Element;
 	}
 }
+
+// Few boxes of an element or text hold these, so the rest read them here.
+Object.assign(Box.prototype, {
+	members: NO_MEMBERS,
+	tables: null,
+	flags: 0,
+	layoutNode: null,
+	styledFrom: null,
+	independentFormattingContext: null,
+	fragments: null,
+});
 
 defineFlags(Box.prototype, ["broken", "holdsFragments"]);
 
@@ -2295,7 +2298,10 @@ function getContainerBox(layout: Layout, container: Element): Box {
 	for (let i = runCount; i < previous.length; i++) {
 		dropAnonymousBox(layout, previous[i]);
 	}
-	box.tables = wrapStrayTableParts(container, box, children);
+	const tables = wrapStrayTableParts(container, box, children);
+	if (tables !== box.tables) {
+		box.tables = tables;
+	}
 
 	// The walk flattens a dissolved element and never names it, so a box
 	// it held under an earlier display would outlive the change. A display:
@@ -2682,7 +2688,9 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 			if (!layoutNode) {
 				layoutNode = new LayoutNode(layout.cachePool);
 				entry.layoutNode = layoutNode;
-				entry.styledFrom = styledFrom;
+				if (styledFrom !== entry.styledFrom) {
+					entry.styledFrom = styledFrom;
+				}
 				if (styledFrom) {
 					styleLayoutNode(styledFrom, layoutNode, layout.positionedElements);
 				}
@@ -3371,7 +3379,9 @@ function dropContainerBoxes(layout: Layout, element: Element): void {
 		for (const table of new Set(box.tables?.values())) {
 			dropTableBox(table);
 		}
-		box.tables = null;
+		if (box.tables !== null) {
+			box.tables = null;
+		}
 		box.children = null;
 		box.heads = null;
 	}
@@ -3586,7 +3596,7 @@ function untrackNode(layout: Layout, domNode: Node): void {
 	// The lines are the product of the layout node that is being removed,
 	// and would describe a box that no longer exists.
 	const box = layout.boxes.get(domNode);
-	if (box) {
+	if (box?.fragments) {
 		box.fragments = null;
 	}
 	layout.nodeMap.delete(domNode);
@@ -10336,7 +10346,7 @@ function keepsInlineStyling(element: Element): boolean {
 		return false;
 	}
 	const probe = probeLayoutStyle(element);
-	const style = shareStyle(probe.style);
+	const {style} = probe;
 	const known = inlineStylings.get(element);
 	inlineStylings.set(element, {style, measureKey: probe.measureKey, display});
 	return known !== undefined &&
@@ -10352,7 +10362,7 @@ function probeLayoutStyle(element: Element): {
 } {
 	const style = createStyle();
 	styleLayoutNodeProperties(element, style, new Set());
-	return {style, measureKey: getTextStyle(element)};
+	return {style: shareStyle(style), measureKey: getTextStyle(element)};
 }
 
 function isSameValue(a: unknown, b: unknown): boolean {
