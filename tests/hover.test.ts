@@ -684,3 +684,19 @@ test("what a fixed bar or a dialog holds takes the press on a scrolled page", as
 	expect(pressed).toEqual(["b", "b", "plain", "placed"]);
 	termdom.dispose();
 });
+
+test("a wheel that scrolls nothing leaves the pointer's moves alone", async () => {
+	const {proc, termdom, document} = makeApp();
+	const rows = makeRows(document, 2);
+	await nextFrame(termdom);
+	const moves: Element[] = [];
+	document.addEventListener("mousemove", (event) => {
+		moves.push(event.target as Element);
+	});
+	await send(proc, wheel(2, 1) + motion(2, 1));
+	await nextFrame(termdom);
+	await send(proc, wheel(2, 1) + motion(2, 2));
+	await nextFrame(termdom);
+	expect(moves).toEqual(rows);
+	await termdom.dispose();
+});

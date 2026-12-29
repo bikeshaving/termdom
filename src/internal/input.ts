@@ -1007,8 +1007,9 @@ function deliverMouseReport(input: Input, {
 			requestRender(input.document);
 			return;
 		}
-		holdHover(input);
-		scrollByWheel(input, hit, wheelDeltaY);
+		if (scrollByWheel(input, hit, wheelDeltaY)) {
+			holdHover(input);
+		}
 		return;
 	}
 
@@ -1400,7 +1401,8 @@ function getScreenPoint(
 // top is a stop, as an editor's is; one that fits has nothing to scroll,
 // so the wheel goes to the terminal's scrollback. Fullscreen has no
 // document scroll to move, so a tick past every scroller does nothing.
-function scrollByWheel(input: Input, target: Element, deltaY: number): void {
+// Returns whether anything scrolled.
+function scrollByWheel(input: Input, target: Element, deltaY: number): boolean {
 	// Out through the frames the target is in: a box in the frame that can
 	// scroll, then the frame's own document, then on from the iframe in the
 	// document it is in, as a scroll chains past what cannot take it.
@@ -1416,7 +1418,7 @@ function scrollByWheel(input: Input, target: Element, deltaY: number): void {
 				"top",
 				scroller.scrollTop + pxFromCells(deltaY, true, target.ownerDocument),
 			);
-			return;
+			return true;
 		}
 		const framebuffer = _(getAttachedDocument(target)!).extra.framebuffer;
 		const before = framebuffer.scrollTop;
@@ -1424,7 +1426,7 @@ function scrollByWheel(input: Input, target: Element, deltaY: number): void {
 			scrollDocumentTo(target.ownerDocument, before + deltaY);
 		}
 		if (framebuffer.scrollTop !== before) {
-			return;
+			return true;
 		}
 		target = owner;
 	}
@@ -1435,14 +1437,16 @@ function scrollByWheel(input: Input, target: Element, deltaY: number): void {
 			"top",
 			scroller.scrollTop + pxFromCells(deltaY, true, input.document),
 		);
-		return;
+		return true;
 	}
+	const before = input.framebuffer.scrollTop;
 	if (
 		input.document.fullscreenElement === null &&
 		!isViewportLocked(input.document)
 	) {
-		scrollDocumentTo(input.document, input.framebuffer.scrollTop + deltaY);
+		scrollDocumentTo(input.document, before + deltaY);
 	}
+	return input.framebuffer.scrollTop !== before;
 }
 
 // A viewport whose overflow hides or clips its content scrolls for

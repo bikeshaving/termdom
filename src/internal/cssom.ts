@@ -14345,9 +14345,9 @@ function fileSiblingReads(
 	}
 }
 
-// Records sibling and :has() dependencies of @scope selectors. When an
-// element starts or stops being a scoping root or limit because of its
-// position or content, what the rule matches under it changes.
+// Records what the selectors of @scope depend on. When an element starts or
+// stops being a scoping root or limit, what the rule matches under it
+// changes.
 function fileScopeReads(
 	cascade: Cascade,
 	scopes: readonly CSSValues.ScopeCondition[],
@@ -14357,6 +14357,7 @@ function fileScopeReads(
 		for (const selector of [...roots ?? [], ...rootsInOuter, ...limits]) {
 			for (const complex of selector.list) {
 				fileHasRules(getScopeRules(cascade, scope), complex);
+				fileReachingSelector(cascade, complex);
 				if (complex.compounds.some((_compound, at) =>
 					readsSiblings(complex, at, getCompoundRead(complex, at)))) {
 					const index = getOrCreateSiblingRuleIndex(cascade, scope);
@@ -14664,11 +14665,17 @@ function indexReachingKeys(
 		}
 	}
 	// Anything a compound above the subject names, at any depth, can affect the
-	// subject.
+	// subject, and so can what the subject's arguments name on other elements,
+	// as in `.a:is(.dark *)`.
 	let reach: StateAnchor | null | undefined;
-	for (let i = 0; i < last; i++) {
+	for (let i = 0; i < count; i++) {
 		const read = reads[i];
-		for (const key of read.names) {
+		addInheritedReads(cascade, read);
+		const above = i < last;
+		if (!above && (read.bits & ARGUMENT_COMBINATOR) === 0) {
+			continue;
+		}
+		for (const key of above ? read.names : read.beyond) {
 			if (reach === undefined && !key.startsWith("#")) {
 				reach = subjectInherits || subject.anyElement
 					? null
@@ -14698,8 +14705,49 @@ function indexReachingKeys(
 				);
 			}
 		}
-		if (read.tested.some((name) => STATE_PSEUDO_CLASSES.has(name))) {
+		const states = above ? read.tested : read.away;
+		if (states.some((name) => STATE_PSEUDO_CLASSES.has(name))) {
 			cascade.summary.reachingStates = true;
+		}
+	}
+}
+
+// :lang() and :dir() read attributes of the elements above.
+function addInheritedReads(cascade: Cascade, read: NamesRead): void {
+	for (const name of ["lang", "dir"]) {
+		if (read.tested.includes(name)) {
+			cascade.summary.reachingAttributes.add(name);
+			cascade.summary.attributesBeyondPaint.add(name);
+		}
+	}
+}
+
+// Records that a change to anything the selector names can restyle whatever
+// is under the changed element.
+function fileReachingSelector(
+	cascade: Cascade,
+	complex: CompiledComplex,
+): void {
+	const {summary} = cascade;
+	for (let at = 0; at < complex.compounds.length; at++) {
+		const read = getCompoundRead(complex, at);
+		addInheritedReads(cascade, read);
+		for (const key of read.names) {
+			const name = key.slice(1);
+			if (key.startsWith(".")) {
+				summary.reachingClasses.add(name);
+				summary.classSubjects.set(name, null);
+				summary.classesBeyondPaint.add(name);
+			} else if (key.startsWith("#")) {
+				summary.reachingIds.add(name);
+				summary.idsBeyondPaint.add(name);
+			} else {
+				summary.reachingAttributes.add(name.slice(0, -1));
+				summary.attributesBeyondPaint.add(name.slice(0, -1));
+			}
+		}
+		if (read.tested.some((name) => STATE_PSEUDO_CLASSES.has(name))) {
+			summary.reachingStates = true;
 		}
 	}
 }
@@ -14711,6 +14759,7 @@ function indexReachingKeys(
 interface CompoundRead extends NamesRead {
 	outside: string[];
 	away: string[];
+	beyond: string[];
 	bits: number;
 	own: number;
 }
@@ -14720,7 +14769,7 @@ function getCompoundRead(
 	index: number,
 ): CompoundRead {
 	const compound = complex.compounds[index];
-	const {names, tested, outside, away, bits} = copySiblingPlaces(
+	const {names, tested, outside, away, beyond, bits} = copySiblingPlaces(
 		getSiblingPlaces(compound),
 	);
 	const read: CompoundRead = {
@@ -14728,6 +14777,7 @@ function getCompoundRead(
 		tested,
 		outside,
 		away,
+		beyond,
 		bits,
 		own: countOwnKeys(compound),
 	};
@@ -14739,6 +14789,7 @@ function getCompoundRead(
 		tested.push(...asked.tested);
 		outside.push(...asked.outside);
 		away.push(...asked.away);
+		beyond.push(...asked.beyond);
 		read.bits |= asked.bits;
 	}
 	return read;
