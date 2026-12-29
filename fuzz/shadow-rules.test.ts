@@ -10,7 +10,8 @@
  * Pages are drawn between some rounds, where the engine checks its
  * layout and repaint against ones made from nothing too.
  *
- * CI runs a few cases. `DEEP=1` runs the full set.
+ * CI runs a few cases. `DEEP=1` runs the full set, and `SHARD=1/4` a
+ * quarter of it.
  */
 import {expect, test} from "@b9g/libuild/test";
 
@@ -433,8 +434,9 @@ async function freshFrom(dom: TermDOM, adopted: Adopted): Promise<TermDOM> {
 	return fresh;
 }
 
+const [SHARD, SHARDS] = (process.env.SHARD ?? "1/1").split("/").map(Number);
 const SEEDS = Array.from({length: DEEP ? 80 : 4}, (_, index) => 500 +
-	index * 13);
+	index * 13).filter((_, index) => index % SHARDS === SHARD - 1);
 
 for (const seed of SEEDS) {
 	test(`shadow trees over random edits style as a fresh page, seed ${seed}`, async () => {
