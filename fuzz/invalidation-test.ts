@@ -3,19 +3,17 @@
  * against a document built fresh after every change. The generator, the
  * runner and the shrinker are in invalidation.ts.
  *
- * With no environment set, a few seeds run in each of the three modes:
+ * Each of the three modes has a test file, so they can run side by side:
  * whole sheets, sheets of one rule, and sheets and inline styles that
- * mostly set what an element passes down, less the seeds listed as open
- * below.
+ * mostly set what an element passes down. With no environment set, a few
+ * seeds run, less the seeds listed as open below.
  * `SCAN=500` runs that many seeds from `FROM` (1 by default), less the open
- * ones, and stops after `WANT` failures (3 by default),
- * `SEEDS=12,40` runs a chosen few, and `MODE=whole`, `MODE=solo` or
- * `MODE=inherited` keeps to one mode, as `SOLO=0` and `SOLO=1` do to the
- * first two. A failure is shrunk, within `SHRINK` runs (300 by default), and
+ * ones, and stops after `WANT` failures (3 by default), and
+ * `SEEDS=12,40` runs a chosen few. A failure is shrunk, within `SHRINK` runs (300 by default), and
  * reported as markup and steps, and written with its seed to `FUZZ_REPORT`,
  * a directory, when that is set.
  *
- *   SCAN=500 node node_modules/@b9g/libuild/cli.js test -p node fuzz/invalidation.test.ts
+ *   SCAN=500 node node_modules/@b9g/libuild/cli.js test -p node fuzz/invalidation-whole.test.ts
  */
 import {mkdirSync, writeFileSync} from "fs";
 
@@ -49,14 +47,9 @@ const NAMES: Record<Mode, string> = {
 	inherited: "a change restyles what an element passes down",
 };
 const DEFAULT = Array.from({length: 16}, (_, index) => 1 + index);
-const MODES: Mode[] = process.env.MODE !== undefined
-	? [process.env.MODE as Mode]
-	: process.env.SOLO === undefined
-		? ["whole", "solo", "inherited"]
-		: [process.env.SOLO === "1" ? "solo" : "whole"];
 const REPORT = process.env.FUZZ_REPORT;
 
-for (const mode of MODES) {
+export function testInvalidation(mode: Mode): void {
 	const solo = mode === "solo";
 	test(
 		NAMES[mode],
@@ -84,7 +77,7 @@ for (const mode of MODES) {
 				if (REPORT) {
 					mkdirSync(REPORT, {recursive: true});
 					writeFileSync(
-						`${REPORT}/invalidation${mode === "whole" ? "" : `-${mode}`}.txt`,
+						`${REPORT}/invalidation-${mode}.txt`,
 						reports.join("\n"),
 					);
 				}
