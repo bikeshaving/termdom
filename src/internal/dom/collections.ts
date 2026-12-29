@@ -595,11 +595,13 @@ export function createStaticNodeList(nodes: Node[]): NodeList {
 // Keyed by kind and name, so identity is stable across calls. Document
 // collections use their bare kind, which has no colon; the other keys
 // start with a prefix and a colon.
-export function getCollectionCache(node: Node): Map<string, HTMLCollection> {
+export function getCollectionCache(
+	node: Node,
+): Record<string, HTMLCollection | undefined> {
 	const slots = _(node);
 	let cache = slots.collectionCaches;
 	if (cache === undefined) {
-		cache = new Map();
+		cache = Object.create(null) as Record<string, HTMLCollection>;
 		slots.collectionCaches = cache;
 	}
 	return cache;
@@ -716,7 +718,7 @@ export function createTagNameCollection(
 ): HTMLCollection {
 	const cache = getCollectionCache(root);
 	const key = `tag:${qualifiedName}`;
-	let collection = cache.get(key);
+	let collection = cache[key];
 	if (collection === undefined) {
 		const lowered = toASCIILowercase(qualifiedName);
 		collection = createMatchingHTMLCollection(root, null, (element) => {
@@ -732,7 +734,7 @@ export function createTagNameCollection(
 				: name === qualifiedName;
 		});
 		ensureList(collection);
-		cache.set(key, collection);
+		cache[key] = collection;
 	}
 	return collection;
 }
@@ -745,7 +747,7 @@ export function createTagNameNSCollection(
 	const ns = namespace === "" || namespace == null ? null : String(namespace);
 	const cache = getCollectionCache(root);
 	const key = `tagns:${ns}:${localName}`;
-	let collection = cache.get(key);
+	let collection = cache[key];
 	if (collection === undefined) {
 		collection = createMatchingHTMLCollection(
 			root,
@@ -755,7 +757,7 @@ export function createTagNameNSCollection(
 				(localName === "*" || _(element).localName === localName),
 		);
 		ensureList(collection);
-		cache.set(key, collection);
+		cache[key] = collection;
 	}
 	return collection;
 }
