@@ -68,8 +68,8 @@ function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
 		buckets.pseudoKeyed,
 		buckets.pseudoTagged,
 	]) {
-		for (const positions of filed.values()) {
-			move(positions);
+		for (const key in filed) {
+			move(filed[key]!);
 		}
 	}
 }
@@ -79,9 +79,10 @@ export function getScopedRule(
 	tree: TreeRules,
 	rule: ParsedCSSRule,
 ): ParsedCSSRule {
-	let scoped = tree.scoped.get(rule);
+	let scoped = tree.scoped?.get(rule);
 	if (scoped === undefined) {
-		tree.scoped.set(rule, (scoped = {...rule, scope: tree.root, id: 0}));
+		scoped = {...rule, scope: tree.root, id: 0};
+		(tree.scoped ??= new Map()).set(rule, scoped);
 	}
 	return scoped;
 }
@@ -174,11 +175,11 @@ export function addElementKey(keys: ElementKeys, key: string): void {
 
 function createRuleBuckets(): RuleBuckets {
 	return {
-		keyed: new Map(),
-		tagged: new Map(),
+		keyed: Object.create(null),
+		tagged: Object.create(null),
 		unkeyedPositions: [],
-		pseudoKeyed: new Map(),
-		pseudoTagged: new Map(),
+		pseudoKeyed: Object.create(null),
+		pseudoTagged: Object.create(null),
 		pseudoUnkeyedPositions: [],
 	};
 }
@@ -423,9 +424,9 @@ function fileRule(
 		}
 		const tagged = pseudo ? filed.pseudoTagged : filed.tagged;
 		for (const tag of tags) {
-			const bucket = tagged.get(tag);
+			const bucket = tagged[tag];
 			if (bucket === undefined) {
-				tagged.set(tag, [position]);
+				tagged[tag] = [position];
 			} else if (bucket.at(-1) !== position) {
 				bucket.push(position);
 			}
@@ -435,9 +436,9 @@ function fileRule(
 	const buckets = subjectKey === undefined
 		? pseudo ? filed.pseudoTagged : filed.tagged
 		: pseudo ? filed.pseudoKeyed : filed.keyed;
-	const bucket = buckets.get(key);
+	const bucket = buckets[key];
 	if (bucket === undefined) {
-		buckets.set(key, [position]);
+		buckets[key] = [position];
 	} else {
 		bucket.push(position);
 	}
@@ -677,17 +678,17 @@ function findCandidates(
 function getCandidateKey(
 	element: Element,
 	quirks: boolean,
-	keyed: Map<string, number[]>,
+	keyed: Record<string, number[] | undefined>,
 ): string {
 	const ownId = getIdValue(element);
 	const id = quirks && ownId !== null ? toASCIILowercase(ownId) : ownId;
 	let key = getLocalName(element);
-	if (id !== null && keyed.has(`#${id}`)) {
+	if (id !== null && keyed[`#${id}`] !== undefined) {
 		key += ` #${id}`;
 	}
 	for (const name of getClassTokens(element)) {
 		const token = `.${quirks ? toASCIILowercase(name) : name}`;
-		if (keyed.has(token)) {
+		if (keyed[token] !== undefined) {
 			key += ` ${token}`;
 		}
 	}
@@ -695,7 +696,7 @@ function getCandidateKey(
 	for (let index = 0; index < attributes.length; index++) {
 		const attribute = attributes[index];
 		const token = getAttributeKey(attribute.localName);
-		if (keyed.has(token)) {
+		if (keyed[token] !== undefined) {
 			key += ` ${token}`;
 		}
 	}
@@ -727,8 +728,8 @@ function addCandidatePositions(
 	reach: RuleReach,
 	rules: readonly ParsedCSSRule[],
 	unkeyed: readonly number[],
-	tagged: Map<string, number[]>,
-	keyed: Map<string, number[]>,
+	tagged: Record<string, number[] | undefined>,
+	keyed: Record<string, number[] | undefined>,
 ): void {
 	for (const position of unkeyed) {
 		const reached = rules[position].reach;
@@ -745,32 +746,32 @@ function addCandidatePositions(
 	const tag = getLocalName(element);
 	const lower = toASCIILowercase(tag);
 	for (const name of lower === tag ? [tag] : [tag, lower]) {
-		for (const position of tagged.get(name) ?? []) {
+		for (const position of tagged[name] ?? []) {
 			positions.add(position);
 		}
 	}
 	const ownId = getIdValue(element);
 	if (ownId !== null) {
 		const id = quirks ? toASCIILowercase(ownId) : ownId;
-		for (const position of keyed.get(`#${id}`) ?? []) {
+		for (const position of keyed[`#${id}`] ?? []) {
 			positions.add(position);
 		}
 	}
 	for (const name of getClassTokens(element)) {
 		const token = quirks ? toASCIILowercase(name) : name;
-		for (const position of keyed.get(`.${token}`) ?? []) {
+		for (const position of keyed[`.${token}`] ?? []) {
 			positions.add(position);
 		}
 	}
 	for (const attribute of getAttributeList(element)) {
 		for (
-			const position of keyed.get(getAttributeKey(attribute.localName)) ?? []
+			const position of keyed[getAttributeKey(attribute.localName)] ?? []
 		) {
 			positions.add(position);
 		}
 	}
 	if (isDocumentElement(element)) {
-		for (const position of keyed.get(":root") ?? []) {
+		for (const position of keyed[":root"] ?? []) {
 			positions.add(position);
 		}
 	}

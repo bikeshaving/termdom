@@ -3050,7 +3050,7 @@ function moveNode(node: Node, newParent: Node, child: Node | null): void {
 			}
 			const element = descendant as Element;
 			const definition = _(element).definition;
-			if (definition?.lifecycleCallbacks.get("connectedMoveCallback")) {
+			if (definition?.lifecycleCallbacks["connectedMoveCallback"]) {
 				enqueueCallbackReaction(element, "connectedMoveCallback", []);
 			} else {
 				enqueueCallbackReaction(element, "disconnectedCallback", []);
@@ -5052,7 +5052,7 @@ export interface ElementSlots extends NodeSlots {
 	// the node is removed.
 	formerSlot: HTMLSlotElement | null;
 	reactionQueue: Reaction[] | null;
-	pseudoElements: Map<string, Element> | null;
+	pseudoElements: Record<string, Element> | null;
 	pseudoHost: Element | null;
 	pseudoName: string | null;
 	qualifiedName: string;
@@ -7850,7 +7850,7 @@ interface CustomElementDefinition {
 	localName: string;
 	constructor: CustomElementConstructor;
 	observedAttributes: Set<string>;
-	lifecycleCallbacks: Map<string, ((...args: unknown[]) => void) | null>;
+	lifecycleCallbacks: Record<string, ((...args: unknown[]) => void) | null>;
 	constructionStack: Array<Element | typeof alreadyConstructed>;
 	formAssociated: boolean;
 	disableInternals: boolean;
@@ -7909,7 +7909,7 @@ function enqueueCallbackReaction(
 	if (definition === null) {
 		return;
 	}
-	const callback = definition.lifecycleCallbacks.get(callbackName) ?? null;
+	const callback = definition.lifecycleCallbacks[callbackName] ?? null;
 	if (callback === null) {
 		return;
 	}
@@ -8112,10 +8112,10 @@ export class CustomElementRegistry {
 		let formAssociated: boolean;
 		let disableInternals = false;
 		let disableShadow = false;
-		const lifecycleCallbacks = new Map<
+		const lifecycleCallbacks = Object.create(null) as Record<
 			string,
 			((...args: unknown[]) => void) | null
-		>();
+		>;
 		try {
 			const source = constructor as unknown as Record<string, unknown>;
 			const prototype = source.prototype;
@@ -8127,12 +8127,12 @@ export class CustomElementRegistry {
 			}
 			const proto = prototype as Record<string, unknown>;
 			for (const callbackName of LIFECYCLE_CALLBACK_NAMES) {
-				lifecycleCallbacks.set(
+				lifecycleCallbacks[callbackName] = toCallback(
+					proto[callbackName],
 					callbackName,
-					toCallback(proto[callbackName], callbackName),
 				);
 			}
-			if (lifecycleCallbacks.get("attributeChangedCallback") !== null) {
+			if (lifecycleCallbacks["attributeChangedCallback"] !== null) {
 				const observed = source.observedAttributes;
 				if (observed !== undefined) {
 					observedAttributes = toStringSequenceStrict(
@@ -8150,9 +8150,9 @@ export class CustomElementRegistry {
 			formAssociated = Boolean(source.formAssociated);
 			if (formAssociated) {
 				for (const callbackName of FORM_CALLBACK_NAMES) {
-					lifecycleCallbacks.set(
+					lifecycleCallbacks[callbackName] = toCallback(
+						proto[callbackName],
 						callbackName,
-						toCallback(proto[callbackName], callbackName),
 					);
 				}
 			}
@@ -20933,12 +20933,12 @@ export function pseudoElement<T>(
 	name: string,
 ): T | null {
 	const slots = _((host as Element)).pseudoElements;
-	return slots == null ? null : ((slots.get(name) as T) ?? null);
+	return slots == null ? null : ((slots[name] as T) ?? null);
 }
 
 export function pseudoElementCount(host: globalThis.Element): number {
 	const slots = _((host as Element)).pseudoElements;
-	return slots == null ? 0 : slots.size;
+	return slots == null ? 0 : Object.keys(slots).length;
 }
 
 /** Whether `ancestor` is a shadow-including inclusive ancestor of `node`. */
@@ -20983,15 +20983,15 @@ export function ensurePseudoElement<T>(
 	const hostSlots = _(host);
 	let slots = hostSlots.pseudoElements;
 	if (slots === null) {
-		slots = new Map<string, Element>();
+		slots = Object.create(null) as Record<string, Element>;
 		hostSlots.pseudoElements = slots;
 	}
-	let element = slots.get(name);
+	let element: Element | undefined = slots[name];
 	if (element === undefined) {
 		element = createElementInternal(hostSlots.document, name, HTML_NAMESPACE);
 		_(element).pseudoHost = host;
 		_(element).pseudoName = name;
-		slots.set(name, element);
+		slots[name] = element;
 	}
 	return element as T;
 }
@@ -21000,7 +21000,10 @@ export function dropPseudoElement(
 	host: globalThis.Element,
 	name: string,
 ): void {
-	_((host as Element)).pseudoElements?.delete(name);
+	const slots = _((host as Element)).pseudoElements;
+	if (slots !== null) {
+		delete slots[name];
+	}
 }
 
 // The flat tree: the tree the renderer draws, of which the DOM
@@ -21267,7 +21270,7 @@ export function flowNext(
 
 function getPseudoSlot(element: Element, name: string): Element | null {
 	const slots = _(element).pseudoElements;
-	return slots === null ? null : (slots.get(name) ?? null);
+	return slots?.[name] ?? null;
 }
 
 function flatFirstChild(node: Node): Node | null {
@@ -21278,11 +21281,11 @@ function flatFirstChild(node: Node): Node | null {
 	const slots = _(element).pseudoElements;
 	if (slots !== null) {
 		// ::marker precedes ::before, and both precede the element's content.
-		const marker = slots.get("::marker");
+		const marker: Element | undefined = slots["::marker"];
 		if (marker !== undefined) {
 			return marker;
 		}
-		const before = slots.get("::before");
+		const before: Element | undefined = slots["::before"];
 		if (before !== undefined) {
 			return before;
 		}
@@ -21293,7 +21296,7 @@ function flatFirstChild(node: Node): Node | null {
 	}
 	// An element with no children still renders its ::after. flatNextSibling
 	// only reaches ::after from a last child, so return it here.
-	return slots === null ? null : (slots.get("::after") ?? null);
+	return slots?.["::after"] ?? null;
 }
 
 // Returns the first flat tree child, ignoring pseudo-elements. For a shadow
