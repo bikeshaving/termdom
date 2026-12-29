@@ -1097,9 +1097,8 @@ function assignDeclarations(
 defineSteps(CSSGroupingRule, {rules: null, ruleList: null});
 
 interface CSSStyleRuleSlots extends CSSGroupingRuleSlots {
-	// Null once written out as text, which is all that reads them.
-	selectors: CSSTree.SelectorNode | null;
-	selectorText: string | null;
+	// Text once it has been read as text, which is all that reads it.
+	selector: CSSTree.SelectorNode | string;
 	// Null once the cascade has its block, unless the page has read it. The
 	// block can make it again.
 	style: CSSStyleDeclaration | null;
@@ -1121,7 +1120,7 @@ export class CSSStyleRule extends CSSGroupingRule {
 	) {
 		super(parentStyleSheet, parentRule, build);
 		const slots = _(this);
-		slots.selectors = selectors;
+		slots.selector = selectors;
 		slots.style = new CSSStyleProperties({parentRule: this});
 		if (typeof block === "string") {
 			slots.style.cssText = block;
@@ -1139,14 +1138,13 @@ export class CSSStyleRule extends CSSGroupingRule {
 	// finishes.
 	get selectorText(): string {
 		const slots = _(this);
-		if (slots.selectors !== null) {
-			slots.selectorText = serializeSelectorList(
-				slots.selectors,
+		if (typeof slots.selector !== "string") {
+			slots.selector = serializeSelectorList(
+				slots.selector,
 				getSheetNamespaces(this.parentStyleSheet),
 			);
-			slots.selectors = null;
 		}
-		return slots.selectorText!;
+		return slots.selector;
 	}
 
 	/** A selector that does not parse leaves the rule unchanged. */
@@ -1155,9 +1153,7 @@ export class CSSStyleRule extends CSSGroupingRule {
 		if (!selectors) {
 			return;
 		}
-		const slots = _(this);
-		slots.selectors = selectors;
-		slots.selectorText = null;
+		_(this).selector = selectors;
 		notifyRule(this);
 	}
 
@@ -1190,8 +1186,7 @@ class CSSStyleRuleRecord {
 	constructor() {
 		this.parentRule = null;
 		this.parentStyleSheet = null;
-		this.selectorText = null;
-		this.selectors = null;
+		this.selector = "";
 		this.block = null;
 		this.style = null;
 	}
