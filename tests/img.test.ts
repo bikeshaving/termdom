@@ -1649,12 +1649,16 @@ test("a picture's images choose again when a source they could choose comes or g
 });
 
 test("an image shown at two sizes is scaled once for each, not on every paint", async () => {
-	const {dom, document, terminal} = await mount(
+	const {dom, document} = await mount(
 		`<img src="${BANDS}"><img src="${BANDS}" style="width: 4ch; height: 4lh">`,
 	);
 	await Promise.all(Array.from(document.images, loaded));
 	await nextFrame(dom);
-	expect(rowText(terminal, 3).length).toBe(6);
+	const widths = Array.from(
+		document.images,
+		(image) => image.getBoundingClientRect().width,
+	);
+	expect(widths).toEqual([2, 4]);
 	const before = getSamplings();
 	for (const color of ["red", "green", "blue"]) {
 		document.body.style.background = color;
