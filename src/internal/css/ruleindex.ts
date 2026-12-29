@@ -106,6 +106,7 @@ function getSheetFiling(
 			buckets,
 			ancestorBits,
 			copied: sheet.rules.some(({reach}) => reach === "beyond"),
+			slotted: sheet.rules.some(({reach}) => reach === "slotted"),
 			quirks,
 		};
 	}
@@ -520,10 +521,14 @@ export function getIdValue(element: Element): string | null {
 
 // Returns the rules that could match the element, in cascade order. If a host
 // is given, includes the pseudo-element rules that could match through it.
+// `treesNamed` is for judging what a changed rule restyles: ::slotted() rules
+// are listed for the elements in their own tree too, whose slots they select,
+// and each names its tree.
 export function getCandidateRules(
 	cascade: Cascade,
 	element: Element | null,
 	host: Element | null = null,
+	treesNamed = false,
 ): CandidateRules {
 	const subject = (element ?? host)!;
 	const quirks = subject.ownerDocument?.compatMode === "BackCompat";
@@ -572,7 +577,7 @@ export function getCandidateRules(
 			add(getShadowRoot(element), "host", null);
 			add(
 				element.parentElement && getShadowRoot(element.parentElement),
-				"beyond",
+				"slotted",
 				null,
 			);
 		} else {
@@ -590,8 +595,8 @@ export function getCandidateRules(
 	} of sources) {
 		if (filing !== null) {
 			key += `@${filing.id} ${reach}/${hostReach} `;
-			if (filing.copied) {
-				key += `#${tree!.serial} `;
+			if (filing.copied || (treesNamed && filing.slotted)) {
+				key += `${treesNamed ? "*" : ""}#${tree!.serial} `;
 			}
 		}
 		if (element !== null && reach === "own") {
@@ -610,7 +615,7 @@ export function getCandidateRules(
 	}
 	let candidates = index.candidates.get(key);
 	if (candidates === undefined) {
-		candidates = findCandidates(sources, element, host, quirks);
+		candidates = findCandidates(sources, element, host, quirks, treesNamed);
 		if (index.candidates.size < MAX_CANDIDATE_LISTS) {
 			index.candidates.set(key, candidates);
 		}
@@ -623,6 +628,7 @@ function findCandidates(
 	element: Element | null,
 	host: Element | null,
 	quirks: boolean,
+	treesNamed: boolean,
 ): CandidateRules {
 	const found: Array<{
 		rule: ParsedCSSRule;
@@ -642,6 +648,7 @@ function findCandidates(
 				buckets.unkeyedPositions,
 				buckets.tagged,
 				buckets.keyed,
+				treesNamed,
 			);
 		}
 		if (host !== null && hostReach !== null) {
@@ -659,7 +666,11 @@ function findCandidates(
 		for (const position of Int32Array.from(at).sort()) {
 			const rule = rules[position];
 			found.push({
-				rule: rule.reach === "beyond" ? getScopedRule(tree!, rule) : rule,
+				rule:
+					rule.reach === "beyond" ||
+						(treesNamed && rule.reach === "slotted")
+						? getScopedRule(tree!, rule)
+						: rule,
 				bits: source.ancestorBits[position],
 				serial: tree === null ? 0 : tree.serial,
 			});
@@ -734,10 +745,16 @@ function addCandidatePositions(
 	unkeyed: readonly number[],
 	tagged: Record<string, number[] | undefined>,
 	keyed: Record<string, number[] | undefined>,
+	slotted = false,
 ): void {
 	for (const position of unkeyed) {
 		const reached = rules[position].reach;
-		if (reached === null || reached === "beyond" || reached === reach) {
+		if (
+			reached === null ||
+			reached === "beyond" ||
+			reached === reach ||
+			(slotted && reached === "slotted")
+		) {
 			positions.add(position);
 		}
 	}
