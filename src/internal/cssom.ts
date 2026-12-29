@@ -72,7 +72,6 @@ import {
 	getScopedRule,
 	isOfPart,
 	isOfSlotted,
-	narrowings,
 	reachesHost,
 	type RuleIndex,
 	shiftRuleIndex,
@@ -7951,7 +7950,6 @@ function dropScopedRules(
 	const index = cascade.ruleIndex;
 	if (index !== null) {
 		index.candidates = new Map();
-		index.orders = new Map();
 	}
 }
 
@@ -7991,6 +7989,8 @@ export interface SheetFiling {
 	id: number;
 	buckets: RuleBuckets;
 	ancestorBits: Array<Uint32Array | undefined>;
+	// Whether any of the rules is copied for each tree.
+	copied: boolean;
 	quirks: boolean;
 }
 
@@ -15428,14 +15428,6 @@ export interface RuleBuckets {
 // Farther from any element than any scoping root can be.
 const UNSCOPED = Number.MAX_SAFE_INTEGER;
 
-// The subset of a candidate list that passes a test, as positions in the
-// list. It is shared by all lists with the same order, such as those of trees
-// with the same sheets.
-export interface Narrowing {
-	at?: Int32Array;
-	byName?: Map<string, Narrowing>;
-}
-
 // The rules an element could match, in cascade order, with the ancestor
 // bits of each.
 export interface CandidateRules {
@@ -17361,21 +17353,7 @@ function narrowCandidates(
 	}
 	let kept = byName.get(name);
 	if (kept === undefined) {
-		const shared: Narrowing = narrowings.get(candidates) ?? {};
-		let narrowed = shared.byName?.get(name);
-		if (narrowed === undefined) {
-			const at: number[] = [];
-			for (let index = 0; index < candidates.length; index++) {
-				if (keep(candidates[index])) {
-					at.push(index);
-				}
-			}
-			narrowed = {at: Int32Array.from(at)};
-			(shared.byName ??= new Map()).set(name, narrowed);
-		}
-		kept = Array.from(narrowed.at!, (index) => candidates[index]);
-		byName.set(name, kept);
-		narrowings.set(kept, narrowed);
+		byName.set(name, (kept = candidates.filter(keep)));
 	}
 	return kept;
 }
@@ -17395,32 +17373,8 @@ function getPseudoCandidates(
 	}
 	if (!byName.has("")) {
 		byName.set("", candidates);
-		// File the types in the shared narrowing. The "" entry marks them as
-		// filed.
-		const shared: Narrowing = narrowings.get(candidates) ?? {};
-		const types = (shared.byName ??= new Map<string, Narrowing>());
-		if (!types.has("")) {
-			types.set("", {});
-			const at = new Map<string, number[]>();
-			for (let index = 0; index < candidates.length; index++) {
-				const type = getPseudoElement(candidates[index])!;
-				const positions = at.get(type);
-				if (positions === undefined) {
-					at.set(type, [index]);
-				} else {
-					positions.push(index);
-				}
-			}
-			for (const [type, positions] of at) {
-				types.set(type, {at: Int32Array.from(positions)});
-			}
-		}
-		for (const [type, narrowed] of types) {
-			if (type !== "" && type.startsWith("::")) {
-				const kept = Array.from(narrowed.at!, (index) => candidates[index]);
-				byName.set(type, kept);
-				narrowings.set(kept, narrowed);
-			}
+		for (const rule of candidates) {
+			addToType(byName, rule);
 		}
 	}
 	return byName;

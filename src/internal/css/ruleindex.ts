@@ -7,7 +7,6 @@ import type {
 	CandidateRules,
 	Cascade,
 	ElementKeys,
-	Narrowing,
 	ParsedCSSRule,
 	RequiredKeys,
 	RuleBuckets,
@@ -97,7 +96,13 @@ function getSheetFiling(
 		const buckets = createRuleBuckets();
 		const ancestorBits = sheet.rules.map((rule, position) =>
 			fileRule(buckets, quirks, position, rule));
-		sheet.filing = {id: ++cascade.sheetsFiled, buckets, ancestorBits, quirks};
+		sheet.filing = {
+			id: ++cascade.sheetsFiled,
+			buckets,
+			ancestorBits,
+			copied: sheet.rules.some(({reach}) => reach === "beyond"),
+			quirks,
+		};
 	}
 	return sheet.filing;
 }
@@ -196,36 +201,20 @@ export interface RuleIndex extends RuleBuckets {
 	// Candidates keyed by the element's name, id and classes. Similar elements,
 	// such as an editor's lines, share a list.
 	candidates: Map<string, CandidateRules>;
-	// The order of candidates that include a rule copied for its tree, keyed by
-	// rule index instead of by tree, so trees with the same sheets share it.
-	orders: Map<string, CandidateOrder>;
-}
-
-// The candidates in cascade order. Each has the list it comes from (0 for the
-// document, then one per tree) and its position in that list.
-interface CandidateOrder extends Narrowing {
-	lists: Uint16Array;
-	positions: Int32Array;
-	// Whether any of them names its tree.
-	named: boolean;
 }
 
 // A list of rules that can reach an element, and which of them do: those that
 // reach the element itself, and those that reach it through its host.
 interface RuleSource {
-	// The id of the sheet's filing, or 0 for the document's rules.
-	id: number;
 	rules: readonly ParsedCSSRule[];
 	buckets: RuleBuckets;
 	ancestorBits: ReadonlyArray<Uint32Array | undefined>;
-	// Null for the document's rules.
+	// Both null for the document's rules.
+	filing: SheetFiling | null;
 	tree: TreeRules | null;
 	element: RuleReach | null;
 	host: RuleReach | null;
 }
-
-// The narrowing shared by each candidate list.
-export const narrowings = new WeakMap<readonly ParsedCSSRule[], Narrowing>();
 
 function addRead(reads: CandidateReads, place: ReadPlace, read: string): void {
 	if (place === "self") {
@@ -478,7 +467,6 @@ export function shiftRuleIndex(
 		bits[moved[position]] = index.ancestorBits[position];
 	}
 	index.candidates = new Map();
-	index.orders = new Map();
 	index.rules = merged;
 	index.length = merged.length;
 	index.ancestorBits = bits;
@@ -506,7 +494,6 @@ function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 		quirks,
 		ancestorBits: [],
 		candidates: new Map(),
-		orders: new Map(),
 	};
 	for (let position = 0; position < rules.length; position++) {
 		index.ancestorBits.push(fileRule(index, quirks, position, rules[position]));
@@ -538,7 +525,7 @@ export function getCandidateRules(
 	const index = getRuleIndex(cascade, quirks);
 	const sources: RuleSource[] = [
 		{
-			id: 0,
+			filing: null,
 			rules: index.rules,
 			buckets: index,
 			ancestorBits: index.ancestorBits,
@@ -562,16 +549,12 @@ export function getCandidateRules(
 				return;
 			}
 			for (const sheet of tree.kept.sheets) {
-				const {id, buckets, ancestorBits} = getSheetFiling(
-					cascade,
-					sheet,
-					quirks,
-				);
+				const filing = getSheetFiling(cascade, sheet, quirks);
 				sources.push({
-					id,
 					rules: sheet.rules,
-					buckets,
-					ancestorBits,
+					buckets: filing.buckets,
+					ancestorBits: filing.ancestorBits,
+					filing,
 					tree,
 					element: elementReach,
 					host: hostReach,
@@ -592,16 +575,25 @@ export function getCandidateRules(
 		}
 		add(host?.getRootNode(), null, "own");
 	}
-	let shape = "";
-	for (const {id, buckets, element: reach, host: hostReach} of sources) {
-		if (id > 0) {
-			shape += `@${id} ${reach}/${hostReach} `;
+	let key = "";
+	for (const {
+		filing,
+		buckets,
+		tree,
+		element: reach,
+		host: hostReach,
+	} of sources) {
+		if (filing !== null) {
+			key += `@${filing.id} ${reach}/${hostReach} `;
+			if (filing.copied) {
+				key += `#${tree!.serial} `;
+			}
 		}
 		if (element !== null && reach === "own") {
-			shape += getCandidateKey(element, quirks, buckets.keyed);
+			key += getCandidateKey(element, quirks, buckets.keyed);
 		}
 		if (host !== null && hostReach === "own") {
-			shape += ` ::${getCandidateKey(host, quirks, buckets.pseudoKeyed)} `;
+			key += ` ::${getCandidateKey(host, quirks, buckets.pseudoKeyed)} `;
 		}
 	}
 	// The order of the trees breaks ties between rules, so it is part of the
@@ -609,70 +601,35 @@ export function getCandidateRules(
 	for (let at = 2; at < sources.length; at++) {
 		const before = sources[at - 1].tree!.serial;
 		const serial = sources[at].tree!.serial;
-		shape += before < serial ? "<" : before > serial ? ">" : "";
+		key += before < serial ? "<" : before > serial ? ">" : "";
 	}
-	const shared = index.candidates.get(shape);
-	if (shared !== undefined) {
-		return shared;
-	}
-	// Only a list with rules that name their tree has its order kept, since
-	// other lists are shared whole.
-	let order = index.orders.get(shape);
-	let key = shape;
-	if (order !== undefined) {
-		key = getTreesKey(shape, sources);
-		const own = index.candidates.get(key);
-		if (own !== undefined) {
-			return own;
+	let candidates = index.candidates.get(key);
+	if (candidates === undefined) {
+		candidates = findCandidates(sources, element, host, quirks);
+		if (index.candidates.size < MAX_CANDIDATE_LISTS) {
+			index.candidates.set(key, candidates);
 		}
-	} else {
-		order = orderCandidates(sources, element, host, quirks);
-		if (order.named) {
-			key = getTreesKey(shape, sources);
-			if (index.orders.size < MAX_CANDIDATE_LISTS) {
-				index.orders.set(shape, order);
-			}
-		}
-	}
-	const rules: ParsedCSSRule[] = new Array(order.positions.length);
-	const ancestorBits: Array<Uint32Array | undefined> =
-		new Array(order.positions.length);
-	for (let at = 0; at < order.positions.length; at++) {
-		const source = sources[order.lists[at]];
-		const position = order.positions[at];
-		const rule = source.rules[position];
-		rules[at] = rule.reach === "beyond"
-			? getScopedRule(source.tree!, rule)
-			: rule;
-		ancestorBits[at] = source.ancestorBits[position];
-	}
-	const candidates: CandidateRules = {rules, ancestorBits};
-	narrowings.set(rules, order);
-	if (index.candidates.size < MAX_CANDIDATE_LISTS) {
-		index.candidates.set(key, candidates);
 	}
 	return candidates;
 }
 
-function getTreesKey(shape: string, sources: readonly RuleSource[]): string {
-	return `${shape}|${sources.map(({tree}) => tree?.serial).join(" ")}`;
-}
-
-function orderCandidates(
+function findCandidates(
 	sources: readonly RuleSource[],
 	element: Element | null,
 	host: Element | null,
 	quirks: boolean,
-): CandidateOrder {
-	const lists: number[] = [];
-	const positions: number[] = [];
-	let named = false;
-	for (let at = 0; at < sources.length; at++) {
-		const {rules, buckets, element: reach, host: hostReach} = sources[at];
-		const found = new Set<number>();
+): CandidateRules {
+	const found: Array<{
+		rule: ParsedCSSRule;
+		bits: Uint32Array | undefined;
+		serial: number;
+	}> = [];
+	for (const source of sources) {
+		const {rules, buckets, tree, element: reach, host: hostReach} = source;
+		const at = new Set<number>();
 		if (element !== null && reach !== null) {
 			addCandidatePositions(
-				found,
+				at,
 				element,
 				quirks,
 				reach,
@@ -684,7 +641,7 @@ function orderCandidates(
 		}
 		if (host !== null && hostReach !== null) {
 			addCandidatePositions(
-				found,
+				at,
 				host,
 				quirks,
 				hostReach,
@@ -694,28 +651,23 @@ function orderCandidates(
 				buckets.pseudoKeyed,
 			);
 		}
-		for (const position of Int32Array.from(found).sort()) {
-			lists.push(at);
-			positions.push(position);
-			named ||= rules[position].reach === "beyond";
+		for (const position of Int32Array.from(at).sort()) {
+			const rule = rules[position];
+			found.push({
+				rule: rule.reach === "beyond" ? getScopedRule(tree!, rule) : rule,
+				bits: source.ancestorBits[position],
+				serial: tree === null ? 0 : tree.serial,
+			});
 		}
 	}
-	const sorted = Array.from(positions.keys());
 	// Merge the document's and the trees' rules in cascade order.
 	if (sources.length > 1) {
-		const serial = (at: number): number => sources[lists[at]].tree?.serial ?? 0;
-		sorted.sort(
-			(a, b) =>
-				compareRules(
-					sources[lists[a]].rules[positions[a]],
-					sources[lists[b]].rules[positions[b]],
-				) || serial(a) - serial(b) || a - b,
-		);
+		found.sort((a, b) =>
+			compareRules(a.rule, b.rule) || a.serial - b.serial);
 	}
 	return {
-		lists: Uint16Array.from(sorted, (at) => lists[at]),
-		positions: Int32Array.from(sorted, (at) => positions[at]),
-		named,
+		rules: found.map(({rule}) => rule),
+		ancestorBits: found.map(({bits}) => bits),
 	};
 }
 
