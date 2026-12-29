@@ -8290,6 +8290,8 @@ function parseRootSheets(
 			scopeRules: combineScopeRules(read),
 			siblingIndex: combineSiblingIndexes(read),
 		};
+		// A tree whose sheets are already known adds no rules.
+		treesChanged(cascade);
 		// Reading a sheet's rules for the first time can change its version, so
 		// the key is made again.
 		const key = getRootKey(root, sheets);
@@ -8314,7 +8316,6 @@ function parseRootSheets(
 		scoped: null,
 	};
 	cascade.trees.set(root, tree);
-	treesChanged(cascade);
 	return tree;
 }
 
