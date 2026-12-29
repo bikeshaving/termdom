@@ -2573,10 +2573,10 @@ class ResolvedValues {
 	key: string | null;
 	under: PassedToken | ResolvedValues | null;
 
-	// Sized for the properties indexed so far, since most tables end up reading
-	// them.
-	constructor(sized = false) {
-		this.values = sized ? new Array(placedProperties.length) : [];
+	// Shared tables are sized for the properties indexed so far, since most end
+	// up reading them.
+	constructor(places = 0) {
+		this.values = new Array(places);
 		this.custom = null;
 		this.size = 0;
 		this.groups = null;
@@ -2852,7 +2852,7 @@ function getSharedResolved(
 	rules: readonly CascadedRule[],
 ): ResolvedValues {
 	if (!isShareable(element)) {
-		return new ResolvedValues(true);
+		return new ResolvedValues(placedProperties.length);
 	}
 	let key = getLocalName(element);
 	// An index loop, because a frozen array's iterator deoptimizes each time a
@@ -2860,7 +2860,7 @@ function getSharedResolved(
 	for (let index = 0; index < rules.length; index++) {
 		const id = getRuleId(rules[index]);
 		if (id === -1) {
-			return new ResolvedValues(true);
+			return new ResolvedValues(placedProperties.length);
 		}
 		key += `,${id}`;
 	}
@@ -2882,7 +2882,7 @@ function getSharedResolved(
 	} else {
 		const parentValues = getResolvedValues(cascade, parent);
 		if (parentValues === null) {
-			return new ResolvedValues(true);
+			return new ResolvedValues(placedProperties.length);
 		}
 		// An element that inherits a normally non-inherited property reads more
 		// of its parent than the parent passes down, so its table is filed under
@@ -2891,7 +2891,7 @@ function getSharedResolved(
 			? parentValues
 			: getPassedValues(cascade, parent, parentValues);
 		if (passed === null) {
-			return new ResolvedValues(true);
+			return new ResolvedValues(placedProperties.length);
 		}
 		under = passed;
 		if (import.meta.litest) {
@@ -2926,7 +2926,7 @@ function getSharedResolved(
 	}
 	let shared = table.get(key);
 	if (shared === undefined) {
-		shared = new ResolvedValues(true);
+		shared = new ResolvedValues(placedProperties.length);
 		shared.key = key;
 		shared.under = under;
 		table.set(key, shared);
@@ -3004,8 +3004,10 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		super();
 		const slots = _(this);
 		slots.cascade = null;
-		slots.resolved = cascade ? UNRESOLVED : new ResolvedValues(true);
-		slots.own = new ResolvedValues();
+		slots.resolved = cascade
+			? UNRESOLVED
+			: new ResolvedValues(placedProperties.length);
+		slots.own = new ResolvedValues(OWN_LONGHANDS.size);
 		slots.custom = null;
 		slots.element = element;
 		slots.cssRules = cssRules;
@@ -3201,7 +3203,7 @@ defineSteps(ComputedStyleDeclaration, {
 			slots.element,
 			slots.cssRules,
 		);
-		slots.own = new ResolvedValues();
+		slots.own = new ResolvedValues(OWN_LONGHANDS.size);
 		dropUsedValues(slots.cascade, getOwner(this));
 		// Re-resolving is a style change event. Any value that differs from the
 		// last snapshot starts, retargets or cancels a transition.
@@ -4172,16 +4174,39 @@ function resolvePendingValue(
 // For a list of matched rules, the last rule that declares each property
 // without !important, and the rules that declare anything !important. This
 // makes finding a cascaded value a lookup instead of a scan of every rule.
-// Rule lists are shared, so elements matching the same rules share one index.
+// Lists of the same blocks share one index, whichever trees their rules are in.
 interface RuleListIndex {
 	lastNormal: Map<string, number>;
 	withImportant: number[];
 }
 
 const ruleListIndexes = new WeakMap<readonly CascadedRule[], RuleListIndex>();
+const blockIds = new WeakMap<CSSValues.DeclarationBlock, number>();
+let nextBlockId = 0;
+// Indexes by the ids of the blocks, in order.
+const blockListIndexes = new Map<string, RuleListIndex>();
+const BLOCK_LIST_INDEXES = 1024;
+
+function getBlockListKey(rules: readonly CascadedRule[]): string {
+	let key = "";
+	for (let at = 0; at < rules.length; at++) {
+		const block = rules[at].block;
+		let id = blockIds.get(block);
+		if (id === undefined) {
+			blockIds.set(block, (id = ++nextBlockId));
+		}
+		key += `${id} `;
+	}
+	return key;
+}
 
 function getRuleListIndex(rules: readonly CascadedRule[]): RuleListIndex {
 	let index = ruleListIndexes.get(rules);
+	if (index !== undefined) {
+		return index;
+	}
+	const key = getBlockListKey(rules);
+	index = blockListIndexes.get(key);
 	if (index === undefined) {
 		index = {lastNormal: new Map(), withImportant: []};
 		for (let at = 0; at < rules.length; at++) {
@@ -4198,8 +4223,12 @@ function getRuleListIndex(rules: readonly CascadedRule[]): RuleListIndex {
 				index.withImportant.push(at);
 			}
 		}
-		ruleListIndexes.set(rules, index);
+		if (blockListIndexes.size >= BLOCK_LIST_INDEXES) {
+			blockListIndexes.clear();
+		}
+		blockListIndexes.set(key, index);
 	}
+	ruleListIndexes.set(rules, index);
 	return index;
 }
 
@@ -5226,6 +5255,8 @@ interface RuleSummary {
 	// The parsed rules for each set of sheets held by shadow roots, kept while
 	// a root holds the set and until any of its sheets change.
 	rootRules: Map<string, RootRules>;
+	// The trees' rules by selector, for the lists that share a sheet.
+	sharedRules: WeakMap<CompiledSelector, ParsedCSSRule>;
 
 	// The keys whose change can affect an element's DESCENDANTS: those a
 	// selector tests left of a combinator (`.editing .view`), and those on
@@ -5313,6 +5344,7 @@ function createRuleSummary(): RuleSummary {
 		siblingRuleIndexes: new Map(),
 		uaSiblingRuleIndex: undefined,
 		rootRules: new Map(),
+		sharedRules: new WeakMap(),
 		reachingClasses: new Set(),
 		classesBeyondPaint: new Set(),
 		idsBeyondPaint: new Set(),
@@ -5452,6 +5484,9 @@ export class Cascade {
 	// summary's flags, this lets hot paths decide whether any rule could apply
 	// with a few matches() calls.
 	pseudoRulesByType: Map<string, ParsedCSSRule[]>;
+	// The same for the rules the trees share, which have no scope and so can't
+	// be matched. Null until read after a tree comes or goes.
+	treePseudoRules: Map<string, ParsedCSSRule[]> | null;
 	// Elements whose generated content reads a counter, with the content and
 	// resulting text of each such pseudo-element. When one element changes a
 	// counter, the content of others can be renumbered without anything
@@ -5634,6 +5669,7 @@ export class Cascade {
 		this.pseudoElementsPending = false;
 		this.summary = createRuleSummary();
 		this.pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
+		this.treePseudoRules = null;
 		this.counterUsers = new Map();
 		this.staleCounterUsers = new Set();
 		this.staleCounterNames = new Set();
@@ -7135,7 +7171,7 @@ function restyleParts(cascade: Cascade, host: Element): void {
 // can change with the slot.
 function invalidateSlotted(cascade: Cascade, element: Element): void {
 	if (
-		!cascade.pseudoRulesByType.has("::slotted") ||
+		!hasPseudoRules(cascade, "::slotted") ||
 		getNamespace(element) !== HTML_NAMESPACE ||
 		getLocalName(element) !== "slot"
 	) {
@@ -7792,7 +7828,6 @@ function dropUnusedRootRules(cascade: Cascade): void {
 }
 
 // Removes the trees' rules from everywhere the cascade files them.
-// Pseudo-element rules are filed twice.
 function dropScopedRules(
 	cascade: Cascade,
 	roots: ReadonlySet<ShadowRoot>,
@@ -7800,16 +7835,7 @@ function dropScopedRules(
 	for (const root of roots) {
 		cascade.trees.delete(root);
 	}
-	const keeps = (rule: ParsedCSSRule): boolean =>
-		rule.scope === undefined || !roots.has(rule.scope as ShadowRoot);
-	for (const [type, rules] of cascade.pseudoRulesByType) {
-		const kept = rules.filter(keeps);
-		if (kept.length === 0) {
-			cascade.pseudoRulesByType.delete(type);
-		} else if (kept.length !== rules.length) {
-			cascade.pseudoRulesByType.set(type, kept);
-		}
-	}
+	treesChanged(cascade);
 	const index = ruleIndexes.get(cascade);
 	if (index !== undefined) {
 		index.candidates = new Map();
@@ -7833,6 +7859,8 @@ interface RootRules {
 	// order before that.
 	rules: ParsedCSSRule[];
 	ordered: boolean;
+	// Those that style pseudo-elements, once read.
+	pseudo: readonly ParsedCSSRule[] | undefined;
 	filing: TreeFiling | undefined;
 	scopeRules: ScopeRules | undefined;
 	siblingIndex: SiblingRuleIndex | undefined;
@@ -7880,13 +7908,11 @@ function parseRootSheets(
 		} finally {
 			cascade.parsedRules = document;
 		}
-		for (const rule of rules) {
-			rule.scope = undefined;
-		}
 		kept = {
 			versions: versions(),
-			rules,
+			rules: rules.map((rule) => shareRule(cascade, rule)),
 			ordered: false,
+			pseudo: undefined,
 			filing: undefined,
 			scopeRules: summary.scopeRules.get(root),
 			siblingIndex: summary.siblingRuleIndexes.get(root),
@@ -7916,6 +7942,7 @@ function parseRootSheets(
 		scoped: new Map(),
 	};
 	cascade.trees.set(root, tree);
+	treesChanged(cascade);
 	return tree;
 }
 
@@ -8001,7 +8028,12 @@ function syncShadowRoots(
 		if (rankRules(cascade, cascade.parsedRules.length, fresh)) {
 			sortRulesForCascade(cascade);
 		} else {
-			appendScopedRules(cascade, fresh);
+			for (const {kept} of fresh) {
+				if (!kept.ordered) {
+					kept.rules.sort(compareRules);
+					kept.ordered = true;
+				}
+			}
 		}
 	}
 	// A tree's rules can select its own elements, parts in the trees below
@@ -8106,30 +8138,68 @@ function getKeptRules(cascade: Cascade): Set<RootRules> {
 	return kept;
 }
 
-// Sorts the new trees' rules into cascade order, and files those that style
-// pseudo-elements.
-function appendScopedRules(
-	cascade: Cascade,
-	trees: readonly TreeRules[],
-): void {
-	const pseudo: ParsedCSSRule[] = [];
-	const pseudoOf = new Map<RootRules, ParsedCSSRule[]>();
-	for (const tree of trees) {
-		const {kept} = tree;
-		if (!kept.ordered) {
-			kept.rules.sort(compareRules);
-			kept.ordered = true;
-		}
-		let rules = pseudoOf.get(kept);
-		if (rules === undefined) {
-			rules = kept.rules.filter((rule) => getPseudoElement(rule) !== undefined);
-			pseudoOf.set(kept, rules);
-		}
-		for (const rule of rules) {
-			pseudo.push(getScopedRule(tree, rule));
-		}
+// Takes the scope off a rule just parsed for a tree, and returns the one
+// another list of sheets already holds for it, if any.
+function shareRule(cascade: Cascade, rule: ParsedCSSRule): ParsedCSSRule {
+	rule.scope = undefined;
+	const {sharedRules} = cascade.summary;
+	const shared = sharedRules.get(rule.selector);
+	if (
+		shared !== undefined &&
+		shared.block === rule.block &&
+		shared.origin === rule.origin &&
+		shared.layer === rule.layer &&
+		shared.scopes === rule.scopes
+	) {
+		return shared;
 	}
-	filePseudoRules(cascade, pseudo.sort(compareRules), compareRules);
+	sharedRules.set(rule.selector, rule);
+	return rule;
+}
+
+function treesChanged(cascade: Cascade): void {
+	cascade.treePseudoRules = null;
+	cascade.pseudoSubjectTags = undefined;
+}
+
+function getTreePseudoRules(
+	cascade: Cascade,
+): ReadonlyMap<string, readonly ParsedCSSRule[]> {
+	let byType = cascade.treePseudoRules;
+	if (byType === null) {
+		byType = new Map();
+		const kept = new Set<RootRules>();
+		for (const tree of cascade.trees.values()) {
+			kept.add(tree.kept);
+		}
+		for (const each of kept) {
+			each.pseudo ??= each.rules.filter((rule) =>
+				getPseudoElement(rule) !== undefined);
+			for (const rule of each.pseudo) {
+				addToType(byType, rule);
+			}
+		}
+		cascade.treePseudoRules = byType;
+	}
+	return byType;
+}
+
+function addToType(
+	byType: Map<string, ParsedCSSRule[]>,
+	rule: ParsedCSSRule,
+): void {
+	const type = getPseudoElement(rule)!;
+	const rules = byType.get(type);
+	if (rules === undefined) {
+		byType.set(type, [rule]);
+	} else {
+		rules.push(rule);
+	}
+}
+
+export function hasPseudoRules(cascade: Cascade, type: string): boolean {
+	return cascade.pseudoRulesByType.has(type) ||
+		getTreePseudoRules(cascade).has(type);
 }
 
 // Everything restyles, as it does when a stylesheet changes.
@@ -9104,14 +9174,19 @@ function generatesPseudoElement(
 // checked once against the rules its host could match.
 const RULE_DRIVEN_PSEUDO_RULES = 16;
 
-// The document's rules that pass the test, then each tree's.
+// The document's rules that pass the test, then each tree's, until more than
+// `limit` are found.
 function findRules(
 	cascade: Cascade,
 	test: (rule: ParsedCSSRule) => boolean,
+	limit = Infinity,
 ): ParsedCSSRule[] {
 	const found = cascade.parsedRules.filter(test);
 	const passing = new Map<RootRules, ParsedCSSRule[]>();
 	for (const tree of cascade.trees.values()) {
+		if (found.length > limit) {
+			break;
+		}
 		let rules = passing.get(tree.kept);
 		if (rules === undefined) {
 			passing.set(tree.kept, (rules = tree.kept.rules.filter(test)));
@@ -9124,28 +9199,27 @@ function findRules(
 }
 
 function attachPseudoElementsToDocument(cascade: Cascade): void {
-	const pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
-	const generating = findRules(cascade, (rule) => {
-		const pseudoType = getPseudoElement(rule);
-		return generatesPseudoElement(pseudoType) &&
-			pseudoType !== "::marker" &&
-			mayGiveContent(rule);
-	});
-	for (const rule of generating) {
-		const pseudoType = getPseudoElement(rule)!;
-		const rules = pseudoRulesByType.get(pseudoType) || [];
-		rules.push(rule);
-		pseudoRulesByType.set(pseudoType, rules);
-	}
-
+	const isGenerated = (type: string | undefined): type is string =>
+		generatesPseudoElement(type) && type !== "::marker";
+	const generating = findRules(
+		cascade,
+		(rule) => isGenerated(getPseudoElement(rule)) && mayGiveContent(rule),
+		RULE_DRIVEN_PSEUDO_RULES,
+	);
 	if (generating.length > RULE_DRIVEN_PSEUDO_RULES) {
+		const types = new Set(
+			[
+				...cascade.pseudoRulesByType.keys(),
+				...getTreePseudoRules(cascade).keys(),
+			].filter(isGenerated),
+		);
 		const elements: Element[] = [...cascade.document.querySelectorAll("*")];
 		for (const root of cascade.shadowRoots) {
 			elements.push(...root.querySelectorAll("*"));
 		}
 		for (const element of elements) {
 			const candidates = getPseudoCandidates(cascade, element);
-			for (const pseudoType of pseudoRulesByType.keys()) {
+			for (const pseudoType of types) {
 				attachPseudoElementToElementForType(
 					cascade,
 					element,
@@ -9155,7 +9229,11 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 			}
 		}
 	} else {
-		attachPseudoElementsFromRules(cascade, pseudoRulesByType);
+		const byType = new Map<string, ParsedCSSRule[]>();
+		for (const rule of generating) {
+			addToType(byType, rule);
+		}
+		attachPseudoElementsFromRules(cascade, byType);
 	}
 
 	// A ::marker needs no rule, since list-style-type gives it content. List
@@ -9933,7 +10011,7 @@ function hasGeneratedContent(
 	element: Element,
 	type: string,
 ): boolean {
-	if (!(cascade.pseudoRulesByType.get(type)?.length)) {
+	if (!hasPseudoRules(cascade, type)) {
 		return false;
 	}
 	const rules = getPseudoCandidates(cascade, element).get(type) ?? NO_RULES;
@@ -12069,7 +12147,10 @@ function reattachInheritor(
 // Whether a rule for one of the element's pseudo-elements depends on siblings
 // or children, and so can change even when the element's own style doesn't.
 function pseudoRulesTestSiblings(cascade: Cascade, element: Element): boolean {
-	if (cascade.pseudoRulesByType.size === 0) {
+	if (
+		cascade.pseudoRulesByType.size === 0 &&
+		getTreePseudoRules(cascade).size === 0
+	) {
 		return false;
 	}
 	// A rule with ::part() only applies to an element that has a part.
@@ -13440,6 +13521,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 	const document = cascade.document;
 	cascade.parsedRules = [];
 	cascade.trees = new Map();
+	treesChanged(cascade);
 	cascade.scopedTrees = new WeakSet();
 	rankedLayers.delete(cascade);
 	cascade.summary = createRuleSummary();
@@ -13511,6 +13593,7 @@ function sortRulesForCascade(cascade: Cascade, compare = compareRules): void {
 	for (const kept of getKeptRules(cascade)) {
 		kept.rules.sort(compareRules);
 		kept.ordered = true;
+		kept.pseudo = undefined;
 		kept.filing = undefined;
 	}
 	fileRulesByPseudoElement(cascade);
@@ -13572,18 +13655,11 @@ function filePseudoRules(
 ): void {
 	const freshByType = new Map<string, ParsedCSSRule[]>();
 	for (const rule of fresh) {
-		const pseudoElement = getPseudoElement(rule);
-		if (pseudoElement !== undefined) {
-			const byType = freshByType.get(pseudoElement);
-			if (byType) {
-				byType.push(rule);
-			} else {
-				freshByType.set(pseudoElement, [rule]);
-			}
+		if (getPseudoElement(rule) !== undefined) {
+			addToType(freshByType, rule);
 		}
 	}
-	// Each rule goes after every rule it ties with. A list holds every tree's
-	// copies, so use a binary search.
+	// Each rule goes after every rule it ties with.
 	for (const [type, added] of freshByType) {
 		const old = cascade.pseudoRulesByType.get(type) ?? [];
 		const filed: ParsedCSSRule[] = [];
@@ -13662,21 +13738,12 @@ function rankRules(
 	return moved;
 }
 
-// Files the pseudo-element rules again, in cascade order.
+// Files the document's pseudo-element rules again, in cascade order.
 function fileRulesByPseudoElement(cascade: Cascade): void {
 	cascade.pseudoRulesByType = new Map();
-	const pseudo = findRules(cascade, (rule) =>
-		getPseudoElement(rule) !== undefined);
-	if (cascade.trees.size > 0) {
-		pseudo.sort(compareRules);
-	}
-	for (const rule of pseudo) {
-		const pseudoElement = getPseudoElement(rule)!;
-		const byType = cascade.pseudoRulesByType.get(pseudoElement);
-		if (byType) {
-			byType.push(rule);
-		} else {
-			cascade.pseudoRulesByType.set(pseudoElement, [rule]);
+	for (const rule of cascade.parsedRules) {
+		if (getPseudoElement(rule) !== undefined) {
+			addToType(cascade.pseudoRulesByType, rule);
 		}
 	}
 }
@@ -16659,7 +16726,8 @@ function computePseudoElementStyle(
 	rules?: readonly ParsedCSSRule[],
 ): Readonly<Record<string, string>> {
 	const typed = cascade.pseudoRulesByType.get(pseudoElement);
-	if (typed === undefined) {
+	const inTrees = getTreePseudoRules(cascade).has(pseudoElement);
+	if (typed === undefined && !inTrees) {
 		return NO_PSEUDO_DECLARATIONS;
 	}
 	const pseudoRoot = element.getRootNode() as unknown as Node;
@@ -16669,7 +16737,7 @@ function computePseudoElementStyle(
 	// the type are matched as they are, and many through the candidates.
 	const candidates =
 		rules ??
-		(typed.length <= TYPED_PSEUDO_RULES
+		(typed !== undefined && !inTrees && typed.length <= TYPED_PSEUDO_RULES
 			? typed
 			: getPseudoCandidates(cascade, element).get(pseudoElement) ?? NO_RULES);
 	const matchingRules: ParsedCSSRule[] = [];
@@ -16821,7 +16889,12 @@ function getPseudoSubjects(cascade: Cascade): Set<string> | null {
 	// items, handled above. ::placeholder, ::selection and ::part style nodes
 	// already in the UA shadow trees.
 	for (const type of ["::before", "::after"]) {
-		for (const rule of cascade.pseudoRulesByType.get(type) ?? []) {
+		for (
+			const rule of [
+				...cascade.pseudoRulesByType.get(type) ?? [],
+				...getTreePseudoRules(cascade).get(type) ?? [],
+			]
+		) {
 			if (isOfPart(rule) || !mayGiveContent(rule)) {
 				continue;
 			}
@@ -16858,7 +16931,7 @@ function pseudoRuleCouldMatch(
 			markerMayBeInside(cascade, element)
 		);
 	}
-	if (!cascade.pseudoRulesByType.has(pseudoType)) {
+	if (!hasPseudoRules(cascade, pseudoType)) {
 		return false;
 	}
 	// Rules with the same selector share its matcher, so one that failed fails
