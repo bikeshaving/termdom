@@ -1051,7 +1051,8 @@ function assignDeclarations(
 }
 
 interface CSSStyleRuleSlots extends CSSGroupingRuleSlots {
-	selectors: CSSTree.SelectorNode;
+	// Null once written out as text, which is all that reads them.
+	selectors: CSSTree.SelectorNode | null;
 	selectorText: string | null;
 	style: CSSStyleDeclaration;
 }
@@ -1092,12 +1093,14 @@ export class CSSStyleRule extends CSSGroupingRule {
 	// finishes.
 	get selectorText(): string {
 		const slots = _(this);
-		return (
-			slots.selectorText ??= serializeSelectorList(
+		if (slots.selectors !== null) {
+			slots.selectorText = serializeSelectorList(
 				slots.selectors,
 				getSheetNamespaces(this.parentStyleSheet),
-			)
-		);
+			);
+			slots.selectors = null;
+		}
+		return slots.selectorText!;
 	}
 
 	/** A selector that does not parse leaves the rule unchanged. */
