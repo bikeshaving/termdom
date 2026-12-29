@@ -5419,35 +5419,55 @@ function mayHavePseudoElements(cascade: Cascade, element: Element): boolean {
 		isListItemBlock(readInlineBlock(element));
 }
 
-// Attaches, updates or removes an element's pseudo-elements after a mutation.
+// Marks an element whose ::before, ::after and ::marker may have to be
+// attached, updated or removed. That is done once before the next layout,
+// however many changes reach the element until then.
 function attachPseudoElementsToElement(
 	cascade: Cascade,
 	element: Element,
 ): void {
 	dropPseudoDeclared(cascade, element);
-	if (!mayHavePseudoElements(cascade, element)) {
-		return;
-	}
-
-	const candidates = getPseudoCandidates(cascade, element);
-	for (let index = 0; index < PSEUDO_ELEMENT_NAMES.length; index++) {
-		const pseudoType = PSEUDO_ELEMENT_NAMES[index];
-		attachPseudoElementToElementForType(
-			cascade,
-			element,
-			pseudoType,
-			candidates.get(pseudoType) ?? NO_RULES,
-		);
-	}
+	(cascade.pseudoWaiting ??= new Map()).set(element, true);
 }
 
-// Updates only the ::marker. A restyle that leaves ::before and ::after
+// Marks only the ::marker. A restyle that leaves ::before and ::after
 // unchanged still needs this, because the marker depends on the inherited
 // list-style-position.
 function attachMarkerToElement(cascade: Cascade, element: Element): void {
-	if (mayHavePseudoElements(cascade, element)) {
-		attachPseudoElementToElementForType(cascade, element, "::marker");
+	const waiting = (cascade.pseudoWaiting ??= new Map());
+	if (!waiting.has(element)) {
+		waiting.set(element, false);
 	}
+}
+
+// Attaches, updates or removes the pseudo-elements that wait. Reading a style
+// can add more, which are visited too.
+function attachWaitingPseudoElements(cascade: Cascade): void {
+	const waiting = cascade.pseudoWaiting;
+	if (waiting === null) {
+		return;
+	}
+	for (const [element, all] of waiting) {
+		waiting.delete(element);
+		if (!element.isConnected || !mayHavePseudoElements(cascade, element)) {
+			continue;
+		}
+		if (!all) {
+			attachPseudoElementToElementForType(cascade, element, "::marker");
+			continue;
+		}
+		const candidates = getPseudoCandidates(cascade, element);
+		for (let index = 0; index < PSEUDO_ELEMENT_NAMES.length; index++) {
+			const pseudoType = PSEUDO_ELEMENT_NAMES[index];
+			attachPseudoElementToElementForType(
+				cascade,
+				element,
+				pseudoType,
+				candidates.get(pseudoType) ?? NO_RULES,
+			);
+		}
+	}
+	cascade.pseudoWaiting = null;
 }
 
 const FOCUS_STATES = ["focus", "focus-within", "focus-visible"];
@@ -5807,6 +5827,9 @@ export class Cascade {
 	// Whether attaching every element's pseudo-elements is deferred until the
 	// first layout pass.
 	pseudoElementsPending: boolean;
+	// The elements whose pseudo-elements are to be attached again before the
+	// next layout. False if only the ::marker is.
+	pseudoWaiting: Map<Element, boolean> | null;
 	summary: RuleSummary;
 
 	// Pseudo-element rules by type. Attaching pseudo-elements and initializing
@@ -5997,6 +6020,7 @@ export class Cascade {
 		this.parsing = false;
 		this.pseudoHosts = new Set();
 		this.pseudoElementsPending = false;
+		this.pseudoWaiting = null;
 		this.summary = createRuleSummary();
 		this.pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
 		this.treePseudoRules = null;
@@ -17473,12 +17497,16 @@ export function settleBeforeLayout(document: Document): void {
 	if (cascade.pseudoElementsPending) {
 		attachEveryPseudoElement(cascade);
 	}
+	attachWaitingPseudoElements(cascade);
 	settleAppearances(cascade);
+	attachWaitingPseudoElements(cascade);
 	refreshCounters(cascade);
+	attachWaitingPseudoElements(cascade);
 }
 
 function attachEveryPseudoElement(cascade: Cascade): void {
 	cascade.pseudoElementsPending = false;
+	cascade.pseudoWaiting = null;
 	// Keep existing nodes instead of clearing them all. Layout keys a
 	// pseudo-element's boxes by its node, so replacing the nodes would orphan
 	// the boxes.
