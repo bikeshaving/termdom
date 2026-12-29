@@ -2528,10 +2528,15 @@ function isOwnProperty(property: string): boolean {
 
 // Each supported property's index in a table of resolved values. Indexes are
 // assigned in the order the engine first reads the properties, so the most
-// read ones come first and tables can stay short. Properties stored per
+// read ones come first and the bits below stay few. Properties stored per
 // element come before those, since a per-element table holds only them.
 const propertyPlaces = new Map<string, number>();
 const placedProperties: string[] = [];
+// The first value read of each placed property. It is nearly always the
+// initial one, and nine in ten later reads find the same.
+const commonValues: Array<string | undefined> = [];
+// Enough zeros for a bit per placed property.
+const NO_BITS: number[] = [];
 
 function getPropertyPlace(property: string): number {
 	let place = propertyPlaces.get(property);
@@ -2541,6 +2546,10 @@ function getPropertyPlace(property: string): number {
 		}
 		place = placedProperties.length;
 		placedProperties.push(property);
+		commonValues.push(undefined);
+		if ((place & 31) === 0) {
+			NO_BITS.push(0);
+		}
 		propertyPlaces.set(property, place);
 	}
 	return place;
@@ -2558,12 +2567,15 @@ const OWN_PLACES =
 		: -1;
 
 /**
- * Resolved values by property. Supported properties are stored by index and
- * custom properties by name. The style groups read from these values are
+ * Resolved values by property. A supported property with its common value
+ * takes one bit, and one with another value an entry in a short list. Custom
+ * properties are stored by name. The style groups read from these values are
  * stored here too, as alternating group and value.
  */
 class ResolvedValues {
-	readonly values: Array<string | undefined>;
+	readonly common: number[];
+	// Alternating place and value.
+	others: Array<number | string> | null;
 	custom: Map<string, string> | null;
 	size: number;
 	groups: object[] | null;
@@ -2573,10 +2585,9 @@ class ResolvedValues {
 	key: string | null;
 	under: PassedToken | ResolvedValues | null;
 
-	// Shared tables are sized for the properties indexed so far, since most end
-	// up reading them.
-	constructor(places = 0) {
-		this.values = new Array(places);
+	constructor() {
+		this.common = NO_BITS.slice();
+		this.others = null;
 		this.custom = null;
 		this.size = 0;
 		this.groups = null;
@@ -2606,7 +2617,22 @@ class ResolvedValues {
 		const place = propertyPlaces.get(property);
 		return place === undefined
 			? this.custom?.get(property)
-			: this.values[place];
+			: this.getPlaced(place);
+	}
+
+	getPlaced(place: number): string | undefined {
+		if ((this.common[place >> 5] & (1 << (place & 31))) !== 0) {
+			return commonValues[place];
+		}
+		const others = this.others;
+		if (others !== null) {
+			for (let index = 0; index < others.length; index += 2) {
+				if (others[index] === place) {
+					return others[index + 1] as string;
+				}
+			}
+		}
+		return undefined;
 	}
 
 	set(property: string, value: string): void {
@@ -2617,17 +2643,24 @@ class ResolvedValues {
 			this.custom.set(property, value);
 			this.size += this.custom.size - size;
 		} else {
-			if (this.values[place] === undefined) {
-				this.size++;
+			if (this.getPlaced(place) !== undefined) {
+				return;
 			}
-			this.values[place] = value;
+			this.size++;
+			if (value === (commonValues[place] ??= value)) {
+				while (this.common.length <= place >> 5) {
+					this.common.push(0);
+				}
+				this.common[place >> 5] |= 1 << (place & 31);
+			} else {
+				(this.others ??= []).push(place, value);
+			}
 		}
 	}
 
 	*keys(): IterableIterator<string> {
-		const values = this.values;
-		for (let place = 0; place < values.length; place++) {
-			if (values[place] !== undefined) {
+		for (let place = 0; place < placedProperties.length; place++) {
+			if (this.getPlaced(place) !== undefined) {
 				yield placedProperties[place];
 			}
 		}
@@ -2912,11 +2945,11 @@ function getSharedResolved(
 	rules: readonly CascadedRule[],
 ): ResolvedValues {
 	if (!isShareable(element)) {
-		return new ResolvedValues(placedProperties.length);
+		return new ResolvedValues();
 	}
 	const ids = getRulesKey(rules);
 	if (ids === null) {
-		return new ResolvedValues(placedProperties.length);
+		return new ResolvedValues();
 	}
 	let key = getLocalName(element) + ids;
 	for (let index = 0; index < KEYED_ATTRIBUTES.length; index++) {
@@ -2943,7 +2976,7 @@ function getSharedPseudoResolved(
 ): ResolvedValues {
 	const ids = getRulesKey(slots.cssRules);
 	return ids === null
-		? new ResolvedValues(placedProperties.length)
+		? new ResolvedValues()
 		: findSharedResolved(
 			slots.cascade,
 			slots.element,
@@ -2989,7 +3022,7 @@ function findSharedResolved(
 	} else {
 		const parentValues = getResolvedValues(cascade, parent);
 		if (parentValues === null) {
-			return new ResolvedValues(placedProperties.length);
+			return new ResolvedValues();
 		}
 		// An element that inherits a normally non-inherited property reads more
 		// of its parent than the parent passes down, so its table is filed under
@@ -2998,7 +3031,7 @@ function findSharedResolved(
 			? parentValues
 			: getPassedValues(cascade, parent, parentValues);
 		if (passed === null) {
-			return new ResolvedValues(placedProperties.length);
+			return new ResolvedValues();
 		}
 		under = passed;
 		if (import.meta.litest) {
@@ -3032,7 +3065,7 @@ function findSharedResolved(
 	}
 	let shared = table.get(key);
 	if (shared === undefined) {
-		shared = new ResolvedValues(placedProperties.length);
+		shared = new ResolvedValues();
 		shared.key = key;
 		shared.under = under;
 		if (parent !== null && !declaresCustom(rules, inline)) {
@@ -3131,9 +3164,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		super();
 		const slots = _(this);
 		slots.cascade = null;
-		slots.resolved = cascade
-			? UNRESOLVED
-			: new ResolvedValues(placedProperties.length);
+		slots.resolved = cascade ? UNRESOLVED : new ResolvedValues();
 		slots.own = new OwnValues();
 		slots.custom = null;
 		slots.pseudoElement = "";
@@ -5024,7 +5055,7 @@ function readBaseValue(
 	} else if (place === undefined) {
 		value = values.custom?.get(property);
 	} else {
-		value = values.values[place];
+		value = values.getPlaced(place);
 	}
 	if (value === undefined) {
 		const cuts = substitutionCuts;
