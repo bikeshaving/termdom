@@ -74,3 +74,55 @@ async function showImages(dom: TermDOM, round: number): Promise<void> {
 		expect(grown).toBeLessThan(MB);
 	},
 );
+
+const SMALL_FILE = (() => {
+	const bytes = new Uint8Array(54 + 32 * 32 * 3);
+	const view = new DataView(bytes.buffer);
+	bytes.set([0x42, 0x4d]);
+	view.setUint32(2, bytes.length, true);
+	view.setUint32(10, 54, true);
+	view.setUint32(14, 40, true);
+	view.setInt32(18, 32, true);
+	view.setInt32(22, 32, true);
+	view.setUint16(26, 1, true);
+	view.setUint16(28, 24, true);
+	return `data:image/bmp;base64,${btoa(String.fromCharCode(...bytes))}`;
+})();
+
+// Caches every document shares must not hold one that is gone.
+for (const [name, html] of [
+	// Its file is smaller than its pixels, so it is kept to decode again.
+	["an image", `<img src="${SMALL_FILE}">`],
+	[
+		"a pseudo-element rule",
+		"<style>p::before { content: 'x' }</style><p>x</p>",
+	],
+]) {
+	(collect ? test : test.skip)(
+		`a disposed document with ${name} is freed`,
+		async () => {
+			const documents: Array<WeakRef<Document>> = [];
+			for (let index = 0; index < 6; index++) {
+				documents.push(await showAndDispose(html));
+			}
+			for (let turn = 0; turn < 10; turn++) {
+				await settle();
+			}
+			const held = documents.filter((ref) => ref.deref() !== undefined);
+			// The last one can still be on the stack or in a cache of one.
+			expect(held.length).toBeLessThanOrEqual(2);
+		},
+	);
+}
+
+async function showAndDispose(html: string): Promise<WeakRef<Document>> {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 20, rows: 10}).transport,
+		html,
+	});
+	await Promise.all(Array.from(dom.document.images, (image) => image.decode()));
+	await nextFrame(dom);
+	await dom.dispose();
+	// eslint-disable-next-line no-restricted-globals
+	return new WeakRef(dom.document);
+}

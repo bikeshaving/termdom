@@ -40,6 +40,7 @@ import {
 	getNaturalHeight,
 	getNaturalWidth,
 	MAX_IMAGE_PIXELS,
+	noteRead,
 	sampleBitmap,
 } from "./images.ts";
 import {
@@ -82,7 +83,11 @@ export function registerDrawable(
 // from, which is all the cell grid needs.
 function readDrawable(source: unknown): Bitmap | null {
 	const bitmap = readDrawableKept(source);
-	return bitmap === null ? null : getFullBitmap(bitmap);
+	if (bitmap === null) {
+		return null;
+	}
+	noteRead(bitmap);
+	return getFullBitmap(bitmap);
 }
 
 function readDrawableKept(source: unknown): Bitmap | null {
