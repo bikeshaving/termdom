@@ -76,7 +76,6 @@ import type {Gradient} from "./gradients.ts";
 import {
 	applyTextTransform,
 	type Box,
-	type BreakResult,
 	collectStackingLayers,
 	type Display,
 	forEachSelectionSpan,
@@ -92,7 +91,6 @@ import {
 	getRun,
 	hasItemParent,
 	hoistedToLayer,
-	type InlineBlockLeaf,
 	isAtomicInline,
 	isStackingContext,
 	type Layout,
@@ -109,6 +107,7 @@ import {
 	type LayoutNode,
 } from "./layoutsolver.ts";
 import {loadGradients, loadMathML} from "./lazy.ts";
+import type {InlineBlockLeaf, Lines} from "./lines.ts";
 import type {MathCell} from "./mathml.ts";
 import {isReplacedBox, renderReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
@@ -1643,13 +1642,12 @@ function paintOverflowMarkers(
 	}
 }
 
-function ownLeaf(lines: BreakResult, element: Element): InlineBlockLeaf | null {
-	const line = lines.lines[0];
-	if (lines.lines.length !== 1 || line.segments.length !== 1) {
+function ownLeaf(lines: Lines, element: Element): InlineBlockLeaf | null {
+	if (lines.count !== 1 || lines.leaves.length !== 1) {
 		return null;
 	}
-	const {leaf} = line.segments[0];
-	return leaf.type === "inline-block" && leaf.node === element ? leaf : null;
+	const leaf = lines.getInlineBlock(0);
+	return leaf?.node === element ? leaf : null;
 }
 
 function paintNodes(
@@ -2159,7 +2157,7 @@ function paintRun(
 
 function paintLines(
 	painter: Painter,
-	lines: BreakResult,
+	lines: Lines,
 	members: readonly Node[],
 	container: Element,
 	alignContainer: Element,
@@ -2362,29 +2360,34 @@ function getShift(painter: Painter, container: Element, node: Node): Origin {
 function resolveRun(
 	painter: Painter,
 	run: PainterRun,
-	lines: BreakResult,
+	lines: Lines,
 	container: Element,
 	alignContainer: Element,
 	origin: Origin,
 ): void {
-	for (let lineIndex = 0; lineIndex < lines.lines.length; lineIndex++) {
-		const line = lines.lines[lineIndex];
+	for (let line = 0; line < lines.count; line++) {
 		const lineX = origin.x + getLineStart(alignContainer, lines, line);
-		const lineY = origin.y + line.y;
+		const lineY = origin.y + lines.getY(line);
+		const textTop = lines.getTextTop(line);
+		const textHeight = lines.getLineHeight(line) - textTop;
 		let spanCount = 0;
-		for (let index = 0; index < line.segments.length; index++) {
-			const segment = line.segments[index];
-			const {leaf} = segment;
-			if (leaf.type === "text") {
+		const segmentEnd = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < segmentEnd; segment++) {
+			const node = lines.getNode(segment);
+			const x = lines.getX(segment);
+			const width = lines.getWidth(segment);
+			const block = lines.getInlineBlock(segment);
+			const edge = lines.getEdge(segment);
+			if (lines.getType(segment) === "text") {
 				let span: LineTextSpan | undefined;
 				for (let at = 0; at < spanCount; at++) {
-					if (lineTextSpans[at].node === leaf.node) {
+					if (lineTextSpans[at].node === node) {
 						span = lineTextSpans[at];
 						break;
 					}
 				}
-				const left = lineX + segment.x;
-				const right = left + segment.width;
+				const left = lineX + x;
+				const right = left + width;
 				if (span === undefined) {
 					if (spanCount === lineTextSpans.length) {
 						lineTextSpans.push({
@@ -2398,46 +2401,46 @@ function resolveRun(
 						});
 					}
 					span = lineTextSpans[spanCount++];
-					span.node = leaf.node;
+					span.node = node as Text;
 					span.left = left;
 					span.right = right;
-					span.column = segment.x;
-					span.start = segment.dataStart;
-					span.end = segment.dataEnd;
-					span.visualBase = segment.visualBase;
+					span.column = x;
+					span.start = lines.getDataStart(segment);
+					span.end = lines.getDataEnd(segment);
+					span.visualBase = lines.getVisualBase(line);
 				} else {
 					span.left = Math.min(span.left, left);
 					span.right = Math.max(span.right, right);
-					span.end = segment.dataEnd;
+					span.end = lines.getDataEnd(segment);
 				}
-			} else if (leaf.type === "inline-block") {
-				const shift = getShift(painter, container, leaf.node);
+			} else if (block !== null) {
+				const shift = getShift(painter, container, node);
 				const rect = takeRect(
 					painter,
-					lineX + segment.x + shift.x,
-					lineY + segment.dy + shift.y,
-					segment.width,
-					segment.height,
+					lineX + x + shift.x,
+					lineY + lines.getDY(segment) + shift.y,
+					width,
+					lines.getHeight(segment),
 				);
-				run.leaves.set(leaf.node, {rect, leaf});
-				coverAncestors(painter, run, leaf.node, container, lineY, rect);
-			} else if (leaf.type === "edge") {
+				run.leaves.set(block.node, {rect, leaf: block});
+				coverAncestors(painter, run, node, container, lineY, rect);
+			} else if (edge !== null) {
 				// The margin is outside the box it edges and inside the ones
 				// around it.
-				const shift = getShift(painter, container, leaf.node);
+				const shift = getShift(painter, container, node);
 				const rect = EDGE_RECT;
-				rect.left = lineX + segment.x + shift.x;
-				rect.top = lineY + line.textTop + shift.y;
-				rect.width = segment.width;
-				rect.height = line.height - line.textTop;
-				coverAncestors(painter, run, leaf.node, container, lineY, rect);
-				const margin = Math.max(0, leaf.margin);
+				rect.left = lineX + x + shift.x;
+				rect.top = lineY + textTop + shift.y;
+				rect.width = width;
+				rect.height = textHeight;
+				coverAncestors(painter, run, node, container, lineY, rect);
+				const margin = Math.max(0, edge.margin);
 				const inside = INSIDE_EDGE_RECT;
-				inside.left = leaf.side === "start" ? rect.left + margin : rect.left;
+				inside.left = edge.side === "start" ? rect.left + margin : rect.left;
 				inside.top = rect.top;
 				inside.width = Math.max(0, rect.width - margin);
 				inside.height = rect.height;
-				coverBox(painter, run, leaf.node, lineY, inside);
+				coverBox(painter, run, edge.node, lineY, inside);
 			}
 		}
 		for (let at = 0; at < spanCount; at++) {
@@ -2448,9 +2451,9 @@ function resolveRun(
 			const fragment = takeFragment(painter);
 			const rect = fragment.rect;
 			rect.left = span.left + shift.x;
-			rect.top = lineY + line.textTop + shift.y;
+			rect.top = lineY + textTop + shift.y;
 			rect.width = span.right - span.left;
-			rect.height = line.height - line.textTop;
+			rect.height = textHeight;
 			fragment.column = span.column;
 			fragment.startOffset = span.start;
 			fragment.endOffset = span.end;
