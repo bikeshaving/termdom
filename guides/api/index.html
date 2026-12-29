@@ -51,7 +51,9 @@ whether the terminal supports it (TermDOM still checks for tmux),
 and <code>&quot;none&quot;</code> loads nothing and shows <code>alt</code> text.</p></li><li><p><code>canvas?: &quot;auto&quot; | &quot;cells&quot; | &quot;kitty&quot; | &quot;none&quot;</code>: the same for the <code>&quot;2d&quot;</code>
 context. With <code>&quot;none&quot;</code>, <code>getContext(&quot;2d&quot;)</code> returns <code>null</code>. The
 <code>&quot;termdom-cellgrid&quot;</code> context always works, but its <code>drawImage()</code>
-draws nothing under <code>&quot;none&quot;</code>.</p></li><li><p><code>ptyEmbeds?: &quot;none&quot; | &quot;shell&quot;</code>: whether <code>&lt;embed type=&quot;application/x-pty&quot;&gt;</code>
+draws nothing under <code>&quot;none&quot;</code>.</p></li><li><p><code>imageWorker?: ImageWorker</code>: a worker the app started to decode images
+on, for a program that is bundled. See &quot;Decoding&quot; in the images and
+canvas guide.</p></li><li><p><code>ptyEmbeds?: &quot;none&quot; | &quot;shell&quot;</code>: whether <code>&lt;embed type=&quot;application/x-pty&quot;&gt;</code>
 runs a program that no <code>&quot;ptyembed&quot;</code> listener takes. <code>&quot;none&quot;</code> (default)
 runs nothing. <code>&quot;shell&quot;</code> runs <code>src</code> as a shell command; <code>&quot;auto&quot;</code>, its
 name in 0.2.8, still works but is deprecated. Enable it only for
@@ -71,8 +73,8 @@ in place of TermDOM&#039;s own. Its rules sit beneath every rule of the
 page, and its frames use it too. The built-in controls keep the rules
 they need. Its selectors may name <code>:-termdom-native-appearance</code> and
 <code>:-termdom-primitive-appearance</code>, which no page can. Read once, when
-the TermDOM is made. See &quot;Changing the defaults&quot; in the styling guide.</p></li></ul><p>Invalid values for <code>colorDepth</code>, <code>colorScheme</code>, <code>mouse</code>, <code>failFast</code>, and
-<code>userAgentStyles</code> throw a <code>TypeError</code>.</p><p>TermDOM reads no environment variables. It asks the terminal what it
+the TermDOM is made. See &quot;Changing the defaults&quot; in the styling guide.</p></li></ul><p>Invalid values for <code>colorDepth</code>, <code>colorScheme</code>, <code>mouse</code>, <code>failFast</code>,
+<code>imageWorker</code>, and <code>userAgentStyles</code> throw a <code>TypeError</code>.</p><p>TermDOM reads no environment variables. It asks the terminal what it
 can, and everything else is an option.</p><h3 id="term-useragentstylesheet"><code>term.userAgentStyleSheet</code> <a class="heading-anchor" href="#term-useragentstylesheet">#</a></h3><p>The user-agent stylesheet of the document and its frames, as a
 <code>CSSStyleSheet</code>. <code>insertRule()</code>, <code>deleteRule()</code>, and <code>replaceSync()</code>
 change it for this TermDOM alone, and its rules stay beneath every rule

@@ -145,7 +145,21 @@ second after its last decode, or when the last TermDOM is disposed, and
 never keeps a finished program running.</p><p>On Node without the flag, any global <code>Worker</code> is used, such as the
 <a href="https://www.npmjs.com/package/@b9g/node-webworker"><code>@b9g/node-webworker</code></a>
 shim for Node 18 and later:</p><pre class="language-typescript"><code class="language-typescript"><span class="token keyword">import</span> <span class="token punctuation">{</span>Worker<span class="token punctuation">}</span> <span class="token keyword">from</span> <span class="token string">"@b9g/node-webworker"</span><span class="token punctuation">;</span>
-globalThis<span class="token punctuation">.</span>Worker <span class="token operator">??=</span> Worker<span class="token punctuation">;</span></code></pre><p>Changing an image&#039;s <code>src</code> cancels the old request, and its decode if it
+globalThis<span class="token punctuation">.</span>Worker <span class="token operator">??=</span> Worker<span class="token punctuation">;</span></code></pre><p>A bundled program has no worker file beside it, so its images decode on
+the main thread. To keep them off it, bundle
+<code>@b9g/termdom/image-worker</code> as a second file, start it, and pass it to
+TermDOM:</p><pre class="language-typescript"><code class="language-typescript"><span class="token keyword">const</span> imageWorker <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Worker</span><span class="token punctuation">(</span><span class="token keyword">new</span> <span class="token class-name"><span class="token constant">URL</span></span><span class="token punctuation">(</span><span class="token string">"./image-worker.js"</span><span class="token punctuation">,</span> <span class="token keyword">import</span><span class="token punctuation">.</span>meta<span class="token punctuation">.</span>url<span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token punctuation">{</span>
+  type<span class="token operator">:</span> <span class="token string">"module"</span><span class="token punctuation">,</span>
+<span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">const</span> term <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">TermDOM</span><span class="token punctuation">(</span><span class="token punctuation">{</span>imageWorker<span class="token punctuation">}</span><span class="token punctuation">)</span><span class="token punctuation">;</span></code></pre><p>The worker has to come from the same version of TermDOM as the program.
+Several TermDOMs can share one. TermDOM never ends it, so call
+<code>imageWorker.terminate()</code> when you&#039;re done, or it can keep the program
+running. If it fails, images decode on the main thread until it works
+again. If you share it with work of your own, leave messages whose <code>type</code>
+is <code>&quot;termdom-image&quot;</code> alone.</p><p>Anything with a worker&#039;s <code>postMessage()</code>, <code>addEventListener()</code>, and
+<code>removeEventListener()</code> works too, such as an object that passes messages
+to a thread started somewhere else. Pass them along unchanged. What they
+hold can change in any release.</p><p>Changing an image&#039;s <code>src</code> cancels the old request, and its decode if it
 hasn&#039;t started.</p><h2 id="canvas"><code>&lt;canvas&gt;</code> <a class="heading-anchor" href="#canvas">#</a></h2><p>A canvas is <code>width</code> by <code>height</code> CSS pixels. Under the unit cell,
 <code>&lt;canvas width=&quot;40&quot; height=&quot;10&quot;&gt;</code> is 40 columns by 10 rows. With
 <code>cellSize</code> set, the attributes are pixels. CSS can size it like any
