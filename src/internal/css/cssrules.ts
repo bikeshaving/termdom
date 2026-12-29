@@ -50,17 +50,18 @@ export class CSSStyleDeclaration {
 	) {
 		seal(this, new.target, CSSStyleDeclaration);
 		const slots = _(this);
-		slots.declarations = NO_DECLARATIONS;
-		slots.byName = null;
-		slots.attributeText = null;
-		slots.serializedLength = -1;
-		slots.serializedLast = null;
-		slots.block = null;
-		slots.indexed = 0;
-		slots.element = owner.element ?? null;
-		slots.parentRule = owner.parentRule ?? null;
-		slots.descriptors = owner.descriptors ?? "";
-		slots.keyframe = Boolean(owner.keyframe);
+		if (owner.element !== undefined) {
+			slots.element = owner.element;
+		}
+		if (owner.parentRule !== undefined) {
+			slots.parentRule = owner.parentRule;
+		}
+		if (owner.descriptors !== undefined) {
+			slots.descriptors = owner.descriptors;
+		}
+		if (owner.keyframe) {
+			slots.keyframe = true;
+		}
 	}
 
 	get parentRule(): CSSRule | null {
@@ -221,6 +222,20 @@ export class CSSStyleDeclaration {
 }
 
 defineSteps(CSSStyleDeclaration, {
+	// The values a declaration starts with. One holds only those it changes,
+	// and a computed style changes none.
+	declarations: NO_DECLARATIONS,
+	byName: null,
+	attributeText: null,
+	serializedLength: -1,
+	serializedLast: null,
+	block: null,
+	indexed: 0,
+	element: null,
+	parentRule: null,
+	descriptors: "",
+	keyframe: false,
+
 	/**
 	 * Reparse the `style` attribute if it changed since this object last wrote
 	 * it.

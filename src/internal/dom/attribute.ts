@@ -5,11 +5,13 @@ import type {Attr} from "../dom.ts";
  * made when the page first asks for it and reads and writes these fields.
  */
 export class Attribute {
-	readonly namespace: string | null;
-	readonly prefix: string | null;
+	// These three are null on the prototype. An attribute holds only the ones
+	// it has, and few have any.
+	declare readonly namespace: string | null;
+	declare readonly prefix: string | null;
+	declare node: Attr | null;
 	readonly localName: string;
 	value: string;
-	node: Attr | null;
 
 	constructor(
 		namespace: string | null,
@@ -17,11 +19,14 @@ export class Attribute {
 		localName: string,
 		value: string,
 	) {
-		this.namespace = namespace;
-		this.prefix = prefix;
 		this.localName = localName;
 		this.value = value;
-		this.node = null;
+		if (namespace !== null) {
+			this.namespace = namespace;
+		}
+		if (prefix !== null) {
+			this.prefix = prefix;
+		}
 	}
 
 	get qualifiedName(): string {
@@ -30,3 +35,5 @@ export class Attribute {
 			: `${this.prefix}:${this.localName}`;
 	}
 }
+
+Object.assign(Attribute.prototype, {namespace: null, prefix: null, node: null});

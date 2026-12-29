@@ -2867,9 +2867,6 @@ export class EventTarget
 	constructor() {
 		super();
 		seal(this, new.target, EventTarget);
-		const slots = _(this);
-		slots.listeners = NO_LISTENERS;
-		slots.handlers = null;
 	}
 
 	addEventListener(
@@ -2955,6 +2952,9 @@ export class EventTarget
 }
 
 defineSteps(EventTarget, {
+	listeners: NO_LISTENERS,
+	handlers: null,
+
 	// A bare event target ends the path. A node returns its parent.
 	getTheParent(_event: Event): EventTarget | null {
 		return null;
