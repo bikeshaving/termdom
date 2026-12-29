@@ -1,6 +1,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {getStyleSteps} from "../src/internal/cssselectors.ts";
 import {absolutizeLengths, NO_LENGTHS} from "../src/internal/cssvalues.ts";
 import {resolveLengthMath} from "../src/internal/layoutsolver.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
@@ -234,22 +235,21 @@ test("a button's children changed many times in one batch are checked once", asy
 });
 
 test("a long selector list costs in proportion to its length", async () => {
-	const time = async (count: number): Promise<number> => {
+	const countSteps = async (count: number): Promise<number> => {
 		const dom = new TermDOM({
 			transport: new MockProcess({cols: 80, rows: 24}).transport,
 		});
 		await nextFrame(dom);
 		const list = Array.from({length: count}, (_, index) => `.a${index} .b`);
-		const start = performance.now();
+		const start = getStyleSteps();
 		dom.document.body.innerHTML =
 			`<style>${list.join(",")}{color:red}</style><p class="b">x</p>`;
 		await nextFrame(dom);
-		const elapsed = performance.now() - start;
+		const steps = getStyleSteps() - start;
 		await dom.dispose();
-		return elapsed;
+		return steps;
 	};
-	await time(1000);
-	const small = Math.min(await time(4000), await time(4000));
-	const large = Math.min(await time(16000), await time(16000));
-	expect(large).toBeLessThan(small * 7 + 100);
+	const small = await countSteps(500);
+	expect(small).toBeGreaterThan(500);
+	expect(await countSteps(2000)).toBeLessThan(small * 5);
 });

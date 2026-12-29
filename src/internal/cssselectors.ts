@@ -146,6 +146,19 @@ export function isBlankButton(
 
 const INTERNAL_PREFIX = "-termdom-";
 
+// How many selectors were checked or parsed, and how many times an element was
+// matched against a rule or the whole index. Counted for tests of what a
+// change costs.
+let styleSteps = 0;
+
+export function countStyleStep(): void {
+	styleSteps++;
+}
+
+export function getStyleSteps(): number {
+	return styleSteps;
+}
+
 /**
  * Whether a selector's text names a pseudo-class no page may use, read
  * as the compiler reads it: the name after each colon not escaped, with
@@ -153,6 +166,9 @@ const INTERNAL_PREFIX = "-termdom-";
  * and the class `.a\:-termdom-x` does not.
  */
 export function namesInternalPseudoClass(text: string): boolean {
+	if (import.meta.litest) {
+		countStyleStep();
+	}
 	// Without an escape, the prefix can only be written out.
 	if (!/\\|-termdom-/i.test(text)) {
 		return false;

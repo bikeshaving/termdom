@@ -2,6 +2,7 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {getStyleKey} from "../src/internal/cssom.ts";
+import {getStyleSteps} from "../src/internal/cssselectors.ts";
 import * as CSSTree from "../src/internal/csstree.ts";
 import {
 	getPseudoHost,
@@ -376,7 +377,7 @@ test("pseudo-element nodes follow the rules that reach their hosts", async () =>
 // per rule, a shadow root's sheets each re-ran the root's restyle, which
 // parsed the others, and a newsletter's eleven <style> blocks took
 // several times what they take in the document.
-test("a shadow root's style blocks cost about what the document's do", () => {
+timed("a shadow root's style blocks cost about what the document's do", () => {
 	const rules = Array.from(
 		{length: 150},
 		(_, i) =>
@@ -386,7 +387,7 @@ test("a shadow root's style blocks cost about what the document's do", () => {
 		`<style>${rules.filter((_, i) => i % 15 === block).join("\n")}</style>`);
 	const body = Array.from({length: 150}, (_, i) =>
 		`<p class="c${i}"><a href="#">l</a> <span style="color: red">s</span></p>`);
-	const time = (shadow: boolean): number => {
+	const countSteps = (shadow: boolean): number => {
 		const dom = new TermDOM({
 			transport: new MockProcess({cols: 100, rows: 20}).transport,
 		});
@@ -397,23 +398,17 @@ test("a shadow root's style blocks cost about what the document's do", () => {
 			`<head>${blocks.join("")}</head><body>${body.join("")}</body>`,
 			"text/html",
 		);
-		const start = performance.now();
+		const start = getStyleSteps();
 		root.append(
 			...[...mail.head.querySelectorAll("style"), ...mail.body.childNodes]
 				.map((node) => dom.document.adoptNode(node)),
 		);
 		host.getBoundingClientRect();
-		const elapsed = performance.now() - start;
+		const steps = getStyleSteps() - start;
 		dom.dispose();
-		return elapsed;
+		return steps;
 	};
-	// The least of a few runs on each side: what else a runner does only
-	// adds to a run, and one run stretched by it read as the regression.
-	const least = (shadow: boolean): number =>
-		Math.min(...Array.from({length: 5}, () => time(shadow)));
-	time(false);
-	time(true);
-	expect(least(true)).toBeLessThan(3 * least(false));
+	expect(countSteps(true)).toBeLessThan(2 * countSteps(false));
 });
 
 test("a shadow root's sibling selectors restyle nothing outside it, attached or removed", () => {
@@ -522,7 +517,7 @@ test("a class a sibling selector names restyles the siblings after it", () => {
 timed(
 	"a shadow root's sheets added a rule at a time cost about what one sheet does",
 	() => {
-		const time = (pieces: boolean): number => {
+		const countSteps = (pieces: boolean): number => {
 			const dom = new TermDOM({
 				transport: new MockProcess({cols: 100, rows: 20}).transport,
 			});
@@ -539,24 +534,19 @@ timed(
 				(_, i) =>
 					`.c${i % 50} { color: #${(i * 4567 % 0xffffff).toString(16).padStart(6, "0")}; }`,
 			);
-			const start = performance.now();
+			const start = getStyleSteps();
 			for (const text of pieces ? rules : [rules.join("\n")]) {
 				const style = dom.document.createElement("style");
 				style.textContent = text;
 				root.prepend(style);
 			}
 			host.getBoundingClientRect();
-			const elapsed = performance.now() - start;
+			const steps = getStyleSteps() - start;
 			dom.dispose();
-			return elapsed;
+			return steps;
 		};
-		time(true);
-		time(false);
-		// Each sheet must not restyle the whole tree. The best of a few runs,
-		// as one run can hold a pause that is not the engine's.
-		const best = (pieces: boolean): number =>
-			Math.min(...Array.from({length: 4}, () => time(pieces)));
-		expect(best(true)).toBeLessThan(5 * Math.max(best(false), 1));
+		// Each sheet must not restyle the whole tree.
+		expect(countSteps(true)).toBeLessThan(2 * countSteps(false));
 	},
 );
 

@@ -93,6 +93,7 @@ import {
 	COUNTS_IN_ARGUMENT,
 	COUNTS_MATCHING,
 	COUNTS_MATCHING_FROM_END,
+	countStyleStep,
 	endMatchReads,
 	type FilteredSiblingIndexes,
 	getAskedPlaces,
@@ -15515,6 +15516,9 @@ function parseSelector(
 	namespaces?: SelectorNamespaces,
 	context: CSSValues.RuleContext = UNCONDITIONAL,
 ): void {
+	if (import.meta.litest) {
+		countStyleStep();
+	}
 	if (startsTransitions(block)) {
 		cascade.transitionsExist = true;
 	}
@@ -16882,6 +16886,9 @@ function matchesSlotted(element: Element, rule: ParsedCSSRule): boolean {
 }
 
 function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
+	if (import.meta.litest) {
+		countStyleStep();
+	}
 	// The host's part pseudo-elements style the part elements of a UA shadow
 	// tree directly. For example, ::placeholder rules apply to the
 	// [part="placeholder"] span.
@@ -17047,6 +17054,9 @@ function ruleSelectorMatches(
 	rule: ParsedCSSRule,
 	root?: Element,
 ): boolean {
+	if (import.meta.litest) {
+		countStyleStep();
+	}
 	// A selector opening with a combinator is read from a scoping root, and
 	// selects nothing without one.
 	if (root === undefined && opensWithCombinator(getComplex(rule))) {
