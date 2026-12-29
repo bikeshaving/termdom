@@ -5241,11 +5241,11 @@ export class ParsedCSSRule {
 	declare origin: "ua" | "author";
 
 	// What a shadow tree's rule can match, or null for a document rule. Trees
-	// with the same sheets share their rules, so for "own" and "host" the tree
-	// is read from the element: the one it is in, or the one it hosts.
+	// with the same sheets share their rules, so except for "beyond" the tree is
+	// read from the element: the one it is in, it hosts or its parent hosts.
 	declare reach: RuleReach | null;
 	// The shadow tree of a rule that isn't shared. A "beyond" rule is copied
-	// for each tree.
+	// for each tree, and so is any rule that elements are looked up from.
 	declare scope?: Node;
 
 	// The document sheet that holds this rule, directly or through an @import.
@@ -5296,9 +5296,10 @@ defineDefaults(ParsedCSSRule, {
 	id: 0,
 });
 
-// "own" matches elements in the rule's tree, and "host" the tree's host.
-// "beyond" is any other: `::slotted()`, `::part()` and `:is(:host, .a)`.
-export type RuleReach = "own" | "host" | "beyond";
+// "own" matches elements in the rule's tree, "host" the tree's host, and
+// "slotted" the host's children in the tree's slots. "beyond" is any other:
+// `::part()` and `:is(:host, .a)`.
+export type RuleReach = "own" | "host" | "slotted" | "beyond";
 
 // The parts of a matched rule that the cascade reads. A presentational hint
 // has these but no selector or layer.
@@ -8286,6 +8287,8 @@ export interface SheetFiling {
 	ancestorBits: Array<Uint32Array | undefined>;
 	// Whether any of the rules is copied for each tree.
 	copied: boolean;
+	// Whether any of the rules is a ::slotted() rule.
+	slotted: boolean;
 	quirks: boolean;
 }
 
@@ -11564,7 +11567,7 @@ function getCandidateLists(
 	host: Element | null,
 ): CandidateLists {
 	return {
-		own: getCandidateRules(cascade, element, host).rules,
+		own: getCandidateRules(cascade, element, host, true).rules,
 		pseudo: getPseudoCandidates(cascade, element).get("")!,
 	};
 }
@@ -15731,9 +15734,10 @@ function parseSelector(
 
 function getRuleReach(complex: CompiledComplex): RuleReach {
 	const subject = complex.compounds[complex.compounds.length - 1];
-	if (
-		complex.pseudoElement?.name === "slotted" || subject.pseudoElement !== null
-	) {
+	if (complex.pseudoElement?.name === "slotted") {
+		return "slotted";
+	}
+	if (subject.pseudoElement !== null) {
 		return "beyond";
 	}
 	if (!complex.host) {
@@ -16957,7 +16961,7 @@ function matchesSlotted(element: Element, rule: ParsedCSSRule): boolean {
 	const slot = getSlotOf(element as unknown as DOMElement) as Element | null;
 	return slot !== null &&
 		pseudo.after === null &&
-		slot.getRootNode() === rule.scope &&
+		(rule.scope === undefined || slot.getRootNode() === rule.scope) &&
 		isSelectedBy(element, pseudo.selects!, element) &&
 		isRuleMatch(slot, rule);
 }
@@ -17123,7 +17127,9 @@ function putInnerTreesFirst(
 
 function isFromInnerTree(rule: CascadedRule, root: Node): boolean {
 	return rule.origin !== "ua" &&
-		(rule.scope === undefined ? rule.reach === "host" : rule.scope !== root);
+		(rule.scope === undefined
+			? rule.reach === "host" || rule.reach === "slotted"
+			: rule.scope !== root);
 }
 
 function ruleSelectorMatches(

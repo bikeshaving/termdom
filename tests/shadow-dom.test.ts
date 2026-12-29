@@ -1510,3 +1510,40 @@ test("a float or positioned box in a shadow root is placed after the text before
 			.toBe(host.getBoundingClientRect().left);
 	}
 });
+
+test("a shared ::slotted() rule applies only in the tree whose slot takes the element", async () => {
+	const {document, window} = new TermDOM({
+		transport: new MockProcess({cols: 60, rows: 30}).transport,
+	});
+	const sheet = new window.CSSStyleSheet();
+	sheet.replaceSync(
+		`
+		.on ::slotted(b) { color: rgb(1, 0, 0) }
+		b { color: rgb(2, 0, 0) }
+	`,
+	);
+	const mount = (parent: Node, name: string) => {
+		const host = document.createElement("div");
+		host.innerHTML = "<b>slotted</b>";
+		parent.appendChild(host);
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [sheet];
+		root.innerHTML = `<p class="${name}"><slot></slot></p><b>own</b>`;
+		return {slotted: host.firstElementChild!, root};
+	};
+	const color = (element: Element) =>
+		window.getComputedStyle(element).color;
+	const on = mount(document.body, "on");
+	const off = mount(document.body, "off");
+	// Its slotted element is in one tree with the rule, and in a slot of
+	// another.
+	const inner = mount(off.root, "off");
+	expect(color(on.slotted)).toBe("rgb(1, 0, 0)");
+	expect(color(off.slotted)).not.toBe("rgb(1, 0, 0)");
+	expect(color(inner.slotted)).toBe("rgb(2, 0, 0)");
+	expect(color(on.root.querySelector("b")!)).toBe("rgb(2, 0, 0)");
+	inner.root.querySelector("p")!.className = "on";
+	off.root.querySelector("p")!.className = "on";
+	expect(color(off.slotted)).toBe("rgb(1, 0, 0)");
+	expect(color(inner.slotted)).toBe("rgb(2, 0, 0)");
+});
