@@ -2622,6 +2622,8 @@ class ResolvedValues {
 	// An element's custom properties, over its parent's as a prototype. One it
 	// declares is undefined until it is read.
 	declare custom: Record<string, string | undefined> | null;
+	// Whether no other values read `custom`.
+	declare detached: boolean;
 	declare size: number;
 	declare groups: object[] | null;
 	// For shared values, what they are filed under. `key` is the element's
@@ -2707,6 +2709,15 @@ class ResolvedValues {
 		}
 	}
 
+	// Gives these values a map of their own for custom properties, over the
+	// one they share with the parent.
+	detachCustom(): void {
+		if (!this.detached) {
+			this.custom = Object.create(this.custom) as Record<string, string>;
+			this.detached = true;
+		}
+	}
+
 	*keys(): IterableIterator<string> {
 		for (let place = 0; place < placedProperties.length; place++) {
 			if (this.getPlaced(place) !== undefined) {
@@ -2720,6 +2731,8 @@ class ResolvedValues {
 		}
 	}
 }
+
+defineDefaults(ResolvedValues, {detached: false});
 
 /**
  * The values in OWN_LONGHANDS, which a style keeps for its one element. The
@@ -4630,7 +4643,7 @@ function resolvePropertyValueRaw(
 	let ruleValue = "";
 	let importantRuleValue = "";
 	// `!important` reverses the origin and layer order (css-cascade-5 §6.1,
-	// §6.4.4). A UA declarationSlots beats an author one, the EARLIEST layer wins,
+	// §6.4.4). A UA declaration beats an author one, the EARLIEST layer wins,
 	// and unlayered declarations lose to every layer. The rules arrive UA first
 	// and earliest layer first, so the first origin and layer to declare the
 	// property wins, and later rules can only override it within that same
@@ -4687,7 +4700,7 @@ function resolvePropertyValueRaw(
 		}
 	}
 
-	// An important declarationSlots from a tree the element hosts or is slotted
+	// An important declaration from a tree the element hosts or is slotted
 	// into beats the element's own, inline ones included (css-cascade-5 §6.1).
 	const declared =
 		(importantInner ? importantRuleValue : "") ||
@@ -5174,17 +5187,15 @@ function readBaseValue(
 	if (value === undefined) {
 		const cuts = substitutionCuts;
 		value = resolveBaseValue(slots, property);
-		// A custom property's map can be an ancestor's too, so a value that is
-		// changing in a transition is kept out of it.
-		if (
-			cuts === substitutionCuts &&
-			(place !== undefined ||
-				!property.startsWith("--") ||
-				!slots.cascade?.activeTransitions.size)
-		) {
+		if (cuts === substitutionCuts) {
 			if (own) {
 				setOwnValue(slots, property, value);
 			} else {
+				// A custom property's map can be the parent's too, whose value is
+				// not the one a transition is changing.
+				if (place === undefined && slots.cascade?.activeTransitions.size) {
+					values.detachCustom();
+				}
 				values.set(property, value);
 			}
 		}
@@ -5727,6 +5738,9 @@ export class Cascade {
 	// What the matching rules declare for each element's pseudo-elements, by
 	// type. Dropped with the element's style.
 	pseudoDeclared: Map<string, WeakMap<Element, PseudoMatch>>;
+	// The declarations of pseudo-element rules, combined, by the ids of their
+	// blocks, and the direction if one is flow-relative.
+	combinedDeclarations: Map<string, PseudoMatch>;
 
 	// The document's rules, in cascade order. Shadow trees' rules are in
 	// `trees`.
@@ -5955,6 +5969,7 @@ export class Cascade {
 		this.lastFilter = EMPTY_FILTER;
 		this.pseudoElementStyleCache = new WeakMap();
 		this.pseudoDeclared = new Map();
+		this.combinedDeclarations = new Map();
 		this.parsedRules = [];
 		this.trees = new Map();
 		this.treesRead = 0;
@@ -8553,6 +8568,7 @@ function getTreeSheets(cascade: Cascade): Set<SheetRules> {
 function treesChanged(cascade: Cascade): void {
 	cascade.treePseudoRules = null;
 	cascade.pseudoSubjectTags = undefined;
+	cascade.combinedDeclarations.clear();
 }
 
 function getTreePseudoRules(
@@ -17347,9 +17363,6 @@ function dropPseudoDeclared(cascade: Cascade, element: Element): void {
 	}
 }
 
-// Combined declarations by the ids of their blocks, and the direction if one
-// is flow-relative.
-const combinedDeclarations = new Map<string, PseudoMatch>();
 const COMBINED_DECLARATIONS = 1024;
 
 // The result has no cascade per property, so a flow-relative declaration sets
@@ -17366,6 +17379,7 @@ function combineDeclarations(
 		direction = computedSlotsFor(cascade, element).computedValue("direction");
 		key += direction;
 	}
+	const {combinedDeclarations} = cascade;
 	let combined = combinedDeclarations.get(key);
 	if (combined === undefined) {
 		const declarations: Record<string, string> = Object.create(null);
