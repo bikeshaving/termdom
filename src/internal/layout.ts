@@ -31,6 +31,7 @@ import {
 	usedValuesChanged,
 } from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
+import {defineDefaults} from "./defaults.ts";
 import {
 	flatChildren,
 	flatDescendants,
@@ -2114,11 +2115,11 @@ type BoxKind = "node" | "anonymous" | "table";
 const NO_MEMBERS: Node[] = Object.freeze([]) as unknown as Node[];
 
 export class Box {
-	readonly kind: BoxKind;
+	declare readonly kind: BoxKind;
 
 	// Null for an anonymous box.
-	readonly node: Node | null;
-	parent: Box | null;
+	declare readonly node: Node | null;
+	declare parent: Box | null;
 
 	// The nodes an anonymous box lays out. Owned, never re-derived by a
 	// walk. A walk would have to decide where the run ends, which the
@@ -2127,8 +2128,8 @@ export class Box {
 	declare members: Node[];
 
 	// Null until a derivation has run, which is not the same as none.
-	children: Box[] | null;
-	heads: Heads | null;
+	declare children: Box[] | null;
+	declare heads: Heads | null;
 	// The anonymous table each of a container's children falls in, for
 	// those that fall in one. The children stay in the container's list,
 	// in order, and their layout nodes hang from the table's.
@@ -2182,7 +2183,7 @@ export class Box {
 }
 
 // Few boxes of an element or text hold these, so the rest read them here.
-Object.assign(Box.prototype, {
+defineDefaults(Box, {
 	members: NO_MEMBERS,
 	tables: null,
 	flags: 0,

@@ -1,5 +1,6 @@
 import type * as CSSValues from "./cssvalues.ts";
-import {defineFlags} from "./flags.ts";
+import {defineDefaults} from "./defaults.ts";
+import {defineFlags, getFlagBits} from "./flags.ts";
 
 // `normal` means whatever the mode says: stretch on a grid item,
 // flex-start across flex lines (css-align-3).
@@ -369,13 +370,13 @@ const NO_COLLAPSE: MarginCollapse = Object.freeze({
 });
 
 class LayoutResult {
-	left: number;
-	top: number;
-	width: number;
-	height: number;
+	declare left: number;
+	declare top: number;
+	declare width: number;
+	declare height: number;
 	// NO_EDGES for the many boxes with none.
-	margin: Readonly<Edges<number>>;
-	padding: Readonly<Edges<number>>;
+	declare margin: Readonly<Edges<number>>;
+	declare padding: Readonly<Edges<number>>;
 	declare computedFlexBasis: number;
 
 	// css-flexbox-1 §4.5, along the parent's main axis.
@@ -397,7 +398,7 @@ class LayoutResult {
 	}
 }
 
-Object.assign(LayoutResult.prototype, {
+defineDefaults(LayoutResult, {
 	computedFlexBasis: NaN,
 	automaticMinimumSize: NaN,
 	grid: null,
@@ -863,6 +864,28 @@ function getCacheSlot(
 
 const NO_CHILDREN: LayoutNode[] = Object.freeze([]) as unknown as LayoutNode[];
 
+const NODE_FLAGS = [
+	"stale",
+	"selfStale",
+	"hasCachedLayout",
+	"widthDependent",
+	"ownerFree",
+	"measuresText",
+	"settled",
+	"childrenPlaced",
+	"movedSinceExtents",
+	"keptChildren",
+	"lostChild",
+	"floatShaped",
+	"holdsFloats",
+];
+const NEW_NODE_FLAGS = getFlagBits(NODE_FLAGS, [
+	"stale",
+	"selfStale",
+	"measuresText",
+	"movedSinceExtents",
+]);
+
 export class LayoutNode {
 	declare measureFn: Measure | null;
 	// What the measure reads its box from, for a measure every node shares
@@ -870,7 +893,7 @@ export class LayoutNode {
 	declare measureSubject: object | null;
 	declare staticPositionFn: StaticPosition | null;
 	declare containingArea: ContainingArea | null;
-	currentStyle: Style;
+	declare currentStyle: Style;
 	// How many absolutely or fixed positioned boxes the subtree holds, this
 	// one included, kept as boxes join, leave and change position. A search
 	// for the boxes a container places skips a subtree that holds none.
@@ -880,11 +903,11 @@ export class LayoutNode {
 	// beside it, lays out as though floats did not exist.
 	declare floatCount: number;
 
-	result: LayoutResult;
-	children: LayoutNode[];
-	parent: LayoutNode | null;
+	declare result: LayoutResult;
+	declare children: LayoutNode[];
+	declare parent: LayoutNode | null;
 	// The booleans below defineFlags holds, as bits.
-	flags: number;
+	declare flags: number;
 	declare stale: boolean;
 	// Whether the node itself changed, rather than only something under it,
 	// which leaves its stale ancestors' own requests and children as they
@@ -895,12 +918,12 @@ export class LayoutNode {
 	// several probes of one child keep their own. `stale` invalidates both.
 	// A block in the pool, none until a result is first cached. Clearing
 	// keeps the block for the next results.
-	pool: CachePool;
-	cacheAt: number;
-	cacheCapacity: number;
-	cacheGeneration: number;
+	declare pool: CachePool;
+	declare cacheAt: number;
+	declare cacheCapacity: number;
+	declare cacheGeneration: number;
 	declare hasCachedLayout: boolean;
-	cachedSizeCount: number;
+	declare cachedSizeCount: number;
 
 	// Whether the subtree's size depends on the width it is offered other
 	// than through where its lines break: a percentage that resolves
@@ -920,7 +943,7 @@ export class LayoutNode {
 	// formatting context, the viewport. Stored on the node rather than in a map
 	// because it is read during paint culling and every child sweep, and a node
 	// that left the tree cannot go stale.
-	owner: object | null;
+	declare owner: object | null;
 
 	// Whether the measure lays out text, whose trailing edge rounds up so
 	// it never gets less room than it measured. A replaced box fills the
@@ -943,12 +966,12 @@ export class LayoutNode {
 	// rounded. rawAbsoluteLeft sums result's left edges down from the root:
 	// the text in a box breaks against the columns it says the box is drawn
 	// across.
-	snappedLeft: number;
-	snappedTop: number;
-	snappedWidth: number;
-	snappedHeight: number;
-	rawAbsoluteLeft: number;
-	rawAbsoluteTop: number;
+	declare snappedLeft: number;
+	declare snappedTop: number;
+	declare snappedWidth: number;
+	declare snappedHeight: number;
+	declare rawAbsoluteLeft: number;
+	declare rawAbsoluteTop: number;
 	// Whether the last layout of a block laid out only its stale children
 	// and left the rest where they were, so rounding visits those alone.
 	declare keptChildren: boolean;
@@ -962,7 +985,7 @@ export class LayoutNode {
 	declare lostChild: boolean;
 	// The rows the box paints and where its overflow reaches, as the last
 	// paint extents found them. Layout's to read and write.
-	extent: object | undefined;
+	declare extent: object | undefined;
 	// Called when the tree this node roots goes stale. The root of a box's
 	// own formatting context tells the box, whose measure lays it out.
 	declare onStale: (() => void) | null;
@@ -981,19 +1004,15 @@ export class LayoutNode {
 	declare floatShape: FloatShape | null;
 
 	constructor(pool: CachePool = sharedPool) {
-		this.flags = 0;
+		this.flags = NEW_NODE_FLAGS;
 		this.children = NO_CHILDREN;
 		this.parent = null;
-		this.stale = true;
-		this.selfStale = true;
 		this.pool = pool;
 		this.cacheAt = 0;
 		this.cacheCapacity = 0;
 		this.cacheGeneration = 0;
 		this.cachedSizeCount = 0;
 		this.owner = null;
-		this.measuresText = true;
-		this.movedSinceExtents = true;
 		this.snappedLeft = 0;
 		this.snappedTop = 0;
 		this.snappedWidth = 0;
@@ -1099,7 +1118,7 @@ export class LayoutNode {
 }
 
 // Few nodes hold these, so the rest read them here.
-Object.assign(LayoutNode.prototype, {
+defineDefaults(LayoutNode, {
 	measureFn: null,
 	measureSubject: null,
 	measuredWidth: NaN,
@@ -1114,21 +1133,7 @@ Object.assign(LayoutNode.prototype, {
 	floatShape: null,
 });
 
-defineFlags(LayoutNode.prototype, [
-	"stale",
-	"selfStale",
-	"hasCachedLayout",
-	"widthDependent",
-	"ownerFree",
-	"measuresText",
-	"settled",
-	"childrenPlaced",
-	"movedSinceExtents",
-	"keptChildren",
-	"lostChild",
-	"floatShaped",
-	"holdsFloats",
-]);
+defineFlags(LayoutNode.prototype, NODE_FLAGS);
 
 function layOutRoot(
 	node: LayoutNode,
@@ -1466,7 +1471,7 @@ class LayoutStyle {
 interface LayoutStyle extends Style {}
 
 // Few styles change these, so the rest read them here.
-const RARE_STYLES = {
+const RARE_STYLES: Partial<Style> = {
 	justifyItems: "normal",
 	justifySelf: "auto",
 	gridTemplateColumns: EMPTY_TRACK_LIST,
@@ -1487,7 +1492,7 @@ const RARE_STYLES = {
 	alignSelf: "auto",
 	flexWrap: "nowrap",
 };
-Object.assign(LayoutStyle.prototype, RARE_STYLES);
+defineDefaults(LayoutStyle, RARE_STYLES);
 
 defineFlags(LayoutStyle.prototype, [
 	"clipsOverflow",

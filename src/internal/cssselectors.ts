@@ -1,6 +1,7 @@
 import type {RuleFiling} from "./css/ruleindex.ts";
 import * as CSSTree from "./csstree.ts";
 import {serializeCSSIdentifier, serializeCSSString} from "./cssvalues.ts";
+import {defineDefaults} from "./defaults.ts";
 import {
 	Document,
 	DocumentFragment,
@@ -1190,7 +1191,7 @@ class PlainCompound {
 	}
 }
 
-Object.assign(PlainCompound.prototype, PLAIN_COMPOUND);
+defineDefaults(PlainCompound, PLAIN_COMPOUND);
 
 // Text that would start an identifier (css-syntax-3 §4.3.10): a name
 // start, a hyphen before one, a second hyphen or an escape, or an escape.

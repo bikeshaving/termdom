@@ -2765,8 +2765,15 @@ defineFlags(ListenerRecord.prototype, [
 // can be added to it.
 const NO_LISTENERS = Object.freeze([]) as unknown as Listener[];
 
-const EventTargetBase = function EventTargetBase(): void {} as unknown as
-	new () => object;
+const EventTargetBase = function EventTargetBase(
+	this: {unused?: undefined},
+): void {
+	// Never reached. JavaScriptCore leaves room for six fields in an object
+	// whose constructor names none, and these need only their slots.
+	if (new.target === undefined) {
+		this.unused = undefined;
+	}
+} as unknown as new () => object;
 
 EventTargetBase.prototype =
 	Object.create(globalThis.EventTarget.prototype) as object;

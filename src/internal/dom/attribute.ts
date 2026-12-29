@@ -1,3 +1,4 @@
+import {defineDefaults} from "../defaults.ts";
 import type {Attr} from "../dom.ts";
 
 /**
@@ -10,8 +11,8 @@ export class Attribute {
 	declare readonly namespace: string | null;
 	declare readonly prefix: string | null;
 	declare node: Attr | null;
-	readonly localName: string;
-	value: string;
+	declare readonly localName: string;
+	declare value: string;
 
 	constructor(
 		namespace: string | null,
@@ -21,11 +22,9 @@ export class Attribute {
 	) {
 		this.localName = localName;
 		this.value = value;
-		if (namespace !== null) {
-			this.namespace = namespace;
-		}
-		if (prefix !== null) {
-			this.prefix = prefix;
+		if (namespace !== null || prefix !== null) {
+			// Assigned one by one, they would reserve room in every attribute.
+			Object.assign(this, {namespace, prefix});
 		}
 	}
 
@@ -36,4 +35,4 @@ export class Attribute {
 	}
 }
 
-Object.assign(Attribute.prototype, {namespace: null, prefix: null, node: null});
+defineDefaults(Attribute, {namespace: null, prefix: null, node: null});
