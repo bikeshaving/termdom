@@ -17798,7 +17798,6 @@ function attachPseudoElementToElementForType(
 	const node = ensurePseudoElement<Element>(element, pseudoType);
 	cascade.pseudoHosts.add(element);
 	appendChildNode(node, element.ownerDocument.createTextNode(content));
-	cascade.layout.invalidate();
 	cascade.layout.invalidate(element);
 }
 
@@ -17811,7 +17810,6 @@ function removePseudoElement(
 		return;
 	}
 	dropPseudoElement(element, pseudoType);
-	cascade.layout.invalidate();
 	cascade.layout.invalidate(element);
 }
 

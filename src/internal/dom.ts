@@ -896,7 +896,7 @@ function buildUAShadowTree(
 ): globalThis.ShadowRoot {
 	const root = attachUAShadowTree<globalThis.ShadowRoot>(host);
 	const attachedSlots = _(attached);
-	attachedSlots.extra.layout.invalidate();
+	attachedSlots.extra.layout.invalidate(host);
 	observeShadowRoot(_(host).document, root);
 	attachedSlots.extra.cascade.registerShadowRoot(root);
 	return root;
@@ -5482,9 +5482,6 @@ export class Element extends Node implements globalThis.Element {
 		const attached = getAttachedDocument(this);
 		if (attached !== undefined) {
 			observeShadowRoot(slots.document, root);
-			// Attaching a shadow root recomposes the host's subtree without a
-			// mutation record, so every cached box enumeration is stale.
-			_(attached).extra.layout.invalidate();
 			// Add the root's <style> elements to the cascade, scoped to this tree.
 			// They sync when the observer registered above delivers their mutation
 			// records.

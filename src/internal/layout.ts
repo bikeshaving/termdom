@@ -3697,6 +3697,11 @@ function invalidateSubtreeDerivation(layout: Layout, node: Node): void {
 	}
 }
 
+function invalidateSubtree(layout: Layout, node: Node): void {
+	invalidateSubtreeDerivation(layout, node);
+	invalidateNode(layout, node);
+}
+
 function touch(layout: Layout, node: Node): void {
 	const touched = layout.touched;
 	if (touched !== "all") {
@@ -7186,6 +7191,11 @@ export class Layout {
 	// that have not finished arriving.
 	restyled: Set<Element>;
 
+	// The nodes invalidated with their subtrees since the last pass. Finding
+	// the box around one reads its ancestors' styles, which wait until then
+	// to be settled.
+	changedSubtrees: Set<Node>;
+
 	// Geometry moved since the last painted frame.
 	geometryMoved: boolean;
 	// Counts layout passes, so a node styled in this pass is not styled
@@ -7268,6 +7278,7 @@ export class Layout {
 		this.prunedAtUnslots = -1;
 		this.dirtyRunContainers = new Set<Element>();
 		this.restyled = new Set<Element>();
+		this.changedSubtrees = new Set<Node>();
 		this.window = window;
 		this.domRect = window.DOMRect;
 		this.rootElement = window.document.documentElement;
@@ -7376,6 +7387,10 @@ export class Layout {
 			}
 			addNode(this, this.rootElement, this.initialBlock);
 		}
+		for (const node of this.changedSubtrees) {
+			invalidateSubtree(this, node);
+		}
+		this.changedSubtrees.clear();
 		// The cascade has finished for this frame, so the boxes it unsettled
 		// can be resolved against the current styles.
 		restyleOverlaps(this);
@@ -8205,8 +8220,11 @@ export class Layout {
 			this.invalidateFrame();
 			return;
 		}
-		invalidateSubtreeDerivation(this, node);
-		invalidateNode(this, node);
+		if (this.inPass) {
+			invalidateSubtree(this, node);
+		} else {
+			this.changedSubtrees.add(node);
+		}
 		this.invalidateFrame();
 	}
 
