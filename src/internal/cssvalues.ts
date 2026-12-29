@@ -4528,7 +4528,7 @@ function evaluateCalc(body: string, context: LengthContext): CalcTerms | null {
 /** A cascade level's declarations: expanded longhands, and which are `!important`. */
 export interface DeclarationBlock {
 	declarations: Record<string, string>;
-	important: Record<string, boolean>;
+	important: Record<string, boolean> | null;
 
 	// A logical property and its physical twin are two names for one
 	// cascade slot, so whichever a block declares LAST decides the value.
