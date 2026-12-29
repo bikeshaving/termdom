@@ -579,8 +579,10 @@ test("the pointer's moves wait for the wheel to stop", async () => {
 	makeRows(document, 100);
 	await nextFrame(termdom);
 	const moves: Array<[Element, number, number, number]> = [];
-	let overs = 0;
-	document.addEventListener("mouseover", () => overs++);
+	const order: string[] = [];
+	for (const type of ["wheel", "mouseover", "mousemove"]) {
+		document.addEventListener(type, () => order.push(type));
+	}
 	document.addEventListener("mousemove", (event) => {
 		moves.push([
 			event.target as Element,
@@ -591,22 +593,24 @@ test("the pointer's moves wait for the wheel to stop", async () => {
 	});
 	await send(proc, motion(2, 3));
 	await nextFrame(termdom);
-	moves.length = overs = 0;
+	moves.length = order.length = 0;
+	const moved = new Promise((resolve) =>
+		document.addEventListener("mousemove", resolve, {once: true}),
+	);
 	// In one burst, or a slow machine leaves the wheel still between ticks.
 	await send(
 		proc,
 		[3, 4, 5, 6, 7].map((col) => motion(col, 3) + wheel(col, 3)).join(""),
 	);
-	await nextFrame(termdom);
-	expect(moves).toEqual([]);
-	expect(overs).toBe(0);
 	// Not scrollend, which can come a moment before the move.
-	await new Promise((resolve) =>
-		document.addEventListener("mousemove", resolve, {once: true}),
-	);
+	await moved;
 	const under = document.elementFromPoint(6, 2)!;
 	expect(moves).toEqual([[under, 2, 5, 0]]);
-	expect(overs).toBe(1);
+	expect(order).toEqual([
+		...Array.from({length: 5}, () => "wheel"),
+		"mouseover",
+		"mousemove",
+	]);
 	expect(under.matches(":hover")).toBe(true);
 	await termdom.dispose();
 });
