@@ -77,8 +77,8 @@ import {
 } from "./css/ruleindex.ts";
 import {
 	addPlacesRead,
-	type Answers,
 	answersChanged,
+	AnswerStore,
 	ARGUMENT_COMBINATOR,
 	ARGUMENT_SIBLING,
 	beginMatchReads,
@@ -100,7 +100,6 @@ import {
 	getSiblingPlaces,
 	HAS_COMBINATOR,
 	HAS_SIBLING,
-	type HasResults,
 	isBlankButton,
 	isSiblingCombinator,
 	matchesCompiled,
@@ -5133,7 +5132,7 @@ function isSelectedBy(
 		shadow: shadow as DOMNode | null,
 		hasResults: cascade === undefined
 			? null
-			: (cascade.hasResults ??= new WeakMap()),
+			: (cascade.hasResults ??= new AnswerStore()),
 		asked: cascade === undefined ? null : cascade.asked,
 		siblings: cascade === undefined
 			? null
@@ -5595,7 +5594,7 @@ export class Cascade {
 
 	// `:has()` results. They go stale whenever computed styles do, so they are
 	// dropped wherever a computed style is.
-	hasResults: HasResults | null;
+	hasResults: AnswerStore | null;
 
 	// The index of each element child, by parent, for selectors that count
 	// siblings. Kept until the tree changes, because otherwise every element's
@@ -5608,7 +5607,7 @@ export class Cascade {
 	// Each element's last answers for :has() arguments and for selector heads
 	// that store answers. If a change leaves every answer the same, nothing is
 	// restyled for them.
-	asked: Answers;
+	asked: AnswerStore;
 
 	// Set by the layout engine when geometry changes and used values go stale.
 	usedStale: boolean;
@@ -5707,7 +5706,7 @@ export class Cascade {
 		this.uncheckedCounters = new Set();
 		this.flatTree = null;
 		this.listNumberings = new WeakMap();
-		this.asked = new WeakMap();
+		this.asked = new AnswerStore();
 		this.documentSheets = null;
 		this.flushing = false;
 		this.usedValues = new WeakMap();
@@ -7729,7 +7728,7 @@ function couldAnchorHas(
 // Testing every anchor above a change against every :has() took half of a
 // large page's load time.
 function forgetHasAnswers(cascade: Cascade): void {
-	cascade.asked = new WeakMap();
+	cascade.asked = new AnswerStore();
 	// A result cached here would be returned without being recorded in `asked`.
 	cascade.hasResults = null;
 }
@@ -7768,7 +7767,7 @@ function answersOtherwise(
 		of,
 		{
 			asked: cascade.asked,
-			hasResults: (cascade.hasResults ??= new WeakMap()),
+			hasResults: (cascade.hasResults ??= new AnswerStore()),
 			siblings: (cascade.siblingIndexesForMatching ??= new WeakMap()),
 			filteredSiblings: (cascade.filteredSiblingsForMatching ??= new WeakMap()),
 		},
@@ -8761,7 +8760,7 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
 	// :has() answers given during the check must not be recorded as the page's.
-	cascade.asked = new WeakMap();
+	cascade.asked = new AnswerStore();
 	clearLastRead();
 	try {
 		read();
@@ -15503,7 +15502,7 @@ function traceFilteredRule(
 	const reads = cascade.trace!.reads!;
 	const from = reads.length;
 	const kept = {asked: cascade.asked, hasResults: cascade.hasResults};
-	cascade.asked = new WeakMap();
+	cascade.asked = new AnswerStore();
 	cascade.hasResults = null;
 	// This extra match's reads don't count as places the page's match read.
 	const places = takePlacesRead();
@@ -15547,7 +15546,7 @@ function matchUntraced(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	const reads = trace.reads;
 	trace.reads = null;
 	const outer = beginMatchReads(null);
-	cascade.asked = new WeakMap();
+	cascade.asked = new AnswerStore();
 	cascade.hasResults = null;
 	try {
 		return getMatchingRules(cascade, element);
