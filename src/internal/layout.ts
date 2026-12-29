@@ -7077,7 +7077,10 @@ function getLiveLayoutNodes(layout: Layout): LayoutNode[] {
 		const node = pending.pop()!;
 		if (!seen.has(node)) {
 			seen.add(node);
-			pending.push(...node.children);
+			// Not a spread, which would put every child on the stack at once.
+			for (const child of node.children) {
+				pending.push(child);
+			}
 		}
 	}
 	return [...seen];
