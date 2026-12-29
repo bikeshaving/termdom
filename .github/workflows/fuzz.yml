@@ -1,0 +1,37 @@
+name: Fuzz
+
+# The style fuzzers' full sets, which are too slow for every pull request.
+on:
+  push:
+    branches: ["perf/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  styles:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {file: random-rules, shard: 1/1}
+          - {file: shadow-rules, shard: 1/4}
+          - {file: shadow-rules, shard: 2/4}
+          - {file: shadow-rules, shard: 3/4}
+          - {file: shadow-rules, shard: 4/4}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile
+
+      - name: Fuzz
+        env:
+          DEEP: "1"
+          SHARD: ${{ matrix.shard }}
+        run: bun node_modules/@b9g/libuild/cli.js test -p bun --timeout 900000 fuzz/${{ matrix.file }}.test.ts
