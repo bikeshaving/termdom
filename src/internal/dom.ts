@@ -6074,7 +6074,8 @@ defineFamilies("extra", [Node, CharacterData, Element]);
 // on request (classList, dataset, attributes, children, internals, live
 // lists, observers), slot assignment and pseudo-elements. They live in a
 // record that is created the first time one is set to a non-default value, so
-// a plain node carries one field instead of all of them. Accessors let code
+// a plain node carries one field instead of all of them, and it holds only
+// those that were set. Accessors let code
 // read and write `slots.field` as if it were an ordinary field.
 const RARE_FIELDS: ReadonlyArray<readonly [string, unknown]> = [
 	["childNodes", null],
@@ -6109,31 +6110,19 @@ const RARE_FIELDS: ReadonlyArray<readonly [string, unknown]> = [
 	["formerSlot", null],
 ];
 
-function createRareData(): Record<string, unknown> {
-	const rare: Record<string, unknown> = {};
-	for (let index = 0; index < RARE_FIELDS.length; index++) {
-		const [key, fallback] = RARE_FIELDS[index];
-		rare[key] = fallback;
-	}
-	return rare;
-}
-
 for (const [key, fallback] of RARE_FIELDS) {
 	defineHiddenMember(Node, key, {
 		get(this: Slots<Node>): unknown {
 			const rare = this.rare;
-			return rare === undefined ? fallback : rare[key];
+			return rare !== undefined && key in rare ? rare[key] : fallback;
 		},
 		set(this: Slots<Node>, value: unknown): void {
-			let rare = this.rare;
-			if (rare === undefined) {
-				if (value === fallback) {
-					return;
-				}
-				rare = createRareData();
-				this.rare = rare;
+			const rare = this.rare;
+			if (rare !== undefined) {
+				rare[key] = value;
+			} else if (value !== fallback) {
+				this.rare = {[key]: value};
 			}
-			rare[key] = value;
 		},
 		configurable: true,
 	});

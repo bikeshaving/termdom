@@ -21,6 +21,7 @@ import {
 	getTabSize,
 	getUsedOverflow,
 	getWhiteSpace,
+	hasPseudoRules,
 	OPPOSITE_EDGE,
 	type PseudoStyleGroup,
 	resolveBorderSides,
@@ -2658,7 +2659,7 @@ function renderOutsideMarker(
 const markerTextStyles = new WeakMap<object, CellStyle>();
 
 function getMarkerTextStyle(painter: Painter, element: Element): CellStyle {
-	if (!painter.cascade.pseudoRulesByType.has("::marker")) {
+	if (!hasPseudoRules(painter.cascade, "::marker")) {
 		return toMarkerStyle(getPaintStyle(painter, element).cell);
 	}
 	const key = painter.cascade.getStyleKey(element);

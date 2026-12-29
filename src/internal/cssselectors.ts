@@ -2812,10 +2812,36 @@ export function getAskedPlaces(
 	return places;
 }
 
+const NONE: never[] = [];
+const NO_NAMES: NamesRead = {names: NONE, tested: NONE};
+
+// Most of a compound's lists are empty, and a sheet has thousands of
+// compounds.
+function shareEmpty(places: SiblingPlaces): SiblingPlaces {
+	const share = <T>(list: T[]): T[] => list.length === 0 ? NONE : list;
+	const shareNames = (read: NamesRead): NamesRead =>
+		read.names.length === 0 && read.tested.length === 0 ? NO_NAMES : read;
+	return {
+		...places,
+		self: share(places.self),
+		beyond: share(places.beyond),
+		kept: share(places.kept),
+		outside: share(places.outside),
+		away: share(places.away),
+		held: share(places.held),
+		reads: share(places.reads),
+		others: share(places.others),
+		names: share(places.names),
+		tested: share(places.tested),
+		anchors: shareNames(places.anchors),
+		counted: shareNames(places.counted),
+	};
+}
+
 // Shared by every caller, which copies it to add to it.
 export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	if (compound.siblingPlaces === undefined) {
-		compound.siblingPlaces = computeSiblingPlaces(compound);
+		compound.siblingPlaces = shareEmpty(computeSiblingPlaces(compound));
 		if (import.meta.litest) {
 			const freeze = (value: object): void => {
 				for (const each of Object.values(value)) {

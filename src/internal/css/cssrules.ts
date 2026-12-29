@@ -99,7 +99,7 @@ export class CSSStyleDeclaration {
 		}
 		slots.sync!();
 		slots.declarations = NO_DECLARATIONS;
-		slots.byName?.clear();
+		slots.byName = null;
 		for (const declaration of CSSValues.parseDeclarationText(text ?? "")) {
 			if (!isSupportedDeclaration(this, declaration.name)) {
 				continue;
@@ -239,15 +239,12 @@ defineSteps(CSSStyleDeclaration, {
 		slots.attributeText = text;
 		slots.serializedLength = -1;
 		slots.declarations = NO_DECLARATIONS;
-		slots.byName?.clear();
+		slots.byName = null;
 		const parsed = parsedStyleTexts.get(text);
 		if (parsed !== undefined) {
 			if (parsed.length > 0) {
 				slots.declarations = parsed.map((entry) => ({...entry}));
-				slots.byName ??= new Map();
-				for (const entry of slots.declarations) {
-					slots.byName.set(entry.name, entry);
-				}
+				indexDeclarations(this);
 			}
 		} else {
 			for (const declaration of CSSValues.parseDeclarationText(text)) {
@@ -433,7 +430,22 @@ function findDeclaration(
 	declaration: CSSStyleDeclaration,
 	property: string,
 ): CSSValues.CSSDeclaration | undefined {
-	return _(declaration).byName?.get(property);
+	const {byName, declarations} = _(declaration);
+	return byName === null
+		? declarations.find((entry) => entry.name === property)
+		: byName.get(property);
+}
+
+// Most blocks declare a few properties, which are searched. A longer one gets
+// a map.
+const SEARCHED_DECLARATIONS = 8;
+
+function indexDeclarations(slots: CSSStyleDeclarationSlots): void {
+	if (slots.declarations.length > SEARCHED_DECLARATIONS) {
+		slots.byName = new Map(
+			slots.declarations.map((entry) => [entry.name, entry]),
+		);
+	}
 }
 
 const KEYFRAME_EXCLUDED = /^animation(?:-|$)/;
@@ -491,7 +503,11 @@ function storeDeclaration(
 		declarationSlots.declarations = [];
 	}
 	declarationSlots.declarations.push(entry);
-	(declarationSlots.byName ??= new Map()).set(name, entry);
+	if (declarationSlots.byName === null) {
+		indexDeclarations(declarationSlots);
+	} else {
+		declarationSlots.byName.set(name, entry);
+	}
 	return true;
 }
 
