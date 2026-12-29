@@ -3029,6 +3029,8 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	// style.
 	own: OwnValues;
 	custom: string[] | null;
+	// Always "": the style is the element's own.
+	pseudoElement: string;
 	usedValue(property: string): string;
 	baseValue(property: string): string;
 	syncResolved(): void;
@@ -3089,6 +3091,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 			: new ResolvedValues(placedProperties.length);
 		slots.own = new OwnValues();
 		slots.custom = null;
+		slots.pseudoElement = "";
 		slots.element = element;
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
@@ -3346,10 +3349,20 @@ function getDeclaredCustomNames(
 	return names;
 }
 
+// A pseudo-element's style resolves as an element's does, except that it has
+// its own rules only and its parent is its originating element.
+type StyleDeclaration = ComputedStyleDeclaration | PseudoStyleDeclaration;
+
+function getStyleParent(slots: Slots<StyleDeclaration>): Element | null {
+	return slots.pseudoElement === ""
+		? flatParentElement(slots.element)
+		: slots.element;
+}
+
 // Returns the interned computed value, with lengths made absolute against
 // this element when the value depends on it.
 function getAbsolutizedValue(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	property: string,
 ): string {
 	let entry = CSSValues.getComputedEntry(
@@ -3361,7 +3374,10 @@ function getAbsolutizedValue(
 			property,
 			CSSValues.resolveLightDark(
 				entry.value,
-				getUsedColorScheme(_(declaration).element) === "dark",
+				toUsedColorScheme(
+					_(declaration).computedValue("color-scheme"),
+					_(declaration).element.ownerDocument,
+				) === "dark",
 			),
 		);
 	}
@@ -3381,9 +3397,12 @@ function getAbsolutizedValue(
 // heights, and a flex basis follows its container's axis.
 const VERTICAL_LENGTH = /(?:^|-)(?:top|bottom|height|block|rows?)(?:-|$)/;
 
-function isVerticalLength(element: Element, property: string): boolean {
+function isVerticalLength(
+	slots: Slots<StyleDeclaration>,
+	property: string,
+): boolean {
 	if (property === "flex-basis") {
-		const parent = flatParentElement(element);
+		const parent = getStyleParent(slots);
 		return parent !== null &&
 			getComputedValue(parent, "flex-direction").startsWith("column");
 	}
@@ -3399,12 +3418,12 @@ function isVerticalLength(element: Element, property: string): boolean {
 // `font-size` is relative to the PARENT's font size, so it is the one
 // property that can't use the element's own.
 function getLengthContext(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	property: string,
 ): CSSValues.LengthContext {
 	const own = property === "font-size";
 	const declarationSlots = _(declaration);
-	const parent = own ? flatParentElement(declarationSlots.element) : null;
+	const parent = own ? getStyleParent(declarationSlots) : null;
 	const initial = getCellSize(declarationSlots.element).height;
 	const font = CSSValues.getFontSize(
 		own
@@ -3416,7 +3435,7 @@ function getLengthContext(
 	const cascade = declarationSlots.cascade;
 	const block = cascade ? cascade.layout.initialContainingBlock : null;
 	const cell = getCellSize(declarationSlots.element);
-	const vertical = isVerticalLength(declarationSlots.element, property);
+	const vertical = isVerticalLength(declarationSlots, property);
 	return {
 		font,
 		root,
@@ -3491,17 +3510,19 @@ export function resolveLengths(
 }
 
 function getRootFontSize(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	ownFontSize: boolean,
 ): number {
 	const declarationSlots = _(declaration);
 	const root = declarationSlots.element.ownerDocument?.documentElement;
+	const isRoot =
+		root === declarationSlots.element && declarationSlots.pseudoElement === "";
 	// `rem` in the root's own font-size refers to the initial value, since the
 	// root's value is still being computed.
 	return CSSValues.getFontSize(
-		!root || (ownFontSize && root === declarationSlots.element)
+		!root || (ownFontSize && isRoot)
 			? ""
-			: root === declarationSlots.element
+			: isRoot
 				? declarationSlots.computedValue("font-size")
 				: getComputedValue(root, "font-size"),
 		getCellSize(declarationSlots.element).height,
@@ -3509,7 +3530,7 @@ function getRootFontSize(
 }
 
 function toPhysicalProperty(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	property: string,
 ): string {
 	if (!CSSValues.isFlowRelative(property)) {
@@ -3919,22 +3940,24 @@ function readInlineBlock(element: Element): CSSValues.DeclarationBlock {
 // Returns the inline block with shorthands expanded, so a shorthand's
 // `!important` covers every longhand it declares.
 function getInlineDeclarations(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 ): CSSValues.DeclarationBlock {
 	const declarationSlots = _(declaration);
 	let block = declarationSlots.inlineBlock;
 	if (block === null) {
-		block = readInlineBlock(declarationSlots.element);
+		block = declarationSlots.pseudoElement === ""
+			? readInlineBlock(declarationSlots.element)
+			: EMPTY_DECLARATIONS;
 		declarationSlots.inlineBlock = block;
 	}
 	return block;
 }
 
 function resolveFromParent(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	property: string,
 ): string | null {
-	const parent = flatParentElement(_(declaration).element);
+	const parent = getStyleParent(_(declaration));
 	if (!parent) {
 		return null;
 	}
@@ -3954,7 +3977,7 @@ const MAX_SUBSTITUTION_DEPTH = 256;
 // property already on this stack closes a cycle, which includes every
 // property from there up.
 const substitutingProperties: Array<{
-	declaration: ComputedStyleDeclaration;
+	declaration: StyleDeclaration;
 	name: string;
 	cyclic: boolean;
 }> = [];
@@ -3964,7 +3987,7 @@ const substitutingProperties: Array<{
 // property is in a cycle, exceeds the depth limit, or its value would be too
 // long.
 function substituteCustomProperty(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	name: string,
 	value: string,
 ): string {
@@ -3992,7 +4015,7 @@ function substituteCustomProperty(
 // element's computed value, which is substituted once and memoized, so a
 // chain costs one pass per property.
 function substituteVar(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	value: string,
 ): string | null {
 	if (!value.includes("var(")) {
@@ -4092,17 +4115,20 @@ function readDeclaredDisplay(slots: Slots<ComputedStyleDeclaration>): string {
 // boxes, and flex and grid items have their computed display blockified.
 // `contents` on the root also becomes block, since the root has no parent box
 // for its children.
-function blockifyDisplay(element: Element | null, display: string): string {
-	if (element === null || display === "none") {
+function blockifyDisplay(
+	slots: Slots<StyleDeclaration>,
+	display: string,
+): string {
+	if (display === "none") {
 		return display;
 	}
-	if (isDocumentElement(element)) {
+	if (slots.pseudoElement === "" && isDocumentElement(slots.element)) {
 		return display === "contents"
 			? "block"
 			: CSSValues.getBlockifiedDisplay(display);
 	}
-	const position = getComputedValue(element, "position");
-	let parent = flatParentElement(element);
+	const position = slots.computedValue("position");
+	let parent = getStyleParent(slots);
 	while (
 		parent !== null && getComputedValue(parent, "display") === "contents"
 	) {
@@ -4111,7 +4137,7 @@ function blockifyDisplay(element: Element | null, display: string): string {
 	if (
 		position === "absolute" ||
 		position === "fixed" ||
-		getComputedValue(element, "float") !== "none" ||
+		(slots.computedValue("float") || "none") !== "none" ||
 		(parent !== null && ITEM_DISPLAYS.has(getComputedValue(parent, "display")))
 	) {
 		return CSSValues.getBlockifiedDisplay(display);
@@ -4124,33 +4150,37 @@ const CURRENT_COLOR = /\bcurrentcolor\b/gi;
 // Returns the cascaded value with var() substituted, `currentcolor` replaced
 // by its color, and display blockified.
 function resolvePropertyValue(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	property: string,
 ): string {
 	const value = resolveCascadedValue(declaration, property);
 	const declarationSlots = _(declaration);
 	if (property === "font-weight") {
-		return computeFontWeight(declarationSlots.element, value);
+		return computeFontWeight(getStyleParent(declarationSlots), value);
 	}
 	// Every browser resets a legacy alignment at a table, so the text in a
 	// centered table's cells still starts at the start edge.
 	if (
 		property === "text-align" &&
 		CSSValues.getLegacyAlignment(value) !== null &&
-		TABLE_DISPLAY.test(getDeclaredDisplay(declarationSlots.element))
+		TABLE_DISPLAY.test(
+			declarationSlots.pseudoElement === ""
+				? getDeclaredDisplay(declarationSlots.element)
+				: declarationSlots.computedValue("display"),
+		)
 	) {
 		return "start";
 	}
 	// css2 §9.7: an absolutely positioned box does not float.
 	if (property === "float" && value !== "" && value !== "none") {
-		const position = getComputedValue(declarationSlots.element!, "position");
+		const position = declarationSlots.computedValue("position");
 		if (position === "absolute" || position === "fixed") {
 			return "none";
 		}
 	}
 	return property === "display"
 		? blockifyDisplay(
-			declarationSlots.element,
+			declarationSlots,
 			value || getInitialStyle(null, "display"),
 		)
 		: value;
@@ -4158,7 +4188,7 @@ function resolvePropertyValue(
 
 // css-fonts-4 §2.2: a weight computes to a number. `bolder` and `lighter`
 // step from the parent's weight by the specification's table.
-function computeFontWeight(element: Element | null, value: string): string {
+function computeFontWeight(parent: Element | null, value: string): string {
 	const keyword = toASCIILowercase(value.trim());
 	if (keyword === "normal") {
 		return "400";
@@ -4169,7 +4199,6 @@ function computeFontWeight(element: Element | null, value: string): string {
 	if (keyword !== "bolder" && keyword !== "lighter") {
 		return value;
 	}
-	const parent = element === null ? null : flatParentElement(element);
 	const inherited = parent === null
 		? 400
 		: CSSValues.parseFontWeight(getComputedValue(parent, "font-weight"));
@@ -4180,7 +4209,7 @@ function computeFontWeight(element: Element | null, value: string): string {
 }
 
 function resolveCascadedValue(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	property: string,
 ): string {
 	const raw = resolvePropertyValueRaw(declaration, property);
@@ -4233,7 +4262,7 @@ function resolveCascadedValue(
 // this longhand. If it can't be split the value is invalid, as when a
 // longhand's substitution fails.
 function resolvePendingValue(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	property: string,
 	pending: {shorthand: string; value: string},
 ): string {
@@ -4323,7 +4352,7 @@ function getRuleListIndex(rules: readonly CascadedRule[]): RuleListIndex {
 // Whether a declaration of `name` sets `property`. The direction is read only
 // for a flow-relative name.
 function fillsSlot(
-	declarationSlots: Slots<ComputedStyleDeclaration>,
+	declarationSlots: Slots<StyleDeclaration>,
 	property: string,
 	name: string,
 ): boolean {
@@ -4340,7 +4369,7 @@ function getDeclaredSlotName(
 	block: CSSValues.DeclarationBlock,
 	names: readonly string[],
 	important: boolean,
-	declarationSlots: Slots<ComputedStyleDeclaration>,
+	declarationSlots: Slots<StyleDeclaration>,
 	property: string,
 ): string | null {
 	let winner: string | null = null;
@@ -4371,8 +4400,36 @@ function trimDeclared(value: string): string {
 	return value === CSSValues.EMPTY_CUSTOM_VALUE ? value : value.trim();
 }
 
+// Returns the defaults an element gets from its state, such as a select's
+// width. They take precedence over inherited values.
+function getElementDefault(element: Element, property: string): string | null {
+	const isList =
+		getNamespace(element) === HTML_NAMESPACE &&
+		(getLocalName(element) === "ul" || getLocalName(element) === "ol");
+
+	// A list's marker gutter depends on its widest marker, so it is computed
+	// here instead of being set in the UA sheet.
+	if (property === "padding-left" && isList) {
+		return `${getListGutterWidth(element)}ch`;
+	}
+
+	// The default marker type depends on nesting depth, as with a browser's `ul
+	// ul { list-style-type: circle }` rules. It is resolved here rather than
+	// inherited, so an author value on an outer list doesn't leak into a nested
+	// one. An author rule that matches the nested list still wins, because it is
+	// read before this.
+	if (property === "list-style-type" && isList) {
+		if (getLocalName(element) === "ol") {
+			return "decimal";
+		}
+		const bullets = ["disc", "circle", "square"];
+		return bullets[Math.min(getListNestingDepth(element), bullets.length - 1)];
+	}
+	return getElementDefaults(element)?.[property] || null;
+}
+
 function resolvePropertyValueRaw(
-	declaration: ComputedStyleDeclaration,
+	declaration: StyleDeclaration,
 	property: string,
 ): string {
 	// A physical property and its flow-relative names share ONE cascade slot
@@ -4489,36 +4546,12 @@ function resolvePropertyValueRaw(
 		return declared;
 	}
 
-	// 3. The UA's per-element defaults that depend on state, such as a select's
-	// width. They take precedence over inherited values.
-	const element = declarationSlots.element;
-	const isList =
-		getNamespace(element) === HTML_NAMESPACE &&
-		(getLocalName(element) === "ul" || getLocalName(element) === "ol");
-
-	// A list's marker gutter depends on its widest marker, so it is computed
-	// here instead of being set in the UA sheet.
-	if (property === "padding-left" && isList) {
-		return `${getListGutterWidth(declarationSlots.element)}ch`;
-	}
-
-	// The default marker type depends on nesting depth, as with a browser's `ul
-	// ul { list-style-type: circle }` rules. It is resolved here rather than
-	// inherited, so an author value on an outer list doesn't leak into a nested
-	// one. An author rule that matches the nested list still wins, because step
-	// 2 has already returned it.
-	if (property === "list-style-type" && isList) {
-		if (getLocalName(element) === "ol") {
-			return "decimal";
+	// 3. The UA's per-element defaults that depend on state.
+	if (declarationSlots.pseudoElement === "") {
+		const value = getElementDefault(declarationSlots.element, property);
+		if (value !== null) {
+			return value;
 		}
-		const bullets = ["disc", "circle", "square"];
-		const depth = getListNestingDepth(declarationSlots.element);
-		return bullets[Math.min(depth, bullets.length - 1)];
-	}
-
-	const elementDefaults = getElementDefaults(declarationSlots.element);
-	if (elementDefaults && elementDefaults[property]) {
-		return elementDefaults[property];
 	}
 
 	// 4. The inherited value: the flat-tree parent's computed value, which
@@ -4531,7 +4564,7 @@ function resolvePropertyValueRaw(
 	) {
 		const document = getOwnerDocument(declarationSlots.element);
 		const parent = document && getDefaultView(document)
-			? flatParentElement(declarationSlots.element)
+			? getStyleParent(declarationSlots)
 			: null;
 		const parentValue = parent ? getComputedValue(parent, property) : "";
 		if (parentValue) {
@@ -4539,8 +4572,11 @@ function resolvePropertyValueRaw(
 		}
 	}
 
-	// 5. The property's initial value.
-	return getInitialValueFor(declarationSlots.element, property);
+	// 5. The property's initial value. A pseudo-element's readers ask for that
+	// themselves, since an empty value tells them no rule matched.
+	return declarationSlots.pseudoElement !== ""
+		? ""
+		: getInitialValueFor(declarationSlots.element, property);
 }
 
 const NO_CUSTOM_NAMES: string[] = Object.freeze([]) as unknown as string[];
@@ -4578,16 +4614,14 @@ function getCustomNames(computed: ComputedStyleDeclaration): string[] {
 // from its originating element. Live, as an element's computed declaration
 // is.
 interface PseudoStyleDeclarationSlots extends CSSStyleDeclarationSlots {
-	pseudoDeclarations: Record<string, string>;
+	cssRules: CascadedRule[];
 	resolved: ResolvedValues;
-	// Null for the engine's own reads (the ::selection and ::marker painters),
-	// which need the cascade's declarations and never a used value. Their
-	// declarations are passed in, and the cascade doesn't recompute them.
-	element: Element | null;
+	// The originating element.
+	element: Element;
 	pseudoElement: string;
-	cascade: Cascade | null;
+	cascade: Cascade;
 	era: number;
-	nodeResolved: ResolvedValues;
+	inlineBlock: CSSValues.DeclarationBlock | null;
 	boxView: MeasuredDeclaration | null;
 	syncResolved(): void;
 	baseValue(property: string): string;
@@ -4601,21 +4635,21 @@ interface PseudoStyleDeclaration {
 
 class PseudoStyleDeclaration extends CSSStyleProperties {
 	constructor(
-		declarations: Record<string, string>,
-		element?: Element,
-		cascade?: Cascade,
-		pseudoElement = "",
+		cssRules: CascadedRule[],
+		element: Element,
+		cascade: Cascade,
+		pseudoElement: string,
 	) {
 		super();
 		const slots = _(this);
 		slots.resolved = new ResolvedValues();
-		slots.nodeResolved = new ResolvedValues();
 		slots.boxView = null;
-		slots.pseudoDeclarations = declarations;
-		slots.element = element ?? null;
+		slots.cssRules = cssRules;
+		slots.element = element;
 		slots.pseudoElement = pseudoElement;
-		slots.cascade = cascade ?? null;
-		slots.era = cascade?.era ?? 0;
+		slots.cascade = cascade;
+		slots.era = cascade.era;
+		slots.inlineBlock = null;
 	}
 
 	override get length(): number {
@@ -4627,56 +4661,42 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	}
 
 	override set cssText(_text: string) {
-		throw readOnlyDeclaration(_(this).element ?? undefined);
+		throw readOnlyDeclaration(_(this).element);
 	}
 
 	// Returns the style of a pseudo-element's NODE. Initial values are filled
 	// in, so its box always has a `display`.
 	nodeValue(property: string): string {
-		const slots = _(this);
-		if (!isCurrent(slots)) {
-			slots.syncResolved();
+		const value = _(this).computedValue(property);
+		if (value !== "") {
+			return value;
 		}
-		let value = slots.nodeResolved.get(property);
-		if (value === undefined) {
-			value =
-				slots.baseValue(property) ||
-				CSSValues.getComputedValueEntry(
-					property,
-					getInitialStyle(null, property),
-				);
-			slots.nodeResolved.set(property, value);
-		}
-		const transitional = getPseudoTransitionValue(this, property);
-		return transitional ?? value;
+		const initial = CSSValues.getComputedValueEntry(
+			property,
+			getInitialStyle(null, property),
+		);
+		return toASCIILowercase(initial) === "currentcolor"
+			? this.nodeValue("color")
+			: initial;
 	}
 
 	override getPropertyValue(property: string): string {
 		const slots = _(this);
-		if (slots.cascade) {
-			flushCascadeStyle(slots.cascade);
-			if (slots.element !== null) {
-				settleAbove(slots.cascade, slots.element);
-			}
-		}
-		const computed =
-			slots.computedValue(property) ||
-			CSSValues.getComputedValueEntry(
-				property,
-				getInitialStyle(null, property),
-			);
-		if (slots.cascade && USED_VALUE_PROPERTIES.has(property)) {
+		flushCascadeStyle(slots.cascade);
+		settleAbove(slots.cascade, slots.element);
+		const computed = this.nodeValue(property);
+		if (USED_VALUE_PROPERTIES.has(property)) {
 			return slots.usedValue(property, computed);
 		}
 		return computed;
 	}
 
 	override setProperty(): void {
-		throw readOnlyDeclaration(_(this).element ?? undefined);
+		throw readOnlyDeclaration(_(this).element);
 	}
 
 	override removeProperty(): string {
-		throw readOnlyDeclaration(_(this).element ?? undefined);
+		throw readOnlyDeclaration(_(this).element);
 	}
 
 	override getPropertyPriority(): string {
@@ -4693,31 +4713,18 @@ defineSteps(PseudoStyleDeclaration, {
 		// Do this first, because resolving below reads back through this
 		// declaration.
 		const slots = this;
-		slots.era = slots.cascade?.era ?? 0;
-		if (slots.cascade && slots.element && slots.pseudoElement) {
-			slots.pseudoDeclarations = pseudoDeclarationsFor(
-				slots.cascade,
-				slots.element,
-				slots.pseudoElement,
-			);
-			storeTransitionFallback(
-				slots.cascade,
-				slots.element,
-				slots.pseudoElement,
-				null,
-				slots.resolved,
-			);
-		}
+		const {cascade, element, pseudoElement} = slots;
+		slots.era = cascade.era;
+		slots.cssRules = matchPseudoRules(cascade, element, pseudoElement).rules;
+		storeTransitionFallback(
+			cascade,
+			element,
+			pseudoElement,
+			null,
+			slots.resolved,
+		);
 		slots.resolved = new ResolvedValues();
-		slots.nodeResolved = new ResolvedValues();
-		if (slots.cascade && slots.element && slots.pseudoElement) {
-			processTransitionStyle(
-				slots.cascade,
-				slots.element,
-				slots,
-				slots.pseudoElement,
-			);
-		}
+		processTransitionStyle(cascade, element, slots, pseudoElement);
 	},
 
 	// Returns the cascade's value, without any transition override.
@@ -4725,7 +4732,7 @@ defineSteps(PseudoStyleDeclaration, {
 		let value = this.resolved.get(property);
 		if (value === undefined) {
 			const cuts = substitutionCuts;
-			value = resolvePseudoBaseValue(this, property);
+			value = resolveBaseValue(this, property);
 			if (cuts === substitutionCuts) {
 				this.resolved.set(property, value);
 			}
@@ -4740,19 +4747,17 @@ defineSteps(PseudoStyleDeclaration, {
 		const slots = this;
 		const originating = slots.element;
 		const cascade = slots.cascade;
-		if (originating && cascade) {
-			// Flush before looking up the node. The flush runs the composition pass
-			// that creates it, so an earlier lookup could miss a box that is about
-			// to exist.
-			getUsedRect(cascade, originating);
-			const node = pseudoElement<Element>(originating, slots.pseudoElement);
-			if (node) {
-				return measureUsedValue(
-					getBoxView(getOwner(this), node),
-					property,
-					computed,
-				);
-			}
+		// Flush before looking up the node. The flush runs the composition pass
+		// that creates it, so an earlier lookup could miss a box that is about to
+		// exist.
+		getUsedRect(cascade, originating);
+		const node = pseudoElement<Element>(originating, slots.pseudoElement);
+		if (node) {
+			return measureUsedValue(
+				getBoxView(getOwner(this), node),
+				property,
+				computed,
+			);
 		}
 		if (!computed.endsWith("%")) {
 			return computed;
@@ -4767,7 +4772,7 @@ defineSteps(PseudoStyleDeclaration, {
 		while (host && getComputedValue(host, "display") === "contents") {
 			host = flatParentElement(host);
 		}
-		const box = host && contentBox(slots.cascade!, host);
+		const box = host && contentBox(cascade, host);
 		if (!box) {
 			return computed;
 		}
@@ -4984,18 +4989,11 @@ function getListMarker(listItem: Element, listParent: Element): string {
 	return "";
 }
 
-const INHERITED_LONGHANDS: ReadonlySet<string> = new Set(
-	CSS_PROPERTIES.filter((name) =>
-		CSSValues.isInheritedProperty(name) &&
-		CSSValues.getLonghands(name) === undefined,
-	),
-);
-
 // Resolves a value that isn't memoized. This is separate from the lookup,
 // which runs on every read, because a closure there would make each call
 // allocate a scope.
 function resolveBaseValue(
-	slots: Slots<ComputedStyleDeclaration>,
+	slots: Slots<StyleDeclaration>,
 	property: string,
 ): string {
 	const longhands = CSSValues.getLonghands(property);
@@ -5012,64 +5010,6 @@ function resolveBaseValue(
 	} finally {
 		valueDepth--;
 	}
-}
-
-function resolvePseudoBaseValue(
-	slots: Slots<PseudoStyleDeclaration>,
-	property: string,
-): string {
-	const longhands = CSSValues.getLonghands(property);
-	return longhands && slots.pseudoDeclarations[property] === undefined
-		? CSSValues.serializeShorthandValue(property, longhands, (longhand) =>
-			slots.baseValue(longhand) || CSS_INITIAL_VALUES[longhand] || "")
-		: getPseudoComputedValue(slots, property);
-}
-
-function getPseudoComputedValue(
-	slots: Slots<PseudoStyleDeclaration>,
-	property: string,
-): string {
-	const entry = CSSValues.getComputedEntry(
-		property,
-		readPseudoDeclared(slots, property) ?? "",
-	);
-	if (!entry.schemed) {
-		return entry.value;
-	}
-	const element = slots.element;
-	const own = readPseudoDeclared(slots, "color-scheme");
-	const scheme = own
-		? toUsedColorScheme(own, element?.ownerDocument ?? null)
-		: element ? getUsedColorScheme(element) : "light";
-	const dark = scheme === "dark";
-	return CSSValues.getComputedValueEntry(
-		property,
-		CSSValues.resolveLightDark(entry.value, dark),
-	);
-}
-
-// Returns a pseudo-element's declared value, or the originating element's
-// value for an inherited property its rules don't set. The inherited value is
-// read on demand rather than copied on every restyle. This covers longhands
-// only, since a shorthand's value comes from its longhands.
-function readPseudoDeclared(
-	slots: Slots<PseudoStyleDeclaration>,
-	property: string,
-): string | undefined {
-	const declared = slots.pseudoDeclarations[property];
-	if (
-		declared ||
-		slots.cascade === null ||
-		slots.element === null ||
-		!slots.pseudoElement
-	) {
-		return declared;
-	}
-	if (!INHERITED_LONGHANDS.has(property)) {
-		return declared;
-	}
-	return _(slots.cascade.declarationFor(slots.element))
-		.computedValue(property) || declared;
 }
 
 // One selector of a style rule, compiled, with the rule's declarations and
@@ -5507,7 +5447,7 @@ export class Cascade {
 
 	// What the matching rules declare for each element's pseudo-elements, by
 	// type. Dropped with the element's style.
-	pseudoDeclared: Map<string, WeakMap<Element, PseudoDeclarations>>;
+	pseudoDeclared: Map<string, WeakMap<Element, PseudoMatch>>;
 
 	// The document's rules, in cascade order. Shadow trees' rules are in
 	// `trees`.
@@ -7499,8 +7439,13 @@ export function getMarkerContent(
 		return null;
 	}
 
-	const styles = computePseudoElementStyle(cascade, hostElement, "::marker");
-	const content = styles.content;
+	const content = readPseudoDeclared(
+		cascade,
+		hostElement,
+		"::marker",
+		computePseudoElementStyle(cascade, hostElement, "::marker"),
+		"content",
+	);
 
 	if (!content || content === "none" || content === "normal") {
 		return getDefaultMarker(hostElement);
@@ -8550,25 +8495,6 @@ function getSiblingTargets(
 	return targets;
 }
 
-function pseudoDeclarationsFor(
-	cascade: Cascade,
-	element: Element,
-	pseudoElement: string,
-): Record<string, string> {
-	const declarations: Record<string, string> = {
-		...computePseudoElementStyle(cascade, element, pseudoElement),
-	};
-	const hostStyleSlots = _(cascade.declarationFor(element));
-	// A pseudo-element of a flex or grid container is one of its items, so its
-	// display is blockified, including the initial `inline`.
-	if (ITEM_DISPLAYS.has(hostStyleSlots.computedValue("display"))) {
-		declarations.display = CSSValues.getBlockifiedDisplay(
-			declarations.display || getInitialStyle(null, "display"),
-		);
-	}
-	return declarations;
-}
-
 const RECENT_RULE_LISTS = 16;
 
 // Siblings such as list items or table cells usually match the same rules, so
@@ -9179,11 +9105,11 @@ function getPseudoDeclaration(
 	if (cached) {
 		return cached;
 	}
-	const declarations = pseudoDeclarationsFor(cascade, element, pseudoElement);
+	const {rules} = matchPseudoRules(cascade, element, pseudoElement);
 	const declaration = isInRealm(null)
-		? new PseudoStyleDeclaration(declarations, element, cascade, pseudoElement)
+		? new PseudoStyleDeclaration(rules, element, cascade, pseudoElement)
 		: runInRealm(null, () =>
-			new PseudoStyleDeclaration(declarations, element, cascade, pseudoElement),
+			new PseudoStyleDeclaration(rules, element, cascade, pseudoElement),
 		);
 	// Get the cache only now. Resolving the host's style can reparse the
 	// stylesheets, which replaces every cache, so a list fetched earlier could
@@ -10110,10 +10036,11 @@ function getPseudoCounterEffects(
 		return null;
 	}
 	const style = computePseudoElementStyle(cascade, element, type, rules);
-	if (!showsGeneratedContent(style)) {
+	if (!showsGeneratedContent(cascade, element, type, style)) {
 		return null;
 	}
-	const effects = readCounterEffects((property) => style[property]);
+	const effects = readCounterEffects((property) =>
+		readPseudoDeclared(cascade, element, type, style, property));
 	return describeCounterEffects(effects) === "" ? null : effects;
 }
 
@@ -10140,18 +10067,39 @@ function hasGeneratedContent(
 		return false;
 	}
 	return showsGeneratedContent(
+		cascade,
+		element,
+		type,
 		computePseudoElementStyle(cascade, element, type, rules),
 	);
 }
 
 function showsGeneratedContent(
-	style: Readonly<Record<string, string>>,
+	cascade: Cascade,
+	element: Element,
+	type: string,
+	style: PseudoDeclarations,
 ): boolean {
-	const content = style.content;
-	return content !== undefined &&
+	const content = readPseudoDeclared(cascade, element, type, style, "content");
+	return Boolean(content) &&
 		content !== "none" &&
 		content !== "normal" &&
-		style.display !== "none";
+		readPseudoDeclared(cascade, element, type, style, "display") !== "none";
+}
+
+// Returns a declared value of a pseudo-element with its variables
+// substituted. Most declare none, and need no style made to read them.
+function readPseudoDeclared(
+	cascade: Cascade,
+	element: Element,
+	type: string,
+	declared: PseudoDeclarations,
+	property: string,
+): string | undefined {
+	const value = declared[property];
+	return value?.includes("var(")
+		? _(getPseudoDeclaration(cascade, element, type)).computedValue(property)
+		: value;
 }
 
 // Applies counter effects to the inherited counters. A reset creates a
@@ -10325,11 +10273,7 @@ function getPseudoTransitionValue(
 ): string | null {
 	const declarationSlots = _(declaration);
 	const cascade = declarationSlots.cascade;
-	if (
-		cascade === null ||
-		declarationSlots.element === null ||
-		cascade.activeTransitions.size === 0
-	) {
+	if (cascade.activeTransitions.size === 0) {
 		return null;
 	}
 	return getTransitionValue(
@@ -16919,19 +16863,31 @@ const NO_PSEUDO_DECLARATIONS: Readonly<Record<string, string>> = Object.freeze(
 // as getPseudoCandidates files them.
 type PseudoDeclarations = Readonly<Record<string, string>>;
 
-function computePseudoElementStyle(
+// The rules that match a pseudo-element, and what they declare together.
+// Elements that match the same rules share one.
+interface PseudoMatch {
+	readonly rules: CascadedRule[];
+	readonly declarations: PseudoDeclarations;
+}
+
+const NO_PSEUDO_MATCH: PseudoMatch = {
+	rules: [],
+	declarations: NO_PSEUDO_DECLARATIONS,
+};
+
+function matchPseudoRules(
 	cascade: Cascade,
 	element: Element,
 	pseudoElement: string,
 	rules?: readonly ParsedCSSRule[],
-): PseudoDeclarations {
+): PseudoMatch {
 	if (!hasPseudoRules(cascade, pseudoElement)) {
-		return NO_PSEUDO_DECLARATIONS;
+		return NO_PSEUDO_MATCH;
 	}
 	let declared = cascade.pseudoDeclared.get(pseudoElement);
-	let style = declared?.get(element);
-	if (style !== undefined) {
-		return style;
+	let match = declared?.get(element);
+	if (match !== undefined) {
+		return match;
 	}
 	const root = element.getRootNode() as unknown as Node;
 	const candidates =
@@ -16948,16 +16904,26 @@ function computePseudoElementStyle(
 			matching.push(rule);
 		}
 	}
-	style = matching.length === 0
-		? NO_PSEUDO_DECLARATIONS
+	match = matching.length === 0
+		? NO_PSEUDO_MATCH
 		: combineDeclarations(cascade, element, matching);
 	// Reading the direction can drop every cache.
 	declared = cascade.pseudoDeclared.get(pseudoElement);
 	if (declared === undefined) {
 		cascade.pseudoDeclared.set(pseudoElement, (declared = new WeakMap()));
 	}
-	declared.set(element, style);
-	return style;
+	declared.set(element, match);
+	return match;
+}
+
+// Returns what the rules of a pseudo-element declare, as written.
+function computePseudoElementStyle(
+	cascade: Cascade,
+	element: Element,
+	pseudoElement: string,
+	rules?: readonly ParsedCSSRule[],
+): PseudoDeclarations {
+	return matchPseudoRules(cascade, element, pseudoElement, rules).declarations;
 }
 
 function dropPseudoDeclared(cascade: Cascade, element: Element): void {
@@ -16968,7 +16934,7 @@ function dropPseudoDeclared(cascade: Cascade, element: Element): void {
 
 // Combined declarations by the ids of their blocks, and the direction if one
 // is flow-relative.
-const combinedDeclarations = new Map<string, PseudoDeclarations>();
+const combinedDeclarations = new Map<string, PseudoMatch>();
 const COMBINED_DECLARATIONS = 1024;
 
 // The result has no cascade per property, so a flow-relative declaration sets
@@ -16976,8 +16942,8 @@ const COMBINED_DECLARATIONS = 1024;
 function combineDeclarations(
 	cascade: Cascade,
 	element: Element,
-	rules: readonly ParsedCSSRule[],
-): PseudoDeclarations {
+	rules: ParsedCSSRule[],
+): PseudoMatch {
 	let key = getBlockListKey(rules);
 	let direction = "ltr";
 	if (rules.some((rule) =>
@@ -16999,7 +16965,11 @@ function combineDeclarations(
 				}
 			}
 		}
-		combined = declarations;
+		combined = {rules, declarations};
+		// Which tree an important rule is from decides whether it wins.
+		if (rules.some((rule) => rule.scope && rule.block.important !== null)) {
+			return combined;
+		}
 		if (combinedDeclarations.size >= COMBINED_DECLARATIONS) {
 			combinedDeclarations.clear();
 		}
@@ -17033,7 +17003,13 @@ function getPseudoContent(
 	pseudoType: string,
 	styles: Readonly<Record<string, string>>,
 ): string | null {
-	const {content} = styles;
+	const content = readPseudoDeclared(
+		cascade,
+		hostElement,
+		pseudoType,
+		styles,
+		"content",
+	);
 	if (content && content !== "none" && content !== "normal") {
 		return evaluateContent(cascade, hostElement, pseudoType, content);
 	}
