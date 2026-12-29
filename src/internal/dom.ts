@@ -4229,8 +4229,6 @@ defineSteps(Text, {
 	},
 });
 
-declareExtraSlots(Text);
-
 interface CDATASectionSlots extends TextSlots {
 }
 
