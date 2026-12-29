@@ -587,6 +587,9 @@ export interface CompiledCompound {
 	reads?: string[];
 	originReads?: string[];
 
+	// Null for a compound of names alone, whose places are quick to work out.
+	siblingPlaces: SiblingPlaces | null;
+
 	// The `::part()` or `::slotted()` the compound selects through.
 	pseudoElement: CompiledPseudoElement | null;
 }
@@ -862,6 +865,7 @@ function createCompound(): CompiledCompound {
 		origin: null,
 		originTests: [],
 		host: false,
+		siblingPlaces: null,
 		tag: null,
 		local: null,
 		namespace: undefined,
@@ -2924,20 +2928,38 @@ export function getAskedPlaces(
 	return places;
 }
 
-// The places of the compounds asked about last. Only reading a sheet's rules
-// asks, many times for each compound, so none is kept for good.
-const recentPlaces = new Map<CompiledCompound, SiblingPlaces>();
-const MAX_RECENT_PLACES = 256;
+const NO_NAMES: NamesRead = {names: NONE, tested: NONE};
+
+// Most of a compound's lists are empty, and a sheet has thousands of
+// compounds.
+function fitPlaces(places: SiblingPlaces): SiblingPlaces {
+	const shareNames = (read: NamesRead): NamesRead =>
+		read.names.length === 0 && read.tested.length === 0 ? NO_NAMES : read;
+	return {
+		...places,
+		self: fitToLength(places.self),
+		beyond: fitToLength(places.beyond),
+		kept: fitToLength(places.kept),
+		outside: fitToLength(places.outside),
+		away: fitToLength(places.away),
+		held: fitToLength(places.held),
+		reads: fitToLength(places.reads),
+		others: fitToLength(places.others),
+		names: fitToLength(places.names),
+		tested: fitToLength(places.tested),
+		anchors: shareNames(places.anchors),
+		counted: shareNames(places.counted),
+	};
+}
 
 // Shared by every caller, which copies it to add to it.
 export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
-	let places = recentPlaces.get(compound);
-	if (places === undefined) {
+	let places = compound.siblingPlaces;
+	if (places === null) {
 		places = computeSiblingPlaces(compound);
-		if (recentPlaces.size >= MAX_RECENT_PLACES) {
-			recentPlaces.clear();
+		if (compound.pseudoClasses.length > 0 || compound.pseudoElement !== null) {
+			places = compound.siblingPlaces = fitPlaces(places);
 		}
-		recentPlaces.set(compound, places);
 		if (import.meta.litest) {
 			const freeze = (value: object): void => {
 				for (const each of Object.values(value)) {
@@ -3004,8 +3026,8 @@ const NAMES_ONLY: SiblingPlaces = {
 	described: true,
 	names: NONE,
 	tested: NONE,
-	anchors: {names: NONE, tested: NONE},
-	counted: {names: NONE, tested: NONE},
+	anchors: NO_NAMES,
+	counted: NO_NAMES,
 };
 
 function getSelfRead(key: string): PlacedRead {
