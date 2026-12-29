@@ -15141,6 +15141,8 @@ function parseSelector(
 	// only documents that use :has() pay for the ancestor walk.
 	const rules = getScopeRules(cascade, scope);
 	fileHasRules(rules, complex);
+	// Asked now, while what its compounds read is at hand.
+	getRuleFiling(complex);
 	const reads = complex.compounds.map((_compound, index) =>
 		getCompoundRead(complex, index));
 	if (reads.some((read) => read.tested.includes("hover"))) {

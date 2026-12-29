@@ -494,6 +494,7 @@ export interface CompiledPseudoElement {
 
 export interface CompiledCompound {
 
+	// What is tested after the type, ids and classes below.
 	tests: Predicate[];
 
 	// The element the compound really describes, when a pseudo-element
@@ -509,8 +510,11 @@ export interface CompiledCompound {
 
 	// The compound's own simple selectors, none inside an argument. The
 	// type is the lowercase local name, null for none or `*`, and an
-	// attribute is the lowercase local name a mutation reports.
+	// attribute is the lowercase local name a mutation reports. `local` is
+	// the type as written, and `namespace` is undefined for any.
 	tag: string | null;
+	local: string | null;
+	namespace: string | null | undefined;
 	ids: string[];
 	classes: string[];
 	attributes: string[];
@@ -518,9 +522,6 @@ export interface CompiledCompound {
 
 	// What each test reads of its element, kept under test alone.
 	reads?: string[];
-	// The run of its tests, made once for the compound, which a compiled
-	// selector shares with every sheet that writes it.
-	siblingPlaces?: SiblingPlaces;
 	originReads?: string[];
 
 	// The `::part()` or `::slotted()` the compound selects through.
@@ -795,6 +796,8 @@ function createCompound(): CompiledCompound {
 		originTests: [],
 		host: false,
 		tag: null,
+		local: null,
+		namespace: undefined,
 		ids: [],
 		classes: [],
 		attributes: [],
@@ -1068,7 +1071,7 @@ function compileCompound(
 		!compound.host &&
 		!parts.some((part) => part.type === "TypeSelector")
 	) {
-		compound.tests.push((element) => getNamespace(element) === declared);
+		compound.namespace = declared;
 	}
 	compound.tests = fitToLength(compound.tests);
 	compound.originTests = fitToLength(compound.originTests);
@@ -1102,19 +1105,6 @@ function compileSimple(
 				throw new SelectorError("an id selector names an id");
 			}
 			compound.ids.push(id);
-			const folded = toASCIILowercase(id);
-			compound.tests.push((element) => {
-				const before = readBefore(element, "id");
-				const value = before === undefined
-					? getAttributeValue(element, "id")
-					: before;
-				if (value === null) {
-					return false;
-				}
-				return isInQuirksMode(element)
-					? toASCIILowercase(value) === folded
-					: value === id;
-			});
 			return;
 		}
 		case "ClassSelector": {
@@ -1123,19 +1113,6 @@ function compileSimple(
 				throw new SelectorError("a class selector names a class");
 			}
 			compound.classes.push(name);
-			const folded = toASCIILowercase(name);
-			compound.tests.push((element) => {
-				const tokens = getClassTokens(element);
-				if (!isInQuirksMode(element)) {
-					return tokens.has(name);
-				}
-				for (const token of tokens) {
-					if (toASCIILowercase(token) === folded) {
-						return true;
-					}
-				}
-				return false;
-			});
 			return;
 		}
 		case "AttributeSelector":
@@ -1206,39 +1183,82 @@ function qualifiedName(
 	return {namespace: uri, local};
 }
 
-// ASCII case-insensitive against an HTML element in an HTML document,
-// case-sensitive everywhere else. That keeps `feGaussianBlur` selectable
-// and lets `DIV` match a `div`.
 function compileType(
 	name: string,
 	compound: CompiledCompound,
 	compiling: Compiling,
 ): void {
 	const {namespace, local} = qualifiedName(name, compiling.namespaces, false);
-	const folded = local === null ? null : toASCIILowercase(local);
-	compound.tag = folded;
-	compound.tests.push((element) => {
-		if (getNodeType(element) !== ELEMENT_NODE) {
+	compound.tag = local === null ? null : toASCIILowercase(local);
+	compound.local = local;
+	compound.namespace = namespace;
+}
+
+// Whether the element has the compound's type, ids and classes.
+function matchNames(compound: CompiledCompound, element: Element): boolean {
+	const {local, namespace, ids, classes} = compound;
+	if (namespace !== undefined && getNamespace(element) !== namespace) {
+		return false;
+	}
+	if (local !== null && !matchType(compound, element)) {
+		return false;
+	}
+	for (let index = 0; index < ids.length; index++) {
+		if (import.meta.litest) {
+			noteTestRead(element, `#${ids[index]}`);
+		}
+		const before = readBefore(element, "id");
+		const value = before === undefined
+			? getAttributeValue(element, "id")
+			: before;
+		if (
+			value !== ids[index] &&
+			(value === null ||
+				!isInQuirksMode(element) ||
+				toASCIILowercase(value) !== toASCIILowercase(ids[index]))
+		) {
 			return false;
 		}
-		const elementNamespace = getNamespace(element);
-		if (namespace !== undefined && elementNamespace !== namespace) {
+	}
+	if (classes.length === 0) {
+		return true;
+	}
+	const tokens = getClassTokens(element);
+	for (let index = 0; index < classes.length; index++) {
+		if (import.meta.litest) {
+			noteTestRead(element, `.${classes[index]}`);
+		}
+		if (
+			!tokens.has(classes[index]) &&
+			!(isInQuirksMode(element) && hasFoldedToken(tokens, classes[index]))
+		) {
 			return false;
 		}
-		if (local === null) {
-			return true;
-		}
-		const elementLocal = getLocalName(element);
-		if (elementLocal === local) {
-			return true;
-		}
-		return (
-			elementLocal.length === local.length &&
-			elementNamespace === HTML_NAMESPACE &&
+	}
+	return true;
+}
+
+// ASCII case-insensitive against an HTML element in an HTML document,
+// case-sensitive everywhere else. That keeps `feGaussianBlur` selectable
+// and lets `DIV` match a `div`.
+function matchType(compound: CompiledCompound, element: Element): boolean {
+	const local = compound.local!;
+	const elementLocal = getLocalName(element);
+	return elementLocal === local ||
+		(elementLocal.length === local.length &&
+			getNamespace(element) === HTML_NAMESPACE &&
 			isHTMLNode(element) &&
-			toASCIILowercase(elementLocal) === folded
-		);
-	});
+			toASCIILowercase(elementLocal) === compound.tag);
+}
+
+function hasFoldedToken(tokens: Iterable<string>, name: string): boolean {
+	const folded = toASCIILowercase(name);
+	for (const token of tokens) {
+		if (toASCIILowercase(token) === folded) {
+			return true;
+		}
+	}
+	return false;
 }
 
 // Compared case-insensitively on an HTML element in an HTML document
@@ -1358,10 +1378,6 @@ function getTestRead(
 	compound: CompiledCompound,
 ): string {
 	switch (part.type) {
-		case "IdSelector":
-			return `#${compound.ids.at(-1)}`;
-		case "ClassSelector":
-			return `.${compound.classes.at(-1)}`;
 		case "AttributeSelector":
 			return `@${compound.attributes.at(-1)}`;
 		case "PseudoClassSelector":
@@ -1390,6 +1406,12 @@ function noteTestRead(element: Element, read: string | undefined): void {
 function addNamedReads(list: CompiledComplex[], reads: Set<string>): void {
 	for (const complex of list) {
 		for (const compound of complex.compounds) {
+			for (const id of compound.ids) {
+				reads.add(`#${id}`);
+			}
+			for (const name of compound.classes) {
+				reads.add(`.${name}`);
+			}
 			for (const read of compound.reads ?? []) {
 				if (read !== "") {
 					reads.add(read);
@@ -2356,6 +2378,9 @@ function matchCompound(
 	if (getNodeType(element) !== ELEMENT_NODE) {
 		return null;
 	}
+	if (compound.origin === null && !matchNames(compound, element)) {
+		return null;
+	}
 	const tests = compound.tests;
 	for (let at = 0; at < tests.length; at++) {
 		if (import.meta.litest) {
@@ -2369,7 +2394,7 @@ function matchCompound(
 		return element;
 	}
 	const origin = compound.origin(element, state);
-	if (origin === null) {
+	if (origin === null || !matchNames(compound, origin)) {
 		return null;
 	}
 	const originTests = compound.originTests;
@@ -2829,34 +2854,20 @@ export function getAskedPlaces(
 	return places;
 }
 
-const NO_NAMES: NamesRead = {names: NONE, tested: NONE};
-
-// Most of a compound's lists are empty, and a sheet has thousands of
-// compounds.
-function fitPlaces(places: SiblingPlaces): SiblingPlaces {
-	const shareNames = (read: NamesRead): NamesRead =>
-		read.names.length === 0 && read.tested.length === 0 ? NO_NAMES : read;
-	return {
-		...places,
-		self: fitToLength(places.self),
-		beyond: fitToLength(places.beyond),
-		kept: fitToLength(places.kept),
-		outside: fitToLength(places.outside),
-		away: fitToLength(places.away),
-		held: fitToLength(places.held),
-		reads: fitToLength(places.reads),
-		others: fitToLength(places.others),
-		names: fitToLength(places.names),
-		tested: fitToLength(places.tested),
-		anchors: shareNames(places.anchors),
-		counted: shareNames(places.counted),
-	};
-}
+// The places of the compounds asked about last. Only reading a sheet's rules
+// asks, many times for each compound, so none is kept for good.
+const recentPlaces = new Map<CompiledCompound, SiblingPlaces>();
+const MAX_RECENT_PLACES = 256;
 
 // Shared by every caller, which copies it to add to it.
 export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
-	if (compound.siblingPlaces === undefined) {
-		compound.siblingPlaces = fitPlaces(computeSiblingPlaces(compound));
+	let places = recentPlaces.get(compound);
+	if (places === undefined) {
+		places = computeSiblingPlaces(compound);
+		if (recentPlaces.size >= MAX_RECENT_PLACES) {
+			recentPlaces.clear();
+		}
+		recentPlaces.set(compound, places);
 		if (import.meta.litest) {
 			const freeze = (value: object): void => {
 				for (const each of Object.values(value)) {
@@ -2866,10 +2877,10 @@ export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 				}
 				Object.freeze(value);
 			};
-			freeze(compound.siblingPlaces);
+			freeze(places);
 		}
 	}
-	return compound.siblingPlaces;
+	return places;
 }
 
 export function copySiblingPlaces(places: SiblingPlaces): SiblingPlaces {
@@ -2907,6 +2918,33 @@ export function copySiblingPlaces(places: SiblingPlaces): SiblingPlaces {
 	};
 }
 
+// The places of a compound with no pseudo-class or pseudo-element, but for
+// its keys.
+const NAMES_ONLY: SiblingPlaces = {
+	self: NONE,
+	beyond: NONE,
+	kept: NONE,
+	outside: NONE,
+	away: NONE,
+	held: NONE,
+	reads: NONE,
+	bits: 0,
+	ways: NONE,
+	others: NONE,
+	described: true,
+	names: NONE,
+	tested: NONE,
+	anchors: {names: NONE, tested: NONE},
+	counted: {names: NONE, tested: NONE},
+};
+
+function getSelfRead(key: string): PlacedRead {
+	return {
+		place: "self",
+		read: key.startsWith("[") ? `@${key.slice(1, -1)}` : key,
+	};
+}
+
 function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	const keys: string[] = [];
 	if (compound.tag !== null) {
@@ -2920,6 +2958,17 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	}
 	for (const name of compound.attributes) {
 		keys.push(`[${name}]`);
+	}
+	if (compound.pseudoClasses.length === 0 && compound.pseudoElement === null) {
+		const own = compound.tag === null ? keys : keys.slice(1);
+		return {
+			...NAMES_ONLY,
+			self: own,
+			names: own,
+			reads: import.meta.litest ? own.map(getSelfRead) : NONE,
+			ways: [{keys, required: keys, reads: false}],
+			described: !compound.host,
+		};
 	}
 	const places: SiblingPlaces = {
 		self: compound.tag === null ? [...keys] : keys.slice(1),
@@ -2947,10 +2996,7 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	};
 	if (import.meta.litest) {
 		for (const key of places.names) {
-			places.reads.push({
-				place: "self",
-				read: key.startsWith("[") ? `@${key.slice(1, -1)}` : key,
-			});
+			places.reads.push(getSelfRead(key));
 		}
 	}
 	let asked: HasHeld | undefined;
