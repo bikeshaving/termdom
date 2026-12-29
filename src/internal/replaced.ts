@@ -36,6 +36,7 @@ import {
 	type GridImage,
 	isReplacedElement,
 	MAX_IMAGE_PIXELS,
+	noteDrawn,
 	type ReplacedContent,
 	sampleBitmap,
 } from "./images.ts";
@@ -516,6 +517,7 @@ function drawPlaced(
 	if (right <= left || bottom <= top || placedWidth <= 0 || placedHeight <= 0) {
 		return pixels;
 	}
+	noteDrawn(bitmap, placedWidth, placedHeight);
 	const scaleX = getNaturalWidth(bitmap) / placedWidth;
 	const scaleY = getNaturalHeight(bitmap) / placedHeight;
 	const sampled = sampleBitmap(

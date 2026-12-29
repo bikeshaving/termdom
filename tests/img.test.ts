@@ -15,8 +15,8 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {encodePNG} from "../src/internal/imagecodecs.ts";
-import {getSamplings} from "../src/internal/images.ts";
+import {encodePNG, toBase64} from "../src/internal/imagecodecs.ts";
+import {getSamplings, setKeptBudget} from "../src/internal/images.ts";
 import {IMAGES} from "./fixtures/images.ts";
 import {MockProcess, nextFrame, scriptReplies, until} from "./test-utils.ts";
 
@@ -741,8 +741,13 @@ test("images that ask for a URL while it loads share the request", async () => {
 	expect(first.naturalWidth).toBe(0);
 	expect([second.naturalWidth, third.naturalWidth]).toEqual([2, 2]);
 
-	// Once loaded, a URL asked for again is requested again.
+	// Another image still shows it, so it isn't requested again.
 	first.src = src;
+	await until(() => loaded.length === 3);
+	expect(requests.length).toBe(1);
+	expect(first.naturalWidth).toBe(2);
+
+	first.src = "https://example.test/b.png";
 	await until(() => requests.length === 2);
 	first.removeAttribute("src");
 	expect(requests[1].signal.aborted).toBe(true);
@@ -1667,4 +1672,46 @@ test("an image shown at two sizes is scaled once for each, not on every paint", 
 	// The background isn't part of either image's cells.
 	expect(getSamplings()).toBe(before);
 	dom.dispose();
+});
+
+test("an image kept smaller while out of sight is sharp again when drawn large", async () => {
+	// Stripes one pixel wide, which any smaller copy averages to gray. A BMP
+	// of three bytes a pixel is smaller than its decoded pixels.
+	const stripes = (blue: number) => {
+		const bytes = new Uint8Array(54 + 256 * 128 * 3);
+		const view = new DataView(bytes.buffer);
+		bytes.set([0x42, 0x4d]);
+		view.setUint32(2, bytes.length, true);
+		view.setUint32(10, 54, true);
+		view.setUint32(14, 40, true);
+		view.setInt32(18, 256, true);
+		view.setInt32(22, 128, true);
+		view.setUint16(26, 1, true);
+		view.setUint16(28, 24, true);
+		for (let at = 54, x = 0; at < bytes.length; at += 3, x++) {
+			bytes.set(x % 2 === 0 ? [blue, 255, 255] : [blue, 0, 0], at);
+		}
+		return `data:image/bmp;base64,${toBase64(bytes)}`;
+	};
+	try {
+		// Room for one image and a half.
+		setKeptBudget(256 * 128 * 4 * 1.5);
+		const {dom, terminal, document} = await mount(
+			`<div id=box style="display: none"><img src="${stripes(1)}"
+				style="width: 256ch; height: 2lh"></div>
+			<img src="${stripes(2)}" style="width: 1ch; height: 1lh">`,
+		);
+		await Promise.all(Array.from(document.images, loaded));
+		await nextFrame(dom);
+		const [first] = document.images;
+		expect(first.naturalWidth).toBe(32);
+		document.getElementById("box")!.style.display = "block";
+		await nextFrame(dom);
+		await until(() => cell(terminal, 0, 0).bg === 0xffff01);
+		expect(cell(terminal, 1, 0).bg).toBe(0x000001);
+		expect(first.naturalWidth).toBe(32);
+		dom.dispose();
+	} finally {
+		setKeptBudget();
+	}
 });

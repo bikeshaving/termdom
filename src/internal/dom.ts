@@ -13280,7 +13280,6 @@ interface ImageState {
 	generation: number;
 	// Cancels the request in flight when a newer one replaces it.
 	abort: globalThis.AbortController | null;
-	version: number;
 	waiters: Array<{resolve: () => void; reject: (error: unknown) => void}>;
 	// A source set while the document had no window, loaded on insertion
 	// into one that has.
@@ -13453,7 +13452,6 @@ export class HTMLImageElement extends HTMLElement {
 			bitmap: null,
 			generation: 0,
 			abort: null,
-			version: 0,
 			waiters: [],
 			pending: false,
 			startLazy: null,
@@ -13465,7 +13463,7 @@ export class HTMLImageElement extends HTMLElement {
 				return {
 					kind: "bitmap",
 					bitmap: state.bitmap,
-					version: state.version,
+					version: state.bitmap.version ?? 0,
 					smooth: true,
 					density: state.density,
 				};
@@ -13827,7 +13825,6 @@ function updateImageData(image: HTMLImageElement): void {
 		state.status = "unavailable";
 		state.url = "";
 		state.bitmap = null;
-		state.version++;
 		invalidateReplaced(image, true);
 	};
 	// With images disabled nothing is fetched, so skip choosing a source, which
@@ -13862,7 +13859,6 @@ function updateImageData(image: HTMLImageElement): void {
 		state.density = chosen.density > 0 && Number.isFinite(chosen.density)
 			? chosen.density
 			: 1;
-		state.version++;
 		const waiters = state.waiters.splice(0);
 		invalidateReplaced(image, true);
 		// Fired as a task, after the change is visible to layout.
@@ -13969,15 +13965,20 @@ export interface ImageLoad {
 	abort: AbortController;
 }
 
-// Loads and decodes an image. Images that ask for a URL while it loads share
-// one request and one bitmap, as in a browser. The load is aborted once none
-// of them wants it.
+// Loads and decodes an image. Images that ask for a URL while it loads, or
+// while another image shows it, share one request and one bitmap, as in a
+// browser. The load is aborted once none of them wants it.
 async function loadImage(
 	extra: DocumentExtra,
 	url: string,
 	image: HTMLImageElement,
 	signal: AbortSignal,
 ): Promise<Bitmap> {
+	const images = extra.shownImages ??= new Map();
+	const shown = images.get(url)?.deref();
+	if (shown !== undefined) {
+		return shown;
+	}
 	const loads = extra.imageLoads ??= new Map();
 	const load = loads.get(url) ?? startImageLoad(extra, url, image);
 	loads.set(url, load);
@@ -13992,7 +13993,15 @@ async function loadImage(
 	};
 	signal.addEventListener("abort", onAbort, {once: true});
 	try {
-		return await load.bitmap;
+		const bitmap = await load.bitmap;
+		for (const [key, image] of images) {
+			if (image.deref() === undefined) {
+				images.delete(key);
+			}
+		}
+		// eslint-disable-next-line no-restricted-globals
+		images.set(url, new WeakRef(bitmap));
+		return bitmap;
 	} finally {
 		signal.removeEventListener("abort", onAbort);
 		if (loads.get(url) === load) {
@@ -14021,9 +14030,19 @@ function startImageLoad(
 	const bitmap = extra
 		.load(request, {initiator: image as unknown as globalThis.Element})
 		.then((response) => readImageResponse(response))
-		.then((bytes) => decodeImageOffThread(bytes, abort.signal))
+		.then((bytes) =>
+			decodeImageOffThread(bytes, abort.signal, () => repaintAll(extra)),
+		)
 		.finally(() => ended.removeEventListener("abort", onEnded));
 	return {bitmap, waiting: 0, abort};
+}
+
+// Draws the page again after an image's pixels arrive.
+function repaintAll(extra: DocumentExtra): void {
+	if (!extra.loadSignal.aborted) {
+		invalidate(extra.framebuffer);
+		void extra.render();
+	}
 }
 
 /**
@@ -14063,11 +14082,12 @@ export function getBackgroundBitmap(
 	extra
 		.load(request, {initiator: document.documentElement})
 		.then((response) => readImageResponse(response))
-		.then((bytes) => decodeImageOffThread(bytes, extra.loadSignal))
+		.then((bytes) =>
+			decodeImageOffThread(bytes, extra.loadSignal, () => repaintAll(extra)),
+		)
 		.then((bitmap) => {
 			bitmaps.set(url, bitmap);
-			invalidate(extra.framebuffer);
-			void extra.render();
+			repaintAll(extra);
 		})
 		.catch(() => {});
 	return null;
@@ -21763,6 +21783,8 @@ export interface DocumentExtra extends NodeExtra {
 	// if it failed to load.
 	backgroundBitmaps?: Map<string, Bitmap | null>;
 	imageLoads?: Map<string, ImageLoad>;
+	// The images loaded, by URL, while anything holds them.
+	shownImages?: Map<string, WeakRef<Bitmap>>;
 	// The requestAnimationFrame callbacks, keyed by handle so that
 	// cancelAnimationFrame can remove them. The engine runs them once the frame
 	// containing their pending mutations has been written.
