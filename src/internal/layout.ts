@@ -3846,11 +3846,15 @@ function dropBreakResultCache(layout: Layout, node: Node): void {
 // Drop an anonymous box's lines and dirty the measure that refills them,
 // including, under an independent formatting context, the box whose measure is
 // the only thing that ever lays that content out.
-function invalidateBox(layout: Layout, box: Box): void {
+function invalidateBox(
+	layout: Layout,
+	box: Box,
+	done: Set<object> | null = null,
+): void {
 	box.layoutNode?.invalidate();
 	const host = getEnclosingIndependentFormattingContext(layout, box.container);
 	if (host) {
-		invalidateEnclosingMeasure(layout, host);
+		invalidateEnclosingMeasure(layout, host, done);
 	}
 }
 
@@ -3891,8 +3895,13 @@ function invalidateBoxes(layout: Layout, boxes: readonly Box[]): void {
 // shape. A nested inline-block is a run head only inside its parent's
 // measurement, and manufacturing a layout node for it would insert a
 // child under a measure-function node. Walks to the nearest ancestor
-// that owns one.
-function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
+// that owns one. In a batch, `done` holds the boxes already dirtied, and the
+// parents of the nodes in none, which every other child of theirs shares.
+function invalidateEnclosingMeasure(
+	layout: Layout,
+	node: Node,
+	done: Set<object> | null = null,
+): void {
 	// A restyle may have given the node a box or taken one away. The
 	// container's box list is what records that.
 	const runContainer = getRunContainer(layout, node);
@@ -3903,8 +3912,16 @@ function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 	// itself a member, and the climb below would walk straight past its
 	// box.
 	let entry = getBoxEntry(layout, node);
+	const parent = entry === null ? getBoxParentElement(node) : null;
+	if (done !== null) {
+		const shared = entry ?? parent;
+		if (shared === null || done.has(shared)) {
+			return;
+		}
+		done.add(shared);
+	}
 	for (
-		let ancestor = entry === null ? getBoxParentElement(node) : null;
+		let ancestor = parent;
 		ancestor && entry === null;
 		ancestor = getBoxParentElement(ancestor)
 	) {
@@ -3912,32 +3929,32 @@ function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 	}
 	if (entry?.kind === "anonymous") {
 		if (entry.layoutNode) {
-			invalidateBox(layout, entry);
+			invalidateBox(layout, entry, done);
 			return;
 		}
 		// A run with no layout node is measured INSIDE another run. The
 		// measure to drop is that outer one, up through the container.
 		if (entry.container !== node) {
-			invalidateEnclosingMeasure(layout, entry.container);
+			invalidateEnclosingMeasure(layout, entry.container, done);
 			return;
 		}
 	} else if (entry) {
 		if (layout.nodeMap.get(entry.node!)?.measure) {
-			markRunMeasureDirty(layout, entry.node!);
+			markRunMeasureDirty(layout, entry.node!, done);
 			return;
 		}
 	}
-	let current = getBoxParentElement(node);
+	let current = parent ?? getBoxParentElement(node);
 	while (current) {
 		// An ancestor that is itself a run member is measured by its box, and
 		// everything nested inside it with it. The climb ends here.
 		const enclosing = getBoxEntry(layout, current);
 		if (enclosing?.kind === "anonymous" && enclosing.layoutNode) {
-			invalidateBox(layout, enclosing);
+			invalidateBox(layout, enclosing, done);
 			return;
 		}
 		if (layout.nodeMap.has(current)) {
-			markRunMeasureDirty(layout, current);
+			markRunMeasureDirty(layout, current, done);
 			return;
 		}
 		current = getBoxParentElement(current);
@@ -3947,7 +3964,11 @@ function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 // Under an independent formatting context, dirtying just the run invalidates it
 // forever. Nothing above the box ever visits those nodes, so the cleared break
 // result is never rebuilt and the run paints nothing.
-function markRunMeasureDirty(layout: Layout, runHead: Node): void {
+function markRunMeasureDirty(
+	layout: Layout,
+	runHead: Node,
+	done: Set<object> | null = null,
+): void {
 	const layoutNode = layout.nodeMap.get(runHead);
 	if (!layoutNode) {
 		return;
@@ -3960,7 +3981,7 @@ function markRunMeasureDirty(layout: Layout, runHead: Node): void {
 		getBoxParentElement(runHead),
 	);
 	if (host) {
-		invalidateEnclosingMeasure(layout, host);
+		invalidateEnclosingMeasure(layout, host, done);
 	}
 }
 
@@ -8279,8 +8300,9 @@ export class Layout {
 		for (const record of mutations) {
 			invalidateForRecord(this, record, measured);
 		}
+		const done = new Set<object>();
 		for (const node of measured) {
-			invalidateEnclosingMeasure(this, node);
+			invalidateEnclosingMeasure(this, node, done);
 		}
 	}
 
@@ -9895,9 +9917,10 @@ function pruneDisconnectedNodes(layout: Layout): void {
 	) {
 		return;
 	}
+	const rendered = new Set<Node>();
 	const renders = unslots === layout.prunedAtUnslots
 		? flatIsConnected
-		: rendersInDocument;
+		: (node: Node): boolean => rendersInDocument(node, rendered);
 	layout.prunedAtUnlinks = unlinks;
 	layout.prunedAtUnslots = unslots;
 	// A box outlives the nodes that pass through it, but not its
@@ -9927,10 +9950,10 @@ function pruneDisconnectedNodes(layout: Layout): void {
 
 // A light child no slot takes is still connected, and the boxes built
 // for it while one did would hang from no root.
-function rendersInDocument(target: Node): boolean {
+function rendersInDocument(target: Node, rendered: Set<Node>): boolean {
 	for (let node: Node | null = target; node !== null;) {
 		if (isConnectedNode(node)) {
-			return isInFlatTree(node);
+			return isInFlatTree(node, rendered);
 		}
 		node = flatParentElement(node) as Node | null;
 	}
@@ -10346,8 +10369,9 @@ function applyRestyles(layout: Layout): void {
 			}
 		}
 	}
+	const done = new Set<object>();
 	for (const element of measured) {
-		invalidateEnclosingMeasure(layout, element);
+		invalidateEnclosingMeasure(layout, element, done);
 	}
 }
 

@@ -21206,14 +21206,25 @@ export function flatIsConnected(target: globalThis.Node): boolean {
 /**
  * Whether the node is in the flat tree. A shadow host's light child renders
  * only through a slot, so an unslotted child is connected but has no box.
+ * The climb stops at a node in `known`, which gains the ancestors of each
+ * node found in the tree.
  */
-export function isInFlatTree(target: globalThis.Node): boolean {
-	for (let node = target as Node; ;) {
+export function isInFlatTree(
+	target: globalThis.Node,
+	known: Set<globalThis.Node> | null = null,
+): boolean {
+	const climbed: globalThis.Node[] = [];
+	for (let node = target as Node; known === null || !known.has(node);) {
 		const parent = getObject(_(node).parent);
 		if (parent === null) {
-			return isShadowRoot(node)
-				? isInFlatTree(_(node).extra.host as unknown as globalThis.Node)
-				: getNodeType(node) === DOCUMENT_NODE;
+			if (isShadowRoot(node)) {
+				node = _(node).extra.host as unknown as Node;
+				continue;
+			}
+			if (getNodeType(node) !== DOCUMENT_NODE) {
+				return false;
+			}
+			break;
 		}
 		const slot = getAssignedSlot(node);
 		if (
@@ -21224,7 +21235,14 @@ export function isInFlatTree(target: globalThis.Node): boolean {
 			return false;
 		}
 		node = slot ?? parent;
+		climbed.push(node);
 	}
+	if (known !== null) {
+		for (const node of climbed) {
+			known.add(node);
+		}
+	}
+	return true;
 }
 
 /**
