@@ -9,6 +9,27 @@ import {getEmbeddingLevels, getReorderedString} from "./bidi.ts";
 // Bun has a native getStringWidth. Node and Deno use the fallback.
 const bun = globalThis.Bun;
 
+const copiedCodes = new Uint16Array(4096);
+
+/**
+ * A copy of a string that shares no memory with it. Slicing and joining may
+ * not copy: both can return a view of the string they were given.
+ */
+export function copyString(text: string): string {
+	let copy = "";
+	for (let start = 0; start < text.length; start += copiedCodes.length) {
+		const count = Math.min(copiedCodes.length, text.length - start);
+		for (let at = 0; at < count; at++) {
+			copiedCodes[at] = text.charCodeAt(start + at);
+		}
+		copy += String.fromCharCode.apply(
+			null,
+			copiedCodes.subarray(0, count) as unknown as number[],
+		);
+	}
+	return copy;
+}
+
 // The C0 and C1 controls and DEL, which a terminal acts on rather than
 // draws.
 export function isControlByte(code: number): boolean {
