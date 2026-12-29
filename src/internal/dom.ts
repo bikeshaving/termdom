@@ -2294,15 +2294,11 @@ export class Node extends EventTarget implements globalThis.Node {
 	constructor() {
 		super();
 		const slots = _(this);
-		slots.registry = null;
 		slots.parent = null;
 		slots.connected = false;
 		slots.treeRoot = this;
-		slots.firstChild = null;
-		slots.lastChild = null;
 		slots.previous = null;
 		slots.next = null;
-		slots.rare = undefined;
 		slots.serial = ++nodeSerial;
 		if (new.target === Node) {
 			throw new TypeError("Illegal constructor");
@@ -2622,6 +2618,12 @@ export class Node extends EventTarget implements globalThis.Node {
 }
 
 defineSteps(Node, {
+	// Text and comments never change most of these, so they hold none of them.
+	registry: null,
+	firstChild: null,
+	lastChild: null,
+	rare: undefined,
+
 	// Assigned slottables override this to return their slot.
 	getTheParent(_event: Event): EventTarget | null {
 		return getObject(this.parent);
@@ -5192,8 +5194,11 @@ export class Element extends Node implements globalThis.Element {
 	constructor() {
 		super();
 		const slots = _(this);
+		slots.registry = null;
+		slots.firstChild = null;
+		slots.lastChild = null;
+		slots.rare = undefined;
 		slots.namespace = null;
-		slots.prefix = null;
 		slots.upperName = null;
 		slots.localName = "";
 		slots.attributeList = NO_ATTRIBUTES;
@@ -6105,6 +6110,7 @@ const RARE_FIELDS: ReadonlyArray<readonly [string, unknown]> = [
 	["reactionQueue", null],
 	["pseudoElements", null],
 	["pseudoName", null],
+	["prefix", null],
 	["reportedControlStates", 0],
 	["editedSinceChange", false],
 	["userValidity", false],

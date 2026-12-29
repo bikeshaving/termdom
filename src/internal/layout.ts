@@ -1479,11 +1479,11 @@ function computePaintExtents(
 	if (lines !== undefined) {
 		right = Math.max(
 			right,
-			node.style.border.left + node.result.paddingLeft + lines.maxLineWidth,
+			node.style.border.left + node.result.padding.left + lines.maxLineWidth,
 		);
 		// An inline-block on a line paints its content, which can reach past
 		// its own box and the line.
-		const contentTop = top + node.style.border.top + node.result.paddingTop;
+		const contentTop = top + node.style.border.top + node.result.padding.top;
 		// Lines past a box too short for them, a stretched flex item of no
 		// height, still paint.
 		lowest = Math.max(lowest, contentTop + lines.totalHeight);
@@ -1503,9 +1503,9 @@ function computePaintExtents(
 			scrollRight = scrollBottom = null;
 		} else {
 			scrollRight =
-				node.style.border.left + node.result.paddingLeft + own.maxLineWidth;
+				node.style.border.left + node.result.padding.left + own.maxLineWidth;
 			scrollBottom =
-				node.style.border.top + node.result.paddingTop + own.totalHeight;
+				node.style.border.top + node.result.padding.top + own.totalHeight;
 		}
 	}
 	let rowOrdered = true;
@@ -5877,7 +5877,7 @@ function getLineInTree(
 		const line = lines !== undefined && lines.count > 0
 			? lines.getY(first ? 0 : lines.count - 1) +
 				child.style.border.top +
-				child.result.paddingTop
+				child.result.padding.top
 			: getLineInTree(layout, child, first);
 		if (line !== null) {
 			return child.snappedTop + line;
@@ -6619,9 +6619,9 @@ function getStaticPosition(
 	const offsetLeft = origin.x - containingOrigin.x;
 	const offsetTop = origin.y - containingOrigin.y;
 	const contentLeft =
-		containerNode.style.border.left + containerNode.result.paddingLeft;
+		containerNode.style.border.left + containerNode.result.padding.left;
 	const contentTop =
-		containerNode.style.border.top + containerNode.result.paddingTop;
+		containerNode.style.border.top + containerNode.result.padding.top;
 
 	const box = getContainerBox(layout, container);
 	const children = box.children!;
@@ -6665,7 +6665,7 @@ function getStaticPosition(
 				(!Number.isNaN(previousNode.result.height)
 					? previousNode.result.height
 					: 0) +
-				previousNode.result.marginBottom,
+				previousNode.result.margin.bottom,
 		};
 	}
 	return {left: offsetLeft + contentLeft, top: offsetTop + contentTop};
@@ -7583,10 +7583,10 @@ export class Layout {
 		if (node !== undefined && getMaskedEdges(element).length === 0) {
 			const {border} = node.style;
 			const {result} = node;
-			left = border.left + result.paddingLeft;
-			top = border.top + result.paddingTop;
-			right = border.right + result.paddingRight;
-			bottom = border.bottom + result.paddingBottom;
+			left = border.left + result.padding.left;
+			top = border.top + result.padding.top;
+			right = border.right + result.padding.right;
+			bottom = border.bottom + result.padding.bottom;
 		} else {
 			const box = getBoxModel(element);
 			left = (box.borderLeftWidth || 0) + (box.paddingLeft || 0);
@@ -11119,14 +11119,14 @@ function getUnsnappedContentSize(
 			result.width -
 			border.left -
 			border.right -
-			result.paddingLeft -
-			result.paddingRight,
+			result.padding.left -
+			result.padding.right,
 		height:
 			result.height -
 			border.top -
 			border.bottom -
-			result.paddingTop -
-			result.paddingBottom,
+			result.padding.top -
+			result.padding.bottom,
 	};
 }
 
@@ -12367,8 +12367,8 @@ function measureScrollExtent(
 			if (lines === undefined) {
 				return null;
 			}
-			right = border.left + result.paddingLeft + lines.maxLineWidth;
-			bottom = border.top + result.paddingTop + lines.totalHeight;
+			right = border.left + result.padding.left + lines.maxLineWidth;
+			bottom = border.top + result.padding.top + lines.totalHeight;
 		}
 		for (const child of layoutNode.children) {
 			// A display:none placeholder holds a stale layout.
@@ -12397,10 +12397,10 @@ function measureScrollExtent(
 		width: right === null
 			? null
 			: Math.round(
-				Math.max(clientWidth, right - border.left + result.paddingRight),
+				Math.max(clientWidth, right - border.left + result.padding.right),
 			),
 		height: Math.round(
-			Math.max(clientHeight, bottom - border.top + result.paddingBottom),
+			Math.max(clientHeight, bottom - border.top + result.padding.bottom),
 		),
 	};
 }

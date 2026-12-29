@@ -345,14 +345,9 @@ interface LayoutResult {
 	top: number;
 	width: number;
 	height: number;
-	marginLeft: number;
-	marginTop: number;
-	marginRight: number;
-	marginBottom: number;
-	paddingLeft: number;
-	paddingTop: number;
-	paddingRight: number;
-	paddingBottom: number;
+	// NO_EDGES for the many boxes with none.
+	margin: Readonly<Edges<number>>;
+	padding: Readonly<Edges<number>>;
 	computedFlexBasis: number;
 
 	// css-flexbox-1 §4.5, along the parent's main axis.
@@ -361,17 +356,55 @@ interface LayoutResult {
 	// Null when not a grid container.
 	grid: GridTracks | null;
 
-	// The margins escaping the box's top and bottom edges, each stored as
-	// its largest positive and most negative member (css2 §8.3.1). The
-	// block container above reads them to place the box.
-	collapseTopPositive: number;
-	collapseTopNegative: number;
-	collapseBottomPositive: number;
-	collapseBottomNegative: number;
+	// NO_COLLAPSE for the many boxes nothing escapes.
+	collapse: MarginCollapse;
+}
 
-	// A zero-height block with nothing at either vertical edge. Its
+// The margins escaping a box's top and bottom edges, each stored as its
+// largest positive and most negative member (css2 §8.3.1). The block
+// container above reads them to place the box.
+interface MarginCollapse {
+	readonly topPositive: number;
+	readonly topNegative: number;
+	readonly bottomPositive: number;
+	readonly bottomNegative: number;
+	// Whether the box has no height and nothing at either vertical edge. Its
 	// neighbours' margins pass through it (css2 §8.3.1).
-	selfCollapsing: boolean;
+	readonly through: boolean;
+}
+
+const NO_EDGES: Readonly<Edges<number>> = Object.freeze({
+	left: 0,
+	top: 0,
+	right: 0,
+	bottom: 0,
+});
+
+const NO_COLLAPSE: MarginCollapse = Object.freeze({
+	topPositive: 0,
+	topNegative: 0,
+	bottomPositive: 0,
+	bottomNegative: 0,
+	through: false,
+});
+
+// Returns `last` if it holds the same edges.
+function getEdges(
+	left: number,
+	top: number,
+	right: number,
+	bottom: number,
+	last: Readonly<Edges<number>>,
+): Readonly<Edges<number>> {
+	if (left === 0 && top === 0 && right === 0 && bottom === 0) {
+		return NO_EDGES;
+	}
+	return last.left === left &&
+		last.top === top &&
+			last.right === right &&
+		last.bottom === bottom
+		? last
+		: {left, top, right, bottom};
 }
 
 // A node's cached results, a block of entries in its pool. The first is
@@ -878,10 +911,10 @@ export class LayoutNode {
 	// width it is given, and rounds both edges as a block does.
 	declare measuresText: boolean;
 
-	// The unrounded origin roundToGrid last gave the children, NaN once the
-	// node is laid out again. Their rounded results stand while it holds.
-	snapOriginLeft: number;
-	snapOriginTop: number;
+	// Whether roundToGrid has placed the children from the node's current raw
+	// position since the node was last laid out. Their rounded results stand
+	// while it has.
+	declare childrenPlaced: boolean;
 	// Whether the last roundToGrid left the children as they were.
 	declare settled: boolean;
 	// Whether a roundToGrid since the last paint extents moved the box. A
@@ -951,8 +984,6 @@ export class LayoutNode {
 		this.measuresText = true;
 		this.outOfFlowCount = 0;
 		this.floatCount = 0;
-		this.snapOriginLeft = NaN;
-		this.snapOriginTop = NaN;
 		this.movedSinceExtents = true;
 		this.snappedLeft = 0;
 		this.snappedTop = 0;
@@ -1071,6 +1102,7 @@ defineFlags(LayoutNode.prototype, [
 	"ownerFree",
 	"measuresText",
 	"settled",
+	"childrenPlaced",
 	"movedSinceExtents",
 	"keptChildren",
 	"lostChild",
@@ -1534,22 +1566,12 @@ function createResult(): LayoutResult {
 		top: 0,
 		width: NaN,
 		height: NaN,
-		marginLeft: 0,
-		marginTop: 0,
-		marginRight: 0,
-		marginBottom: 0,
-		paddingLeft: 0,
-		paddingTop: 0,
-		paddingRight: 0,
-		paddingBottom: 0,
+		margin: NO_EDGES,
+		padding: NO_EDGES,
 		computedFlexBasis: NaN,
 		automaticMinimumSize: NaN,
 		grid: null,
-		collapseTopPositive: 0,
-		collapseTopNegative: 0,
-		collapseBottomPositive: 0,
-		collapseBottomNegative: 0,
-		selfCollapsing: false,
+		collapse: NO_COLLAPSE,
 	};
 }
 
@@ -1811,12 +1833,13 @@ function layoutWithinMax(
 }
 
 function resolveNodeMargins(node: LayoutNode, ownerWidth: number): void {
-	node.result.marginLeft = resolveMargin(node.style.margin.left, ownerWidth);
-	node.result.marginTop = resolveMargin(node.style.margin.top, ownerWidth);
-	node.result.marginRight = resolveMargin(node.style.margin.right, ownerWidth);
-	node.result.marginBottom = resolveMargin(
-		node.style.margin.bottom,
-		ownerWidth,
+	const {margin} = node.style;
+	node.result.margin = getEdges(
+		resolveMargin(margin.left, ownerWidth),
+		resolveMargin(margin.top, ownerWidth),
+		resolveMargin(margin.right, ownerWidth),
+		resolveMargin(margin.bottom, ownerWidth),
+		node.result.margin,
 	);
 }
 
@@ -1915,8 +1938,8 @@ function layoutMeasuredContent(
 	lineFloats = floats !== null && floats.count > 0 && floats.lowest > floatTop
 		? new LineFloats(
 			floats,
-			floatLeft + node.style.border.left + node.result.paddingLeft,
-			floatTop + node.style.border.top + node.result.paddingTop,
+			floatLeft + node.style.border.left + node.result.padding.left,
+			floatTop + node.style.border.top + node.result.padding.top,
 		)
 		: null;
 	let measured: Size;
@@ -3594,11 +3617,7 @@ function zeroLayout(node: LayoutNode): void {
 	node.result.width = 0;
 	node.result.height = 0;
 	node.result.computedFlexBasis = 0;
-	node.result.collapseTopPositive = 0;
-	node.result.collapseTopNegative = 0;
-	node.result.collapseBottomPositive = 0;
-	node.result.collapseBottomNegative = 0;
-	node.result.selfCollapsing = false;
+	node.result.collapse = NO_COLLAPSE;
 	for (const child of node.children) {
 		zeroLayout(child);
 	}
@@ -3785,11 +3804,11 @@ function stackAnonymousCell(
 		if (placing) {
 			node.result.left = cellLeft + getBlockLeft(node, cellWidth);
 		}
-		const top = node.result.marginTop;
+		const top = node.result.margin.top;
 		const gap = index === 0 ? top : Math.max(below, top);
 		node.result.top = cellTop + height + gap;
 		height += gap + node.result.height;
-		below = node.result.marginBottom;
+		below = node.result.margin.bottom;
 	});
 	return height + below;
 }
@@ -4693,7 +4712,7 @@ function layoutTable(
 	});
 	for (const group of groups) {
 		const first = firstRows.get(group);
-		group.snapOriginLeft = NaN;
+		group.childrenPlaced = false;
 		group.result.left = leftPaddingBorder;
 		group.result.width = contentWidth;
 		group.result.top = gridTop + (first === undefined ? 0 : rowStart(first));
@@ -4712,7 +4731,7 @@ function layoutTable(
 		if (row.node === null) {
 			return;
 		}
-		row.node.snapOriginLeft = NaN;
+		row.node.childrenPlaced = false;
 		row.node.result.left = rowLeft(row);
 		row.node.result.top = rowTop(row, index);
 		row.node.result.width = contentWidth;
@@ -7368,16 +7387,16 @@ function getCollapsedMargin(set: MarginSet): number {
 // The child's own margin, plus what escapes its edge.
 function readCollapseTop(child: LayoutNode, into: MarginSet): void {
 	resetMarginSet(into);
-	addMargin(into, child.result.marginTop);
-	into.positive = Math.max(into.positive, child.result.collapseTopPositive);
-	into.negative = Math.min(into.negative, child.result.collapseTopNegative);
+	addMargin(into, child.result.margin.top);
+	into.positive = Math.max(into.positive, child.result.collapse.topPositive);
+	into.negative = Math.min(into.negative, child.result.collapse.topNegative);
 }
 
 function readCollapseBottom(child: LayoutNode, into: MarginSet): void {
 	resetMarginSet(into);
-	addMargin(into, child.result.marginBottom);
-	into.positive = Math.max(into.positive, child.result.collapseBottomPositive);
-	into.negative = Math.min(into.negative, child.result.collapseBottomNegative);
+	addMargin(into, child.result.margin.bottom);
+	into.positive = Math.max(into.positive, child.result.collapse.bottomPositive);
+	into.negative = Math.min(into.negative, child.result.collapse.bottomNegative);
 }
 
 function isShrinkToFitWidth(node: LayoutNode): boolean {
@@ -7460,9 +7479,9 @@ function hasNoLineBox(child: LayoutNode): boolean {
 // Where a block's border box starts in its container's content box, by
 // its margins, an auto one taking the room left.
 function getBlockLeft(child: LayoutNode, contentWidth: number): number {
-	const leading = child.result.marginLeft;
+	const leading = child.result.margin.left;
 	const free =
-		contentWidth - child.result.width - leading - child.result.marginRight;
+		contentWidth - child.result.width - leading - child.result.margin.right;
 	const leadingAuto = child.style.margin.left.unit === "auto";
 	if (!leadingAuto || free <= 0) {
 		return leading;
@@ -7474,7 +7493,7 @@ function getMarginBoxWidth(child: LayoutNode): number {
 	return Math.max(
 		0,
 		roundValue(
-			child.result.width + child.result.marginLeft + child.result.marginRight,
+			child.result.width + child.result.margin.left + child.result.margin.right,
 			false,
 		),
 	);
@@ -7484,7 +7503,9 @@ function getMarginBoxHeight(child: LayoutNode): number {
 	return Math.max(
 		0,
 		roundValue(
-			child.result.height + child.result.marginTop + child.result.marginBottom,
+			child.result.height +
+			child.result.margin.top +
+			child.result.margin.bottom,
 			false,
 		),
 	);
@@ -7498,7 +7519,7 @@ function isBesideFloats(child: LayoutNode): boolean {
 // Where a block's margins will put it before it is laid out: an auto
 // margin's share is known only of a box whose width is.
 function getEstimatedLeft(child: LayoutNode, contentWidth: number): number {
-	const leading = child.result.marginLeft;
+	const leading = child.result.margin.left;
 	if (
 		child.style.margin.left.unit !== "auto" ||
 		!isStyleDimensionDefined(child, "row", contentWidth)
@@ -7508,7 +7529,7 @@ function getEstimatedLeft(child: LayoutNode, contentWidth: number): number {
 	const free =
 		contentWidth -
 		leading -
-		child.result.marginRight -
+		child.result.margin.right -
 		boundAxisWithinMinMax(
 			child,
 			"row",
@@ -7585,7 +7606,7 @@ function placeAnchoredFloats(
 	placing: boolean,
 ): number {
 	const run = inFlow[runIndex];
-	const contentTop = top + run.style.border.top + run.result.paddingTop;
+	const contentTop = top + run.style.border.top + run.result.padding.top;
 	let breaks = 0;
 	let end = runIndex + 1;
 	for (; end < inFlow.length && inFlow[end].style.floatType !== "none"; end++) {
@@ -7657,7 +7678,7 @@ function placeFloat(
 	floats.place(
 		child.style.floatType,
 		roundValue(
-			child.result.width + child.result.marginLeft + child.result.marginRight,
+			child.result.width + child.result.margin.left + child.result.margin.right,
 			false,
 		),
 		getMarginBoxHeight(child),
@@ -7665,8 +7686,8 @@ function placeFloat(
 		originLeft,
 		originLeft + contentWidth,
 	);
-	floatLeftOut = placedLeft - originLeft + child.result.marginLeft;
-	floatTopOut = placedTop - originTop + child.result.marginTop;
+	floatLeftOut = placedLeft - originLeft + child.result.margin.left;
+	floatTopOut = placedTop - originTop + child.result.margin.top;
 }
 
 // css2 §9.4.1: a box that roots another formatting context, a table or a
@@ -7684,8 +7705,8 @@ function placeBesideFloats(
 	innerHeight: number,
 	placing: boolean,
 ): number {
-	const marginLeft = child.result.marginLeft;
-	const marginRight = child.result.marginRight;
+	const marginLeft = child.result.margin.left;
+	const marginRight = child.result.margin.right;
 	const fill = !isShrinkToFitWidth(child);
 	let request = contentWidth;
 	for (let moves = 0; ; moves++) {
@@ -7844,8 +7865,8 @@ function layOutAmongFloats(
 		const estimatedTop = collecting
 			? cursor
 			: cursor +
-				Math.max(adjoining.positive, child.result.marginTop, 0) +
-				Math.min(adjoining.negative, child.result.marginTop, 0);
+				Math.max(adjoining.positive, child.result.margin.top, 0) +
+				Math.min(adjoining.negative, child.result.margin.top, 0);
 		const mark = root.floats !== null && !beside ? root.floats.mark() : null;
 		// Clearance is from the floats before the box, not those in it.
 		const clearTo = root.floats === null || child.style.clearType === "none"
@@ -7884,7 +7905,7 @@ function layOutAmongFloats(
 
 		const floats = root.floats;
 		readCollapseTop(child, childTop);
-		if (child.result.selfCollapsing || hasNoLineBox(child)) {
+		if (child.result.collapse.through || hasNoLineBox(child)) {
 			readCollapseBottom(child, childBottom);
 			mergeMarginSet(childTop, childBottom);
 			// An empty box that clears floats ends below them, and the
@@ -8198,7 +8219,7 @@ function layoutBlock(
 			);
 
 			readCollapseTop(child, childTop);
-			if (child.result.selfCollapsing || hasNoLineBox(child)) {
+			if (child.result.collapse.through || hasNoLineBox(child)) {
 				readCollapseBottom(child, childBottom);
 				mergeMarginSet(childTop, childBottom);
 				if (collecting) {
@@ -8254,11 +8275,20 @@ function layoutBlock(
 		mergeMarginSet(escapingTop, escapingBottom);
 		mergeMarginSet(escapingBottom, escapingTop);
 	}
-	node.result.collapseTopPositive = escapingTop.positive;
-	node.result.collapseTopNegative = escapingTop.negative;
-	node.result.collapseBottomPositive = escapingBottom.positive;
-	node.result.collapseBottomNegative = escapingBottom.negative;
-	node.result.selfCollapsing = selfCollapsing;
+	node.result.collapse =
+		!selfCollapsing &&
+			escapingTop.positive === 0 &&
+		escapingTop.negative === 0 &&
+			escapingBottom.positive === 0 &&
+		escapingBottom.negative === 0
+			? NO_COLLAPSE
+			: {
+				topPositive: escapingTop.positive,
+				topNegative: escapingTop.negative,
+				bottomPositive: escapingBottom.positive,
+				bottomNegative: escapingBottom.negative,
+				through: selfCollapsing,
+			};
 
 	if (!placing) {
 		return;
@@ -8441,10 +8471,10 @@ function layoutNode(
 	// between, as a table does its cells, so every box above it rounds again.
 	for (
 		let above = node.parent;
-		above !== null && !Number.isNaN(above.snapOriginLeft);
+		above !== null && above.childrenPlaced;
 		above = above.parent
 	) {
-		above.snapOriginLeft = NaN;
+		above.childrenPlaced = false;
 	}
 	// css-sizing-4 §5: the open axis follows a settled (`definite`) one
 	// through the ratio. With both settled the ratio yields. Margins come
@@ -8717,7 +8747,7 @@ let siblingStates = new Float64Array(SIBLING_STATE * 16);
 let siblingDepth = 0;
 
 function siblingFlags(child: LayoutNode): number {
-	return (child.result.selfCollapsing ? SELF_COLLAPSING : 0) |
+	return (child.result.collapse.through ? SELF_COLLAPSING : 0) |
 		(child.widthDependent ? WIDTH_DEPENDENT : 0) |
 		(child.ownerFree ? OWNER_FREE : 0);
 }
@@ -8730,14 +8760,14 @@ function readSiblingState(
 	const {result} = child;
 	into[at] = result.width;
 	into[at + 1] = result.height;
-	into[at + 2] = result.marginLeft;
-	into[at + 3] = result.marginTop;
-	into[at + 4] = result.marginRight;
-	into[at + 5] = result.marginBottom;
-	into[at + 6] = result.collapseTopPositive;
-	into[at + 7] = result.collapseTopNegative;
-	into[at + 8] = result.collapseBottomPositive;
-	into[at + 9] = result.collapseBottomNegative;
+	into[at + 2] = result.margin.left;
+	into[at + 3] = result.margin.top;
+	into[at + 4] = result.margin.right;
+	into[at + 5] = result.margin.bottom;
+	into[at + 6] = result.collapse.topPositive;
+	into[at + 7] = result.collapse.topNegative;
+	into[at + 8] = result.collapse.bottomPositive;
+	into[at + 9] = result.collapse.bottomNegative;
 	into[at + 10] = siblingFlags(child);
 }
 
@@ -8749,14 +8779,14 @@ function matchesSiblingState(
 	const {result} = child;
 	return Object.is(state[at], result.width) &&
 		Object.is(state[at + 1], result.height) &&
-		Object.is(state[at + 2], result.marginLeft) &&
-		Object.is(state[at + 3], result.marginTop) &&
-		Object.is(state[at + 4], result.marginRight) &&
-		Object.is(state[at + 5], result.marginBottom) &&
-		Object.is(state[at + 6], result.collapseTopPositive) &&
-		Object.is(state[at + 7], result.collapseTopNegative) &&
-		Object.is(state[at + 8], result.collapseBottomPositive) &&
-		Object.is(state[at + 9], result.collapseBottomNegative) &&
+		Object.is(state[at + 2], result.margin.left) &&
+		Object.is(state[at + 3], result.margin.top) &&
+		Object.is(state[at + 4], result.margin.right) &&
+		Object.is(state[at + 5], result.margin.bottom) &&
+		Object.is(state[at + 6], result.collapse.topPositive) &&
+		Object.is(state[at + 7], result.collapse.topNegative) &&
+		Object.is(state[at + 8], result.collapse.bottomPositive) &&
+		Object.is(state[at + 9], result.collapse.bottomNegative) &&
 		state[at + 10] === siblingFlags(child);
 }
 
@@ -8873,20 +8903,19 @@ function layoutNodeImpl(
 	ownerHeight: number,
 	placing: boolean,
 ): void {
-	node.snapOriginLeft = NaN;
-	node.result.paddingLeft = getPadding(node, "left", ownerWidth);
-	node.result.paddingTop = getPadding(node, "top", ownerWidth);
-	node.result.paddingRight = getPadding(node, "right", ownerWidth);
-	node.result.paddingBottom = getPadding(node, "bottom", ownerWidth);
+	node.childrenPlaced = false;
+	node.result.padding = getEdges(
+		getPadding(node, "left", ownerWidth),
+		getPadding(node, "top", ownerWidth),
+		getPadding(node, "right", ownerWidth),
+		getPadding(node, "bottom", ownerWidth),
+		node.result.padding,
+	);
 
 	resolveNodeMargins(node, ownerWidth);
 
-	// Only block layout writes these, so every other mode must clear them.
-	node.result.collapseTopPositive = 0;
-	node.result.collapseTopNegative = 0;
-	node.result.collapseBottomPositive = 0;
-	node.result.collapseBottomNegative = 0;
-	node.result.selfCollapsing = false;
+	// Only block layout writes this, so every other mode must clear it.
+	node.result.collapse = NO_COLLAPSE;
 
 	// A box that stopped being a grid container must stop reporting them.
 	if (node.style.displayType !== "grid") {
@@ -9030,10 +9059,9 @@ function roundToGrid(
 		absLeft = roundValue(absLeft, false);
 		absTop = roundValue(absTop, false);
 	}
-	const kept =
-		node.keptChildren &&
-		absLeft === node.rawAbsoluteLeft &&
-		absTop === node.rawAbsoluteTop;
+	const still =
+		absLeft === node.rawAbsoluteLeft && absTop === node.rawAbsoluteTop;
+	const kept = node.keptChildren && still;
 	node.keptChildren = false;
 	node.rawAbsoluteLeft = absLeft;
 	node.rawAbsoluteTop = absTop;
@@ -9057,21 +9085,17 @@ function roundToGrid(
 		roundValue(absTop + height, isText) - roundValue(absTop, isText),
 	);
 
-	node.settled =
-		absLeft === node.snapOriginLeft && absTop === node.snapOriginTop;
-	if (!node.settled) {
-		node.movedSinceExtents = true;
-	}
+	node.settled = still && node.childrenPlaced;
 	if (node.settled) {
 		return;
 	}
-	node.snapOriginLeft = absLeft;
-	node.snapOriginTop = absTop;
+	node.movedSinceExtents = true;
+	node.childrenPlaced = true;
 	// Only a child laid out again had its origin forgotten. The others are
 	// where they were and would round as they did, settled.
 	for (let childIndex = 0; childIndex < node.children.length; childIndex++) {
 		const child = node.children[childIndex];
-		if (!kept || Number.isNaN(child.snapOriginLeft)) {
+		if (!kept || !child.childrenPlaced) {
 			roundToGrid(child, absLeft, absTop, misplaced);
 		} else {
 			child.settled = true;
@@ -9082,7 +9106,7 @@ function roundToGrid(
 function getContentLeft(node: LayoutNode): number {
 	return node.rawAbsoluteLeft +
 		node.style.border.left +
-		node.result.paddingLeft;
+		node.result.padding.left;
 }
 
 // Whether text measured before its box landed where it did would break
