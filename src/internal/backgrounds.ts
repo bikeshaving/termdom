@@ -20,6 +20,7 @@ import {
 	getNaturalHeight,
 	getNaturalWidth,
 	getSampleSource,
+	noteDrawn,
 	sampleBitmap,
 } from "./images.ts";
 import {MAX_KITTY_PIXELS, placeKittyImage} from "./kitty.ts";
@@ -259,6 +260,7 @@ function drawCopies(
 			const key = `${left - x},${top - y},${right - left},${bottom - top}`;
 			let copy = sampled.get(key);
 			if (copy === undefined) {
+				noteDrawn(bitmap, xEnd - x, yEnd - y);
 				copy = sampleBitmap(bitmap, right - left, bottom - top, {
 					x: (left - x) * scaleX,
 					y: (top - y) * scaleY,
@@ -425,7 +427,7 @@ export function renderBackgroundImage(
 			const held = placeKittyImage(
 				graphics,
 				key,
-				0,
+				bitmap.version ?? 0,
 				{width, height, cols, rows},
 				() =>
 					drawCopies(

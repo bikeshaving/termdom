@@ -26,6 +26,7 @@ import {
 	MAX_FULL_BYTES,
 	MAX_IMAGE_BYTES,
 	MAX_KEPT_PIXELS,
+	noteDrawn,
 	readImageResponse,
 	releaseDecoder,
 	resolveImageURL,
@@ -997,6 +998,13 @@ test("past the bytes images may keep, the oldest are kept smaller and keep their
 			side,
 			side,
 		]);
+		// The image drawn longest ago goes first, not the one loaded first.
+		setKeptBudget(side * side * 4 * 3);
+		const drawn = Array.from({length: 3}, () => keepWithinBudget(image()));
+		noteDrawn(drawn[0], side, side);
+		keepWithinBudget(image());
+		expect(drawn[0].width).toBe(side);
+		expect(drawn[1].width).toBeLessThan(side);
 		// However far past, no image is kept below 64 pixels a side, and the
 		// newest is kept whole.
 		setKeptBudget(1);
@@ -1010,6 +1018,6 @@ test("past the bytes images may keep, the oldest are kept smaller and keep their
 		expect(many[4].width).toBe(side);
 		expect(getFullBitmap(many[0]).width).toBe(side);
 	} finally {
-		setKeptBudget(256 << 20);
+		setKeptBudget();
 	}
 });
