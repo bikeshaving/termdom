@@ -430,31 +430,93 @@ interface MatchState {
 	anchor: Node | null;
 
 	// The caller's store of `:has()` answers, by anchor and argument.
-	hasResults: HasResults | null;
+	hasResults: AnswerStore | null;
 
 	// Every answer given that is kept, for a caller that asks each again
 	// when the document changes to learn whether it changed.
-	asked: Answers | null;
+	asked: AnswerStore | null;
 }
-
-/** `:has()` answers, kept by a caller that knows when they go stale. */
-export type HasResults = WeakMap<Element, Map<object, boolean>>;
-
-/**
- * What each `:has()` argument, and each head of a complex selector that
- * keeps its answers, answered of an element since it was last asked
- * again: whether one matched, whether one did not.
- */
-export type Answers = WeakMap<
-	Element,
-	Map<CompiledComplex[] | CompiledComplex, number>
->;
 
 const DID_NOT_MATCH = 1;
 const DID_MATCH = 2;
 
 // Filed for an anchor given an answer that cannot be asked again alone.
 const NOT_KEPT: CompiledComplex[] = [];
+
+// A `:has()` argument, or the head of a complex selector that keeps its
+// answers.
+type AnswerKey = CompiledComplex[] | CompiledComplex;
+
+interface AnswerSet {
+	answers: ReadonlyMap<AnswerKey, number>;
+	// The set each further answer makes of this one, by the answer. Null for
+	// a set that belongs to one element.
+	next: Map<AnswerKey, AnswerSet[]> | null;
+}
+
+const MAX_SHARED_SETS = 256;
+
+/**
+ * What each key answered of an element: whether it matched, whether it did
+ * not. A page asks thousands of elements the same few keys and most answer
+ * alike, so elements with the same answers share one set.
+ */
+export class AnswerStore {
+	sets: WeakMap<Element, AnswerSet>;
+	empty: AnswerSet;
+	shared: number;
+
+	constructor() {
+		this.sets = new WeakMap();
+		this.empty = {answers: new Map(), next: new Map()};
+		this.shared = 0;
+	}
+
+	has(element: Element): boolean {
+		return this.sets.has(element);
+	}
+
+	getAll(element: Element): ReadonlyMap<AnswerKey, number> {
+		return (this.sets.get(element) ?? this.empty).answers;
+	}
+
+	get(element: Element, key: AnswerKey): number {
+		return this.sets.get(element)?.answers.get(key) ?? 0;
+	}
+
+	set(element: Element, key: AnswerKey, answer: number): void {
+		const set = this.sets.get(element) ?? this.empty;
+		if (set.answers.get(key) === answer) {
+			return;
+		}
+		if (set.next === null) {
+			(set.answers as Map<AnswerKey, number>).set(key, answer);
+			return;
+		}
+		let nexts = set.next.get(key);
+		let next = nexts?.[answer];
+		if (next === undefined) {
+			const shares = this.shared < MAX_SHARED_SETS;
+			next = {
+				answers: new Map(set.answers).set(key, answer),
+				next: shares ? new Map() : null,
+			};
+			if (shares) {
+				this.shared++;
+				if (nexts === undefined) {
+					nexts = [];
+					set.next.set(key, nexts);
+				}
+				nexts[answer] = next;
+			}
+		}
+		this.sets.set(element, next);
+	}
+
+	delete(element: Element): void {
+		this.sets.delete(element);
+	}
+}
 
 /** Each parent's element children, as a caller keeps them across matches. */
 export type SiblingIndexes = WeakMap<Node, SiblingIndex>;
@@ -3278,14 +3340,10 @@ function fileAnswer(
 	if (asked === null || attributesBefore !== null) {
 		return;
 	}
-	let answers = asked.get(element);
-	if (answers === undefined) {
-		answers = new Map();
-		asked.set(element, answers);
-	}
-	answers.set(
+	asked.set(
+		element,
 		key,
-		(answers.get(key) ?? 0) | (matched ? DID_MATCH : DID_NOT_MATCH),
+		asked.get(element, key) | (matched ? DID_MATCH : DID_NOT_MATCH),
 	);
 }
 
@@ -3443,10 +3501,9 @@ function hasMatch(
 		}
 	}
 	const store = cacheable && !hostOfShadow ? state.hasResults : null;
-	let answers = store?.get(element);
-	const known = answers?.get(inner);
-	if (known !== undefined) {
-		return known;
+	const known = store?.get(element, inner) ?? 0;
+	if (known !== 0) {
+		return known === DID_MATCH;
 	}
 	const result = findHasMatch(inner, element, state);
 	fileAnswer(
@@ -3455,13 +3512,7 @@ function hasMatch(
 		cacheable && !hostOfShadow ? inner : NOT_KEPT,
 		result,
 	);
-	if (store) {
-		if (answers === undefined) {
-			answers = new Map();
-			store.set(element, answers);
-		}
-		answers.set(inner, result);
-	}
+	store?.set(element, inner, result ? DID_MATCH : DID_NOT_MATCH);
 	return result;
 }
 
@@ -3474,21 +3525,16 @@ function hasMatch(
  */
 export function answersChanged(
 	element: Element,
-	asked: Answers,
+	asked: AnswerStore,
 	of: "has" | "heads",
 	options: MatchOptions,
 	added: readonly Element[] | null = null,
 ): boolean {
 	const state = createMatchState(options);
-	const answers = asked.get(element);
 	let changed = false;
-	for (const [key, given] of answers ?? []) {
+	for (const [key, given] of asked.getAll(element)) {
 		const isHas = Array.isArray(key);
-		if (isHas !== (of === "has")) {
-			continue;
-		}
-		if (key === NOT_KEPT) {
-			changed = true;
+		if (isHas !== (of === "has") || key === NOT_KEPT) {
 			continue;
 		}
 		const matches = !isHas
@@ -3500,11 +3546,12 @@ export function answersChanged(
 				: findHasMatch(key, element, state);
 		const now = matches ? DID_MATCH : DID_NOT_MATCH;
 		if (given !== now) {
-			answers!.set(key, now);
+			asked.set(element, key, now);
 			changed = true;
 		}
 	}
-	return changed;
+	// Read last, since asking again can file it.
+	return changed || (of === "has" && asked.get(element, NOT_KEPT) !== 0);
 }
 
 function matchesAdded(
@@ -3755,10 +3802,10 @@ export interface MatchOptions {
 
 	// Where `:has()` answers are kept between matches, by a caller that
 	// drops them whenever the document changes.
-	hasResults?: HasResults | null;
+	hasResults?: AnswerStore | null;
 
 	// Where every answer given that is kept is filed.
-	asked?: Answers | null;
+	asked?: AnswerStore | null;
 
 	// Where each parent's children are kept between matches, by a caller
 	// that drops them whenever the tree changes.
