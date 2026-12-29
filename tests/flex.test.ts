@@ -45,8 +45,8 @@ function rect(n: LayoutNode): {
 	height: number;
 } {
 	return {
-		left: n.snapped.left,
-		top: n.snapped.top,
+		left: n.snappedLeft,
+		top: n.snappedTop,
 		width: getComputedWidth(n),
 		height: getComputedHeight(n),
 	};
