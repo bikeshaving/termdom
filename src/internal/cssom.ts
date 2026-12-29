@@ -5347,8 +5347,8 @@ interface RuleSummary {
 	// The parsed rules for each set of sheets held by shadow roots, kept while
 	// a root holds the set and until any of its sheets change.
 	rootRules: Map<string, RootRules>;
-	// The trees' rules by selector, for the lists that share a sheet.
-	sharedRules: WeakMap<CompiledSelector, ParsedCSSRule>;
+	// The rules of each of their sheets, which those sets share.
+	sheetRules: Map<string, SheetRules>;
 
 	// The keys whose change can affect an element's DESCENDANTS: those a
 	// selector tests left of a combinator (`.editing .view`), and those on
@@ -5436,7 +5436,7 @@ function createRuleSummary(): RuleSummary {
 		siblingRuleIndexes: new Map(),
 		uaSiblingRuleIndex: undefined,
 		rootRules: new Map(),
-		sharedRules: new WeakMap(),
+		sheetRules: new Map(),
 		reachingClasses: new Set(),
 		classesBeyondPaint: new Set(),
 		idsBeyondPaint: new Set(),
@@ -5513,12 +5513,13 @@ export class Cascade {
 	// The document's rules, in cascade order. Shadow trees' rules are in
 	// `trees`.
 	parsedRules: ParsedCSSRule[];
-	// Each shadow tree's rules, in the order the trees were read. Trees with
-	// the same sheets keep their rules in the same order and share an index of
-	// them.
+	// Each shadow tree's rules, in the order the trees were read. Trees share
+	// the rules of a sheet that several of them hold, and its index.
 	trees: Map<ShadowRoot, TreeRules>;
 	// How many trees have been read. Used to number the next one.
 	treesRead: number;
+	// How many of their sheets have been indexed. Used to number the next one.
+	sheetsFiled: number;
 	// The shadow trees whose own sheets declare any rules.
 	scopedTrees: WeakSet<Node>;
 	stylesheetsDirty: boolean;
@@ -5742,6 +5743,7 @@ export class Cascade {
 		this.parsedRules = [];
 		this.trees = new Map();
 		this.treesRead = 0;
+		this.sheetsFiled = 0;
 		this.scopedTrees = new WeakSet();
 		this.stylesheetsDirty = false;
 		this.boxesPredateParse = false;
@@ -7923,10 +7925,16 @@ function dropUnusedRootRules(cascade: Cascade): void {
 	for (const tree of cascade.trees.values()) {
 		used.add(tree.kept);
 	}
-	const {rootRules} = cascade.summary;
+	const {rootRules, sheetRules} = cascade.summary;
 	for (const [key, kept] of rootRules) {
 		if (!used.has(kept)) {
 			rootRules.delete(key);
+		}
+	}
+	const sheets = getTreeSheets(cascade);
+	for (const [key, sheet] of sheetRules) {
+		if (!sheets.has(sheet)) {
+			sheetRules.delete(key);
 		}
 	}
 }
@@ -7959,20 +7967,26 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 interface RootRules {
 	// The sheets' versions when they were read.
 	versions: string;
-	// Without a scope. In cascade order once `ordered` is set, and in parse
-	// order before that.
-	rules: ParsedCSSRule[];
-	ordered: boolean;
-	// Those that style pseudo-elements, once read.
-	pseudo: readonly ParsedCSSRule[] | undefined;
-	filing: TreeFiling | undefined;
+	// One for each sheet that has rules.
+	sheets: SheetRules[];
 	scopeRules: ScopeRules | undefined;
 	siblingIndex: SiblingRuleIndex | undefined;
 	scoped: boolean;
 }
 
-// A shadow tree's rules, filed for lookup.
-export interface TreeFiling {
+// The rules of one of a shadow root's sheets, in the order they are written.
+// Shared by every root that holds the sheet, whatever other sheets it holds.
+export interface SheetRules {
+	rules: ParsedCSSRule[];
+	// Whether the rules have their layer ranks.
+	ranked: boolean;
+	// Those that style pseudo-elements, once read.
+	pseudo: readonly ParsedCSSRule[] | null;
+	filing: SheetFiling | null;
+}
+
+// A shadow root's sheet, filed for lookup.
+export interface SheetFiling {
 	// Unique to this filing, so candidate lists can be keyed by it.
 	id: number;
 	buckets: RuleBuckets;
@@ -7989,14 +8003,16 @@ function parseRootSheets(
 	const sheets = getShadowStyleSheets(root);
 	// A root's own <style> is never in another root, so rules cached under a
 	// key that includes one would never be reused.
-	const key =
-		isUAShadowTree(root) || !sheets.every((sheet) =>
-			_(sheet).ownerNode === null && isSharedAcrossRoots(sheet))
+	const keys = sheets.map((sheet) =>
+		isUAShadowTree(root) || !isSharedAcrossRoots(sheet)
 			? null
-			: sheets
-				.map((sheet) =>
-					`${_(sheet).serial}${sheet.disabled ? "!" : ""}@${sheet.media.mediaText}`,
-				).join(" ");
+			: `${_(sheet).serial}${sheet.disabled ? "!" : ""}@${sheet.media.mediaText}`,
+	);
+	const key =
+		keys.includes(null) ||
+		sheets.some((sheet) => _(sheet).ownerNode !== null)
+			? null
+			: keys.join(" ");
 	const {summary} = cascade;
 	const versions = (): string =>
 		sheets.map((sheet) => _(sheet).version).join(" ");
@@ -8004,20 +8020,29 @@ function parseRootSheets(
 	let kept = known;
 	if (known === undefined || known.versions !== versions()) {
 		const document = cascade.parsedRules;
-		const rules = cascade.parsedRules = [] as ParsedCSSRule[];
+		const read: SheetRules[] = [];
 		try {
-			for (const sheet of sheets) {
-				parseStyleSheet(cascade, sheet, root);
+			for (let index = 0; index < sheets.length; index++) {
+				// The sheet is parsed even if its rules are known, for what this
+				// root's summaries read of them.
+				const rules = cascade.parsedRules = [] as ParsedCSSRule[];
+				parseStyleSheet(cascade, sheets[index], root);
+				if (rules.length > 0) {
+					read.push(
+						shareSheetRules(
+							cascade,
+							keys[index] && `${keys[index]} ${_(sheets[index]).version}`,
+							rules,
+						),
+					);
+				}
 			}
 		} finally {
 			cascade.parsedRules = document;
 		}
 		kept = {
 			versions: versions(),
-			rules: rules.map((rule) => shareRule(cascade, rule)),
-			ordered: false,
-			pseudo: undefined,
-			filing: undefined,
+			sheets: read,
 			scopeRules: summary.scopeRules.get(root),
 			siblingIndex: summary.siblingRuleIndexes.get(root),
 			scoped: cascade.scopedTrees.has(root),
@@ -8036,7 +8061,7 @@ function parseRootSheets(
 			cascade.scopedTrees.add(root);
 		}
 	}
-	if (kept!.rules.length === 0) {
+	if (kept!.sheets.length === 0) {
 		return undefined;
 	}
 	const tree: TreeRules = {
@@ -8048,6 +8073,24 @@ function parseRootSheets(
 	cascade.trees.set(root, tree);
 	treesChanged(cascade);
 	return tree;
+}
+
+// Returns the rules another root already holds under the key, if any. A sheet
+// that can't be shared has no key.
+function shareSheetRules(
+	cascade: Cascade,
+	key: string | null,
+	rules: ParsedCSSRule[],
+): SheetRules {
+	const {sheetRules} = cascade.summary;
+	let sheet = key === null ? undefined : sheetRules.get(key);
+	if (sheet === undefined) {
+		sheet = {rules, ranked: false, pseudo: null, filing: null};
+		if (key !== null) {
+			sheetRules.set(key, sheet);
+		}
+	}
+	return sheet;
 }
 
 function isSharedAcrossRoots(sheet: CSSStyleSheet): boolean {
@@ -8131,13 +8174,6 @@ function syncShadowRoots(
 	if (fresh.length > 0) {
 		if (rankRules(cascade, cascade.parsedRules.length, fresh)) {
 			sortRulesForCascade(cascade);
-		} else {
-			for (const {kept} of fresh) {
-				if (!kept.ordered) {
-					kept.rules.sort(compareRules);
-					kept.ordered = true;
-				}
-			}
 		}
 	}
 	// A tree's rules can select its own elements, parts in the trees below
@@ -8231,32 +8267,20 @@ export interface TreeRules {
 	scoped: Map<ParsedCSSRule, ParsedCSSRule>;
 }
 
-// The rules of every tree, once each.
-function getKeptRules(cascade: Cascade): Set<RootRules> {
-	const kept = new Set(cascade.summary.rootRules.values());
-	for (const tree of cascade.trees.values()) {
-		kept.add(tree.kept);
+// The sheets of every tree, once each.
+function getTreeSheets(cascade: Cascade): Set<SheetRules> {
+	const sheets = new Set<SheetRules>();
+	for (const kept of cascade.summary.rootRules.values()) {
+		for (const sheet of kept.sheets) {
+			sheets.add(sheet);
+		}
 	}
-	return kept;
-}
-
-// Takes the scope off a rule just parsed for a tree, and returns the one
-// another list of sheets already holds for it, if any.
-function shareRule(cascade: Cascade, rule: ParsedCSSRule): ParsedCSSRule {
-	rule.scope = undefined;
-	const {sharedRules} = cascade.summary;
-	const shared = sharedRules.get(rule.selector);
-	if (
-		shared !== undefined &&
-		shared.block === rule.block &&
-		shared.origin === rule.origin &&
-		shared.layer === rule.layer &&
-		shared.scopes === rule.scopes
-	) {
-		return shared;
+	for (const {kept} of cascade.trees.values()) {
+		for (const sheet of kept.sheets) {
+			sheets.add(sheet);
+		}
 	}
-	sharedRules.set(rule.selector, rule);
-	return rule;
+	return sheets;
 }
 
 function treesChanged(cascade: Cascade): void {
@@ -8270,14 +8294,10 @@ function getTreePseudoRules(
 	let byType = cascade.treePseudoRules;
 	if (byType === null) {
 		byType = new Map();
-		const kept = new Set<RootRules>();
-		for (const tree of cascade.trees.values()) {
-			kept.add(tree.kept);
-		}
-		for (const each of kept) {
-			each.pseudo ??= each.rules.filter((rule) =>
+		for (const sheet of getTreeSheets(cascade)) {
+			sheet.pseudo ??= sheet.rules.filter((rule) =>
 				getPseudoElement(rule) !== undefined);
-			for (const rule of each.pseudo) {
+			for (const rule of sheet.pseudo) {
 				addToType(byType, rule);
 			}
 		}
@@ -9280,17 +9300,19 @@ function findRules(
 	limit = Infinity,
 ): ParsedCSSRule[] {
 	const found = cascade.parsedRules.filter(test);
-	const passing = new Map<RootRules, ParsedCSSRule[]>();
+	const passing = new Map<SheetRules, ParsedCSSRule[]>();
 	for (const tree of cascade.trees.values()) {
 		if (found.length > limit) {
 			break;
 		}
-		let rules = passing.get(tree.kept);
-		if (rules === undefined) {
-			passing.set(tree.kept, (rules = tree.kept.rules.filter(test)));
-		}
-		for (const rule of rules) {
-			found.push(getScopedRule(tree, rule));
+		for (const sheet of tree.kept.sheets) {
+			let rules = passing.get(sheet);
+			if (rules === undefined) {
+				passing.set(sheet, (rules = sheet.rules.filter(test)));
+			}
+			for (const rule of rules) {
+				found.push(getScopedRule(tree, rule));
+			}
 		}
 	}
 	return found;
@@ -13727,16 +13749,11 @@ function parseAllStylesheets(cascade: Cascade): void {
 	attachPseudoElements(cascade);
 }
 
-// Sorts all rules into cascade order and drops their filings.
+// Sorts the document's rules into cascade order and drops their index, with
+// the lists of candidates. Trees' rules are sorted among those.
 function sortRulesForCascade(cascade: Cascade, compare = compareRules): void {
 	cascade.parsedRules.sort(compare);
 	cascade.ruleIndex = null;
-	for (const kept of getKeptRules(cascade)) {
-		kept.rules.sort(compareRules);
-		kept.ordered = true;
-		kept.pseudo = undefined;
-		kept.filing = undefined;
-	}
 	fileRulesByPseudoElement(cascade);
 }
 
@@ -13862,14 +13879,18 @@ function rankRules(
 	rank(cascade.parsedRules, same ? start : 0, start);
 	if (same) {
 		for (const {kept} of fresh) {
-			if (!kept.ordered) {
-				rank(kept.rules, 0, 0);
+			for (const sheet of kept.sheets) {
+				if (!sheet.ranked) {
+					rank(sheet.rules, 0, 0);
+					sheet.ranked = true;
+				}
 			}
 		}
 		return false;
 	}
-	for (const kept of getKeptRules(cascade)) {
-		rank(kept.rules, 0, kept.ordered ? kept.rules.length : 0);
+	for (const sheet of getTreeSheets(cascade)) {
+		rank(sheet.rules, 0, sheet.ranked ? sheet.rules.length : 0);
+		sheet.ranked = true;
 	}
 	for (const tree of cascade.trees.values()) {
 		for (const [rule, scoped] of tree.scoped) {
@@ -15354,7 +15375,6 @@ function parseSelector(
 		selector: compiled,
 		block,
 		origin,
-		scope,
 		reach: scope == null ? null : getRuleReach(complex),
 		layer,
 		layerRank: 0,

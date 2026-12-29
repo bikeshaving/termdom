@@ -12,7 +12,8 @@ import type {
 	RequiredKeys,
 	RuleBuckets,
 	RuleReach,
-	TreeFiling,
+	SheetFiling,
+	SheetRules,
 	TreeRules,
 } from "../cssom.ts";
 import {
@@ -86,16 +87,19 @@ export function getScopedRule(
 	return scoped;
 }
 
-// Returns the index of a tree's rules, which trees with the same sheets share.
-function getTreeFiling(tree: TreeRules, quirks: boolean): TreeFiling {
-	const {kept} = tree;
-	if (kept.filing === undefined || kept.filing.quirks !== quirks) {
+// Returns the index of a sheet's rules, which trees with the sheet share.
+function getSheetFiling(
+	cascade: Cascade,
+	sheet: SheetRules,
+	quirks: boolean,
+): SheetFiling {
+	if (sheet.filing === null || sheet.filing.quirks !== quirks) {
 		const buckets = createRuleBuckets();
-		const ancestorBits = kept.rules.map((rule, position) =>
+		const ancestorBits = sheet.rules.map((rule, position) =>
 			fileRule(buckets, quirks, position, rule));
-		kept.filing = {id: tree.serial, buckets, ancestorBits, quirks};
+		sheet.filing = {id: ++cascade.sheetsFiled, buckets, ancestorBits, quirks};
 	}
-	return kept.filing;
+	return sheet.filing;
 }
 
 // Compares two rules in cascade order: origin (UA rules before author rules),
@@ -200,7 +204,7 @@ export interface RuleIndex extends RuleBuckets {
 // The candidates in cascade order. Each has the list it comes from (0 for the
 // document, then one per tree) and its position in that list.
 interface CandidateOrder extends Narrowing {
-	lists: Uint8Array;
+	lists: Uint16Array;
 	positions: Int32Array;
 	// Whether any of them names its tree.
 	named: boolean;
@@ -209,6 +213,8 @@ interface CandidateOrder extends Narrowing {
 // A list of rules that can reach an element, and which of them do: those that
 // reach the element itself, and those that reach it through its host.
 interface RuleSource {
+	// The id of the sheet's filing, or 0 for the document's rules.
+	id: number;
 	rules: readonly ParsedCSSRule[];
 	buckets: RuleBuckets;
 	ancestorBits: ReadonlyArray<Uint32Array | undefined>;
@@ -532,6 +538,7 @@ export function getCandidateRules(
 	const index = getRuleIndex(cascade, quirks);
 	const sources: RuleSource[] = [
 		{
+			id: 0,
 			rules: index.rules,
 			buckets: index,
 			ancestorBits: index.ancestorBits,
@@ -554,15 +561,22 @@ export function getCandidateRules(
 			if (tree === undefined) {
 				return;
 			}
-			const {buckets, ancestorBits} = getTreeFiling(tree, quirks);
-			sources.push({
-				rules: tree.kept.rules,
-				buckets,
-				ancestorBits,
-				tree,
-				element: elementReach,
-				host: hostReach,
-			});
+			for (const sheet of tree.kept.sheets) {
+				const {id, buckets, ancestorBits} = getSheetFiling(
+					cascade,
+					sheet,
+					quirks,
+				);
+				sources.push({
+					id,
+					rules: sheet.rules,
+					buckets,
+					ancestorBits,
+					tree,
+					element: elementReach,
+					host: hostReach,
+				});
+			}
 		};
 		if (element !== null) {
 			// The host's shadow root is the element's root.
@@ -579,9 +593,9 @@ export function getCandidateRules(
 		add(host?.getRootNode(), null, "own");
 	}
 	let shape = "";
-	for (const {buckets, tree, element: reach, host: hostReach} of sources) {
-		if (tree !== null) {
-			shape += `@${tree.kept.filing!.id} ${reach}/${hostReach} `;
+	for (const {id, buckets, element: reach, host: hostReach} of sources) {
+		if (id > 0) {
+			shape += `@${id} ${reach}/${hostReach} `;
 		}
 		if (element !== null && reach === "own") {
 			shape += getCandidateKey(element, quirks, buckets.keyed);
@@ -593,9 +607,9 @@ export function getCandidateRules(
 	// The order of the trees breaks ties between rules, so it is part of the
 	// key.
 	for (let at = 2; at < sources.length; at++) {
-		shape += sources[at - 1].tree!.serial < sources[at].tree!.serial
-			? "<"
-			: ">";
+		const before = sources[at - 1].tree!.serial;
+		const serial = sources[at].tree!.serial;
+		shape += before < serial ? "<" : before > serial ? ">" : "";
 	}
 	const shared = index.candidates.get(shape);
 	if (shared !== undefined) {
@@ -699,7 +713,7 @@ function orderCandidates(
 		);
 	}
 	return {
-		lists: Uint8Array.from(sorted, (at) => lists[at]),
+		lists: Uint16Array.from(sorted, (at) => lists[at]),
 		positions: Int32Array.from(sorted, (at) => positions[at]),
 		named,
 	};
