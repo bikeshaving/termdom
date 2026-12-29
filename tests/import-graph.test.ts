@@ -85,8 +85,9 @@ test("no module of the engine imports one that imports it back", () => {
 const STANDALONE: Record<string, string[]> = {
 	"internal/arabicshaper.ts": [],
 	"internal/bidi.ts": ["generated/biditables.ts"],
+	"internal/defaults.ts": [],
 	"internal/flags.ts": [],
-	"internal/layoutsolver.ts": ["internal/flags.ts"],
+	"internal/layoutsolver.ts": ["internal/defaults.ts", "internal/flags.ts"],
 	"internal/linebreak.ts": ["generated/linebreaktables.ts"],
 	"internal/text.ts": [
 		"generated/biditables.ts",

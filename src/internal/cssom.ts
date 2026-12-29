@@ -137,6 +137,7 @@ import {
 } from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
+import {defineDefaults} from "./defaults.ts";
 import {
 	appendChildNode,
 	Document as DOMDocument,
@@ -201,6 +202,7 @@ import {
 	_,
 	_maybe,
 	adopt as adoptSlots,
+	defineRecord,
 	defineSteps,
 	getOwner,
 	implementsInterface,
@@ -2581,24 +2583,23 @@ const OWN_PLACES =
  * stored here too, as alternating group and value.
  */
 class ResolvedValues {
-	readonly common: number[];
+	declare readonly common: number[];
 	// Alternating place and value.
-	others: Array<number | string> | null;
+	declare others: Array<number | string> | null;
 	// An element's custom properties, over its parent's as a prototype. One it
 	// declares is undefined until it is read.
-	custom: Record<string, string | undefined> | null;
-	size: number;
-	groups: object[] | null;
+	declare custom: Record<string, string | undefined> | null;
+	declare size: number;
+	declare groups: object[] | null;
 	// For shared values, what they are filed under. `key` is the element's
 	// name, rules and keyed attributes. `under` is what its parent passes down,
 	// or the parent's own values for an element that reads more of its parent.
-	key: string | null;
-	under: PassedToken | ResolvedValues | null;
+	declare key: string | null;
+	declare under: PassedToken | ResolvedValues | null;
 
 	constructor() {
 		this.common = NO_BITS.slice();
 		this.others = null;
-		this.custom = null;
 		this.size = 0;
 		this.groups = null;
 		this.key = null;
@@ -2688,10 +2689,10 @@ class ResolvedValues {
  * them are rarely read, so they are resolved on each read.
  */
 class OwnValues {
-	display: string | null;
+	declare display: string | null;
 	// The display before a flex or grid container, float or position makes it
 	// a block.
-	declaredDisplay: string | null;
+	declare declaredDisplay: string | null;
 	declare flexBasis: string | null;
 
 	constructor() {
@@ -2722,7 +2723,8 @@ class OwnValues {
 	}
 }
 
-Object.assign(OwnValues.prototype, {flexBasis: null});
+defineDefaults(OwnValues, {flexBasis: null});
+defineDefaults(ResolvedValues, {custom: null});
 
 // The values an element passes down: its parent's, overridden by the
 // inherited properties its own rules and inline style declare. Elements that
@@ -3193,14 +3195,10 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 	) {
 		super();
 		const slots = _(this);
-		slots.cascade = null;
 		slots.resolved = cascade ? UNRESOLVED : new ResolvedValues();
 		slots.own = new OwnValues();
 		slots.element = element;
 		slots.cssRules = cssRules;
-		slots.inlineBlock = null;
-		slots.madeAt = 0;
-		slots.era = 0;
 		if (cascade) {
 			slots.cascade = cascade;
 			slots.madeAt = cascade.revision;
@@ -3322,6 +3320,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 defineSteps(ComputedStyleDeclaration, {
 	custom: null,
 	pseudoElement: "",
+	inlineBlock: null,
 
 	// Measured after the same flush that geometry reads use, and memoized so a
 	// caller reading many properties measures once per layout. The memo is
@@ -3357,7 +3356,9 @@ defineSteps(ComputedStyleDeclaration, {
 		slots.era = slots.cascade.era;
 		slots.madeAt = slots.cascade.revision;
 		slots.cssRules = getCascadeRules(slots.cascade, slots.element);
-		slots.inlineBlock = null;
+		if (slots.inlineBlock !== null) {
+			slots.inlineBlock = null;
+		}
 		if (slots.custom !== null) {
 			slots.custom = null;
 		}
@@ -3401,6 +3402,22 @@ defineSteps(ComputedStyleDeclaration, {
 		return value;
 	},
 });
+
+interface ComputedStyleRecord extends ComputedStyleDeclarationSlots {}
+
+class ComputedStyleRecord {
+	constructor() {
+		this.cascade = null;
+		this.resolved = UNRESOLVED;
+		this.own = null!;
+		this.element = null!;
+		this.cssRules = null!;
+		this.madeAt = 0;
+		this.era = 0;
+	}
+}
+
+defineRecord(ComputedStyleDeclaration, ComputedStyleRecord);
 
 function getDeclaredCustomNames(
 	slots: Slots<ComputedStyleDeclaration>,
@@ -5148,19 +5165,19 @@ export class ParsedCSSRule {
 	// @scope, a selector starting with a combinator matches nothing, so no rule
 	// is made for it. Rules are always matched with this and never with their
 	// text.
-	selector: CompiledSelector;
+	declare selector: CompiledSelector;
 
-	block: CSSValues.DeclarationBlock;
+	declare block: CSSValues.DeclarationBlock;
 
 	// The cascade ORIGIN, which ranks above specificity. Every author rule
 	// beats every UA rule, so `input::placeholder { color }` beats the UA
 	// sheet's gray even though the UA selector is more specific.
-	origin: "ua" | "author";
+	declare origin: "ua" | "author";
 
 	// What a shadow tree's rule can match, or null for a document rule. Trees
 	// with the same sheets share their rules, so for "own" and "host" the tree
 	// is read from the element: the one it is in, or the one it hosts.
-	reach: RuleReach | null;
+	declare reach: RuleReach | null;
 	// The shadow tree of a rule that isn't shared. A "beyond" rule is copied
 	// for each tree.
 	declare scope?: Node;
@@ -5177,7 +5194,7 @@ export class ParsedCSSRule {
 
 	// The layer's position in declaration order. Unlayered rules rank last, so
 	// they win the normal cascade. Set once all layers are known.
-	layerRank: number;
+	declare layerRank: number;
 
 	// The @scope conditions around the rule, outermost first. Absent for a rule
 	// outside any @scope, which applies everywhere.
@@ -5203,7 +5220,7 @@ export class ParsedCSSRule {
 }
 
 // Few rules hold these, so the rest read them here.
-Object.assign(ParsedCSSRule.prototype, {
+defineDefaults(ParsedCSSRule, {
 	scope: undefined,
 	documentSheet: undefined,
 	order: undefined,

@@ -15,6 +15,7 @@ import {beginReactions, endReactions, setAttributeByName} from "../dom.ts";
 import {
 	_,
 	declareSealedRoot,
+	defineRecord,
 	defineSteps,
 	getOwner,
 	implementsInterface,
@@ -48,6 +49,10 @@ export class CSSStyleDeclaration {
 			keyframe?: boolean;
 		} = {},
 	) {
+		// Never reached. See EventTargetBase.
+		if (new.target === undefined) {
+			(this as {unused?: undefined}).unused = undefined;
+		}
 		seal(this, new.target, CSSStyleDeclaration);
 		const slots = _(this);
 		if (owner.element !== undefined) {
@@ -930,6 +935,10 @@ export abstract class CSSRule {
 		parentStyleSheet: CSSStyleSheet | null,
 		parentRule: CSSRule | null,
 	) {
+		// Never reached. See EventTargetBase.
+		if (new.target === undefined) {
+			(this as {unused?: undefined}).unused = undefined;
+		}
 		seal(this, new.target, CSSRule);
 		const slots = _(this);
 		slots.parentRule = parentRule;
@@ -975,12 +984,9 @@ export abstract class CSSGroupingRule extends CSSRule {
 		build?: (group: CSSGroupingRule) => CSSRule[],
 	) {
 		super(parentStyleSheet, parentRule);
-		const slots = _(this);
-		slots.rules = null;
-		slots.ruleList = null;
 		const rules = build?.(this) ?? [];
 		if (rules.length > 0) {
-			slots.rules = rules;
+			_(this).rules = rules;
 		}
 	}
 
@@ -1088,6 +1094,8 @@ function assignDeclarations(
 	flushStyleAttribute(block);
 }
 
+defineSteps(CSSGroupingRule, {rules: null, ruleList: null});
+
 interface CSSStyleRuleSlots extends CSSGroupingRuleSlots {
 	// Null once written out as text, which is all that reads them.
 	selectors: CSSTree.SelectorNode | null;
@@ -1113,9 +1121,7 @@ export class CSSStyleRule extends CSSGroupingRule {
 	) {
 		super(parentStyleSheet, parentRule, build);
 		const slots = _(this);
-		slots.selectorText = null;
 		slots.selectors = selectors;
-		slots.block = null;
 		slots.style = new CSSStyleProperties({parentRule: this});
 		if (typeof block === "string") {
 			slots.style.cssText = block;
@@ -1177,6 +1183,21 @@ export class CSSStyleRule extends CSSGroupingRule {
 }
 
 defineSteps(CSSStyleRule, {styleRead: false});
+
+interface CSSStyleRuleRecord extends CSSStyleRuleSlots {}
+
+class CSSStyleRuleRecord {
+	constructor() {
+		this.parentRule = null;
+		this.parentStyleSheet = null;
+		this.selectorText = null;
+		this.selectors = null;
+		this.block = null;
+		this.style = null;
+	}
+}
+
+defineRecord(CSSStyleRule, CSSStyleRuleRecord);
 
 function getRuleStyle(rule: CSSStyleRule): CSSStyleDeclaration {
 	const slots = _(rule);

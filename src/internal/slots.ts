@@ -202,19 +202,24 @@ export function seal(
 	let recordType = recordTypes.get(type);
 	if (recordType === undefined) {
 		const hidden = hiddenPrototype(type, root);
+		const kind = {type, steps: null};
 		let Record = recordTypesByPrototype.get(hidden);
 		if (Record === undefined) {
 			Record = createRecordType(type, hidden);
+			// Only a class that shares another's records names its own on each.
+			(Record.prototype as SlotRecord)[kKind] = kind;
 			recordTypesByPrototype.set(hidden, Record);
 		}
 
-		recordType = {Record, kind: {type, steps: null}};
+		recordType = {Record, kind};
 		recordTypes.set(type, recordType);
 	}
 
 	const record = new recordType.Record();
 	record[kObject] = target;
-	record[kKind] = recordType.kind;
+	if (record[kKind] !== recordType.kind) {
+		record[kKind] = recordType.kind;
+	}
 	new Slot(target, record);
 	return type;
 }

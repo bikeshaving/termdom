@@ -20,3 +20,11 @@ function getFlagAccessor(mask: number): PropertyDescriptor {
 		configurable: true,
 	};
 }
+
+/** The `flags` number with the bits of `on` set, for the given names. */
+export function getFlagBits(
+	names: readonly string[],
+	on: readonly string[],
+): number {
+	return on.reduce((bits, name) => bits | (1 << names.indexOf(name)), 0);
+}
