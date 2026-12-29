@@ -347,7 +347,7 @@ function keepSmaller(bitmap: Bitmap): number {
 	const keptHeight = Math.max(1, Math.ceil(height / 2));
 	bitmap.naturalWidth ??= width;
 	bitmap.naturalHeight ??= height;
-	bitmap.data = sampleBitmap(bitmap, keptWidth, keptHeight);
+	bitmap.data = halveBitmap(bitmap);
 	bitmap.width = keptWidth;
 	bitmap.height = keptHeight;
 	return bitmap.data.length;
@@ -489,6 +489,47 @@ export function sampleBitmap(
 		}
 	}
 	return out;
+}
+
+/**
+ * The bitmap at half its size, each pixel the average of four. Opaque pixels
+ * are averaged as whole words, two channels at a time.
+ */
+export function halveBitmap(bitmap: Bitmap): Uint8ClampedArray {
+	const {width, height, data} = bitmap;
+	if (width % 2 !== 0 || height % 2 !== 0 || data.byteOffset % 4 !== 0) {
+		return sampleBitmap(bitmap, Math.ceil(width / 2), Math.ceil(height / 2));
+	}
+	const from = new Uint32Array(data.buffer, data.byteOffset, width * height);
+	const out = new Uint32Array((width * height) / 4);
+	let at = 0;
+	for (let y = 0; y < height; y += 2) {
+		const end = (y + 1) * width;
+		for (let i = y * width; i < end; i += 2) {
+			const a = from[i];
+			const b = from[i + 1];
+			const c = from[i + width];
+			const d = from[i + width + 1];
+			if ((a & b & c & d) >>> 24 !== 255) {
+				return sampleBitmap(bitmap, width / 2, height / 2);
+			}
+			const even =
+				(a & 0xff00ff) +
+				(b & 0xff00ff) +
+				(c & 0xff00ff) +
+				(d & 0xff00ff) +
+				0x20002;
+			const green =
+				((a >>> 8) & 0xff) +
+				((b >>> 8) & 0xff) +
+				((c >>> 8) & 0xff) +
+				((d >>> 8) & 0xff) +
+				2;
+			out[at++] =
+				((even >>> 2) & 0xff00ff) | ((green << 6) & 0xff00) | 0xff000000;
+		}
+	}
+	return new Uint8ClampedArray(out.buffer);
 }
 
 /**
