@@ -44,7 +44,6 @@ export class CSSStyleDeclaration {
 		owner: {
 			element?: Element;
 			parentRule?: CSSRule;
-			onChange?: () => void;
 			descriptors?: string;
 			keyframe?: boolean;
 		} = {},
@@ -60,7 +59,6 @@ export class CSSStyleDeclaration {
 		slots.indexed = 0;
 		slots.element = owner.element ?? null;
 		slots.parentRule = owner.parentRule ?? null;
-		slots.onChange = owner.onChange ?? null;
 		slots.descriptors = owner.descriptors ?? "";
 		slots.keyframe = Boolean(owner.keyframe);
 	}
@@ -391,7 +389,9 @@ function flushStyleAttribute(declaration: CSSStyleDeclaration): void {
 			endReactions();
 		}
 	}
-	declarationSlots.onChange?.();
+	if (declarationSlots.parentRule !== null) {
+		notifyRule(declarationSlots.parentRule);
+	}
 }
 
 // Whether the only change since the block was last serialized is one appended
@@ -863,11 +863,9 @@ function detachRule(rule: CSSRule): void {
 
 function detachFromSheet(rule: CSSRule): void {
 	ruleSheets.set(rule, null);
-	const group = rule as {cssRules?: CSSRuleList};
-	if (group.cssRules) {
-		for (const child of Array.from(group.cssRules)) {
-			detachFromSheet(child);
-		}
+	const {rules} = _(rule as CSSGroupingRule);
+	for (const child of rules ?? []) {
+		detachFromSheet(child);
 	}
 }
 
@@ -941,8 +939,9 @@ function notifyRule(rule: CSSRule): void {
 }
 
 interface CSSGroupingRuleSlots extends CSSRuleSlots {
-	rules: CSSRule[];
-	ruleList: CSSRuleList;
+	// Null until there is a rule, or a list of them for one to be added to.
+	rules: CSSRule[] | null;
+	ruleList: CSSRuleList | null;
 }
 
 export interface CSSGroupingRule {
@@ -957,16 +956,17 @@ export abstract class CSSGroupingRule extends CSSRule {
 	) {
 		super(parentStyleSheet, parentRule);
 		const slots = _(this);
-		slots.rules = [];
-		slots.ruleList = createRuleList(slots.rules);
-		if (build) {
-			slots.rules.push(...build(this));
-			syncIndexed(slots.ruleList);
+		slots.rules = null;
+		slots.ruleList = null;
+		const rules = build?.(this) ?? [];
+		if (rules.length > 0) {
+			slots.rules = rules;
 		}
 	}
 
 	get cssRules(): CSSRuleList {
-		return _(this).ruleList;
+		const slots = _(this);
+		return slots.ruleList ??= createRuleList(slots.rules ??= []);
 	}
 
 	insertRule(text: string, index = 0): number {
@@ -977,7 +977,7 @@ export abstract class CSSGroupingRule extends CSSRule {
 			);
 		}
 		const slots = _(this);
-		if (index > slots.rules.length) {
+		if (index > (slots.rules?.length ?? 0)) {
 			throw domException(
 				`Cannot insert at index ${index}`,
 				"IndexSizeError",
@@ -995,8 +995,10 @@ export abstract class CSSGroupingRule extends CSSRule {
 				this.parentStyleSheet,
 			);
 		}
-		slots.rules.splice(index, 0, inserted);
-		syncIndexed(slots.ruleList);
+		(slots.rules ??= []).splice(index, 0, inserted);
+		if (slots.ruleList !== null) {
+			syncIndexed(slots.ruleList);
+		}
 		notifyRule(this);
 		return index;
 	}
@@ -1009,7 +1011,7 @@ export abstract class CSSGroupingRule extends CSSRule {
 			);
 		}
 		const slots = _(this);
-		if (index >= slots.rules.length) {
+		if (slots.rules === null || index >= slots.rules.length) {
 			throw domException(
 				`Cannot delete at index ${index}`,
 				"IndexSizeError",
@@ -1018,13 +1020,29 @@ export abstract class CSSGroupingRule extends CSSRule {
 		}
 		detachRule(slots.rules[index]);
 		slots.rules.splice(index, 1);
-		syncIndexed(slots.ruleList);
+		if (slots.ruleList !== null) {
+			syncIndexed(slots.ruleList);
+		}
 		notifyRule(this);
 	}
 }
 
+const NO_CHILD_RULES: readonly CSSRule[] = Object.freeze([]);
+
+/** The rules in a sheet or a rule, without making a rule's list for a page. */
+export function getChildRules(
+	container: CSSStyleSheet | CSSGroupingRule,
+): readonly CSSRule[] {
+	const slots = _(container);
+	// A sheet's text may not be parsed yet.
+	if ("pendingText" in slots) {
+		slots.sync();
+	}
+	return slots.rules ?? NO_CHILD_RULES;
+}
+
 function serializeGroupRules(group: CSSGroupingRule): string {
-	return Array.from(group.cssRules)
+	return getChildRules(group)
 		.map((rule) => `\n  ${rule.cssText.replace(/\n/g, "\n  ")}`)
 		.join("");
 }
@@ -1073,10 +1091,7 @@ export class CSSStyleRule extends CSSGroupingRule {
 		const slots = _(this);
 		slots.selectorText = null;
 		slots.selectors = selectors;
-		slots.style = new CSSStyleProperties({
-			parentRule: this,
-			onChange: () => notifyRule(this),
-		});
+		slots.style = new CSSStyleProperties({parentRule: this});
 		if (typeof block === "string") {
 			slots.style.cssText = block;
 		} else {
@@ -1218,7 +1233,6 @@ function initDeclarationBlock(
 	const ruleSlots = _(rule);
 	ruleSlots.style = new Block({
 		parentRule: rule,
-		onChange: () => notifyRule(rule),
 		// A descriptor block declares descriptors, not CSS properties, so
 		// the property index does not restrict what it may hold.
 		descriptors: atRule,
@@ -1291,10 +1305,7 @@ export class CSSNestedDeclarations extends CSSRule {
 	) {
 		super(parentStyleSheet, parentRule);
 		const slots = _(this);
-		slots.style = new CSSStyleProperties({
-			parentRule: this,
-			onChange: () => notifyRule(this),
-		});
+		slots.style = new CSSStyleProperties({parentRule: this});
 		assignDeclarations(slots.style, block);
 	}
 
@@ -1984,7 +1995,6 @@ export class CSSFontFeatureValuesRule extends CSSRule {
 			}
 			const block = new CSSStyleDeclaration({
 				parentRule: this,
-				onChange: () => notifyRule(this),
 				descriptors: "@font-feature-values",
 			});
 			assignDeclarations(block, CSSValues.getBlockDeclarations(child, source));
@@ -2051,7 +2061,6 @@ function getFeatureBlock(
 	if (!block) {
 		block = new CSSStyleDeclaration({
 			parentRule: rule,
-			onChange: () => notifyRule(rule),
 			descriptors: "@font-feature-values",
 		});
 		ruleSlots.blocks.set(name, block);

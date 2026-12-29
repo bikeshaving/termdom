@@ -36,6 +36,7 @@ import {
 	CSSSupportsRule,
 	DESCRIPTOR_BLOCKS,
 	domException,
+	getChildRules,
 	getSheetNamespaces,
 	hasReadSinceBatch,
 	MediaList,
@@ -1505,7 +1506,6 @@ export interface CSSStyleDeclarationSlots {
 	computedView?: CSSStyleDeclaration;
 	element: Element | null;
 	parentRule: CSSRule | null;
-	onChange: (() => void) | null;
 	// The at-rule whose descriptors this block holds, or empty for a block of
 	// CSS properties. Descriptors can only be validated by their at-rule's
 	// grammar.
@@ -1532,7 +1532,7 @@ export interface CSSStyleDeclarationSlots {
 
 const EMPTY_DECLARATIONS: CSSValues.DeclarationBlock = Object.freeze({
 	declarations: Object.freeze(Object.create(null)),
-	important: Object.freeze(Object.create(null)),
+	important: null,
 	order: Object.freeze(Object.create(null)),
 });
 
@@ -1549,7 +1549,7 @@ function getDeclarationBlock(
 	}
 
 	const declarations: Record<string, string> = Object.create(null);
-	const important: Record<string, boolean> = Object.create(null);
+	let important: Record<string, boolean> | null = null;
 	const order: Record<string, number> = Object.create(null);
 	const importantValues: Record<string, string> = Object.create(null);
 	let undecomposed = false;
@@ -1557,6 +1557,7 @@ function getDeclarationBlock(
 		declarations[entry.name] = entry.value;
 		order[entry.name] = index;
 		if (entry.important) {
+			important ??= Object.create(null) as Record<string, boolean>;
 			important[entry.name] = true;
 			importantValues[entry.name] = entry.value;
 		}
@@ -1571,6 +1572,7 @@ function getDeclarationBlock(
 		for (const property of Object.keys(
 			CSSValues.expandShorthands(importantValues),
 		)) {
+			important ??= Object.create(null) as Record<string, boolean>;
 			important[property] = true;
 		}
 		styleSlots.declarations.forEach((entry, index) => {
@@ -2478,7 +2480,7 @@ function getHintRule(element: Element): CascadedRule | null {
 		rule = {
 			block: {
 				declarations: hints,
-				important: Object.create(null),
+				important: null,
 				order: Object.assign(
 					Object.create(null),
 					Object.fromEntries(properties.map((name, i) => [name, i])),
@@ -4238,7 +4240,7 @@ function getRuleListIndex(rules: readonly CascadedRule[]): RuleListIndex {
 			const rule = rules[at];
 			let important = false;
 			for (const name in rule.block.declarations) {
-				if (rule.block.important[name]) {
+				if (rule.block.important?.[name]) {
 					important = true;
 				} else {
 					index.lastNormal.set(name, at);
@@ -4287,7 +4289,7 @@ function getDeclaredSlotName(
 		if (block.declarations[name] === undefined) {
 			continue;
 		}
-		if (Boolean(block.important[name]) !== important) {
+		if (Boolean(block.important?.[name]) !== important) {
 			continue;
 		}
 		const order = block.order[name] ?? 0;
@@ -7989,7 +7991,7 @@ function isSharedAcrossRoots(sheet: CSSStyleSheet): boolean {
 function sharesAcrossRoots(
 	container: CSSStyleSheet | CSSGroupingRule,
 ): boolean {
-	for (const rule of container.cssRules) {
+	for (const rule of getChildRules(container)) {
 		if (implementsInterface(rule, CSSLayerBlockRule) && !rule.name) {
 			return false;
 		}
@@ -10715,7 +10717,7 @@ function parseDocumentSheet(cascade: Cascade, sheet: CSSStyleSheet): void {
 	if (sheet.disabled || !readMedia(cascade, sheet.media.mediaText)) {
 		return;
 	}
-	for (const rule of sheet.cssRules) {
+	for (const rule of getChildRules(sheet)) {
 		parseDocumentRule(cascade, sheet, rule, ++cascade.lastOrder);
 	}
 }
@@ -10838,7 +10840,7 @@ function findRemovedSheets(
 function holdsOnlyStyleRules(
 	container: CSSStyleSheet | CSSGroupingRule,
 ): boolean {
-	for (const rule of container.cssRules) {
+	for (const rule of getChildRules(container)) {
 		// A style rule's nested rules may declare a layer too.
 		const grouping =
 			implementsInterface(rule, CSSStyleRule) ||
@@ -11498,8 +11500,9 @@ function getLonghandNames(property: string): readonly string[] {
 
 // The classes that a rule's selector and scope roots depend on.
 interface ClassTests {
-	// The classes it names, in arguments too.
-	classes: ReadonlySet<string>;
+	// The classes it names, in arguments too. This and the two below are null
+	// when there are none.
+	classes: ReadonlySet<string> | null;
 	// Whether it may read the class attribute in a way not listed here, such as
 	// `[class]` in an argument or a scope root.
 	opaque: boolean;
@@ -11509,10 +11512,10 @@ interface ClassTests {
 	byAttribute: ReadonlyArray<{
 		compound: CompiledCompound;
 		required: RequiredKeys;
-	}>;
+	}> | null;
 	// The classes named in a :has() or `of S` argument. Their cached answers
 	// use the elements' current classes.
-	kept: ReadonlySet<string>;
+	kept: ReadonlySet<string> | null;
 	// Whether its selector or a scope root may hold a :has().
 	has: boolean;
 }
@@ -11525,11 +11528,10 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 		return tests;
 	}
 	const complex = getComplex(rule);
-	const classes = new Set<string>();
-	const kept = new Set<string>();
-	const byAttribute: Array<
-		{compound: CompiledCompound; required: RequiredKeys}
-	> = [];
+	let classes: Set<string> | null = null;
+	let kept: Set<string> | null = null;
+	let byAttribute: Array<{compound: CompiledCompound; required: RequiredKeys}> |
+		null = null;
 	let opaque = rule.scopes !== undefined;
 	let has = opaque;
 	const last = complex.compounds.length - 1;
@@ -11541,7 +11543,10 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 			? places.beyond
 			: [...places.beyond, ...asked.self, ...asked.beyond];
 		if (places.self.includes("[class]")) {
-			byAttribute.push({compound: own, required: getRequiredKeys(own)});
+			(byAttribute ??= []).push({
+				compound: own,
+				required: getRequiredKeys(own),
+			});
 		}
 		opaque ||=
 			beyond.includes("[class]") ||
@@ -11550,12 +11555,12 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 			has ||= read.tested.includes("has");
 			for (const key of read.names) {
 				if (key.startsWith(".")) {
-					classes.add(key.slice(1));
+					(classes ??= new Set()).add(key.slice(1));
 				}
 			}
 			for (const key of read.kept) {
 				if (key.startsWith(".")) {
-					kept.add(key.slice(1));
+					(kept ??= new Set()).add(key.slice(1));
 				}
 			}
 		}
@@ -11726,8 +11731,8 @@ function restyleForClassChanges(
 				among: (rules) => rules.filter((rule) => {
 					const tests = getClassTests(rule);
 					return tests.opaque ||
-						changed.some((token) => tests.classes.has(token)) ||
-						tests.byAttribute.some(({compound, required}) =>
+						changed.some((token) => tests.classes?.has(token)) ||
+						tests.byAttribute?.some(({compound, required}) =>
 							couldRequire(element, required) && answersOtherwise(compound));
 				}),
 				// Previous matches of `[class]` are tested with the old class
@@ -11738,7 +11743,7 @@ function restyleForClassChanges(
 					}
 					const tests = getClassTests(rule);
 					return tests.opaque ||
-						[...tests.kept].some((token) => batchChanged.has(token)) ||
+						[...tests.kept ?? []].some((token) => batchChanged.has(token)) ||
 						select(candidate, rule) ||
 						asBefore(() => select(candidate, rule));
 				},
@@ -12972,7 +12977,7 @@ function disablesNativeAppearance(
 	for (let order = 0; order < blocks.length; order++) {
 		const {block, layer} = blocks[order];
 		for (const name in block.declarations) {
-			const important = block.important[name] === true;
+			const important = block.important?.[name] === true;
 			if (!APPEARANCE_DISABLING.has(name)) {
 				continue;
 			}
@@ -13855,7 +13860,7 @@ function parseStyleSheet(
 			return;
 		}
 	}
-	for (const rule of container.cssRules) {
+	for (const rule of getChildRules(container)) {
 		parseRule(cascade, rule, scope, uaOrigin, context, parent);
 	}
 }
@@ -14059,7 +14064,7 @@ function parseStyleRule(
 		);
 	}
 	const list = selectors.join(", ");
-	for (const rule of styleRule.cssRules) {
+	for (const rule of getChildRules(styleRule)) {
 		parseRule(cascade, rule, scope, uaOriginSheet, context, list);
 	}
 }
