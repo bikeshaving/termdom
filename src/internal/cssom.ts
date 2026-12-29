@@ -9793,6 +9793,11 @@ interface FlatElementTree {
 	getParent(element: Element): Element | null;
 	getPreviousSibling(element: Element): Element | null;
 	getLastChild(element: Element): Element | null;
+	// The last start and end made for an element that changes no counter.
+	// The elements after it mostly start and end with the same counters, and
+	// share them.
+	passedStart: CounterStart | null;
+	passedEnd: CounterEnd | null;
 }
 
 function createFlatElementTree(): FlatElementTree {
@@ -9824,6 +9829,8 @@ function createFlatElementTree(): FlatElementTree {
 			return index > 0 ? list[index - 1] : null;
 		},
 		getLastChild: (element) => getChildList(element).at(-1) ?? null,
+		passedStart: null,
+		passedEnd: null,
 	};
 }
 
@@ -9860,12 +9867,12 @@ function countStart(
 	}
 	const hidden = parentStart?.hidden === true || inputs.hidden;
 	if (key === null || hidden) {
-		cascade.counterSets.set(element, {
-			own: inherited,
-			inner: inherited,
-			hidden,
-			after: null,
-		});
+		let passed = tree.passedStart;
+		if (passed?.own !== inherited || passed.hidden !== hidden) {
+			passed = {own: inherited, inner: inherited, hidden, after: null};
+			tree.passedStart = passed;
+		}
+		cascade.counterSets.set(element, passed);
 		return;
 	}
 	const own = applyCounters(inputs.own, inherited, element, element.parentNode);
@@ -9893,11 +9900,12 @@ function countEnd(
 	if (
 		!start.hidden && start.after === null && preceding.length === base.length
 	) {
-		cascade.counterEnds.set(element, {
-			after: null,
-			end: preceding,
-			unchanged: preceding,
-		});
+		let passed = tree.passedEnd;
+		if (passed?.end !== preceding) {
+			passed = {after: null, end: preceding, unchanged: preceding};
+			tree.passedEnd = passed;
+		}
+		cascade.counterEnds.set(element, passed);
 		return;
 	}
 	const after =
