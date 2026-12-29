@@ -2639,6 +2639,42 @@ class ResolvedValues {
 	}
 }
 
+/**
+ * The values in OWN_LONGHANDS, kept for one element. The shorthands that cover
+ * them are rarely read, so they are resolved on each read.
+ */
+class OwnValues {
+	display: string | null;
+	flexBasis: string | null;
+
+	constructor() {
+		this.display = null;
+		this.flexBasis = null;
+	}
+
+	get(property: string): string | undefined {
+		switch (property) {
+			case "display":
+				return this.display ?? undefined;
+			case "flex-basis":
+				return this.flexBasis ?? undefined;
+			default:
+				return undefined;
+		}
+	}
+
+	set(property: string, value: string): void {
+		switch (property) {
+			case "display":
+				this.display = value;
+				break;
+			case "flex-basis":
+				this.flexBasis = value;
+				break;
+		}
+	}
+}
+
 // The values an element passes down: its parent's, overridden by the
 // inherited properties its own rules and inline style declare. Elements that
 // pass down the same values get the same token, so their children can share
@@ -2810,7 +2846,7 @@ function blockInheritsReset(
 // rather than copied, because a style is dropped on every restyle but only
 // read here when a transition is declared.
 interface DroppedValues {
-	own: ResolvedValues | null;
+	own: OwnValues | null;
 	resolved: ResolvedValues;
 }
 
@@ -2822,7 +2858,13 @@ function readDroppedValue(
 }
 
 function getAllResolved(slots: Slots<ComputedStyleDeclaration>): Set<string> {
-	return new Set([...slots.resolved.keys(), ...slots.own.keys()]);
+	const names = new Set(slots.resolved.keys());
+	for (const property of OWN_LONGHANDS) {
+		if (slots.own.get(property) !== undefined) {
+			names.add(property);
+		}
+	}
+	return names;
 }
 
 function isShareable(element: Element): boolean {
@@ -2973,12 +3015,12 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	// Values that read more of the parent than it passes down, memoized for
 	// this element alone so the shared values depend only on inherited ones.
 	// They are display, which is blockified inside a flex or grid container,
-	// and flex-basis, whose lengths follow the container's axis. A new table is
+	// and flex-basis, whose lengths follow the container's axis. A new object is
 	// made each time the declaration is re-resolved, so the painter also uses
 	// it as the key for its styles. The shared values can't be that key,
 	// because a restyle may find the same ones and still need a new paint
 	// style.
-	own: ResolvedValues;
+	own: OwnValues;
 	custom: string[] | null;
 	usedValue(property: string): string;
 	baseValue(property: string): string;
@@ -3027,7 +3069,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.resolved = cascade
 			? UNRESOLVED
 			: new ResolvedValues(placedProperties.length);
-		slots.own = new ResolvedValues(OWN_LONGHANDS.size);
+		slots.own = new OwnValues();
 		slots.custom = null;
 		slots.element = element;
 		slots.cssRules = cssRules;
@@ -3179,14 +3221,20 @@ defineSteps(ComputedStyleDeclaration, {
 	// never be memoized here.
 	baseValue(property: string): string {
 		const place = propertyPlaces.get(property);
-		const values = (place === undefined || OWN_PLACES === -1
+		const own = (place === undefined || OWN_PLACES === -1
 			? isOwnProperty(property)
 			: place < OWN_PLACES)
 			? this.own
-			: this.resolved;
-		let value = place === undefined
-			? values.custom?.get(property)
-			: values.values[place];
+			: null;
+		const values = this.resolved;
+		let value: string | undefined;
+		if (own !== null) {
+			value = own.get(property);
+		} else if (place === undefined) {
+			value = values.custom?.get(property);
+		} else {
+			value = values.values[place];
+		}
 		if (value === undefined) {
 			const cuts = substitutionCuts;
 			value = resolveBaseValue(this, property);
@@ -3198,7 +3246,7 @@ defineSteps(ComputedStyleDeclaration, {
 					!property.startsWith("--") ||
 					!this.cascade?.activeTransitions.size)
 			) {
-				values.set(property, value);
+				(own ?? values).set(property, value);
 			}
 		}
 		return value;
@@ -3230,7 +3278,7 @@ defineSteps(ComputedStyleDeclaration, {
 			slots.element,
 			slots.cssRules,
 		);
-		slots.own = new ResolvedValues(OWN_LONGHANDS.size);
+		slots.own = new OwnValues();
 		dropUsedValues(slots.cascade, getOwner(this));
 		// Re-resolving is a style change event. Any value that differs from the
 		// last snapshot starts, retargets or cancels a transition.
@@ -10297,10 +10345,13 @@ function storeTransitionFallback(
 	cascade: Cascade,
 	element: Element,
 	pseudo: string,
-	own: ResolvedValues | null,
+	own: OwnValues | null,
 	resolved: ResolvedValues,
 ): void {
-	if ((own === null || own.size === 0) && resolved.size === 0) {
+	const kept = own !== null && (own.display !== null || own.flexBasis !== null)
+		? own
+		: null;
+	if (kept === null && resolved.size === 0) {
 		return;
 	}
 	let byPseudo = cascade.transitionFallback.get(element);
@@ -10308,10 +10359,7 @@ function storeTransitionFallback(
 		byPseudo = new Map();
 		cascade.transitionFallback.set(element, byPseudo);
 	}
-	byPseudo.set(pseudo, {
-		own: own !== null && own.size > 0 ? own : null,
-		resolved,
-	});
+	byPseudo.set(pseudo, {own: kept, resolved});
 }
 
 // Handles one style change event: compares the new base values with the last
