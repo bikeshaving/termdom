@@ -1149,8 +1149,48 @@ function compileCompound(
 	compound.classes = fitToLength(compound.classes);
 	compound.attributes = fitToLength(compound.attributes);
 	compound.pseudoClasses = fitToLength(compound.pseudoClasses);
-	return compound;
+	return isPlainCompound(compound) ? new PlainCompound(compound) : compound;
 }
+
+const PLAIN_COMPOUND = {
+	origin: null,
+	originTests: NONE,
+	host: false,
+	siblingPlaces: null,
+	namespace: undefined,
+	attributes: NONE,
+	pseudoClasses: NONE,
+	pseudoElement: null,
+};
+
+function isPlainCompound(compound: CompiledCompound): boolean {
+	for (const key in PLAIN_COMPOUND) {
+		const field = key as keyof typeof PLAIN_COMPOUND;
+		if (compound[field] !== PLAIN_COMPOUND[field]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Most compounds are a type, ids and classes, and read the rest from the
+// prototype.
+interface PlainCompound extends CompiledCompound {}
+
+class PlainCompound {
+	constructor(compound: CompiledCompound) {
+		this.tests = compound.tests;
+		this.tag = compound.tag;
+		this.local = compound.local;
+		this.ids = compound.ids;
+		this.classes = compound.classes;
+		if (import.meta.litest) {
+			this.reads = compound.reads;
+		}
+	}
+}
+
+Object.assign(PlainCompound.prototype, PLAIN_COMPOUND);
 
 // Text that would start an identifier (css-syntax-3 §4.3.10): a name
 // start, a hyphen before one, a second hyphen or an escape, or an escape.

@@ -852,8 +852,8 @@ export class LayoutNode {
 	// What the measure reads its box from, for a measure every node shares
 	// rather than one each. Null once the layout stops measuring the node.
 	measureSubject: object | null;
-	staticPositionFn: StaticPosition | null;
-	containingArea: ContainingArea | null;
+	declare staticPositionFn: StaticPosition | null;
+	declare containingArea: ContainingArea | null;
 	currentStyle: Style;
 	// How many absolutely or fixed positioned boxes the subtree holds, this
 	// one included, kept as boxes join, leave and change position. A search
@@ -894,7 +894,7 @@ export class LayoutNode {
 
 	// A baseline-aligned table cell's content moves down this far, to its
 	// row's baseline. Set by the table before the cell is placed.
-	cellBaselineShift: number;
+	declare cellBaselineShift: number;
 	// Whether nothing in the subtree resolves a percentage against the
 	// owner's size, so a cached result holds whatever that size is. Set by
 	// a full layout, and false until one.
@@ -949,10 +949,10 @@ export class LayoutNode {
 	extent: object | undefined;
 	// Called when the tree this node roots goes stale. The root of a box's
 	// own formatting context tells the box, whose measure lays it out.
-	onStale: (() => void) | null;
+	declare onStale: (() => void) | null;
 	// The floats of the block formatting context this box roots, from the
 	// first one placed in it.
-	floats: FloatContext | null;
+	declare floats: FloatContext | null;
 	// Whether the last layout met floats of the context around the box, or
 	// placed floats in it. Neither is in what the cache is keyed by, so the
 	// box answers from no cache until a layout finds it clear of both, except
@@ -962,7 +962,7 @@ export class LayoutNode {
 	// The floats beside the box in its placed layout, which stands while they
 	// are the same. Null when it can't be kept that way: the box holds a
 	// float, clears one, or reads the rows above its top.
-	floatShape: FloatShape | null;
+	declare floatShape: FloatShape | null;
 
 	constructor(pool: CachePool = sharedPool) {
 		this.flags = 0;
@@ -970,8 +970,6 @@ export class LayoutNode {
 		this.parent = null;
 		this.measureFn = null;
 		this.measureSubject = null;
-		this.staticPositionFn = null;
-		this.containingArea = null;
 		this.stale = true;
 		this.selfStale = true;
 		this.pool = pool;
@@ -979,7 +977,6 @@ export class LayoutNode {
 		this.cacheCapacity = 0;
 		this.cacheGeneration = 0;
 		this.cachedSizeCount = 0;
-		this.cellBaselineShift = 0;
 		this.owner = null;
 		this.measuresText = true;
 		this.outOfFlowCount = 0;
@@ -994,9 +991,6 @@ export class LayoutNode {
 		this.measuredWidth = NaN;
 		this.measured = null;
 		this.extent = undefined;
-		this.onStale = null;
-		this.floats = null;
-		this.floatShape = null;
 		this.currentStyle = getDefaultStyle();
 		this.result = createResult();
 	}
@@ -1093,6 +1087,16 @@ export class LayoutNode {
 		}
 	}
 }
+
+// Few nodes hold these, so the rest read them here.
+Object.assign(LayoutNode.prototype, {
+	staticPositionFn: null,
+	containingArea: null,
+	cellBaselineShift: 0,
+	onStale: null,
+	floats: null,
+	floatShape: null,
+});
 
 defineFlags(LayoutNode.prototype, [
 	"stale",
@@ -8652,7 +8656,9 @@ function layoutNode(
 	if (floats !== null) {
 		floats.highestRead = Infinity;
 	}
-	node.floatShape = null;
+	if (node.floatShape !== null) {
+		node.floatShape = null;
+	}
 	try {
 		layoutNodeImpl(
 			node,

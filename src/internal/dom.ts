@@ -4040,8 +4040,6 @@ export class CharacterData extends Node implements globalThis.CharacterData {
 		super();
 		const slots = _(this);
 		slots.data = data;
-		slots.assignedSlot = null;
-		slots.manualSlot = null;
 	}
 
 	get data(): string {
@@ -4218,6 +4216,11 @@ export class Text extends CharacterData implements globalThis.Text {
 		return created;
 	}
 }
+
+defineSteps(CharacterData, {
+	// Only text in a shadow host has one.
+	assignedSlot: null,
+});
 
 defineSteps(Text, {
 	getTheParent(_event: Event): EventTarget | null {
@@ -7934,7 +7937,8 @@ function enqueueUpgradeReaction(
 function invokeReactions(queue: Element[]): void {
 	while (queue.length > 0) {
 		const element = queue.shift() as Element;
-		const reactions = _(element).reactionQueue;
+		const slots = _(element);
+		const reactions = slots.reactionQueue;
 		if (reactions === null) {
 			continue;
 		}
@@ -7947,8 +7951,12 @@ function invokeReactions(queue: Element[]): void {
 					reaction.callback.apply(element, reaction.args);
 				}
 			} catch (error) {
-				reportError(error, _(element).document);
+				reportError(error, slots.document);
 			}
+		}
+		// A reaction can have started another queue.
+		if (slots.reactionQueue === reactions) {
+			slots.reactionQueue = null;
 		}
 	}
 }
@@ -8950,7 +8958,7 @@ function findASlot(slottable: Slottable, open = false): HTMLSlotElement | null {
 		for (const descendant of descendants(shadow)) {
 			if (
 				implementsInterface(descendant, HTMLSlotElement) &&
-				_(descendant).extra.manualAssignment.includes(slottable)
+				_(descendant).extra.manualAssignment?.includes(slottable)
 			) {
 				return descendant;
 			}
@@ -8983,7 +8991,7 @@ function findSlottables(slot: HTMLSlotElement): Slottable[] {
 		return slotting(slot);
 	}
 	if (shadowSlots.extra.slotAssignment === "manual") {
-		for (const slottable of _(slot).extra.manualAssignment) {
+		for (const slottable of _(slot).extra.manualAssignment ?? []) {
 			if (getObject(_(slottable).parent) === host) {
 				result.push(slottable);
 			}
@@ -9151,7 +9159,7 @@ function updateSlotName(
 interface HTMLSlotElementExtra extends NodeExtra {
 	slotName: string;
 	assignedNodes: Slottable[];
-	manualAssignment: Slottable[];
+	manualAssignment: Slottable[] | null;
 }
 
 interface HTMLSlotElementSlots extends HTMLElementSlots {
@@ -9172,7 +9180,7 @@ export class HTMLSlotElement extends HTMLElement {
 		const slots = _(this);
 		slots.extra.slotName = "";
 		slots.extra.assignedNodes = [];
-		slots.extra.manualAssignment = [];
+		slots.extra.manualAssignment = null;
 	}
 
 	get name(): string {
@@ -9215,7 +9223,7 @@ export class HTMLSlotElement extends HTMLElement {
 		}
 		const roots: Node[] = [getRoot(this)];
 		const slots = _(this);
-		for (const slottable of slots.extra.manualAssignment) {
+		for (const slottable of slots.extra.manualAssignment ?? []) {
 			_(slottable).manualSlot = null;
 		}
 		const assigned: Slottable[] = [];
@@ -9226,9 +9234,10 @@ export class HTMLSlotElement extends HTMLElement {
 			}
 			const previous = _(slottable).manualSlot;
 			if (previous !== null && previous !== this) {
-				const index = _(previous).extra.manualAssignment.indexOf(slottable);
+				const others = _(previous).extra.manualAssignment!;
+				const index = others.indexOf(slottable);
 				if (index >= 0) {
-					_(previous).extra.manualAssignment.splice(index, 1);
+					others.splice(index, 1);
 				}
 				const root = getRoot(previous);
 				if (!roots.includes(root)) {

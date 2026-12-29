@@ -1731,7 +1731,6 @@ function visibleChildren(
 	const owner = node.owner as Node | null;
 	if (
 		extent === undefined ||
-		extent.unstackedChildren !== 0 ||
 		!extent.rowOrdered ||
 		node.measure !== null ||
 		(owner !== null &&
