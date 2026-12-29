@@ -1013,7 +1013,7 @@ function readPseudoGroup<T extends object>(
 	const slots = _(
 		getPseudoDeclaration(cascade, host, getPseudoName(element) as string),
 	);
-	if (!cascade.currentDeclarations.has(slots)) {
+	if (!isCurrent(slots)) {
 		slots.syncResolved();
 	}
 	let value = slots.resolved.getGroup(group);
@@ -1047,7 +1047,7 @@ export function getPseudoStyleGroup<T extends object>(
 		return group.read(cascade, element, pseudoElement);
 	}
 	const slots = _(getPseudoDeclaration(cascade, element, pseudoElement));
-	if (!cascade.currentDeclarations.has(slots)) {
+	if (!isCurrent(slots)) {
 		slots.syncResolved();
 	}
 	let value = slots.resolved.getGroup(group);
@@ -2645,10 +2645,14 @@ class ResolvedValues {
  */
 class OwnValues {
 	display: string | null;
+	// The display before a flex or grid container, float or position makes it
+	// a block.
+	declaredDisplay: string | null;
 	flexBasis: string | null;
 
 	constructor() {
 		this.display = null;
+		this.declaredDisplay = null;
 		this.flexBasis = null;
 	}
 
@@ -3005,6 +3009,8 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	// The cascade's revision when the style was made. The style reflects every
 	// write up to that revision and none after.
 	madeAt: number;
+	// See Cascade.era.
+	era: number;
 	inlineBlock: CSSValues.DeclarationBlock | null;
 	// Computed strings, memoized once per property per resolution, including ""
 	// results. Without this, every read of an inherited property would walk the
@@ -3026,6 +3032,17 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	baseValue(property: string): string;
 	syncResolved(): void;
 	computedValue(property: string): string;
+}
+
+// Eras are never reused, so one cascade's can't be taken for another's.
+let lastEra = 0;
+
+// Whether a declaration was resolved in its cascade's current era. One without
+// a cascade never goes stale.
+function isCurrent(
+	slots: {readonly cascade: Cascade | null; readonly era: number},
+): boolean {
+	return slots.cascade === null || slots.era === slots.cascade.era;
 }
 
 // A placeholder for a cascade declaration's values until its shared values
@@ -3075,10 +3092,11 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 		slots.cssRules = cssRules;
 		slots.inlineBlock = null;
 		slots.madeAt = 0;
+		slots.era = 0;
 		if (cascade) {
 			slots.cascade = cascade;
 			slots.madeAt = cascade.revision;
-			cascade.currentDeclarations.add(slots);
+			slots.era = cascade.era;
 			slots.resolved = getSharedResolved(cascade, element, cssRules);
 		}
 	}
@@ -3115,8 +3133,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 			flushCascadeStyle(slots.cascade);
 			settleAbove(slots.cascade, slots.element);
 		}
-		const current = slots.cascade?.currentDeclarations;
-		if (current !== undefined && !current.has(slots)) {
+		if (!isCurrent(slots)) {
 			slots.syncResolved();
 		}
 		// A flow-relative longhand resolves as the physical longhand it maps to.
@@ -3253,7 +3270,7 @@ defineSteps(ComputedStyleDeclaration, {
 	},
 
 	// Resolves the declaration again. Reads call this only when the declaration
-	// isn't in currentDeclarations.
+	// isn't current.
 	syncResolved(): void {
 		const slots = this;
 		if (!slots.cascade) {
@@ -3261,7 +3278,7 @@ defineSteps(ComputedStyleDeclaration, {
 		}
 		// Do this first, because resolving below reads back through this
 		// declaration.
-		slots.cascade.currentDeclarations.add(this);
+		slots.era = slots.cascade.era;
 		slots.madeAt = slots.cascade.revision;
 		slots.cssRules = getCascadeRules(slots.cascade, slots.element);
 		slots.inlineBlock = null;
@@ -3287,8 +3304,7 @@ defineSteps(ComputedStyleDeclaration, {
 
 	computedValue(property: string): string {
 		const slots = this;
-		const current = slots.cascade?.currentDeclarations;
-		if (current !== undefined && !current.has(this)) {
+		if (!isCurrent(slots)) {
 			slots.syncResolved();
 		}
 		const value = slots.baseValue(property);
@@ -4049,8 +4065,6 @@ export function getWhiteSpace(element: Element): string {
 	);
 }
 
-const declaredDisplays = new WeakMap<ComputedStyleDeclaration, string>();
-
 /**
  * Returns an element's display before blockification. Layout uses this and
  * blockifies the used value itself, since an inline item still measures its
@@ -4062,17 +4076,15 @@ export function getDeclaredDisplay(element: Element): string {
 	if (getPseudoHost(element) !== null || cascade === undefined) {
 		return getComputedValue(element, "display");
 	}
-	const declaration = cascade.declarationFor(element);
-	let display = declaredDisplays.get(declaration);
-	if (display === undefined) {
-		display = CSSValues.getComputedEntry(
-			"display",
-			resolveCascadedValue(declaration, "display") ||
-				getInitialStyle(null, "display"),
-		).value;
-		declaredDisplays.set(declaration, display);
-	}
-	return display;
+	return readDeclaredDisplay(computedSlotsFor(cascade, element));
+}
+
+function readDeclaredDisplay(slots: Slots<ComputedStyleDeclaration>): string {
+	return slots.own.declaredDisplay ??= CSSValues.getComputedEntry(
+		"display",
+		resolveCascadedValue(getOwner(slots), "display") ||
+			getInitialStyle(null, "display"),
+	).value;
 }
 
 // css-display-3 §2.7: the root element, absolutely positioned and floated
@@ -4539,8 +4551,7 @@ function getCustomNames(computed: ComputedStyleDeclaration): string[] {
 	if (computedSlots.cascade) {
 		settleAbove(computedSlots.cascade, computedSlots.element);
 	}
-	const current = computedSlots.cascade?.currentDeclarations;
-	if (current !== undefined && !current.has(computedSlots)) {
+	if (!isCurrent(computedSlots)) {
 		computedSlots.syncResolved();
 	}
 	if (computedSlots.custom) {
@@ -4574,6 +4585,7 @@ interface PseudoStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	element: Element | null;
 	pseudoElement: string;
 	cascade: Cascade | null;
+	era: number;
 	nodeResolved: ResolvedValues;
 	boxView: MeasuredDeclaration | null;
 	syncResolved(): void;
@@ -4602,9 +4614,7 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		slots.element = element ?? null;
 		slots.pseudoElement = pseudoElement;
 		slots.cascade = cascade ?? null;
-		if (cascade) {
-			cascade.currentDeclarations.add(slots);
-		}
+		slots.era = cascade?.era ?? 0;
 	}
 
 	override get length(): number {
@@ -4623,8 +4633,7 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	// in, so its box always has a `display`.
 	nodeValue(property: string): string {
 		const slots = _(this);
-		const current = slots.cascade?.currentDeclarations;
-		if (current !== undefined && !current.has(slots)) {
+		if (!isCurrent(slots)) {
 			slots.syncResolved();
 		}
 		let value = slots.nodeResolved.get(property);
@@ -4683,7 +4692,7 @@ defineSteps(PseudoStyleDeclaration, {
 		// Do this first, because resolving below reads back through this
 		// declaration.
 		const slots = this;
-		slots.cascade?.currentDeclarations.add(this);
+		slots.era = slots.cascade?.era ?? 0;
 		if (slots.cascade && slots.element && slots.pseudoElement) {
 			slots.pseudoDeclarations = pseudoDeclarationsFor(
 				slots.cascade,
@@ -4773,8 +4782,7 @@ defineSteps(PseudoStyleDeclaration, {
 	// result meaning that no rule matched the pseudo-element.
 	computedValue(property: string): string {
 		const slots = this;
-		const current = slots.cascade?.currentDeclarations;
-		if (current !== undefined && !current.has(this)) {
+		if (!isCurrent(slots)) {
 			slots.syncResolved();
 		}
 		const value = slots.baseValue(property);
@@ -5460,11 +5468,10 @@ export class Cascade {
 	recentRuleLists: CascadedRule[][];
 	nextRecentRuleList: number;
 
-	// The slots of every declaration resolved against the current cascade.
-	// Dropping one, or replacing the set, sends it back through
-	// syncResolved on its next read. Weak, so a declaration nobody holds
-	// costs nothing.
-	currentDeclarations: WeakSet<object>;
+	// Changes when every style must be resolved again. A declaration stores the
+	// era it was resolved in, or 0 once dropped, and its next read in another
+	// era resolves it again.
+	era: number;
 
 	// The shadow roots whose sheets a parse must read. Nothing else tracks
 	// them.
@@ -5708,7 +5715,7 @@ export class Cascade {
 			Element,
 			Slots<ComputedStyleDeclaration>
 		>();
-		this.currentDeclarations = new WeakSet<object>();
+		this.era = ++lastEra;
 		this.recentRuleLists = [];
 		this.nextRecentRuleList = 0;
 		this.shadowRoots = new Set<ShadowRoot>();
@@ -6180,7 +6187,7 @@ export class Cascade {
 			return null;
 		}
 		const declarationSlots = computedSlotsFor(this, element);
-		if (!this.currentDeclarations.has(declarationSlots)) {
+		if (!isCurrent(declarationSlots)) {
 			declarationSlots.syncResolved();
 		}
 		return declarationSlots.own;
@@ -8787,7 +8794,7 @@ export function checkStylesFromScratch(cascade: Cascade): void {
 // check has no effect the page could observe.
 function styleFromNothing(cascade: Cascade, read: () => void): void {
 	const kept = {
-		currentDeclarations: cascade.currentDeclarations,
+		era: cascade.era,
 		usedValues: cascade.usedValues,
 		computedStyleCache: cascade.computedStyleCache,
 		droppedStyles: cascade.droppedStyles,
@@ -8880,7 +8887,7 @@ function dropCache(cascade: Cascade): void {
 	cascade.usedAppearances = new WeakMap();
 	cascade.siblingIndexesForMatching = null;
 	cascade.filteredSiblingsForMatching = null;
-	cascade.currentDeclarations = new WeakSet<object>();
+	cascade.era = ++lastEra;
 	cascade.usedValues = new WeakMap();
 	const {layout} = cascade;
 	cascade.droppedStyles = [
@@ -11907,7 +11914,7 @@ function computeChangedStyle(
 	// restyle with.
 	fresh.madeAt = before.madeAt;
 	if (
-		!cascade.currentDeclarations.has(before) ||
+		!isCurrent(before) ||
 		!holdSameValues(before.resolved, fresh.resolved) ||
 		isTransitioning(cascade, element)
 	) {
@@ -12182,7 +12189,7 @@ function restyleInheritor(
 	// then overwrite the new one.
 	if (
 		before !== undefined &&
-		cascade.currentDeclarations.has(before) &&
+		isCurrent(before) &&
 		!(cascade.unsettled.size > 0 && cascade.unsettled.has(element))
 	) {
 		const fresh = computeChangedStyle(
@@ -12302,7 +12309,7 @@ function dropPseudoStyles(cascade: Cascade, element: Element): boolean {
 		return false;
 	}
 	for (const [name, declaration] of dropped) {
-		cascade.currentDeclarations.delete(_(declaration));
+		_(declaration).era = 0;
 		storeTransitionFallback(
 			cascade,
 			element,
@@ -13355,7 +13362,7 @@ function dropStyle(
 		cascade.pseudoElementStyleCache.has(element),
 	);
 	if (dropped) {
-		cascade.currentDeclarations.delete(dropped);
+		dropped.era = 0;
 		storeTransitionFallback(
 			cascade,
 			element,
@@ -16434,7 +16441,7 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 		const slots = cascade.computedStyleCache.get(element);
 		return slots !== undefined &&
 			element.isConnected &&
-			cascade.currentDeclarations.has(slots) &&
+			isCurrent(slots) &&
 			!cascade.unsettled.has(element)
 			? slots
 			: undefined;
