@@ -1,5 +1,7 @@
 import * as Runtime from "css-tree/dist/csstree.esm";
 
+import {copyString} from "./text.ts";
+
 // The CSS text parser behind this engine's CSSOM: it turns stylesheet,
 // selector and value text into ASTs, which cssom.ts serializes per the
 // CSSOM algorithms and matches the cascade against. Only the parse,
@@ -150,7 +152,13 @@ export interface MatchResult {
 export const ident: {
 	decode(text: string): string;
 	encode(text: string): string;
-} = Runtime.ident;
+} = {
+	// css-tree joins a name a character at a time, which JavaScriptCore keeps
+	// as a string object per character.
+	decode: (text) =>
+		copyString(text.includes("\\") ? Runtime.ident.decode(text) : text),
+	encode: Runtime.ident.encode,
+};
 
 export interface Lexer {
 	matchProperty(property: string, value: CSSTreeNode | string): MatchResult;

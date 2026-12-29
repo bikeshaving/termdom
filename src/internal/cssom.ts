@@ -208,7 +208,7 @@ import {
 	type internals,
 	type Slots,
 } from "./slots.ts";
-import {splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";
+import {copyString, splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";
 import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
 import {
 	ELEMENT_NODE,
@@ -2768,10 +2768,11 @@ function getPassedValues(
 		token = {id: ++nextPassedId, signature: null, base};
 	} else {
 		const names = getDeclaredInheritedNames(slots);
-		let declared = "";
+		let written = "";
 		for (const name of names) {
-			declared += `\0${name}=${slots.baseValue(name)}`;
+			written += `\0${name}=${slots.baseValue(name)}`;
 		}
+		const declared = copyString(written);
 		if (scope !== null && isShadowRoot(scope)) {
 			token = {id: ++nextPassedId, signature: declared, base};
 		} else if (names.length === 0 && base !== null) {
