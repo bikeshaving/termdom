@@ -2846,6 +2846,18 @@ function getResolvedValues(
 	return cascade.getStyleKey(element) === null ? null : values;
 }
 
+// Whether a rule or the inline style declares a custom property. One that
+// doesn't has its parent's, in its parent's map.
+function declaresCustom(
+	element: Element,
+	rules: readonly CascadedRule[],
+): boolean {
+	const declares = (block: CSSValues.DeclarationBlock): boolean =>
+		Object.keys(block.declarations).some((name) => name.startsWith("--"));
+	return rules.some((rule) => declares(rule.block)) ||
+		declares(readInlineBlock(element));
+}
+
 function getSharedResolved(
 	cascade: Cascade,
 	element: Element,
@@ -2929,6 +2941,12 @@ function getSharedResolved(
 		shared = new ResolvedValues(placedProperties.length);
 		shared.key = key;
 		shared.under = under;
+		if (parent !== null && !declaresCustom(element, rules)) {
+			const above = getResolvedValues(cascade, parent);
+			if (above !== null) {
+				shared.custom = above.custom ??= new Map();
+			}
+		}
 		table.set(key, shared);
 	}
 	return shared;
@@ -3170,7 +3188,14 @@ defineSteps(ComputedStyleDeclaration, {
 		if (value === undefined) {
 			const cuts = substitutionCuts;
 			value = resolveBaseValue(this, property);
-			if (cuts === substitutionCuts) {
+			// A custom property's map can be an ancestor's too, so a value that is
+			// changing in a transition is kept out of it.
+			if (
+				cuts === substitutionCuts &&
+				(place !== undefined ||
+					!property.startsWith("--") ||
+					!this.cascade?.activeTransitions.size)
+			) {
 				values.set(property, value);
 			}
 		}

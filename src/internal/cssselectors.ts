@@ -774,7 +774,18 @@ function compileList(
 	if (compiled.length === 0) {
 		throw new SelectorError("a selector list selects something");
 	}
-	return {list: compiled};
+	return {list: fitToLength(compiled)};
+}
+
+const NONE: never[] = [];
+if (import.meta.litest) {
+	Object.freeze(NONE);
+}
+
+// A list grown by push keeps room for more than most of a selector's lists
+// ever hold, and most hold nothing.
+function fitToLength<T>(list: T[]): T[] {
+	return list.length === 0 ? NONE : list.slice();
 }
 
 function createCompound(): CompiledCompound {
@@ -904,8 +915,8 @@ function compileComplex(
 		);
 	const after = pseudoElement?.after ?? null;
 	return {
-		compounds,
-		combinators,
+		compounds: fitToLength(compounds),
+		combinators: fitToLength(combinators),
 		specificity: getSpecificity(selector),
 		pseudoElement,
 		host: (after === null ? compounds : [...compounds, after]).some(
@@ -1059,6 +1070,12 @@ function compileCompound(
 	) {
 		compound.tests.push((element) => getNamespace(element) === declared);
 	}
+	compound.tests = fitToLength(compound.tests);
+	compound.originTests = fitToLength(compound.originTests);
+	compound.ids = fitToLength(compound.ids);
+	compound.classes = fitToLength(compound.classes);
+	compound.attributes = fitToLength(compound.attributes);
+	compound.pseudoClasses = fitToLength(compound.pseudoClasses);
 	return compound;
 }
 
@@ -2812,27 +2829,25 @@ export function getAskedPlaces(
 	return places;
 }
 
-const NONE: never[] = [];
 const NO_NAMES: NamesRead = {names: NONE, tested: NONE};
 
 // Most of a compound's lists are empty, and a sheet has thousands of
 // compounds.
-function shareEmpty(places: SiblingPlaces): SiblingPlaces {
-	const share = <T>(list: T[]): T[] => list.length === 0 ? NONE : list;
+function fitPlaces(places: SiblingPlaces): SiblingPlaces {
 	const shareNames = (read: NamesRead): NamesRead =>
 		read.names.length === 0 && read.tested.length === 0 ? NO_NAMES : read;
 	return {
 		...places,
-		self: share(places.self),
-		beyond: share(places.beyond),
-		kept: share(places.kept),
-		outside: share(places.outside),
-		away: share(places.away),
-		held: share(places.held),
-		reads: share(places.reads),
-		others: share(places.others),
-		names: share(places.names),
-		tested: share(places.tested),
+		self: fitToLength(places.self),
+		beyond: fitToLength(places.beyond),
+		kept: fitToLength(places.kept),
+		outside: fitToLength(places.outside),
+		away: fitToLength(places.away),
+		held: fitToLength(places.held),
+		reads: fitToLength(places.reads),
+		others: fitToLength(places.others),
+		names: fitToLength(places.names),
+		tested: fitToLength(places.tested),
 		anchors: shareNames(places.anchors),
 		counted: shareNames(places.counted),
 	};
@@ -2841,7 +2856,7 @@ function shareEmpty(places: SiblingPlaces): SiblingPlaces {
 // Shared by every caller, which copies it to add to it.
 export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	if (compound.siblingPlaces === undefined) {
-		compound.siblingPlaces = shareEmpty(computeSiblingPlaces(compound));
+		compound.siblingPlaces = fitPlaces(computeSiblingPlaces(compound));
 		if (import.meta.litest) {
 			const freeze = (value: object): void => {
 				for (const each of Object.values(value)) {
