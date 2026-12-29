@@ -222,6 +222,7 @@ import {
 } from "./slots.ts";
 import {
 	ASCII_WHITESPACE,
+	copyString,
 	getNextGraphemeBoundary,
 	getPreviousGraphemeBoundary,
 	splitOnASCIIWhitespace,
@@ -28401,10 +28402,33 @@ function resolveRope(value: string): string {
 	return value;
 }
 
+const MIN_COPIED_SOURCE = 4096;
+const MAX_SHARED_VALUE = 256;
+
 // The return type is parse5's structural TreeAdapter, spelled by the object.
 // eslint-disable-next-line @b9g/explicit-declaration-return-type
-function createTreeAdapter(document: Document | null) {
+function createTreeAdapter(document: Document | null, source: string) {
 	let target = document;
+	// parse5 cuts attributes and text out of the source, and a piece cut from
+	// a string can keep all of it in memory. What is kept is copied, and equal
+	// values share a copy. A short source is not worth the copying.
+	const copies = source.length < MIN_COPIED_SOURCE
+		? null
+		: new Map<string, string>();
+	const keep = (value: string): string => {
+		if (copies === null) {
+			return resolveRope(value);
+		}
+		if (value.length > MAX_SHARED_VALUE) {
+			return copyString(value);
+		}
+		let copy = copies.get(value);
+		if (copy === undefined) {
+			copy = copyString(value);
+			copies.set(copy, copy);
+		}
+		return copy;
+	};
 	// The text nodes the parse appended to, resolved when it finishes rather
 	// than after every piece, which would copy the text again each time.
 	const extended = new Set<CharacterData>();
@@ -28442,12 +28466,12 @@ function createTreeAdapter(document: Document | null) {
 		},
 		createCommentNode(data: string): Comment {
 			return (target as Document).createComment(
-				resolveRope(data),
+				keep(data),
 			) as unknown as Comment;
 		},
 		createTextNode(value: string): Text {
 			return (target as Document).createTextNode(
-				resolveRope(value),
+				keep(value),
 			) as unknown as Text;
 		},
 		appendChild(parentNode: Node, newNode: Node): void {
@@ -28505,10 +28529,7 @@ function createTreeAdapter(document: Document | null) {
 				extended.add(last as CharacterData);
 				return;
 			}
-			adapter.appendChild(
-				parentNode,
-				(target as Document).createTextNode(text) as unknown as Text,
-			);
+			adapter.appendChild(parentNode, adapter.createTextNode(text));
 		},
 		insertTextBefore(
 			parentNode: Node,
@@ -28523,7 +28544,7 @@ function createTreeAdapter(document: Document | null) {
 			}
 			adapter.insertBefore(
 				parentNode,
-				(target as Document).createTextNode(text) as unknown as Text,
+				adapter.createTextNode(text),
 				referenceNode,
 			);
 		},
@@ -28537,19 +28558,14 @@ function createTreeAdapter(document: Document | null) {
 				}
 				appendAttribute(
 					recipient,
-					new Attribute(
-						namespace,
-						prefix,
-						localName,
-						resolveRope(attribute.value),
-					),
+					new Attribute(namespace, prefix, localName, keep(attribute.value)),
 				);
 			}
 		},
 		// Not part of parse5's interface. Called after parse5 returns.
 		finishParse(): void {
 			for (const text of extended) {
-				resolveRope(_(text).data);
+				_(text).data = keep(_(text).data);
 			}
 			extended.clear();
 		},
@@ -28743,7 +28759,7 @@ export function parseHTMLDocument(
 	registry: CustomElementRegistry | null = null,
 	scripting = false,
 ): Document {
-	const adapter = createTreeAdapter(null);
+	const adapter = createTreeAdapter(null, html);
 	const outerRegistry = parseRegistry;
 	parseRegistry = registry;
 	let document: Document;
@@ -28776,7 +28792,7 @@ function parseHTMLFragment(
 ): DocumentFragment {
 	const contextSlots = _(context);
 	const document = contextSlots.document;
-	const adapter = createTreeAdapter(document);
+	const adapter = createTreeAdapter(document, markup);
 	const outerRegistry = parseRegistry;
 	parseRegistry = contextSlots.registry;
 	let parsed: DocumentFragment;
