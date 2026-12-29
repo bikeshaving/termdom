@@ -392,12 +392,14 @@ const INDEFINITE = 0;
 const DEFINITE = 1;
 const SHRINK_TO_FIT = 2;
 
+const MIN_POOL = 256;
+
 // The cached results of every node of one document, in one array. Blocks
-// are taken from the end. When the array fills, it doubles, unless half of
-// it is known to be dead or it has grown well past what was live when it
-// was last compacted. Then the blocks of the nodes the document can still
-// reach are copied into a fresh one, which drops the blocks of nodes that
-// are gone or outgrew theirs. A node the walk misses loses its results,
+// are taken from the end. When the array fills, it grows by half, unless a
+// quarter of it is known to be dead or it has grown well past what was live
+// when it was last compacted. Then the blocks of the nodes the document can
+// still reach are copied into a fresh one, which drops the blocks of nodes
+// that are gone or outgrew theirs. A node the walk misses loses its results,
 // which costs a measurement and never a wrong answer.
 export class CachePool {
 	data: Float64Array;
@@ -408,7 +410,7 @@ export class CachePool {
 	liveNodes: (() => Iterable<LayoutNode>) | null;
 
 	constructor(liveNodes: (() => Iterable<LayoutNode>) | null = null) {
-		this.data = new Float64Array(ENTRY * 256);
+		this.data = new Float64Array(ENTRY * MIN_POOL);
 		this.used = 0;
 		this.dead = 0;
 		this.live = 0;
@@ -441,7 +443,7 @@ function compactPool(pool: CachePool, needed: number): void {
 			entries += node.cacheCapacity;
 		}
 	}
-	const capacity = Math.max(old.length / ENTRY, 2 * (entries + needed));
+	const capacity = Math.max(MIN_POOL, Math.ceil(1.5 * (entries + needed)));
 	const data = new Float64Array(capacity * ENTRY);
 	let used = 0;
 	for (const node of live) {
@@ -463,13 +465,11 @@ function compactPool(pool: CachePool, needed: number): void {
 }
 
 function growPool(pool: CachePool, needed: number): void {
-	if (pool.dead * 2 >= pool.used || pool.used > 4 * pool.live + 1024) {
+	if (pool.dead * 4 >= pool.used || pool.used > 2 * pool.live + 1024) {
 		compactPool(pool, needed);
 		return;
 	}
-	const grown = new Float64Array(
-		Math.max(pool.data.length * 2, (pool.used + needed) * ENTRY),
-	);
+	const grown = new Float64Array(ENTRY * Math.ceil(1.5 * (pool.used + needed)));
 	grown.set(pool.data);
 	pool.data = grown;
 }
