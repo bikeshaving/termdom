@@ -7,7 +7,8 @@
  * built from the features those caches cover, and after every change
  * compares the screen and every element's rect with a fresh render of
  * the page's markup. Cells are 7 by 15 pixels, so lengths in pixels
- * fall on fractions of a cell.
+ * fall on fractions of a cell. These are the changes that once found a
+ * bug. The incremental-*.test.ts files run each page's random seeds.
  */
 import {expect, test} from "@b9g/libuild/test";
 
@@ -22,16 +23,6 @@ import {
 import {nextFrame} from "./test-utils.ts";
 
 const [LAYOUT, FLOW] = PAGES;
-
-for (const page of PAGES) {
-	for (let seed = 1; seed <= 24; seed++) {
-		test(`seeded changes to the ${page.name} page render as a fresh page does: seed ${seed}`, async () => {
-			expect(await firstMismatch(page, await record(page, seed, 12))).toBe(
-				null,
-			);
-		});
-	}
-}
 
 // Seeds that once found a bug, run as long as they did then: a grid cell
 // rounded again from rounded values (1012, 1066, 1093), restyles inside
