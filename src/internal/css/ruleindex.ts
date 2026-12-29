@@ -25,7 +25,6 @@ import {
 	type ReadPlace,
 } from "../cssselectors.ts";
 import {getClassTokens, getShadowRoot, isDocumentElement} from "../dom.ts";
-import {createInvariantError} from "../litest.ts";
 import {toASCIILowercase} from "../text.ts";
 import {getAttributeList, getLocalName} from "../tree.ts";
 
@@ -53,7 +52,7 @@ export function isOfSlotted(rule: ParsedCSSRule): boolean {
 // Whether the rule uses `:host`, which matches outside the stylesheet's own
 // tree. `::slotted()` does too, but isOfSlotted checks for that.
 export function reachesHost(rule: ParsedCSSRule): boolean {
-	return rule.scope !== undefined && getComplex(rule).host;
+	return rule.inTree && getComplex(rule).host;
 }
 
 function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
@@ -76,39 +75,27 @@ function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
 	}
 }
 
-// Returns the index of a tree's rules. Trees that hold the same sheets share
-// one if possible.
+export function getScopedRule(
+	tree: TreeRules,
+	rule: ParsedCSSRule,
+): ParsedCSSRule {
+	let scoped = tree.scoped.get(rule);
+	if (scoped === undefined) {
+		tree.scoped.set(rule, (scoped = {...rule, scope: tree.root}));
+	}
+	return scoped;
+}
+
+// Returns the index of a tree's rules, which trees with the same sheets share.
 function getTreeFiling(tree: TreeRules, quirks: boolean): TreeFiling {
-	if (tree.filing !== undefined && tree.filing.quirks === quirks) {
-		return tree.filing;
+	const {kept} = tree;
+	if (kept.filing === undefined || kept.filing.quirks !== quirks) {
+		const buckets = createRuleBuckets();
+		const ancestorBits = kept.rules.map((rule, position) =>
+			fileRule(buckets, quirks, position, rule));
+		kept.filing = {id: tree.serial, buckets, ancestorBits, quirks};
 	}
-	const kept = tree.sorted ? tree.kept : undefined;
-	const shared = kept?.filed;
-	if (shared !== undefined && shared.quirks === quirks) {
-		if (import.meta.litest) {
-			const buckets = createRuleBuckets();
-			const bits = tree.rules.map((rule, position) =>
-				fileRule(buckets, quirks, position, rule));
-			const spell = (filed: RuleBuckets): string =>
-				JSON.stringify(filed, (_, value: unknown) =>
-					value instanceof Map ? [...value] : value);
-			if (
-				spell(buckets) !== spell(shared.buckets) ||
-				bits.some((bits, at) => bits !== shared.ancestorBits[at])
-			) {
-				throw createInvariantError("A tree's shared filing is not its own");
-			}
-		}
-		return (tree.filing = shared);
-	}
-	const buckets = createRuleBuckets();
-	const ancestorBits = tree.rules.map((rule, position) =>
-		fileRule(buckets, quirks, position, rule));
-	tree.filing = {id: tree.serial, buckets, ancestorBits, quirks};
-	if (kept !== undefined && kept.filed === undefined) {
-		kept.filed = tree.filing;
-	}
-	return tree.filing;
+	return kept.filing;
 }
 
 // Compares two rules in cascade order: origin (UA rules before author rules),
@@ -126,8 +113,8 @@ export function compareRules(a: ParsedCSSRule, b: ParsedCSSRule): number {
 	if (getComplex(a).specificity !== getComplex(b).specificity) {
 		return getComplex(a).specificity - getComplex(b).specificity;
 	}
-	if ((a.scope === undefined) !== (b.scope === undefined)) {
-		return a.scope === undefined ? -1 : 1;
+	if (a.inTree !== b.inTree) {
+		return a.inTree ? 1 : -1;
 	}
 	return 0;
 }
@@ -566,7 +553,7 @@ export function getCandidateRules(
 	for (let at = 0; at < filed.length; at++) {
 		const buckets = filed[at];
 		if (at > 0) {
-			shape += `@${trees[at - 1].filing!.id} `;
+			shape += `@${trees[at - 1].kept.filing!.id} `;
 		}
 		if (element !== null) {
 			shape += getCandidateKey(element, quirks, buckets.keyed);
@@ -588,7 +575,7 @@ export function getCandidateRules(
 		return candidates;
 	}
 	const lists = (list: number): readonly ParsedCSSRule[] =>
-		list === 0 ? index.rules : trees[list - 1].rules;
+		list === 0 ? index.rules : trees[list - 1].kept.rules;
 	let order = trees.length === 0 ? undefined : index.orders.get(shape);
 	if (order === undefined) {
 		const drawn: number[] = [];
@@ -648,10 +635,11 @@ export function getCandidateRules(
 	for (let at = 0; at < order.positions.length; at++) {
 		const list = order.lists[at];
 		const position = order.positions[at];
-		rules[at] = lists(list)[position];
+		const rule = lists(list)[position];
+		rules[at] = list === 0 ? rule : getScopedRule(trees[list - 1], rule);
 		ancestorBits[at] = list === 0
 			? index.ancestorBits[position]
-			: trees[list - 1].filing!.ancestorBits[position];
+			: trees[list - 1].kept.filing!.ancestorBits[position];
 	}
 	candidates = {rules, ancestorBits};
 	narrowings.set(rules, order);
