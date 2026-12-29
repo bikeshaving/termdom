@@ -1019,7 +1019,7 @@ function readPseudoGroup<T extends object>(
 	}
 	let value = slots.resolved.getGroup(group);
 	if (value === undefined) {
-		value = readUnsharedGroup(element, group);
+		value = readSharedGroup(element, group);
 		slots.resolved.setGroup(group, value);
 	}
 	return value;
@@ -2821,15 +2821,15 @@ function getDeclaredInheritedNames(
 const resetInheritors = new WeakMap<object, boolean>();
 
 function inheritsReset(
-	element: Element,
 	rules: readonly CascadedRule[],
+	inline: CSSValues.DeclarationBlock,
 ): boolean {
 	for (let index = 0; index < rules.length; index++) {
 		if (blockInheritsReset(rules[index].block)) {
 			return true;
 		}
 	}
-	return blockInheritsReset(readInlineBlock(element));
+	return blockInheritsReset(inline);
 }
 
 function blockInheritsReset(
@@ -2898,13 +2898,12 @@ function getResolvedValues(
 // Whether a rule or the inline style declares a custom property. One that
 // doesn't has its parent's, in its parent's map.
 function declaresCustom(
-	element: Element,
 	rules: readonly CascadedRule[],
+	inline: CSSValues.DeclarationBlock,
 ): boolean {
 	const declares = (block: CSSValues.DeclarationBlock): boolean =>
 		Object.keys(block.declarations).some((name) => name.startsWith("--"));
-	return rules.some((rule) => declares(rule.block)) ||
-		declares(readInlineBlock(element));
+	return rules.some((rule) => declares(rule.block)) || declares(inline);
 }
 
 function getSharedResolved(
@@ -2915,16 +2914,11 @@ function getSharedResolved(
 	if (!isShareable(element)) {
 		return new ResolvedValues(placedProperties.length);
 	}
-	let key = getLocalName(element);
-	// An index loop, because a frozen array's iterator deoptimizes each time a
-	// loop over it ends.
-	for (let index = 0; index < rules.length; index++) {
-		const id = getRuleId(rules[index]);
-		if (id === -1) {
-			return new ResolvedValues(placedProperties.length);
-		}
-		key += `,${id}`;
+	const ids = getRulesKey(rules);
+	if (ids === null) {
+		return new ResolvedValues(placedProperties.length);
 	}
+	let key = getLocalName(element) + ids;
 	for (let index = 0; index < KEYED_ATTRIBUTES.length; index++) {
 		const name = KEYED_ATTRIBUTES[index];
 		const value = getAttributeValue(element, name);
@@ -2932,7 +2926,59 @@ function getSharedResolved(
 			key += `\0${name}=${value}`;
 		}
 	}
-	const parent = flatParentElement(element);
+	return findSharedResolved(
+		cascade,
+		flatParentElement(element),
+		element.parentNode,
+		key,
+		rules,
+		readInlineBlock(element),
+	);
+}
+
+// The pseudo-elements of two elements share values if they match the same
+// rules and their elements pass down the same values.
+function getSharedPseudoResolved(
+	slots: Slots<PseudoStyleDeclaration>,
+): ResolvedValues {
+	const ids = getRulesKey(slots.cssRules);
+	return ids === null
+		? new ResolvedValues(placedProperties.length)
+		: findSharedResolved(
+			slots.cascade,
+			slots.element,
+			null,
+			slots.pseudoElement + ids,
+			slots.cssRules,
+			EMPTY_DECLARATIONS,
+		);
+}
+
+// Returns null if an element that matches the rules can't share its values.
+function getRulesKey(rules: readonly CascadedRule[]): string | null {
+	let key = "";
+	// An index loop, because a frozen array's iterator deoptimizes each time a
+	// loop over it ends.
+	for (let index = 0; index < rules.length; index++) {
+		const id = getRuleId(rules[index]);
+		if (id === -1) {
+			return null;
+		}
+		key += `,${id}`;
+	}
+	return key;
+}
+
+// Finds or makes the values filed under what `parent` passes down. `scope` is
+// the node that holds the element, if it has one.
+function findSharedResolved(
+	cascade: Cascade,
+	parent: Element | null,
+	scope: Node | null,
+	key: string,
+	rules: readonly CascadedRule[],
+	inline: CSSValues.DeclarationBlock,
+): ResolvedValues {
 	let table: Map<string, ResolvedValues>;
 	let under: PassedToken | ResolvedValues = ROOT_TOKEN;
 	if (parent === null) {
@@ -2948,7 +2994,7 @@ function getSharedResolved(
 		// An element that inherits a normally non-inherited property reads more
 		// of its parent than the parent passes down, so its table is filed under
 		// the parent's own values.
-		const passed = inheritsReset(element, rules)
+		const passed = inheritsReset(rules, inline)
 			? parentValues
 			: getPassedValues(cascade, parent, parentValues);
 		if (passed === null) {
@@ -2966,7 +3012,6 @@ function getSharedResolved(
 		}
 		// The top of a shadow tree stores its tables on the tree so they are
 		// freed with it, since the host's values outlive the tree.
-		const scope = element.parentNode;
 		if (scope !== null && isShadowRoot(scope)) {
 			let byParent = treeTables.get(scope);
 			if (byParent === undefined) {
@@ -2990,7 +3035,7 @@ function getSharedResolved(
 		shared = new ResolvedValues(placedProperties.length);
 		shared.key = key;
 		shared.under = under;
-		if (parent !== null && !declaresCustom(element, rules)) {
+		if (parent !== null && !declaresCustom(rules, inline)) {
 			const above = getResolvedValues(cascade, parent);
 			if (above !== null) {
 				shared.custom = above.custom ??= new Map();
@@ -3237,40 +3282,8 @@ defineSteps(ComputedStyleDeclaration, {
 		return value;
 	},
 
-	// Returns the cascade's value before any running transition overrides it
-	// (the after-change style). Interpolated values change every frame and must
-	// never be memoized here.
 	baseValue(property: string): string {
-		const place = propertyPlaces.get(property);
-		const own = (place === undefined || OWN_PLACES === -1
-			? isOwnProperty(property)
-			: place < OWN_PLACES)
-			? this.own
-			: null;
-		const values = this.resolved;
-		let value: string | undefined;
-		if (own !== null) {
-			value = own.get(property);
-		} else if (place === undefined) {
-			value = values.custom?.get(property);
-		} else {
-			value = values.values[place];
-		}
-		if (value === undefined) {
-			const cuts = substitutionCuts;
-			value = resolveBaseValue(this, property);
-			// A custom property's map can be an ancestor's too, so a value that is
-			// changing in a transition is kept out of it.
-			if (
-				cuts === substitutionCuts &&
-				(place !== undefined ||
-					!property.startsWith("--") ||
-					!this.cascade?.activeTransitions.size)
-			) {
-				(own ?? values).set(property, value);
-			}
-		}
-		return value;
+		return readBaseValue(this, property);
 	},
 
 	// Resolves the declaration again. Reads call this only when the declaration
@@ -4095,15 +4108,25 @@ export function getWhiteSpace(element: Element): string {
  * content as lines. Everything else reads the blockified computed display.
  */
 export function getDeclaredDisplay(element: Element): string {
-	const document = getOwnerDocument(element);
+	const host = getPseudoHost(element);
+	const document = getOwnerDocument(host ?? element);
 	const cascade = document ? documentCascades.get(document) : undefined;
-	if (getPseudoHost(element) !== null || cascade === undefined) {
+	if (cascade === undefined) {
 		return getComputedValue(element, "display");
 	}
-	return readDeclaredDisplay(computedSlotsFor(cascade, element));
+	if (host === null) {
+		return readDeclaredDisplay(computedSlotsFor(cascade, element));
+	}
+	const slots = _(
+		getPseudoDeclaration(cascade, host, getPseudoName(element) as string),
+	);
+	if (!isCurrent(slots)) {
+		slots.syncResolved();
+	}
+	return readDeclaredDisplay(slots);
 }
 
-function readDeclaredDisplay(slots: Slots<ComputedStyleDeclaration>): string {
+function readDeclaredDisplay(slots: Slots<StyleDeclaration>): string {
 	return slots.own.declaredDisplay ??= CSSValues.getComputedEntry(
 		"display",
 		resolveCascadedValue(getOwner(slots), "display") ||
@@ -4616,6 +4639,7 @@ function getCustomNames(computed: ComputedStyleDeclaration): string[] {
 interface PseudoStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	cssRules: CascadedRule[];
 	resolved: ResolvedValues;
+	own: OwnValues;
 	// The originating element.
 	element: Element;
 	pseudoElement: string;
@@ -4642,7 +4666,8 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	) {
 		super();
 		const slots = _(this);
-		slots.resolved = new ResolvedValues();
+		slots.resolved = UNRESOLVED;
+		slots.own = new OwnValues();
 		slots.boxView = null;
 		slots.cssRules = cssRules;
 		slots.element = element;
@@ -4650,6 +4675,7 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		slots.cascade = cascade;
 		slots.era = cascade.era;
 		slots.inlineBlock = null;
+		slots.resolved = getSharedPseudoResolved(slots);
 	}
 
 	override get length(): number {
@@ -4720,24 +4746,16 @@ defineSteps(PseudoStyleDeclaration, {
 			cascade,
 			element,
 			pseudoElement,
-			null,
+			slots.own,
 			slots.resolved,
 		);
-		slots.resolved = new ResolvedValues();
+		slots.resolved = getSharedPseudoResolved(slots);
+		slots.own = new OwnValues();
 		processTransitionStyle(cascade, element, slots, pseudoElement);
 	},
 
-	// Returns the cascade's value, without any transition override.
 	baseValue(property: string): string {
-		let value = this.resolved.get(property);
-		if (value === undefined) {
-			const cuts = substitutionCuts;
-			value = resolveBaseValue(this, property);
-			if (cuts === substitutionCuts) {
-				this.resolved.set(property, value);
-			}
-		}
-		return value;
+		return readBaseValue(this, property);
 	},
 
 	// Measured from the pseudo-element's node, created by the composition pass,
@@ -4987,6 +5005,45 @@ function getListMarker(listItem: Element, listParent: Element): string {
 	}
 
 	return "";
+}
+
+// Returns the cascade's value before any running transition overrides it
+// (the after-change style). Interpolated values change every frame and must
+// never be memoized here.
+function readBaseValue(
+	slots: Slots<StyleDeclaration>,
+	property: string,
+): string {
+	const place = propertyPlaces.get(property);
+	const own = (place === undefined || OWN_PLACES === -1
+		? isOwnProperty(property)
+		: place < OWN_PLACES)
+		? slots.own
+		: null;
+	const values = slots.resolved;
+	let value: string | undefined;
+	if (own !== null) {
+		value = own.get(property);
+	} else if (place === undefined) {
+		value = values.custom?.get(property);
+	} else {
+		value = values.values[place];
+	}
+	if (value === undefined) {
+		const cuts = substitutionCuts;
+		value = resolveBaseValue(slots, property);
+		// A custom property's map can be an ancestor's too, so a value that is
+		// changing in a transition is kept out of it.
+		if (
+			cuts === substitutionCuts &&
+			(place !== undefined ||
+				!property.startsWith("--") ||
+				!slots.cascade?.activeTransitions.size)
+		) {
+			(own ?? values).set(property, value);
+		}
+	}
+	return value;
 }
 
 // Resolves a value that isn't memoized. This is separate from the lookup,
@@ -9132,7 +9189,7 @@ function getPseudoDeclaration(
 				cascade,
 				element,
 				pseudoElement,
-				null,
+				_(dropped).own,
 				_(dropped).resolved,
 			);
 			break;
@@ -12298,7 +12355,7 @@ function dropPseudoStyles(cascade: Cascade, element: Element): boolean {
 			cascade,
 			element,
 			slots.pseudoElement,
-			null,
+			slots.own,
 			slots.resolved,
 		);
 	}
