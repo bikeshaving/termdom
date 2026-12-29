@@ -1382,8 +1382,8 @@ function computePaintExtents(
 	fixed = false,
 	frame = node,
 ): Extent {
-	const top = originTop + node.snapped.top;
-	const left = originLeft + node.snapped.left;
+	const top = originTop + node.snappedTop;
+	const left = originLeft + node.snappedLeft;
 	let extent = getStoredExtent(node);
 	// A box rounding left alone, with nothing under it laid out again, keeps
 	// its record while it holds its place and size, though its parent was
@@ -1526,12 +1526,12 @@ function computePaintExtents(
 						? null
 						: Math.max(
 							scrollRight,
-							child.snapped.left + childExtent.overflowRight,
+							child.snappedLeft + childExtent.overflowRight,
 						);
 			}
 			scrollBottom = Math.max(
 				scrollBottom,
-				child.snapped.top + childExtent.overflowBottom,
+				child.snappedTop + childExtent.overflowBottom,
 			);
 		}
 		if (
@@ -1551,8 +1551,8 @@ function computePaintExtents(
 			child.style.displayType !== "none" &&
 			child.style.positionType !== "fixed"
 		) {
-			right = Math.max(right, child.snapped.left + childExtent.overflowRight);
-			bottom = Math.max(bottom, child.snapped.top + childExtent.overflowBottom);
+			right = Math.max(right, child.snappedLeft + childExtent.overflowRight);
+			bottom = Math.max(bottom, child.snappedTop + childExtent.overflowBottom);
 		}
 	}
 	node.movedSinceExtents = false;
@@ -5973,7 +5973,7 @@ function getLineInTree(
 				child.result.paddingTop
 			: getLineInTree(layout, child, first);
 		if (line !== null) {
-			return child.snapped.top + line;
+			return child.snappedTop + line;
 		}
 	}
 	return null;
@@ -6226,8 +6226,8 @@ function getStickyShift(
 	let scroller: LayoutNode | null = null;
 	let current = node;
 	for (; current.parent !== null; current = current.parent) {
-		x += current.snapped.left;
-		y += current.snapped.top;
+		x += current.snappedLeft;
+		y += current.snappedTop;
 		if (current !== node && current.style.positionType === "sticky") {
 			const shift = getStickyShift(layout, current);
 			x += shift.x;
@@ -6291,7 +6291,7 @@ function getStickyShift(
 		// scrollY is CSS pixels: a whole number of rows, each a cell tall.
 		const window = layout.window;
 		portTop = window.scrollY / getCellSize(window.document).height;
-		portWidth = layout.initialBlock.snapped.width;
+		portWidth = layout.initialBlock.snappedWidth;
 		portHeight = layout.initialBlock.style.height.value;
 	} else {
 		const element = scroller.owner as Element;
@@ -6299,27 +6299,26 @@ function getStickyShift(
 		portLeft = (box.borderLeftWidth || 0) + getScrollOffset(element, "left");
 		portTop = (box.borderTopWidth || 0) + getScrollOffset(element, "top");
 		portWidth =
-			scroller.snapped.width -
+			scroller.snappedWidth -
 			(box.borderLeftWidth || 0) -
 			(box.borderRightWidth || 0);
 		portHeight =
-			scroller.snapped.height -
+			scroller.snappedHeight -
 			(box.borderTopWidth || 0) -
 			(box.borderBottomWidth || 0);
 	}
 	// The box the sticky one flows in bounds the shift: its content box,
 	// or everything it scrolls when it is the scroller itself.
-	const parentX = x - node.snapped.left;
-	const parentY = y - node.snapped.top;
+	const parentX = x - node.snappedLeft;
+	const parentY = y - node.snappedTop;
 	const owner = parent.owner as Node | undefined;
 	const edges = owner && getNodeType(owner) === owner.ELEMENT_NODE
 		? getBoxModel(owner as Element)
 		: null;
 	let left = parentX + (edges?.borderLeftWidth || 0);
 	let top = parentY + (edges?.borderTopWidth || 0);
-	let right = parentX + parent.snapped.width - (edges?.borderRightWidth || 0);
-	let bottom =
-		parentY + parent.snapped.height - (edges?.borderBottomWidth || 0);
+	let right = parentX + parent.snappedWidth - (edges?.borderRightWidth || 0);
+	let bottom = parentY + parent.snappedHeight - (edges?.borderBottomWidth || 0);
 	const scrolled = parent === scroller
 		? layout.getScrollExtent(owner as Element)
 		: null;
@@ -6335,7 +6334,7 @@ function getStickyShift(
 	return {
 		x: stickyShiftAlong(
 			x,
-			node.snapped.width,
+			node.snappedWidth,
 			portLeft,
 			portWidth,
 			left,
@@ -6345,7 +6344,7 @@ function getStickyShift(
 		),
 		y: stickyShiftAlong(
 			y,
-			node.snapped.height,
+			node.snappedHeight,
 			portTop,
 			portHeight,
 			top,
@@ -6452,9 +6451,8 @@ function getAbsolutePosition(
 		current;
 		current = current.parent
 	) {
-		const place = solving ? current.result : current.snapped;
-		x += place.left;
-		y += place.top;
+		x += solving ? current.result.left : current.snappedLeft;
+		y += solving ? current.result.top : current.snappedTop;
 	}
 	const shift = getScrollShift(layout, layoutNode, solving);
 	return {x: x + shift.x, y: y + shift.y};
@@ -12504,7 +12502,7 @@ function getDocumentContentHeight(engine: Layout): number {
 function getDocumentOverflowBottom(engine: Layout): number {
 	const root = engine.nodeMap.get(engine.rootElement);
 	const extent = root ? getStoredExtent(root) : undefined;
-	return extent ? Math.ceil(root!.snapped.top + extent.overflowBottom) : 0;
+	return extent ? Math.ceil(root!.snappedTop + extent.overflowBottom) : 0;
 }
 
 function measureScrollExtent(
@@ -12554,9 +12552,9 @@ function measureScrollExtent(
 					child.measure !== null &&
 						getMeasuredLines(layout, child) === undefined
 						? null
-						: Math.max(right, child.snapped.left + reach.overflowRight);
+						: Math.max(right, child.snappedLeft + reach.overflowRight);
 			}
-			bottom = Math.max(bottom, child.snapped.top + reach.overflowBottom);
+			bottom = Math.max(bottom, child.snappedTop + reach.overflowBottom);
 		}
 	}
 	const clientWidth = getComputedWidth(layoutNode) - border.left - border.right;

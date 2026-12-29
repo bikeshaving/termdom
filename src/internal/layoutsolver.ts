@@ -330,6 +330,16 @@ export interface Style {
 	aspectRatio: number;
 }
 
+interface GridTracks {
+	// Used track sizes in the implicit grid's order, which is what
+	// getComputedStyle reports for grid-template-*.
+	columns: number[];
+	rows: number[];
+	// How many of those tracks are before the explicit grid's first line.
+	columnOffset: number;
+	rowOffset: number;
+}
+
 interface LayoutResult {
 	left: number;
 	top: number;
@@ -348,15 +358,8 @@ interface LayoutResult {
 	// css-flexbox-1 §4.5, along the parent's main axis.
 	automaticMinimumSize: number;
 
-	// Used track sizes in the implicit grid's order, which is what
-	// getComputedStyle reports for grid-template-*. Null when not a grid
-	// container.
-	gridColumns: number[] | null;
-	gridRows: number[] | null;
-
-	// How many of those tracks are before the explicit grid's first line.
-	gridColumnOffset: number;
-	gridRowOffset: number;
+	// Null when not a grid container.
+	grid: GridTracks | null;
 
 	// The margins escaping the box's top and bottom edges, each stored as
 	// its largest positive and most negative member (css2 §8.3.1). The
@@ -891,7 +894,10 @@ export class LayoutNode {
 	// rounded. rawAbsoluteLeft sums result's left edges down from the root:
 	// the text in a box breaks against the columns it says the box is drawn
 	// across.
-	snapped: {left: number; top: number; width: number; height: number};
+	snappedLeft: number;
+	snappedTop: number;
+	snappedWidth: number;
+	snappedHeight: number;
 	rawAbsoluteLeft: number;
 	rawAbsoluteTop: number;
 	// Whether the last layout of a block laid out only its stale children
@@ -948,7 +954,10 @@ export class LayoutNode {
 		this.snapOriginLeft = NaN;
 		this.snapOriginTop = NaN;
 		this.movedSinceExtents = true;
-		this.snapped = {left: 0, top: 0, width: 0, height: 0};
+		this.snappedLeft = 0;
+		this.snappedTop = 0;
+		this.snappedWidth = 0;
+		this.snappedHeight = 0;
 		this.rawAbsoluteLeft = NaN;
 		this.rawAbsoluteTop = NaN;
 		this.measuredWidth = NaN;
@@ -1162,26 +1171,21 @@ export function getComputedGridTracks(
 	layoutNode: LayoutNode,
 	rows: boolean,
 ): {sizes: number[]; offset: number} | null {
-	const sizes = rows
-		? layoutNode.result.gridRows
-		: layoutNode.result.gridColumns;
-	if (!sizes) {
+	const {grid} = layoutNode.result;
+	if (grid === null) {
 		return null;
 	}
-	return {
-		sizes,
-		offset: rows
-			? layoutNode.result.gridRowOffset
-			: layoutNode.result.gridColumnOffset,
-	};
+	return rows
+		? {sizes: grid.rows, offset: grid.rowOffset}
+		: {sizes: grid.columns, offset: grid.columnOffset};
 }
 
 export function getComputedWidth(layoutNode: LayoutNode): number {
-	return layoutNode.snapped.width;
+	return layoutNode.snappedWidth;
 }
 
 export function getComputedHeight(layoutNode: LayoutNode): number {
-	return layoutNode.snapped.height;
+	return layoutNode.snappedHeight;
 }
 
 // The values and edge records nodes share. Most boxes have one of a few
@@ -1540,10 +1544,7 @@ function createResult(): LayoutResult {
 		paddingBottom: 0,
 		computedFlexBasis: NaN,
 		automaticMinimumSize: NaN,
-		gridColumns: null,
-		gridRows: null,
-		gridColumnOffset: 0,
-		gridRowOffset: 0,
+		grid: null,
 		collapseTopPositive: 0,
 		collapseTopNegative: 0,
 		collapseBottomPositive: 0,
@@ -6768,10 +6769,12 @@ function layoutGrid(
 
 	// Snapped by rounding the EDGES, as roundToGrid rounds the boxes, so the
 	// reported sizes tile the container.
-	node.result.gridColumns = snapTrackSizes(columnTracks, columnGap);
-	node.result.gridRows = snapTrackSizes(rowTracks, rowGap);
-	node.result.gridColumnOffset = -columnBase || 0;
-	node.result.gridRowOffset = -rowBase || 0;
+	node.result.grid = {
+		columns: snapTrackSizes(columnTracks, columnGap),
+		rows: snapTrackSizes(rowTracks, rowGap),
+		columnOffset: -columnBase || 0,
+		rowOffset: -rowBase || 0,
+	};
 
 	for (const item of items) {
 		const areaLeft = getLineStart(columnTracks, item.columnStart);
@@ -8887,8 +8890,7 @@ function layoutNodeImpl(
 
 	// A box that stopped being a grid container must stop reporting them.
 	if (node.style.displayType !== "grid") {
-		node.result.gridColumns = null;
-		node.result.gridRows = null;
+		node.result.grid = null;
 	}
 
 	if (node.style.displayType === "none") {
@@ -9041,17 +9043,17 @@ function roundToGrid(
 	const isText = node.measure !== null && node.measuresText;
 
 	// Whole cells, held as small integers so V8 keeps them unboxed in every
-	// node's snapped box and in the extents made from it.
-	node.snapped.left = toCells(
+	// node and in the extents made from it.
+	node.snappedLeft = toCells(
 		roundValue(absLeft, false) - roundValue(parentLeft, false),
 	);
-	node.snapped.top = toCells(
+	node.snappedTop = toCells(
 		roundValue(absTop, false) - roundValue(parentTop, false),
 	);
-	node.snapped.width = toCells(
+	node.snappedWidth = toCells(
 		roundValue(absLeft + width, isText) - roundValue(absLeft, isText),
 	);
-	node.snapped.height = toCells(
+	node.snappedHeight = toCells(
 		roundValue(absTop + height, isText) - roundValue(absTop, isText),
 	);
 

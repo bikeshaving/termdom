@@ -1670,8 +1670,8 @@ function paintNodes(
 		const child = children[index];
 		const owner = child.owner as Node | null;
 		const childOrigin = {
-			x: origin.x + child.snapped.left,
-			y: origin.y + child.snapped.top,
+			x: origin.x + child.snappedLeft,
+			y: origin.y + child.snappedTop,
 		};
 		// An anonymous table paints nothing of its own, only its parts.
 		if (owner === null) {
