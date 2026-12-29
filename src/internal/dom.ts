@@ -2218,7 +2218,7 @@ export interface NodeSlots extends EventTargetSlots {
 	next: Slots<Node> | null;
 	document: Document;
 	childNodes: NodeList | null;
-	liveLists: Set<LiveList> | null;
+	liveLists: LiveList[] | null;
 	serial: number;
 	// What nodeType reports, read here by the engine's hot paths.
 	nodeType: number;

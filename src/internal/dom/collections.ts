@@ -45,9 +45,9 @@ function registerLiveList(collection: LiveList, owner: Node): void {
 	_(ownerSlots.document).extra.heldLists = true;
 	const held = ownerSlots.liveLists;
 	if (held === null) {
-		ownerSlots.liveLists = new Set([collection]);
+		ownerSlots.liveLists = [collection];
 	} else {
-		held.add(collection);
+		held.push(collection);
 	}
 }
 
