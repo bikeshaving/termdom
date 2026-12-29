@@ -343,8 +343,7 @@ function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 	return tags;
 }
 
-// The keys a rule is indexed under, worked out once because the index is
-// rebuilt each time the rules change.
+// The keys a rule is indexed under.
 export interface RuleFiling {
 	ancestorBits: Uint32Array | undefined;
 	subjectKey: string | undefined;
@@ -354,13 +353,16 @@ export interface RuleFiling {
 	subjectTags: string[] | null;
 }
 
-export function createRuleFiling(complex: CompiledComplex): RuleFiling {
+export function getRuleFiling(complex: CompiledComplex): RuleFiling {
+	if (complex.filing !== null) {
+		return complex.filing;
+	}
 	const subject = complex.compounds[complex.compounds.length - 1];
 	const required = getRequiredKeys(subject);
 	const subjectTag = subject.pseudoElement === null
 		? (required.tag ?? undefined)
 		: undefined;
-	return {
+	return complex.filing = {
 		ancestorBits: getAncestorBits(complex),
 		subjectKey: getSubjectKey(required),
 		subjectTag,
@@ -380,7 +382,7 @@ function fileRule(
 	const complex = getComplex(rule);
 	const pseudo = complex.pseudoElement !== null;
 	const host = reachesHost(rule);
-	const {filing} = rule;
+	const filing = getRuleFiling(complex);
 	const bits = pseudo || host || rule.scopes ? undefined : filing.ancestorBits;
 	// A ::slotted() rule is tested against the slotted element, but its names,
 	// ids and classes describe the slot, so it can't be indexed by them.

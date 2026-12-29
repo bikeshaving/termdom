@@ -1,3 +1,4 @@
+import type {RuleFiling} from "./css/ruleindex.ts";
 import * as CSSTree from "./csstree.ts";
 import {serializeCSSIdentifier, serializeCSSString} from "./cssvalues.ts";
 import {
@@ -615,6 +616,10 @@ export interface CompiledComplex {
 	// The selector up to each compound that keeps the answers it gives: one
 	// a rule tests by where an element stands, to style what is under it.
 	heads: CompiledComplex[] | null;
+
+	// The keys a rule with it is indexed under, or null until a rule asks. A
+	// sheet parsed again reuses the compiled selector, and so these.
+	filing: RuleFiling | null;
 }
 
 /** A compiled selector list, ready to match against an element. */
@@ -994,6 +999,7 @@ function compileComplex(
 			compounds.every((compound) =>
 				compound.pseudoClasses.length === 0 && compound.origin === null),
 		heads: null,
+		filing: null,
 	};
 }
 

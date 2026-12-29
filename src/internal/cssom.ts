@@ -59,7 +59,6 @@ import {
 	addElementKey,
 	addFilterKey,
 	compareRules,
-	createRuleFiling,
 	EMPTY_FILTER,
 	FILTER_WORDS,
 	getAncestorBits,
@@ -69,12 +68,12 @@ import {
 	getComplex,
 	getIdValue,
 	getRequiredKeys,
+	getRuleFiling,
 	getScopedRule,
 	isOfPart,
 	isOfSlotted,
 	narrowings,
 	reachesHost,
-	type RuleFiling,
 	type RuleIndex,
 	shiftRuleIndex,
 } from "./css/ruleindex.ts";
@@ -5113,7 +5112,6 @@ export interface ParsedCSSRule {
 	// outside any @scope, which applies everywhere.
 	scopes?: readonly CSSValues.ScopeCondition[];
 
-	filing: RuleFiling;
 	// Null until a class change asks for them.
 	classTests: ClassTests | null;
 	// See getRuleId. 0 until one is given.
@@ -5146,7 +5144,7 @@ function getPseudoElement(rule: ParsedCSSRule): string | undefined {
 // match, or if the subject selects through a pseudo-element, since its names
 // then describe another element.
 function getSubjectTag(rule: ParsedCSSRule): string | undefined {
-	return rule.filing.subjectTag;
+	return getRuleFiling(getComplex(rule)).subjectTag;
 }
 
 function isScopeRootMatch(
@@ -11265,7 +11263,7 @@ function getKeyHolderTest(
 	const tags = new Set<string>();
 	let root = false;
 	for (const rule of rules) {
-		const {filing} = rule;
+		const filing = getRuleFiling(getComplex(rule));
 		const key = filing.subjectKey;
 		if (key !== undefined) {
 			if (key === ":root") {
@@ -14465,6 +14463,7 @@ function fileSiblingReads(
 				...complex,
 				compounds: complex.compounds.slice(0, at + 1),
 				combinators: complex.combinators.slice(0, at),
+				filing: null,
 			};
 		}
 		if (subject && inherits) {
@@ -15256,7 +15255,7 @@ function parseSelector(
 	const rules = getScopeRules(cascade, scope);
 	fileHasRules(rules, complex);
 	// Made now, while what its compounds read is at hand.
-	const filing = createRuleFiling(complex);
+	getRuleFiling(complex);
 	const reads = complex.compounds.map((_compound, index) =>
 		getCompoundRead(complex, index));
 	if (reads.some((read) => read.tested.includes("hover"))) {
@@ -15356,7 +15355,6 @@ function parseSelector(
 		layer,
 		layerRank: 0,
 		scopes,
-		filing,
 		classTests: null,
 		id: 0,
 	});
