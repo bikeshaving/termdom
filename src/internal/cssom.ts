@@ -2692,12 +2692,11 @@ class OwnValues {
 	// The display before a flex or grid container, float or position makes it
 	// a block.
 	declaredDisplay: string | null;
-	flexBasis: string | null;
+	declare flexBasis: string | null;
 
 	constructor() {
 		this.display = null;
 		this.declaredDisplay = null;
-		this.flexBasis = null;
 	}
 
 	get(property: string): string | undefined {
@@ -2722,6 +2721,8 @@ class OwnValues {
 		}
 	}
 }
+
+Object.assign(OwnValues.prototype, {flexBasis: null});
 
 // The values an element passes down: its parent's, overridden by the
 // inherited properties its own rules and inline style declare. Elements that

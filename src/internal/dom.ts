@@ -209,6 +209,7 @@ import {
 	declareSealedRoot,
 	defineFamilies,
 	defineHiddenMember,
+	defineRecord,
 	defineSteps,
 	getObject,
 	getOwner,
@@ -2294,11 +2295,7 @@ export class Node extends EventTarget implements globalThis.Node {
 	constructor() {
 		super();
 		const slots = _(this);
-		slots.parent = null;
-		slots.connected = false;
 		slots.treeRoot = this;
-		slots.previous = null;
-		slots.next = null;
 		slots.serial = ++nodeSerial;
 		if (new.target === Node) {
 			throw new TypeError("Illegal constructor");
@@ -2313,7 +2310,9 @@ export class Node extends EventTarget implements globalThis.Node {
 			lastNodeClass = new.target;
 			lastNodeType = nodeType;
 		}
-		slots.nodeType = nodeType;
+		if (slots.nodeType !== nodeType) {
+			slots.nodeType = nodeType;
+		}
 		// A Document is its own node document. Every other node gets one from
 		// the algorithm that creates it.
 		slots.document = this as unknown as Document;
@@ -3598,6 +3597,8 @@ function isWatchedByDocument(node: Node, document: Document): boolean {
 // are always live. A change must update the own properties themselves (which
 // indices and names are defined), because they are observable without a read.
 export interface LiveListSlots extends LiveListSteps {
+	// `exact`, `live` and `documentWide`, as bits.
+	flags: number;
 	items: Node[];
 	defined: number;
 	registered: Node | null;
@@ -5034,7 +5035,6 @@ export interface ElementSlots extends NodeSlots {
 	namespace: string | null;
 	prefix: string | null;
 	localName: string;
-	upperName: string | null;
 	attributeList: Attribute[];
 	customState: CustomElementState;
 	definition: CustomElementDefinition | null;
@@ -5101,6 +5101,10 @@ export interface ElementSlots extends NodeSlots {
 	// The scroll offsets, or null if the element was never scrolled.
 	scrollOffsets: {left: number; top: number} | null;
 }
+
+// By qualified name.
+let upperNames = Object.create(null) as Record<string, string | undefined>;
+let upperNameCount = 0;
 
 export interface Element {
 	readonly [internals]: ElementSlots;
@@ -5196,19 +5200,6 @@ export class Element extends Node implements globalThis.Element {
 	declare scrollTo: ScrollMethod;
 	constructor() {
 		super();
-		const slots = _(this);
-		slots.registry = null;
-		slots.firstChild = null;
-		slots.lastChild = null;
-		slots.rare = undefined;
-		slots.namespace = null;
-		slots.upperName = null;
-		slots.localName = "";
-		slots.attributeList = NO_ATTRIBUTES;
-		slots.classTokens = null;
-		slots.shadowRoot = null;
-		slots.assignedSlot = null;
-		slots.pseudoHost = null;
 		setNodeDocument(this, getCurrentDocument());
 	}
 
@@ -5232,17 +5223,21 @@ export class Element extends Node implements globalThis.Element {
 		return _(this).localName;
 	}
 
-	// The upper-cased name is memoized: the qualified name never changes,
-	// and the cascade asks for tagName on every property it resolves.
+	// The cascade asks for this on every property it resolves.
 	get tagName(): string {
 		const slots = _(this);
 		if (slots.namespace !== HTML_NAMESPACE || !isHTMLDocument(slots.document)) {
 			return slots.qualifiedName;
 		}
-		let upper = slots.upperName;
-		if (upper === null) {
-			upper = toASCIIUppercase(slots.qualifiedName);
-			slots.upperName = upper;
+		const name = slots.qualifiedName;
+		let upper = upperNames[name];
+		if (upper === undefined) {
+			upper = toASCIIUppercase(name);
+			if (++upperNameCount > 1024) {
+				upperNames = Object.create(null) as typeof upperNames;
+				upperNameCount = 1;
+			}
+			upperNames[name] = upper;
 		}
 		return upper;
 	}
@@ -5918,6 +5913,12 @@ export class Element extends Node implements globalThis.Element {
 }
 
 defineSteps(Element, {
+	nodeType: ELEMENT_NODE,
+	// Few elements have any of these.
+	shadowRoot: null,
+	assignedSlot: null,
+	pseudoHost: null,
+
 	get qualifiedName(): string {
 		const slots = this;
 		return slots.prefix === null
@@ -6084,7 +6085,68 @@ defineSteps(Element, {
 	},
 });
 
+// The class each record is for sets `treeRoot` and `document` right after.
+interface NodeRecord extends NodeSlots {}
+
+class NodeRecord {
+	constructor() {
+		this.parent = null;
+		this.connected = false;
+		this.treeRoot = null!;
+		this.previous = null;
+		this.next = null;
+		this.serial = 0;
+		this.nodeType = 0;
+		this.document = null!;
+		this.registry = null;
+		this.firstChild = null;
+		this.lastChild = null;
+		this.rare = undefined;
+	}
+}
+
+interface CharacterDataRecord extends CharacterDataSlots {}
+
+class CharacterDataRecord {
+	constructor() {
+		this.parent = null;
+		this.connected = false;
+		this.treeRoot = null!;
+		this.previous = null;
+		this.next = null;
+		this.serial = 0;
+		this.nodeType = 0;
+		this.document = null!;
+		this.data = "";
+	}
+}
+
+interface ElementRecord extends ElementSlots {}
+
+class ElementRecord {
+	constructor() {
+		this.parent = null;
+		this.connected = false;
+		this.treeRoot = null!;
+		this.previous = null;
+		this.next = null;
+		this.serial = 0;
+		this.document = null!;
+		this.registry = null;
+		this.firstChild = null;
+		this.lastChild = null;
+		this.rare = undefined;
+		this.namespace = null;
+		this.localName = "";
+		this.attributeList = NO_ATTRIBUTES;
+		this.classTokens = null;
+	}
+}
+
 defineFamilies("extra", [Node, CharacterData, Element]);
+defineRecord(Node, NodeRecord);
+defineRecord(CharacterData, CharacterDataRecord);
+defineRecord(Element, ElementRecord);
 
 // Fields most nodes never set: the custom element state, the objects created
 // on request (classList, dataset, attributes, children, internals, live
@@ -6570,7 +6632,6 @@ export class HTMLElement extends Element {
 		const slots = _(this);
 		slots.namespace = HTML_NAMESPACE;
 		slots.prefix = null;
-		slots.upperName = null;
 		slots.localName = definition.localName;
 		slots.customState = "custom";
 		countListedChange();
@@ -7681,7 +7742,6 @@ function buildElement(
 	setNodeDocument(element, document);
 	_(element).namespace = namespace;
 	_(element).prefix = prefix;
-	_(element).upperName = null;
 	_(element).localName = localName;
 	_(element).isValue = is;
 	return element;
@@ -7797,7 +7857,6 @@ export function createElementInternal(
 			return failed;
 		}
 		_(result).prefix = prefix;
-		_(result).upperName = null;
 		_(result).isValue = null;
 		_(result).registry = inRegistry;
 		return result;
