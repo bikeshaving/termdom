@@ -23,6 +23,7 @@ import {
 	getSampleSource,
 	halveBitmap,
 	keepAtMost,
+	keepFull,
 	keepWithinBudget,
 	MAX_FULL_BYTES,
 	MAX_IMAGE_BYTES,
@@ -844,19 +845,30 @@ test("an image without its full pixels draws at its natural size from those kept
 test("past the bytes of full pixels images may hold, the images decoded longest ago let theirs go", () => {
 	const side = 2048;
 	const count = MAX_FULL_BYTES / (side * side * 4) + 2;
-	const kept = Array.from(
-		{length: count},
-		() =>
-			keepAtMost({
-				width: side,
-				height: side,
-				data: new Uint8ClampedArray(side * side * 4),
-			}),
-	);
-	const holding = kept.map((bitmap) => bitmap.full !== undefined);
-	expect(holding.slice(0, 2)).toEqual([false, false]);
-	expect(holding.slice(2).every(Boolean)).toBe(true);
-	expect(getFullBitmap(kept[0]).width).toBe(side);
+	const decode = (lasting: boolean) =>
+		Array.from(
+			{length: count},
+			() =>
+				keepFull(
+					keepWithinBudget(
+						keepAtMost({
+							width: side,
+							height: side,
+							data: new Uint8ClampedArray(side * side * 4),
+						}),
+						new Uint8Array(1),
+						() => {},
+						lasting,
+					),
+				),
+		);
+	const shown = decode(false);
+	expect(shown.map((bitmap) => bitmap.full !== undefined))
+		.toEqual([...Array(count - 1).fill(false), true]);
+	expect(getFullBitmap(shown[0]).width).toBe(side);
+	// Those for a canvas keep theirs until all hold four times as much.
+	const drawn = decode(true);
+	expect(drawn.every((bitmap) => bitmap.full !== undefined)).toBe(true);
 });
 
 test("an image without its full pixels is drawn from those kept, never rebuilt at its natural size", () => {

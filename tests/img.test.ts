@@ -1674,25 +1674,28 @@ test("an image shown at two sizes is scaled once for each, not on every paint", 
 	dom.dispose();
 });
 
+// 256 by 128 stripes one pixel wide, which any smaller copy averages to
+// gray. A BMP of three bytes a pixel is smaller than its decoded pixels, and
+// one of four is not.
+function stripes(blue: number, depth: 24 | 32 = 24): string {
+	const size = depth / 8;
+	const bytes = new Uint8Array(54 + 256 * 128 * size);
+	const view = new DataView(bytes.buffer);
+	bytes.set([0x42, 0x4d]);
+	view.setUint32(2, bytes.length, true);
+	view.setUint32(10, 54, true);
+	view.setUint32(14, 40, true);
+	view.setInt32(18, 256, true);
+	view.setInt32(22, 128, true);
+	view.setUint16(26, 1, true);
+	view.setUint16(28, depth, true);
+	for (let at = 54, x = 0; at < bytes.length; at += size, x++) {
+		bytes.set(x % 2 === 0 ? [blue, 255, 255] : [blue, 0, 0], at);
+	}
+	return `data:image/bmp;base64,${toBase64(bytes)}`;
+}
+
 test("an image kept smaller while out of sight is sharp again when drawn large", async () => {
-	// Stripes one pixel wide, which any smaller copy averages to gray. A BMP
-	// of three bytes a pixel is smaller than its decoded pixels.
-	const stripes = (blue: number) => {
-		const bytes = new Uint8Array(54 + 256 * 128 * 3);
-		const view = new DataView(bytes.buffer);
-		bytes.set([0x42, 0x4d]);
-		view.setUint32(2, bytes.length, true);
-		view.setUint32(10, 54, true);
-		view.setUint32(14, 40, true);
-		view.setInt32(18, 256, true);
-		view.setInt32(22, 128, true);
-		view.setUint16(26, 1, true);
-		view.setUint16(28, 24, true);
-		for (let at = 54, x = 0; at < bytes.length; at += 3, x++) {
-			bytes.set(x % 2 === 0 ? [blue, 255, 255] : [blue, 0, 0], at);
-		}
-		return `data:image/bmp;base64,${toBase64(bytes)}`;
-	};
 	try {
 		// Room for one image and a half.
 		setKeptBudget(256 * 128 * 4 * 1.5);
@@ -1710,6 +1713,62 @@ test("an image kept smaller while out of sight is sharp again when drawn large",
 		await until(() => cell(terminal, 0, 0).bg === 0xffff01);
 		expect(cell(terminal, 1, 0).bg).toBe(0x000001);
 		expect(first.naturalWidth).toBe(32);
+		dom.dispose();
+	} finally {
+		setKeptBudget();
+	}
+});
+
+test("images on the screen at many sizes settle, however little room there is", async () => {
+	try {
+		// Room for one image and a half, of the two that show.
+		setKeptBudget(256 * 128 * 4 * 1.5);
+		const sizes = [256, 255, 254, 253, 252];
+		const {dom, document} = await mount(
+			[1, 2].flatMap((blue) =>
+				sizes.map((width) =>
+					`<img src="${
+						stripes(blue)
+					}" style="display: block; width: ${width}ch; height: 1lh">`))
+				.join(""),
+		);
+		await Promise.all(Array.from(document.images, loaded));
+		const pause = () => new Promise((resolve) => setTimeout(resolve, 200));
+		await pause();
+		const before = getSamplings();
+		await pause();
+		expect(getSamplings()).toBe(before);
+		dom.dispose();
+	} finally {
+		setKeptBudget();
+	}
+});
+
+test("a canvas draws an image loaded for it whole, and one from the page the next time", async () => {
+	try {
+		const bytes = 256 * 128 * 4;
+		setKeptBudget(bytes * 1.5, bytes * 8);
+		const {dom, document} = await mount(
+			`<img src="${stripes(1)}" style="display: none">`,
+		);
+		const [shown] = document.images;
+		await loaded(shown);
+		// The second takes the first one's room, and the third would take the
+		// second's.
+		const [apart, last] = [2, 3].map((blue) => {
+			const image = document.createElement("img");
+			image.src = stripes(blue);
+			return image;
+		});
+		await loaded(apart);
+		await loaded(last);
+		const context = document.createElement("canvas").getContext("2d")!;
+		const read = (image: HTMLImageElement) => {
+			context.drawImage(image, 0, 0, 256, 128);
+			return [...context.getImageData(0, 0, 2, 1).data].join();
+		};
+		expect(read(apart)).toBe("255,255,2,255,0,0,2,255");
+		await until(() => read(shown) === "255,255,1,255,0,0,1,255");
 		dom.dispose();
 	} finally {
 		setKeptBudget();

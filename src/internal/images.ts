@@ -34,17 +34,28 @@ export interface Bitmap {
 	// How many times the pixels were decoded again.
 	version?: number;
 	kept?: KeptPixels;
+	source?: PixelSource;
 }
 
-// An image's place among those keeping pixels, and how to get them back.
+// An image's place among those keeping pixels. It outlives the image, so it
+// holds nothing of it.
 interface KeptPixels {
 	image: WeakRef<Bitmap>;
 	bytes: number;
+	// The value of `drawing` when it was last drawn.
+	drawn: number;
+	// Kept to the larger budgets: its pixels can't come back, or they are
+	// for a canvas, which wants them at once.
+	lasting: boolean;
+}
+
+// How a page's image gets its pixels back.
+interface PixelSource {
+	file: Uint8Array;
+	repaint: () => void;
 	pixels: "decoded" | "shrunk" | "decoding";
-	// The file it came from, and what draws the page again. Null for an image
-	// no page shows.
-	file: Uint8Array | null;
-	repaint: (() => void) | null;
+	// Whether a canvas asked for the full pixels, which it does once.
+	full: "unasked" | "wanted" | "given";
 }
 
 export function getNaturalWidth(bitmap: Bitmap): number {
@@ -85,16 +96,17 @@ export function getSampleSource(bitmap: Bitmap): Bitmap {
 // The most bytes of full-size pixels all images hold together. Past it the
 // oldest let theirs go, and a canvas, the only thing that reads them, draws
 // from the pixels kept. The newest keeps its own up to a 16-megapixel photo's,
-// for a page that draws each image as it loads.
+// for a page that draws each image as it loads. Images whose pixels must
+// last hold theirs until all together pass that much too.
 export const MAX_FULL_BYTES = 16 << 20;
-const MAX_NEWEST_FULL_BYTES = 64 << 20;
+const MAX_LASTING_FULL_BYTES = 64 << 20;
 
 // The images holding full pixels, oldest first.
 const fullBitmaps = new Set<{image: WeakRef<Bitmap>; bytes: number}>();
 let fullBytes = 0;
 
 // Counts `bitmap`'s full pixels against what images may hold.
-function keepFull(bitmap: Bitmap): Bitmap {
+export function keepFull(bitmap: Bitmap): Bitmap {
 	if (bitmap.full === undefined) {
 		return bitmap;
 	}
@@ -104,11 +116,15 @@ function keepFull(bitmap: Bitmap): Bitmap {
 	fullBytes += bitmap.full.length;
 	for (const entry of fullBitmaps) {
 		const image = entry.image.deref();
-		if (
-			fullBytes <= MAX_FULL_BYTES ||
-			(image === bitmap && entry.bytes <= MAX_NEWEST_FULL_BYTES)
-		) {
+		const kept = image?.kept;
+		if (fullBytes <= MAX_FULL_BYTES) {
 			break;
+		}
+		if (
+			(image === bitmap && entry.bytes <= MAX_LASTING_FULL_BYTES) ||
+			(kept?.lasting && fullBytes <= MAX_LASTING_FULL_BYTES)
+		) {
+			continue;
 		}
 		if (image !== undefined) {
 			delete image.full;
@@ -199,57 +215,72 @@ export function keepAtMost(bitmap: Bitmap): Bitmap {
 	const scale = Math.sqrt(MAX_KEPT_PIXELS / (width * height));
 	const keptWidth = Math.max(1, Math.floor(width * scale));
 	const keptHeight = Math.max(1, Math.floor(height * scale));
-	return keepFull({
+	return {
 		width: keptWidth,
 		height: keptHeight,
 		data: sampleBitmap(bitmap, keptWidth, keptHeight),
 		naturalWidth: width,
 		naturalHeight: height,
 		full: bitmap.data,
-	});
+	};
 }
 
 // The most bytes of pixels a process's images keep to draw from, all
 // together: 16 images of a megapixel. Past it the images drawn longest ago
 // are kept smaller, halved on each side down to MIN_KEPT_SIDE, and decoded
 // again if they are drawn larger than that. Images already let go are
-// forgotten first.
+// forgotten first. Those whose pixels must last are left alone until all
+// together pass MAX_LASTING_BYTES.
 const MAX_KEPT_BYTES = 64 << 20;
+const MAX_LASTING_BYTES = 256 << 20;
 let maxKeptBytes = MAX_KEPT_BYTES;
+let maxLastingBytes = MAX_LASTING_BYTES;
 const MIN_KEPT_SIDE = 64;
 
 // The images keeping pixels, the one drawn longest ago first.
 const keptBitmaps = new Set<KeptPixels>();
 let keptBytes = 0;
 
-/** For tests: the budget, and to forget every image kept so far. */
-export function setKeptBudget(bytes = MAX_KEPT_BYTES): void {
-	maxKeptBytes = bytes;
+// Counts the times pages were drawn after new pixels came in. What was drawn
+// in the latest is on the screen, and is not kept smaller to make room: two
+// images that each took the other's room would decode forever.
+let drawing = 0;
+let pixelsArrived = false;
+
+/** For tests: the budgets, and to forget every image kept so far. */
+export function setKeptBudget(bytes?: number, lasting = bytes): void {
+	maxKeptBytes = bytes ?? MAX_KEPT_BYTES;
+	maxLastingBytes = lasting ?? MAX_LASTING_BYTES;
 	keptBitmaps.clear();
 	keptBytes = 0;
 }
 
 /**
  * Counts `bitmap` against the budget, keeping others smaller past it. With
- * its `file` and a `repaint`, its pixels can come back.
+ * its `file` and a `repaint`, its pixels can come back. `lasting` is for an
+ * image a canvas is likely to draw.
  */
 export function keepWithinBudget(
 	bitmap: Bitmap,
 	file: Uint8Array | null = null,
 	repaint: (() => void) | null = null,
+	lasting = false,
 ): Bitmap {
 	const bytes = bitmap.data.length;
-	const restores = repaint !== null && file !== null && file.length < bytes;
+	// Keeping a file larger than the pixels would save nothing.
+	if (repaint !== null && file !== null && file.length < bytes) {
+		bitmap.source = {file, repaint, pixels: "decoded", full: "unasked"};
+	}
 	bitmap.kept = {
 		// eslint-disable-next-line no-restricted-globals
 		image: new WeakRef(bitmap),
 		bytes,
-		pixels: "decoded",
-		file: restores ? file : null,
-		repaint: restores ? repaint : null,
+		drawn: -1,
+		lasting: lasting || bitmap.source === undefined,
 	};
 	keptBitmaps.add(bitmap.kept);
 	keptBytes += bytes;
+	pixelsArrived = true;
 	shrinkOthers(bitmap);
 	return bitmap;
 }
@@ -273,19 +304,37 @@ function shrinkOthers(bitmap: Bitmap): void {
 				break;
 			}
 			const image = kept.image.deref();
-			if (image === undefined || image === bitmap) {
+			if (
+				image === undefined ||
+				image === bitmap ||
+				kept.drawn === drawing ||
+				(kept.lasting && keptBytes <= maxLastingBytes)
+			) {
 				continue;
 			}
 			const bytes = keepSmaller(image);
 			if (bytes < kept.bytes) {
 				keptBytes -= kept.bytes - bytes;
 				kept.bytes = bytes;
-				if (kept.pixels === "decoded") {
-					kept.pixels = "shrunk";
+				if (image.source?.pixels === "decoded") {
+					image.source.pixels = "shrunk";
 				}
 				shrank = true;
 			}
 		}
+	}
+}
+
+// Moves `bitmap` behind the images drawn before it.
+function touchKept(bitmap: Bitmap): void {
+	if (pixelsArrived) {
+		pixelsArrived = false;
+		drawing++;
+	}
+	const {kept} = bitmap;
+	if (kept !== undefined && keptBitmaps.delete(kept)) {
+		keptBitmaps.add(kept);
+		kept.drawn = drawing;
 	}
 }
 
@@ -295,45 +344,79 @@ function shrinkOthers(bitmap: Bitmap): void {
  * browser does with an image that comes back into view.
  */
 export function noteDrawn(bitmap: Bitmap, width: number, height: number): void {
-	const {kept} = bitmap;
-	if (kept === undefined || !keptBitmaps.delete(kept)) {
-		return;
-	}
-	keptBitmaps.add(kept);
+	touchKept(bitmap);
 	if (
-		kept.pixels === "shrunk" &&
-		kept.file !== null &&
+		bitmap.source?.pixels === "shrunk" &&
 		(bitmap.width < width || bitmap.height < height)
 	) {
-		kept.pixels = "decoding";
-		queueDecode(kept.file).then(
-			(decoded) => restorePixels(bitmap, kept, decoded),
-			// The pixels it still has are all it will have.
-			() => {
-				kept.file = null;
-			},
-		);
+		decodeAgain(bitmap, bitmap.source);
 	}
+}
+
+/**
+ * Notes that a canvas is reading `bitmap`, which it can't wait for. What the
+ * image no longer has is decoded again for the next time.
+ */
+export function noteRead(bitmap: Bitmap): void {
+	touchKept(bitmap);
+	if (bitmap.kept !== undefined) {
+		bitmap.kept.lasting = true;
+	}
+	const {source} = bitmap;
+	if (source === undefined) {
+		return;
+	}
+	const pixels = getNaturalWidth(bitmap) * getNaturalHeight(bitmap);
+	const lacksFull =
+		bitmap.full === undefined &&
+		source.full === "unasked" &&
+		pixels > MAX_KEPT_PIXELS &&
+		pixels * 4 <= MAX_LASTING_FULL_BYTES;
+	if (lacksFull) {
+		source.full = "wanted";
+	}
+	if (
+		source.pixels === "shrunk" || (lacksFull && source.pixels === "decoded")
+	) {
+		decodeAgain(bitmap, source);
+	}
+}
+
+function decodeAgain(bitmap: Bitmap, source: PixelSource): void {
+	source.pixels = "decoding";
+	queueDecode(source.file).then(
+		(decoded) => restorePixels(bitmap, source, decoded),
+		// The pixels it still has are all it will have.
+		() => {
+			delete bitmap.source;
+		},
+	);
 }
 
 function restorePixels(
 	bitmap: Bitmap,
-	kept: KeptPixels,
+	source: PixelSource,
 	decoded: Bitmap,
 ): void {
 	bitmap.width = decoded.width;
 	bitmap.height = decoded.height;
 	bitmap.data = decoded.data;
 	bitmap.version = (bitmap.version ?? 0) + 1;
-	// Only the page draws from these.
-	delete decoded.full;
-	kept.pixels = "decoded";
-	if (keptBitmaps.has(kept)) {
+	source.pixels = "decoded";
+	if (source.full === "wanted") {
+		source.full = "given";
+		bitmap.full = decoded.full;
+		keepFull(bitmap);
+	}
+	const {kept} = bitmap;
+	if (kept !== undefined && keptBitmaps.has(kept)) {
 		keptBytes += decoded.data.length - kept.bytes;
 		kept.bytes = decoded.data.length;
+		kept.drawn = drawing;
 		shrinkOthers(bitmap);
 	}
-	kept.repaint!();
+	pixelsArrived = true;
+	source.repaint();
 }
 
 // Halves the pixels an image keeps on each side, down to MIN_KEPT_SIDE,
@@ -797,14 +880,17 @@ export function setDecodeWorkerURL(url: URL | null): void {
  * Decode on a worker thread, where the runtime has one, so a large image
  * does not stall the page. Where no worker starts, the decode runs here,
  * a slice at a time. Either way it stops past DECODE_TIMEOUT_MS. A page that
- * shows the image passes `repaint`, called when pixels it let go come back.
+ * shows the image passes `repaint`, called when pixels it let go come back,
+ * and `lasting` for one a canvas is likely to draw.
  */
 export async function decodeImageOffThread(
 	bytes: Uint8Array,
 	signal?: AbortSignal,
 	repaint?: () => void,
+	lasting = false,
 ): Promise<Bitmap> {
-	return keepWithinBudget(await queueDecode(bytes, signal), bytes, repaint);
+	const bitmap = await queueDecode(bytes, signal);
+	return keepFull(keepWithinBudget(bitmap, bytes, repaint, lasting));
 }
 
 function queueDecode(bytes: Uint8Array, signal?: AbortSignal): Promise<Bitmap> {
@@ -938,16 +1024,14 @@ function getWorker(): WorkerState | null {
 			if (message.error !== undefined) {
 				job.reject(new Error(message.error));
 			} else {
-				job.resolve(
-					keepFull({
-						width: message.width!,
-						height: message.height!,
-						data: new Uint8ClampedArray(message.data!),
-						naturalWidth: message.naturalWidth,
-						naturalHeight: message.naturalHeight,
-						full: message.full && new Uint8ClampedArray(message.full),
-					}),
-				);
+				job.resolve({
+					width: message.width!,
+					height: message.height!,
+					data: new Uint8ClampedArray(message.data!),
+					naturalWidth: message.naturalWidth,
+					naturalHeight: message.naturalHeight,
+					full: message.full && new Uint8ClampedArray(message.full),
+				});
 			}
 		});
 	};

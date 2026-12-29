@@ -14027,9 +14027,13 @@ function startImageLoad(
 	const bitmap = extra
 		.load(request, {initiator: image as unknown as globalThis.Element})
 		.then((response) => readImageResponse(response))
-		.then((bytes) =>
-			decodeImageOffThread(bytes, abort.signal, () => repaintAll(extra)),
-		)
+		.then((bytes) => decodeImageOffThread(
+			bytes,
+			abort.signal,
+			() => repaintAll(extra),
+			// An image out of the page is most often loaded for a canvas.
+			!isConnectedNode(image),
+		))
 		.finally(() => ended.removeEventListener("abort", onEnded));
 	return {bitmap, waiting: 0, abort};
 }
