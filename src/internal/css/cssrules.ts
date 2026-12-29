@@ -1086,7 +1086,11 @@ interface CSSStyleRuleSlots extends CSSGroupingRuleSlots {
 	// Null once written out as text, which is all that reads them.
 	selectors: CSSTree.SelectorNode | null;
 	selectorText: string | null;
-	style: CSSStyleDeclaration;
+	// Null once the cascade has its block, unless the page has read it. The
+	// block can make it again.
+	style: CSSStyleDeclaration | null;
+	styleRead: boolean;
+	block: CSSValues.DeclarationBlock | null;
 }
 
 export interface CSSStyleRule {
@@ -1105,6 +1109,7 @@ export class CSSStyleRule extends CSSGroupingRule {
 		const slots = _(this);
 		slots.selectorText = null;
 		slots.selectors = selectors;
+		slots.block = null;
 		slots.style = new CSSStyleProperties({parentRule: this});
 		if (typeof block === "string") {
 			slots.style.cssText = block;
@@ -1145,16 +1150,17 @@ export class CSSStyleRule extends CSSGroupingRule {
 	}
 
 	get style(): CSSStyleDeclaration {
-		return _(this).style;
+		_(this).styleRead = true;
+		return getRuleStyle(this);
 	}
 
 	/** `[PutForwards=cssText]`: assigning a block assigns its text. */
 	set style(text: string) {
-		_(this).style.cssText = String(text);
+		this.style.cssText = String(text);
 	}
 
 	get cssText(): string {
-		const declarations = _(this).style.cssText;
+		const declarations = getRuleStyle(this).cssText;
 		const nested = serializeGroupRules(this);
 		const selector = this.selectorText;
 		if (nested) {
@@ -1162,6 +1168,28 @@ export class CSSStyleRule extends CSSGroupingRule {
 		}
 		return declarations ? `${selector} { ${declarations} }` : `${selector} { }`;
 	}
+}
+
+defineSteps(CSSStyleRule, {styleRead: false});
+
+function getRuleStyle(rule: CSSStyleRule): CSSStyleDeclaration {
+	const slots = _(rule);
+	if (slots.style === null) {
+		const block = slots.block!;
+		slots.style = new CSSStyleProperties({parentRule: rule});
+		for (const [name, value] of Object.entries(block.declarations)) {
+			storeDeclaration(
+				slots.style,
+				name,
+				value,
+				block.important?.[name] === true,
+			);
+		}
+		invalidateDeclaration(slots.style);
+		_(slots.style).block = block;
+		slots.block = null;
+	}
+	return slots.style;
 }
 
 // The order of rules at the start of a sheet: @layer statements, then @import

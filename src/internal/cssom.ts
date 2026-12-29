@@ -1532,8 +1532,26 @@ export interface CSSStyleDeclarationSlots {
 const EMPTY_DECLARATIONS: CSSValues.DeclarationBlock = Object.freeze({
 	declarations: Object.freeze(Object.create(null)),
 	important: null,
-	order: Object.freeze(Object.create(null)),
 });
+
+// Drops the rule's style object if the page hasn't read it. One that holds a
+// shorthand is kept, since the block has only its longhands.
+function getRuleBlock(rule: CSSStyleRule): CSSValues.DeclarationBlock {
+	const slots = _(rule);
+	const style = slots.style;
+	if (style === null) {
+		return slots.block!;
+	}
+	const block = getDeclarationBlock(style);
+	if (
+		!slots.styleRead && _(style).declarations.every(({name}) =>
+			CSSValues.getLonghands(name) === undefined)
+	) {
+		slots.block = block;
+		slots.style = null;
+	}
+	return block;
+}
 
 function getDeclarationBlock(
 	style: CSSStyleDeclaration,
@@ -1549,12 +1567,10 @@ function getDeclarationBlock(
 
 	const declarations: Record<string, string> = Object.create(null);
 	let important: Record<string, boolean> | null = null;
-	const order: Record<string, number> = Object.create(null);
 	const importantValues: Record<string, string> = Object.create(null);
 	let undecomposed = false;
-	styleSlots.declarations.forEach((entry, index) => {
+	for (const entry of styleSlots.declarations) {
 		declarations[entry.name] = entry.value;
-		order[entry.name] = index;
 		if (entry.important) {
 			important ??= Object.create(null) as Record<string, boolean>;
 			important[entry.name] = true;
@@ -1563,7 +1579,7 @@ function getDeclarationBlock(
 		if (CSSValues.getLonghands(entry.name) !== undefined) {
 			undecomposed = true;
 		}
-	});
+	}
 
 	// A shorthand this engine doesn't decompose reaches the cascade as the
 	// longhands it can name, each with the shorthand's importance.
@@ -1574,19 +1590,19 @@ function getDeclarationBlock(
 			important ??= Object.create(null) as Record<string, boolean>;
 			important[property] = true;
 		}
-		styleSlots.declarations.forEach((entry, index) => {
-			const expanded = CSSValues.expandShorthands({[entry.name]: entry.value});
-			for (const property in expanded) {
-				order[property] = index;
+		// A name the shorthand sets again moves to the shorthand's place.
+		const expanded: Record<string, string> = Object.create(null);
+		for (const {name, value} of styleSlots.declarations) {
+			for (const [property, each] of Object.entries(
+				CSSValues.expandShorthands({[name]: value}),
+			)) {
+				delete expanded[property];
+				expanded[property] = each;
 			}
-		});
-		styleSlots.block = {
-			declarations: CSSValues.expandShorthands(declarations),
-			important,
-			order,
-		};
+		}
+		styleSlots.block = {declarations: expanded, important};
 	} else {
-		styleSlots.block = {declarations, important, order};
+		styleSlots.block = {declarations, important};
 	}
 	// Inline transitions are detected here because both attribute writes and
 	// setProperty go through this function.
@@ -2474,16 +2490,8 @@ function getHintRule(element: Element): CascadedRule | null {
 	const key = JSON.stringify(hints);
 	let rule = hintRules.get(key);
 	if (rule === undefined) {
-		const properties = Object.keys(hints);
 		rule = {
-			block: {
-				declarations: hints,
-				important: null,
-				order: Object.assign(
-					Object.create(null),
-					Object.fromEntries(properties.map((name, i) => [name, i])),
-				),
-			},
+			block: {declarations: hints, important: null},
 			origin: "author",
 			layerRank: -1,
 			reach: null,
@@ -4424,7 +4432,6 @@ function getDeclaredSlotName(
 	property: string,
 ): string | null {
 	let winner: string | null = null;
-	let winningOrder = -1;
 	for (let index = 0; index < names.length; index++) {
 		const name = names[index];
 		if (block.declarations[name] === undefined) {
@@ -4433,17 +4440,28 @@ function getDeclaredSlotName(
 		if (Boolean(block.important?.[name]) !== important) {
 			continue;
 		}
-		const order = block.order[name] ?? 0;
 		if (
-			order < winningOrder ||
+			(winner !== null && isDeclaredBefore(block, name, winner)) ||
 			(names.length > 1 && !fillsSlot(declarationSlots, property, name))
 		) {
 			continue;
 		}
 		winner = name;
-		winningOrder = order;
 	}
 	return winner;
+}
+
+function isDeclaredBefore(
+	block: CSSValues.DeclarationBlock,
+	name: string,
+	other: string,
+): boolean {
+	for (const each in block.declarations) {
+		if (each === name || each === other) {
+			return each === name;
+		}
+	}
+	return false;
 }
 
 // An empty custom property is stored as a space, which must not be trimmed.
@@ -5236,7 +5254,7 @@ function isSelectedBy(
 			: (cascade.filteredSiblingsForMatching ??= new WeakMap()),
 	};
 	const subject = element as unknown as DOMElement;
-	return "list" in selector
+	return Array.isArray(selector)
 		? matchesCompiled(subject, selector, options)
 		: matchesCompound(subject, selector, options);
 }
@@ -14285,7 +14303,7 @@ function parseStyleRule(
 ): void {
 	// Each selector of the list is matched and weighed on its own.
 	// `#a::before, #b` is one pseudo rule and one ordinary rule.
-	const block = getDeclarationBlock(styleRule.style);
+	const block = getRuleBlock(styleRule);
 	const namespaces = getSheetNamespaces(styleRule.parentStyleSheet);
 	const selectors = splitSelectorList(styleRule.selectorText)
 		.map((selector) =>
@@ -14650,7 +14668,7 @@ function fileScopeReads(
 ): void {
 	for (const {roots, rootsInOuter, limits} of scopes) {
 		for (const selector of [...roots ?? [], ...rootsInOuter, ...limits]) {
-			for (const complex of selector.list) {
+			for (const complex of selector) {
 				fileHasRules(getScopeRules(cascade, scope), complex);
 				fileReachingSelector(cascade, complex);
 				if (complex.compounds.some((_compound, at) =>
@@ -15400,7 +15418,7 @@ function parseSelector(
 		// parsed. A prefix no `@namespace` declared is rejected here.
 		return;
 	}
-	const complex = compiled.list[0];
+	const complex = compiled[0];
 	// Outside an @scope, a selector opening with a combinator has nothing to
 	// be relative to, and selects nothing.
 	if (context.scopes.length === 0 && opensWithCombinator(complex)) {
@@ -17184,7 +17202,7 @@ function combineDeclarations(
 	let key = getBlockListKey(rules);
 	let direction = "ltr";
 	if (rules.some((rule) =>
-		getNamesInOrder(rule.block).some(CSSValues.hasSlotAliases))) {
+		Object.keys(rule.block.declarations).some(CSSValues.hasSlotAliases))) {
 		direction = computedSlotsFor(cascade, element).computedValue("direction");
 		key += direction;
 	}
@@ -17192,7 +17210,7 @@ function combineDeclarations(
 	if (combined === undefined) {
 		const declarations: Record<string, string> = Object.create(null);
 		for (const {block} of rules) {
-			for (const name of getNamesInOrder(block)) {
+			for (const name of Object.keys(block.declarations)) {
 				const value = block.declarations[name];
 				declarations[name] = value;
 				if (CSSValues.hasSlotAliases(name)) {
@@ -17215,23 +17233,6 @@ function combineDeclarations(
 		combinedDeclarations.set(key, combined);
 	}
 	return combined;
-}
-
-// A block's declared names in the order they were declared, a block
-// being a few names long.
-function getNamesInOrder(block: CSSValues.DeclarationBlock): string[] {
-	const names = Object.keys(block.declarations);
-	for (let index = 1; index < names.length; index++) {
-		const name = names[index];
-		const order = block.order[name] ?? 0;
-		let at = index;
-		while (at > 0 && (block.order[names[at - 1]] ?? 0) > order) {
-			names[at] = names[at - 1];
-			at--;
-		}
-		names[at] = name;
-	}
-	return names;
 }
 
 // Returns the pseudo-element's content, or null. `styles` comes from

@@ -30,7 +30,7 @@ import {toASCIILowercase} from "../text.ts";
 import {getAttributeList, getLocalName} from "../tree.ts";
 
 export function getComplex(rule: ParsedCSSRule): CompiledComplex {
-	return rule.selector.list[0];
+	return rule.selector[0];
 }
 
 // Whether the rule styles a pseudo-element of a part, such as
@@ -265,7 +265,7 @@ export function getCandidateReads(
 			: pseudo.name === "slotted" ? "slot" : "above";
 		addReadsAt(reads, place, placeSelectorReads(complex));
 		if (pseudo !== null && pseudo.selects !== null) {
-			for (const each of pseudo.selects.list) {
+			for (const each of pseudo.selects) {
 				addReadsAt(reads, "self", placeSelectorReads(each));
 			}
 		}
@@ -278,7 +278,7 @@ export function getCandidateReads(
 				...condition.rootsInOuter,
 				...condition.limits,
 			]) {
-				for (const each of selector.list) {
+				for (const each of selector) {
 					addReadsAt(reads, "above", placeSelectorReads(each));
 				}
 			}

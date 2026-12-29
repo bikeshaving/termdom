@@ -4527,13 +4527,11 @@ function evaluateCalc(body: string, context: LengthContext): CalcTerms | null {
 
 /** A cascade level's declarations: expanded longhands, and which are `!important`. */
 export interface DeclarationBlock {
+	// In the order declared. A logical property and its physical twin are two
+	// names for one cascade slot, so whichever a block declares LAST decides
+	// the value.
 	declarations: Record<string, string>;
 	important: Record<string, boolean> | null;
-
-	// A logical property and its physical twin are two names for one
-	// cascade slot, so whichever a block declares LAST decides the value.
-	// Only this map records which that is.
-	order: Record<string, number>;
 }
 
 const LINE_COMPONENTS = ["width", "style", "color"] as const;

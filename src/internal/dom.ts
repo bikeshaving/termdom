@@ -2231,7 +2231,7 @@ export interface NodeSlots extends EventTargetSlots {
 	children: HTMLCollection | null;
 	// Created with the first collection requested from the node by kind and
 	// name.
-	collectionCaches?: Map<string, HTMLCollection>;
+	collectionCaches?: Record<string, HTMLCollection>;
 	// The live ranges whose boundaries are in the tree this node is the root
 	// of. Both boundaries always share one root, because the boundary setters
 	// collapse the other point on a root change, as the spec says. They are
@@ -3751,7 +3751,7 @@ function createClassNameCollection(
 ): HTMLCollection {
 	const cache = getCollectionCache(root);
 	const key = `class:${classNames}`;
-	let collection = cache.get(key);
+	let collection = cache[key];
 	const rootSlots = _(root);
 	if (collection === undefined) {
 		const classes = splitOnASCIIWhitespace(classNames);
@@ -3781,7 +3781,7 @@ function createClassNameCollection(
 			return true;
 		});
 		ensureList(collection);
-		cache.set(key, collection);
+		cache[key] = collection;
 	}
 	return collection;
 }
@@ -23047,7 +23047,7 @@ function getDocumentCollection(
 	watched: string | null = null,
 ): HTMLCollection {
 	const cache = getCollectionCache(document);
-	let collection = cache.get(kind);
+	let collection = cache[kind];
 	if (collection === undefined) {
 		collection = live(
 			new HTMLCollection(() =>
@@ -23055,7 +23055,7 @@ function getDocumentCollection(
 					match,
 				), document, null, watched),
 		);
-		cache.set(kind, collection);
+		cache[kind] = collection;
 	}
 	return collection;
 }
@@ -32314,7 +32314,7 @@ function getNamedPropertyValue(
 	}
 	const cache = getCollectionCache(document);
 	const key = `window-named:${name}`;
-	let collection = cache.get(key);
+	let collection = cache[key];
 	if (collection === undefined) {
 		collection = createMatchingHTMLCollection(
 			document,
@@ -32323,7 +32323,7 @@ function getNamedPropertyValue(
 				getAttributeValue(element, "id") === name ||
 				getExposedName(element) === name,
 		);
-		cache.set(key, collection);
+		cache[key] = collection;
 	}
 	return collection;
 }

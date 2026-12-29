@@ -626,9 +626,7 @@ export interface CompiledComplex {
 }
 
 /** A compiled selector list, ready to match against an element. */
-export interface CompiledSelector {
-	list: CompiledComplex[];
-}
+export type CompiledSelector = CompiledComplex[];
 
 // CSS Syntax closes an unterminated string, function or block at end of
 // file rather than rejecting it, so `[align="center"` and
@@ -845,7 +843,7 @@ function compileList(
 	if (compiled.length === 0) {
 		throw new SelectorError("a selector list selects something");
 	}
-	return {list: fitToLength(compiled)};
+	return fitToLength(compiled);
 }
 
 const NONE: never[] = [];
@@ -2011,7 +2009,7 @@ function compilePseudoElement(
 		let test: Predicate;
 		if (name === "slotted") {
 			const inner = compileArgumentList(args, compiling, false);
-			pseudoElement.selects = {list: inner};
+			pseudoElement.selects = inner;
 			test = (element, state) =>
 				getSlotOf(element) !== null &&
 				inner.some((complex) => matchComplex(complex, element, state, false));
@@ -2919,7 +2917,7 @@ export function getAskedPlaces(
 		getSiblingPlaces({
 			...after,
 			pseudoClasses: [
-				{name: "is", args: pseudo.selects.list},
+				{name: "is", args: pseudo.selects},
 				...after.pseudoClasses,
 			],
 		}),
@@ -3282,7 +3280,7 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 	if (selects !== null) {
 		// Asked of the element assigned to the slot, which the compound's
 		// own keys describe nothing of.
-		for (const argument of selects.list) {
+		for (const argument of selects) {
 			const each = getArgumentPlaces(argument, false);
 			addNamesRead(places, each);
 			addNamesRead(places.anchors, each.anchors);
@@ -3333,7 +3331,7 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 			);
 		}
 		if (through !== null && through.selects !== null) {
-			for (const each of through.selects.list) {
+			for (const each of through.selects) {
 				places.reads.push(...placeSelectorReads(each));
 			}
 		}
@@ -3867,9 +3865,8 @@ function matchesAny(
 	element: Element,
 	state: MatchState,
 ): boolean {
-	const list = selector.list;
-	for (let index = 0; index < list.length; index++) {
-		if (matchComplex(list[index], element, state, false)) {
+	for (let index = 0; index < selector.length; index++) {
+		if (matchComplex(selector[index], element, state, false)) {
 			return true;
 		}
 	}
