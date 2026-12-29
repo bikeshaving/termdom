@@ -430,8 +430,79 @@ test("a shared sheet given an unnamed layer is read for each root that holds it"
 	}
 	// Its rules are each root's own, so none were kept to share.
 	const {summary} = _(dom).cascade;
-	expect([...summary.rootRules.values()].map((kept) => kept.versions))
-		.not.toContain(String(_(shared).version));
+	const {serial, version} = _(shared);
+	expect([...summary.rootRules.keys()]).not.toContain(`${serial}.${version}@`);
+	await dom.dispose();
+});
+
+test("a sheet is read once for components that hold it beside others", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const window = dom.window as any;
+	const {document} = dom;
+	const make = (text: string): CSSStyleSheet => {
+		const sheet = new window.CSSStyleSheet();
+		sheet.replaceSync(text);
+		return sheet;
+	};
+	const shared = make(
+		`
+		.on ~ .t { color: rgb(200, 0, 0) }
+		.deep .k { width: 1px }
+		:host(:first-child) .t { font-weight: bold }
+		.t:has(b) { margin-left: 1px }
+	`,
+	);
+	const roots = [1, 2, 3].map((width) => {
+		const host = document.createElement("x-card");
+		document.body.append(host);
+		const root = host.attachShadow({mode: "open"});
+		root.adoptedStyleSheets = [
+			shared,
+			make(`i:hover ~ .t { width: 1px } .t { padding-left: ${width}px }`),
+		];
+		root.innerHTML = "<i></i><p class=t>t</p>";
+		return root;
+	});
+	await dom.attach();
+	await nextFrame(dom);
+	const {summary} = _(dom).cascade;
+	expect(summary.sheetRules.size).toBe(4);
+	expect(summary.classSubjects.get("deep")!.length).toBe(1);
+	// Each root's changes restyle it through what both of its sheets read.
+	for (const [index, root] of roots.entries()) {
+		const style = window.getComputedStyle(root.querySelector("p")!);
+		expect(style.paddingLeft).toBe(`${index + 1}px`);
+		expect(style.fontWeight).toBe(index === 0 ? "700" : "400");
+		root.querySelector("i")!.className = "on";
+		expect(style.color).toBe("rgb(200, 0, 0)");
+		root.querySelector("p")!.append(document.createElement("b"));
+		expect(style.marginLeft).toBe("1px");
+	}
+	roots[1].host.remove();
+	document.body.prepend(roots[1].host);
+	expect(window.getComputedStyle(roots[1].querySelector("p")!).fontWeight)
+		.toBe("700");
+	expect(window.getComputedStyle(roots[0].querySelector("p")!).fontWeight)
+		.toBe("400");
+	await dom.dispose();
+});
+
+test("a <style> in a shadow root read under one text is read again under another", async () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const window = dom.window as any;
+	const host = dom.document.createElement("x-card");
+	dom.document.body.append(host);
+	const root = host.attachShadow({mode: "open"});
+	root.innerHTML = "<style>p { color: red }</style><p>t</p>";
+	const style = window.getComputedStyle(root.querySelector("p")!);
+	const colors = ["rgb(0, 0, 200)", "rgb(0, 200, 0)", "rgb(0, 0, 200)"];
+	for (const color of colors) {
+		root.querySelector("style")!.textContent = `p { color: ${color} }`;
+		expect(style.color).toBe(color);
+	}
+	root.querySelector("style")!.textContent = "";
+	expect(style.color).toBe("rgb(255, 255, 255)");
 	await dom.dispose();
 });
 
