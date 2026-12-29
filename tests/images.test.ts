@@ -21,6 +21,7 @@ import {
 	decodeImageOffThread,
 	getFullBitmap,
 	getSampleSource,
+	halveBitmap,
 	keepAtMost,
 	keepWithinBudget,
 	MAX_FULL_BYTES,
@@ -1019,5 +1020,21 @@ test("past the bytes images may keep, the oldest are kept smaller and keep their
 		expect(getFullBitmap(many[0]).width).toBe(side);
 	} finally {
 		setKeptBudget();
+	}
+});
+
+test("halving an image gives the average of each four pixels", () => {
+	for (const alpha of [255, 90]) {
+		const data = Uint8ClampedArray.from(
+			{length: 8 * 6 * 4},
+			(_, i) => i % 4 === 3 ? alpha : (i * 97) % 256,
+		);
+		const bitmap = {width: 8, height: 6, data};
+		const halved = halveBitmap(bitmap);
+		const averaged = sampleBitmap(bitmap, 4, 3);
+		expect(halved.length).toBe(averaged.length);
+		for (const [i, value] of averaged.entries()) {
+			expect(Math.abs(halved[i] - value)).toBeLessThanOrEqual(1);
+		}
 	}
 });
