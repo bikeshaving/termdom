@@ -466,3 +466,47 @@ test("an element under one whose inherited color finished transitioning between 
 	expect(window.getComputedStyle(child).color).toBe("rgb(255, 255, 255)");
 	await dom.dispose();
 });
+
+test("a custom property is worked out once while something else transitions", async () => {
+	// Each doubles the one before, so without a memo this never ends.
+	const doubled = Array.from({length: 40}, (_, index) =>
+		`--v${index + 1}: var(--v${index}) var(--v${index});`).join("");
+	const {dom, document, window} = attached(
+		`<style>
+		#moving { opacity: 0; transition: opacity 5s linear; }
+		#moving.on { opacity: 1; }
+		#read { --v0: ; ${doubled} }
+	</style><i id="moving">x</i><p id="read"><b>x</b></p>`,
+	);
+	const moving = document.getElementById("moving")!;
+	expect(window.getComputedStyle(moving).opacity).toBe("0");
+	moving.className = "on";
+	expect(Number(window.getComputedStyle(moving).opacity)).toBeLessThan(1);
+	for (const element of document.querySelectorAll("#read, b")) {
+		expect(window.getComputedStyle(element).getPropertyValue("--v40").trim())
+			.toBe("");
+	}
+	dom.dispose();
+});
+
+test("a custom property in a transition ends at its own value", async () => {
+	const {dom, document, window} = attached(
+		`<style>
+		@property --size { syntax: "<length>"; inherits: true; initial-value: 0px; }
+		#box { --size: 10px; transition: --size 0.05s linear; }
+		#box.on { --size: 20px; }
+	</style><div id="box"><p>x</p></div>`,
+	);
+	const box = document.getElementById("box")!;
+	const child = document.querySelector("p")!;
+	const read = (element: Element) =>
+		window.getComputedStyle(element).getPropertyValue("--size").trim();
+	expect([read(box), read(child)]).toEqual(["10px", "10px"]);
+	box.className = "on";
+	for (let turn = 0; turn < 4; turn++) {
+		expect(read(child)).toBe(read(box));
+		await new Promise((resolve) => setTimeout(resolve, 30));
+	}
+	expect([read(box), read(child)]).toEqual(["20px", "20px"]);
+	dom.dispose();
+});
