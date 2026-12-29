@@ -59,6 +59,7 @@ import {
 	addElementKey,
 	addFilterKey,
 	compareRules,
+	createRuleFiling,
 	EMPTY_FILTER,
 	FILTER_WORDS,
 	getAncestorBits,
@@ -68,13 +69,13 @@ import {
 	getComplex,
 	getIdValue,
 	getRequiredKeys,
-	getRuleFiling,
 	getScopedRule,
 	isOfPart,
 	isOfSlotted,
 	narrowings,
 	reachesHost,
-	ruleIndexes,
+	type RuleFiling,
+	type RuleIndex,
 	shiftRuleIndex,
 } from "./css/ruleindex.ts";
 import {
@@ -2433,7 +2434,6 @@ const USED_VALUE_PROPERTIES = new Set([
 // type and size, a list item's value, and the element's direction and
 // language.
 const KEYED_ATTRIBUTES = ["style", "type", "size", "value", "dir", "lang"];
-const ruleIds = new WeakMap<CascadedRule, number>();
 let nextRuleId = 0;
 const childTables = new WeakMap<object, Map<string, ResolvedValues>>();
 const treeTables = new WeakMap<
@@ -2488,6 +2488,7 @@ function getHintRule(element: Element): CascadedRule | null {
 			},
 			origin: "author",
 			layerRank: -1,
+			id: 0,
 		};
 		if (hintRules.size > 1024) {
 			hintRules.clear();
@@ -2498,12 +2499,10 @@ function getHintRule(element: Element): CascadedRule | null {
 }
 
 function getRuleId(rule: CascadedRule): number {
-	let id = ruleIds.get(rule);
-	if (id === undefined) {
-		id = usesCounters(rule.block) ? -1 : ++nextRuleId;
-		ruleIds.set(rule, id);
+	if (rule.id === 0) {
+		rule.id = usesCounters(rule.block) ? -1 : ++nextRuleId;
 	}
-	return id;
+	return rule.id;
 }
 
 // Elements whose values depend on more than those inputs don't share: the
@@ -5114,13 +5113,19 @@ export interface ParsedCSSRule {
 	// The @scope conditions around the rule, outermost first. Absent for a rule
 	// outside any @scope, which applies everywhere.
 	scopes?: readonly CSSValues.ScopeCondition[];
+
+	filing: RuleFiling;
+	// Null until a class change asks for them.
+	classTests: ClassTests | null;
+	// See getRuleId. 0 until one is given.
+	id: number;
 }
 
 // The parts of a matched rule that the cascade reads. A presentational hint
 // has these but no selector or layer.
 type CascadedRule = Pick<
 	ParsedCSSRule,
-	"block" | "origin" | "layerRank" | "scope"
+	"block" | "origin" | "layerRank" | "scope" | "id"
 >;
 
 // Returns the pseudo-element the rule styles, named as in getComputedStyle(),
@@ -5142,7 +5147,7 @@ function getPseudoElement(rule: ParsedCSSRule): string | undefined {
 // match, or if the subject selects through a pseudo-element, since its names
 // then describe another element.
 function getSubjectTag(rule: ParsedCSSRule): string | undefined {
-	return getRuleFiling(getComplex(rule)).subjectTag;
+	return rule.filing.subjectTag;
 }
 
 function isScopeRootMatch(
@@ -5481,6 +5486,8 @@ export class Cascade {
 	// contains rule ids, which a parse renews, so nothing under the old map can
 	// be found again.
 	sharedRoot: Map<string, ResolvedValues>;
+	// Null until a lookup builds it from parsedRules.
+	ruleIndex: RuleIndex | null;
 	// Tokens for the values parents pass down, keyed by those values. Cleared
 	// with sharedRoot, and when a shadow tree's sheets change, so the tables
 	// under them are freed too.
@@ -5720,6 +5727,7 @@ export class Cascade {
 		this.nextRecentRuleList = 0;
 		this.shadowRoots = new Set<ShadowRoot>();
 		this.sharedRoot = new Map();
+		this.ruleIndex = null;
 		this.passedTokens = new Map();
 		this.ancestorFilters = new WeakMap();
 		this.lastFilter = EMPTY_FILTER;
@@ -7922,8 +7930,8 @@ function dropScopedRules(
 		cascade.trees.delete(root);
 	}
 	treesChanged(cascade);
-	const index = ruleIndexes.get(cascade);
-	if (index !== undefined) {
+	const index = cascade.ruleIndex;
+	if (index !== null) {
 		index.candidates = new Map();
 		index.orders = new Map();
 	}
@@ -10938,7 +10946,7 @@ function dropDocumentSheets(
 			cascade.pseudoRulesByType.set(type, kept);
 		}
 	}
-	ruleIndexes.delete(cascade);
+	cascade.ruleIndex = null;
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
 	cascade.pseudoSubjectTags = undefined;
@@ -11227,7 +11235,7 @@ function getKeyHolderTest(
 	const tags = new Set<string>();
 	let root = false;
 	for (const rule of rules) {
-		const filing = getRuleFiling(getComplex(rule));
+		const {filing} = rule;
 		const key = filing.subjectKey;
 		if (key !== undefined) {
 			if (key === ":root") {
@@ -11575,12 +11583,9 @@ interface ClassTests {
 	has: boolean;
 }
 
-const ruleClassTests = new WeakMap<ParsedCSSRule, ClassTests>();
-
 function getClassTests(rule: ParsedCSSRule): ClassTests {
-	let tests = ruleClassTests.get(rule);
-	if (tests !== undefined) {
-		return tests;
+	if (rule.classTests !== null) {
+		return rule.classTests;
 	}
 	const complex = getComplex(rule);
 	let classes: Set<string> | null = null;
@@ -11620,9 +11625,7 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 			}
 		}
 	}
-	tests = {classes, opaque, kept, byAttribute, has};
-	ruleClassTests.set(rule, tests);
-	return tests;
+	return rule.classTests = {classes, opaque, kept, byAttribute, has};
 }
 
 // Whether the element meets a compound's requirements that no batch of
@@ -13686,7 +13689,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 // Sorts all rules into cascade order and drops their filings.
 function sortRulesForCascade(cascade: Cascade, compare = compareRules): void {
 	cascade.parsedRules.sort(compare);
-	ruleIndexes.delete(cascade);
+	cascade.ruleIndex = null;
 	for (const kept of getKeptRules(cascade)) {
 		kept.rules.sort(compareRules);
 		kept.ordered = true;
@@ -13735,8 +13738,8 @@ function fileFreshRules(
 	while (taken < start) {
 		merged.push(rules[taken++]);
 	}
-	const index = ruleIndexes.get(cascade);
-	if (index !== undefined && index.rules === rules && index.length === start) {
+	const index = cascade.ruleIndex;
+	if (index !== null && index.rules === rules && index.length === start) {
 		shiftRuleIndex(index, merged, fresh, at);
 	}
 	cascade.parsedRules = merged;
@@ -15213,8 +15216,8 @@ function parseSelector(
 	// only documents that use :has() pay for the ancestor walk.
 	const rules = getScopeRules(cascade, scope);
 	fileHasRules(rules, complex);
-	// Asked now, while what its compounds read is at hand.
-	getRuleFiling(complex);
+	// Made now, while what its compounds read is at hand.
+	const filing = createRuleFiling(complex);
 	const reads = complex.compounds.map((_compound, index) =>
 		getCompoundRead(complex, index));
 	if (reads.some((read) => read.tested.includes("hover"))) {
@@ -15314,6 +15317,9 @@ function parseSelector(
 		layer,
 		layerRank: 0,
 		scopes,
+		filing,
+		classTests: null,
+		id: 0,
 	});
 }
 

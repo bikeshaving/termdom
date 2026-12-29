@@ -28,8 +28,6 @@ import {getClassTokens, getShadowRoot, isDocumentElement} from "../dom.ts";
 import {toASCIILowercase} from "../text.ts";
 import {getAttributeList, getLocalName} from "../tree.ts";
 
-export const ruleIndexes = new WeakMap<Cascade, RuleIndex>();
-
 export function getComplex(rule: ParsedCSSRule): CompiledComplex {
 	return rule.selector.list[0];
 }
@@ -81,7 +79,7 @@ export function getScopedRule(
 ): ParsedCSSRule {
 	let scoped = tree.scoped.get(rule);
 	if (scoped === undefined) {
-		tree.scoped.set(rule, (scoped = {...rule, scope: tree.root}));
+		tree.scoped.set(rule, (scoped = {...rule, scope: tree.root, id: 0}));
 	}
 	return scoped;
 }
@@ -177,7 +175,7 @@ function createRuleBuckets(): RuleBuckets {
 // Indexes the parsed rules by the id or class their rightmost compound
 // requires, as browsers do, so an element is only tested against rules that
 // could match it. Rebuilt when the rule list changes.
-interface RuleIndex extends RuleBuckets {
+export interface RuleIndex extends RuleBuckets {
 	rules: ParsedCSSRule[];
 	length: number;
 	// A quirks-mode document matches ids and classes without regard to
@@ -345,9 +343,9 @@ function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 	return tags;
 }
 
-// The keys a selector is indexed under. Cached, because the index is rebuilt
-// each time the rules change.
-interface RuleFiling {
+// The keys a rule is indexed under, worked out once because the index is
+// rebuilt each time the rules change.
+export interface RuleFiling {
 	ancestorBits: Uint32Array | undefined;
 	subjectKey: string | undefined;
 	subjectTag: string | undefined;
@@ -356,27 +354,20 @@ interface RuleFiling {
 	subjectTags: string[] | null;
 }
 
-const ruleFilings = new WeakMap<CompiledComplex, RuleFiling>();
-
-export function getRuleFiling(complex: CompiledComplex): RuleFiling {
-	let filing = ruleFilings.get(complex);
-	if (filing === undefined) {
-		const subject = complex.compounds[complex.compounds.length - 1];
-		const required = getRequiredKeys(subject);
-		const subjectTag = subject.pseudoElement === null
-			? (required.tag ?? undefined)
-			: undefined;
-		filing = {
-			ancestorBits: getAncestorBits(complex),
-			subjectKey: getSubjectKey(required),
-			subjectTag,
-			subjectTags: subjectTag === undefined
-				? getSubjectTagAlternatives(subject)
-				: [subjectTag],
-		};
-		ruleFilings.set(complex, filing);
-	}
-	return filing;
+export function createRuleFiling(complex: CompiledComplex): RuleFiling {
+	const subject = complex.compounds[complex.compounds.length - 1];
+	const required = getRequiredKeys(subject);
+	const subjectTag = subject.pseudoElement === null
+		? (required.tag ?? undefined)
+		: undefined;
+	return {
+		ancestorBits: getAncestorBits(complex),
+		subjectKey: getSubjectKey(required),
+		subjectTag,
+		subjectTags: subjectTag === undefined
+			? getSubjectTagAlternatives(subject)
+			: [subjectTag],
+	};
 }
 
 // Adds the rule at a position to the index, and returns its ancestor bits.
@@ -389,7 +380,7 @@ function fileRule(
 	const complex = getComplex(rule);
 	const pseudo = complex.pseudoElement !== null;
 	const host = reachesHost(rule);
-	const filing = getRuleFiling(complex);
+	const {filing} = rule;
 	const bits = pseudo || host || rule.scopes ? undefined : filing.ancestorBits;
 	// A ::slotted() rule is tested against the slotted element, but its names,
 	// ids and classes describe the slot, so it can't be indexed by them.
@@ -475,9 +466,9 @@ export function shiftRuleIndex(
 
 function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 	const rules = cascade.parsedRules;
-	let index = ruleIndexes.get(cascade);
+	let index = cascade.ruleIndex;
 	if (
-		index !== undefined &&
+		index !== null &&
 		index.rules === rules &&
 		index.length === rules.length &&
 		index.quirks === quirks
@@ -496,7 +487,7 @@ function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 	for (let position = 0; position < rules.length; position++) {
 		index.ancestorBits.push(fileRule(index, quirks, position, rules[position]));
 	}
-	ruleIndexes.set(cascade, index);
+	cascade.ruleIndex = index;
 	return index;
 }
 

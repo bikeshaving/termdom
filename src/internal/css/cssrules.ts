@@ -851,20 +851,15 @@ export function parseMediaText(list: MediaList, text: string): void {
 	syncIndexed(list);
 }
 
-// The stylesheet each rule belongs to, or null once the rule is removed.
-// Removing a rule also clears its own parentRule, but the rules inside it
-// keep theirs.
-const ruleSheets = new WeakMap<CSSRule, CSSStyleSheet | null>();
-
 function detachRule(rule: CSSRule): void {
 	_(rule).parentRule = null;
 	detachFromSheet(rule);
 }
 
 function detachFromSheet(rule: CSSRule): void {
-	ruleSheets.set(rule, null);
-	const {rules} = _(rule as CSSGroupingRule);
-	for (const child of rules ?? []) {
+	const slots = _(rule as CSSGroupingRule);
+	slots.parentStyleSheet = null;
+	for (const child of slots.rules ?? []) {
 		detachFromSheet(child);
 	}
 }
@@ -886,6 +881,9 @@ const RULE_TYPES = {
 
 interface CSSRuleSlots {
 	parentRule: CSSRule | null;
+	// Null once the rule is removed. Removing a rule also clears its own
+	// parentRule, but the rules inside it keep theirs.
+	parentStyleSheet: CSSStyleSheet | null;
 }
 
 export interface CSSRule {
@@ -912,8 +910,9 @@ export abstract class CSSRule {
 		parentRule: CSSRule | null,
 	) {
 		seal(this, new.target, CSSRule);
-		ruleSheets.set(this, parentStyleSheet);
-		_(this).parentRule = parentRule;
+		const slots = _(this);
+		slots.parentRule = parentRule;
+		slots.parentStyleSheet = parentStyleSheet;
 	}
 
 	abstract get type(): number;
@@ -924,7 +923,7 @@ export abstract class CSSRule {
 	}
 
 	get parentStyleSheet(): CSSStyleSheet | null {
-		return ruleSheets.get(this) ?? null;
+		return _(this).parentStyleSheet;
 	}
 }
 

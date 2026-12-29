@@ -566,26 +566,26 @@ function renderWhiteSpaceOffsets(
 	const kept = getForcedBreak(whiteSpace);
 	pattern.lastIndex = 0;
 	let text = "";
-	const offsets: number[] = [];
+	const offsets = new Int32Array(data.length);
 	let last = 0;
 	let match: RegExpExecArray | null;
-	while ((match = pattern.exec(data))) {
-		for (let i = last; i < match.index; i++) {
-			text += data[i];
-			offsets.push(i);
+	const keep = (end: number): void => {
+		for (let i = last, at = text.length; i < end; i++) {
+			offsets[at++] = i;
 		}
+		text += data.slice(last, end);
+	};
+	while ((match = pattern.exec(data))) {
+		keep(match.index);
 		// Each run's one space maps to the run's first character, and a
 		// forced break to itself.
 		const forced = match[0].search(kept);
+		offsets[text.length] = match.index + Math.max(forced, 0);
 		text += forced === -1 ? " " : match[0][forced];
-		offsets.push(match.index + Math.max(forced, 0));
 		last = match.index + match[0].length;
 	}
-	for (let i = last; i < data.length; i++) {
-		text += data[i];
-		offsets.push(i);
-	}
-	return {text, offsets: Int32Array.from(offsets)};
+	keep(data.length);
+	return {text, offsets: offsets.slice(0, text.length)};
 }
 
 function getDataOffset(offsets: Int32Array | null, index: number): number {
@@ -5189,31 +5189,6 @@ function getTextTabSize(textNode: Text): number {
 	return getTabSize(flatParentElement(textNode));
 }
 
-// A text node's data with its white space collapsed, and what it was
-// rendered from.
-interface RenderedLeaf {
-	data: string;
-	whiteSpace: string;
-	text: string;
-	offsets: Int32Array | null;
-}
-
-function renderLeaf(
-	layout: Layout,
-	textNode: Text,
-	whiteSpace: string,
-): {text: string; offsets: Int32Array | null} {
-	const data = getCharacterData(textNode);
-	const cached = layout.renderedLeaves.get(textNode);
-	if (cached?.data === data && cached.whiteSpace === whiteSpace) {
-		return cached;
-	}
-	const {text, offsets} = renderWhiteSpaceOffsets(data, whiteSpace);
-	const rendered = {data, whiteSpace, text, offsets};
-	layout.renderedLeaves.set(textNode, rendered);
-	return rendered;
-}
-
 // Made once: a regular expression literal is a new object each time it
 // runs, and this runs for every text node measured.
 const LEADING_SPACES = /^[ \t\r\f]*/;
@@ -5232,7 +5207,10 @@ function processWhitespace(
 
 		if (leaf.type === "text" && leaf.content) {
 			const leafWhiteSpace = getWhiteSpace(leaf.node);
-			const rendered = renderLeaf(layout, leaf.node, leafWhiteSpace);
+			const rendered = renderWhiteSpaceOffsets(
+				getCharacterData(leaf.node),
+				leafWhiteSpace,
+			);
 			let processed = rendered.text;
 			let dataOffsets = rendered.offsets;
 
@@ -7159,7 +7137,6 @@ export class Layout {
 	// Each text node's last rendering, keyed by the data and white-space it
 	// was rendered under. One run is broken once per width the sizing pass
 	// tries, and the rendering is the same every time.
-	renderedLeaves: WeakMap<Text, RenderedLeaf>;
 
 	// Per break result, each text node's placed fragments in segment order.
 	// Keyed on the break result object. Re-breaking builds a fresh object,
@@ -7285,7 +7262,6 @@ export class Layout {
 		this.prunedAtUnslots = -1;
 		this.dirtyRunContainers = new Set<Element>();
 		this.restyled = new Set<Element>();
-		this.renderedLeaves = new WeakMap<Text, RenderedLeaf>();
 		this.window = window;
 		this.domRect = window.DOMRect;
 		this.rootElement = window.document.documentElement;
