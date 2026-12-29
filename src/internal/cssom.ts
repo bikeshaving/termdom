@@ -2273,12 +2273,12 @@ const FIXED_CONTAINING_WILL_CHANGE = new Set([
 ]);
 
 function hasContainment(element: Element, kinds: Set<string>): boolean {
-	const display = getComputedValue(element, "display");
-	if (BOXLESS_DISPLAYS.has(display) || UNCONTAINED_DISPLAYS.has(display)) {
-		return false;
-	}
 	const contain = getComputedValue(element, "contain");
 	if (contain === "none") {
+		return false;
+	}
+	const display = getComputedValue(element, "display");
+	if (BOXLESS_DISPLAYS.has(display) || UNCONTAINED_DISPLAYS.has(display)) {
 		return false;
 	}
 	for (const keyword of contain.split(" ")) {
@@ -2355,12 +2355,14 @@ export function givesViewportOverflow(element: Element): boolean {
 // Paint containment clips like `overflow: clip` on each axis where overflow
 // is visible (css-contain-2 §3.4).
 export function getUsedOverflow(element: Element, axis: "x" | "y"): string {
-	if (givesViewportOverflow(element)) {
-		return "visible";
-	}
-	const overflow = getOwnOverflow(element, axis);
-	return overflow === "visible" && hasContainment(element, PAINT_CONTAINMENT)
-		? "clip"
+	const own = getOwnOverflow(element, axis);
+	const overflow =
+		own === "visible" &&
+		hasContainment(element, PAINT_CONTAINMENT)
+			? "clip"
+			: own;
+	return overflow === "visible" || givesViewportOverflow(element)
+		? "visible"
 		: overflow;
 }
 

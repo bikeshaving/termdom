@@ -1225,27 +1225,33 @@ defineSteps(IntersectionObserver, {
 
 		// What is left of the target once the scrollers between it and the
 		// root have clipped it. A list in a scroller of its own, watched
-		// against the viewport, otherwise has every row intersecting.
-		const clip = layout.getClipWithin(
-			target,
-			root && getNodeType(root) === ELEMENT_NODE
-				? (root as globalThis.Element)
-				: null,
-		);
-		let seen: globalThis.DOMRect | null = box;
+		// against the viewport, otherwise has every row intersecting. A target
+		// already outside the root needs no clip.
+		let met: ReturnType<typeof getIntersectionRatio> | null =
+			getIntersectionRatio(box, rootBounds);
+		const clip = met.touching
+			? layout.getClipWithin(
+				target,
+				root && getNodeType(root) === ELEMENT_NODE
+					? (root as globalThis.Element)
+					: null,
+			)
+			: null;
 		if (clip !== null) {
 			const left = Math.max(boxCells.x, clip.left);
 			const top = Math.max(boxCells.y, clip.top);
 			const right = Math.min(boxCells.x + boxCells.width, clip.right);
 			const bottom = Math.min(boxCells.y + boxCells.height, clip.bottom);
-			seen = right < left || bottom < top
+			met = right < left || bottom < top
 				? null
-				: toPixelRect(
-					target,
-					new DOMRect(left, top, right - left, bottom - top),
+				: getIntersectionRatio(
+					toPixelRect(
+						target,
+						new DOMRect(left, top, right - left, bottom - top),
+					),
+					rootBounds,
 				);
 		}
-		const met = seen === null ? null : getIntersectionRatio(seen, rootBounds);
 		const touching = met !== null && met.touching;
 		const rect = met === null ? new DOMRect(0, 0, 0, 0) : met.rect;
 		const area = box.width * box.height;
