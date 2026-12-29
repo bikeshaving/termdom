@@ -9,6 +9,7 @@
  */
 import {expect, test} from "@b9g/libuild/test";
 
+import {TermDOM} from "../src/index.ts";
 import {
 	type Document,
 	HTMLElement,
