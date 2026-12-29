@@ -184,7 +184,7 @@ export function initLiveList(
 	listSlots.defined = 0;
 	listSlots.registered = null;
 	listSlots.exact = false;
-	listSlots.names = [];
+	listSlots.names = null;
 	listSlots.live = live;
 	listSlots.owner = owner;
 	listSlots.childMember = childMember;
@@ -302,10 +302,10 @@ export function defineListProperties(list: LiveList): void {
 	const items = listSlots.items;
 	const record = list as unknown as Record<number | string, unknown>;
 	defineIndices(list, items.length);
-	for (const name of listSlots.names) {
+	for (const name of listSlots.names ?? []) {
 		delete record[name];
 	}
-	listSlots.names = [];
+	listSlots.names = null;
 	const named = listSlots.listNames(items);
 	if (named !== null) {
 		for (const [name, node] of named) {
@@ -319,7 +319,7 @@ export function defineListProperties(list: LiveList): void {
 			if (name in (list.constructor as {prototype: object}).prototype) {
 				continue;
 			}
-			listSlots.names.push(name);
+			(listSlots.names ??= []).push(name);
 			Object.defineProperty(record, name, {
 				value: node,
 				enumerable: false,
