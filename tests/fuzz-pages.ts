@@ -1,5 +1,5 @@
 /**
- * Pages and changes for tests/incremental.test.ts, kept apart so a
+ * Pages and changes for tests/incremental*.test.ts, kept apart so a
  * failing seed can be replayed and shrunk outside the test runner. A
  * change is chosen as an action naming its target by id, so the same
  * actions replay on a fresh page.
