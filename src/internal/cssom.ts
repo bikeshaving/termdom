@@ -58,6 +58,7 @@ import {
 	addElementKey,
 	addFilterKey,
 	compareRules,
+	EMPTY_FILTER,
 	FILTER_WORDS,
 	getAncestorBits,
 	getAttributeKey,
@@ -5431,6 +5432,9 @@ export class Cascade {
 	// element. All are dropped when the tree changes. A class or id change
 	// drops only the filters under that element.
 	ancestorFilters: WeakMap<Element, Uint32Array>;
+	// The last filter made, which the next element often makes again: one
+	// list item or table cell after another.
+	lastFilter: Uint32Array;
 	pseudoElementStyleCache: WeakMap<
 		Element,
 		Map<string, PseudoStyleDeclaration>
@@ -5661,6 +5665,7 @@ export class Cascade {
 		this.sharedRoot = new Map();
 		this.passedTokens = new Map();
 		this.ancestorFilters = new WeakMap();
+		this.lastFilter = EMPTY_FILTER;
 		this.pseudoElementStyleCache = new WeakMap<
 			Element,
 			Map<string, PseudoStyleDeclaration>
@@ -10330,8 +10335,8 @@ function processTransitionStyle(
 	const previous = snapshots?.get(pseudo);
 	const fallbacks = cascade.transitionFallback.get(element);
 	const fallback = fallbacks?.get(pseudo);
-	if (fallback) {
-		fallbacks!.delete(pseudo);
+	if (fallbacks?.delete(pseudo) && fallbacks.size === 0) {
+		cascade.transitionFallback.delete(element);
 	}
 	if (!candidates && !active && !previous) {
 		return;
@@ -15304,7 +15309,7 @@ export interface CandidateReads {
 	anywhere: Set<string>;
 	places: Set<string>;
 }
-const EMPTY_FILTER = new Uint32Array(FILTER_WORDS);
+const SCRATCH_FILTER = new Uint32Array(FILTER_WORDS);
 
 function getAncestorFilter(cascade: Cascade, element: Element): Uint32Array {
 	const above = getFilterParent(element);
@@ -15337,7 +15342,8 @@ function getChildFilter(cascade: Cascade, parent: Element): Uint32Array {
 	}
 	for (let i = chain.length - 1; i >= 0; i--) {
 		const at = chain[i];
-		const next = new Uint32Array(filter ?? EMPTY_FILTER);
+		const next = SCRATCH_FILTER;
+		next.set(filter ?? EMPTY_FILTER);
 		addFilterKey(next, `<${toASCIILowercase(getLocalName(at))}`);
 		const id = getIdValue(at);
 		if (id !== null) {
@@ -15346,8 +15352,17 @@ function getChildFilter(cascade: Cascade, parent: Element): Uint32Array {
 		for (const name of getClassTokens(at)) {
 			addFilterKey(next, `.${toASCIILowercase(name)}`);
 		}
-		filters.set(at, next);
-		filter = next;
+		if (filter === undefined || !hasAncestorBits(filter, next)) {
+			// Two filters are equal when each has the other's bits.
+			if (
+				!hasAncestorBits(cascade.lastFilter, next) ||
+				!hasAncestorBits(next, cascade.lastFilter)
+			) {
+				cascade.lastFilter = next.slice();
+			}
+			filter = cascade.lastFilter;
+		}
+		filters.set(at, filter);
 	}
 	return filter!;
 }

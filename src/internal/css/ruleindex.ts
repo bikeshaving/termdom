@@ -750,6 +750,7 @@ function addCandidatePositions(
 // which the selector itself then rejects. All filters are dropped on
 // mutation, like the cascade's other caches.
 export const FILTER_WORDS = 8;
+export const EMPTY_FILTER = new Uint32Array(FILTER_WORDS);
 
 export function addFilterKey(filter: Uint32Array, key: string): void {
 	const hash = hashFilterKey(key);
