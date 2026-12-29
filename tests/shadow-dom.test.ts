@@ -1427,3 +1427,86 @@ for (
 		dom.dispose();
 	});
 }
+
+// An inline that starts or stops holding a block splits the line of the flex
+// or grid item it is in, however deep.
+for (const display of ["flex", "grid"]) {
+	for (const [change, markup, apply] of [
+		[
+			"a block ::before goes",
+			"<span id=h class=x>a</span>",
+			(host) => {
+				host.className = "";
+			},
+		],
+		[
+			"a block ::before comes",
+			"<span id=h>a</span>",
+			(host) => {
+				host.className = "x";
+			},
+		],
+		[
+			"a shadow root hides a block",
+			"<span id=h><div>blk</div>a</span>",
+			(host) => {
+				host.attachShadow({mode: "open"}).innerHTML = "s";
+			},
+		],
+		[
+			"a shadow root brings a block",
+			"<span id=h>a</span>",
+			(host) => {
+				host.attachShadow({mode: "open"}).innerHTML = "<div>blk</div>s";
+			},
+		],
+	] as Array<[string, string, (host: HTMLElement) => void]>) {
+		test(`in a ${display} item's inline, ${change}`, async () => {
+			const show = async (when: "before" | "after") => {
+				const terminal = new MockProcess({cols: 30, rows: 8});
+				const dom = new TermDOM({
+					transport: terminal.transport,
+					html: `<style>.x::before { content: "BLK"; display: block }</style>
+						<div style="display: ${display}"><u><b>${markup}</b></u><i>u</i></div>
+						<p>z</p>`,
+				});
+				const host = dom.document.getElementById("h")!;
+				if (when === "before") {
+					apply(host);
+				}
+				await nextFrame(dom);
+				if (when === "after") {
+					apply(host);
+					await nextFrame(dom);
+				}
+				const screen = terminal.getScreenContents();
+				await dom.dispose();
+				return screen;
+			};
+			expect(await show("after")).toBe(await show("before"));
+		});
+	}
+}
+
+test("a float or positioned box in a shadow root is placed after the text before its host", async () => {
+	const {document} = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 8}).transport,
+		html: `<div id="floats">alpha beta gamma delta epsilon zeta eta theta iota
+				kappa lambda mu nu <span></span></div>
+			<div id="placed">a <span></span> b <span></span></div>`,
+	});
+	const top = (element: Element) => element.getBoundingClientRect().top;
+	const last = document.querySelector("#floats span")!;
+	last.attachShadow({mode: "open"}).innerHTML =
+		"<i style='float: right'>FLT</i>end";
+	const float = last.shadowRoot!.querySelector("i")!;
+	expect(top(float)).toBe(top(last));
+	expect(top(float)).toBeGreaterThan(0);
+	for (const host of document.querySelectorAll("#placed span")) {
+		host.attachShadow({mode: "open"}).innerHTML =
+			"<i style='position: absolute'>^</i>host";
+		const mark = host.shadowRoot!.querySelector("i")!;
+		expect(mark.getBoundingClientRect().left)
+			.toBe(host.getBoundingClientRect().left);
+	}
+});

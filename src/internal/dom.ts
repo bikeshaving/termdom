@@ -2187,10 +2187,14 @@ const DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 0x20;
 let lastSerial = 0;
 
 // Orders nodes of unrelated trees. Any order will do if it never changes, so a
-// node gets its number the first time it is compared.
+// node gets its number the first time it is compared. A document gets its own
+// before the shadow roots and pseudo-elements in it, which come after it.
 function getSerial(node: Node): number {
 	const slots = _(node);
 	if (slots.serial === 0) {
+		if (slots.document !== null && slots.document !== node) {
+			getSerial(slots.document);
+		}
 		slots.serial = ++lastSerial;
 	}
 	return slots.serial;
@@ -21112,8 +21116,12 @@ export function dropPseudoElement(
 	name: string,
 ): void {
 	const slots = _((host as Element)).pseudoElements;
-	if (slots !== null) {
-		delete slots[name];
+	const element = slots?.[name];
+	if (element !== undefined) {
+		delete slots![name];
+		// It leaves the document as a removed node does, and its box with it.
+		_(element as unknown as Element).pseudoHost = null;
+		unlinks++;
 	}
 }
 

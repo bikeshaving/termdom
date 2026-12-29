@@ -3697,9 +3697,19 @@ function invalidateSubtreeDerivation(layout: Layout, node: Node): void {
 	}
 }
 
-function invalidateSubtree(layout: Layout, node: Node): void {
+// `dirtied` holds the containers whose boxes this batch has dirtied, which
+// each node on the same line would dirty again.
+function invalidateSubtree(
+	layout: Layout,
+	node: Node,
+	dirtied: Set<Element> | null = null,
+): void {
 	invalidateSubtreeDerivation(layout, node);
-	invalidateNode(layout, node);
+	// An inline can start or stop holding a block, which splits its line.
+	if (getNodeType(node) === node.ELEMENT_NODE && isInlineLevel(node)) {
+		invalidateLineHolder(layout, node as Element);
+	}
+	invalidateNode(layout, node, dirtied);
 }
 
 function touch(layout: Layout, node: Node): void {
@@ -3722,7 +3732,11 @@ function touchChildren(layout: Layout, element: Element): void {
 	}
 }
 
-function invalidateInlineRun(layout: Layout, node: Node): void {
+function invalidateInlineRun(
+	layout: Layout,
+	node: Node,
+	dirtied: Set<Element> | null,
+): void {
 	// A container already to be derived again keeps the boxes it had, and
 	// the derivation reuses them in order. Those are made dirty as they
 	// stand. Deriving the container here, for each of its children a sheet
@@ -3730,7 +3744,10 @@ function invalidateInlineRun(layout: Layout, node: Node): void {
 	// spans on a line cost n squared.
 	const pending = flatIsConnected(node) ? getRunContainer(layout, node) : null;
 	if (pending !== null && !layout.derivedContainers.has(pending)) {
-		invalidateBoxes(layout, layout.boxes.get(pending)?.children ?? []);
+		if (dirtied === null || !dirtied.has(pending)) {
+			dirtied?.add(pending);
+			invalidateBoxes(layout, layout.boxes.get(pending)?.children ?? []);
+		}
 		layout.dirtyRunContainers.add(pending);
 		dropLayoutNode(layout, node);
 		return;
@@ -3754,12 +3771,16 @@ function invalidateInlineRun(layout: Layout, node: Node): void {
 	layout.nodeMap.get(entry.node!)?.invalidate();
 }
 
-function invalidateNode(layout: Layout, node: Node): void {
+function invalidateNode(
+	layout: Layout,
+	node: Node,
+	dirtied: Set<Element> | null = null,
+): void {
 	layout.invalidatedNodes.add(node);
 	touch(layout, node);
 
 	if (isInlineLevel(node)) {
-		invalidateInlineRun(layout, node);
+		invalidateInlineRun(layout, node, dirtied);
 	} else if (getNodeType(node) === node.ELEMENT_NODE) {
 		const layoutNode = layout.nodeMap.get(node);
 		if (layoutNode) {
@@ -3795,15 +3816,19 @@ function invalidateNode(layout: Layout, node: Node): void {
 			}
 		}
 
-		invalidateNodeChildren(layout, node as Element);
+		invalidateNodeChildren(layout, node as Element, dirtied);
 	}
 }
 
-function invalidateNodeChildren(layout: Layout, element: Element): void {
+function invalidateNodeChildren(
+	layout: Layout,
+	element: Element,
+	dirtied: Set<Element> | null,
+): void {
 	const content = flowContent(element);
 	for (let index = 0; index < content.length; index++) {
 		const child = content[index];
-		invalidateNode(layout, child);
+		invalidateNode(layout, child, dirtied);
 	}
 }
 
@@ -7387,10 +7412,13 @@ export class Layout {
 			}
 			addNode(this, this.rootElement, this.initialBlock);
 		}
-		for (const node of this.changedSubtrees) {
-			invalidateSubtree(this, node);
+		if (this.changedSubtrees.size > 0) {
+			const dirtied = new Set<Element>();
+			for (const node of this.changedSubtrees) {
+				invalidateSubtree(this, node, dirtied);
+			}
+			this.changedSubtrees.clear();
 		}
-		this.changedSubtrees.clear();
 		// The cascade has finished for this frame, so the boxes it unsettled
 		// can be resolved against the current styles.
 		restyleOverlaps(this);
