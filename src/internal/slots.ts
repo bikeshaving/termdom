@@ -129,6 +129,8 @@ const extraFlags = new WeakMap<Constructor, readonly string[]>();
 let extraKey: string | symbol = Symbol("unused extra");
 const recordTypesByPrototype = new WeakMap<object, RecordClass>();
 const definedRecords = new WeakMap<Constructor, RecordClass>();
+// The class most records of a family belong to.
+const commonTypes = new WeakMap<Constructor, Constructor>();
 // The two objects looked up most recently, newest first, since the
 // engine often goes back and forth between two, such as an element and
 // its computed style. Reading #record sees every element class's shape,
@@ -193,7 +195,9 @@ export function seal(
 	if (plan !== null) {
 		const record = new plan.Record();
 		record[kObject] = target;
-		record[kKind] = plan.kind;
+		if (record[kKind] !== plan.kind) {
+			record[kKind] = plan.kind;
+		}
 		if (plan.Extra !== null) {
 			record[extraKey] = new plan.Extra();
 		}
@@ -503,13 +507,18 @@ export function defineFamilies(
  * slots they hold. JavaScriptCore keeps a field in the object only if the
  * constructor names it. The rest go in a second block, twice as large as the
  * last each time it fills. A subclass of a record class loses that, so none
- * extends another.
+ * extends another. When most of the objects are of one class below `type`,
+ * `common` names it, and only the others' records hold which class they are.
  */
 export function defineRecord(
 	type: Constructor,
 	Record: new () => object,
+	common?: Constructor,
 ): void {
 	definedRecords.set(type, Record as RecordClass);
+	if (common !== undefined) {
+		commonTypes.set(type, common);
+	}
 }
 
 /** Holds `names`, booleans of `type`'s slots, as bits of their `flags`. */
@@ -589,9 +598,14 @@ function planFamilyRecord(
 		}
 	}
 
+	const kind = {type, steps};
+	if (commonTypes.get(familyRoot) === type) {
+		(hiddenPrototype(familyRoot, root) as SlotRecord)[kKind] = kind;
+	}
+
 	return {
 		Record: family.Record,
-		kind: {type, steps},
+		kind,
 		Extra: extra ? createExtraType(flags) : null,
 	};
 }
