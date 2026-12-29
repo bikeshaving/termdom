@@ -5261,23 +5261,28 @@ function getTextTabSize(textNode: Text): number {
 	return getTabSize(flatParentElement(textNode));
 }
 
+// A text node's data with its white space collapsed, and what it was
+// rendered from.
+interface RenderedLeaf {
+	data: string;
+	whiteSpace: string;
+	text: string;
+	offsets: Int32Array | null;
+}
+
 function renderLeaf(
 	layout: Layout,
 	textNode: Text,
 	whiteSpace: string,
 ): {text: string; offsets: Int32Array | null} {
 	const data = getCharacterData(textNode);
-	const key = `${whiteSpace}\u0000${data}`;
 	const cached = layout.renderedLeaves.get(textNode);
-	if (cached?.key === key) {
+	if (cached?.data === data && cached.whiteSpace === whiteSpace) {
 		return cached;
 	}
-	const rendered = renderWhiteSpaceOffsets(data, whiteSpace);
-	layout.renderedLeaves.set(textNode, {
-		key,
-		text: rendered.text,
-		offsets: rendered.offsets,
-	});
+	const {text, offsets} = renderWhiteSpaceOffsets(data, whiteSpace);
+	const rendered = {data, whiteSpace, text, offsets};
+	layout.renderedLeaves.set(textNode, rendered);
 	return rendered;
 }
 
@@ -7252,10 +7257,7 @@ export class Layout {
 	// Each text node's last rendering, keyed by the data and white-space it
 	// was rendered under. One run is broken once per width the sizing pass
 	// tries, and the rendering is the same every time.
-	renderedLeaves: WeakMap<
-		Text,
-		{key: string; text: string; offsets: Int32Array | null}
-	>;
+	renderedLeaves: WeakMap<Text, RenderedLeaf>;
 
 	// Per break result, each text node's placed fragments in segment order.
 	// Keyed on the break result object. Re-breaking builds a fresh object,
@@ -7381,10 +7383,7 @@ export class Layout {
 		this.prunedAtUnslots = -1;
 		this.dirtyRunContainers = new Set<Element>();
 		this.restyled = new Set<Element>();
-		this.renderedLeaves = new WeakMap<
-			Text,
-			{key: string; text: string; offsets: Int32Array | null}
-		>();
+		this.renderedLeaves = new WeakMap<Text, RenderedLeaf>();
 		this.window = window;
 		this.domRect = window.DOMRect;
 		this.rootElement = window.document.documentElement;
