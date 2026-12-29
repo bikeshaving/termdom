@@ -5928,6 +5928,7 @@ export class Element extends Node implements globalThis.Element {
 
 defineSteps(Element, {
 	nodeType: ELEMENT_NODE,
+	namespace: HTML_NAMESPACE,
 	// Few elements have any of these.
 	shadowRoot: null,
 	assignedSlot: null,
@@ -6149,8 +6150,6 @@ class ElementRecord {
 		this.registry = null;
 		this.firstChild = null;
 		this.lastChild = null;
-		this.rare = undefined;
-		this.namespace = null;
 		this.localName = "";
 		this.attributeList = NO_ATTRIBUTES;
 		this.classTokens = null;
@@ -6646,7 +6645,6 @@ export class HTMLElement extends Element {
 		}
 		super();
 		const slots = _(this);
-		slots.namespace = HTML_NAMESPACE;
 		slots.prefix = null;
 		slots.localName = definition.localName;
 		slots.customState = "custom";
@@ -7756,7 +7754,9 @@ function buildElement(
 		currentDocumentForConstruction = previousDocument;
 	}
 	setNodeDocument(element, document);
-	_(element).namespace = namespace;
+	if (namespace !== HTML_NAMESPACE) {
+		_(element).namespace = namespace;
+	}
 	_(element).prefix = prefix;
 	_(element).localName = localName;
 	_(element).isValue = is;
