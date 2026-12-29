@@ -10,6 +10,7 @@
 
 import {expect, test} from "@b9g/libuild/test";
 
+import {TermDOM} from "../src/index.ts";
 import {
 	decodeImage,
 	encodePNG,
@@ -18,10 +19,10 @@ import {
 import {
 	type Bitmap,
 	decodeImageForPage,
-	decodeImageOffThread,
 	getFullBitmap,
 	getSampleSource,
 	halveBitmap,
+	ImageDecoder,
 	keepAtMost,
 	keepFull,
 	keepWithinBudget,
@@ -30,12 +31,11 @@ import {
 	MAX_KEPT_PIXELS,
 	noteDrawn,
 	readImageResponse,
-	releaseDecoder,
 	resolveImageURL,
-	retainDecoder,
 	sampleBitmap,
 	setDecodeWorkerURL,
 	setKeptBudget,
+	sharedDecoder,
 } from "../src/internal/images.ts";
 import {IMAGES} from "./fixtures/images.ts";
 import {
@@ -48,6 +48,7 @@ import {
 	vp8l,
 	vp8x,
 } from "./fixtures/webp-craft.ts";
+import {MockProcess, nextFrame} from "./test-utils.ts";
 
 function getImageBytes(name: string): Uint8Array {
 	const binary = atob(IMAGES[name]);
@@ -597,7 +598,7 @@ function fakeWorker(reply: string): URL {
 		reply +
 		"};" +
 		"addEventListener(\"message\", (e) => answer(e.data));" +
-		"postMessage({ready: true});";
+		"postMessage({type: \"termdom-image\", ready: true});";
 	return new URL(`data:text/javascript,${encodeURIComponent(source)}`);
 }
 
@@ -624,7 +625,7 @@ function outcomes(decodes: Array<Promise<{width: number}>>): Promise<string[]> {
 }
 
 const ANSWER =
-	"port.postMessage({id: data.id, width: 1, height: 1, data: new ArrayBuffer(4)})";
+	"port.postMessage({type: data.type, id: data.id, width: 1, height: 1, data: new ArrayBuffer(4)})";
 
 test("a Worker an app puts on globalThis does not run the decoder", async () => {
 	const runtime = Object.getOwnPropertyDescriptor(globalThis, "Worker");
@@ -641,7 +642,7 @@ test("a Worker an app puts on globalThis does not run the decoder", async () => 
 	});
 	try {
 		setDecodeWorkerURL(fakeWorker(ANSWER));
-		await decodeImageOffThread(getImageBytes("png-rgb.png"));
+		await sharedDecoder.decode(getImageBytes("png-rgb.png"));
 		expect(constructed).toBe(false);
 	} finally {
 		setDecodeWorkerURL(null);
@@ -662,9 +663,9 @@ withWorker(
 			);
 			expect(
 				await outcomes([
-					decodeImageOffThread(STAND_IN),
-					decodeImageOffThread(getImageBytes("png-rgb.png")),
-					decodeImageOffThread(getImageBytes("png-rgb.png")),
+					sharedDecoder.decode(STAND_IN),
+					sharedDecoder.decode(getImageBytes("png-rgb.png")),
+					sharedDecoder.decode(getImageBytes("png-rgb.png")),
 				]),
 			).toEqual([
 				"The image took more than 10000 ms to decode",
@@ -688,8 +689,8 @@ withWorker(
 			const started = Date.now();
 			let droppedAfter = -1;
 			// The stand-in, ahead of it, holds the worker until its time is up.
-			const stalled = decodeImageOffThread(STAND_IN);
-			const dropped = decodeImageOffThread(
+			const stalled = sharedDecoder.decode(STAND_IN);
+			const dropped = sharedDecoder.decode(
 				getImageBytes("png-rgb.png"),
 				abort.signal,
 			)
@@ -699,7 +700,7 @@ withWorker(
 			const decodes = [
 				stalled,
 				dropped,
-				decodeImageOffThread(getImageBytes("png-rgb.png")),
+				sharedDecoder.decode(getImageBytes("png-rgb.png")),
 			];
 			abort.abort(new Error("The source changed"));
 			expect(await outcomes(decodes)).toEqual([
@@ -709,7 +710,7 @@ withWorker(
 			]);
 			expect(droppedAfter).toBeLessThan(500);
 			await expect(
-				decodeImageOffThread(getImageBytes("png-rgb.png"), abort.signal),
+				sharedDecoder.decode(getImageBytes("png-rgb.png"), abort.signal),
 			).rejects.toThrow("The source changed");
 		} finally {
 			setDecodeWorkerURL(null);
@@ -727,18 +728,18 @@ withWorker(
 				),
 			);
 			const [before, broken, after] = await outcomes([
-				decodeImageOffThread(getImageBytes("png-rgb.png")),
-				decodeImageOffThread(STAND_IN),
-				decodeImageOffThread(getImageBytes("png-rgb.png")),
+				sharedDecoder.decode(getImageBytes("png-rgb.png")),
+				sharedDecoder.decode(STAND_IN),
+				sharedDecoder.decode(getImageBytes("png-rgb.png")),
 			]);
 			expect([before, after]).toEqual(["1 wide", "1 wide"]);
 			expect(broken).toContain("broke");
 			setDecodeWorkerURL(
 				fakeWorker(
-					"port.postMessage({id: data.id, error: \"from the worker\"})",
+					"port.postMessage({type: data.type, id: data.id, error: \"from the worker\"})",
 				),
 			);
-			await expect(decodeImageOffThread(getImageBytes("png-rgb.png")))
+			await expect(sharedDecoder.decode(getImageBytes("png-rgb.png")))
 				.rejects.toThrow("from the worker");
 		} finally {
 			setDecodeWorkerURL(null);
@@ -751,10 +752,10 @@ withWorker(
 	async () => {
 		try {
 			setDecodeWorkerURL(fakeWorker(""));
-			retainDecoder();
-			const decode = decodeImageOffThread(getImageBytes("png-rgb.png"));
+			sharedDecoder.retain();
+			const decode = sharedDecoder.decode(getImageBytes("png-rgb.png"));
 			await new Promise((resolve) => setTimeout(resolve, 50));
-			releaseDecoder();
+			sharedDecoder.release();
 			const outcome = await decode.then(() => "decoded", (error: Error) =>
 				error.name);
 			expect(outcome).toBe("AbortError");
@@ -764,12 +765,208 @@ withWorker(
 	},
 );
 
+// An app's worker that decodes as the real one does, on this thread, until
+// it breaks.
+class AppWorker {
+	listeners: Map<string, Set<(event: any) => void>>;
+	asked: string[];
+	posts: number;
+	state: "works" | "breaks" | "dead" | "closed";
+
+	constructor(state: AppWorker["state"] = "works") {
+		this.listeners = new Map([["message", new Set()], ["error", new Set()]]);
+		this.asked = [];
+		this.posts = 0;
+		this.state = state;
+	}
+
+	addEventListener(type: string, listener: (event: any) => void): void {
+		this.listeners.get(type)!.add(listener);
+	}
+
+	removeEventListener(type: string, listener: (event: any) => void): void {
+		this.listeners.get(type)!.delete(listener);
+	}
+
+	tell(type: string, event: unknown): void {
+		for (const listener of [...this.listeners.get(type)!]) {
+			listener(event);
+		}
+	}
+
+	postMessage(message: unknown): void {
+		this.posts++;
+		const {type, id, bytes} = message as {
+			type: string;
+			id?: string;
+			bytes: ArrayBuffer;
+		};
+		if (this.state === "closed") {
+			throw new Error("The channel is closed");
+		}
+		if (this.state === "dead") {
+			return;
+		}
+		if (id === undefined) {
+			queueMicrotask(() => this.tell("message", {data: {type, ready: true}}));
+			return;
+		}
+		this.asked.push(id);
+		if (this.state === "breaks") {
+			this.state = "dead";
+			queueMicrotask(() => this.tell("error", {error: new Error("broke")}));
+			return;
+		}
+		decodeImageForPage(new Uint8Array(bytes)).then(
+			({width, height, data}) =>
+				this.tell("message", {
+					data: {type, id, width, height, data: data.buffer},
+				}),
+			(error) => this.tell("message", {data: {type, id, error: error.message}}),
+		);
+	}
+
+	heard(): number {
+		return this.listeners.get("message")!.size +
+			this.listeners.get("error")!.size;
+	}
+}
+
+const PNG = getImageBytes("png-rgb.png");
+
+test("the pages given a worker decode their images on it, in one line", async () => {
+	const worker = new AppWorker();
+	const src = `data:image/png;base64,${btoa(String.fromCharCode(...PNG))}`;
+	const doms = [0, 1].map(() =>
+		new TermDOM({
+			transport: new MockProcess({cols: 20, rows: 10}).transport,
+			cellSize: {width: 8, height: 16},
+			imageWorker: worker,
+		}));
+	try {
+		// One listener for each event, however many pages share the worker.
+		expect(worker.heard()).toBe(2);
+		await nextFrame(doms[0]);
+		expect(worker.posts).toBe(0);
+		for (const {document} of doms) {
+			document.body.innerHTML = `<img src="${src}">`;
+		}
+		await Promise.all(
+			doms.map(async ({document}) => {
+				const image = document.querySelector("img")!;
+				await image.decode();
+				expect(image.naturalWidth).toBe(16);
+			}),
+		);
+		const blob = new Blob([PNG as BlobPart]);
+		const bitmap = await (doms[0].window as any).createImageBitmap(blob);
+		expect(bitmap.width).toBe(16);
+		expect(worker.asked.length).toBe(3);
+	} finally {
+		await Promise.all(doms.map((dom) => dom.dispose()));
+	}
+	expect(worker.heard()).toBe(0);
+});
+
+test("a given worker's other messages are not decodes", async () => {
+	const worker = new AppWorker("dead");
+	const decoder = new ImageDecoder(worker);
+	decoder.retain();
+	const decode = decoder.decode(PNG);
+	const {id} = decoder.running!;
+	worker.tell("message", {data: "hello"});
+	worker.tell("message", {data: null});
+	worker.tell("message", {data: {id, width: 1, height: 1}});
+	expect(decoder.running?.id).toBe(id);
+	decoder.release();
+	await expect(decode).rejects.toThrow("closed");
+});
+
+test("images decode on this thread when a given worker can't be used", async () => {
+	const failed = new AppWorker("dead");
+	const decoder = new ImageDecoder(failed);
+	decoder.retain();
+	// It fails to load before there is an image.
+	failed.tell("error", {error: new Error("no such file")});
+	expect((await decoder.decode(PNG)).width).toBe(16);
+
+	const closed = new ImageDecoder(new AppWorker("closed"));
+	closed.retain();
+	expect(await outcomes([closed.decode(PNG), closed.decode(PNG)]))
+		.toEqual(["16 wide", "16 wide"]);
+});
+
+test("a given worker that breaks on an image fails that image alone, and is used again once it answers", async () => {
+	const worker = new AppWorker();
+	const decoder = new ImageDecoder(worker);
+	decoder.retain();
+	await decoder.decode(PNG);
+	worker.state = "breaks";
+	expect(await outcomes([decoder.decode(PNG), decoder.decode(PNG)]))
+		.toEqual(["broke", "16 wide"]);
+	expect(worker.asked.length).toBe(2);
+	worker.state = "works";
+	worker.tell("message", {data: {type: "termdom-image", ready: true}});
+	await decoder.decode(PNG);
+	expect(worker.asked.length).toBe(3);
+	decoder.release();
+	expect(worker.heard()).toBe(0);
+});
+
+test("imageWorker takes nothing but a worker", () => {
+	for (const imageWorker of [null, "worker.js", {postMessage() {}}]) {
+		expect(() => new TermDOM({imageWorker: imageWorker as any}))
+			.toThrow("imageWorker must be a web Worker");
+	}
+});
+
+withWorker(
+	"the published worker decodes for an app that starts it",
+	async () => {
+		const worker = new (globalThis as any).Worker(
+			new URL("../src/image-worker.ts", import.meta.url),
+			{type: "module"},
+		);
+		try {
+			worker.postMessage("a message of the app's own");
+			const decoder = new ImageDecoder(worker);
+			decoder.retain();
+			const [good, bad] = await outcomes([
+				decoder.decode(PNG),
+				decoder.decode(STAND_IN),
+			]);
+			expect(good).toBe("16 wide");
+			expect(bad).not.toContain("wide");
+			expect(decoder.workersWork).toBe(true);
+			decoder.release();
+		} finally {
+			worker.terminate();
+		}
+	},
+);
+
+withWorker(
+	"a given worker whose module throws leaves the program running",
+	async () => {
+		const worker = new (globalThis as any).Worker(
+			new URL("data:text/javascript,throw new Error(\"no\")"),
+			{type: "module"},
+		);
+		const decoder = new ImageDecoder(worker);
+		decoder.retain();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect((await decoder.decode(PNG)).width).toBe(16);
+		decoder.release();
+		worker.terminate();
+	},
+);
+
 // The second worker is the built one as a bundler inlines it into a
 // single file: a data: URL whose import of a shared chunk resolves to
 // nothing.
 for (const source of [
 	"throw new Error(\"no\");",
-	"import \"./_chunks/chunk.js\"; postMessage({ready: true});",
+	"import \"./_chunks/chunk.js\"; postMessage({type: \"termdom-image\", ready: true});",
 ]) {
 	test(`where no worker starts, every image decodes on this thread: ${source}`, async () => {
 		try {
@@ -778,7 +975,7 @@ for (const source of [
 			);
 			const bitmaps = await Promise.all(
 				[0, 1, 2].map(() =>
-					decodeImageOffThread(getImageBytes("png-rgb.png"))),
+					sharedDecoder.decode(getImageBytes("png-rgb.png"))),
 			);
 			expect(bitmaps.map((bitmap) => [bitmap.width, bitmap.height]))
 				.toEqual([[16, 16], [16, 16], [16, 16]]);
@@ -796,7 +993,7 @@ test("a decode on this thread stops past its time", async () => {
 	}
 	const png = encodePNG({width, height: width, data});
 	await expect(decodeImageForPage(png, Date.now())).rejects.toThrow("too long");
-	const bitmap = await decodeImageOffThread(png);
+	const bitmap = await sharedDecoder.decode(png);
 	expect(bitmap.naturalWidth ?? bitmap.width).toBe(width);
 });
 
@@ -858,6 +1055,7 @@ test("past the bytes of full pixels images may hold, the images decoded longest 
 						}),
 						new Uint8Array(1),
 						() => {},
+						sharedDecoder,
 						lasting,
 					),
 				),

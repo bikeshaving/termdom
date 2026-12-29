@@ -26,6 +26,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./image-worker": "./src/image-worker.ts",
     "./package.json": "./package.json"
   },
   "files": [
