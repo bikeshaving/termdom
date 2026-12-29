@@ -706,6 +706,48 @@ async function mountLazy(
 const lazy = (name: string, more = ""): string =>
 	`<img id=${name} loading=lazy src="https://example.com/${name}" alt="" ${more}>`;
 
+test("images that ask for a URL while it loads share the request", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 20, rows: 6}).transport,
+	});
+	const {document} = dom;
+	const requests: Request[] = [];
+	const answers: Array<() => void> = [];
+	const body = await (await fetch(BANDS)).arrayBuffer();
+	dom.addEventListener("fetch", (event: any) => {
+		requests.push(event.request);
+		event.respondWith(
+			new Promise<Response>((resolve) =>
+				answers.push(() => resolve(new Response(body.slice(0))))),
+		);
+	});
+	const src = "https://example.test/a.png";
+	document.body.innerHTML =
+		`<img src="${src}"><img src="${src}"><img src="${src}">`;
+	const [first, second, third] = document.querySelectorAll("img");
+	const loaded: string[] = [];
+	for (const image of [first, second, third]) {
+		image.addEventListener("load", () => loaded.push(image.src));
+	}
+	await until(() => requests.length > 0);
+	expect(requests.length).toBe(1);
+
+	// The others still want what the first no longer does.
+	first.removeAttribute("src");
+	expect(requests[0].signal.aborted).toBe(false);
+	answers[0]();
+	await until(() => loaded.length === 2);
+	expect(first.naturalWidth).toBe(0);
+	expect([second.naturalWidth, third.naturalWidth]).toEqual([2, 2]);
+
+	// Once loaded, a URL asked for again is requested again.
+	first.src = src;
+	await until(() => requests.length === 2);
+	first.removeAttribute("src");
+	expect(requests[1].signal.aborted).toBe(true);
+	await dom.dispose();
+});
+
 test("a lazy image loads once it is within a screen of the viewport", async () => {
 	const {dom, document, asked} = await mountLazy(
 		`${lazy("near")}<div style="height: 100px"></div>${lazy("far")}` +
