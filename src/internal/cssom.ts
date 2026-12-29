@@ -5157,6 +5157,7 @@ function attachPseudoElementsToElement(
 	cascade: Cascade,
 	element: Element,
 ): void {
+	dropPseudoDeclared(cascade, element);
 	if (!mayHavePseudoElements(cascade, element)) {
 		return;
 	}
@@ -5412,6 +5413,10 @@ export class Cascade {
 		Map<string, PseudoStyleDeclaration>
 	>;
 
+	// What the matching rules declare for each element's pseudo-elements, by
+	// type. Dropped with the element's style.
+	pseudoDeclared: Map<string, WeakMap<Element, PseudoDeclarations>>;
+
 	// The document's rules, in cascade order. Shadow trees' rules are in
 	// `trees`.
 	parsedRules: ParsedCSSRule[];
@@ -5641,6 +5646,7 @@ export class Cascade {
 			Element,
 			Map<string, PseudoStyleDeclaration>
 		>();
+		this.pseudoDeclared = new Map();
 		this.parsedRules = [];
 		this.trees = new Map();
 		this.treesRead = 0;
@@ -7425,6 +7431,7 @@ export function dispose(cascade: Cascade): void {
 	cascade.droppedStyles = [];
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
+	cascade.pseudoDeclared = new Map();
 	forgetCounters(cascade);
 	if (cascade.transitionTimer !== null) {
 		clearTimeout(cascade.transitionTimer);
@@ -8716,6 +8723,7 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 		hasResults: cascade.hasResults,
 		asked: cascade.asked,
 		pseudoElementStyleCache: cascade.pseudoElementStyleCache,
+		pseudoDeclared: cascade.pseudoDeclared,
 		listNumberings: cascade.listNumberings,
 		counterSets: cascade.counterSets,
 		counterEnds: cascade.counterEnds,
@@ -8818,6 +8826,7 @@ function dropCache(cascade: Cascade): void {
 	cascade.unsettled.clear();
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();
+	cascade.pseudoDeclared = new Map();
 	cascade.listNumberings = new WeakMap();
 	forgetCounters(cascade);
 }
@@ -12207,6 +12216,7 @@ function invalidateElement(cascade: Cascade, element: Element): void {
 // Drops the element's pseudo-element styles, keeping their values as the
 // start values for transitions. Returns whether it had any.
 function dropPseudoStyles(cascade: Cascade, element: Element): boolean {
+	dropPseudoDeclared(cascade, element);
 	const dropped = cascade.pseudoElementStyleCache.get(element);
 	if (dropped === undefined) {
 		return false;
@@ -13160,6 +13170,7 @@ function markStale(
 	notifyLayout = true,
 ): void {
 	restyleParts(cascade, element);
+	dropPseudoDeclared(cascade, element);
 	const style = cascade.computedStyleCache.get(element);
 	// During a layout pass, drop the style now, since layout has already read
 	// it.
@@ -16711,70 +16722,97 @@ const NO_PSEUDO_DECLARATIONS: Readonly<Record<string, string>> = Object.freeze(
 	Object.create(null),
 );
 
-// Up to this many rules of one pseudo-element type, matching them all is
-// cheaper than finding the element's candidates. Above it, for example in a
-// sheet with one rule per icon class, the candidates leave fewer rules to
-// match.
-const TYPED_PSEUDO_RULES = 16;
-
 // The rules given are the element's candidates for the pseudo-element,
 // as getPseudoCandidates files them.
+type PseudoDeclarations = Readonly<Record<string, string>>;
+
 function computePseudoElementStyle(
 	cascade: Cascade,
 	element: Element,
 	pseudoElement: string,
 	rules?: readonly ParsedCSSRule[],
-): Readonly<Record<string, string>> {
-	const typed = cascade.pseudoRulesByType.get(pseudoElement);
-	const inTrees = getTreePseudoRules(cascade).has(pseudoElement);
-	if (typed === undefined && !inTrees) {
+): PseudoDeclarations {
+	if (!hasPseudoRules(cascade, pseudoElement)) {
 		return NO_PSEUDO_DECLARATIONS;
 	}
-	const pseudoRoot = element.getRootNode() as unknown as Node;
-	// The rules filed under the type and the candidates are both in cascade
-	// order, and a rule of the type that is not a candidate cannot match,
-	// so either list finds the matching rules in one order. A few rules of
-	// the type are matched as they are, and many through the candidates.
+	let declared = cascade.pseudoDeclared.get(pseudoElement);
+	let style = declared?.get(element);
+	if (style !== undefined) {
+		return style;
+	}
+	const root = element.getRootNode() as unknown as Node;
 	const candidates =
 		rules ??
-		(typed !== undefined && !inTrees && typed.length <= TYPED_PSEUDO_RULES
-			? typed
-			: getPseudoCandidates(cascade, element).get(pseudoElement) ?? NO_RULES);
-	const matchingRules: ParsedCSSRule[] = [];
+		getPseudoCandidates(cascade, element).get(pseudoElement) ??
+		NO_RULES;
+	const matching: ParsedCSSRule[] = [];
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
 		if (
 			hostAncestorsCouldMatch(cascade, element, rule) &&
-			isRuleMatch(element, rule, pseudoRoot)
+			isRuleMatch(element, rule, root)
 		) {
-			matchingRules.push(rule);
+			matching.push(rule);
 		}
 	}
-	if (matchingRules.length === 0) {
-		return NO_PSEUDO_DECLARATIONS;
+	style = matching.length === 0
+		? NO_PSEUDO_DECLARATIONS
+		: combineDeclarations(cascade, element, matching);
+	// Reading the direction can drop every cache.
+	declared = cascade.pseudoDeclared.get(pseudoElement);
+	if (declared === undefined) {
+		cascade.pseudoDeclared.set(pseudoElement, (declared = new WeakMap()));
 	}
+	declared.set(element, style);
+	return style;
+}
 
-	// The result is a flat record without a per-property cascade, so a
-	// flow-relative declaration sets both of its names, and a later rule that
-	// declares either one overwrites it.
-	const computedStyle: Record<string, string> = Object.create(null);
-	let direction: string | null = null;
-	for (const rule of matchingRules) {
-		for (const name of getNamesInOrder(rule.block)) {
-			const value = rule.block.declarations[name];
-			computedStyle[name] = value;
-			if (!CSSValues.hasSlotAliases(name)) {
-				continue;
-			}
-			direction ??= computedSlotsFor(cascade, element)
-				.computedValue("direction");
-			for (const other of CSSValues.getSlotNames(name, direction)) {
-				computedStyle[other] = value;
+function dropPseudoDeclared(cascade: Cascade, element: Element): void {
+	for (const declared of cascade.pseudoDeclared.values()) {
+		declared.delete(element);
+	}
+}
+
+// Combined declarations by the ids of their blocks, and the direction if one
+// is flow-relative.
+const combinedDeclarations = new Map<string, PseudoDeclarations>();
+const COMBINED_DECLARATIONS = 1024;
+
+// The result has no cascade per property, so a flow-relative declaration sets
+// both of its names, and a later rule that declares either one overwrites it.
+function combineDeclarations(
+	cascade: Cascade,
+	element: Element,
+	rules: readonly ParsedCSSRule[],
+): PseudoDeclarations {
+	let key = getBlockListKey(rules);
+	let direction = "ltr";
+	if (rules.some((rule) =>
+		getNamesInOrder(rule.block).some(CSSValues.hasSlotAliases))) {
+		direction = computedSlotsFor(cascade, element).computedValue("direction");
+		key += direction;
+	}
+	let combined = combinedDeclarations.get(key);
+	if (combined === undefined) {
+		const declarations: Record<string, string> = Object.create(null);
+		for (const {block} of rules) {
+			for (const name of getNamesInOrder(block)) {
+				const value = block.declarations[name];
+				declarations[name] = value;
+				if (CSSValues.hasSlotAliases(name)) {
+					for (const other of CSSValues.getSlotNames(name, direction)) {
+						declarations[other] = value;
+					}
+				}
 			}
 		}
+		combined = declarations;
+		if (combinedDeclarations.size >= COMBINED_DECLARATIONS) {
+			combinedDeclarations.clear();
+		}
+		combinedDeclarations.set(key, combined);
 	}
-
-	return computedStyle;
+	return combined;
 }
 
 // A block's declared names in the order they were declared, a block
