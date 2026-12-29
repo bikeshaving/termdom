@@ -3,7 +3,6 @@
  */
 import {
 	appendAttribute,
-	Attr,
 	CDATASection,
 	type CharacterData,
 	Comment,
@@ -28,6 +27,7 @@ import {
 	XMLNS_NAMESPACE,
 } from "../tree.ts";
 import {seal} from "../webidl.ts";
+import {Attribute} from "./attribute.ts";
 import {getChildNodeArray} from "./collections.ts";
 
 const XML_NAME_TOKEN = new RegExp(XML_NAME_SOURCE, "y");
@@ -562,9 +562,10 @@ function parseXMLIntoDocument(source: string, document: Document): void {
 				fail(`The attribute "${localName}" appears twice in one namespace`);
 			}
 			seen.add(key);
-			const created = new Attr(namespace, prefix, localName, attribute.value);
-			setNodeDocument(created, document);
-			appendAttribute(element, created);
+			appendAttribute(
+				element,
+				new Attribute(namespace, prefix, localName, attribute.value),
+			);
 		}
 		insertNode(element, parent, null, true);
 		if (selfClosing) {

@@ -23,6 +23,7 @@ import {
 } from "./canvas.ts";
 import type {Cascade} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
+import {Attribute} from "./dom/attribute.ts";
 import {
 	ANY_ATTRIBUTE,
 	createChildNodeList,
@@ -2502,13 +2503,13 @@ export class Node extends EventTarget implements globalThis.Node {
 			node2 = attr2.ownerElement;
 			if (attr1 !== null && node1 !== null && node1 === node2) {
 				for (const attr of _((node2 as Element)).attributeList) {
-					if (getObject(attr) === attr1) {
+					if (attr.node === attr1) {
 						return (
 							DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC +
 							DOCUMENT_POSITION_PRECEDING
 						);
 					}
-					if (getObject(attr) === attr2) {
+					if (attr.node === attr2) {
 						return (
 							DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC +
 							DOCUMENT_POSITION_FOLLOWING
@@ -3541,7 +3542,9 @@ function adoptNode(node: Node, document: Document): void {
 			}
 		} else if (getNodeType(descendant) === ELEMENT_NODE) {
 			for (const attr of _((descendant as Element)).attributeList) {
-				attr.document = document;
+				if (attr.node !== null) {
+					_(attr.node).document = document;
+				}
 			}
 			// Unless it has a scoped registry, an element takes the new document's
 			// registry if it had one or is at the top of the moved tree, and
@@ -4489,19 +4492,13 @@ function setDescendantText(node: Node, value: string | null): void {
 	replaceAll(replacement, node);
 }
 
-export type AttributeSlots = Slots<Attr>;
-
 interface AttrExtra extends NodeExtra {
-	namespace: string | null;
-	prefix: string | null;
-	localName: string;
-	value: string;
+	attribute: Attribute;
 	ownerElement: Element | null;
 }
 
 interface AttrSlots extends NodeSlots {
 	extra: AttrExtra;
-	qualifiedName: string;
 }
 
 export interface Attr {
@@ -4511,39 +4508,32 @@ export interface Attr {
 }
 
 export class Attr extends Node implements globalThis.Attr {
-	constructor(
-		namespace: string | null,
-		prefix: string | null,
-		localName: string,
-		value: string,
-	) {
+	constructor(attribute: Attribute, ownerElement: Element | null = null) {
 		super();
 		const slots = _(this);
-		slots.extra.ownerElement = null;
-		slots.extra.namespace = namespace;
-		slots.extra.prefix = prefix;
-		slots.extra.localName = localName;
-		slots.extra.value = value;
+		slots.extra.attribute = attribute;
+		slots.extra.ownerElement = ownerElement;
+		attribute.node = this;
 	}
 
 	get namespaceURI(): string | null {
-		return _(this).extra.namespace;
+		return _(this).extra.attribute.namespace;
 	}
 
 	get prefix(): string | null {
-		return _(this).extra.prefix;
+		return _(this).extra.attribute.prefix;
 	}
 
 	get localName(): string {
-		return _(this).extra.localName;
+		return _(this).extra.attribute.localName;
 	}
 
 	get name(): string {
-		return _(this).qualifiedName;
+		return _(this).extra.attribute.qualifiedName;
 	}
 
 	get value(): string {
-		return _(this).extra.value;
+		return _(this).extra.attribute.value;
 	}
 
 	set value(value: string) {
@@ -4563,11 +4553,11 @@ export class Attr extends Node implements globalThis.Attr {
 	}
 
 	override get nodeName(): string {
-		return _(this).qualifiedName;
+		return _(this).extra.attribute.qualifiedName;
 	}
 
 	override get nodeValue(): string | null {
-		return _(this).extra.value;
+		return _(this).extra.attribute.value;
 	}
 
 	override set nodeValue(value: string | null) {
@@ -4575,7 +4565,7 @@ export class Attr extends Node implements globalThis.Attr {
 	}
 
 	override get textContent(): string {
-		return _(this).extra.value;
+		return _(this).extra.attribute.value;
 	}
 
 	override set textContent(value: string | null) {
@@ -4584,21 +4574,8 @@ export class Attr extends Node implements globalThis.Attr {
 }
 
 defineSteps(Attr, {
-	get qualifiedName(): string {
-		const slots = this as unknown as Slots<Attr>;
-		return slots.extra.prefix === null
-			? slots.extra.localName
-			: `${slots.extra.prefix}:${slots.extra.localName}`;
-	},
-
 	cloneSingle(document: Document): Node {
-		const slots = this;
-		const copy = new Attr(
-			slots.extra.namespace,
-			slots.extra.prefix,
-			slots.extra.localName,
-			slots.extra.value,
-		);
+		const copy = new Attr(copyAttribute(this.extra.attribute));
 		setNodeDocument(copy, document);
 		return copy;
 	},
@@ -4606,14 +4583,32 @@ defineSteps(Attr, {
 
 declareExtraSlots(Attr);
 
-function setExistingAttributeValue(attribute: Attr, value: string): void {
-	const attributeSlots = _(attribute);
-	const element = attributeSlots.extra.ownerElement;
-	if (element === null) {
-		attributeSlots.extra.value = value;
+function copyAttribute(attribute: Attribute): Attribute {
+	return new Attribute(
+		attribute.namespace,
+		attribute.prefix,
+		attribute.localName,
+		attribute.value,
+	);
+}
+
+/** The Attr a page sees an element's attribute as. */
+export function getAttributeNode(element: Element, attribute: Attribute): Attr {
+	let node = attribute.node;
+	if (node === null) {
+		node = new Attr(attribute, element);
+		setNodeDocument(node, _(element).document);
+	}
+	return node;
+}
+
+function setExistingAttributeValue(node: Attr, value: string): void {
+	const {attribute, ownerElement} = _(node).extra;
+	if (ownerElement === null) {
+		attribute.value = value;
 		return;
 	}
-	changeAttribute(attribute, value);
+	changeAttribute(ownerElement, attribute, value);
 }
 
 // Runs AFTER the change is applied, as the DOM Standard requires, because an
@@ -4625,101 +4620,112 @@ function notifyAttributeChange(element: Element, localName: string): void {
 	);
 }
 
-function changeAttribute(attribute: Attr, value: string): void {
-	const attributeSlots = _(attribute);
-	const element = attributeSlots.extra.ownerElement as Element;
-	const oldValue = attributeSlots.extra.value;
+function changeAttribute(
+	element: Element,
+	attribute: Attribute,
+	value: string,
+): void {
+	const oldValue = attribute.value;
 	queueAttributeMutationRecord(element, attribute, oldValue);
-	attributeSlots.extra.value = value;
-	_(element).attributeChangeSteps(
-		attributeSlots.extra.localName,
-		oldValue,
-		value,
-		attributeSlots.extra.namespace,
-	);
-	syncAttributeCollections(element, attributeSlots.extra.localName);
+	attribute.value = value;
+	runAttributeSteps(element, attribute, oldValue, value);
 	if (value !== oldValue) {
-		notifyAttributeChange(element, attributeSlots.extra.localName);
+		notifyAttributeChange(element, attribute.localName);
 	}
 }
 
-export function appendAttribute(element: Element, attribute: Attr): void {
-	queueAttributeMutationRecord(element, attribute, null);
-	const elementSlots = _(element);
-	elementSlots.attributeList.push(getSlots(attribute));
-	const attributeSlots = _(attribute);
-	attributeSlots.extra.ownerElement = element;
-	attributeSlots.document = elementSlots.document;
-	elementSlots.attributeChangeSteps(
-		attributeSlots.extra.localName,
-		null,
-		attributeSlots.extra.value,
-		attributeSlots.extra.namespace,
+function runAttributeSteps(
+	element: Element,
+	attribute: Attribute,
+	oldValue: string | null,
+	value: string | null,
+): void {
+	_(element).attributeChangeSteps(
+		attribute.localName,
+		oldValue,
+		value,
+		attribute.namespace,
 	);
-	syncAttributeCollections(element, attributeSlots.extra.localName);
-	notifyAttributeChange(element, attributeSlots.extra.localName);
+	syncAttributeCollections(element, attribute.localName);
 }
 
-function removeAttributeNode(element: Element, attribute: Attr): void {
-	const attributeSlots = _(attribute);
-	const oldValue = attributeSlots.extra.value;
+const NO_ATTRIBUTES: Attribute[] = [];
+if (import.meta.litest) {
+	Object.freeze(NO_ATTRIBUTES);
+}
+
+// A list grown by push keeps room for more attributes than most elements
+// have, so a short one is copied to its length instead.
+const COPIED_ATTRIBUTES = 8;
+
+export function appendAttribute(element: Element, attribute: Attribute): void {
+	queueAttributeMutationRecord(element, attribute, null);
+	const slots = _(element);
+	if (slots.attributeList.length < COPIED_ATTRIBUTES) {
+		slots.attributeList = [...slots.attributeList, attribute];
+	} else {
+		slots.attributeList.push(attribute);
+	}
+	setAttributeOwner(attribute, element);
+	runAttributeSteps(element, attribute, null, attribute.value);
+	notifyAttributeChange(element, attribute.localName);
+}
+
+function setAttributeOwner(
+	attribute: Attribute,
+	element: Element | null,
+): void {
+	if (attribute.node !== null) {
+		const node = _(attribute.node);
+		node.extra.ownerElement = element;
+		if (element !== null) {
+			node.document = _(element).document;
+		}
+	}
+}
+
+function dropAttribute(element: Element, attribute: Attribute): void {
+	const oldValue = attribute.value;
 	queueAttributeMutationRecord(element, attribute, oldValue);
-	const elementSlots = _(element);
-	const list = elementSlots.attributeList;
-	const index = list.indexOf(getSlots(attribute));
+	const list = _(element).attributeList;
+	const index = list.indexOf(attribute);
 	if (index !== -1) {
 		list.splice(index, 1);
 	}
-	attributeSlots.extra.ownerElement = null;
-	elementSlots.attributeChangeSteps(
-		attributeSlots.extra.localName,
-		oldValue,
-		null,
-		attributeSlots.extra.namespace,
-	);
-	syncAttributeCollections(element, attributeSlots.extra.localName);
-	notifyAttributeChange(element, attributeSlots.extra.localName);
+	setAttributeOwner(attribute, null);
+	runAttributeSteps(element, attribute, oldValue, null);
+	notifyAttributeChange(element, attribute.localName);
 }
 
 function replaceAttribute(
 	element: Element,
-	oldAttribute: Attr,
-	newAttribute: Attr,
+	oldAttribute: Attribute,
+	newAttribute: Attribute,
 ): void {
-	const oldAttributeSlots = _(oldAttribute);
-	queueAttributeMutationRecord(
+	queueAttributeMutationRecord(element, oldAttribute, oldAttribute.value);
+	const list = _(element).attributeList;
+	list[list.indexOf(oldAttribute)] = newAttribute;
+	setAttributeOwner(newAttribute, element);
+	setAttributeOwner(oldAttribute, null);
+	runAttributeSteps(
 		element,
-		oldAttribute,
-		oldAttributeSlots.extra.value,
+		newAttribute,
+		oldAttribute.value,
+		newAttribute.value,
 	);
-	const elementSlots = _(element);
-	const list = elementSlots.attributeList;
-	list[list.indexOf(getSlots(oldAttribute))] = getSlots(newAttribute);
-	const newAttributeSlots = _(newAttribute);
-	newAttributeSlots.extra.ownerElement = element;
-	newAttributeSlots.document = elementSlots.document;
-	oldAttributeSlots.extra.ownerElement = null;
-	elementSlots.attributeChangeSteps(
-		newAttributeSlots.extra.localName,
-		oldAttributeSlots.extra.value,
-		newAttributeSlots.extra.value,
-		newAttributeSlots.extra.namespace,
-	);
-	syncAttributeCollections(element, newAttributeSlots.extra.localName);
-	notifyAttributeChange(element, newAttributeSlots.extra.localName);
+	notifyAttributeChange(element, newAttribute.localName);
 }
 
 function queueAttributeMutationRecord(
 	element: Element,
-	attribute: Attr,
+	attribute: Attribute,
 	oldValue: string | null,
 ): void {
-	const attributeSlots = _(attribute);
 	queueMutationRecord(
 		"attributes",
 		element,
-		attributeSlots.extra.localName,
-		attributeSlots.extra.namespace,
+		attribute.localName,
+		attribute.namespace,
 		oldValue,
 		[],
 		[],
@@ -4732,25 +4738,19 @@ function getAttributeByNamespace(
 	element: Element,
 	namespace: string | null,
 	localName: string,
-): Attr | null {
+): Attribute | null {
 	const ns = namespace === "" || namespace == null ? null : String(namespace);
 	for (const attribute of _(element).attributeList) {
-		if (
-			attribute.extra.namespace === ns &&
-			attribute.extra.localName === localName
-		) {
-			return getObject(attribute);
+		if (attribute.namespace === ns && attribute.localName === localName) {
+			return attribute;
 		}
 	}
 	return null;
 }
 
-function setAttributeNode(element: Element, attribute: Attr): Attr | null {
-	const attributeSlots = _(attribute);
-	if (
-		attributeSlots.extra.ownerElement !== null &&
-		attributeSlots.extra.ownerElement !== element
-	) {
+function setAttributeNode(element: Element, node: Attr): Attr | null {
+	const {attribute, ownerElement} = _(node).extra;
+	if (ownerElement !== null && ownerElement !== element) {
 		throw domError(
 			"InUseAttributeError",
 			"That attribute already belongs to an element",
@@ -4758,15 +4758,16 @@ function setAttributeNode(element: Element, attribute: Attr): Attr | null {
 	}
 	const existing = getAttributeByNamespace(
 		element,
-		attributeSlots.extra.namespace,
-		attributeSlots.extra.localName,
+		attribute.namespace,
+		attribute.localName,
 	);
 	if (existing === attribute) {
-		return attribute;
+		return node;
 	}
 	if (existing !== null) {
+		const replaced = getAttributeNode(element, existing);
 		replaceAttribute(element, existing, attribute);
-		return existing;
+		return replaced;
 	}
 	appendAttribute(element, attribute);
 	return null;
@@ -4803,15 +4804,19 @@ export class NamedNodeMap implements globalThis.NamedNodeMap {
 	}
 
 	getNamedItem(qualifiedName: string): Attr | null {
-		return getAttributeByName(_(this).element, String(qualifiedName));
+		const {element} = _(this);
+		const attribute = getAttributeByName(element, String(qualifiedName));
+		return attribute && getAttributeNode(element, attribute);
 	}
 
 	getNamedItemNS(namespace: string | null, localName: string): Attr | null {
-		return getAttributeByNamespace(
-			_(this).element,
+		const {element} = _(this);
+		const attribute = getAttributeByNamespace(
+			element,
 			namespace,
 			String(localName),
 		);
+		return attribute && getAttributeNode(element, attribute);
 	}
 
 	setNamedItem(attr: Attr): Attr | null {
@@ -4828,8 +4833,9 @@ export class NamedNodeMap implements globalThis.NamedNodeMap {
 		if (attribute === null) {
 			throw notFoundError("There is no such attribute");
 		}
-		removeAttributeNode(slots.element, attribute);
-		return attribute;
+		const node = getAttributeNode(slots.element, attribute);
+		dropAttribute(slots.element, attribute);
+		return node;
 	}
 
 	removeNamedItemNS(namespace: string | null, localName: string): Attr {
@@ -4842,8 +4848,9 @@ export class NamedNodeMap implements globalThis.NamedNodeMap {
 		if (attribute === null) {
 			throw notFoundError("There is no such attribute");
 		}
-		removeAttributeNode(slots.element, attribute);
-		return attribute;
+		const node = getAttributeNode(slots.element, attribute);
+		dropAttribute(slots.element, attribute);
+		return node;
 	}
 }
 
@@ -4857,7 +4864,7 @@ defineSteps(NamedNodeMap, {
 
 	listMembers(): Node[] {
 		return _(this.element).attributeList.map((attribute) =>
-			getObject(attribute),
+			getAttributeNode(this.element, attribute),
 		);
 	},
 
@@ -4869,7 +4876,7 @@ defineSteps(NamedNodeMap, {
 			isHTMLDocument(_(slots.element).document);
 		for (const item of items) {
 			const attribute = item as Attr;
-			const name = _(attribute).qualifiedName;
+			const name = _(attribute).extra.attribute.qualifiedName;
 			if (html && toASCIILowercase(name) !== name) {
 				continue;
 			}
@@ -5024,7 +5031,7 @@ export interface ElementSlots extends NodeSlots {
 	prefix: string | null;
 	localName: string;
 	upperName: string | null;
-	attributeList: Array<Slots<Attr>>;
+	attributeList: Attribute[];
 	customState: CustomElementState;
 	definition: CustomElementDefinition | null;
 	isValue: string | null;
@@ -5190,7 +5197,7 @@ export class Element extends Node implements globalThis.Element {
 		slots.prefix = null;
 		slots.upperName = null;
 		slots.localName = "";
-		slots.attributeList = [];
+		slots.attributeList = NO_ATTRIBUTES;
 		slots.classTokens = null;
 		slots.shadowRoot = null;
 		slots.assignedSlot = null;
@@ -5510,7 +5517,7 @@ export class Element extends Node implements globalThis.Element {
 
 	getAttribute(qualifiedName: string): string | null {
 		const attribute = getAttributeByName(this, String(qualifiedName));
-		return attribute === null ? null : _(attribute).extra.value;
+		return attribute === null ? null : attribute.value;
 	}
 
 	getAttributeNS(namespace: string | null, localName: string): string | null {
@@ -5519,7 +5526,7 @@ export class Element extends Node implements globalThis.Element {
 			namespace,
 			String(localName),
 		);
-		return attribute === null ? null : _(attribute).extra.value;
+		return attribute === null ? null : attribute.value;
 	}
 
 	setAttribute(qualifiedName: string, value: string): void {
@@ -5556,7 +5563,7 @@ export class Element extends Node implements globalThis.Element {
 			String(localName),
 		);
 		if (attribute !== null) {
-			removeAttributeNode(this, attribute);
+			dropAttribute(this, attribute);
 		}
 	}
 
@@ -5583,23 +5590,24 @@ export class Element extends Node implements globalThis.Element {
 	}
 
 	getAttributeNode(qualifiedName: string): globalThis.Attr | null {
-		return getAttributeByName(
-			this,
-			String(qualifiedName),
-		) as unknown as globalThis.Attr |
-		null;
+		const attribute = getAttributeByName(this, String(qualifiedName));
+		return attribute === null
+			? null
+			: getAttributeNode(this, attribute) as unknown as globalThis.Attr;
 	}
 
 	getAttributeNodeNS(
 		namespace: string | null,
 		localName: string,
 	): globalThis.Attr | null {
-		return getAttributeByNamespace(
+		const attribute = getAttributeByNamespace(
 			this,
 			namespace,
 			String(localName),
-		) as unknown as globalThis.Attr |
-		null;
+		);
+		return attribute === null
+			? null
+			: getAttributeNode(this, attribute) as unknown as globalThis.Attr;
 	}
 
 	setAttributeNode(attr: globalThis.Attr): globalThis.Attr | null {
@@ -5620,10 +5628,11 @@ export class Element extends Node implements globalThis.Element {
 		if (!(implementsInterface(attr, Attr))) {
 			throw new TypeError("That is not an Attr");
 		}
-		if (!_(this).attributeList.includes(getSlots(attr))) {
+		const {attribute} = _((attr as unknown as Attr)).extra;
+		if (!_(this).attributeList.includes(attribute)) {
 			throw notFoundError("That attribute is not on this element");
 		}
-		removeAttributeNode(this, attr);
+		dropAttribute(this, attribute);
 		return attr as unknown as globalThis.Attr;
 	}
 
@@ -6062,14 +6071,7 @@ defineSteps(Element, {
 			document === slots.document ? slots.registry : undefined,
 		);
 		for (const attribute of slots.attributeList) {
-			const copiedAttribute = new Attr(
-				attribute.extra.namespace,
-				attribute.extra.prefix,
-				attribute.extra.localName,
-				attribute.extra.value,
-			);
-			setNodeDocument(copiedAttribute, document);
-			appendAttribute(copy, copiedAttribute);
+			appendAttribute(copy, copyAttribute(attribute));
 		}
 		return copy;
 	},
@@ -7619,12 +7621,13 @@ function setAttributeValue(
 ): void {
 	const attribute = getAttributeByNamespace(element, namespace, localName);
 	if (attribute === null) {
-		const created = new Attr(namespace, prefix, localName, value);
-		setNodeDocument(created, _(element).document);
-		appendAttribute(element, created);
+		appendAttribute(
+			element,
+			new Attribute(namespace, prefix, localName, value),
+		);
 		return;
 	}
-	changeAttribute(attribute, value);
+	changeAttribute(element, attribute, value);
 }
 
 function getElementInterface(
@@ -8428,10 +8431,10 @@ function upgradeElement(
 	countListedChange();
 	for (const attribute of elementSlots.attributeList) {
 		enqueueCallbackReaction(element, "attributeChangedCallback", [
-			attribute.extra.localName,
+			attribute.localName,
 			null,
-			attribute.extra.value,
-			attribute.extra.namespace,
+			attribute.value,
+			attribute.namespace,
 		]);
 	}
 	if (element.isConnected) {
@@ -19606,10 +19609,10 @@ function syncDataset(map: DOMStringMap): void {
 	const element = mapSlots.datasetElement;
 	const names: string[] = [];
 	for (const attribute of _(element).attributeList) {
-		if (attribute.extra.namespace !== null) {
+		if (attribute.namespace !== null) {
 			continue;
 		}
-		const property = getDatasetPropertyName(attribute.extra.localName);
+		const property = getDatasetPropertyName(attribute.localName);
 		if (property === null) {
 			continue;
 		}
@@ -22536,7 +22539,7 @@ export class Document extends Node implements globalThis.Document {
 		if (isHTMLDocument(this)) {
 			name = toASCIILowercase(name);
 		}
-		const attribute = new Attr(null, null, name, "");
+		const attribute = new Attr(new Attribute(null, null, name, ""));
 		setNodeDocument(attribute, this);
 		return attribute as unknown as globalThis.Attr;
 	}
@@ -22551,10 +22554,12 @@ export class Document extends Node implements globalThis.Document {
 			true,
 		);
 		const attribute = new Attr(
-			extracted.namespace,
-			extracted.prefix,
-			extracted.localName,
-			"",
+			new Attribute(
+				extracted.namespace,
+				extracted.prefix,
+				extracted.localName,
+				"",
+			),
 		);
 		setNodeDocument(attribute, this);
 		return attribute as unknown as globalThis.Attr;
@@ -24456,22 +24461,22 @@ function equalNodes(a: Node, b: Node): boolean {
 			for (const attribute of _(one).attributeList) {
 				const other = getAttributeByNamespace(
 					two,
-					attribute.extra.namespace,
-					attribute.extra.localName,
+					attribute.namespace,
+					attribute.localName,
 				);
-				if (other === null || _(other).extra.value !== attribute.extra.value) {
+				if (other === null || other.value !== attribute.value) {
 					return false;
 				}
 			}
 			break;
 		}
 		case ATTRIBUTE_NODE: {
-			const one = a as Attr;
-			const two = b as Attr;
+			const one = _((a as Attr)).extra.attribute;
+			const two = _((b as Attr)).extra.attribute;
 			if (
-				_(one).extra.namespace !== _(two).extra.namespace ||
-				_(one).extra.localName !== _(two).extra.localName ||
-				_(one).extra.value !== _(two).extra.value
+				one.namespace !== two.namespace ||
+				one.localName !== two.localName ||
+				one.value !== two.value
 			) {
 				return false;
 			}
@@ -24519,10 +24524,8 @@ function locateNamespacePrefix(
 		return elementSlots.prefix;
 	}
 	for (const attribute of elementSlots.attributeList) {
-		if (
-			attribute.extra.prefix === "xmlns" && attribute.extra.value === namespace
-		) {
-			return attribute.extra.localName;
+		if (attribute.prefix === "xmlns" && attribute.value === namespace) {
+			return attribute.localName;
 		}
 	}
 	const parent = element.parentElement;
@@ -24547,19 +24550,19 @@ function locateNamespace(node: Node, prefix: string | null): string | null {
 			}
 			for (const attribute of _(element).attributeList) {
 				if (
-					attribute.extra.namespace === XMLNS_NAMESPACE &&
-					attribute.extra.prefix === "xmlns" &&
-					attribute.extra.localName === prefix
+					attribute.namespace === XMLNS_NAMESPACE &&
+					attribute.prefix === "xmlns" &&
+					attribute.localName === prefix
 				) {
-					return attribute.extra.value === "" ? null : attribute.extra.value;
+					return attribute.value === "" ? null : attribute.value;
 				}
 				if (
-					attribute.extra.namespace === XMLNS_NAMESPACE &&
-					attribute.extra.prefix === null &&
-					attribute.extra.localName === "xmlns" &&
+					attribute.namespace === XMLNS_NAMESPACE &&
+					attribute.prefix === null &&
+					attribute.localName === "xmlns" &&
 					prefix === null
 				) {
-					return attribute.extra.value === "" ? null : attribute.extra.value;
+					return attribute.value === "" ? null : attribute.value;
 				}
 			}
 			const parent = element.parentElement;
@@ -28534,14 +28537,15 @@ function createTreeAdapter(document: Document | null) {
 				if (getAttributeByNamespace(recipient, namespace, localName) !== null) {
 					continue;
 				}
-				const created = new Attr(
-					namespace,
-					prefix,
-					localName,
-					resolveRope(attribute.value),
+				appendAttribute(
+					recipient,
+					new Attribute(
+						namespace,
+						prefix,
+						localName,
+						resolveRope(attribute.value),
+					),
 				);
-				setNodeDocument(created, _(recipient).document);
-				appendAttribute(recipient, created);
 			}
 		},
 		// Not part of parse5's interface. Called after parse5 returns.
@@ -28563,9 +28567,9 @@ function createTreeAdapter(document: Document | null) {
 		getAttrList(element: Element): ParseAttribute[] {
 			return _(element).attributeList.map((attribute) => ({
 				name: attribute.qualifiedName,
-				value: attribute.extra.value,
-				namespace: attribute.extra.namespace ?? undefined,
-				prefix: attribute.extra.prefix ?? undefined,
+				value: attribute.value,
+				namespace: attribute.namespace ?? undefined,
+				prefix: attribute.prefix ?? undefined,
 			}));
 		},
 		getTagName(element: Element): string {
@@ -33935,13 +33939,11 @@ export function setAttributeByName(
 	for (let index = 0; index < slots.attributeList.length; index++) {
 		const attribute = slots.attributeList[index];
 		if (attribute.qualifiedName === name) {
-			changeAttribute(getObject(attribute), string);
+			changeAttribute(target, attribute, string);
 			return;
 		}
 	}
-	const attribute = new Attr(null, null, name, string);
-	setNodeDocument(attribute, slots.document);
-	appendAttribute(target, attribute);
+	appendAttribute(target, new Attribute(null, null, name, string));
 }
 
 /** Element's removeAttribute, for the engine's own calls. */
@@ -33952,7 +33954,7 @@ function removeAttributeByName(
 	const target = element as unknown as Element;
 	const attribute = getAttributeByName(target, String(qualifiedName));
 	if (attribute !== null) {
-		removeAttributeNode(target, attribute);
+		dropAttribute(target, attribute);
 	}
 }
 
@@ -33972,15 +33974,13 @@ function toggleAttributeByName(
 	const attribute = getAttributeByName(target, name);
 	if (attribute === null) {
 		if (force === undefined || force === true) {
-			const created = new Attr(null, null, name, "");
-			setNodeDocument(created, slots.document);
-			appendAttribute(target, created);
+			appendAttribute(target, new Attribute(null, null, name, ""));
 			return true;
 		}
 		return false;
 	}
 	if (force === undefined || force === false) {
-		removeAttributeNode(target, attribute);
+		dropAttribute(target, attribute);
 		return false;
 	}
 	return true;

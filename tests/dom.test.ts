@@ -2524,3 +2524,47 @@ test("a list from getElementsByName doesn't make each insertion walk the page", 
 	time(true);
 	expect(time(true)).toBeLessThan(time(false) * 5 + 100);
 });
+
+test("an Attr and its element share the attribute", () => {
+	const {document} = new TermDOM({html: "<p id=a title=b class=c></p><i></i>"});
+	const p = document.querySelector("p")!;
+	const i = document.querySelector("i")!;
+	const title = p.getAttributeNode("title")!;
+	expect(p.getAttributeNode("title")).toBe(title);
+	expect(p.attributes[1]).toBe(title);
+	expect(title.ownerElement).toBe(p);
+	expect(title.ownerDocument).toBe(document);
+	p.setAttribute("title", "set");
+	expect(title.value).toBe("set");
+	title.value = "put";
+	expect(p.title).toBe("put");
+	expect(() => i.setAttributeNode(title)).toThrow();
+
+	expect(p.removeAttributeNode(title)).toBe(title);
+	expect(title.ownerElement).toBe(null);
+	expect(p.hasAttribute("title")).toBe(false);
+	title.value = "loose";
+	i.setAttributeNode(title);
+	expect(i.title).toBe("loose");
+	expect(title.ownerElement).toBe(i);
+
+	const other = document.createAttribute("title");
+	other.value = "other";
+	expect(i.setAttributeNode(other)).toBe(title);
+	expect(title.ownerElement).toBe(null);
+	expect(i.title).toBe("other");
+	const copy = i.cloneNode() as Element;
+	expect(copy.getAttribute("title")).toBe("other");
+	expect(copy.getAttributeNode("title")).not.toBe(other);
+	const elsewhere = document.implementation.createHTMLDocument("");
+	elsewhere.adoptNode(i);
+	expect(other.ownerDocument).toBe(elsewhere);
+
+	for (let index = 0; index < 40; index++) {
+		p.setAttribute(`data-${index}`, `${index}`);
+	}
+	expect(p.attributes.length).toBe(42);
+	expect(p.getAttribute("data-39")).toBe("39");
+	expect(p.attributes.removeNamedItem("id").value).toBe("a");
+	expect(p.attributes.length).toBe(41);
+});

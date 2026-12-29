@@ -614,7 +614,7 @@ function isNameless(members: readonly Node[]): boolean {
 			continue;
 		}
 		for (const attribute of _((member as Element)).attributeList) {
-			const name = attribute.extra.localName;
+			const name = attribute.localName;
 			if (name === "id" || name === "name") {
 				return false;
 			}

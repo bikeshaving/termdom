@@ -2,7 +2,6 @@
  * The HTML fragment serialization algorithm.
  */
 import type {
-	Attr,
 	CharacterData,
 	DocumentType,
 	Element,
@@ -27,6 +26,7 @@ import {
 	XML_NAMESPACE,
 	XMLNS_NAMESPACE,
 } from "../tree.ts";
+import type {Attribute} from "./attribute.ts";
 
 const VOID_ELEMENTS = new Set([
 	"area",
@@ -79,24 +79,23 @@ function escapeAttribute(value: string): string {
 		.replace(/>/g, "&gt;");
 }
 
-function getAttributeSerializedName(attribute: Attr): string {
-	const attributeSlots = _(attribute);
-	const namespace = attributeSlots.extra.namespace;
+function getAttributeSerializedName(attribute: Attribute): string {
+	const namespace = attribute.namespace;
 	if (namespace === null) {
-		return attributeSlots.extra.localName;
+		return attribute.localName;
 	}
 	if (namespace === XML_NAMESPACE) {
-		return `xml:${attributeSlots.extra.localName}`;
+		return `xml:${attribute.localName}`;
 	}
 	if (namespace === XMLNS_NAMESPACE) {
-		return attributeSlots.extra.localName === "xmlns"
+		return attribute.localName === "xmlns"
 			? "xmlns"
-			: `xmlns:${attributeSlots.extra.localName}`;
+			: `xmlns:${attribute.localName}`;
 	}
 	if (namespace === XLINK_NAMESPACE) {
-		return `xlink:${attributeSlots.extra.localName}`;
+		return `xlink:${attribute.localName}`;
 	}
-	return attributeSlots.qualifiedName;
+	return attribute.qualifiedName;
 }
 
 // Serializes a node's children. A shadow root is written as a declarative
@@ -184,7 +183,7 @@ export function serializeNode(
 					: _(element).qualifiedName;
 			let html = `<${tagName}`;
 			for (const attribute of _(element).attributeList) {
-				html += ` ${getAttributeSerializedName(getObject(attribute))}="${escapeAttribute(attribute.extra.value)}"`;
+				html += ` ${getAttributeSerializedName(attribute)}="${escapeAttribute(attribute.value)}"`;
 			}
 			html += ">";
 			if (namespace === HTML_NAMESPACE && VOID_ELEMENTS.has(tagName)) {

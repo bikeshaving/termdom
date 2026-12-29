@@ -1475,17 +1475,17 @@ function compileAttribute(
 		const attributes = getAttributeList(element);
 		for (let index = 0; index < attributes.length; index++) {
 			const attribute = attributes[index];
-			if (namespace !== undefined && attribute.extra.namespace !== namespace) {
+			if (namespace !== undefined && attribute.namespace !== namespace) {
 				continue;
 			}
-			const name = attribute.extra.localName;
+			const name = attribute.localName;
 			if (
 				name === local ||
 				(fold &&
 					name.length === local.length &&
 					toASCIILowercase(name) === folded)
 			) {
-				return attribute.extra.value;
+				return attribute.value;
 			}
 		}
 		return null;
@@ -2264,12 +2264,12 @@ function getElementLanguage(element: Element): string | null {
 		const attributes = getAttributeList(node);
 		for (let index = 0; index < attributes.length; index++) {
 			const attribute = attributes[index];
-			const namespace = attribute.extra.namespace;
+			const namespace = attribute.namespace;
 			if (
-				attribute.extra.localName === "lang" &&
+				attribute.localName === "lang" &&
 				(namespace === null || namespace === XML_NAMESPACE)
 			) {
-				return attribute.extra.value;
+				return attribute.value;
 			}
 		}
 	}

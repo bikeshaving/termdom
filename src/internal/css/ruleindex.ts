@@ -504,10 +504,8 @@ export function getIdValue(element: Element): string | null {
 	const attributes = getAttributeList(element);
 	for (let index = 0; index < attributes.length; index++) {
 		const attribute = attributes[index];
-		if (
-			attribute.extra.localName === "id" && attribute.extra.namespace === null
-		) {
-			return attribute.extra.value;
+		if (attribute.localName === "id" && attribute.namespace === null) {
+			return attribute.value;
 		}
 	}
 	return null;
@@ -672,7 +670,7 @@ function getCandidateKey(
 	const attributes = getAttributeList(element);
 	for (let index = 0; index < attributes.length; index++) {
 		const attribute = attributes[index];
-		const token = getAttributeKey(attribute.extra.localName);
+		const token = getAttributeKey(attribute.localName);
 		if (keyed.has(token)) {
 			key += ` ${token}`;
 		}
@@ -733,8 +731,7 @@ function addCandidatePositions(
 	}
 	for (const attribute of getAttributeList(element)) {
 		for (
-			const position of keyed.get(getAttributeKey(attribute.extra.localName)) ??
-				[]
+			const position of keyed.get(getAttributeKey(attribute.localName)) ?? []
 		) {
 			positions.add(position);
 		}

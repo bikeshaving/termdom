@@ -4,14 +4,13 @@
  * nodes, so any module can import this without importing the DOM.
  */
 import type {
-	Attr,
-	AttributeSlots,
 	CharacterData,
 	Document,
 	Element,
 	Node,
 	ShadowRoot,
 } from "./dom.ts";
+import type {Attribute} from "./dom/attribute.ts";
 import type {Exchange} from "./exchange.ts";
 import {
 	_,
@@ -174,19 +173,19 @@ export function getElementChildren(parent: Node): Element[] {
 }
 
 /**
- * Returns the slots of an element's attributes, for engine code. Reading
+ * Returns an element's attributes, for engine code. Reading
  * `attributes` would create a live NamedNodeMap.
  */
 export function getAttributeList(
 	element: globalThis.Element,
-): readonly AttributeSlots[] {
+): readonly Attribute[] {
 	return _(element as Element).attributeList;
 }
 
 export function getAttributeByName(
 	element: Element,
 	qualifiedName: string,
-): Attr | null {
+): Attribute | null {
 	let name = qualifiedName;
 	const elementSlots = _(element);
 	if (
@@ -200,7 +199,7 @@ export function getAttributeByName(
 	const attributes = elementSlots.attributeList;
 	for (let index = 0; index < attributes.length; index++) {
 		if (attributes[index].qualifiedName === name) {
-			return getObject(attributes[index]);
+			return attributes[index];
 		}
 	}
 	return null;
@@ -255,7 +254,10 @@ export function nodeContains(
 // Returns the attribute with the local name and no namespace. An element's
 // own behavior only reads these: a namespaced `style` or `open` doesn't
 // affect its style or state.
-function getOwnAttribute(element: Element, localName: string): Attr | null {
+function getOwnAttribute(
+	element: Element,
+	localName: string,
+): Attribute | null {
 	let name = localName;
 	const elementSlots = _(element);
 	if (
@@ -266,9 +268,9 @@ function getOwnAttribute(element: Element, localName: string): Attr | null {
 	}
 	const attributes = elementSlots.attributeList;
 	for (let index = 0; index < attributes.length; index++) {
-		const extra = attributes[index].extra;
-		if (extra.localName === name && extra.namespace === null) {
-			return getObject(attributes[index]);
+		const attribute = attributes[index];
+		if (attribute.localName === name && attribute.namespace === null) {
+			return attributes[index];
 		}
 	}
 	return null;
@@ -280,7 +282,7 @@ export function getAttributeValue(
 	localName: string,
 ): string | null {
 	const attribute = getOwnAttribute(element as Element, localName);
-	return attribute === null ? null : _(attribute).extra.value;
+	return attribute === null ? null : attribute.value;
 }
 
 /** Whether the element has the attribute, without going through its binding. */
