@@ -33,6 +33,7 @@ import {
 import * as CSSValues from "./cssvalues.ts";
 import {defineDefaults} from "./defaults.ts";
 import {
+	type Element as DOMElement,
 	flatChildren,
 	flatDescendants,
 	flatIsConnected,
@@ -118,6 +119,7 @@ import {
 import type {MathBox} from "./mathml.ts";
 import {getReplacedSize, isReplacedBox, measureReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
+import {_} from "./slots.ts";
 import {
 	type ClusterWidths,
 	getParagraphDirection,
@@ -1332,7 +1334,9 @@ interface Styling {
 	display: Display;
 }
 
-const stylings = new WeakMap<LayoutNode, Styling>();
+function getStyling(node: LayoutNode): Styling | null {
+	return node.styling as Styling | null;
+}
 
 interface Extent {
 	// The root its rows are counted from: the document's, or the one an
@@ -1376,10 +1380,6 @@ function getStoredExtent(node: LayoutNode): Extent | undefined {
 	return node.extent as Extent | undefined;
 }
 
-// The lines a measured box painted at the last paint extents, to tell a
-// box laid out again into the same lines from one whose text changed.
-const lineRecords = new WeakMap<LayoutNode, Lines>();
-
 function computePaintExtents(
 	layout: Layout,
 	node: LayoutNode,
@@ -1419,6 +1419,7 @@ function computePaintExtents(
 	const measured = node.measure === null
 		? undefined
 		: getMeasuredLines(layout, node);
+	const subject = node.measureSubject as MeasureSubject | null;
 	const reaches: Array<[number, number]> = [];
 	const shifts = measured === undefined
 		? ""
@@ -1440,10 +1441,10 @@ function computePaintExtents(
 					(extent !== undefined && extent.shifts !== shifts) ||
 					(!settled &&
 						(!node.settled || node.movedSinceExtents) &&
-						!isSameLines(node, lineRecords.get(node), measured))));
+						!isSameLines(node, subject?.painted ?? undefined, measured))));
 	}
-	if (measured !== undefined) {
-		lineRecords.set(node, measured);
+	if (measured !== undefined && subject !== null) {
+		subject.painted = measured;
 	}
 	node.lostChild = false;
 	if (moved && layout.collecting && extent !== undefined) {
@@ -1661,11 +1662,12 @@ function styleLayoutNode(
 	const style = createStyle();
 	styleLayoutNodeProperties(element, style, positionedElements);
 	layoutNode.style = shareStyle(style);
-	stylings.set(layoutNode, {
+	const styling: Styling = {
 		pass,
 		measureKey: getTextStyle(element),
 		display: getLayoutDisplay(element),
-	});
+	};
+	layoutNode.styling = styling;
 	layoutNode.invalidate();
 }
 
@@ -2495,8 +2497,7 @@ function dropLayoutNode(layout: Layout, node: Node): void {
 	while (layoutNode.children.length > 0) {
 		layoutNode.removeChild(layoutNode.children[0]);
 	}
-	layoutNode.measureSubject = null;
-	forgetReads(layoutNode);
+	stopMeasuring(layoutNode);
 	untrackNode(layout, node);
 }
 
@@ -2525,8 +2526,7 @@ function dropAnonymousBox(layout: Layout, box: Box): void {
 		return;
 	}
 	layoutNode.parent?.removeChild(layoutNode);
-	layoutNode.measureSubject = null;
-	forgetReads(layoutNode);
+	stopMeasuring(layoutNode);
 	layout.anonymousBoxes.delete(layoutNode);
 	layoutNode.owner = null;
 	releaseCache(layoutNode);
@@ -2973,8 +2973,7 @@ function addNode(
 		const stale = layout.nodeMap.get(node);
 		if (stale && stale.parent === parentLayoutNode) {
 			parentLayoutNode.removeChild(stale);
-			stale.measureSubject = null;
-			forgetReads(stale);
+			stopMeasuring(stale);
 			untrackNode(layout, node);
 		}
 		return;
@@ -3008,7 +3007,7 @@ function addNode(
 			}
 			// Whatever moved the node may also have restyled it, unless this
 			// pass already styled it.
-			if (stylings.get(existingLayoutNode)?.pass !== layout.pass) {
+			if (getStyling(existingLayoutNode)?.pass !== layout.pass) {
 				styleNode(layout, element, existingLayoutNode);
 			}
 			// A kept box is re-derived exactly as if built from scratch.
@@ -3767,8 +3766,7 @@ function invalidateNode(layout: Layout, node: Node): void {
 			}
 
 			if (!node.isConnected) {
-				layoutNode.measureSubject = null;
-				forgetReads(layoutNode);
+				stopMeasuring(layoutNode);
 				untrackNode(layout, node);
 			} else {
 				// Kept for performLayout's re-add sweep, but restyled. A
@@ -9872,8 +9870,7 @@ function pruneDisconnectedNodes(layout: Layout): void {
 			parent.removeChild(layoutNode);
 		}
 
-		layoutNode.measureSubject = null;
-		forgetReads(layoutNode);
+		stopMeasuring(layoutNode);
 		untrackNode(layout, node);
 		layout.invalidatedNodes.delete(node);
 	});
@@ -9896,29 +9893,23 @@ function rendersInDocument(target: Node): boolean {
 // now generates is derived where every box is derived.
 // Measures are dropped after every restyle has dropped its enumerations,
 // as handleMutations does with records.
-// The style values each box's measure last read, as element, read and
-// value in turn, and the boxes that read each element. A measure's result
-// is a function of what it read, so it stands until one of those reads
-// differently.
-const measureReads = new WeakMap<LayoutNode, Array<Element | string>>();
-// Most elements are read by one box, kept alone until a second reads it.
-const measureReaders = new WeakMap<Element, LayoutNode | Set<LayoutNode>>();
-
 function addMeasureReader(element: Element, node: LayoutNode): void {
-	const readers = measureReaders.get(element);
-	if (readers === undefined) {
-		measureReaders.set(element, node);
+	const slots = _(element as DOMElement);
+	const readers = slots.measureReaders;
+	if (readers === null) {
+		slots.measureReaders = node;
 	} else if (readers instanceof Set) {
 		readers.add(node);
 	} else if (readers !== node) {
-		measureReaders.set(element, new Set([readers, node]));
+		slots.measureReaders = new Set([readers, node]);
 	}
 }
 
 function removeMeasureReader(element: Element, node: LayoutNode): void {
-	const readers = measureReaders.get(element);
+	const slots = _(element as DOMElement);
+	const readers = slots.measureReaders;
 	if (readers === node) {
-		measureReaders.delete(element);
+		slots.measureReaders = null;
 	} else if (readers instanceof Set) {
 		readers.delete(node);
 	}
@@ -9926,12 +9917,45 @@ function removeMeasureReader(element: Element, node: LayoutNode): void {
 
 // What a node measures: a run's lines, a replaced element or a math root.
 type MeasureSubject =
-	{layout: Layout; kind: "run"; box: Box} |
-	{layout: Layout; kind: "replaced" | "math"; element: Element};
+	(RunSubject | ElementSubject) & {
+		// The style values the measure last read, as element, read and value in
+		// turn. Its result is a function of what it read, so it stands until one
+		// of those reads differently.
+		reads: Array<Element | string> | null;
+		// The lines painted at the last paint extents, to tell a box laid out
+		// again into the same lines from one whose text changed.
+		painted: Lines | null;
+	};
 
-function setMeasure(node: LayoutNode, subject: MeasureSubject): void {
-	node.measureSubject = subject;
+interface RunSubject {
+	layout: Layout;
+	kind: "run";
+	box: Box;
+}
+
+interface ElementSubject {
+	layout: Layout;
+	kind: "replaced" | "math";
+	element: Element;
+}
+
+function setMeasure(
+	node: LayoutNode,
+	subject: RunSubject | ElementSubject,
+): void {
+	const before = node.measureSubject as MeasureSubject | null;
+	const reads = before?.reads ?? null;
+	const painted = before?.painted ?? null;
+	const {layout} = subject;
+	node.measureSubject = subject.kind === "run"
+		? {layout, kind: subject.kind, box: subject.box, reads, painted}
+		: {layout, kind: subject.kind, element: subject.element, reads, painted};
 	node.measure = measureRecordingReads;
+}
+
+function stopMeasuring(node: LayoutNode): void {
+	forgetReads(node);
+	node.measureSubject = null;
 }
 
 function measureByKind(
@@ -9995,12 +10019,12 @@ function measureRecordingReads(
 	if (!placing && contextLayouts !== contextLayoutsBefore) {
 		node.hasCachedLayout = false;
 	}
-	if (node.measureSubject === null) {
-		forgetReads(node);
+	const current = node.measureSubject as MeasureSubject | null;
+	if (current === null) {
 		return size;
 	}
-	const previous = measureReads.get(node);
-	if (previous === undefined || !isSameReaders(previous, reads)) {
+	const previous = current.reads;
+	if (previous === null || !isSameReaders(previous, reads)) {
 		forgetReads(node);
 		for (let i = 0; i < reads.length; i += 3) {
 			if (reads[i] !== reads[i - 3]) {
@@ -10008,7 +10032,7 @@ function measureRecordingReads(
 			}
 		}
 	}
-	measureReads.set(node, fitToLength(reads));
+	current.reads = fitToLength(reads);
 	return size;
 }
 
@@ -10041,14 +10065,15 @@ function isSameReaders(
 // A box that leaves takes its reads with it, so no element it read keeps
 // it.
 function forgetReads(node: LayoutNode): void {
-	const reads = measureReads.get(node);
-	if (reads !== undefined) {
+	const subject = node.measureSubject as MeasureSubject | null;
+	if (subject !== null && subject.reads !== null) {
+		const {reads} = subject;
 		for (let i = 0; i < reads.length; i += 3) {
 			if (reads[i] !== reads[i - 3]) {
 				removeMeasureReader(reads[i] as Element, node);
 			}
 		}
-		measureReads.delete(node);
+		subject.reads = null;
 	}
 }
 
@@ -10059,8 +10084,8 @@ function forgetReads(node: LayoutNode): void {
 function invalidateMeasureReaders(elements: Iterable<Element>): void {
 	const byNode = new Map<LayoutNode, Set<Element>>();
 	for (const element of elements) {
-		const readers = measureReaders.get(element);
-		if (readers === undefined) {
+		const readers = _(element as DOMElement).measureReaders;
+		if (readers === null) {
 			continue;
 		}
 		for (const node of readers instanceof Set ? readers : [readers]) {
@@ -10072,10 +10097,10 @@ function invalidateMeasureReaders(elements: Iterable<Element>): void {
 		}
 	}
 	for (const [node, restyled] of byNode) {
-		const reads = measureReads.get(node);
+		const reads = (node.measureSubject as MeasureSubject | null)?.reads;
 		const found = new Set<Element>();
 		let stale = false;
-		if (reads !== undefined) {
+		if (reads) {
 			for (let i = 0; i < reads.length; i += 3) {
 				const element = reads[i] as Element;
 				if (!restyled.has(element)) {
@@ -10183,7 +10208,7 @@ function applyRestyles(layout: Layout): void {
 				// color, a decoration) changes no box and no measurement, and
 				// rebuilding would restyle every descendant for nothing. A
 				// child whose own style changed is in this set itself.
-				const styling = stylings.get(layoutNode!);
+				const styling = getStyling(layoutNode!);
 				const measureKey = styling?.measureKey;
 				const sameDisplay = getLayoutDisplay(element) === styling?.display;
 				if (

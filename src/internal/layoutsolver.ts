@@ -242,6 +242,8 @@ function getTrailingEdge(axis: FlexDirection): Edge {
 }
 
 export interface Style {
+	// Whether any length is a percentage. Null while the style can change.
+	percent: boolean | null;
 	// The booleans below defineFlags holds, as bits.
 	flags: number;
 	flexDirection: FlexDirection;
@@ -437,6 +439,8 @@ const OWNER_HEIGHT = 5;
 const WIDTH = 6;
 const HEIGHT = 7;
 const SLOT = 8;
+// The full layout's entry has no slot, and counts the sizing results here.
+const SIZE_COUNT = SLOT;
 
 const INDEFINITE = 0;
 const DEFINITE = 1;
@@ -475,6 +479,17 @@ function hasCache(node: LayoutNode): boolean {
 	return (
 		node.cacheCapacity > 0 && node.cacheGeneration === node.pool.generation
 	);
+}
+
+function getCachedSizeCount(node: LayoutNode): number {
+	return hasCache(node) ? node.pool.data[node.cacheAt * ENTRY + SIZE_COUNT] : 0;
+}
+
+function dropCachedResults(node: LayoutNode): void {
+	node.hasCachedLayout = false;
+	if (hasCache(node)) {
+		node.pool.data[node.cacheAt * ENTRY + SIZE_COUNT] = 0;
+	}
 }
 
 function compactPool(pool: CachePool, needed: number): void {
@@ -557,7 +572,7 @@ function reserveCache(node: LayoutNode, entries: number): void {
 		pool.dead += node.cacheCapacity;
 	} else {
 		node.hasCachedLayout = false;
-		node.cachedSizeCount = 0;
+		pool.data[at * ENTRY + SIZE_COUNT] = 0;
 	}
 	node.cacheAt = at;
 	node.cacheCapacity = capacity;
@@ -597,11 +612,6 @@ function isMatchingConstraints(
 	);
 }
 
-// Whether a style resolves any length against the owner: a percentage
-// anywhere in it. Styles are replaced whole, so the answer is kept per
-// style object. Only the fields that hold lengths are looked in.
-const percentStyles = new WeakMap<Style, boolean>();
-
 const LENGTH_FIELDS = [
 	"flexBasis",
 	"width",
@@ -638,11 +648,15 @@ function hasPercent(value: unknown, depth: number): boolean {
 	return false;
 }
 
+// Whether a style resolves any length against the owner: a percentage
+// anywhere in it. Only the fields that hold lengths are looked in.
 function usesPercent(style: Style): boolean {
-	let answer = percentStyles.get(style);
-	if (answer === undefined) {
-		answer =
-			LENGTH_FIELDS.some((field) => style[field].unit === "percent") ||
+	return style.percent ?? hasPercentLength(style);
+}
+
+function hasPercentLength(style: Style): boolean {
+	return (
+		LENGTH_FIELDS.some((field) => style[field].unit === "percent") ||
 			EDGE_FIELDS.some((field) => {
 				const {left, top, right, bottom} = style[field];
 				return left.unit === "percent" ||
@@ -651,10 +665,8 @@ function usesPercent(style: Style): boolean {
 					bottom.unit === "percent";
 			}) ||
 			(style.displayType === "grid" &&
-				TRACK_FIELDS.some((field) => hasPercent(style[field], 1)));
-		percentStyles.set(style, answer);
-	}
-	return answer;
+				TRACK_FIELDS.some((field) => hasPercent(style[field], 1)))
+	);
 }
 
 // An out-of-flow child resolves against a containing block that may be
@@ -923,7 +935,6 @@ export class LayoutNode {
 	declare cacheCapacity: number;
 	declare cacheGeneration: number;
 	declare hasCachedLayout: boolean;
-	declare cachedSizeCount: number;
 
 	// Whether the subtree's size depends on the width it is offered other
 	// than through where its lines break: a percentage that resolves
@@ -986,6 +997,8 @@ export class LayoutNode {
 	// The rows the box paints and where its overflow reaches, as the last
 	// paint extents found them. Layout's to read and write.
 	declare extent: object | undefined;
+	// What the box was last styled with. Layout's to read and write.
+	declare styling: object | null;
 	// Called when the tree this node roots goes stale. The root of a box's
 	// own formatting context tells the box, whose measure lays it out.
 	declare onStale: (() => void) | null;
@@ -1011,7 +1024,6 @@ export class LayoutNode {
 		this.cacheAt = 0;
 		this.cacheCapacity = 0;
 		this.cacheGeneration = 0;
-		this.cachedSizeCount = 0;
 		this.owner = null;
 		this.snappedLeft = 0;
 		this.snappedTop = 0;
@@ -1020,6 +1032,7 @@ export class LayoutNode {
 		this.rawAbsoluteLeft = NaN;
 		this.rawAbsoluteTop = NaN;
 		this.extent = undefined;
+		this.styling = null;
 		this.currentStyle = getDefaultStyle();
 		this.result = new LayoutResult();
 	}
@@ -1465,6 +1478,7 @@ class LayoutStyle {
 		this.minHeight = UNDEFINED_VALUE;
 		this.maxWidth = UNDEFINED_VALUE;
 		this.maxHeight = UNDEFINED_VALUE;
+		this.percent = null;
 	}
 }
 
@@ -1509,6 +1523,7 @@ defineFlags(LayoutStyle.prototype, [
 
 const DEFAULT_STYLE: Style = createStyle();
 shareStyleEdges(DEFAULT_STYLE);
+DEFAULT_STYLE.percent = false;
 Object.freeze(DEFAULT_STYLE);
 
 function isSameNumber(a: number, b: number): boolean {
@@ -1578,6 +1593,7 @@ export function shareStyle(style: Style): Style {
 		}
 	}
 	const shared = copyChanged(style);
+	shared.percent = hasPercentLength(shared);
 	Object.freeze(shared);
 	rememberRecentRecord("style", shared);
 	return shared;
@@ -8418,13 +8434,10 @@ function storeSizeEntry(
 	entry: CacheEntry,
 	slot: number,
 ): void {
-	reserveCache(
-		node,
-		Math.max((hasCache(node) ? node.cachedSizeCount : 0) + 2, 3),
-	);
+	const count = getCachedSizeCount(node);
+	reserveCache(node, Math.max(count + 2, 3));
 	const cache = node.pool.data;
 	const base = node.cacheAt * ENTRY;
-	const count = node.cachedSizeCount;
 	let start = 1;
 	while (start <= count && cache[base + start * ENTRY + SLOT] < slot) {
 		start++;
@@ -8459,7 +8472,7 @@ function storeSizeEntry(
 			base + (count + 1) * ENTRY,
 		);
 		writeCacheEntry(cache, base + end * ENTRY, slot, entry);
-		node.cachedSizeCount = count + 1;
+		cache[base + SIZE_COUNT] = count + 1;
 	} else {
 		cache.copyWithin(
 			base + start * ENTRY,
@@ -8548,7 +8561,7 @@ function layoutNode(
 	if (!node.stale && (!floatBound || sameFloats)) {
 		const cache = node.pool.data;
 		const base = node.cacheAt * ENTRY;
-		const count = hasCache(node) ? node.cachedSizeCount : 0;
+		const count = getCachedSizeCount(node);
 		let hit = -1;
 		if (
 			node.hasCachedLayout &&
@@ -8656,8 +8669,7 @@ function layoutNode(
 
 	// Whatever dirtied the node invalidated every cached result.
 	if (node.stale || floatBound) {
-		node.hasCachedLayout = false;
-		node.cachedSizeCount = 0;
+		dropCachedResults(node);
 	}
 
 	// Columns that wrap break where their items' heights add up, so how
@@ -8743,7 +8755,12 @@ function layoutNode(
 	entry.height = skipped ? NO_HEIGHT : node.result.height;
 	if (placing) {
 		reserveCache(node, 1);
-		writeCacheEntry(node.pool.data, node.cacheAt * ENTRY, -1, entry);
+		writeCacheEntry(
+			node.pool.data,
+			node.cacheAt * ENTRY,
+			getCachedSizeCount(node),
+			entry,
+		);
 		node.hasCachedLayout = true;
 	} else {
 		// A sizing pass that ran wrote its own results over the subtree the

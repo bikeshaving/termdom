@@ -596,3 +596,16 @@ test("an appended rule in a quirks document matches classes in any case", async 
 		.toBe(RED);
 	dom.dispose();
 });
+
+test("a held computed style follows its element to another document and back", async () => {
+	const {dom, document} = await mount(
+		"<style>p { color: red } div p { color: blue }</style><div></div><p>a</p>",
+	);
+	const paragraph = document.querySelector("p")!;
+	const held = dom.window.getComputedStyle(paragraph);
+	expect(held.color).toBe("rgb(255, 0, 0)");
+	document.implementation.createHTMLDocument("").body.append(paragraph);
+	document.querySelector("div")!.append(paragraph);
+	expect(held.color).toBe("rgb(0, 0, 255)");
+	dom.dispose();
+});

@@ -2596,10 +2596,14 @@ class ResolvedValues {
 	// or the parent's own values for an element that reads more of its parent.
 	declare key: string | null;
 	declare under: PassedToken | ResolvedValues | null;
+	// What an element with these values passes down. Null until it is asked for.
+	declare passed: PassedToken | null;
 
 	constructor() {
 		this.common = NO_BITS.slice();
 		this.others = null;
+		this.custom = null;
+		this.passed = null;
 		this.size = 0;
 		this.groups = null;
 		this.key = null;
@@ -2724,14 +2728,12 @@ class OwnValues {
 }
 
 defineDefaults(OwnValues, {flexBasis: null});
-defineDefaults(ResolvedValues, {custom: null});
 
 // The values an element passes down: its parent's, overridden by the
 // inherited properties its own rules and inline style declare. Elements that
 // pass down the same values get the same token, so their children can share
 // even if the elements differ in other ways, such as width or background.
 // Null for an element in a transition.
-const passedTokens = new WeakMap<ResolvedValues, PassedToken>();
 
 interface PassedToken {
 	readonly id: number;
@@ -2796,9 +2798,8 @@ function getPassedValues(
 	element: Element,
 	values: ResolvedValues,
 ): PassedToken | null {
-	let token = passedTokens.get(values);
-	if (token !== undefined) {
-		return token;
+	if (values.passed !== null) {
+		return values.passed;
 	}
 	const parent = flatParentElement(element);
 	let base: PassedToken | null = null;
@@ -2813,6 +2814,7 @@ function getPassedValues(
 	// The top of a shadow tree gets its own token, so the tables under it are
 	// freed with the tree instead of the host.
 	const scope = element.parentNode;
+	let token: PassedToken | undefined;
 	if (!isShareable(element)) {
 		token = {id: ++nextPassedId, signature: null, base};
 	} else {
@@ -2838,7 +2840,7 @@ function getPassedValues(
 			}
 		}
 	}
-	passedTokens.set(values, token);
+	values.passed = token;
 	return token;
 }
 
@@ -3115,6 +3117,8 @@ function findSharedResolved(
 // class changes and sheet replacements, because it re-resolves when stale.
 interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	element: Element;
+	// The cache the style was last put in. Null before that.
+	cache: StyleCache | null;
 	cssRules: CascadedRule[];
 	cascade: Cascade | null;
 	// The cascade's revision when the style was made. The style reflects every
@@ -3146,6 +3150,8 @@ interface ComputedStyleDeclarationSlots extends CSSStyleDeclarationSlots {
 	syncResolved(): void;
 	computedValue(property: string): string;
 }
+
+export type ComputedStyleSlots = Slots<ComputedStyleDeclaration>;
 
 // Eras are never reused, so one cascade's can't be taken for another's.
 let lastEra = 0;
@@ -3414,6 +3420,7 @@ class ComputedStyleRecord {
 		this.cssRules = null!;
 		this.madeAt = 0;
 		this.era = 0;
+		this.cache = null;
 	}
 }
 
@@ -5578,9 +5585,44 @@ function createRuleSummary(): RuleSummary {
 // The buttons that were empty when their used appearance was computed.
 const blankAppearances = new WeakSet<Element>();
 
+// The styles overwritten while a check styles from nothing, to put back after.
+let displacedStyles: Map<Element, ComputedStyleSlots | null> | null = null;
+
+/**
+ * Each element's computed style, which the element itself holds. A style
+ * counts only while it is in the cache it was last put in, so a new cache
+ * starts out empty.
+ */
+class StyleCache {
+	get(element: Element): ComputedStyleSlots | undefined {
+		const style = _(element as DOMElement).computedStyle;
+		return style !== null && style.cache === this ? style : undefined;
+	}
+
+	has(element: Element): boolean {
+		return this.get(element) !== undefined;
+	}
+
+	set(element: Element, style: ComputedStyleSlots): void {
+		const slots = _(element as DOMElement);
+		if (import.meta.litest) {
+			if (displacedStyles !== null && !displacedStyles.has(element)) {
+				displacedStyles.set(element, slots.computedStyle);
+			}
+		}
+		style.cache = this;
+		slots.computedStyle = style;
+	}
+
+	delete(element: Element): void {
+		if (this.has(element)) {
+			_(element as DOMElement).computedStyle = null;
+		}
+	}
+}
+
 export class Cascade {
-	// Each element's computed declaration, stored as its slots.
-	computedStyleCache: WeakMap<Element, Slots<ComputedStyleDeclaration>>;
+	computedStyleCache: StyleCache;
 
 	// The rule lists most recently shared by shareRuleList. The oldest is
 	// replaced first.
@@ -5835,10 +5877,7 @@ export class Cascade {
 		layout: Layout,
 		userAgentStyles: UserAgentStyles,
 	) {
-		this.computedStyleCache = new WeakMap<
-			Element,
-			Slots<ComputedStyleDeclaration>
-		>();
+		this.computedStyleCache = new StyleCache();
 		this.era = ++lastEra;
 		this.recentRuleLists = [];
 		this.nextRecentRuleList = 0;
@@ -7555,23 +7594,20 @@ function installComputedSlots(
 			);
 		}
 	}
+	const dropped = _(element as DOMElement).computedStyle;
 	cascade.computedStyleCache.set(element, fresh);
-	for (let index = 0; index < cascade.droppedStyles.length; index++) {
-		const {styles} = cascade.droppedStyles[index];
-		const dropped = styles.get(element);
-		if (dropped !== undefined) {
-			styles.delete(element);
-			if (cascade.transitionsExist) {
-				storeTransitionFallback(
-					cascade,
-					element,
-					"",
-					dropped.own,
-					dropped.resolved,
-				);
-			}
-			break;
-		}
+	if (
+		dropped !== null &&
+		cascade.transitionsExist &&
+		cascade.droppedStyles.some(({styles}) => styles === dropped.cache)
+	) {
+		storeTransitionFallback(
+			cascade,
+			element,
+			"",
+			dropped.own,
+			dropped.resolved,
+		);
 	}
 	// Building a fresh declaration is the other form of the style change
 	// event syncResolved sees.
@@ -7635,7 +7671,7 @@ export function dispose(cascade: Cascade): void {
 	if (lastRead.slots?.cascade === cascade) {
 		clearLastRead();
 	}
-	cascade.computedStyleCache = new WeakMap();
+	cascade.computedStyleCache = new StyleCache();
 	cascade.unsettled.clear();
 	cascade.droppedStyles = [];
 	cascade.hasResults = null;
@@ -9026,9 +9062,15 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 	// :has() answers given during the check must not be recorded as the page's.
 	cascade.asked = new AnswerStore();
 	clearLastRead();
+	const displaced = new Map<Element, ComputedStyleSlots | null>();
+	displacedStyles = displaced;
 	try {
 		read();
 	} finally {
+		displacedStyles = null;
+		for (const [element, style] of displaced) {
+			_(element as DOMElement).computedStyle = style;
+		}
 		Object.assign(cascade, kept);
 		clearLastRead();
 	}
@@ -9077,7 +9119,7 @@ function checkReadFromScratch(
 }
 
 interface DroppedStyles {
-	styles: WeakMap<Element, Slots<ComputedStyleDeclaration>>;
+	styles: StyleCache;
 	pseudoStyles: WeakMap<Element, PseudoStyleDeclaration[]>;
 	// The layout pass the drop came in, or the one running then.
 	pass: number;
@@ -9102,7 +9144,7 @@ function dropCache(cascade: Cascade): void {
 			pass === layout.pass || (layout.inPass && pass === layout.pass - 1),
 		),
 	];
-	cascade.computedStyleCache = new WeakMap();
+	cascade.computedStyleCache = new StyleCache();
 	cascade.unsettled.clear();
 	cascade.hasResults = null;
 	cascade.pseudoElementStyleCache = new WeakMap();

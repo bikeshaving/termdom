@@ -21,7 +21,7 @@ import {
 	registerDrawable,
 	resetContextState,
 } from "./canvas.ts";
-import type {Cascade} from "./cssom.ts";
+import type {Cascade, ComputedStyleSlots} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {Attribute} from "./dom/attribute.ts";
 import {
@@ -197,6 +197,7 @@ import {
 	unregisterReplacedContent,
 } from "./images.ts";
 import type {Layout} from "./layout.ts";
+import type {LayoutNode} from "./layoutsolver.ts";
 import {PTYSession, type PTYSpawner} from "./pty.ts";
 import {rehomeClone} from "./realms.ts";
 import type {ResourceLoader} from "./resources.ts";
@@ -3543,7 +3544,14 @@ function adoptNode(node: Node, document: Document): void {
 				descendantSlots.registry = documentRegistry;
 			}
 		} else if (getNodeType(descendant) === ELEMENT_NODE) {
-			for (const attr of _((descendant as Element)).attributeList) {
+			const elementSlots = _(descendant as Element);
+			// The old document's cascade no longer reaches the element, so a style
+			// the page holds has to resolve again.
+			if (elementSlots.computedStyle !== null) {
+				elementSlots.computedStyle.era = 0;
+				elementSlots.computedStyle = null;
+			}
+			for (const attr of elementSlots.attributeList) {
 				if (attr.node !== null) {
 					_(attr.node).document = document;
 				}
@@ -5058,6 +5066,12 @@ export interface ElementSlots extends NodeSlots {
 	pseudoElements: Record<string, Element> | null;
 	pseudoHost: Element | null;
 	pseudoName: string | null;
+	// The style last computed for the element. It counts only while its cache is
+	// the cascade's (StyleCache).
+	computedStyle: ComputedStyleSlots | null;
+	// The boxes whose measure read the element's style. Most elements are read
+	// by one box, kept alone until a second reads it.
+	measureReaders: LayoutNode | Set<LayoutNode> | null;
 	qualifiedName: string;
 	attributeChangeSteps(
 		localName: string,
@@ -6140,6 +6154,8 @@ class ElementRecord {
 		this.localName = "";
 		this.attributeList = NO_ATTRIBUTES;
 		this.classTokens = null;
+		this.computedStyle = null;
+		this.measureReaders = null;
 	}
 }
 
