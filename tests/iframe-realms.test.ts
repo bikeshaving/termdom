@@ -16,7 +16,7 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {canCreateRealms} from "../src/internal/realms.ts";
-import {MockProcess, until} from "./test-utils.ts";
+import {MockProcess, nextFrame, until} from "./test-utils.ts";
 
 const realms = canCreateRealms();
 const withRealms = realms ? test : test.skip;
@@ -514,3 +514,23 @@ const bun = (globalThis as {Bun?: unknown}).Bun === undefined
 		});
 	},
 );
+
+test("a form made after a frame's window still finds its controls", async () => {
+	const dom =
+		new TermDOM({html: "<div id=x></div><iframe srcdoc='<p>hi'></iframe>"});
+	const {document} = dom;
+	await nextFrame(dom);
+	const frame = document.querySelector("iframe")!;
+	expect(frame.contentWindow!.document).toBeTruthy();
+	document.getElementById("x")!.innerHTML =
+		"<form id=v><input name=q></form>";
+	const input = document.querySelector("input");
+	const parsed = document.getElementById("v") as any;
+	expect(parsed.q).toBe(input);
+	expect(parsed[0]).toBe(input);
+	const made = document.createElement("form") as any;
+	made.innerHTML = "<input name=q>";
+	expect(made.q).toBe(made.firstChild);
+	expect(made).toBeInstanceOf(dom.window.HTMLFormElement);
+	await dom.dispose();
+});

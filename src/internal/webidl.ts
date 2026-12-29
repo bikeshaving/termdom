@@ -728,15 +728,21 @@ export function createDocumentIn<T>(realm: Realm | null, create: () => T): T {
 /**
  * Puts `node` in `realm`, its node document's, or in the engine's own for
  * null, as it is being made. A page's class keeps its own prototype.
+ * `heir` is what inherits from the interface's prototype, for a node that has
+ * a prototype of its own in between.
  */
-export function placeInRealm(realm: Realm | null, node: object): void {
+export function placeInRealm(
+	realm: Realm | null,
+	node: object,
+	heir: object = node,
+): void {
 	const type = getSlotClass(node)!;
 	if (realm !== null) {
-		defineRealmMembers(realm, node, type);
+		defineRealmMembers(realm, node, type, heir);
 	} else if (
-		Object.getPrototypeOf(node) !== type.prototype && !isPageClass(type)
+		Object.getPrototypeOf(heir) !== type.prototype && !isPageClass(type)
 	) {
-		Object.setPrototypeOf(node, type.prototype);
+		Object.setPrototypeOf(heir, type.prototype);
 	}
 }
 
@@ -1008,11 +1014,12 @@ function defineRealmMembers(
 	realm: Realm,
 	target: object,
 	type: Constructor,
+	heir: object = target,
 ): void {
-	if (Object.getPrototypeOf(target) === type.prototype && !isPageClass(type)) {
+	if (Object.getPrototypeOf(heir) === type.prototype && !isPageClass(type)) {
 		const prototype = getRealmPrototype(realm, type);
 		if (prototype !== null) {
-			Object.setPrototypeOf(target, prototype);
+			Object.setPrototypeOf(heir, prototype);
 		}
 	}
 	let list = realm.instanceMembers.get(type);

@@ -432,6 +432,28 @@ test("a page that grows on a resize scrolls the output above it, and keeps it", 
 	dom.dispose();
 });
 
+test("a page whose old frame rewraps too tall keeps the output above it", async () => {
+	const terminal = new MockProcess({rows: 24, cols: 80});
+	const before = Array.from({length: 10}, (_, i) => `before${i}`);
+	terminal.stdout.write(before.map((line) => `${line}\r\n`).join(""));
+	const dom = new TermDOM({transport: terminal.sharedTransport});
+	dom.document.body.innerHTML =
+		"<div style='border: 1px solid; height: 8lh'>box</div>";
+	await nextFrame(dom);
+
+	terminal.resize(70, 24);
+	terminal.emit("SIGWINCH");
+	await new Promise((resolve) => setTimeout(resolve, 150));
+	await nextFrame(dom);
+
+	const screen = read(terminal, 24);
+	const all = [...screen.scrollback, ...screen.viewport];
+	expect(all.filter((row) => row.startsWith("before"))).toEqual(before);
+	expect(all.filter((row) => row.includes("box"))).toHaveLength(1);
+
+	dom.dispose();
+});
+
 test("a resize listener reads the row the document starts at now", async () => {
 	const terminal = new MockProcess({rows: 20, cols: 30});
 	terminal.stdout.write("before\r\n".repeat(12));

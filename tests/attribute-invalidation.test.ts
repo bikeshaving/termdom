@@ -221,3 +221,34 @@ test("a rule that tests the style attribute above the subject restyles below whe
 	expect(window.getComputedStyle(p).fontWeight).toBe("700");
 	termdom.dispose();
 });
+
+// Each rule reads an ancestor and declares nothing inherited, so nothing but
+// the rule itself says that the paragraph depends on what is above it.
+for (const [name, value, rule] of [
+	["class", "dark", "p:is(.dark *) { padding-left: 4px }"],
+	["class", "dark", "p:where(.dark, .dark *) { padding-left: 4px }"],
+	["id", "dark", "p:is(#dark *) { padding-left: 4px }"],
+	["data-theme", "dark", "p:is([data-theme=dark] *) { padding-left: 4px }"],
+	["data-theme", "dark", "p:not(:not([data-theme] *)) { padding-left: 4px }"],
+	["lang", "fr", "p:lang(fr) { padding-left: 4px }"],
+	["dir", "rtl", "p:dir(rtl) { padding-left: 4px }"],
+	["class", "dark", "@scope (.dark) { p { padding-left: 4px } }"],
+	["data-theme", "", "@scope ([data-theme]) { p { padding-left: 4px } }"],
+]) {
+	for (const also of ["", `[${name}] { color: red }`]) {
+		test(`${name} on an ancestor turns on ${rule} ${also}`, async () => {
+			const dom = new TermDOM({
+				html: `<style>${rule} ${also}</style><div><b><p>x</p></b></div>`,
+			});
+			const {document, window} = dom;
+			const p = document.querySelector("p")!;
+			const root = document.querySelector("div")!;
+			expect(window.getComputedStyle(p).paddingLeft).toBe("0px");
+			root.setAttribute(name, value);
+			expect(window.getComputedStyle(p).paddingLeft).toBe("4px");
+			root.removeAttribute(name);
+			expect(window.getComputedStyle(p).paddingLeft).toBe("0px");
+			await dom.dispose();
+		});
+	}
+}

@@ -75,6 +75,19 @@ const KEYED_PSEUDOS = [
 	":empty",
 	":not(.a)",
 ];
+// Rules that declare nothing inherited, a few to a page, on what is above
+// the subject. An inheriting rule would restyle everything below anyway, and
+// so would a class another rule names above its subject.
+const BOXED_PSEUDOS = [
+	":is(.d *)",
+	":where(.e, .e *)",
+	":not(.f *)",
+	":is([data-y] *)",
+	":is(.g > *)",
+	":is(.h i .d *)",
+	":lang(fr)",
+	":dir(rtl)",
+];
 const COMBINATORS = [" + ", " ~ ", " > ", " "];
 const SIBLING_HEAVY = [" + ", " ~ ", " + ", " ~ ", " > "];
 
@@ -92,16 +105,18 @@ function *random(seed: number): Generator<number> {
 
 interface Draw {
 	keyed: boolean;
+	boxed: boolean;
 	int(below: number): number;
 	pick<T>(items: readonly T[]): T;
 	chance(percent: number): boolean;
 }
 
-function createDraw(seed: number, keyed: boolean): Draw {
+function createDraw(seed: number, kind: string): Draw {
 	const generator = random(seed);
 	const int = (below: number): number => generator.next().value! % below;
 	return {
-		keyed,
+		keyed: kind === "keyed",
+		boxed: kind === "boxed",
 		int,
 		pick: (items) => items[int(items.length)],
 		chance: (percent) => int(100) < percent,
@@ -121,8 +136,10 @@ function compound(draw: Draw): Part {
 		? draw.pick(CLASSES)
 		: "";
 	let text = tag + (name ? `.${name}` : "");
-	if (draw.chance(45)) {
-		text += draw.pick(draw.keyed ? KEYED_PSEUDOS : PSEUDOS);
+	if (draw.chance(draw.boxed ? 80 : 45)) {
+		text += draw.pick(
+			draw.keyed ? KEYED_PSEUDOS : draw.boxed ? BOXED_PSEUDOS : PSEUDOS,
+		);
 	}
 	if (draw.chance(10)) {
 		text += "[data-x]";
@@ -186,6 +203,9 @@ function realize(draw: Draw, document: Document): Element {
 }
 
 function declarations(draw: Draw, index: number): string {
+	if (draw.boxed) {
+		return `margin-left: ${index + 1}px`;
+	}
 	const all = [
 		`color: rgb(${index + 1}, 0, 0)`,
 		`--v: ${index + 1}`,
@@ -200,9 +220,15 @@ function declarations(draw: Draw, index: number): string {
 function sheet(draw: Draw, base: number): string {
 	let css = "";
 	for (let index = 0;
-		index < (draw.keyed ? 1 + draw.int(2) : 2 + draw.int(4));
+		index < (draw.keyed || draw.boxed ? 1 + draw.int(2) : 2 + draw.int(4));
 		index++) {
 		const rule = `${selector(draw)} { ${declarations(draw, base + index)} }`;
+		if (draw.boxed && draw.chance(30)) {
+			const root = draw.pick([".d", ".e", "[data-y]", "i"]);
+			const limit = draw.chance(50) ? ` to (${draw.pick([".f", "b"])})` : "";
+			css += `@scope (${root})${limit} { ${rule} } `;
+			continue;
+		}
 		const wrap = draw.int(10);
 		css += wrap === 0
 			? `@layer ${draw.pick(["x", "y"])} { ${rule} } `
@@ -249,6 +275,25 @@ function edit(draw: Draw, dom: TermDOM, base: number): void {
 		? marked
 		: [...root.querySelectorAll("*")];
 	const target = nodes.length > 0 ? draw.pick(nodes) : null;
+	if (draw.boxed && draw.chance(60)) {
+		const parents = [...root.querySelectorAll("*")].filter((node) =>
+			node.childElementCount > 0);
+		const parent = parents.length > 0 ? draw.pick(parents) : root;
+		const [name, value] = draw.pick([
+			["class", draw.pick(["d", "e", "f", "g"])],
+			["data-y", ""],
+			["lang", "fr"],
+			["dir", "rtl"],
+		]);
+		if (name === "class") {
+			parent.classList.toggle(value);
+		} else if (parent.hasAttribute(name)) {
+			parent.removeAttribute(name);
+		} else {
+			parent.setAttribute(name, value);
+		}
+		return;
+	}
 	switch (draw.int(8)) {
 		case 0:
 			target?.remove();
@@ -306,12 +351,15 @@ function edit(draw: Draw, dom: TermDOM, base: number): void {
 const BROAD = DEEP ? [11, 22, 33, 44, 55, 66] : [11];
 const KEYED = Array.from({length: DEEP ? 12 : 1}, (_, index) => 1000 +
 	index * 7);
-for (const [seed, keyed] of [
-	...BROAD.map((seed) => [seed, false] as const),
-	...KEYED.map((seed) => [seed, true] as const),
+const BOXED = Array.from({length: DEEP ? 24 : 2}, (_, index) => 2000 +
+	index * 7);
+for (const [seed, kind] of [
+	...BROAD.map((seed) => [seed, "broad"] as const),
+	...KEYED.map((seed) => [seed, "keyed"] as const),
+	...BOXED.map((seed) => [seed, "boxed"] as const),
 ]) {
-	test(`random ${keyed ? "keyed " : ""}rules over random edits style as a fresh page, seed ${seed}`, async () => {
-		const draw = createDraw(seed, keyed);
+	test(`random ${kind} rules over random edits style as a fresh page, seed ${seed}`, async () => {
+		const draw = createDraw(seed, kind);
 		drawn.length = 0;
 		const dom = new TermDOM({
 			transport: new MockProcess({cols: 40, rows: 20}).transport,
@@ -319,7 +367,7 @@ for (const [seed, keyed] of [
 		dom.document.head.innerHTML =
 			`<style>${sheet(draw, 0)}${sheet(draw, 10)}</style><style>${sheet(draw, 20)}</style>`;
 		const root = dom.document.createElement("div");
-		for (let count = 0; count < (keyed ? 10 : 4); count++) {
+		for (let count = 0; count < (draw.keyed ? 10 : 4); count++) {
 			root.append(element(draw, dom.document as unknown as Document, 2));
 		}
 		for (let count = 0; count < 6; count++) {
@@ -328,7 +376,7 @@ for (const [seed, keyed] of [
 		dom.document.body.append(root);
 		await dom.attach();
 		await nextFrame(dom);
-		for (let round = 0; round < (DEEP ? (keyed ? 16 : 24) : 8); round++) {
+		for (let round = 0; round < (DEEP ? (draw.keyed ? 16 : 24) : 8); round++) {
 			for (let count = 1 + draw.int(3); count > 0; count--) {
 				edit(draw, dom, 40 + round * 10);
 			}
@@ -366,7 +414,7 @@ function classOnly(draw: Draw): Part {
 // end as a fresh page styles it.
 // One stream across the parts below, which run in order, so the cases
 // are the same however they are split.
-const runDraw = createDraw(4242, true);
+const runDraw = createDraw(4242, "keyed");
 let runTrial = 0;
 
 async function editRuns(trials: number): Promise<void> {
@@ -466,7 +514,7 @@ for (let part = 1; part <= (DEEP ? 3 : 1); part++) {
 // rule, over a random tree: dropping any one must leave the page a fresh
 // one without it gives.
 test("dropping one of several random sheets styles as a fresh page without it", async () => {
-	const draw = createDraw(777, false);
+	const draw = createDraw(777, "broad");
 	const failures: string[] = [];
 	for (let trial = 0; trial < (DEEP ? 120 : 20); trial++) {
 		drawn.length = 0;

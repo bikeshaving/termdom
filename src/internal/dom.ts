@@ -3504,7 +3504,14 @@ export function setNodeDocument(node: Node, document: Document): void {
 	_(node).document = document;
 	// Until a frame creates a realm, every node is in the engine's realm.
 	if (hasRealms()) {
-		placeInRealm(getDocumentRealm(document), node);
+		placeInRealm(
+			getDocumentRealm(document),
+			node,
+			// A form looks up its controls through a prototype of its own.
+			implementsInterface(node, HTMLFormElement)
+				? _(node).extra.lookupTarget ?? node
+				: node,
+		);
 	}
 }
 
@@ -11383,6 +11390,9 @@ interface HTMLFormElementExtra extends NodeExtra {
 	elements: HTMLFormControlsCollection | null;
 	firingReset: boolean;
 	constructingEntryList: boolean;
+	// The object between the form and its interface's prototype. Unset until
+	// the form's constructor makes it.
+	lookupTarget?: object;
 	listed?: ListedElements;
 	// The controls found by name before, which keep answering to a name they
 	// no longer have (HTML's past names map).
@@ -11461,13 +11471,13 @@ export class HTMLFormElement extends HTMLElement {
 		slots.extra.elements = null;
 		slots.extra.firingReset = false;
 		slots.extra.constructingEntryList = false;
+		const target =
+			Object.create(Object.getPrototypeOf(this) as object) as object;
+		slots.extra.lookupTarget = target;
 		Object.setPrototypeOf(
 			this,
 			// eslint-disable-next-line no-restricted-globals
-			new Proxy(
-				Object.create(Object.getPrototypeOf(this) as object) as object,
-				new FormControlsHandler(this),
-			),
+			new Proxy(target, new FormControlsHandler(this)),
 		);
 	}
 

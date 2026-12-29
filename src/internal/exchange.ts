@@ -2734,11 +2734,18 @@ function handleResize(session: Exchange): void {
 
 	// A new frame too tall for the rows below the anchor scrolls earlier
 	// output away as it is drawn. An old one the rewrap made too tall already
-	// scrolled the terminal, by an amount DSR cannot report, and making room
-	// on the mis-anchor strands a copy of our rows. Start at the top, at the
-	// cost of the output above.
+	// scrolled the terminal, by an amount DSR cannot report. If the new one
+	// has to make room as well, that mis-anchor strands a copy of our rows,
+	// so it starts at the top, at the cost of the output above.
 	const place = (startRow: number, oldHeight: number) => {
-		redraw(startRow + oldHeight <= newHeight ? startRow : 0);
+		const room = newHeight - startRow;
+		if (oldHeight > room) {
+			session.layout.performLayout();
+			if (session.layout.documentPaintHeight() > room) {
+				startRow = 0;
+			}
+		}
+		redraw(startRow);
 	};
 
 	const placeByContent = () => {
