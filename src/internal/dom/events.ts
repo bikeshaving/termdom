@@ -2772,13 +2772,14 @@ EventTargetBase.prototype =
 	Object.create(globalThis.EventTarget.prototype) as object;
 
 /**
- * Runs `construct` so that the event target it creates is built onto an
- * existing object, such as a realm's global. While it runs, EventTarget
- * extends a base constructor that returns `target`. At other times the base
- * is an empty function.
+ * Runs `construct` so that the first event target it creates is built onto an
+ * existing object, such as a realm's global. Until then, EventTarget extends
+ * a base constructor that returns `target`. At other times the base is an
+ * empty function.
  */
 export function constructOnto<T>(target: object, construct: () => T): T {
-	const OntoBase = function EventTargetBase(): object {
+	const OntoBase = function OntoBase(): object {
+		Object.setPrototypeOf(EventTarget, EventTargetBase);
 		return target;
 	};
 	OntoBase.prototype = EventTargetBase.prototype;
