@@ -11565,7 +11565,7 @@ function getLonghandNames(property: string): readonly string[] {
 interface ClassTests {
 	// The classes it names, in arguments too. This and the two below are null
 	// when there are none.
-	classes: ReadonlySet<string> | null;
+	classes: readonly string[] | null;
 	// Whether it may read the class attribute in a way not listed here, such as
 	// `[class]` in an argument or a scope root.
 	opaque: boolean;
@@ -11578,7 +11578,7 @@ interface ClassTests {
 	}> | null;
 	// The classes named in a :has() or `of S` argument. Their cached answers
 	// use the elements' current classes.
-	kept: ReadonlySet<string> | null;
+	kept: readonly string[] | null;
 	// Whether its selector or a scope root may hold a :has().
 	has: boolean;
 }
@@ -11588,8 +11588,8 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 		return rule.classTests;
 	}
 	const complex = getComplex(rule);
-	let classes: Set<string> | null = null;
-	let kept: Set<string> | null = null;
+	const classes: string[] = [];
+	const kept: string[] = [];
 	let byAttribute: Array<{compound: CompiledCompound; required: RequiredKeys}> |
 		null = null;
 	let opaque = rule.scopes !== undefined;
@@ -11614,18 +11614,24 @@ function getClassTests(rule: ParsedCSSRule): ClassTests {
 		for (const read of asked === null ? [places] : [places, asked]) {
 			has ||= read.tested.includes("has");
 			for (const key of read.names) {
-				if (key.startsWith(".")) {
-					(classes ??= new Set()).add(key.slice(1));
+				if (key.startsWith(".") && !classes.includes(key.slice(1))) {
+					classes.push(key.slice(1));
 				}
 			}
 			for (const key of read.kept) {
-				if (key.startsWith(".")) {
-					(kept ??= new Set()).add(key.slice(1));
+				if (key.startsWith(".") && !kept.includes(key.slice(1))) {
+					kept.push(key.slice(1));
 				}
 			}
 		}
 	}
-	return rule.classTests = {classes, opaque, kept, byAttribute, has};
+	return rule.classTests = {
+		classes: classes.length > 0 ? classes : null,
+		opaque,
+		kept: kept.length > 0 ? kept : null,
+		byAttribute,
+		has,
+	};
 }
 
 // Whether the element meets a compound's requirements that no batch of
@@ -11789,7 +11795,7 @@ function restyleForClassChanges(
 				among: (rules) => rules.filter((rule) => {
 					const tests = getClassTests(rule);
 					return tests.opaque ||
-						changed.some((token) => tests.classes?.has(token)) ||
+						tests.classes?.some((name) => changed.includes(name)) ||
 						tests.byAttribute?.some(({compound, required}) =>
 							couldRequire(element, required) && answersOtherwise(compound));
 				}),
@@ -11801,7 +11807,7 @@ function restyleForClassChanges(
 					}
 					const tests = getClassTests(rule);
 					return tests.opaque ||
-						[...tests.kept ?? []].some((token) => batchChanged.has(token)) ||
+						tests.kept?.some((name) => batchChanged.has(name)) ||
 						select(candidate, rule) ||
 						asBefore(() => select(candidate, rule));
 				},
@@ -14472,7 +14478,7 @@ function testsScope(compound: CompiledCompound): boolean {
 	return compound.pseudoClasses.some(
 		({name, args}) =>
 			name === "scope" ||
-		args.some((complex) => complex.compounds.some(testsScope)),
+			(args?.some((complex) => complex.compounds.some(testsScope)) ?? false),
 	);
 }
 
@@ -15667,11 +15673,11 @@ function describeComplex(complex: CompiledComplex, relative = false): string {
 			"#i".repeat(compound.ids.length) +
 			".c".repeat(compound.classes.length) +
 			"[a]".repeat(compound.attributes.length) +
-			compound.pseudoClasses.map((pseudoClass) =>
-				`:${pseudoClass.name}` + (pseudoClass.args.length > 0
+			compound.pseudoClasses.map(({name, args}) =>
+				`:${name}` + (args !== null && args.length > 0
 					? `(${
-						pseudoClass.args.map((argument) =>
-							describeComplex(argument, pseudoClass.name === "has"))
+						args.map((argument) =>
+							describeComplex(argument, name === "has"))
 							.join(", ")
 					})`
 					: "")).join("") +

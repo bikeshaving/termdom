@@ -3605,7 +3605,7 @@ export interface LiveListSlots extends LiveListSteps {
 	childMember: ((node: Node) => boolean) | null;
 	documentWide: boolean;
 	watched: string | symbol | null;
-	names: string[];
+	names: string[] | null;
 }
 
 export interface LiveListSteps {

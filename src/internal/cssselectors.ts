@@ -535,7 +535,7 @@ export interface CompiledPseudoClass {
 
 	// `:not(.a, .b)`, `:has(> .b)` and `:nth-child(2n of .a)` hold
 	// selectors. `:hover` and `:lang(en)` hold none.
-	args: CompiledComplex[];
+	args: CompiledComplex[] | null;
 }
 
 /** A pseudo-element, as a style rule for one is written. */
@@ -986,7 +986,7 @@ function compileComplex(
 		pseudoElement,
 		host: (after === null ? compounds : [...compounds, after]).some(
 			(compound) => compound.pseudoClasses.some(({name, args}) =>
-				name.startsWith("host") || args.some((inner) => inner.host)),
+				name.startsWith("host") || args?.some((inner) => inner.host)),
 		),
 		namesOnly:
 			pseudoElement === null &&
@@ -1479,8 +1479,10 @@ function addNamedReads(list: CompiledComplex[], reads: Set<string>): void {
 					reads.add(read);
 				}
 			}
-			for (const pseudoClass of compound.pseudoClasses) {
-				addNamedReads(pseudoClass.args, reads);
+			for (const {args} of compound.pseudoClasses) {
+				if (args !== null) {
+					addNamedReads(args, reads);
+				}
 			}
 		}
 	}
@@ -1712,7 +1714,7 @@ function compilePseudoClass(
 ): void {
 	const name = pseudoName(String(part.name ?? ""));
 	const args = getChildren(part);
-	const pseudoClass: CompiledPseudoClass = {name, args: []};
+	const pseudoClass: CompiledPseudoClass = {name, args: null};
 	compound.pseudoClasses.push(pseudoClass);
 	if (LEGACY_PSEUDO_ELEMENTS.has(name) && !PSEUDO_CLASSES.has(name)) {
 		compilePseudoElement(part, compound, compiling);
@@ -1771,7 +1773,7 @@ function compilePseudoClass(
 			const inner = args.length === 0
 				? null
 				: compileArgumentList(args, compiling, false);
-			pseudoClass.args = inner ?? [];
+			pseudoClass.args = inner;
 			const context = name === "host-context";
 			compound.tests.push((element, state) => {
 				const shadow = state.shadow;
@@ -2087,7 +2089,7 @@ function compileNth(
 	if (filter !== null && !name.endsWith("child")) {
 		throw new SelectorError(`:${name} takes no "of" selector`);
 	}
-	pseudoClass.args = filter ?? [];
+	pseudoClass.args = filter;
 	const fromEnd = name === "nth-last-child" || name === "nth-last-of-type";
 	const ofType = name === "nth-of-type" || name === "nth-last-of-type";
 	return (element, state) => {
@@ -3083,7 +3085,7 @@ function computeSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
 				places.reads.push({place: "self", read: each});
 			}
 		}
-		if (args.length === 0) {
+		if (args === null || args.length === 0) {
 			continue;
 		}
 		const inner = args.map((argument) =>
