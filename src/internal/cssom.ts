@@ -7631,33 +7631,93 @@ interface ScopeRules {
 	// The pseudo-classes tested by those :host-context() rules. A state change
 	// affects the rules only through these.
 	contextStates: Set<string>;
+
+	// Those of a tree's several sheets, which these combine.
+	sheets: ScopeRules[];
+}
+
+function createScopeRules(): ScopeRules {
+	return {
+		hover: false,
+		hasAnchors: new Set(),
+		hasSiblings: false,
+		hasSiblingsDescend: false,
+		hasStylesSiblings: false,
+		hasReachesAbove: false,
+		hasAnchorsAbove: new Set(),
+		hasStates: new Set(),
+		hasUntestable: false,
+		hasClasses: new Set(),
+		hasAttributes: new Set(),
+		hasCountsSiblings: false,
+		slottedReadsSiblings: false,
+		hostReadsSiblings: false,
+		contextReadsSiblings: false,
+		contextStates: new Set(),
+		sheets: [],
+	};
 }
 
 function getScopeRules(cascade: Cascade, scope: Node | undefined): ScopeRules {
 	const key = scope ?? cascade.document;
 	let rules = cascade.summary.scopeRules.get(key);
 	if (rules === undefined) {
-		rules = {
-			hover: false,
-			hasAnchors: new Set(),
-			hasSiblings: false,
-			hasSiblingsDescend: false,
-			hasStylesSiblings: false,
-			hasReachesAbove: false,
-			hasAnchorsAbove: new Set(),
-			hasStates: new Set(),
-			hasUntestable: false,
-			hasClasses: new Set(),
-			hasAttributes: new Set(),
-			hasCountsSiblings: false,
-			slottedReadsSiblings: false,
-			hostReadsSiblings: false,
-			contextReadsSiblings: false,
-			contextStates: new Set(),
-		};
+		rules = createScopeRules();
 		cascade.summary.scopeRules.set(key, rules);
 	}
 	return rules;
+}
+
+// Returns what a tree's sheets read together, or undefined if none reads
+// anything.
+function combineScopeRules(
+	sheets: readonly SheetRules[],
+): ScopeRules | undefined {
+	const each = sheets.flatMap(({scopeRules}) => scopeRules ?? []);
+	if (each.length <= 1) {
+		return each[0];
+	}
+	const all = createScopeRules();
+	each.forEach((rules) => addReads(all, rules));
+	all.sheets = each;
+	return all;
+}
+
+function combineSiblingIndexes(
+	sheets: readonly SheetRules[],
+): SiblingRuleIndex | undefined {
+	const each = sheets.flatMap(({siblingIndex}) => siblingIndex ?? []);
+	if (each.length <= 1) {
+		return each[0];
+	}
+	const all = copySiblingRuleIndex(each[0]);
+	each.slice(1).forEach((index) => addReads(all, index));
+	return all;
+}
+
+// Adds each set, list and flag in `from` to the one with the same name.
+function addReads<T extends object>(to: T, from: T): void {
+	for (const name of Object.keys(from) as Array<keyof T>) {
+		const value: unknown = from[name];
+		const held: unknown = to[name];
+		if (value === true) {
+			to[name] = value as T[keyof T];
+		} else if (value instanceof Set) {
+			for (const each of value) {
+				(held as Set<unknown>).add(each);
+			}
+		} else if (Array.isArray(value)) {
+			for (const each of value) {
+				if (!(held as unknown[]).includes(each)) {
+					(held as unknown[]).push(each);
+				}
+			}
+		} else if (typeof value === "number") {
+			to[name] = (held as number) + value as T[keyof T];
+		} else if (typeof value === "object" && value !== null) {
+			addReads(held as object, value);
+		}
+	}
 }
 
 function someScopeRules(
@@ -7898,7 +7958,10 @@ function forgetShadowRoots(
 		summary.scopeRules.delete(root);
 	}
 	// Recompute the cross-tree flags from the remaining trees.
-	const live = new Set(summary.scopeRules.values());
+	const live = new Set(
+		[...summary.scopeRules.values()].flatMap((rules) =>
+			[rules, ...rules.sheets]),
+	);
 	summary.hasAcrossTrees = summary.hasAcrossTrees.filter((rules) =>
 		live.has(rules));
 	summary.readsAcrossTrees = false;
@@ -7963,13 +8026,10 @@ function syncShadowRoot(cascade: Cascade, root: ShadowRoot): void {
 // Shared by every root that holds the same sheets, such as the instances of a
 // component that adopts them.
 interface RootRules {
-	// The sheets' versions when they were read.
-	versions: string;
 	// One for each sheet that has rules.
 	sheets: SheetRules[];
 	scopeRules: ScopeRules | undefined;
 	siblingIndex: SiblingRuleIndex | undefined;
-	scoped: boolean;
 }
 
 // The rules of one of a shadow root's sheets, in the order they are written.
@@ -7981,6 +8041,8 @@ export interface SheetRules {
 	// Those that style pseudo-elements, once read.
 	pseudo: readonly ParsedCSSRule[] | null;
 	filing: SheetFiling | null;
+	scopeRules: ScopeRules | undefined;
+	siblingIndex: SiblingRuleIndex | undefined;
 }
 
 // A shadow root's sheet, filed for lookup.
@@ -8001,73 +8063,45 @@ function parseRootSheets(
 	root: ShadowRoot,
 ): TreeRules | undefined {
 	const sheets = getShadowStyleSheets(root);
-	// A root's own <style> is never in another root, so rules cached under a
-	// key that includes one would never be reused.
-	const keys = sheets.map((sheet) =>
-		isUAShadowTree(root) || !isSharedAcrossRoots(sheet)
-			? null
-			: `${_(sheet).serial}${sheet.disabled ? "!" : ""}@${sheet.media.mediaText}`,
-	);
-	const key =
-		keys.includes(null) ||
-		sheets.some((sheet) => _(sheet).ownerNode !== null)
-			? null
-			: keys.join(" ");
-	const {summary} = cascade;
-	const versions = (): string =>
-		sheets.map((sheet) => _(sheet).version).join(" ");
-	const known = key === null ? undefined : summary.rootRules.get(key);
-	let kept = known;
-	if (known === undefined || known.versions !== versions()) {
-		const document = cascade.parsedRules;
-		const read: SheetRules[] = [];
-		try {
-			for (let index = 0; index < sheets.length; index++) {
-				// The sheet is parsed even if its rules are known, for what this
-				// root's summaries read of them.
-				const rules = cascade.parsedRules = [] as ParsedCSSRule[];
-				parseStyleSheet(cascade, sheets[index], root);
-				if (rules.length > 0) {
-					read.push(
-						shareSheetRules(
-							cascade,
-							keys[index] && `${keys[index]} ${_(sheets[index]).version}`,
-							rules,
-						),
-					);
-				}
-			}
-		} finally {
-			cascade.parsedRules = document;
-		}
-		kept = {
-			versions: versions(),
-			sheets: read,
-			scopeRules: summary.scopeRules.get(root),
-			siblingIndex: summary.siblingRuleIndexes.get(root),
-			scoped: cascade.scopedTrees.has(root),
-		};
-		if (key !== null) {
-			summary.rootRules.set(key, kept);
-		}
-	} else {
-		if (known.scopeRules !== undefined) {
-			summary.scopeRules.set(root, known.scopeRules);
-		}
-		if (known.siblingIndex !== undefined) {
-			summary.siblingRuleIndexes.set(root, known.siblingIndex);
-		}
-		if (known.scoped) {
-			cascade.scopedTrees.add(root);
-		}
-	}
-	if (kept!.sheets.length === 0) {
+	if (sheets.length === 0) {
 		return undefined;
 	}
+	for (const sheet of sheets) {
+		_(sheet).sync!();
+	}
+	const {rootRules, scopeRules, siblingRuleIndexes} = cascade.summary;
+	const known = getRootKey(root, sheets);
+	let kept = known === null ? undefined : rootRules.get(known);
+	if (kept === undefined) {
+		const read = sheets
+			.map((sheet) => parseRootSheet(cascade, root, sheet))
+			.filter(({rules}) => rules.length > 0);
+		kept = {
+			sheets: read,
+			scopeRules: combineScopeRules(read),
+			siblingIndex: combineSiblingIndexes(read),
+		};
+		// Reading a sheet's rules for the first time can change its version, so
+		// the key is made again.
+		const key = getRootKey(root, sheets);
+		if (key !== null) {
+			rootRules.set(key, kept);
+		}
+	}
+	if (kept.sheets.length === 0) {
+		return undefined;
+	}
+	if (kept.scopeRules !== undefined) {
+		scopeRules.set(root, kept.scopeRules);
+	}
+	if (kept.siblingIndex !== undefined) {
+		siblingRuleIndexes.set(root, kept.siblingIndex);
+	}
+	cascade.scopedTrees.add(root);
 	const tree: TreeRules = {
 		root,
 		serial: ++cascade.treesRead,
-		kept: kept!,
+		kept,
 		scoped: new Map(),
 	};
 	cascade.trees.set(root, tree);
@@ -8075,22 +8109,61 @@ function parseRootSheets(
 	return tree;
 }
 
-// Returns the rules another root already holds under the key, if any. A sheet
-// that can't be shared has no key.
-function shareSheetRules(
+// Returns the keys of the root's sheets, or null if no other root can hold the
+// same ones. A root's own <style> is never in another.
+function getRootKey(
+	root: ShadowRoot,
+	sheets: readonly CSSStyleSheet[],
+): string | null {
+	const keys = sheets.map((sheet) =>
+		_(sheet).ownerNode === null ? getSheetKey(root, sheet) : null);
+	return keys.includes(null) ? null : keys.join(" ");
+}
+
+// Returns what the rules of the root's sheet depend on, or null if they are
+// different each time they are read.
+function getSheetKey(root: ShadowRoot, sheet: CSSStyleSheet): string | null {
+	const {serial, version, disabled} = _(sheet);
+	return isUAShadowTree(root) || !isSharedAcrossRoots(sheet)
+		? null
+		: `${serial}.${version}${disabled ? "!" : ""}@${sheet.media.mediaText}`;
+}
+
+// Parses one of the root's sheets, or returns the rules already read from it.
+function parseRootSheet(
 	cascade: Cascade,
-	key: string | null,
-	rules: ParsedCSSRule[],
+	root: ShadowRoot,
+	sheet: CSSStyleSheet,
 ): SheetRules {
-	const {sheetRules} = cascade.summary;
-	let sheet = key === null ? undefined : sheetRules.get(key);
-	if (sheet === undefined) {
-		sheet = {rules, ranked: false, pseudo: null, filing: null};
-		if (key !== null) {
-			sheetRules.set(key, sheet);
-		}
+	const {scopeRules, sheetRules, siblingRuleIndexes} = cascade.summary;
+	const known = getSheetKey(root, sheet);
+	const kept = known === null ? undefined : sheetRules.get(known);
+	if (kept !== undefined) {
+		return kept;
 	}
-	return sheet;
+	const document = cascade.parsedRules;
+	const rules = cascade.parsedRules = [] as ParsedCSSRule[];
+	try {
+		parseStyleSheet(cascade, sheet, root);
+	} finally {
+		cascade.parsedRules = document;
+	}
+	const read: SheetRules = {
+		rules,
+		ranked: false,
+		pseudo: null,
+		filing: null,
+		scopeRules: scopeRules.get(root),
+		siblingIndex: siblingRuleIndexes.get(root),
+	};
+	// The next sheet's are filed under the root as well.
+	scopeRules.delete(root);
+	siblingRuleIndexes.delete(root);
+	const key = getSheetKey(root, sheet);
+	if (key !== null) {
+		sheetRules.set(key, read);
+	}
+	return read;
 }
 
 function isSharedAcrossRoots(sheet: CSSStyleSheet): boolean {
@@ -10828,6 +10901,7 @@ function parseStylesheetsIfStale(cascade: Cascade): void {
 			syncShadowRoot(cascade, tree as unknown as ShadowRoot);
 		}
 	}
+	syncPendingRoots(cascade);
 }
 
 function parseDocumentSheet(cascade: Cascade, sheet: CSSStyleSheet): void {
@@ -14213,9 +14287,9 @@ interface StateAnchor {
 	// The keys for each way the compound can match. The element must have every
 	// key of at least one.
 	ways: ElementKeys[];
-	// What the shadow trees holding the rule share. An element tested by its
-	// keys alone is in one of them or hosts it.
-	trees?: ScopeRules;
+	// The reads of the shadow root's sheet that holds the rule. An element
+	// tested by its keys alone is in a tree with that sheet or hosts one.
+	sheet?: ScopeRules;
 	// The ancestor filter bits of the compounds left of it in the rule.
 	ancestorBits?: Uint32Array;
 	// For a state before a sibling combinator, the keys for each way the next
@@ -14363,21 +14437,31 @@ function addStateAnchor(
 	}
 }
 
+function holdsSheet(
+	cascade: Cascade,
+	root: Node | null,
+	sheet: ScopeRules,
+): boolean {
+	const rules = root === null
+		? undefined
+		: cascade.summary.scopeRules.get(root);
+	return rules !== undefined &&
+		(rules === sheet || rules.sheets.includes(sheet));
+}
+
 function couldAnchor(cascade: Cascade, element: Element, {
 	anyElement,
 	ways,
-	trees,
+	sheet,
 }: StateAnchor): boolean {
 	if (anyElement) {
 		return true;
 	}
 	for (let index = 0; index < ways.length; index++) {
 		if (hasRequiredKeys(element, ways[index])) {
-			const {scopeRules} = cascade.summary;
-			const hosted = getShadowRoot(element);
-			return trees === undefined ||
-				(hosted !== null && trees === scopeRules.get(hosted)) ||
-				trees === scopeRules.get(element.getRootNode());
+			return sheet === undefined ||
+				holdsSheet(cascade, getShadowRoot(element), sheet) ||
+				holdsSheet(cascade, element.getRootNode() as unknown as Node, sheet);
 		}
 	}
 	return false;
@@ -14750,7 +14834,7 @@ function indexReachingKeys(
 		}
 	}
 	const last = inherits ? count : count - 1;
-	const trees = scope === undefined ? undefined : getScopeRules(cascade, scope);
+	const sheet = scope === undefined ? undefined : getScopeRules(cascade, scope);
 	// The descendants that a state above the subject can restyle: those with
 	// the subject's keys, or null for any if the keys can't tell.
 	const subjectCompound = complex.compounds[count - 1];
@@ -14784,7 +14868,7 @@ function indexReachingKeys(
 				combinators: complex.combinators.slice(0, i),
 			})
 			: undefined;
-		const anchor = {...getStateAnchor(complex, i, read), trees};
+		const anchor = {...getStateAnchor(complex, i, read), sheet};
 		const ownAnchor = inner
 			? {
 				...anchor,

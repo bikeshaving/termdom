@@ -2549,6 +2549,7 @@ defineSteps(CSSStyleSheet, {
 		if (text === slots.text) {
 			return;
 		}
+		slots.version++;
 		slots.text = text;
 		slots.textReadAfter = deliveredBatches;
 		slots.rules.length = 0;
