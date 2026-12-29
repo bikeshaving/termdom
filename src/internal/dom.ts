@@ -13833,20 +13833,6 @@ function updateImageData(image: HTMLImageElement): void {
 			}
 			target = again;
 		}
-		let request: Request;
-		try {
-			request = new Request(target, {
-				headers: {accept: IMAGE_ACCEPT},
-				signal: abort.signal,
-			});
-		} catch (error) {
-			settle("broken", null, error);
-			return;
-		}
-		setRequestDestination(request, "image");
-		// Disposing the TermDOM aborts the load, whether it is in the request or
-		// waiting to decode. The listener is removed when the load ends, so that
-		// the TermDOM doesn't retain finished images.
 		const attached = getAttachedDocument(document as unknown as Node);
 		if (attached === undefined) {
 			settle("broken", null, new TypeError("This document loads nothing"));
@@ -13866,20 +13852,10 @@ function updateImageData(image: HTMLImageElement): void {
 			return;
 		}
 		const start = () => {
-			const ended = _(attached).extra.loadSignal;
-			const onEnded = () => abort.abort(ended.reason);
-			ended.addEventListener("abort", onEnded, {once: true});
-			_(attached)
-				.extra.load(request, {
-					initiator: image as unknown as globalThis.Element,
-				})
-				.then((response) => readImageResponse(response))
-				.then((bytes) => decodeImageOffThread(bytes, abort.signal))
-				.finally(() => ended.removeEventListener("abort", onEnded))
-				.then(
-					(bitmap) => settle("complete", bitmap),
-					(error) => settle("broken", null, error),
-				);
+			loadImage(_(attached).extra, target, image, abort.signal).then(
+				(bitmap) => settle("complete", bitmap),
+				(error) => settle("broken", null, error),
+			);
 		};
 		if (isLazyImage(image)) {
 			state.startLazy = start;
@@ -13888,6 +13864,70 @@ function updateImageData(image: HTMLImageElement): void {
 			start();
 		}
 	});
+}
+
+/** A load in progress, for every image waiting on its URL. */
+export interface ImageLoad {
+	bitmap: Promise<Bitmap>;
+	waiting: number;
+	abort: AbortController;
+}
+
+// Loads and decodes an image. Images that ask for a URL while it loads share
+// one request and one bitmap, as in a browser. The load is aborted once none
+// of them wants it.
+async function loadImage(
+	extra: DocumentExtra,
+	url: string,
+	image: HTMLImageElement,
+	signal: AbortSignal,
+): Promise<Bitmap> {
+	const loads = extra.imageLoads ??= new Map();
+	const load = loads.get(url) ?? startImageLoad(extra, url, image);
+	loads.set(url, load);
+	load.waiting++;
+	const onAbort = () => {
+		if (--load.waiting === 0) {
+			load.abort.abort(signal.reason);
+			if (loads.get(url) === load) {
+				loads.delete(url);
+			}
+		}
+	};
+	signal.addEventListener("abort", onAbort, {once: true});
+	try {
+		return await load.bitmap;
+	} finally {
+		signal.removeEventListener("abort", onAbort);
+		if (loads.get(url) === load) {
+			loads.delete(url);
+		}
+	}
+}
+
+function startImageLoad(
+	extra: DocumentExtra,
+	url: string,
+	image: HTMLImageElement,
+): ImageLoad {
+	const abort = new globalThis.AbortController();
+	const request = new Request(url, {
+		headers: {accept: IMAGE_ACCEPT},
+		signal: abort.signal,
+	});
+	setRequestDestination(request, "image");
+	// Disposing the TermDOM aborts the load, whether it is in the request or
+	// waiting to decode. The listener is removed when the load ends, so that
+	// the TermDOM doesn't retain finished images.
+	const ended = extra.loadSignal;
+	const onEnded = () => abort.abort(ended.reason);
+	ended.addEventListener("abort", onEnded, {once: true});
+	const bitmap = extra
+		.load(request, {initiator: image as unknown as globalThis.Element})
+		.then((response) => readImageResponse(response))
+		.then((bytes) => decodeImageOffThread(bytes, abort.signal))
+		.finally(() => ended.removeEventListener("abort", onEnded));
+	return {bitmap, waiting: 0, abort};
 }
 
 /**
@@ -21623,6 +21663,7 @@ export interface DocumentExtra extends NodeExtra {
 	// Background images by URL. The value is null while an image is loading and
 	// if it failed to load.
 	backgroundBitmaps?: Map<string, Bitmap | null>;
+	imageLoads?: Map<string, ImageLoad>;
 	// The requestAnimationFrame callbacks, keyed by handle so that
 	// cancelAnimationFrame can remove them. The engine runs them once the frame
 	// containing their pending mutations has been written.
