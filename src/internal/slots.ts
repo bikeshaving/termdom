@@ -194,11 +194,24 @@ export function seal(
 		const record = new plan.Record();
 		record[kObject] = target;
 		record[kKind] = plan.kind;
-		record[extraKey] = plan.Extra === null ? null : new plan.Extra();
+		if (plan.Extra !== null) {
+			record[extraKey] = new plan.Extra();
+		}
 		new Slot(target, record);
 		return type;
 	}
 
+	const recordType = getRecordType(type, root);
+	const record = new recordType.Record();
+	record[kObject] = target;
+	if (record[kKind] !== recordType.kind) {
+		record[kKind] = recordType.kind;
+	}
+	new Slot(target, record);
+	return type;
+}
+
+function getRecordType(type: Constructor, root: Constructor): RecordType {
 	let recordType = recordTypes.get(type);
 	if (recordType === undefined) {
 		const hidden = hiddenPrototype(type, root);
@@ -214,14 +227,32 @@ export function seal(
 		recordType = {Record, kind};
 		recordTypes.set(type, recordType);
 	}
+	return recordType;
+}
 
-	const record = new recordType.Record();
-	record[kObject] = target;
-	if (record[kKind] !== recordType.kind) {
-		record[kKind] = recordType.kind;
+/**
+ * Makes a record of `type` with no object, for a class whose objects few
+ * pages reach. createObject() makes the object when one does.
+ */
+export function createRecord<T extends {readonly [internals]: object}>(
+	type: Constructor & {prototype: T},
+): Slots<T> {
+	const {Record} =
+		recordTypes.get(type) ?? getRecordType(type, getSealedRoot(type)!);
+	return new Record() as unknown as Slots<T>;
+}
+
+/** The object of a record createRecord() made, made on the first call. */
+export function createObject<T extends {readonly [internals]: object}>(
+	type: Constructor & {prototype: T},
+	slots: Slots<T>,
+): T {
+	const record = slots as unknown as SlotRecord;
+	if (record[kObject] === undefined) {
+		record[kObject] = Object.create(type.prototype) as object;
+		new Slot(record[kObject], record);
 	}
-	new Slot(target, record);
-	return type;
+	return record[kObject] as T;
 }
 
 /**
@@ -571,6 +602,8 @@ function getFamily(familyRoot: Constructor, root: Constructor): Family {
 		const Record = definedRecords.get(familyRoot)!;
 		const prototype = Record.prototype as object;
 		Object.setPrototypeOf(prototype, hiddenPrototype(familyRoot, root));
+		// Few classes have an extra, so the rest read none here.
+		(prototype as SlotRecord)[extraKey] = null;
 		family = {prototype, Record, dispatched: new Set()};
 		families.set(familyRoot, family);
 	}
