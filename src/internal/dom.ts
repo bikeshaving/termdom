@@ -2184,8 +2184,17 @@ const DOCUMENT_POSITION_CONTAINS = 0x08;
 const DOCUMENT_POSITION_CONTAINED_BY = 0x10;
 const DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 0x20;
 
-/** A stable per-node serial, so disconnected nodes order consistently. */
-let nodeSerial = 0;
+let lastSerial = 0;
+
+// Orders nodes of unrelated trees. Any order will do if it never changes, so a
+// node gets its number the first time it is compared.
+function getSerial(node: Node): number {
+	const slots = _(node);
+	if (slots.serial === 0) {
+		slots.serial = ++lastSerial;
+	}
+	return slots.serial;
+}
 
 // The slots a class below Node, Element or CharacterData declares of its
 // own, kept apart so that every record of the family has one shape.
@@ -2297,7 +2306,6 @@ export class Node extends EventTarget implements globalThis.Node {
 		super();
 		const slots = _(this);
 		slots.treeRoot = this;
-		slots.serial = ++nodeSerial;
 		if (new.target === Node) {
 			throw new TypeError("Illegal constructor");
 		}
@@ -2517,8 +2525,8 @@ export class Node extends EventTarget implements globalThis.Node {
 		}
 		if (node1 === null || node2 === null || getRoot(node1) !== getRoot(node2)) {
 			const first = node1 === null || node2 === null
-				? _(this).serial < _((other as unknown as Node)).serial
-				: _(getRoot(node2)).serial < _(getRoot(node1)).serial;
+				? getSerial(this) < getSerial(other as unknown as Node)
+				: getSerial(getRoot(node2)) < getSerial(getRoot(node1));
 			return (
 				DOCUMENT_POSITION_DISCONNECTED +
 				DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC +
@@ -4227,6 +4235,7 @@ export class Text extends CharacterData implements globalThis.Text {
 }
 
 defineSteps(CharacterData, {
+	nodeType: TEXT_NODE,
 	// Only text in a shadow host has one.
 	assignedSlot: null,
 });
@@ -6110,7 +6119,6 @@ class NodeRecord {
 		this.treeRoot = null!;
 		this.previous = null;
 		this.next = null;
-		this.serial = 0;
 		this.nodeType = 0;
 		this.document = null!;
 		this.registry = null;
@@ -6129,8 +6137,6 @@ class CharacterDataRecord {
 		this.treeRoot = null!;
 		this.previous = null;
 		this.next = null;
-		this.serial = 0;
-		this.nodeType = 0;
 		this.document = null!;
 		this.data = "";
 	}
@@ -6145,7 +6151,6 @@ class ElementRecord {
 		this.treeRoot = null!;
 		this.previous = null;
 		this.next = null;
-		this.serial = 0;
 		this.document = null!;
 		this.registry = null;
 		this.firstChild = null;
@@ -6160,7 +6165,7 @@ class ElementRecord {
 
 defineFamilies("extra", [Node, CharacterData, Element]);
 defineRecord(Node, NodeRecord);
-defineRecord(CharacterData, CharacterDataRecord);
+defineRecord(CharacterData, CharacterDataRecord, Text);
 defineRecord(Element, ElementRecord);
 
 // Fields most nodes never set: the custom element state, the objects created
@@ -6192,6 +6197,7 @@ const RARE_FIELDS: ReadonlyArray<readonly [string, unknown]> = [
 	["pseudoName", null],
 	["prefix", null],
 	["reportedControlStates", 0],
+	["serial", 0],
 	["editedSinceChange", false],
 	["userValidity", false],
 	["customValidityMessage", ""],
