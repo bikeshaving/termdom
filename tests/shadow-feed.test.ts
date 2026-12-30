@@ -506,36 +506,36 @@ test("a <style> in a shadow root read under one text is read again under another
 	await dom.dispose();
 });
 
-test("rules only one root held are let go when it leaves or adopts another sheet", async () => {
+test("rules only one root held are let go once many have left", async () => {
 	const page = await mount();
 	const {document, window} = page.dom;
-	const {rootRules} = _(document as any).extra.cascade.summary;
+	const {rootRules, sheetRules} = _(document as any).extra.cascade.summary;
 	const adopt = (root: ShadowRoot, id: number): void => {
 		const sheet = new (window as any).CSSStyleSheet();
 		sheet.replaceSync(`.t { margin-left: ${id}px }`);
 		root.adoptedStyleSheets = [sheet];
 	};
 	let root: ShadowRoot | null = null;
-	for (let id = 1; id <= 5; id++) {
+	let most = 0;
+	for (let id = 1; id <= 100; id++) {
 		const host = document.createElement("div");
 		root = host.attachShadow({mode: "open"});
 		root.innerHTML = "<span class=t>t</span>";
 		adopt(root, id);
 		page.feed.replaceChildren(host);
 		await nextFrame(page.dom);
-		expect(rootRules.size).toBe(1);
+		most = Math.max(most, rootRules.size, sheetRules.size);
 	}
-	for (let id = 6; id <= 9; id++) {
+	for (let id = 101; id <= 200; id++) {
 		adopt(root!, id);
 		await nextFrame(page.dom);
-		expect(rootRules.size).toBe(1);
+		most = Math.max(most, rootRules.size, sheetRules.size);
 		expect(window.getComputedStyle(root!.querySelector(".t")!).marginLeft).toBe(
 			`${id}px`,
 		);
 	}
-	page.feed.replaceChildren();
-	await nextFrame(page.dom);
-	expect(rootRules.size).toBe(0);
+	// 64 unused, and the one in use.
+	expect(most).toBeLessThanOrEqual(66);
 	expect(_(document as any).extra.cascade.summary.rootRules).toBe(rootRules);
 	page.dom.dispose();
 });
