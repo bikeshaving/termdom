@@ -693,7 +693,7 @@ export function deliverPendingMouse(input: Input): void {
 	const found = active === null
 		? elementAtPointThroughFrames(input.document, x, y)
 		: null;
-	const target = active ?? found?.element ?? input.document.body;
+	const target = active ?? found?.element ?? getDefaultTarget(input);
 	const previous = input.hoverElement;
 	// Each event is at the point in its own document's viewport.
 	const pointFor = (node: Element): {clientX: number; clientY: number} => {
@@ -995,7 +995,7 @@ function deliverMouseReport(input: Input, {
 	const found = isInDocument
 		? elementAtPointThroughFrames(input.document, x, y)
 		: null;
-	const hit = found?.element || input.document.body;
+	const hit = found?.element || getDefaultTarget(input);
 	const clientPoint = (): {clientX: number; clientY: number} =>
 		found === null
 			? getClientPoint(input, x, y)
@@ -1290,14 +1290,18 @@ function getFrameView(input: Input, level: FramePointLevel): Input {
 	return view;
 }
 
+// Where events go that nothing on the page takes: the body, or the root
+// where the page has removed it.
+function getDefaultTarget(input: Input): Element {
+	return input.document.body ?? input.layout.rootElement;
+}
+
 function deliverPaste(input: Input, text: string): void {
 	// A terminal pastes line breaks as CR (tmux documents the replacement).
 	// The DOM's paste carries LF.
 	text = text.replace(/\r\n?/g, "\n");
 	const focused = getKeyTarget(input.document);
-	const target = focused && focused !== input.document.body
-		? focused
-		: input.document.body;
+	const target = focused ?? getDefaultTarget(input);
 	const clipboardData = new (getEventWindow(input, target).DataTransfer)();
 	clipboardData.setData("text/plain", text);
 	lockDataTransfer(clipboardData);
@@ -1917,7 +1921,7 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 	const active = getKeyTarget(input.document);
 	const targetElement = active && active !== input.document.body
 		? active
-		: input.document.fullscreenElement || input.document.body;
+		: input.document.fullscreenElement || getDefaultTarget(input);
 
 	const keydownEvent = constructInternal(() =>
 		new (getEventWindow(input, targetElement).KeyboardEvent)("keydown", {
