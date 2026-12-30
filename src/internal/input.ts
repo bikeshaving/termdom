@@ -409,6 +409,10 @@ export class Input {
 	// once a frame, and before whatever else arrives.
 	pendingProgramMotion: {x: number; y: number; code: number} | null;
 
+	// Wheel notches in a row at one cell, which are one wheel event at the
+	// start of the next frame, or before whatever else arrives.
+	pendingWheel: WireMouse | null;
+
 	hoverElement: Element | null;
 	// The element hovered in each document the pointer is over: the one it
 	// is on, and the iframe it is in, in the document the iframe is in.
@@ -477,6 +481,7 @@ export class Input {
 		this.pendingHover = null;
 		this.wheelTimer = undefined;
 		this.pendingProgramMotion = null;
+		this.pendingWheel = null;
 		this.hoverElement = null;
 		this.hoveredByDocument = new Map();
 		this.frameViews = new WeakMap();
@@ -511,6 +516,10 @@ export function dispatchInput(
 	// names the rows it changes.
 	requestFrame(input.framebuffer);
 	if (!isUnpressedMotion(item)) {
+		if (addToPendingWheel(input, item)) {
+			return;
+		}
+		deliverPendingWheel(input);
 		sendPendingProgramMotion(input);
 	}
 	if (
@@ -525,7 +534,12 @@ export function dispatchInput(
 		return;
 	}
 	if (item.kind === "mouse") {
-		deliverMouseReport(input, item);
+		if ((item.button & 64) !== 0) {
+			input.pendingWheel = item;
+			requestRender(input.document);
+		} else {
+			deliverMouseReport(input, item);
+		}
 		return;
 	}
 	if (item.kind === "focus") {
@@ -582,6 +596,35 @@ function isUnpressedMotion(
 		(item.button & ~(4 | 8 | 16 | 32)) > 2;
 }
 
+// A trackpad reports a notch at a time, dozens to a frame.
+function addToPendingWheel(
+	input: Input,
+	item: WireKey[] | WireMouse | WirePaste | WireFocus,
+): boolean {
+	const wheel = input.pendingWheel;
+	if (
+		wheel === null ||
+		Array.isArray(item) ||
+		item.kind !== "mouse" ||
+		item.button !== wheel.button ||
+		item.col !== wheel.col ||
+		item.row !== wheel.row ||
+		item.release !== wheel.release
+	) {
+		return false;
+	}
+	input.pendingWheel = {...wheel, ticks: wheel.ticks + item.ticks};
+	return true;
+}
+
+function deliverPendingWheel(input: Input): void {
+	const wheel = input.pendingWheel;
+	if (wheel !== null) {
+		input.pendingWheel = null;
+		deliverMouseReport(input, wheel);
+	}
+}
+
 // As a press reaches a program: where the embed is what the point hits, at
 // the cell of its box, in the report the program asked for.
 function sendPendingProgramMotion(input: Input): void {
@@ -609,10 +652,11 @@ function holdHover(input: Input): void {
 }
 
 /**
- * One hit-test at the last reported position, at the start of the frame,
- * unless the wheel is turning.
+ * Delivers the mouse reports held for the frame: the wheel's notches, then
+ * one hit-test at the last reported position, unless the wheel is turning.
  */
-export function resolvePendingHover(input: Input): void {
+export function deliverPendingMouse(input: Input): void {
+	deliverPendingWheel(input);
 	sendPendingProgramMotion(input);
 	if (input.wheelTimer !== undefined) {
 		return;

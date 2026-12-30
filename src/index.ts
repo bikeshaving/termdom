@@ -123,7 +123,7 @@ import {
 	type ImageWorker,
 	setDecodeWorkerURL,
 } from "./internal/images.ts";
-import {Input, resolvePendingHover} from "./internal/input.ts";
+import {deliverPendingMouse, Input} from "./internal/input.ts";
 import {
 	compressKittyUploads,
 	forgetKittyImages,
@@ -2238,7 +2238,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	}
 
 	// First, so a hover listener's mutations join the records taken below.
-	resolvePendingHover(termDOMSlots.input);
+	deliverPendingMouse(termDOMSlots.input);
 
 	if (import.meta.litest) {
 		checkFormControls(termDOM.document);
