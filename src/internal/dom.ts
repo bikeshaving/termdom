@@ -3725,15 +3725,6 @@ export function readingClassesBefore<T>(
 	}
 }
 
-// Returns the last slot the node was unassigned from, or null.
-export function getFormerSlot(
-	node: globalThis.Node,
-): globalThis.Element | null {
-	return isSlottable(node as Node)
-		? _((node as Slottable)).formerSlot as unknown as globalThis.Element | null
-		: null;
-}
-
 export function getClassTokens(
 	target: globalThis.Element,
 ): ReadonlySet<string> {
@@ -4042,7 +4033,6 @@ interface CharacterDataSlots extends NodeSlots {
 	data: string;
 	assignedSlot: HTMLSlotElement | null;
 	manualSlot: HTMLSlotElement | null;
-	formerSlot: HTMLSlotElement | null;
 }
 
 export interface CharacterData {
@@ -5075,7 +5065,6 @@ export interface ElementSlots extends NodeSlots {
 	manualSlot: HTMLSlotElement | null;
 	// The last slot the node was unassigned from. Its boxes need updating when
 	// the node is removed.
-	formerSlot: HTMLSlotElement | null;
 	reactionQueue: Reaction[] | null;
 	pseudoElements: Record<string, Element> | null;
 	pseudoHost: Element | null;
@@ -6209,7 +6198,6 @@ const RARE_FIELDS: ReadonlyArray<readonly [string, unknown]> = [
 	["scrollOffsets", null],
 	["liveRanges", null],
 	["nodeIterators", null],
-	["formerSlot", null],
 ];
 
 for (const [key, fallback] of RARE_FIELDS) {
@@ -9162,12 +9150,15 @@ function assignSlottables(slot: HTMLSlotElement): void {
 		const attached = getAttachedDocument(slot);
 		if (attached !== undefined) {
 			_(attached).extra.cascade.slotsChanged();
+			_(attached).extra.layout.slotChanged(
+				slot,
+				slottables.filter((node) => _(node).assignedSlot !== slot),
+			);
 		}
 	}
 	for (const previous of assigned) {
 		if (_(previous).assignedSlot === slot && !slottables.includes(previous)) {
 			_(previous).assignedSlot = null;
-			_(previous).formerSlot = slot;
 			unslots++;
 		}
 	}

@@ -377,3 +377,50 @@ test("a new node or slot whose slot changes before a frame is drawn in the last 
 	expect(terminal.getScreenContents()).toContain("[]");
 	dom.dispose();
 });
+
+test("a slot added ahead of one with its name takes that slot's nodes", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML = "<div id=host><span slot=a>one</span></div>";
+	const shadow = document.getElementById("host")!.attachShadow({mode: "open"});
+	shadow.innerHTML = "<div id=first>(</div><div>[<slot name=a></slot>]</div>";
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toContain("[one]");
+	const slot = document.createElement("slot");
+	slot.name = "a";
+	shadow.getElementById("first")!.append(slot);
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toContain("(one");
+	expect(terminal.getScreenContents()).toContain("[]");
+	slot.remove();
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toContain("[one]");
+	dom.dispose();
+});
+
+test("text changed while its box is out is drawn when the box is put back", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	const html = "<p>top</p><div id=x>old<p>para</p></div>";
+	document.body.innerHTML = html;
+	await nextFrame(dom);
+	for (const [wrapped, text] of [[false, "back"], [true, "wrapped"]] as const) {
+		const x = document.getElementById("x")!;
+		x.remove();
+		await Promise.resolve();
+		x.firstChild!.nodeValue = text;
+		if (wrapped) {
+			const wrapper = document.createElement("div");
+			wrapper.append(x);
+			document.body.append(wrapper);
+		} else {
+			document.body.append(x);
+		}
+		await nextFrame(dom);
+		expect(terminal.getScreenContents()).toContain(text);
+	}
+	expect(terminal.getScreenContents()).not.toContain("back");
+	dom.dispose();
+});

@@ -41,11 +41,9 @@ import {
 	flowContent,
 	flowNext,
 	getDocumentRange,
-	getFormerSlot,
 	getPseudoHost,
 	getScrollOffset,
 	getShadowRoot,
-	getSlotOf,
 	getUnlinkCount,
 	getUnslotCount,
 	isConnectedNode,
@@ -7251,9 +7249,11 @@ export class Layout {
 	changedSubtrees: Set<Node>;
 	// What changed since the last pass, for the next one to read.
 	records: MutationRecord[] | null;
-	// The nodes those records added and removed, during the pass.
+	// The slots given other nodes since the last pass, each with false, and the
+	// nodes given another slot, with true. A slot can be both.
+	slotted: Map<Node, boolean> | null;
+	// The nodes those records added, during the pass.
 	added: Set<Node> | null;
-	removed: Set<Node> | null;
 
 	// Geometry moved since the last painted frame.
 	geometryMoved: boolean;
@@ -7339,8 +7339,8 @@ export class Layout {
 		this.restyled = new Set<Element>();
 		this.changedSubtrees = new Set<Node>();
 		this.records = null;
+		this.slotted = null;
 		this.added = null;
-		this.removed = null;
 		this.window = window;
 		this.domRect = window.DOMRect;
 		this.rootElement = window.document.documentElement;
@@ -7413,7 +7413,6 @@ export class Layout {
 		} finally {
 			this.inPass = false;
 			this.added = null;
-			this.removed = null;
 			this.hiddenElements = null;
 			this.splitRuns = null;
 			if (import.meta.litest) {
@@ -7464,7 +7463,6 @@ export class Layout {
 		restyleOverlaps(this);
 		applyRestyles(this);
 		this.added = null;
-		this.removed = null;
 		flushStaleHosts(this);
 		if (import.meta.litest) {
 			markTracedPass(this);
@@ -7617,8 +7615,8 @@ export class Layout {
 		this.anonymousBoxes = new Map();
 		this.dirtyRunContainers = new Set();
 		this.records = null;
+		this.slotted = null;
 		this.added = null;
-		this.removed = null;
 	}
 
 	gridTracks(element: Element, rows: boolean): number[] | null {
@@ -8317,15 +8315,23 @@ export class Layout {
 		}
 		this.overlapsStale = true;
 		const records = (this.records ??= []);
-		let assigns = false;
 		for (const record of mutations) {
 			records.push(record);
-			assigns ||= changesSlots(record);
 		}
-		// Only the last slot a node left is known, so each change of slots is
-		// read as it comes. A page nobody lays out never reads the rest.
-		if (assigns || records.length > MAX_RECORDS) {
+		if (records.length > MAX_RECORDS) {
 			applyRecords(this);
+		}
+	}
+
+	// The slot was given other nodes, and `moved` are those that weren't in it.
+	slotChanged(slot: Element, moved: Node[]): void {
+		if (!this.built) {
+			return;
+		}
+		const slotted = (this.slotted ??= new Map());
+		slotted.set(slot, slotted.get(slot) ?? false);
+		for (const node of moved) {
+			slotted.set(node, true);
 		}
 	}
 
@@ -8870,6 +8876,7 @@ function checkLayoutCurrent(layout: Layout, read: string): void {
 			layout.invalidatedNodes.size > 0 ||
 			layout.dirtyRunContainers.size > 0 ||
 			layout.records !== null ||
+			layout.slotted !== null ||
 			layout.restyled.size > 0)
 	) {
 		return;
@@ -8879,6 +8886,7 @@ function checkLayoutCurrent(layout: Layout, read: string): void {
 		layout.invalidatedNodes.size > 0 ? "nodes" : "",
 		layout.dirtyRunContainers.size > 0 ? "runs" : "",
 		layout.records !== null ? "records" : "",
+		layout.slotted !== null ? "slots" : "",
 		layout.restyled.size > 0 ? "restyled" : "",
 	].filter(Boolean).join(" ");
 	const trace = getLayoutTrace(layout);
@@ -10246,56 +10254,49 @@ function restyleOverlaps(layout: Layout): void {
 	}
 }
 
-// Whether the record can change which slot a node is in.
-function changesSlots(record: MutationRecord): boolean {
-	if (record.type === "attributes") {
-		return record.attributeName === "slot" || record.attributeName === "name";
-	}
-	const {target} = record;
-	return record.type === "childList" &&
-		getNodeType(target) === target.ELEMENT_NODE &&
-		getShadowRoot(target as Element) !== null;
-}
-
 // Every record's enumerations are dropped before any measure is found.
 // Finding one derives its container again, so a pass that changes many
 // children of one container would otherwise derive it once for each of them.
 function applyRecords(layout: Layout): void {
-	const {records} = layout;
-	if (records === null) {
+	const {records, slotted} = layout;
+	if (records === null && slotted === null) {
 		return;
 	}
 	layout.records = null;
-	for (const record of records) {
+	layout.slotted = null;
+	for (const record of records ?? []) {
 		if (record.type === "childList") {
 			for (const node of getAddedNodes(record)) {
+				if (!node.isConnected || layout.added?.has(node)) {
+					continue;
+				}
 				(layout.added ??= new Set()).add(node);
-			}
-			for (const node of getRemovedNodes(record)) {
-				(layout.removed ??= new Set()).add(node);
+				// A box that left the document may have changed while it was out,
+				// where no record follows it, so it is built again like a new one.
+				dropLayoutNode(layout, node);
+				if (getNodeType(node) === node.ELEMENT_NODE) {
+					dropHiddenContent(layout, node as Element);
+				}
 			}
 		}
 	}
 	const measured = new Set<Node>();
-	for (const record of records) {
-		// A new node's change of slot changes the boxes of slots that aren't new.
-		if (changesSlots(record) || !isNew(layout, record.target)) {
+	for (const record of records ?? []) {
+		// What changed in a new subtree is read when its boxes are built.
+		if (!isNew(layout, record.target)) {
 			invalidateForRecord(layout, record, measured);
+		}
+	}
+	for (const [node, moved] of slotted ?? []) {
+		if (!node.isConnected || isNew(layout, node)) {
 			continue;
 		}
-		// What changed in a new subtree is read when its boxes are built. A
-		// node laid out before and put in one may have changed while it was
-		// out of the document, where no record follows it.
-		for (const node of getAddedNodes(record)) {
-			if (
-				layout.removed?.has(node) ||
-				layout.nodeMap.has(node) ||
-				layout.boxes.has(node)
-			) {
-				invalidateSubtreeDerivation(layout, node);
-				measured.add(node);
-			}
+		if (moved) {
+			invalidateSubtreeDerivation(layout, node);
+		} else {
+			invalidateChildDerivation(layout, node as Element);
 		}
+		measured.add(node);
 	}
 	const done = new Set<object>();
 	for (const node of measured) {
@@ -10303,23 +10304,13 @@ function applyRecords(layout: Layout): void {
 	}
 }
 
-// Whether the node came into the document since the last pass, in a subtree
-// that holds nothing laid out before.
+// Whether the node came into the document since the last pass.
 function isNew(layout: Layout, node: Node): boolean {
-	const {added, removed} = layout;
+	const {added} = layout;
 	if (added === null) {
 		return false;
 	}
 	for (let at: Node | null = node; at !== null;) {
-		const box = layout.boxes.get(at);
-		if (
-			removed?.has(at) ||
-			layout.nodeMap.has(at) ||
-			box?.children ||
-			box?.independentFormattingContext
-		) {
-			return false;
-		}
 		if (added.has(at)) {
 			return true;
 		}
@@ -10634,29 +10625,6 @@ function invalidateForRecord(
 			invalidateBoxDerivation(layout, target);
 			invalidateChildDerivation(layout, target as Element);
 		}
-		if (record.attributeName === "slot") {
-			// Moves the node in the COMPOSED tree while the light tree is
-			// unchanged. No childList record arrives, and the container it left
-			// is unreachable from where it now is. Rare enough for the blunt
-			// approach.
-			const host = (target as Element).parentElement;
-			const shadow = host ? getShadowRoot(host) : null;
-			if (host && shadow) {
-				invalidateSubtreeDerivation(layout, host);
-				addSlots(shadow, measured);
-			}
-		}
-		if (
-			record.attributeName === "name" &&
-			getLocalName(target as Element) === "slot"
-		) {
-			// A slot renamed takes other children of the host, and lets its own go.
-			const root = target.getRootNode();
-			if (getNodeType(root) === root.DOCUMENT_FRAGMENT_NODE) {
-				invalidateSubtreeDerivation(layout, (root as ShadowRoot).host);
-				addSlots(root as ShadowRoot, measured);
-			}
-		}
 		return;
 	}
 	if (record.type === "characterData") {
@@ -10681,28 +10649,6 @@ function invalidateForRecord(
 			!needsContextRoot(target as Element)
 		) {
 			syncIndependentFormattingContext(layout, target as Element);
-		}
-		// A host's child was in the box of the slot it was assigned to, which
-		// the removed node no longer reaches. Each post Reddit's feed dropped
-		// derived the whole feed again.
-		// A child added is in the box of the slot it is given, which the
-		// host's own children do not reach.
-		const shadow = getShadowRoot(target as Element);
-		if (shadow !== null) {
-			for (const node of getRemovedNodes(record)) {
-				const slot = getFormerSlot(node);
-				if (slot !== null && slot.getRootNode() === shadow) {
-					invalidateChildDerivation(layout, slot);
-					measured.add(slot);
-				}
-			}
-			for (const node of getAddedNodes(record)) {
-				const slot = getSlotOf(node as never) as globalThis.Element | null;
-				if (slot !== null && slot.getRootNode() === shadow) {
-					invalidateChildDerivation(layout, slot);
-					measured.add(slot);
-				}
-			}
 		}
 	}
 	// A member gaining or losing a descendant changes no box list (the
@@ -10749,14 +10695,6 @@ function invalidateLineHolder(layout: Layout, inline: Element): void {
 		if (parent !== null) {
 			invalidateChildDerivation(layout, parent);
 		}
-	}
-}
-
-// Each slot of a shadow tree, whose run is measured again when what it
-// is given changes.
-function addSlots(shadow: ShadowRoot, measured: Set<Node>): void {
-	for (const slot of shadow.querySelectorAll("slot")) {
-		measured.add(slot);
 	}
 }
 
