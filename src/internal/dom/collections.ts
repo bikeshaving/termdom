@@ -230,11 +230,11 @@ function findNextMember(list: LiveList, node: Node): Node | null {
 		}
 		return next;
 	}
-	const matches = (_(list) as unknown as HTMLCollectionSlots).matches!;
+	const {matches} = _(list);
 	let next = nextAfterTree(node, owner!);
 	while (
 		next !== null &&
-		(getNodeType(next) !== ELEMENT_NODE || !matches(next as Element))
+		(getNodeType(next) !== ELEMENT_NODE || !matches!(next as Element))
 	) {
 		next = nextInTree(next, owner!);
 	}
@@ -343,7 +343,7 @@ function defineName(list: LiveList, name: string, node: Node): void {
 	) {
 		return;
 	}
-	(_(list).names ??= []).push(name);
+	(_(list).names ??= new Set()).add(name);
 	Object.defineProperty(list, name, {
 		value: node,
 		enumerable: false,
@@ -410,8 +410,6 @@ export function ensureList(list: LiveList): Node[] {
 
 export interface NodeListSlots extends LiveListSlots {
 	compute: () => Node[];
-	// The test a list over a whole tree makes of each element.
-	matches?: (element: Element) => boolean;
 	listMembers(): Node[];
 	changedMembers(changed: readonly Node[]): Node[] | null;
 	attributeSync(element: Element, localName: string): void;
@@ -583,15 +581,13 @@ defineSteps(HTMLCollection, {
 		const list = getOwner(slots);
 		for (const member of members) {
 			for (const name of getMemberNames(member as Element)) {
-				const at = slots.names?.indexOf(name) ?? -1;
-				if (slots.namesClash || (added && at !== -1)) {
+				if (slots.namesClash || (added && slots.names?.has(name))) {
 					defineListProperties(list);
 					return;
 				}
 				if (added) {
 					defineName(list, name, member);
-				} else if (at !== -1) {
-					slots.names!.splice(at, 1);
+				} else if (slots.names?.delete(name)) {
 					delete (list as unknown as Record<string, unknown>)[name];
 				}
 			}
@@ -599,17 +595,22 @@ defineSteps(HTMLCollection, {
 	},
 
 	// A collection is addressable by the id and name of its members, so a
-	// change to either moves its named properties. No collection here selects
-	// members by id or name, so the members stay and only the names are
-	// rebuilt.
+	// change to either moves its named properties, whether or not it moves the
+	// members.
 	attributeSync(element: Element, localName: string): void {
 		const slots = this;
 		const matches = slots.matches;
-		if (matches !== undefined && localName === slots.watched) {
-			matchingAttributeSync(getOwner(this), matches, element);
-			return;
+		const names = localName === "id" || localName === "name";
+		if (
+			matches !== undefined &&
+			(localName === slots.watched || slots.watched === ANY_ATTRIBUTE)
+		) {
+			const moved = matchingAttributeSync(getOwner(this), matches, element);
+			if (moved || !names) {
+				return;
+			}
 		}
-		if (localName !== "id" && localName !== "name") {
+		if (!names) {
 			liveListSteps.attributeSync.call(this, element, localName);
 			return;
 		}
@@ -732,7 +733,7 @@ function matchingAttributeSync(
 	collection: HTMLCollection,
 	matches: (element: Element) => boolean,
 	element: Element,
-): void {
+): boolean {
 	const items = computed(collection);
 	const collectionSlots = _(collection);
 	if (items !== null) {
@@ -745,10 +746,11 @@ function matchingAttributeSync(
 			matches(element) === members.has(element) ||
 			!isInclusiveAncestor(collectionSlots.root!, element)
 		) {
-			return;
+			return false;
 		}
 	}
 	collectionSlots.sync();
+	return true;
 }
 
 export function getDescendantElements(root: Node, into: Element[]): Element[] {

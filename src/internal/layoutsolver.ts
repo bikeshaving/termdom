@@ -2110,17 +2110,47 @@ function computeFlexBasisForChild(
 		return;
 	}
 
+	layoutItemForContent(
+		node,
+		child,
+		width,
+		widthSpace,
+		height,
+		heightSpace,
+		ownerWidth,
+		ownerHeight,
+	);
+
+	child.result.computedFlexBasis = Math.max(
+		mainIsRow ? child.result.width : child.result.height,
+		getAxisPaddingAndBorder(child, mainAxis, ownerWidth),
+	);
+}
+
+// Lays the item out as its content sizes it along the main axis, at the size
+// it takes across it.
+function layoutItemForContent(
+	node: LayoutNode,
+	child: LayoutNode,
+	width: number,
+	widthSpace: AvailableSpace,
+	height: number,
+	heightSpace: AvailableSpace,
+	ownerWidth: number,
+	ownerHeight: number,
+): void {
+	const mainIsRow = isRow(node.style.flexDirection);
 	const childWidth = {value: NaN, mode: "indefinite" as AvailableSpace};
 	const childHeight = {value: NaN, mode: "indefinite" as AvailableSpace};
 
 	const marginRow = getAxisMargin(child, "row", ownerWidth);
 	const marginColumn = getAxisMargin(child, "column", ownerWidth);
 
-	if (rowDimDefined) {
+	if (isStyleDimensionDefined(child, "row", ownerWidth)) {
 		childWidth.value = resolveValue(child.style.width, ownerWidth) + marginRow;
 		childWidth.mode = "definite";
 	}
-	if (columnDimDefined) {
+	if (mainIsRow && isStyleDimensionDefined(child, "column", ownerHeight)) {
 		childHeight.value =
 			resolveValue(child.style.height, ownerHeight) + marginColumn;
 		childHeight.mode = "definite";
@@ -2168,11 +2198,6 @@ function computeFlexBasisForChild(
 		ownerWidth,
 		ownerHeight,
 		false,
-	);
-
-	child.result.computedFlexBasis = Math.max(
-		mainIsRow ? child.result.width : child.result.height,
-		getAxisPaddingAndBorder(child, mainAxis, ownerWidth),
 	);
 }
 
@@ -3010,13 +3035,12 @@ function getAutoMinimumMainSize(
 		return NaN;
 	}
 
-	// A column item's min-content height is its content's height at the width
-	// it takes, which is its basis when nothing else sets one. The space
-	// across the column is not that width: the item can be wider or narrower.
 	const max = resolveValue(
 		mainIsRow ? child.style.maxWidth : child.style.maxHeight,
 		mainOwnerSize,
 	);
+	// A column item's min-content height is its content's height at the width
+	// it takes, which is its basis when nothing else sets one.
 	if (
 		!mainIsRow &&
 		!hasStatedBasis(child, mainAxis, innerMain, mainOwnerSize) &&
@@ -3026,24 +3050,30 @@ function getAutoMinimumMainSize(
 		return Number.isNaN(max) ? basis : Math.min(basis, max);
 	}
 
-	// The cross axis keeps its real size. A column item's min-content
-	// height depends on its width, and unlimited width puts its text on one
-	// line.
-	const crossAvailable = !Number.isNaN(innerCross) ? innerCross : NaN;
-	const crossAvailableSpace = !Number.isNaN(innerCross)
-		? crossSpace
-		: "indefinite";
-
-	layoutNode(
-		child,
-		mainIsRow ? 0 : crossAvailable,
-		mainIsRow ? crossAvailable : 0,
-		mainIsRow ? "shrink-to-fit" : crossAvailableSpace,
-		mainIsRow ? crossAvailableSpace : "shrink-to-fit",
-		ownerWidth,
-		ownerHeight,
-		false,
-	);
+	if (mainIsRow) {
+		// The cross axis keeps its real size.
+		layoutNode(
+			child,
+			0,
+			innerCross,
+			"shrink-to-fit",
+			Number.isNaN(innerCross) ? "indefinite" : crossSpace,
+			ownerWidth,
+			ownerHeight,
+			false,
+		);
+	} else {
+		layoutItemForContent(
+			node,
+			child,
+			innerCross,
+			crossSpace,
+			innerMain,
+			"indefinite",
+			ownerWidth,
+			ownerHeight,
+		);
+	}
 
 	let floor = mainIsRow ? child.result.width : child.result.height;
 

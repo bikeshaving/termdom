@@ -135,6 +135,7 @@ import {
 	takePlacesRead,
 	THROUGH_PSEUDO_ELEMENT,
 	THROUGH_SLOTTED,
+	type TouchedElements,
 } from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
@@ -6824,9 +6825,9 @@ function invalidateHasAnchors(
 	}
 }
 
-// The elements that were added or whose attributes changed, without those
-// under another.
-function getTouched(records: MutationRecord[]): DOMElement[] {
+// The elements that were added or whose attributes changed, less those under
+// another, by each node above them. One of them has null itself.
+function getTouched(records: MutationRecord[]): TouchedElements {
 	const touched = new Set<Node>();
 	for (const record of records) {
 		if (record.type === "attributes") {
@@ -6838,16 +6839,28 @@ function getTouched(records: MutationRecord[]): DOMElement[] {
 			}
 		}
 	}
-	return [...touched].filter((node) => {
-		for (
-			let above = node.parentNode; above !== null; above = above.parentNode
-		) {
-			if (touched.has(above)) {
-				return false;
+	const under: TouchedElements = new Map();
+	for (const node of touched) {
+		const above: Node[] = [];
+		let parent = node.parentNode;
+		while (parent !== null && !touched.has(parent)) {
+			above.push(parent);
+			parent = parent.parentNode;
+		}
+		if (parent !== null) {
+			continue;
+		}
+		under.set(node, null);
+		for (const each of above) {
+			const held = under.get(each);
+			if (held) {
+				held.push(node as unknown as DOMElement);
+			} else {
+				under.set(each, [node as unknown as DOMElement]);
 			}
 		}
-		return true;
-	}) as unknown as DOMElement[];
+	}
+	return under;
 }
 
 // The classes and attributes named by compounds that contain a :has(), both
@@ -6924,7 +6937,7 @@ interface HasAnchorWalk {
 function createHasAnchorWalk(
 	cascade: Cascade,
 	batch: MutationBatch,
-	touched: readonly DOMElement[] | null,
+	touched: TouchedElements | null,
 ): HasAnchorWalk | null {
 	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
 		return null;
@@ -8203,7 +8216,7 @@ function answersOtherwise(
 	cascade: Cascade,
 	element: Element,
 	of: "has" | "heads",
-	touched: readonly DOMElement[] | null = null,
+	touched: TouchedElements | null = null,
 ): boolean {
 	return answersChanged(
 		element as unknown as DOMElement,
@@ -8229,7 +8242,7 @@ function holdsUntestableHas(cascade: Cascade, element: Element): boolean {
 function hasAnswersChanged(
 	cascade: Cascade,
 	element: Element,
-	touched: readonly DOMElement[] | null,
+	touched: TouchedElements | null,
 ): boolean {
 	if (holdsUntestableHas(cascade, element)) {
 		return true;

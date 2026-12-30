@@ -3404,6 +3404,13 @@ test("a page with its body removed draws, and its events go to the root", async 
 	terminal.stdin.simulateResponse("\x1b[200~hi\x1b[201~");
 	await nextFrame(dom);
 	expect(targets).toEqual(["keydown html", "mousedown html", "paste html"]);
+	const loose = document.createElement("div");
+	loose.textContent = "loose";
+	document.documentElement.append(loose);
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).toContain("loose");
+	expect(document.elementFromPoint(1, 0)).toBe(loose);
+	loose.remove();
 	document.documentElement.append(body);
 	await nextFrame(dom);
 	expect(terminal.getVisibleText()).toContain("text");

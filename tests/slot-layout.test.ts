@@ -164,3 +164,27 @@ test("a child no slot takes gets no box when it changes", async () => {
 	expect(a.getBoundingClientRect().height).toBeGreaterThan(1);
 	dom.dispose();
 });
+
+test("a child that moves to a slot which is not drawn loses its box", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 8}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=host><p id=a slot=x>A</p><p id=b slot=y>B</p></div>";
+	const root = document.getElementById("host")!.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<div id=inner><slot name=x></slot></div><slot name=y></slot>";
+	// A host with no slot of its own draws none of its children.
+	root.getElementById("inner")!.attachShadow({mode: "open"}).innerHTML =
+		"<i>none</i>";
+	await dom.attach();
+	await nextFrame(dom);
+	const b = document.getElementById("b")!;
+	expect(b.offsetHeight).toBe(1);
+	(root.querySelector("[name=x]") as HTMLSlotElement).name = "y";
+	await nextFrame(dom);
+	expect(b.offsetHeight).toBe(0);
+	expect(b.getClientRects().length).toBe(0);
+	dom.dispose();
+});

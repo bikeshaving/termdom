@@ -3621,7 +3621,9 @@ export interface LiveListSlots extends LiveListSteps {
 	documentWide: boolean;
 	namesClash: boolean;
 	watched: string | symbol | null;
-	names: string[] | null;
+	names: Set<string> | null;
+	// The test a list over a whole tree makes of each element.
+	matches?: (element: Element) => boolean;
 }
 
 export interface LiveListSteps {
@@ -3660,7 +3662,6 @@ export interface NodeListOf<T extends globalThis.Node> extends NodeList {
 export interface HTMLCollectionSlots extends LiveListSlots {
 	compute: () => Element[];
 	root?: Node;
-	matches?: (element: Element) => boolean;
 	members?: Set<Node> | null;
 	listMembers(): Node[];
 	changedMembers(changed: readonly Node[]): Node[] | null;
@@ -8935,7 +8936,7 @@ function attachShadowRoot(
 	elementSlots.shadowRoot = shadow;
 	const attached = getAttachedDocument(shadow);
 	if (attached !== undefined) {
-		_(attached).extra.layout.childrenUnslotted(getChildNodeArray(element));
+		_(attached).extra.layout.slotsLeft(getChildNodeArray(element));
 		_(attached).extra.cascade.registerShadowRoot(shadow);
 	}
 }
@@ -9156,7 +9157,7 @@ function assignSlottables(slot: HTMLSlotElement): void {
 		_(node).assignedSlot = null;
 	}
 	if (attached !== undefined) {
-		_(attached).extra.layout.childrenUnslotted(left);
+		_(attached).extra.layout.slotsLeft(left);
 	}
 	slotSlots.extra.assignedNodes = slottables;
 	if (!identical) {

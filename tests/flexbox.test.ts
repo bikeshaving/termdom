@@ -1444,5 +1444,12 @@ test("a column's item is as tall as its content is at the item's own width", asy
 	expect(await height("height: 1lh", "width: 6ch", "two words")).toBe(2);
 	expect(await height("height: 1lh", "width: 6ch; min-height: 0", "two words"))
 		.toBe(1);
+	// The same where the item's basis or height is stated.
+	expect(await height("width: 3ch", "width: 11ch; flex: 0 1 0px", "two words"))
+		.toBe(1);
+	expect(await height("height: 1lh", "width: 6ch; flex: 1", "two words"))
+		.toBe(2);
+	expect(await height("height: 1lh", "width: 6ch; height: 4lh", "two words"))
+		.toBe(2);
 	dom.dispose();
 });
