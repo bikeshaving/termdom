@@ -249,3 +249,13 @@ test("a blockified positioned inline-flex contains its absolute boxes from insid
 	);
 	dom.dispose();
 });
+
+test("an absolute box in an inline-block in an inline keeps its block content", async () => {
+	const {dom, proc} = await render(
+		"<i>a<div style=\"display: inline-block\">" +
+		"<b style=\"position: absolute; top: 1lh\"><p>inside</p></b>" +
+		"<p>x</p></div></i>",
+	);
+	expect(proc.getScreenContents()).toContain("inside");
+	dom.dispose();
+});
