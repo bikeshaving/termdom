@@ -2284,6 +2284,10 @@ function readsOwnerWidth(item: LayoutNode, mainIsRow: boolean): boolean {
 			margin[edge].unit === "percent" || padding[edge].unit === "percent");
 }
 
+// An automatic minimum below the item's basis, not found yet. Being negative,
+// it floors nothing.
+const UNKNOWN_MINIMUM = -1;
+
 // css-flexbox-1 §9.2-9.7.
 function layoutFlexbox(
 	node: LayoutNode,
@@ -2372,18 +2376,19 @@ function layoutFlexbox(
 			itemOwnerWidth,
 			itemOwnerHeight,
 		);
-		// Finding the minimum lays the child out, which clobbers its basis.
-		const basis = child.result.computedFlexBasis;
-		child.result.automaticMinimumSize = getAutoMinimumMainSize(
-			node,
-			child,
-			innerMain,
-			innerCross,
-			crossSpace,
-			itemOwnerWidth,
-			itemOwnerHeight,
-		);
-		child.result.computedFlexBasis = basis;
+		if (startsAboveMinimum(node, child, innerMain, itemOwnerWidth)) {
+			child.result.automaticMinimumSize = UNKNOWN_MINIMUM;
+		} else {
+			setAutoMinimum(
+				node,
+				child,
+				innerMain,
+				innerCross,
+				crossSpace,
+				itemOwnerWidth,
+				itemOwnerHeight,
+			);
+		}
 		inFlow.push(child);
 	}
 
@@ -2425,6 +2430,8 @@ function layoutFlexbox(
 				node,
 				mainForItems,
 				mainSpace,
+				innerCross,
+				crossSpace,
 				itemOwnerWidth,
 				itemOwnerHeight,
 			);
@@ -2780,6 +2787,8 @@ function resolveFlexibleLengths(
 	node: LayoutNode,
 	innerMain: number,
 	mainSpace: AvailableSpace,
+	innerCross: number,
+	crossSpace: AvailableSpace,
 	ownerWidth: number,
 	ownerHeight: number,
 ): void {
@@ -2796,6 +2805,8 @@ function resolveFlexibleLengths(
 			node,
 			innerMain,
 			mainSpace,
+			innerCross,
+			crossSpace,
 			ownerWidth,
 			ownerHeight,
 			scratch,
@@ -2848,6 +2859,8 @@ function flexLine(
 	node: LayoutNode,
 	innerMain: number,
 	mainSpace: AvailableSpace,
+	innerCross: number,
+	crossSpace: AvailableSpace,
 	ownerWidth: number,
 	ownerHeight: number,
 	scratch: Float64Array,
@@ -2922,6 +2935,31 @@ function flexLine(
 			return;
 		}
 		growing = false;
+	}
+
+	if (!growing) {
+		// Items at their bases, in a line they exactly fill, stay there.
+		let settled = hypotheticalTotal === innerMain;
+		for (let i = 0; i < count && settled; i++) {
+			settled = scratch[base + i] === scratch[target + i];
+		}
+		if (settled) {
+			commitFlexTargets(items, scratch, target);
+			return;
+		}
+		for (let i = 0; i < count; i++) {
+			if (items[i].result.automaticMinimumSize === UNKNOWN_MINIMUM) {
+				setAutoMinimum(
+					node,
+					items[i],
+					innerMain,
+					innerCross,
+					crossSpace,
+					ownerWidth,
+					ownerHeight,
+				);
+			}
+		}
 	}
 
 	// §9.7.4.a: an item whose base is already past its clamp in the flexing
@@ -3007,6 +3045,47 @@ function flexLine(
 	}
 
 	commitFlexTargets(items, scratch, target);
+}
+
+// Whether the item's basis is its content's width with room to spare, which is
+// never under the content's minimum. Only a line that shrinks needs that
+// minimum found.
+function startsAboveMinimum(
+	node: LayoutNode,
+	child: LayoutNode,
+	innerMain: number,
+	ownerWidth: number,
+): boolean {
+	const mainAxis = node.style.flexDirection;
+	return isRow(mainAxis) &&
+		Number.isNaN(child.style.aspectRatio) &&
+		!hasStatedBasis(child, mainAxis, innerMain, ownerWidth) &&
+		(Number.isNaN(innerMain) ||
+			child.result.computedFlexBasis +
+				getAxisMargin(child, mainAxis, ownerWidth) < innerMain);
+}
+
+function setAutoMinimum(
+	node: LayoutNode,
+	child: LayoutNode,
+	innerMain: number,
+	innerCross: number,
+	crossSpace: AvailableSpace,
+	ownerWidth: number,
+	ownerHeight: number,
+): void {
+	// Finding the minimum lays the child out, which clobbers its basis.
+	const basis = child.result.computedFlexBasis;
+	child.result.automaticMinimumSize = getAutoMinimumMainSize(
+		node,
+		child,
+		innerMain,
+		innerCross,
+		crossSpace,
+		ownerWidth,
+		ownerHeight,
+	);
+	child.result.computedFlexBasis = basis;
 }
 
 // css-flexbox-1 §4.5: min-width/height `auto` floors a flex item at

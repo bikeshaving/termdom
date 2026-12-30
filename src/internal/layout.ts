@@ -4966,11 +4966,9 @@ function measureAtomicInline(
 	if (independentFormattingContext) {
 		// Laid out here because nothing above the box will. NaN
 		// shrinks the axis to fit. A sizing keyword on the root
-		// turns a passed width into the matching probe.
-		if (independentFormattingContext.style.widthSizing !== widthSizing) {
-			independentFormattingContext.style.widthSizing = widthSizing;
-			independentFormattingContext.invalidate();
-		}
+		// turns a passed width into the matching probe, and results are kept
+		// by probe, so a new keyword drops none of them.
+		independentFormattingContext.style.widthSizing = widthSizing;
 		independentFormattingContext.performLayout(
 			contentWidthMode === "definite" ||
 				(widthSizing !== "none" && contentWidthMode === "shrink-to-fit")
@@ -5126,10 +5124,7 @@ function measureAtomicInline(
 			finalContentHeight > getComputedHeight(independentFormattingContext);
 		if (wider || taller) {
 			// The width is the used one now, not a ceiling to fit under.
-			if (independentFormattingContext.style.widthSizing !== "none") {
-				independentFormattingContext.style.widthSizing = "none";
-				independentFormattingContext.invalidate();
-			}
+			independentFormattingContext.style.widthSizing = "none";
 			independentFormattingContext.performLayout(
 				finalContentWidth,
 				taller || contentHeightMode === "definite"

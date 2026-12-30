@@ -936,3 +936,24 @@ test("text with a max-width breaks at it when a grid track asks with no width", 
 	expect(rect(text).width).toBe(20);
 	expect(rect(text).height).toBe(2);
 });
+
+test("a row inside a row is as wide as its item's flex-basis, whatever its text", () => {
+	// The inner row fits with room to spare, so nothing shrinks and its
+	// longest word is no minimum. Chromium gives both 2.
+	const root = node();
+	root.style.width = toValue(67);
+	const inner = box(root);
+	const item = box(inner);
+	item.style.flexBasis = toValue(2);
+	item.style.scrollContainer = true;
+	item.measure = (width, widthSpace) => {
+		const limit = widthSpace === "indefinite" ? Infinity : Math.max(width, 6);
+		return {
+			width: Math.min(30, limit),
+			height: Math.ceil(30 / Math.min(limit, 30)),
+		};
+	};
+	root.performLayout(NaN, NaN);
+	expect(rect(inner).width).toBe(2);
+	expect(rect(item).width).toBe(2);
+});
