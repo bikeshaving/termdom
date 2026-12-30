@@ -45,7 +45,6 @@ import {
 	getScrollOffset,
 	getShadowRoot,
 	getUnlinkCount,
-	getUnslotCount,
 	isConnectedNode,
 	isDocumentElement,
 	isEarlierFlatSibling,
@@ -7235,7 +7234,9 @@ export class Layout {
 	anonymousBoxes: Map<LayoutNode, Box>;
 	// The unlink count when nodes that left the document were last swept.
 	prunedAtUnlinks: number;
-	prunedAtUnslots: number;
+	// The nodes slots let go since then, and the children of elements that
+	// became shadow hosts. They are in the document, but may have no slot.
+	unslotted: Set<Node> | null;
 
 	// Containers whose enumeration still describes their children. A
 	// mutation drops the ones it disturbs, so flipping a class on one row
@@ -7345,7 +7346,7 @@ export class Layout {
 		this.derivedContainers = new WeakSet<Element>();
 		this.anonymousBoxes = new Map<LayoutNode, Box>();
 		this.prunedAtUnlinks = -1;
-		this.prunedAtUnslots = -1;
+		this.unslotted = null;
 		this.dirtyRunContainers = new Set<Element>();
 		this.restyled = new Set<Element>();
 		this.changedSubtrees = new Set<Node>();
@@ -7486,6 +7487,7 @@ export class Layout {
 			this.invalidatedNodes.size === 0 &&
 			this.dirtyRunContainers.size === 0
 		) {
+			this.unslotted = null;
 			this.recordStickyRows();
 			return;
 		}
@@ -7496,7 +7498,7 @@ export class Layout {
 		pruneDisconnectedNodes(this);
 
 		for (const node of this.invalidatedNodes) {
-			if (isConnectedNode(node)) {
+			if (isConnectedNode(node) && isInFlatTree(node)) {
 				// The flat-tree BOX parent. A shadow root's direct child has no
 				// parentElement, and attaching under a display:contents element
 				// strands the child in an orphan subtree.
@@ -7627,6 +7629,7 @@ export class Layout {
 		this.dirtyRunContainers = new Set();
 		this.records = null;
 		this.slotted = null;
+		this.unslotted = null;
 		this.added = null;
 	}
 
@@ -8346,6 +8349,14 @@ export class Layout {
 		}
 	}
 
+	childrenUnslotted(nodes: readonly Node[]): void {
+		if (this.built) {
+			for (const node of nodes) {
+				(this.unslotted ??= new Set()).add(node);
+			}
+		}
+	}
+
 	// Whatever measured the element measured it under the style that is
 	// gone, and nothing about the space it was offered says so.
 	// Deliberately over-approximate: a change that moves no geometry costs
@@ -8842,7 +8853,7 @@ function syncDirtyRuns(layout: Layout): Set<Element> {
 		const containers = [...layout.dirtyRunContainers];
 		layout.dirtyRunContainers.clear();
 		for (const container of containers) {
-			if (synced.has(container)) {
+			if (synced.has(container) || !isRendered(container)) {
 				continue;
 			}
 			synced.add(container);
@@ -9955,18 +9966,30 @@ function pruneDisconnectedNodes(layout: Layout): void {
 	// Nothing can have left the document while no node left its parent,
 	// and nothing left the flat tree while no slot let a node go.
 	const unlinks = getUnlinkCount();
-	const unslots = getUnslotCount();
-	if (
-		unlinks === layout.prunedAtUnlinks && unslots === layout.prunedAtUnslots
-	) {
+	const {unslotted} = layout;
+	if (unlinks === layout.prunedAtUnlinks && unslotted === null) {
 		return;
 	}
-	const rendered = new Set<Node>();
-	const renders = unslots === layout.prunedAtUnslots
-		? flatIsConnected
-		: (node: Node): boolean => rendersInDocument(node, rendered);
 	layout.prunedAtUnlinks = unlinks;
-	layout.prunedAtUnslots = unslots;
+	layout.unslotted = null;
+	const unrendered = new Set<Node>();
+	for (const node of unslotted ?? []) {
+		if (isConnectedNode(node) && !isInFlatTree(node)) {
+			addWithContent(node, unrendered);
+		}
+	}
+	// A pseudo-element is in the document where its element is.
+	const renders = unrendered.size === 0
+		? flatIsConnected
+		: (target: Node): boolean => {
+			for (let node: Node | null = target; node !== null;) {
+				if (isConnectedNode(node)) {
+					return !unrendered.has(node);
+				}
+				node = flatParentElement(node) as Node | null;
+			}
+			return false;
+		};
 	// A box outlives the nodes that pass through it, but not its
 	// container.
 	// Map.forEach hands each entry over without an entry array, and
@@ -9992,16 +10015,39 @@ function pruneDisconnectedNodes(layout: Layout): void {
 	});
 }
 
-// A light child no slot takes is still connected, and the boxes built
-// for it while one did would hang from no root.
-function rendersInDocument(target: Node, rendered: Set<Node>): boolean {
+// Whether the node is in the flat tree, or is a pseudo-element of one that is.
+function isRendered(target: Node): boolean {
 	for (let node: Node | null = target; node !== null;) {
 		if (isConnectedNode(node)) {
-			return isInFlatTree(node, rendered);
+			return isInFlatTree(node);
 		}
 		node = flatParentElement(node) as Node | null;
 	}
 	return false;
+}
+
+// Adds the node and all it holds: what is under it, in its shadow trees, and
+// in their slots.
+function addWithContent(top: Node, into: Set<Node>): void {
+	const waiting: Node[] = [top];
+	for (let node = waiting.pop(); node !== undefined; node = waiting.pop()) {
+		if (into.has(node)) {
+			continue;
+		}
+		into.add(node);
+		for (const child of node.childNodes) {
+			waiting.push(child);
+		}
+		if (getNodeType(node) === node.ELEMENT_NODE) {
+			const shadow = getShadowRoot(node as Element);
+			if (shadow !== null) {
+				waiting.push(shadow);
+			}
+			if (getHTMLLocalName(node as Element) === "slot") {
+				waiting.push(...(node as HTMLSlotElement).assignedNodes());
+			}
+		}
+	}
 }
 
 // Nothing here builds a box. A restyle says only that the boxes around
@@ -10360,7 +10406,7 @@ function applyRestyles(layout: Layout): void {
 		layout.restyled.clear();
 		for (let index = 0; index < restyled.length; index++) {
 			const element = restyled[index];
-			if (!flatIsConnected(element) || isBuiltWithParent(layout, element)) {
+			if (!isRendered(element) || isBuiltWithParent(layout, element)) {
 				continue;
 			}
 			// The body's used overflow follows the root's, which decides
