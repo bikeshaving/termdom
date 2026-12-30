@@ -2626,3 +2626,29 @@ test("the document's lists follow each change to it", () => {
 	div.remove();
 	expect(Object.getOwnPropertyNames(images).sort().join(" ")).toBe("0 b");
 });
+
+test("a list whose members give their names follows a name that changes", () => {
+	const dom = new TermDOM();
+	const {document} = dom;
+	document.body.innerHTML = "<a name=x>1</a><a name=k>2</a>";
+	const anchors = document.anchors as unknown as Record<string, unknown> &
+		HTMLCollection;
+	const first = anchors[0] as unknown as HTMLAnchorElement;
+	expect(anchors.x).toBe(first);
+	first.name = "y";
+	expect(anchors.x).toBeUndefined();
+	expect(anchors.y).toBe(first);
+	first.removeAttribute("name");
+	expect(anchors.length).toBe(1);
+	expect(anchors.y).toBeUndefined();
+
+	document.body.innerHTML = "<p id=a>1</p><p id=a>2</p><p id=a>3</p>";
+	const named = document.all.namedItem("a") as HTMLCollection;
+	const second = named[1];
+	second.id = "b";
+	expect(named.length).toBe(2);
+	second.remove();
+	expect([...named].every((element) => element.isConnected)).toBe(true);
+	expect(named.length).toBe(2);
+	dom.dispose();
+});

@@ -7198,8 +7198,6 @@ export class Layout {
 	// side's grouping is O(positioned), never O(document).
 	positionedElements: Set<Element>;
 
-	// The elements whose margins depend on the boxes around them, and
-	// whether any box has changed since they were last read.
 	// The elements whose margins depend on the borders around them, each with
 	// the outermost box its margins read, or null where that is not known.
 	overlapElements: Map<Element, Element | null>;
@@ -7238,8 +7236,9 @@ export class Layout {
 	anonymousBoxes: Map<LayoutNode, Box>;
 	// The unlink count when nodes that left the document were last swept.
 	prunedAtUnlinks: number;
-	// The nodes slots let go since then, and the children of elements that
-	// became shadow hosts. They are in the document, but may have no slot.
+	// The nodes that left a slot since then or went to another, and the
+	// children of elements that became shadow hosts. They may be in the
+	// document but not drawn.
 	unslotted: Set<Node> | null;
 
 	// Containers whose enumeration still describes their children. A
@@ -8230,6 +8229,15 @@ export class Layout {
 		);
 	}
 
+	// Painting starts at the body, unless its content sits in the root's boxes:
+	// a body that is inline, inline-block or display: contents, or was removed.
+	getPaintRoot(): Element {
+		const body = this.window.document.body as Element | null;
+		return body !== null && !/^(contents|inline)/.test(getDeclaredDisplay(body))
+			? body
+			: this.rootElement;
+	}
+
 	// The inverse of the paint order collectStackingLayers produces. A
 	// positioned box is probed at its CONTEXT, not through its parents, so a
 	// box hanging outside its parent's rect is still clickable.
@@ -8241,19 +8249,9 @@ export class Layout {
 		documentScrollTop: number,
 	): Element | null {
 		const layers = collectStackingLayers(this, topLayer);
-		const document = this.window.document;
-		if (!document?.body) {
-			return null;
-		}
-		// Painting starts at the body, unless its content sits in the root's
-		// boxes: a body that is inline, inline-block or display: contents.
-		const bodyDisplay = getDeclaredDisplay(document.body);
-		const paintRoot =
-			root === document.documentElement &&
-			bodyDisplay !== "contents" &&
-			!bodyDisplay.startsWith("inline")
-				? document.body
-				: root;
+		const paintRoot = root === this.window.document.documentElement
+			? this.getPaintRoot()
+			: root;
 		for (const element of [...topLayer].reverse()) {
 			if (!flatIsConnected(element)) {
 				continue;
@@ -8353,9 +8351,12 @@ export class Layout {
 		for (const node of moved) {
 			slotted.set(node, true);
 		}
+		// The slot itself may be in no slot.
+		this.slotsLeft(moved);
 	}
 
-	childrenUnslotted(nodes: readonly Node[]): void {
+	// The nodes left the slot they were in, for another or for none.
+	slotsLeft(nodes: readonly Node[]): void {
 		if (this.built) {
 			for (const node of nodes) {
 				(this.unslotted ??= new Set()).add(node);

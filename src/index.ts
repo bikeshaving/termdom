@@ -123,7 +123,11 @@ import {
 	type ImageWorker,
 	setDecodeWorkerURL,
 } from "./internal/images.ts";
-import {deliverPendingMouse, Input} from "./internal/input.ts";
+import {
+	deliverPendingMouse,
+	deliverPendingWheel,
+	Input,
+} from "./internal/input.ts";
 import {
 	compressKittyUploads,
 	forgetKittyImages,
@@ -1932,6 +1936,9 @@ async function render(termDOM: TermDOM): Promise<void> {
 				// Never inside the requestAnimationFrame() call that held it:
 				// the loop's first step runs synchronously from there.
 				framesAwaiting = false;
+				// The wheel comes before the callbacks, as in a browser, so one
+				// reads where the page has scrolled to.
+				deliverPendingWheel(termDOMSlots.input);
 				if (hasFrameCallbacks(termDOM.document)) {
 					await Promise.resolve();
 					framesAwaiting = runFrameCallbacks(termDOM.document);

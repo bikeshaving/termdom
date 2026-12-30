@@ -6,9 +6,9 @@
  * Each of the three modes has a test file, so they can run side by side:
  * whole sheets, sheets of one rule, and sheets and inline styles that
  * mostly set what an element passes down. With no environment set, a few
- * seeds run.
- * `SCAN=500` runs that many seeds from `FROM` (1 by default), and stops after `WANT` failures (3 by default), and
- * `SEEDS=12,40` runs a chosen few. A failure is shrunk, within `SHRINK` runs (300 by default), and
+ * seeds run. `SCAN=500` runs that many seeds from `FROM` (1 by default), and
+ * stops after `WANT` failures (3 by default), and `SEEDS=12,40` runs a chosen
+ * few. A failure is shrunk, within `SHRINK` runs (300 by default), and
  * reported as markup and steps, and written with its seed to `FUZZ_REPORT`,
  * a directory, when that is set.
  *

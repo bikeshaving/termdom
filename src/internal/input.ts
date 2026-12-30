@@ -66,6 +66,7 @@ import {_, implementsInterface} from "./slots.ts";
 import {
 	getAttachedDocument,
 	getAttributeValue,
+	getDocumentExchange,
 	getHTMLLocalName,
 	getLocalName,
 	getNodeType,
@@ -534,7 +535,10 @@ export function dispatchInput(
 		return;
 	}
 	if (item.kind === "mouse") {
-		if ((item.button & 64) !== 0) {
+		// A frame would print a sealed page again below itself.
+		if (
+			(item.button & 64) !== 0 && !getDocumentExchange(input.document)?.sealed
+		) {
 			input.pendingWheel = item;
 			requestRender(input.document);
 		} else {
@@ -617,7 +621,7 @@ function addToPendingWheel(
 	return true;
 }
 
-function deliverPendingWheel(input: Input): void {
+export function deliverPendingWheel(input: Input): void {
 	const wheel = input.pendingWheel;
 	if (wheel !== null) {
 		input.pendingWheel = null;

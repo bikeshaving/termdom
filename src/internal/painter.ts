@@ -947,16 +947,7 @@ export function paint(painter: Painter, ctx: CellContext): void {
 	}
 	painter.selectedRange = getSelectedRange(painter.window);
 	const layers = collectStackingLayers(painter.layout, painter.topLayer);
-	// From the body, the root stacking context's content. A body that
-	// is inline, inline-block or display: contents puts its content in
-	// the root element's boxes rather than its own, so painting starts
-	// at the root. It does too where the page has removed its body.
-	const body = painter.document.body as Element | null;
-	const root =
-		body !== null &&
-		!/^(contents|inline)/.test(getDeclaredDisplay(body))
-			? body
-			: painter.layout.rootElement;
+	const root = painter.layout.getPaintRoot();
 	const rendered = renderedTopLayer(painter.document) as unknown as Element[];
 	const canvas = painter.canvasElement = findCanvasElement(painter);
 	const canvasFill = canvas === null

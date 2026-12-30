@@ -3625,7 +3625,7 @@ export function answersChanged(
 	asked: AnswerStore,
 	of: "has" | "heads",
 	options: MatchOptions,
-	touched: readonly Element[] | null = null,
+	touched: TouchedElements | null = null,
 ): boolean {
 	const state = createMatchState(options);
 	let changed = false;
@@ -3651,26 +3651,37 @@ export function answersChanged(
 	return changed || (of === "has" && asked.get(element, NOT_KEPT) !== 0);
 }
 
+/**
+ * The elements a change touched, by each node above them, and null for each
+ * of them. None is under another.
+ */
+export type TouchedElements = Map<globalThis.Node, Element[] | null>;
+
 function matchesTouched(
 	inner: CompiledComplex[],
 	anchor: Element,
 	state: MatchState,
-	touched: readonly Element[],
+	touched: TouchedElements,
 ): boolean {
 	// What else was touched under the anchor is not listed where the anchor
 	// is in one of these.
-	if (touched.some((root) => root.contains(anchor))) {
-		return findHasMatch(inner, anchor, state);
+	for (
+		let node: globalThis.Node | null = anchor;
+		node !== null;
+		node = node.parentNode
+	) {
+		if (touched.get(node) === null) {
+			return findHasMatch(inner, anchor, state);
+		}
 	}
 	const inside: MatchState = {...state, anchor};
-	return touched.some(
-		(root) =>
-			anchor.contains(root) && inner.some(
-				(complex) =>
-					matchComplex(complex, root, inside, false) ||
+	return touched.get(anchor)?.some((root) =>
+		inner.some(
+			(complex) =>
+				matchComplex(complex, root, inside, false) ||
 			matchesUnder(root, complex, inside),
-			),
-	);
+		),
+	) ?? false;
 }
 
 function findHasMatch(

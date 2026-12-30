@@ -1155,3 +1155,39 @@ test("pointer-events: none lets the point through, and auto below it takes it", 
 	expect(document.elementFromPoint(1, 0)?.id).toBe("live");
 	termdom.dispose();
 });
+
+test("a wheel notch is delivered before the frame's callbacks", async () => {
+	const {proc, termdom, document} = makeDocumentModeApp();
+	await termdom.attach();
+	await nextFrame(termdom);
+	const {window} = termdom;
+	const order: string[] = [];
+	document.addEventListener("wheel", () => {
+		order.push("wheel");
+		window.requestAnimationFrame(() => order.push("asked by the wheel"));
+	});
+	window.requestAnimationFrame(() => order.push(`frame ${window.scrollY}`));
+	proc.stdin.simulateResponse("\x1b[<65;2;2M");
+	await nextFrame(termdom);
+	expect(order[0]).toBe("wheel");
+	expect(order[1]).toMatch(/^frame [1-9]/);
+	expect(order[2]).toBe("asked by the wheel");
+	termdom.dispose();
+});
+
+test("a wheel notch on a closed document prints nothing", async () => {
+	const proc = new MockProcess({cols: 40, rows: 10});
+	const dom = new TermDOM({transport: proc.transport});
+	dom.document.body.innerHTML = "<p>page</p>";
+	let heard = 0;
+	dom.document.addEventListener("wheel", () => heard++);
+	await dom.attach();
+	await nextFrame(dom);
+	dom.document.close();
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	await send(proc, "\x1b[<65;2;1M");
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	expect(heard).toBe(1);
+	expect(proc.getVisibleText().match(/page/g)!.length).toBe(1);
+	dom.dispose();
+});
