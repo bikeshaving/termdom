@@ -223,7 +223,9 @@ import {
 	getAttributeList,
 	getAttributeValue,
 	getClusterWidths,
+	getDeclaredDirection,
 	getDefaultView,
+	getDirectionality,
 	getDocumentExchange,
 	getHTMLLocalName,
 	getLocalName,
@@ -6179,6 +6181,9 @@ export class Cascade {
 	// Each control's used appearance under the current styles: native, devolved
 	// or primitive.
 	usedAppearances: WeakMap<Element, UsedAppearance>;
+	// The direction each `dir=auto` element had when its rules were matched,
+	// which its text decides. Null until there is one.
+	autoDirections: WeakMap<Element, "ltr" | "rtl"> | null;
 	// The controls whose appearance is being computed. Rules that test the
 	// appearance don't match them yet.
 	resolvingAppearances: Set<Element>;
@@ -6288,6 +6293,7 @@ export class Cascade {
 		this.filteredSiblingsForMatching = null;
 		this.usedStale = true;
 		this.usedAppearances = new WeakMap();
+		this.autoDirections = null;
 		this.resolvingAppearances = new Set();
 		this.staleAppearances = new Map();
 		this.appearancesBefore = null;
@@ -6582,6 +6588,7 @@ export class Cascade {
 				if (!mutation.target.isConnected) {
 					this.changedAway(mutation.target);
 				}
+				noteAutoDirection(this, batch, mutation);
 				if (mutation.type === "childList") {
 					handleChildListMutation(this, batch, mutation);
 				} else if (mutation.type === "attributes") {
@@ -6603,6 +6610,15 @@ export class Cascade {
 			for (const button of batch.buttons) {
 				if (isBlankButton(button) !== blankAppearances.has(button)) {
 					markStale(this, button);
+				}
+			}
+			for (const element of batch.textChanged ?? []) {
+				const direction = this.autoDirections!.get(element);
+				if (
+					direction !== undefined && direction !== getDirectionality(element)
+				) {
+					invalidateForState(this, element, ["dir"]);
+					invalidateSubtree(this, element);
 				}
 			}
 			if (batch.classWalks.size > 0 || batch.hasWalks.size > 0) {
@@ -6855,6 +6871,10 @@ interface MutationBatch {
 	// whether they are now empty or have content.
 	buttons: Set<Element>;
 
+	// The elements whose text changed and those above them, up to the ones
+	// that give a direction. Null until there is one.
+	textChanged: Set<Element> | null;
+
 	// sheetTextChanged is set when a <style>'s text changed, so its rules
 	// differ from the ones the cascade read. sheetsMoved is set when a sheet
 	// joined or left a tree, which can be handled without parsing every sheet.
@@ -6903,6 +6923,7 @@ function createMutationBatch(): MutationBatch {
 	return {
 		rootsToSync: new Set(),
 		buttons: new Set(),
+		textChanged: null,
 		sheetTextChanged: false,
 		sheetsMoved: false,
 		removedElements: false,
@@ -7326,6 +7347,37 @@ function noteButtonChildren(
 		cascade.usedAppearances.has(owner) && getHTMLLocalName(owner) === "button"
 	) {
 		batch.buttons.add(owner);
+	}
+}
+
+// Notes the elements whose `dir=auto` may read the text a record changed.
+function noteAutoDirection(
+	cascade: Cascade,
+	batch: MutationBatch,
+	mutation: MutationRecord,
+): void {
+	if (cascade.autoDirections === null) {
+		return;
+	}
+	const {type, attributeName, target} = mutation;
+	let node: Element | null;
+	if (type === "attributes") {
+		node = attributeName === "dir"
+			? target.parentElement
+			: attributeName === "value" || attributeName === "type"
+				? target as Element
+				: null;
+	} else {
+		node = getNodeType(target) === ELEMENT_NODE
+			? target as Element
+			: target.parentElement;
+	}
+	while (node !== null && !batch.textChanged?.has(node)) {
+		(batch.textChanged ??= new Set()).add(node);
+		if (getDeclaredDirection(node) !== null) {
+			return;
+		}
+		node = node.parentElement;
 	}
 }
 
@@ -9449,6 +9501,10 @@ function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 		outerPlaces = takePlacesRead();
 	}
 	const rules = getMatchingRules(cascade, element);
+	if (getDeclaredDirection(element) === "auto") {
+		(cascade.autoDirections ??= new WeakMap())
+			.set(element, getDirectionality(element));
+	}
 	if (import.meta.litest) {
 		cascade.placesRead = takePlacesRead();
 		addPlacesRead(outerPlaces);
