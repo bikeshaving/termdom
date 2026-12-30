@@ -5988,12 +5988,17 @@ export class Cascade {
 	// what each needs to be the same to have them back. Null until one leaves.
 	departures: WeakMap<Element, Departure> | null;
 	// The revision at which what is under an element was last restyled, by that
-	// element. What had left by then missed it. Null until a subtree leaves.
-	restyledUnder: WeakMap<Element, number> | null;
+	// element. What had left by then missed it.
+	restyledUnder: WeakMap<Element, number>;
+	// The revision of the last change that can restyle anything, and that what
+	// had left by then missed.
+	missedAt: number;
 	// The rules each shadow tree had when it left.
 	departedRules: WeakMap<ShadowRoot, RootRules>;
 	// The shadow trees that came back in this batch with their styles.
 	returnedRoots: Set<ShadowRoot> | null;
+	// The document's sheets during this batch, once a returning subtree asks.
+	batchSheets: CSSStyleSheet[] | null;
 	// The document's sheets before they last changed, and the revisions of that
 	// change and the one before it.
 	earlierSheets: CSSStyleSheet[] | null;
@@ -6145,9 +6150,11 @@ export class Cascade {
 			this.placesRead = 0;
 		}
 		this.departures = null;
-		this.restyledUnder = null;
+		this.restyledUnder = new WeakMap();
+		this.missedAt = 0;
 		this.departedRules = new WeakMap();
 		this.returnedRoots = null;
+		this.batchSheets = null;
 		this.earlierSheets = null;
 		this.sheetsChangedAt = 0;
 		this.earlierSheetsChangedAt = 0;
@@ -6265,6 +6272,19 @@ export class Cascade {
 				}
 			}
 			at = isShadowRoot(at) ? at.host as Element : at.parentNode;
+		}
+	}
+
+	/** Notes that the element :target matches changed. */
+	targetChanged(): void {
+		this.missedAt = this.revision;
+	}
+
+	/** Restyles a node slot.assign() moved, which no record says. */
+	slotReassigned(node: Node): void {
+		this.changedAway(node);
+		if (node.isConnected && getNodeType(node) === ELEMENT_NODE) {
+			this.handleAsOneChange(() => restyleSlotted(this, node as Element));
 		}
 	}
 
@@ -6461,6 +6481,9 @@ export class Cascade {
 			const batch = createMutationBatch();
 			invalidateHasAnchors(this, batch, mutations);
 			for (const mutation of mutations) {
+				if (!mutation.target.isConnected) {
+					this.changedAway(mutation.target);
+				}
 				if (mutation.type === "childList") {
 					handleChildListMutation(this, batch, mutation);
 				} else if (mutation.type === "attributes") {
@@ -6558,6 +6581,7 @@ export class Cascade {
 			this.answersCurrent = false;
 			this.changedSince = Infinity;
 			this.returnedRoots = null;
+			this.batchSheets = null;
 		}
 		if (import.meta.litest) {
 			if (this.trace !== null) {
@@ -7299,7 +7323,6 @@ function noteDeparture(
 		cascade.departures?.delete(element);
 		return;
 	}
-	cascade.restyledUnder ??= new WeakMap();
 	(cascade.departures ??= new WeakMap()).set(element, {
 		parent: mutation.target,
 		revision,
@@ -7310,7 +7333,7 @@ function noteDeparture(
 // Notes that what is under the element restyles, which reaches only what is in
 // the document.
 function noteRestyledUnder(cascade: Cascade, element: Element): void {
-	cascade.restyledUnder?.set(element, cascade.revision);
+	cascade.restyledUnder.set(element, cascade.revision);
 }
 
 // Keeps the styles of a subtree that came back to where it was, if nothing they
@@ -7327,9 +7350,10 @@ function keepReturningStyles(
 	}
 	cascade.departures!.delete(top);
 	const {parent, revision, sheets} = departure;
-	const now = getDocumentStyleSheets(cascade.document);
+	const now = cascade.batchSheets ??= getDocumentStyleSheets(cascade.document);
 	if (
 		top.parentNode !== parent ||
+		revision <= cascade.missedAt ||
 		// Dropped while away, for a change to the top itself.
 		!cascade.computedStyleCache.has(top) ||
 		sheets.length !== now.length ||
@@ -7343,7 +7367,7 @@ function keepReturningStyles(
 	}
 	for (; above !== null; above = flatParentElement(above)) {
 		if (
-			(cascade.restyledUnder!.get(above) ?? -1) >= revision ||
+			(cascade.restyledUnder.get(above) ?? -1) >= revision ||
 			cascade.unsettled.has(above)
 		) {
 			return false;
@@ -7465,6 +7489,7 @@ function handleChildListMutation(
 					}
 					continue;
 				}
+				noteRestyledUnder(cascade, element);
 				for (const each of elements) {
 					// A sheet inside the added subtree, such as a <style> in an added
 					// <head>, is synced like one added directly.
@@ -8863,19 +8888,22 @@ function syncShadowRoots(
 	// it is restyled. The host's other descendants only inherit. A tree nested
 	// in another tree in this list restyles with that tree, so each subtree is
 	// restyled once.
-	const trees = new Set(read);
-	for (const root of read) {
+	const trees = new Set(
+		read.filter(
+			(root) =>
+				!cascade.returnedRoots?.has(root) ||
+		cascade.departedRules.get(root) !== cascade.trees.get(root)?.kept,
+		),
+	);
+	for (const root of trees) {
 		const host = root.host as Element | null;
 		if (host !== null && isUnderTrees(host, trees)) {
 			continue;
 		}
-		if (
-			cascade.returnedRoots?.has(root) &&
-			cascade.departedRules.get(root) === cascade.trees.get(root)?.kept
-		) {
-			continue;
-		}
 		if (host !== null) {
+			if (!host.isConnected) {
+				cascade.changedAway(host);
+			}
 			noteRestyledUnder(cascade, host);
 			markStale(cascade, host);
 		}
@@ -11893,8 +11921,7 @@ function readAppendedRules(cascade: Cascade): boolean {
 	) {
 		return false;
 	}
-	// What is outside the document missed these.
-	cascade.departures = null;
+	cascade.missedAt = cascade.revision;
 	fileFreshDocumentRules(cascade, before);
 	return true;
 }
@@ -12530,10 +12557,11 @@ function restyleForClassChanges(
 			? asBefore(() => getCandidateLists(cascade, candidate, host))
 			: null;
 	for (const element of batch.hasWalks) {
-		if (
-			!element.isConnected ||
-			isInvalidatedUnder(batch.invalidated, element, true)
-		) {
+		if (!element.isConnected) {
+			cascade.changedAway(element);
+			continue;
+		}
+		if (isInvalidatedUnder(batch.invalidated, element, true)) {
 			continue;
 		}
 		const root = element.getRootNode();
@@ -12551,10 +12579,11 @@ function restyleForClassChanges(
 		);
 	}
 	for (const [element, notifyLayout] of batch.classWalks) {
-		if (
-			!element.isConnected ||
-			isInvalidatedUnder(batch.invalidated, element, notifyLayout)
-		) {
+		if (!element.isConnected) {
+			cascade.changedAway(element);
+			continue;
+		}
+		if (isInvalidatedUnder(batch.invalidated, element, notifyLayout)) {
 			continue;
 		}
 		const before = earlier.get(element)!;
