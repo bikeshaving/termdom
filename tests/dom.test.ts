@@ -2569,3 +2569,15 @@ test("an Attr and its element share the attribute", () => {
 	expect(p.attributes.removeNamedItem("id").value).toBe("a");
 	expect(p.attributes.length).toBe(41);
 });
+
+test("an svg's xmlns attribute in markup has no prefix", () => {
+	const {document} = new TermDOM();
+	const url = "http://www.w3.org/2000/svg";
+	document.body.innerHTML = `<svg xmlns="${url}"></svg>`;
+	const svg = document.querySelector("svg")!;
+	expect(svg.getAttribute("xmlns")).toBe(url);
+	expect(svg.attributes[0].name).toBe("xmlns");
+	expect(svg.attributes[0].prefix).toBe(null);
+	svg.setAttribute("xmlns", url);
+	expect(svg.attributes.length).toBe(1);
+});

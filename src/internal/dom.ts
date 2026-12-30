@@ -28736,7 +28736,8 @@ function createTreeAdapter(document: Document | null, source: string) {
 		adoptAttributes(recipient: Element, attrs: ParseAttribute[]): void {
 			for (const attribute of attrs) {
 				const namespace = attribute.namespace ?? null;
-				const prefix = attribute.prefix ?? null;
+				// parse5 gives a plain `xmlns` an empty prefix.
+				const prefix = attribute.prefix || null;
 				const localName = shareName(attribute.name);
 				if (getAttributeByNamespace(recipient, namespace, localName) !== null) {
 					continue;
