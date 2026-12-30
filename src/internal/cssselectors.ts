@@ -629,8 +629,9 @@ export interface CompiledComplex {
 	// which only matches with the shadow root it was written in.
 	host: boolean;
 
-	// Whether it asks only the names of an element and of those above it,
-	// so children that come and go change it for none but what is in them.
+	// Whether it asks only the names of an element and of those above it, up
+	// to the anchor, so children that come and go, or a name that changes,
+	// change it for none but what is in them.
 	namesOnly: boolean;
 
 	// The selector up to each compound that keeps the answers it gives: one
@@ -1015,11 +1016,22 @@ function compileComplex(
 		namesOnly:
 			pseudoElement === null &&
 			!combinators.some(isSiblingCombinator) &&
-			compounds.every((compound) =>
-				compound.pseudoClasses.length === 0 && compound.origin === null),
+			compounds.every(asksNamesOnly),
 		heads: null,
 		filing: null,
 	};
+}
+
+// A list in `:not()`, `:is()` or `:where()` asks the element's own names
+// where nothing in it steps to another element.
+function asksNamesOnly(compound: CompiledCompound): boolean {
+	return compound.origin === null &&
+		compound.pseudoClasses.every(
+			({name, args}) =>
+				(name === "not" || name === "is" || name === "where") &&
+			args !== null &&
+			args.every((inner) => inner.namesOnly && inner.compounds.length === 1),
+		);
 }
 
 // selectors-4 §17: ids, then classes/attributes/pseudo-classes, then
@@ -3605,15 +3617,15 @@ function hasMatch(
  * Whether any answer the element gave is another now: those of its
  * `:has()` arguments, or of its heads. The answers kept are then the ones
  * it gives now, with those asking came to need, of it or of an element
- * above it. `added` is what came, where nothing changed since but
- * children that came and went.
+ * above it. `touched` is what came and what was given other names, where
+ * nothing else changed since but children that went.
  */
 export function answersChanged(
 	element: Element,
 	asked: AnswerStore,
 	of: "has" | "heads",
 	options: MatchOptions,
-	added: readonly Element[] | null = null,
+	touched: readonly Element[] | null = null,
 ): boolean {
 	const state = createMatchState(options);
 	let changed = false;
@@ -3625,9 +3637,9 @@ export function answersChanged(
 		const matches = !isHas
 			? matchComplex(key, element, state, false)
 			: given === DID_NOT_MATCH &&
-				added !== null &&
+				touched !== null &&
 				key.every((complex) => complex.namesOnly)
-				? matchesAdded(key, element, state, added)
+				? matchesTouched(key, element, state, touched)
 				: findHasMatch(key, element, state);
 		const now = matches ? DID_MATCH : DID_NOT_MATCH;
 		if (given !== now) {
@@ -3639,16 +3651,21 @@ export function answersChanged(
 	return changed || (of === "has" && asked.get(element, NOT_KEPT) !== 0);
 }
 
-function matchesAdded(
+function matchesTouched(
 	inner: CompiledComplex[],
 	anchor: Element,
 	state: MatchState,
-	added: readonly Element[],
+	touched: readonly Element[],
 ): boolean {
+	// What else was touched under the anchor is not listed where the anchor
+	// is in one of these.
+	if (touched.some((root) => root.contains(anchor))) {
+		return findHasMatch(inner, anchor, state);
+	}
 	const inside: MatchState = {...state, anchor};
-	return added.some(
+	return touched.some(
 		(root) =>
-			root !== anchor && anchor.contains(root) && inner.some(
+			anchor.contains(root) && inner.some(
 				(complex) =>
 					matchComplex(complex, root, inside, false) ||
 			matchesUnder(root, complex, inside),

@@ -120,6 +120,23 @@ const CASES: Array<[string, string, string, Step[]]> = [
 		],
 	],
 	[
+		"a name given or taken under the anchor, where the argument has a :not()",
+		`#t:has(.b:not(.c)) p { ${RED} } #t:has(.d .e) { font-weight: bold }`,
+		"<div id=t><p>p</p><div class=x><i class=\"b c\">b</i><u class=e>e</u></div></div>",
+		[
+			toggle(".b", "c"),
+			toggle(".b", "c"),
+			toggle(".x", "d"),
+			toggle(".x", "d"),
+			// The anchor and what is under it, between the same two frames.
+			(document) => {
+				toggle("#t", "y")(document);
+				toggle(".b", "c")(document);
+				toggle(".x", "d")(document);
+			},
+		],
+	],
+	[
 		"a subject added after its anchor was styled",
 		`.p:has(> .b) .deep { ${RED} }`,
 		"<div id=t class=p><section id=s></section></div>",
