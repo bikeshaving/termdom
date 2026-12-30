@@ -348,3 +348,32 @@ test("a box changed while out and put in a new element is drawn as it is now", a
 	expect(terminal.getScreenContents()).not.toContain("bb");
 	dom.dispose();
 });
+
+test("a new node or slot whose slot changes before a frame is drawn in the last one", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML = "<div id=host><span slot=a>one</span></div>";
+	const host = document.getElementById("host")!;
+	const shadow = host.attachShadow({mode: "open"});
+	shadow.innerHTML =
+		"<div>[<slot name=a></slot>]</div><div>(<slot name=b></slot>)</div>";
+	await nextFrame(dom);
+	const node = document.createElement("span");
+	node.slot = "a";
+	node.textContent = "two";
+	host.append(node);
+	await Promise.resolve();
+	node.slot = "b";
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toContain("[one]");
+	expect(terminal.getScreenContents()).toContain("(two)");
+	const slot = document.createElement("slot");
+	slot.name = "none";
+	shadow.prepend(slot);
+	await Promise.resolve();
+	slot.name = "a";
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toContain("[]");
+	dom.dispose();
+});
