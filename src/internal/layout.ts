@@ -6502,35 +6502,38 @@ function hitTestInFlow(
 	const unscrolledAbove = scrolledAncestorRows(layout, element) === 0;
 	let contained = false;
 	if (!boxless) {
+		// The paint extent says whether any row of the subtree is at the point,
+		// and costs far less than the rects. A box measured on a line is covered
+		// by the line's extent, but for one that relative positioning moves, or
+		// an inline that may hold one. With no extent counted in document rows,
+		// nothing is ruled out.
+		const isSplit = isSplitAroundBlock(element);
+		if (unscrolledAbove && !isSplit) {
+			const node =
+				getLayoutNode(layout, element) ??
+				(getLayoutDisplay(element) !== "inline" &&
+					getPosition(element) !== "relative"
+					? getBox(layout, element)?.layoutNode
+					: undefined);
+			const extent = node ? paintExtent(node, layout.initialBlock) : undefined;
+			if (extent !== undefined && (y < extent.top || y >= extent.bottom)) {
+				return null;
+			}
+		}
 		try {
 			contained = isPointInRects(x, y, layout.getRects(element));
 		} catch (_err) {
 			return null;
 		}
 		// A box that does not clip may have a child lying outside it, which
-		// the pointer can still reach. The paint extent says whether any
-		// row of the subtree is there at all.
-		if (!contained && !isSplitAroundBlock(element)) {
-			if (
-				getUsedOverflow(element, "x") !== "visible" ||
-				getUsedOverflow(element, "y") !== "visible"
-			) {
-				return null;
-			}
-			// A box measured on a line is covered by the line's extent, but for
-			// one that relative positioning moves, or an inline that may hold
-			// one. With no extent counted in document rows, nothing is ruled out.
-			const onLine =
-				getLayoutDisplay(element) !== "inline" &&
-				getPosition(element) !== "relative";
-			const node = unscrolledAbove
-				? getLayoutNode(layout, element) ??
-				(onLine ? getBox(layout, element)?.layoutNode : undefined)
-				: undefined;
-			const extent = node ? paintExtent(node, layout.initialBlock) : undefined;
-			if (extent !== undefined && (y < extent.top || y >= extent.bottom)) {
-				return null;
-			}
+		// the pointer can still reach.
+		if (
+			!contained &&
+			!isSplit &&
+			(getUsedOverflow(element, "x") !== "visible" ||
+				getUsedOverflow(element, "y") !== "visible")
+		) {
+			return null;
 		}
 	}
 	const unscrolled = unscrolledAbove && getScrollOffset(element, "top") === 0;
@@ -9618,7 +9621,7 @@ function getMathNodeRects(
 // rather than recomputing extents per scroll.
 export function scrolledAncestorRows(layout: Layout, element: Element): number {
 	const layoutNode =
-		layout.nodeMap.get(element) ?? runLayoutNode(layout, element);
+		layout.nodeMap.get(element) ?? getBox(layout, element)?.layoutNode;
 	return layoutNode ? -getScrollShift(layout, layoutNode, false).y : 0;
 }
 
@@ -12168,13 +12171,13 @@ function hitTestContext(
 		const probeY = !fixedRoot && layout.isInFixedSpace(element)
 			? y - documentScrollTop
 			: y;
-		const context = isStackingContext(element);
 		// Most members are nowhere near the point, so the clip is found only
-		// for one that is, unless a context passes it to its own members.
-		const hit = context
+		// for one that is, unless it has members of its own to pass it to.
+		const holdsMembers = layers.has(element);
+		const hit = holdsMembers
 			? null
 			: hitTestInFlow(layout, element, x, probeY, true);
-		if (!context && hit === null) {
+		if (!holdsMembers && hit === null) {
 			return null;
 		}
 		// Clipped as the painter clips it, so a box cut out of view takes
@@ -12189,7 +12192,7 @@ function hitTestContext(
 		) {
 			return null;
 		}
-		return context
+		return holdsMembers
 			? hitTestContext(
 				layout,
 				element,
