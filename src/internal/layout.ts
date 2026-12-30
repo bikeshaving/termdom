@@ -3726,6 +3726,7 @@ function getContainingBlockLayoutNode(
 	layout: Layout,
 	element: Element,
 ): LayoutNode | null {
+	let early = false;
 	for (
 		let ancestor = flatParentElement(element);
 		ancestor;
@@ -3748,6 +3749,10 @@ function getContainingBlockLayoutNode(
 				: null;
 			if (context) {
 				return context;
+			}
+			if (layoutNode === undefined && !early) {
+				early = true;
+				(layout.hungEarly ??= []).push(element);
 			}
 		}
 	}
@@ -7474,6 +7479,10 @@ export class Layout {
 	// What changed since those were last read.
 	overlapChanges: Set<Node> | null;
 
+	// The out-of-flow boxes hung while a positioned ancestor had no node, which
+	// may be their containing block once it is built.
+	hungEarly: Element[] | null;
+
 	// The terminal reorders bidirectional text itself (negotiateBidi), so
 	// lines stay logical. One reordering is correct and two is backwards
 	// again.
@@ -7610,6 +7619,7 @@ export class Layout {
 		this.positionedElements = new Set<Element>();
 		this.overlapElements = new Map<Element, Element | null>();
 		this.overlapChanges = null;
+		this.hungEarly = null;
 		this.terminalReordersText = false;
 		this.rectTextIndices =
 			new WeakMap<object, Map<Node, TextFragmentEntry[]>>();
@@ -7805,6 +7815,15 @@ export class Layout {
 		const synced = syncDirtyRuns(this);
 		this.touched = new Set<Node>();
 		invalidateStaleMeasures(this, synced);
+
+		const early = this.hungEarly;
+		this.hungEarly = null;
+		for (const element of early ?? []) {
+			if (this.nodeMap.has(element)) {
+				addNode(this, element);
+			}
+		}
+		this.hungEarly = null;
 
 		// The boxes added above may have joined a box's own formatting
 		// context, whose box is measured again in the runs around it.

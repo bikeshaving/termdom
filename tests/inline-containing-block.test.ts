@@ -259,3 +259,22 @@ test("an absolute box in an inline-block in an inline keeps its block content", 
 	expect(proc.getScreenContents()).toContain("inside");
 	dom.dispose();
 });
+
+test("an absolute box built before the ancestor that contains it hangs from it", async () => {
+	const {dom, rect} = await render(
+		"<div>top</div><div id=\"host\"><div style=\"position: relative\"><b><p></p>" +
+		"<div id=\"inner\" style=\"display: inline-block\">" +
+		"<i id=\"abs\" style=\"position: absolute; top: 1lh\">x</i><div></div>" +
+		"</div></b></div></div>",
+	);
+	const {document} = dom;
+	expect(rect("abs")).toBe("0,2 1x1");
+	const host = document.getElementById("host")!.attachShadow({mode: "open"});
+	await nextFrame(dom);
+	host.innerHTML = "<slot></slot>";
+	document.getElementById("inner")!.attachShadow({mode: "open"}).innerHTML =
+		"<slot></slot>";
+	await nextFrame(dom);
+	expect(rect("abs")).toBe("0,2 1x1");
+	dom.dispose();
+});

@@ -284,3 +284,15 @@ test("a text node three inline-blocks deep reports the rects it paints at", asyn
 
 	dom.dispose();
 });
+
+test("a block in an inline in a nested inline-block draws in a flex item", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const box = "style=\"display: inline-block\"";
+	dom.document.body.innerHTML =
+		`<div style="display: flex"><i ${box}><b><i ${box}>` +
+		"<b><div>text</div></b></i></b></i></div>";
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).toContain("text");
+	dom.dispose();
+});
