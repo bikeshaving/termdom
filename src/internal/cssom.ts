@@ -947,6 +947,10 @@ export function createStyleReadLog(): StyleReadLog {
 	};
 }
 
+export function getStyleReadLog(): StyleReadLog | null {
+	return readLog;
+}
+
 /** Makes `log` the active one, and returns the one it replaces. */
 export function beginStyleReads(log: StyleReadLog): StyleReadLog | null {
 	const outer = readLog;
@@ -2148,34 +2152,38 @@ export function getComputedValue(
 }
 
 /**
- * Adds earlier logged reads (repeating element, read and value) to the active
- * log.
+ * Adds a part of an earlier log (repeating element, read and value) to the
+ * active one.
  */
-export function replayStyleReads(reads: ReadonlyArray<Element | string>): void {
+export function replayStyleReads(
+	reads: ReadonlyArray<Element | string>,
+	from: number,
+	to: number,
+): void {
 	if (readLog === null) {
 		return;
 	}
 	const into = readLog.reads;
-	let i = 0;
+	let i = from;
 	// What the log's last element read may be read again here. Past it, the
 	// reads are already without repeats.
 	if (into !== null) {
 		const last = into[readLog.runStart];
-		while (i < reads.length && reads[i] === last) {
+		while (i < to && reads[i] === last) {
 			i += 3;
 		}
 	}
-	for (let at = 0; at < i; at += 3) {
+	for (let at = from; at < i; at += 3) {
 		noteStyleRead(
 			reads[at] as Element,
 			reads[at + 1] as string,
 			reads[at + 2] as string,
 		);
 	}
-	if (into === null || i === reads.length) {
+	if (into === null) {
 		return;
 	}
-	for (; i < reads.length; i += 3) {
+	for (; i < to; i += 3) {
 		if (into[readLog.runStart] !== reads[i]) {
 			readLog.runStart = into.length;
 		}

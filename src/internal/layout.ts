@@ -15,6 +15,7 @@ import {
 	getFixedContainingBlock,
 	getLineMargins,
 	getStyleGroup,
+	getStyleReadLog,
 	getTabSize,
 	getThinBorderFloor,
 	getUsedOverflow,
@@ -160,8 +161,17 @@ function getPosition(element: Element): Position {
 	return POSITIONS.has(value) ? (value as Position) : "static";
 }
 
+const POSITIONED = new Set(["relative", "absolute", "fixed", "sticky"]);
+const OUT_OF_FLOW = new Set(["absolute", "fixed"]);
+
+// For the questions a fixed box answers the same whether or not an ancestor
+// contains it, which takes a walk to tell.
+function hasPosition(element: Element, among: ReadonlySet<string>): boolean {
+	return among.has(getComputedValue(element, "position"));
+}
+
 export function isPositioned(element: Element): boolean {
-	return getPosition(element) !== "static";
+	return hasPosition(element, POSITIONED);
 }
 
 // Unless an ancestor contains it, fixed is approximated as absolute
@@ -170,8 +180,7 @@ function isOutOfFlow(node: Node): boolean {
 	if (getNodeType(node) !== node.ELEMENT_NODE) {
 		return false;
 	}
-	const position = getPosition(node as Element);
-	return position === "absolute" || position === "fixed";
+	return hasPosition(node as Element, OUT_OF_FLOW);
 }
 
 // display:contents generates no box. The UA sheet gives slots this, so
@@ -5001,7 +5010,7 @@ function collectLeaves(
 // as a table's min- and max-content probes do, splits it once, and each
 // measure replays the style reads the split made, so it is invalidated
 // as though it had read them itself.
-interface SplitRun {
+interface SplitText {
 	leafNodes: Leaf[];
 	styleElement: Element;
 	processedContent: ProcessedContent;
@@ -5010,7 +5019,13 @@ interface SplitRun {
 	nowrapLeaf: boolean;
 	wordBreak: string;
 	overflowWrap: string;
+}
+
+interface SplitRun extends SplitText {
+	// The part of the measure's log that holds the reads.
 	reads: Array<Element | string>;
+	readsFrom: number;
+	readsTo: number;
 }
 
 function splitRun(
@@ -5021,27 +5036,28 @@ function splitRun(
 ): SplitRun | null {
 	const known = layout.splitRuns?.get(source);
 	if (known !== undefined) {
-		replayStyleReads(known.reads);
+		replayStyleReads(known.reads, known.readsFrom, known.readsTo);
 		return known;
 	}
-	const log = createStyleReadLog();
-	const outer = beginStyleReads(log);
-	let split: Omit<SplitRun, "reads"> | null;
-	try {
-		split = readSplitRun(layout, source, width, widthSpace);
-	} finally {
-		endStyleReads(outer);
-	}
-	const reads = log.reads!;
-	replayStyleReads(reads);
+	const log = getStyleReadLog();
+	const readsFrom = log === null ? 0 : log.runStart;
+	const split = readSplitRun(layout, source, width, widthSpace);
+	const reads = log === null ? null : log.reads;
 	if (split === null) {
 		return null;
 	}
-	const run = {...split, reads};
-	if (run.leafNodes.every((leaf) => leaf.type !== "inline-block")) {
-		if (layout.inPass) {
-			(layout.splitRuns ??= new WeakMap()).set(source, run);
-		}
+	const run = {
+		...split,
+		reads: reads ?? [],
+		readsFrom,
+		readsTo: reads?.length ?? 0,
+	};
+	if (
+		layout.inPass &&
+		reads !== null &&
+		run.leafNodes.every((leaf) => leaf.type !== "inline-block")
+	) {
+		(layout.splitRuns ??= new WeakMap()).set(source, run);
 	}
 	return run;
 }
@@ -5051,7 +5067,7 @@ function readSplitRun(
 	source: Box,
 	width: number,
 	widthSpace: AvailableSpace,
-): Omit<SplitRun, "reads"> | null {
+): SplitText | null {
 	// An `indefinite` request is indefinite (NaN), so percentages in
 	// the content cannot resolve. Any definite request, an `shrink-to-fit` 0
 	// included, resolves them.
