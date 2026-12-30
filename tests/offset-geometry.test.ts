@@ -449,3 +449,21 @@ test("a relatively positioned box off its own line repaints with the page", asyn
 	expect(countText(terminal, "X")).toBe(1);
 	dom.dispose();
 });
+
+test("what SVG never renders has no box, whatever a page's styles say", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 4}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<style>defs, symbol { display: block }</style>" +
+		"<svg><desc>a</desc><defs><text>b</text></defs>" +
+		"<symbol><text>c</text></symbol><clipPath><text>d</text></clipPath>" +
+		"<text>shown</text></svg>";
+	await nextFrame(dom);
+	expect(document.body.innerText.trim()).toBe("shown");
+	for (const name of ["desc", "defs", "symbol", "clipPath"]) {
+		expect(document.querySelector(name)!.getClientRects()).toHaveLength(0);
+	}
+	dom.dispose();
+});

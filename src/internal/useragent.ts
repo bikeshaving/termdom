@@ -36,6 +36,7 @@ export const UA_STYLES = `
 	[hidden]:not([hidden="until-found" i]) { display: none; }
 	input[type="hidden" i] { display: none !important; }
 	audio:not([controls]) { display: none !important; }
+	svg clipPath, svg defs, svg desc, svg linearGradient, svg marker, svg mask, svg metadata, svg pattern, svg radialGradient, svg symbol { display: none !important; }
 
 	/* Display types */
 	html, body, article, aside, blockquote, center, details, summary, div, dl, dd, dt, fieldset, legend, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hr, main, nav, ol, p, pre, section, ul { display: block; }
