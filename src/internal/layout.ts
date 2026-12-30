@@ -3662,6 +3662,7 @@ function dropRunContent(layout: Layout, element: Element): void {
 		return;
 	}
 	dropContainerBoxes(layout, element);
+	const broken = isSplitAroundBlock(element);
 	for (let node = flowNext(element, element, false); node !== null;) {
 		if (getNodeType(node) === node.ELEMENT_NODE) {
 			const child = node as Element;
@@ -3670,8 +3671,12 @@ function dropRunContent(layout: Layout, element: Element): void {
 				node = flowNext(node, element, true);
 				continue;
 			}
-			// The container that holds the run places it.
-			if (getFloatType(child) !== "none") {
+			// The container that holds the run places it, as it does a block
+			// the inline is broken around.
+			if (
+				getFloatType(child) !== "none" ||
+				(broken && !isInlineLevel(child) && !isDisplayContents(child))
+			) {
 				node = flowNext(node, element, true);
 				continue;
 			}
