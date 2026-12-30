@@ -17760,15 +17760,8 @@ function pseudoRuleCouldMatch(
 	if (pseudoType === "::marker") {
 		// Markers exist only on display:list-item boxes, and only one inside
 		// the box is a node.
-		const name = getHTMLLocalName(element);
-		return (
-			(name === "li" ||
-				name === "summary" ||
-				isListItemBlock(readInlineBlock(element)) ||
-				(cascade.summary.listItemRulesExist &&
-					anyRuleMatches(cascade, element, "list-item", isListItemRule))) &&
-			markerMayBeInside(cascade, element)
-		);
+		return mayBeListItem(cascade, element) &&
+			markerMayBeInside(cascade, element);
 	}
 	if (!hasPseudoRules(cascade, pseudoType)) {
 		return false;
@@ -17794,6 +17787,22 @@ function pseudoRuleCouldMatch(
 		}
 	}
 	return false;
+}
+
+function mayBeListItem(cascade: Cascade, element: Element): boolean {
+	const name = getHTMLLocalName(element);
+	if (name === "li" || name === "summary") {
+		return true;
+	}
+	// A style that is already made tells without matching.
+	const slots = cascade.unsettled.size > 0
+		? undefined
+		: cascade.computedStyleCache.get(element);
+	return slots !== undefined
+		? slots.computedValue("display") === "list-item"
+		: isListItemBlock(readInlineBlock(element)) ||
+			(cascade.summary.listItemRulesExist &&
+				anyRuleMatches(cascade, element, "list-item", isListItemRule));
 }
 
 // Whether a list item's marker may be inside. That is so if its style
