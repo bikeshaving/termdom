@@ -93,7 +93,7 @@ is printed on exit. Without scripting, lazy images load at once, as in a
 browser, since waiting would tell a server how far the reader scrolled.
 They also load at once when the output isn&#039;t a terminal.</p><p>Requests start after the script that set <code>src</code> finishes, so a listener
 added right after inserting markup still sees its images.</p><p>Only a <code>file:</code> document can load <code>file:</code> URLs, whatever the policy
-says. Node&#039;s <code>fetch</code> can&#039;t read files; Bun&#039;s and Deno&#039;s can. To load
+says. Node&#039;s <code>fetch</code> can&#039;t read files; Bun&#039;s can. To load
 local files on every runtime, answer those requests in a listener.</p><p>The page&#039;s <code>window.fetch</code> resolves relative URLs against the document
 and goes through the same steps: <code>connect-src</code> (or <code>default-src</code>), then
 the <code>&quot;fetch&quot;</code> listeners, then the network. A listener&#039;s own <code>fetch</code>
@@ -136,7 +136,7 @@ allocating.</li><li>PNG data is inflated only as far as the image needs.</li><li
 keep a 2^20-pixel (4 MB) copy to draw cells from.</p><p>An image or 2D canvas whose box would sample more than 2^26 pixels
 draws nothing, and creating <code>ImageData</code> that large throws <code>RangeError</code>.
 A cell grid is capped at 2^22 cells.</p><h3 id="decoding">Decoding <a class="heading-anchor" href="#decoding">#</a></h3><p>Images decode one at a time on a web <code>Worker</code>, so large images don&#039;t
-stall the page. Bun and Deno have one. Node 26.9 and later have one
+stall the page. Bun has one. Node 26.9 and later have one
 behind <code>--experimental-web-worker</code>, which you can pass to <code>node</code> or set
 in <code>NODE_OPTIONS</code>.</p><p>Without a <code>Worker</code>, or in a CommonJS build, images decode on the main
 thread in 16 ms slices, with input and frames running between them. A
