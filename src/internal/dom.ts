@@ -3242,15 +3242,6 @@ export function getUnlinkCount(): number {
 	return unlinks;
 }
 
-// How many times a connected node may have left the flat tree without being
-// removed: a light child that is no longer slotted, or the children of an
-// element that became a shadow host. The unlink count doesn't include these.
-let unslots = 0;
-
-export function getUnslotCount(): number {
-	return unslots;
-}
-
 function unlinkChild(node: Node): void {
 	unlinks++;
 	const nodeSlots = getSlots(node);
@@ -8942,10 +8933,11 @@ function attachShadowRoot(
 	shadowSlots.extra.serializable = serializable;
 	shadowSlots.registry = registry;
 	elementSlots.shadowRoot = shadow;
-	if (elementSlots.firstChild !== null) {
-		unslots++;
+	const attached = getAttachedDocument(shadow);
+	if (attached !== undefined) {
+		_(attached).extra.layout.childrenUnslotted(getChildNodeArray(element));
+		_(attached).extra.cascade.registerShadowRoot(shadow);
 	}
-	_maybe(getAttachedDocument(shadow))?.extra.cascade.registerShadowRoot(shadow);
 }
 
 // Attaches a closed UA shadow tree. It is an ordinary ShadowRoot, so slot
@@ -9147,9 +9139,9 @@ function assignSlottables(slot: HTMLSlotElement): void {
 	const identical =
 		slottables.length === assigned.length &&
 		slottables.every((node, index) => node === assigned[index]);
+	const attached = getAttachedDocument(slot);
 	if (!identical) {
 		signalASlotChange(slot);
-		const attached = getAttachedDocument(slot);
 		if (attached !== undefined) {
 			_(attached).extra.cascade.slotsChanged();
 			_(attached).extra.layout.slotChanged(
@@ -9158,11 +9150,13 @@ function assignSlottables(slot: HTMLSlotElement): void {
 			);
 		}
 	}
-	for (const previous of assigned) {
-		if (_(previous).assignedSlot === slot && !slottables.includes(previous)) {
-			_(previous).assignedSlot = null;
-			unslots++;
-		}
+	const left = assigned.filter((node) =>
+		_(node).assignedSlot === slot && !slottables.includes(node));
+	for (const node of left) {
+		_(node).assignedSlot = null;
+	}
+	if (attached !== undefined) {
+		_(attached).extra.layout.childrenUnslotted(left);
 	}
 	slotSlots.extra.assignedNodes = slottables;
 	if (!identical) {
@@ -21180,25 +21174,16 @@ export function flatIsConnected(target: globalThis.Node): boolean {
 /**
  * Whether the node is in the flat tree. A shadow host's light child renders
  * only through a slot, so an unslotted child is connected but has no box.
- * The climb stops at a node in `known`, which gains the ancestors of each
- * node found in the tree.
  */
-export function isInFlatTree(
-	target: globalThis.Node,
-	known: Set<globalThis.Node> | null = null,
-): boolean {
-	const climbed: globalThis.Node[] = [];
-	for (let node = target as Node; known === null || !known.has(node);) {
+export function isInFlatTree(target: globalThis.Node): boolean {
+	for (let node = target as Node; ;) {
 		const parent = getObject(_(node).parent);
 		if (parent === null) {
 			if (isShadowRoot(node)) {
 				node = _(node).extra.host as unknown as Node;
 				continue;
 			}
-			if (getNodeType(node) !== DOCUMENT_NODE) {
-				return false;
-			}
-			break;
+			return getNodeType(node) === DOCUMENT_NODE;
 		}
 		const slot = getAssignedSlot(node);
 		if (
@@ -21209,14 +21194,7 @@ export function isInFlatTree(
 			return false;
 		}
 		node = slot ?? parent;
-		climbed.push(node);
 	}
-	if (known !== null) {
-		for (const node of climbed) {
-			known.add(node);
-		}
-	}
-	return true;
 }
 
 /**
