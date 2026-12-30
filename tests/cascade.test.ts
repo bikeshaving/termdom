@@ -1631,3 +1631,37 @@ test("min(), max() and clamp() of lengths compute to a length, and keep a percen
 	]).toEqual(["1px", "10px", "3px", "min(10px, 50%)", "minmax(10px, 1fr)"]);
 	void dom.dispose();
 });
+
+test("inherit on the root element is the property's initial value", () => {
+	const dom = domFor(
+		"<style>html { color: inherit; list-style-type: inherit; margin: inherit }</style><p>a</p>",
+	);
+	const read = (element: Element, name: string): string =>
+		dom.window.getComputedStyle(element).getPropertyValue(name);
+	const root = dom.document.documentElement;
+	expect(read(root, "list-style-type")).toBe("disc");
+	expect(read(root, "margin-left")).toBe("0px");
+	expect(read(root, "color")).toBe("rgb(255, 255, 255)");
+	expect(read(dom.document.querySelector("p")!, "list-style-type"))
+		.toBe("disc");
+	void dom.dispose();
+});
+
+test("an element whose text becomes empty matches :empty", async () => {
+	const dom = domFor(
+		"<style>i:empty, i:empty + b, p:has(i:empty) { font-style: italic }" +
+		"</style><p><i>text</i><b>after</b></p>",
+	);
+	await nextFrame(dom);
+	const elements = [...dom.document.querySelectorAll("p, b")];
+	const styles = (): string[] =>
+		elements.map((each) => dom.window.getComputedStyle(each).fontStyle);
+	dom.document.querySelector("i")!.style.fontStyle = "normal";
+	const text = dom.document.querySelector("i")!.firstChild as Text;
+	expect(styles()).toEqual(["normal", "normal"]);
+	text.data = "";
+	expect(styles()).toEqual(["italic", "italic"]);
+	text.data = "text";
+	expect(styles()).toEqual(["normal", "normal"]);
+	void dom.dispose();
+});

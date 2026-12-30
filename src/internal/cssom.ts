@@ -4906,7 +4906,8 @@ function resolvePropertyValueRaw(
 	// `initial` takes the initial value. The others fall through to the
 	// defaults below, as if nothing were declared.
 	if (declared === "inherit") {
-		return resolveFromParent(declarationSlots, property) ?? "";
+		return resolveFromParent(declarationSlots, property) ||
+			getInitialValueFor(declarationSlots.element, property);
 	}
 	if (declared === "initial") {
 		return getInitialValueFor(declarationSlots.element, property);
