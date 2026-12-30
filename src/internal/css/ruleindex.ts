@@ -56,9 +56,14 @@ export function reachesHost(rule: ParsedCSSRule): boolean {
 
 function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
 	const move = (positions: number[]): void => {
+		let kept = 0;
 		for (let at = 0; at < positions.length; at++) {
-			positions[at] = moved[positions[at]];
+			const position = moved[positions[at]];
+			if (position !== -1) {
+				positions[kept++] = position;
+			}
 		}
+		positions.length = kept;
 	};
 	move(buckets.unkeyedPositions);
 	move(buckets.pseudoUnkeyedPositions);
@@ -70,6 +75,9 @@ function moveRuleBuckets(buckets: RuleBuckets, moved: Int32Array): void {
 	]) {
 		for (const key in filed) {
 			move(filed[key]!);
+			if (filed[key]!.length === 0) {
+				delete filed[key];
+			}
 		}
 	}
 }
@@ -391,6 +399,27 @@ export function getRuleFiling(complex: CompiledComplex): RuleFiling {
 	};
 }
 
+// The keys the rule is indexed under, or null if any element may match it. A
+// ::slotted() rule is tested against the slotted element, but its names, ids
+// and classes describe the slot. A :host rule matches through the tree's host.
+function getFiledKeys(
+	rule: ParsedCSSRule,
+	quirks: boolean,
+): readonly string[] | null {
+	if (isOfSlotted(rule) || reachesHost(rule) || isOfPart(rule)) {
+		return null;
+	}
+	const {subjectKey, subjectTags} = getRuleFiling(getComplex(rule));
+	if (subjectKey === undefined) {
+		return subjectTags;
+	}
+	return [
+		quirks && subjectKey[0] !== "[" && subjectKey !== ":root"
+			? toASCIILowercase(subjectKey)
+			: subjectKey,
+	];
+}
+
 // Adds the rule at a position to the index, and returns its ancestor bits.
 function fileRule(
 	filed: RuleBuckets,
@@ -399,57 +428,82 @@ function fileRule(
 	rule: ParsedCSSRule,
 ): Uint32Array | undefined {
 	const complex = getComplex(rule);
-	const pseudo = complex.pseudoElement !== null;
-	const host = reachesHost(rule);
+	const pseudo = complex.pseudoElement !== null && !isOfSlotted(rule);
 	const filing = getRuleFiling(complex);
-	const bits = pseudo || host || rule.scopes ? undefined : filing.ancestorBits;
-	// A ::slotted() rule is tested against the slotted element, but its names,
-	// ids and classes describe the slot, so it can't be indexed by them.
-	if (isOfSlotted(rule)) {
-		filed.unkeyedPositions.push(position);
-		return bits;
-	}
-	// A :host rule matches through the tree's host, so it can't be indexed by
-	// the element's own keys.
-	if (host || isOfPart(rule)) {
+	const keys = getFiledKeys(rule, quirks);
+	if (keys === null) {
 		(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
 			.push(position);
-		return bits;
-	}
-	const subjectKey = filing.subjectKey;
-	const key = subjectKey === undefined
-		? filing.subjectTag
-		: quirks && subjectKey[0] !== "[" && subjectKey !== ":root"
-			? toASCIILowercase(subjectKey)
-			: subjectKey;
-	if (key === undefined) {
-		const tags = filing.subjectTags;
-		if (tags === null) {
-			(pseudo ? filed.pseudoUnkeyedPositions : filed.unkeyedPositions)
-				.push(position);
-			return bits;
-		}
-		const tagged = pseudo ? filed.pseudoTagged : filed.tagged;
-		for (const tag of tags) {
-			const bucket = tagged[tag];
+	} else {
+		const buckets = filing.subjectKey === undefined
+			? pseudo ? filed.pseudoTagged : filed.tagged
+			: pseudo ? filed.pseudoKeyed : filed.keyed;
+		for (const key of keys) {
+			const bucket = buckets[key];
 			if (bucket === undefined) {
-				tagged[tag] = [position];
+				buckets[key] = [position];
 			} else if (bucket.at(-1) !== position) {
 				bucket.push(position);
 			}
 		}
-		return bits;
 	}
-	const buckets = subjectKey === undefined
-		? pseudo ? filed.pseudoTagged : filed.tagged
-		: pseudo ? filed.pseudoKeyed : filed.keyed;
-	const bucket = buckets[key];
-	if (bucket === undefined) {
-		buckets[key] = [position];
-	} else {
-		bucket.push(position);
+	return complex.pseudoElement !== null || reachesHost(rule) || rule.scopes
+		? undefined
+		: filing.ancestorBits;
+}
+
+// Past this many new rules, every candidate list is found again.
+const MAX_FRESH_CHECKED = 64;
+
+// Drops the candidate lists that new rules may belong in: those with one of a
+// rule's keys in their own.
+function dropCandidatesNaming(
+	index: RuleIndex,
+	fresh: readonly ParsedCSSRule[],
+): void {
+	const names = new Set<string>();
+	for (const rule of fresh) {
+		const keys = getFiledKeys(rule, index.quirks);
+		if (keys === null || fresh.length > MAX_FRESH_CHECKED) {
+			index.candidates = new Map();
+			return;
+		}
+		for (const key of keys) {
+			names.add(toASCIILowercase(key));
+		}
 	}
-	return bits;
+	for (const key of index.candidates.keys()) {
+		const lower = toASCIILowercase(key);
+		for (const name of names) {
+			if (lower.includes(name)) {
+				index.candidates.delete(key);
+				break;
+			}
+		}
+	}
+}
+
+// Updates the index after rules are dropped from its list.
+export function dropFromRuleIndex(
+	index: RuleIndex,
+	kept: ParsedCSSRule[],
+	dropped: ReadonlySet<ParsedCSSRule>,
+): void {
+	const moved = new Int32Array(index.length);
+	let next = 0;
+	for (let position = 0; position < index.length; position++) {
+		moved[position] = dropped.has(index.rules[position]) ? -1 : next++;
+	}
+	moveRuleBuckets(index, moved);
+	index.ancestorBits = index.ancestorBits.filter((_bits, position) =>
+		moved[position] !== -1);
+	index.rules = kept;
+	index.length = kept.length;
+	for (const [key, {rules}] of index.candidates) {
+		if (rules.some((rule) => dropped.has(rule))) {
+			index.candidates.delete(key);
+		}
+	}
 }
 
 // Updates the index after new rules are merged into its list. Existing
@@ -474,7 +528,7 @@ export function shiftRuleIndex(
 	for (let position = 0; position < start; position++) {
 		bits[moved[position]] = index.ancestorBits[position];
 	}
-	index.candidates = new Map();
+	dropCandidatesNaming(index, fresh);
 	index.classKeys = new WeakMap();
 	index.pseudoClassKeys = new WeakMap();
 	index.rules = merged;
@@ -604,12 +658,7 @@ export function getCandidateRules(
 			}
 		}
 		if (element !== null && reach === "own") {
-			key += getCandidateKey(
-				element,
-				quirks,
-				buckets.keyed,
-				buckets.classKeys,
-			);
+			key += getCandidateKey(element, quirks, buckets.keyed, buckets.classKeys);
 		}
 		if (host !== null && hostReach === "own") {
 			const hostKey = getCandidateKey(
