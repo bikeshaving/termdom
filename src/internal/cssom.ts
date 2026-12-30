@@ -418,15 +418,17 @@ export const OPPOSITE_EDGE: Record<Edge, Edge> = {
  * equal margins draw equal gaps. Pages overlap two borders with a negative
  * margin of the border's width, so where two thin borders of a cell meet,
  * such a margin is also one cell. Anywhere else a cell would cover content.
+ * `read` gets how many levels up the boxes that were read reach.
  */
 export function getCellMargins(
 	element: Element,
+	read: {levels: number} | null = null,
 ): Record<Edge, ReturnType<typeof toCellLength>> {
 	return {
-		top: readMargin(element, "top", true),
-		right: readMargin(element, "right", false),
-		bottom: readMargin(element, "bottom", true),
-		left: readMargin(element, "left", false),
+		top: readMargin(element, "top", true, read),
+		right: readMargin(element, "right", false, read),
+		bottom: readMargin(element, "bottom", true, read),
+		left: readMargin(element, "left", false, read),
 	};
 }
 
@@ -454,6 +456,7 @@ function readMargin(
 	element: Element,
 	edge: Edge,
 	vertical: boolean,
+	read: {levels: number} | null = null,
 ): ReturnType<typeof toCellLength> {
 	const px = CSSValues.parseSignedUnitValue(
 		getComputedValue(element, `margin-${edge}`),
@@ -461,7 +464,7 @@ function readMargin(
 	if (
 		isOverlapMargin(px, vertical, element) &&
 		hasThinEdge(element, edge) &&
-		meetsThinEdge(element, edge)
+		meetsThinEdge(element, edge, read)
 	) {
 		return -1;
 	}
@@ -558,23 +561,39 @@ function isInFlow(element: Element): boolean {
 // Whether the edge that a box's margin on `edge` lays it over is thin: that
 // of the box beside it or, at its container's end, the container's own. An
 // out-of-flow box is laid over whatever it was placed by.
-function meetsThinEdge(element: Element, edge: Edge): boolean {
+function meetsThinEdge(
+	element: Element,
+	edge: Edge,
+	read: {levels: number} | null,
+): boolean {
 	if (isOutOfFlow(element)) {
 		return true;
 	}
 	const vertical = isVerticalEdge(edge);
+	let levels = 0;
 	for (let box = element; ;) {
 		const parent = flatParentElement(box);
 		if (parent === null) {
 			return false;
 		}
+		levels++;
+		if (read !== null) {
+			read.levels = Math.max(read.levels, levels);
+		}
 		let container = parent;
-		while (getComputedValue(container, "display") === "contents") {
+		for (
+			let above = levels + 1;
+			getComputedValue(container, "display") === "contents";
+			above++
+		) {
 			const outer = flatParentElement(container);
 			if (outer === null) {
 				return false;
 			}
 			container = outer;
+			if (read !== null) {
+				read.levels = Math.max(read.levels, above);
+			}
 		}
 		const display = getComputedValue(container, "display");
 		const row = isFlexRow(container);

@@ -6,9 +6,8 @@
  * Each of the three modes has a test file, so they can run side by side:
  * whole sheets, sheets of one rule, and sheets and inline styles that
  * mostly set what an element passes down. With no environment set, a few
- * seeds run, less the seeds listed as open below.
- * `SCAN=500` runs that many seeds from `FROM` (1 by default), less the open
- * ones, and stops after `WANT` failures (3 by default), and
+ * seeds run.
+ * `SCAN=500` runs that many seeds from `FROM` (1 by default), and stops after `WANT` failures (3 by default), and
  * `SEEDS=12,40` runs a chosen few. A failure is shrunk, within `SHRINK` runs (300 by default), and
  * reported as markup and steps, and written with its seed to `FUZZ_REPORT`,
  * a directory, when that is set.
@@ -31,16 +30,7 @@ const CHOSEN = process.env.SEEDS
 		.map((seed) => Number(seed.trim()))
 	: SCAN ? Array.from({length: SCAN}, (_, index) => FROM + index) : null;
 
-// Seeds that fail for a reason outside style invalidation and not yet
-// fixed: a layout node for content no slot took, one left behind by a
-// display: none pseudo-element, and, under displays set inline, boxes the
-// tree no longer holds. Only `SEEDS` runs them.
 type Mode = "whole" | "solo" | "inherited";
-const OPEN: Record<Mode, number[]> = {
-	whole: [1, 1018, 1043, 1045, 1053, 1054, 1071, 1079],
-	solo: [11, 15, 16, 1011, 1024],
-	inherited: [7, 13, 15, 20, 43, 47, 57, 68, 76, 93, 97],
-};
 const NAMES: Record<Mode, string> = {
 	whole: "a change restyles what a document's sheets reach",
 	solo: "a change restyles what one rule reaches",
@@ -55,10 +45,7 @@ export function testInvalidation(mode: Mode): void {
 		NAMES[mode],
 		async () => {
 			const reports: string[] = [];
-			const open = OPEN[mode];
-			const seeds = process.env.SEEDS
-				? CHOSEN!
-				: (CHOSEN ?? DEFAULT).filter((seed) => !open.includes(seed));
+			const seeds = CHOSEN ?? DEFAULT;
 			for (const seed of seeds) {
 				if (reports.length >= WANT) {
 					break;

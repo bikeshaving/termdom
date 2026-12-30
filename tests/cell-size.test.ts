@@ -1406,3 +1406,40 @@ test("a child with a row of padding shares the row of its set-height parent's th
 	]);
 	dom.dispose();
 });
+
+test("a margin over a border follows the box beside it, in a shadow tree too", async () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=host></div>" +
+		"<div id=below style=\"margin-top: -1px; border-top: 1px solid\">b</div>";
+	const root = document.getElementById("host")!.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<div>one</div>" +
+		"<div id=last>two<a href=\"http://example.com\"></a></div>";
+	await nextFrame(dom);
+	const top = (): number =>
+		document.getElementById("below")!.getBoundingClientRect().top;
+	const last = root.getElementById("last")!;
+	expect(top()).toBe(32);
+	last.style.borderBottom = "1px solid";
+	expect(top()).toBe(32);
+	last.style.borderBottom = "";
+	await nextFrame(dom);
+	// A link's `host` is not a shadow root's.
+	last.querySelector("a")!.style.color = "red";
+	await nextFrame(dom);
+	expect(top()).toBe(32);
+	last.style.borderBottom = "1px solid";
+	await nextFrame(dom);
+	expect(top()).toBe(32);
+	// The box beside it is now one with no border.
+	last.remove();
+	await nextFrame(dom);
+	expect(top()).toBe(16);
+	root.append(last);
+	await nextFrame(dom);
+	expect(top()).toBe(32);
+	expect(last.getBoundingClientRect().height).toBe(32);
+	dom.dispose();
+});
