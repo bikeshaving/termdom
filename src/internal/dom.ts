@@ -4148,6 +4148,14 @@ function replaceData(
 		oldValue.slice(0, offset) + data + oldValue.slice(offset + size);
 	liveRangeReplaceDataSteps(node, offset, size, data.length);
 	queueCharacterDataMutationRecord(node, oldValue);
+	// An element whose only text is empty is :empty.
+	if (
+		(oldValue === "") !== (nodeSlots.data === "") &&
+		getNodeType(node) === TEXT_NODE &&
+		node.parentElement !== null
+	) {
+		stateChanged(node.parentElement as unknown as Element, ["empty"]);
+	}
 }
 
 function queueCharacterDataMutationRecord(
