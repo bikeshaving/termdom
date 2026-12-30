@@ -3967,22 +3967,22 @@ export function matchesCompiled(
 }
 
 /**
- * Whether the element matches a selector of nothing but a type, ids and
- * classes, or null if the selector asks more.
+ * Whether the element matches a selector, where its type, ids and classes
+ * alone tell, or null where they don't.
  */
 export function matchesNames(
 	element: Element,
 	selector: CompiledSelector,
 ): boolean | null {
-	if (selector.length !== 1 || selector[0].compounds.length !== 1) {
+	const {compounds, heads} = selector[0];
+	const subject = compounds[compounds.length - 1];
+	if (selector.length !== 1 || heads !== null || subject.origin !== null) {
 		return null;
 	}
-	const compound = selector[0].compounds[0];
-	return compound.tests.length > 0 ||
-		compound.origin !== null ||
-		selector[0].heads !== null
-		? null
-		: matchNames(compound, element);
+	if (!matchNames(subject, element)) {
+		return false;
+	}
+	return compounds.length === 1 && subject.tests.length === 0 ? true : null;
 }
 
 /** Whether the element matches one compound, with no combinator. */
