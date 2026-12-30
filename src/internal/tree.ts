@@ -110,13 +110,17 @@ export function isSlottable(node: Node): boolean {
 
 /** The next node in tree order, or null once the walk leaves the root. */
 export function nextInTree(node: Node, root: Node): Node | null {
-	const nodeSlots = getSlots(node);
-	if (nodeSlots.firstChild !== null) {
-		return rememberObject(nodeSlots.firstChild);
-	}
+	const {firstChild} = getSlots(node);
+	return firstChild === null
+		? nextAfterTree(node, root)
+		: rememberObject(firstChild);
+}
+
+/** The next node in tree order that isn't inside the node. */
+export function nextAfterTree(node: Node, root: Node): Node | null {
 	// Compares against the root instead of looking up its slots, so a walk that
 	// calls this for every node keeps the current node in the lookup cache.
-	let current: Slots<Node> | null = nodeSlots;
+	let current: Slots<Node> | null = getSlots(node);
 	while (current !== null && getObject(current) !== root) {
 		if (current.next !== null) {
 			return rememberObject(current.next);

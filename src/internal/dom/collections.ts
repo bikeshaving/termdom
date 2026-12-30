@@ -28,6 +28,7 @@ import {
 	getNodeType,
 	HTML_NAMESPACE,
 	isInclusiveAncestor,
+	nextAfterTree,
 	nextInTree,
 } from "../tree.ts";
 import {seal} from "../webidl.ts";
@@ -108,6 +109,10 @@ export const liveListSteps: Omit<LiveListSteps, "listMembers"> &
 		// in place, so comparing arrays wouldn't detect it.
 		membersMoved(): void {},
 
+		// Called when members were spliced in or out, for a list with named
+		// properties to update them.
+		namesMoved(_members: readonly Node[], _added: boolean): void {},
+
 		sync(): void {
 			const slots = this;
 			if (slots.registered === null) {
@@ -147,8 +152,7 @@ export const liveListSteps: Omit<LiveListSteps, "listMembers"> &
 				if (changed !== null) {
 					const members = slots.changedMembers(changed);
 					if (
-						members !== null &&
-					splice(getOwner(this), point, changed, members, added)
+						members !== null && splice(getOwner(this), changed, members, added)
 					) {
 						return;
 					}
@@ -167,7 +171,7 @@ export const liveListSteps: Omit<LiveListSteps, "listMembers"> &
 		},
 	};
 
-const LIST_FLAGS = ["exact", "live", "documentWide"];
+const LIST_FLAGS = ["exact", "live", "documentWide", "namesClash"];
 
 // Initializes a live list's fields. List interfaces call this in place of a
 // base class constructor. childMember: set if the list only holds direct
@@ -216,14 +220,32 @@ function recomputeList(list: LiveList): void {
 	defineListProperties(list);
 }
 
-// Splices members in or out. Returns false if their position can't be
-// determined from the change alone. Added members go before their next
-// sibling. If they were added last under their parent, they go at the end, as
-// long as the list's last member is under that parent. Removed members are
-// contiguous, so finding the first locates them all.
+// The list's first member after the node and what it holds, in tree order.
+function findNextMember(list: LiveList, node: Node): Node | null {
+	const {childMember, owner} = _(list);
+	if (childMember !== null) {
+		let next = getObject(_(node).next);
+		while (next !== null && !childMember(next)) {
+			next = getObject(_(next).next);
+		}
+		return next;
+	}
+	const matches = (_(list) as unknown as HTMLCollectionSlots).matches!;
+	let next = nextAfterTree(node, owner!);
+	while (
+		next !== null &&
+		(getNodeType(next) !== ELEMENT_NODE || !matches(next as Element))
+	) {
+		next = nextInTree(next, owner!);
+	}
+	return next;
+}
+
+// Splices members in or out. Returns false if the list doesn't hold what the
+// change says it does. Removed members are contiguous, so finding the first
+// locates them all.
 function splice(
 	list: LiveList,
-	point: Node,
 	changed: readonly Node[],
 	members: readonly Node[],
 	added: boolean,
@@ -234,29 +256,19 @@ function splice(
 		return true;
 	}
 	if (added) {
-		const next = getObject(_(changed[changed.length - 1]).next);
-		if (next !== null) {
-			const at = items.indexOf(next);
-			if (at === -1) {
-				return false;
-			}
-			// One member at a time. A change can carry any number of nodes, and
-			// a spread would put them all in an argument list.
-			const rest = items.splice(at);
-			for (const member of members) {
-				items.push(member);
-			}
-			for (const node of rest) {
-				items.push(node);
-			}
-		} else {
-			const last = items[items.length - 1];
-			if (last !== undefined && !isInclusiveAncestor(point, last)) {
-				return false;
-			}
-			for (const member of members) {
-				items.push(member);
-			}
+		const next = findNextMember(list, changed[changed.length - 1]);
+		const at = next === null ? items.length : items.indexOf(next);
+		if (at === -1) {
+			return false;
+		}
+		// One member at a time. A change can carry any number of nodes, and
+		// a spread would put them all in an argument list.
+		const rest = items.splice(at);
+		for (const member of members) {
+			items.push(member);
+		}
+		for (const node of rest) {
+			items.push(node);
 		}
 	} else {
 		const at = items.indexOf(members[0]);
@@ -272,6 +284,7 @@ function splice(
 	}
 	listSlots.membersMoved();
 	defineIndices(list, items.length);
+	listSlots.namesMoved(members, added);
 	return true;
 }
 
@@ -316,25 +329,43 @@ export function defineListProperties(list: LiveList): void {
 	const named = listSlots.listNames(items);
 	if (named !== null) {
 		for (const [name, node] of named) {
-			if (
-				name === "" ||
-				isArrayIndex(name) ||
-				Object.prototype.hasOwnProperty.call(list, name)
-			) {
-				continue;
-			}
-			if (name in (list.constructor as {prototype: object}).prototype) {
-				continue;
-			}
-			(listSlots.names ??= []).push(name);
-			Object.defineProperty(record, name, {
-				value: node,
-				enumerable: false,
-				configurable: true,
-				writable: false,
-			});
+			defineName(list, name, node);
 		}
 	}
+}
+
+function defineName(list: LiveList, name: string, node: Node): void {
+	if (
+		name === "" ||
+		isArrayIndex(name) ||
+		Object.prototype.hasOwnProperty.call(list, name) ||
+		name in (list.constructor as {prototype: object}).prototype
+	) {
+		return;
+	}
+	(_(list).names ??= []).push(name);
+	Object.defineProperty(list, name, {
+		value: node,
+		enumerable: false,
+		configurable: true,
+		writable: false,
+	});
+}
+
+// The names a member gives its collection.
+function getMemberNames(element: Element): string[] {
+	const names: string[] = [];
+	const id = getAttributeValue(element, "id");
+	if (id !== null && id !== "") {
+		names.push(id);
+	}
+	if (getNamespace(element) === HTML_NAMESPACE) {
+		const name = getAttributeValue(element, "name");
+		if (name !== null && name !== "" && name !== id) {
+			names.push(name);
+		}
+	}
+	return names;
 }
 
 // Returns the list's members, registering the list for changes and
@@ -524,34 +555,47 @@ defineSteps(HTMLCollection, {
 	},
 
 	changedMembers(changed: readonly Node[]): Node[] | null {
-		const matches = this.matches;
-		if (matches !== undefined) {
-			const members = findMatchesAmong(matches, changed);
-			return isNameless(members) ? members : null;
-		}
-		const members = liveListSteps.changedMembers.call(this, changed);
-		if (members === null || isNameless(members)) {
-			return members;
-		}
-		return null;
+		return this.matches === undefined
+			? liveListSteps.changedMembers.call(this, changed)
+			: findMatchesAmong(this.matches, changed);
 	},
 
 	listNames(items: Node[]): Map<string, Node> {
 		const named = new Map<string, Node>();
+		this.namesClash = false;
 		for (const item of items) {
 			const element = item as Element;
-			const id = getAttributeValue(element, "id");
-			if (id !== null && id !== "" && !named.has(id)) {
-				named.set(id, element);
-			}
-			if (getNamespace(element) === HTML_NAMESPACE) {
-				const name = getAttributeValue(element, "name");
-				if (name !== null && name !== "" && !named.has(name)) {
+			for (const name of getMemberNames(element)) {
+				if (named.has(name)) {
+					this.namesClash = true;
+				} else {
 					named.set(name, element);
 				}
 			}
 		}
 		return named;
+	},
+
+	// Two members can have one name, which the first in tree order gives, so
+	// once any did, a change of names reads them all again.
+	namesMoved(members: readonly Node[], added: boolean): void {
+		const slots = this;
+		const list = getOwner(slots);
+		for (const member of members) {
+			for (const name of getMemberNames(member as Element)) {
+				const at = slots.names?.indexOf(name) ?? -1;
+				if (slots.namesClash || (added && at !== -1)) {
+					defineListProperties(list);
+					return;
+				}
+				if (added) {
+					defineName(list, name, member);
+				} else if (at !== -1) {
+					slots.names!.splice(at, 1);
+					delete (list as unknown as Record<string, unknown>)[name];
+				}
+			}
+		}
 	},
 
 	// A collection is addressable by the id and name of its members, so a
@@ -641,21 +685,6 @@ export function getCollectionCache(
 // A name belongs to the first member in tree order that carries it,
 // which depends on the whole list. So a collection splices members in and
 // out only when no name is affected.
-function isNameless(members: readonly Node[]): boolean {
-	for (const member of members) {
-		if (getNodeType(member) !== ELEMENT_NODE) {
-			continue;
-		}
-		for (const attribute of _((member as Element)).attributeList) {
-			const name = attribute.localName;
-			if (name === "id" || name === "name") {
-				return false;
-			}
-		}
-	}
-	return true;
-}
-
 // watched: the attribute the test reads, if any.
 export function createMatchingHTMLCollection(
 	root: Node,

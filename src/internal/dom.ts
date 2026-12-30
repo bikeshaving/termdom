@@ -3618,7 +3618,7 @@ function isWatchedByDocument(node: Node, document: Document): boolean {
 // are always live. A change must update the own properties themselves (which
 // indices and names are defined), because they are observable without a read.
 export interface LiveListSlots extends LiveListSteps {
-	// `exact`, `live` and `documentWide`, as bits.
+	// `exact`, `live`, `documentWide` and `namesClash`, as bits.
 	flags: number;
 	items: Node[];
 	defined: number;
@@ -3628,6 +3628,7 @@ export interface LiveListSlots extends LiveListSteps {
 	owner: Node | null;
 	childMember: ((node: Node) => boolean) | null;
 	documentWide: boolean;
+	namesClash: boolean;
 	watched: string | symbol | null;
 	names: string[] | null;
 }
@@ -3637,6 +3638,7 @@ export interface LiveListSteps {
 	listNames(items: Node[]): Map<string, Node> | null;
 	changedMembers(changed: readonly Node[]): Node[] | null;
 	membersMoved(): void;
+	namesMoved(members: readonly Node[], added: boolean): void;
 	sync(): void;
 	childrenChangedSteps(
 		point: Node,
