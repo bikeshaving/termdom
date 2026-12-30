@@ -3083,6 +3083,23 @@ function moveNode(node: Node, newParent: Node, child: Node | null): void {
 	queueTreeMutationRecord(newParent, [node], [], newPreviousSibling, child);
 }
 
+// Gives a subtree the root of the tree it is now in, and says whether it holds
+// a slot. Only a slot in a shadow tree has nodes assigned to it.
+function setTreeRoot(top: Slots<Node>, treeRoot: Node): boolean {
+	let holdsSlot = false;
+	for (
+		let node: Slots<Node> | null = top;
+		node !== null;
+		node = nextSlotsInTree(node, top)
+	) {
+		node.treeRoot = treeRoot;
+		holdsSlot ||=
+			node.nodeType === ELEMENT_NODE &&
+			(node as Slots<Element>).localName === "slot";
+	}
+	return holdsSlot;
+}
+
 export function insertNode(
 	node: Node,
 	parent: Node,
@@ -3142,13 +3159,7 @@ export function insertNode(
 		// The inserted tree's root is now the parent's. The walk follows the
 		// light tree only. A shadow tree under it keeps its own root.
 		const treeRoot = parentSlots.treeRoot;
-		for (
-			let joined: Slots<Node> | null = insertedSlots;
-			joined !== null;
-			joined = nextSlotsInTree(joined, insertedSlots)
-		) {
-			joined.treeRoot = treeRoot;
-		}
+		const holdsSlot = setTreeRoot(insertedSlots, treeRoot);
 		const shadow = parentSlots.nodeType === ELEMENT_NODE
 			? (parentSlots as Slots<Element>).shadowRoot
 			: null;
@@ -3174,8 +3185,8 @@ export function insertNode(
 		// A slot assigns the host's children, which this insertion did not
 		// change. So the root's assignments can only have changed if the inserted
 		// tree contains slots.
-		if (hasInclusiveDescendantSlot(inserted)) {
-			assignSlottablesForTree(getRoot(inserted));
+		if (holdsSlot && isShadowRoot(treeRoot)) {
+			assignSlottablesForTree(treeRoot);
 		}
 		for (
 			const descendantSlots of shadowIncludingInclusiveDescendantSlots(
@@ -3421,13 +3432,8 @@ export function removeNode(node: Node, suppressObservers = false): void {
 	const oldPreviousSibling = getObject(nodeSlots.previous);
 	const oldNextSibling = getObject(nodeSlots.next);
 	unlinkChild(node);
-	for (
-		let removed: Node | null = node;
-		removed !== null;
-		removed = nextInTree(removed, node)
-	) {
-		_(removed).treeRoot = node;
-	}
+	const holdsSlot = setTreeRoot(nodeSlots, node);
+	const parentRoot = getRoot(parent);
 	const assignedSlot = isSlottable(node)
 		? _((node as Slottable)).assignedSlot
 		: null;
@@ -3441,14 +3447,14 @@ export function removeNode(node: Node, suppressObservers = false): void {
 		assignSlottablesForTree(hostShadow);
 	}
 	if (
-		isShadowRoot(getRoot(parent)) &&
+		isShadowRoot(parentRoot) &&
 		implementsInterface(parent, HTMLSlotElement) &&
 		_(parent).extra.assignedNodes.length === 0
 	) {
 		signalASlotChange(parent);
 	}
-	if (hasInclusiveDescendantSlot(node)) {
-		assignSlottablesForTree(getRoot(parent));
+	if (holdsSlot && isShadowRoot(parentRoot)) {
+		assignSlottablesForTree(parentRoot);
 		assignSlottablesForTree(node);
 	}
 	// The focus fixup for a removal. Resets the focus without firing blur,
@@ -8114,7 +8120,8 @@ interface CustomElementRegistrySlots {
 	// True for a registry made with `new CustomElementRegistry()`, false for a
 	// window's own registry.
 	scoped: boolean;
-	definitions: CustomElementDefinition[];
+	// By name.
+	definitions: Record<string, CustomElementDefinition>;
 	definitionIsRunning: boolean;
 	// The document of the window this registry belongs to.
 	windowDocument: Document | null;
@@ -8136,7 +8143,7 @@ export class CustomElementRegistry {
 		seal(this, new.target, CustomElementRegistry);
 		const slots = _(this);
 		slots.scoped = !isInternalConstruction();
-		slots.definitions = [];
+		slots.definitions = Object.create(null);
 		slots.definitionIsRunning = false;
 		slots.windowDocument = null;
 		slots.whenDefined = new Map<
@@ -8164,10 +8171,10 @@ export class CustomElementRegistry {
 			);
 		}
 		const slots = _(this);
-		if (slots.definitions.some((entry) => entry.name === localName)) {
+		if (slots.definitions[localName] !== undefined) {
 			throw domError("NotSupportedError", `"${localName}" is already defined`);
 		}
-		if (slots.definitions.some((entry) => entry.constructor === constructor)) {
+		if (findDefinition(this, constructor) !== null) {
 			throw domError(
 				"NotSupportedError",
 				"That constructor is already defining an element",
@@ -8250,7 +8257,7 @@ export class CustomElementRegistry {
 			disableInternals,
 			disableShadow,
 		};
-		slots.definitions.push(definition);
+		slots.definitions[localName] = definition;
 		const known = constructorDefinitions.get(constructor);
 		if (known === undefined) {
 			constructorDefinitions.set(constructor, [definition]);
@@ -8282,18 +8289,11 @@ export class CustomElementRegistry {
 	}
 
 	get(name: string): CustomElementConstructor | undefined {
-		const localName = String(name);
-		const definition = _(this).definitions.find(
-			(entry) => entry.name === localName,
-		);
-		return definition === undefined ? undefined : definition.constructor;
+		return _(this).definitions[String(name)]?.constructor;
 	}
 
 	getName(constructor: CustomElementConstructor): string | null {
-		const definition = _(this).definitions.find(
-			(entry) => entry.constructor === constructor,
-		);
-		return definition === undefined ? null : definition.name;
+		return findDefinition(this, constructor)?.name ?? null;
 	}
 
 	whenDefined(name: string): Promise<CustomElementConstructor> {
@@ -8307,7 +8307,7 @@ export class CustomElementRegistry {
 			);
 		}
 		const slots = _(this);
-		const defined = slots.definitions.find((entry) => entry.name === localName);
+		const defined = slots.definitions[localName];
 		if (defined !== undefined) {
 			return Promise.resolve(defined.constructor);
 		}
@@ -8402,6 +8402,14 @@ function toCallback(
 // when created, or its tree's when inserted if it has none. A shadow root
 // takes its host's unless the caller gave another. A node's registry stays
 // null until a registry is assigned to it.
+function findDefinition(
+	registry: CustomElementRegistry,
+	constructor: CustomElementConstructor,
+): CustomElementDefinition | null {
+	const definitions = constructorDefinitions.get(constructor);
+	return definitions?.find((entry) => entry.registry === registry) ?? null;
+}
+
 function lookUpCustomElementDefinition(
 	registry: CustomElementRegistry | null,
 	namespace: string | null,
@@ -8411,18 +8419,15 @@ function lookUpCustomElementDefinition(
 	if (registry === null || namespace !== HTML_NAMESPACE) {
 		return null;
 	}
-	const registrySlots = _(registry);
-	for (const definition of registrySlots.definitions) {
-		if (definition.name === localName && definition.localName === localName) {
-			return definition;
-		}
+	const {definitions} = _(registry);
+	const named = definitions[localName];
+	if (named !== undefined && named.localName === localName) {
+		return named;
 	}
-	for (const definition of registrySlots.definitions) {
-		if (definition.name === is && definition.localName === localName) {
-			return definition;
-		}
-	}
-	return null;
+	const extended = is === null ? undefined : definitions[is];
+	return extended !== undefined && extended.localName === localName
+		? extended
+		: null;
 }
 
 // HTML's element constructors look the constructor up in the registry whose
