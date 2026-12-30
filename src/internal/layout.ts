@@ -16,6 +16,7 @@ import {
 	getWhiteSpace as getElementWhiteSpace,
 	getFixedContainingBlock,
 	getLineMargins,
+	getSharedValues,
 	getStyleGroup,
 	getStyleReadLog,
 	getTabSize,
@@ -1776,15 +1777,149 @@ function addLineReaches(
 	return shifts;
 }
 
+// A layout style made for elements of one style, and what it read outside
+// that style.
+interface KeptLayoutStyle {
+	display: Display;
+	// The flex-direction of the parent, or "grid", or "" outside both.
+	parent: string;
+	flexBasis: string;
+	style: Style;
+	// Whether the painter finds the box among the positioned ones.
+	positioned: boolean;
+}
+
+// Where an element's shared values hold the layout styles made from them.
+const LAYOUT_STYLES = {
+	name: "layout-styles",
+	read: (): KeptLayoutStyle[] => [],
+};
+
+// These read no attribute, and only a flex or grid parent.
+const KEPT_DISPLAYS = new Set<Display>([
+	"none",
+	"block",
+	"inline",
+	"inline-block",
+	"inline-flex",
+	"inline-grid",
+	"flex",
+	"grid",
+	"list-item",
+]);
+
+function getLayoutStyle(
+	element: Element,
+	positionedElements?: Set<Element>,
+): Style {
+	const display = getLayoutDisplay(element);
+	const values =
+		getStyleReadLog() === null &&
+		KEPT_DISPLAYS.has(display) &&
+		!isDocumentElement(element) &&
+		!isReplacedBox(element) &&
+		getFloatType(element) === "none"
+			? getSharedValues(element)
+			: null;
+	if (values === null) {
+		return makeLayoutStyle(element, positionedElements);
+	}
+	const boxParent = getBoxParentElement(element);
+	const item =
+		boxParent !== null && hasItemChildren(getLayoutDisplay(boxParent));
+	const parent = !item
+		? ""
+		: isFlexContainer(boxParent)
+		? getComputedValue(boxParent, "flex-direction")
+		: "grid";
+	const flexBasis = item ? getComputedValue(element, "flex-basis") : "";
+	const kept = values.getGroup(LAYOUT_STYLES);
+	if (kept !== undefined) {
+		for (let index = 0; index < kept.length; index++) {
+			const each = kept[index];
+			if (
+				each.display === display &&
+				each.parent === parent &&
+				each.flexBasis === flexBasis &&
+				(item || !hasLegacyAlignment(boxParent))
+			) {
+				if (each.positioned) {
+					positionedElements?.add(element);
+				} else {
+					positionedElements?.delete(element);
+				}
+				if (import.meta.litest) {
+					if (!isSameValue(each.style, makeLayoutStyle(element))) {
+						throw createInvariantError(
+							`A kept layout style differs at ${getElementLabel(element)}`,
+						);
+					}
+				}
+				return each.style;
+			}
+		}
+	}
+	const positioned = new Set<Element>();
+	const style = makeLayoutStyle(element, positioned);
+	if (positioned.size > 0) {
+		positionedElements?.add(element);
+	} else {
+		positionedElements?.delete(element);
+	}
+	if ((item || !hasLegacyAlignment(boxParent)) && isOwnStyle(element, style)) {
+		const made = {
+			display,
+			parent,
+			flexBasis,
+			style,
+			positioned: positioned.size > 0,
+		};
+		if (kept === undefined) {
+			values.setGroup(LAYOUT_STYLES, [made]);
+		} else {
+			kept.push(made);
+		}
+	}
+	return style;
+}
+
+function hasLegacyAlignment(parent: Element | null): boolean {
+	return parent !== null &&
+		CSSValues.getLegacyAlignment(getTextStyle(parent).textAlign) !== null;
+}
+
+// Whether a layout style came from the element's own style and its parent's
+// kind alone. A thin border, and a row of padding against one, also read the
+// boxes around it and what it holds, and a fixed box its ancestors.
+function isOwnStyle(element: Element, style: Style): boolean {
+	return style.positionType !== "fixed" &&
+		getComputedValue(element, "position") !== "fixed" &&
+		!getBoxModel(element).overlapMargins &&
+		getThinBorderFloor(element) === 0 &&
+		!isWholeRow(style.padding.top) &&
+		!isWholeRow(style.padding.bottom);
+}
+
+function isWholeRow(padding: CSSValues.Value): boolean {
+	return padding.unit === "cell" && padding.value >= 1;
+}
+
+function makeLayoutStyle(
+	element: Element,
+	positionedElements?: Set<Element>,
+): Style {
+	const style = createStyle();
+	styleLayoutNodeProperties(element, style, positionedElements);
+	return shareStyle(style);
+}
+
 function styleLayoutNode(
 	element: Element,
 	layoutNode: LayoutNode,
 	positionedElements?: Set<Element>,
 	pass = 0,
 ): void {
-	const style = createStyle();
-	styleLayoutNodeProperties(element, style, positionedElements);
-	layoutNode.style = shareStyle(style);
+	layoutNode.style = getLayoutStyle(element, positionedElements);
 	const styling: Styling = {
 		pass,
 		measureKey: getTextStyle(element),
@@ -10791,9 +10926,7 @@ function probeLayoutStyle(element: Element): {
 	style: Style;
 	measureKey: TextStyle;
 } {
-	const style = createStyle();
-	styleLayoutNodeProperties(element, style, new Set());
-	return {style: shareStyle(style), measureKey: getTextStyle(element)};
+	return {style: getLayoutStyle(element), measureKey: getTextStyle(element)};
 }
 
 function isSameValue(a: unknown, b: unknown): boolean {

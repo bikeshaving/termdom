@@ -1179,6 +1179,28 @@ function getGroupId(group: object): string {
 	return id;
 }
 
+/**
+ * The values an element shares with others of the same style, or null for a
+ * pseudo-element and while a transition runs. They are replaced when they
+ * change, so what depends on them alone can be kept with them.
+ */
+export function getSharedValues(element: Element): ResolvedValues | null {
+	const document = getOwnerDocument(element);
+	const cascade = document ? documentCascades.get(document) : undefined;
+	if (
+		cascade === undefined ||
+		cascade.activeTransitions.size > 0 ||
+		getPseudoHost(element) !== null
+	) {
+		return null;
+	}
+	const slots = readComputedSlots(cascade, element);
+	if (!isCurrent(slots)) {
+		slots.syncResolved();
+	}
+	return slots.resolved;
+}
+
 /** Returns the element's style key from its document's cascade. */
 export function getStyleKey(element: Element): object | null {
 	const document = getOwnerDocument(element);
