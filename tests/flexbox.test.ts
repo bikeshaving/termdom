@@ -1425,3 +1425,24 @@ test("a column flex box justifies what overflows its maximum height", () => {
 	).toBe(3);
 	dom.dispose();
 });
+
+test("a column's item is as tall as its content is at the item's own width", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 20, rows: 10}).transport,
+	});
+	const {document} = dom;
+	const height = async (column: string, item: string, text: string) => {
+		document.body.innerHTML =
+			`<div style="display: flex; flex-direction: column; ${column}">` +
+			`<div id="item" style="${item}">${text}</div></div>`;
+		await nextFrame(dom);
+		return document.getElementById("item")!.getBoundingClientRect().height;
+	};
+	// Wider than the column, so it doesn't wrap.
+	expect(await height("width: 3ch", "width: 11ch", "two words")).toBe(1);
+	// Narrower, so it wraps, and a full column can't shrink it.
+	expect(await height("height: 1lh", "width: 6ch", "two words")).toBe(2);
+	expect(await height("height: 1lh", "width: 6ch; min-height: 0", "two words"))
+		.toBe(1);
+	dom.dispose();
+});
