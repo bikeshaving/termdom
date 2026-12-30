@@ -280,6 +280,17 @@ test("a negative margin with no border to overlap covers no text", () => {
 	}
 });
 
+test("an inline's negative margin does not reach the block on the next line", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	dom.document.body.innerHTML =
+		"<a style=\"border: 1px solid; margin: 0 -1px\">link</a><div>block</div>";
+	const link = dom.document.querySelector("a")!;
+	const width = link.getBoundingClientRect().width;
+	dom.document.querySelector("div")!.style.borderLeft = "1px solid";
+	expect(link.getBoundingClientRect().width).toBe(width);
+	dom.dispose();
+});
+
 test("a negative margin follows the borders around it as they change", () => {
 	const {dom} = make(EIGHT_BY_SIXTEEN);
 	const {document} = dom;

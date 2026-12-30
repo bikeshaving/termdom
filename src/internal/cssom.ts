@@ -608,7 +608,8 @@ function meetsThinEdge(
 			/grid/.test(display) ||
 			(flex && getComputedValue(container, "flex-wrap") !== "nowrap") ||
 			(!flex && vertical && isFloated(box));
-		const inline = /^inline/.test(getComputedValue(box, "display"));
+		const inline =
+			/^inline/.test(getComputedValue(box, "display")) && !isFloated(box);
 		const besideAlong = flex
 			? row !== vertical
 			: (inline || isFloated(box)) !== vertical;
@@ -620,7 +621,8 @@ function meetsThinEdge(
 				box,
 				(edge === "top" || edge === "left") !== reversed,
 			);
-			if (beside !== null) {
+			// A block after an inline-level box starts on the next line.
+			if (beside !== null && !(inline && !flex && isBlockLevel(beside))) {
 				const meets =
 					beside.nodeType === 1 &&
 					!hasMarginToward(beside as Element, OPPOSITE_EDGE[edge]) &&
@@ -643,6 +645,11 @@ function meetsThinEdge(
 		}
 		box = parent;
 	}
+}
+
+function isBlockLevel(node: Node): boolean {
+	return node.nodeType === 1 &&
+		!/^(inline|contents)/.test(getComputedValue(node as Element, "display"));
 }
 
 function hasMarginToward(element: Element, edge: Edge): boolean {
@@ -6586,6 +6593,10 @@ export class Cascade {
 					}
 					if (owner !== null) {
 						noteButtonChildren(this, batch, owner);
+						const {data} = mutation.target as CharacterData;
+						if (mutation.oldValue === "" || data === "") {
+							invalidateForState(this, owner, ["empty"]);
+						}
 					}
 				}
 			}
