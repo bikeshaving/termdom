@@ -928,6 +928,34 @@ function hashFilterKey(key: string): number {
 	return hash >>> 0;
 }
 
+// The filter bits of each class list, which elements with the same class
+// attribute share.
+const classBits = new WeakMap<ReadonlySet<string>, readonly number[]>();
+
+// Sets the bits of the classes. Returns whether any wasn't set.
+export function addFilterClasses(
+	filter: Uint32Array,
+	classes: ReadonlySet<string>,
+): boolean {
+	if (classes.size === 0) {
+		return false;
+	}
+	let bits = classBits.get(classes);
+	if (bits === undefined) {
+		const found: number[] = [];
+		for (const name of classes) {
+			const hash = hashFilterKey(`.${toASCIILowercase(name)}`);
+			found.push(getFirstBit(hash), getSecondBit(hash));
+		}
+		classBits.set(classes, (bits = found));
+	}
+	let added = false;
+	for (let index = 0; index < bits.length; index++) {
+		added = setFilterBit(filter, bits[index]) || added;
+	}
+	return added;
+}
+
 // Returns the ancestor filter bits of the compounds that must match an
 // ancestor of the subject. Those are the compounds followed by a descendant
 // or child combinator: each matches an ancestor of the next compound, which
