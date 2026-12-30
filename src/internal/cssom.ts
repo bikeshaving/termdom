@@ -2493,10 +2493,6 @@ const USED_VALUE_PROPERTIES = new Set([
 const KEYED_ATTRIBUTES = ["style", "type", "size", "value", "dir", "lang"];
 let nextRuleId = 0;
 const childTables = new WeakMap<object, Map<string, ResolvedValues>>();
-const treeTables = new WeakMap<
-	ShadowRoot,
-	Map<object, Map<string, ResolvedValues>>
->();
 
 // Counters depend on document order, so a block that sets them, or calls
 // counter() or counters() in its content, gives each element its own values.
@@ -2836,6 +2832,19 @@ function holdSameValues(a: ResolvedValues, b: ResolvedValues): boolean {
 			isSameToken(a.under, b.under));
 }
 
+// Returns the rules of the tree the element is at the top of, or null. What the
+// tree's elements share is kept with them, so that it is freed with the last
+// tree that holds the same sheets. The host's values outlive its tree.
+function getRulesOfTreeTop(
+	cascade: Cascade,
+	element: Element | null,
+): RootRules | null {
+	const parent = element?.parentNode ?? null;
+	return parent !== null && isShadowRoot(parent)
+		? (cascade.trees.get(parent)?.kept ?? null)
+		: null;
+}
+
 function getPassedValues(
 	cascade: Cascade,
 	element: Element,
@@ -2854,9 +2863,6 @@ function getPassedValues(
 		}
 	}
 	const slots = computedSlotsFor(cascade, element);
-	// The top of a shadow tree gets its own token, so the tables under it are
-	// freed with the tree instead of the host.
-	const scope = element.parentNode;
 	let token: PassedToken | undefined;
 	if (!isShareable(element)) {
 		token = {id: ++nextPassedId, signature: null, base};
@@ -2867,20 +2873,24 @@ function getPassedValues(
 			written += `\0${name}=${slots.baseValue(name)}`;
 		}
 		const declared = copyString(written);
-		if (scope !== null && isShadowRoot(scope)) {
-			token = {id: ++nextPassedId, signature: declared, base};
+		const kept = getRulesOfTreeTop(cascade, element);
+		let tokens = cascade.passedTokens;
+		let signature = (base === null ? "" : `${base.id}`) + declared;
+		if (kept !== null && base !== null) {
+			kept.tokens ??= new WeakMap();
+			tokens = kept.tokens.get(base) ?? new Map<string, PassedToken>();
+			kept.tokens.set(base, tokens);
+			signature = declared;
 		} else if (names.length === 0 && base !== null) {
-			token = base;
-		} else {
-			const signature = (base === null ? "" : `${base.id}`) + declared;
-			token = cascade.passedTokens.get(signature);
-			if (token === undefined) {
-				token = {id: ++nextPassedId, signature: declared, base};
-				if (cascade.passedTokens.size > 4096) {
-					cascade.passedTokens.clear();
-				}
-				cascade.passedTokens.set(signature, token);
+			return (values.passed = base);
+		}
+		token = tokens.get(signature);
+		if (token === undefined) {
+			token = {id: ++nextPassedId, signature: declared, base};
+			if (tokens.size > 4096) {
+				tokens.clear();
 			}
+			tokens.set(signature, token);
 		}
 	}
 	values.passed = token;
@@ -3034,8 +3044,8 @@ function getSharedResolved(
 	}
 	return findSharedResolved(
 		cascade,
+		element,
 		flatParentElement(element),
-		element.parentNode,
 		key,
 		rules,
 		readInlineBlock(element),
@@ -3052,8 +3062,8 @@ function getSharedPseudoResolved(
 		? new ResolvedValues()
 		: findSharedResolved(
 			slots.cascade,
-			slots.element,
 			null,
+			slots.element,
 			slots.pseudoElement + ids,
 			slots.cssRules,
 			EMPTY_DECLARATIONS,
@@ -3075,12 +3085,12 @@ function getRulesKey(rules: readonly CascadedRule[]): string | null {
 	return key;
 }
 
-// Finds or makes the values filed under what `parent` passes down. `scope` is
-// the node that holds the element, if it has one.
+// Finds or makes the values filed under what `parent` passes down. `element`
+// is null for a pseudo-element.
 function findSharedResolved(
 	cascade: Cascade,
+	element: Element | null,
 	parent: Element | null,
-	scope: Node | null,
 	key: string,
 	rules: readonly CascadedRule[],
 	inline: CSSValues.DeclarationBlock,
@@ -3116,20 +3126,12 @@ function findSharedResolved(
 				);
 			}
 		}
-		// The top of a shadow tree stores its tables on the tree so they are
-		// freed with it, since the host's values outlive the tree.
-		if (scope !== null && isShadowRoot(scope)) {
-			let byParent = treeTables.get(scope);
-			if (byParent === undefined) {
-				byParent = new Map();
-				treeTables.set(scope, byParent);
-			}
-			table = byParent.get(passed) ?? new Map();
-			byParent.set(passed, table);
-		} else {
-			table = childTables.get(passed) ?? new Map();
-			childTables.set(passed, table);
-		}
+		const kept = getRulesOfTreeTop(cascade, element);
+		const tables = kept === null
+			? childTables
+			: (kept.tables ??= new WeakMap());
+		table = tables.get(passed) ?? new Map();
+		tables.set(passed, table);
 		// Capped like the root's table, because each child with its own inline
 		// style adds an entry.
 		if (table.size > 256) {
@@ -8290,6 +8292,10 @@ interface RootRules {
 	sheets: SheetRules[];
 	scopeRules: ScopeRules | undefined;
 	siblingIndex: SiblingRuleIndex | undefined;
+	// What the elements at the top of the trees share and pass down, by what
+	// their host passes down.
+	tables: WeakMap<object, Map<string, ResolvedValues>> | null;
+	tokens: WeakMap<PassedToken, Map<string, PassedToken>> | null;
 }
 
 // The rules of one of a shadow root's sheets, in the order they are written.
@@ -8342,6 +8348,8 @@ function parseRootSheets(
 			sheets: read,
 			scopeRules: combineScopeRules(read),
 			siblingIndex: combineSiblingIndexes(read),
+			tables: null,
+			tokens: null,
 		};
 		// A tree whose sheets are already known adds no rules.
 		treesChanged(cascade);
@@ -8483,7 +8491,6 @@ function syncShadowRoots(
 		if (cascade.scopedTrees.delete(root) || cascade.trees.has(root)) {
 			dropped.add(root);
 		}
-		treeTables.delete(root);
 		cascade.summary.siblingRuleIndexes.delete(root);
 		cascade.summary.scopeRules.delete(root);
 	}
