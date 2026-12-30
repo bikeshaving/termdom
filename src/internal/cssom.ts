@@ -2366,35 +2366,43 @@ export function getUsedOverflow(element: Element, axis: "x" | "y"): string {
 		: overflow;
 }
 
+// What makes a box contain its fixed descendants. Every ancestor of a fixed
+// box is asked, each time its position is read.
+interface Containment {
+	// By layout or paint containment, which some displays don't have.
+	contain: boolean;
+	// By a transform, a perspective, a filter or a will-change.
+	effect: boolean;
+}
+
+const CONTAINMENT: StyleGroup<Containment> = {
+	name: "containment",
+	read: (element) => ({
+		contain: getComputedValue(element, "contain")
+			.split(" ")
+			.some((keyword) => LAYOUT_OR_PAINT_CONTAINMENT.has(keyword)),
+		effect:
+			FIXED_CONTAINING_PROPERTIES.some((property) => {
+				const value = getComputedValue(element, property);
+				return value !== "" && value !== "none";
+			}) || getComputedValue(element, "will-change").split(",").some((name) =>
+				FIXED_CONTAINING_WILL_CHANGE.has(toASCIILowercase(name.trim()))),
+	}),
+};
+
 // Whether a box is the containing block for all positioned descendants,
 // including fixed ones, even if it isn't positioned itself. Layout or paint
 // containment, a transform, a perspective, a filter, or a will-change naming
 // one of them does this (css-contain-2 §3.2 and §3.4, css-transforms-1,
 // filter-effects-1, css-will-change-1).
 export function establishesFixedContainingBlock(element: Element): boolean {
-	if (BOXLESS_DISPLAYS.has(getComputedValue(element, "display"))) {
+	const {contain, effect} = getStyleGroup(element, CONTAINMENT);
+	if (!contain && !effect) {
 		return false;
 	}
-	if (hasLayoutOrPaintContainment(element)) {
-		return true;
-	}
-	for (let index = 0; index < FIXED_CONTAINING_PROPERTIES.length; index++) {
-		const property = FIXED_CONTAINING_PROPERTIES[index];
-		const value = getComputedValue(element, property);
-		if (value !== "" && value !== "none") {
-			return true;
-		}
-	}
-	const willChange = getComputedValue(element, "will-change");
-	if (willChange === "auto") {
-		return false;
-	}
-	for (const name of willChange.split(",")) {
-		if (FIXED_CONTAINING_WILL_CHANGE.has(toASCIILowercase(name.trim()))) {
-			return true;
-		}
-	}
-	return false;
+	const display = getComputedValue(element, "display");
+	return !BOXLESS_DISPLAYS.has(display) &&
+		(effect || !UNCONTAINED_DISPLAYS.has(display));
 }
 
 // Returns the flat-tree ancestor that contains a fixed box, or null for the
