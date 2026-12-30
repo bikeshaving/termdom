@@ -321,8 +321,13 @@ test("one sheet edit over n inline buttons or spans gaining or losing a ::before
 		],
 		["<span>x</span>", "span{color:red}", "span::before{content:'a'}"],
 	] as const) {
-		const small = await time(250, markup, before, after);
-		const large = await time(1000, markup, before, after);
+		// The best of a few runs, since a busy machine slows any one of them.
+		let small = Infinity;
+		let large = Infinity;
+		for (let run = 0; run < 3; run++) {
+			small = Math.min(small, await time(250, markup, before, after));
+			large = Math.min(large, await time(1000, markup, before, after));
+		}
 		// Quadratic would be 16 times; allow linear with noise.
 		expect(large / Math.max(small, 5)).toBeLessThan(8);
 	}
