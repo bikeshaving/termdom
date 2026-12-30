@@ -3704,12 +3704,17 @@ function invalidateSubtree(
 	node: Node,
 	dirtied: Set<Element> | null = null,
 ): void {
-	invalidateSubtreeDerivation(layout, node);
+	const hasBoxes = !isNew(layout, node);
+	if (hasBoxes) {
+		invalidateSubtreeDerivation(layout, node);
+	}
 	// An inline can start or stop holding a block, which splits its line.
 	if (getNodeType(node) === node.ELEMENT_NODE && isInlineLevel(node)) {
 		invalidateLineHolder(layout, node as Element);
 	}
-	invalidateNode(layout, node, dirtied);
+	if (hasBoxes) {
+		invalidateNode(layout, node, dirtied);
+	}
 }
 
 function touch(layout: Layout, node: Node): void {
