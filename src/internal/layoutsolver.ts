@@ -2156,14 +2156,14 @@ function layoutItemForContent(
 		childHeight.mode = "definite";
 	}
 
-	if (Number.isNaN(childWidth.value) && !Number.isNaN(width)) {
+	// css-flexbox-1 §9.2.3: an item's content-based basis is its max-content
+	// size, which no size it is offered can shorten. One offered the
+	// container's size let items that may shrink inside it shrink to fit,
+	// before its own flex-shrink was asked.
+	if (Number.isNaN(childWidth.value) && !Number.isNaN(width) && !mainIsRow) {
 		childWidth.value = width;
 		childWidth.mode = "shrink-to-fit";
 	}
-	// css-flexbox-1 §9.2.3: a column item's content-based basis is its
-	// max-content height, which no height it is offered can shorten. One
-	// offered the container's height let items that may shrink inside it
-	// shrink to fit, before its own flex-shrink was asked.
 	if (Number.isNaN(childHeight.value) && !Number.isNaN(height) && mainIsRow) {
 		childHeight.value = height;
 		childHeight.mode = "shrink-to-fit";
@@ -2266,22 +2266,128 @@ function collectFlexLines(
 
 const EDGES: readonly Edge[] = ["left", "top", "right", "bottom"];
 
-// Whether an in-flow flex item's size or edges take a percentage of its
-// container's width. The 0% basis of `flex: 1` is none at any width.
-function readsOwnerWidth(item: LayoutNode, mainIsRow: boolean): boolean {
+// Whether a column's in-flow item takes a percentage of its width for its own
+// width or edges.
+function readsOwnerWidth(item: LayoutNode): boolean {
 	const {style} = item;
 	if (style.displayType === "none" || isOutOfFlowType(style.positionType)) {
 		return false;
 	}
-	const {margin, padding, flexBasis} = style;
+	const {margin, padding} = style;
 	return style.width.unit === "percent" ||
 		style.minWidth.unit === "percent" ||
 		style.maxWidth.unit === "percent" ||
-		(mainIsRow &&
-			flexBasis.unit === "percent" &&
-			(flexBasis.value !== 0 || flexBasis.math !== undefined)) ||
 		EDGES.some((edge) =>
 			margin[edge].unit === "percent" || padding[edge].unit === "percent");
+}
+
+// The content width of a row that is not given one (css-flexbox-1 §9.9.1):
+// what its items would take with nothing to fit, or where that is more than
+// the row is offered, the offer, but never less than they need.
+function getRowContentWidth(
+	node: LayoutNode,
+	innerWidth: number,
+	innerHeight: number,
+	widthSpace: AvailableSpace,
+	heightSpace: AvailableSpace,
+): number {
+	const gap = getAxisGap(node, "row");
+	const wrap = node.style.flexWrap !== "nowrap";
+	const items: LayoutNode[] = [];
+	for (const child of node.children) {
+		if (
+			child.style.displayType !== "none" &&
+			!isOutOfFlowType(child.style.positionType)
+		) {
+			resolveNodeMargins(child, NaN);
+			items.push(child);
+		}
+	}
+	const gaps = gap * Math.max(0, items.length - 1);
+	if (!isMinContent(widthSpace, innerWidth)) {
+		let most = gaps;
+		for (const child of items) {
+			computeFlexBasisForChild(
+				node,
+				child,
+				innerWidth,
+				widthSpace,
+				innerHeight,
+				heightSpace,
+				NaN,
+				innerHeight,
+			);
+			most +=
+				getRowContribution(node, child, innerHeight, heightSpace, false) +
+				getAxisMargin(child, "row", NaN);
+		}
+		if (Number.isNaN(innerWidth) || most <= innerWidth) {
+			return most;
+		}
+	}
+	let least = wrap ? 0 : gaps;
+	for (const child of items) {
+		const width =
+			getRowContribution(node, child, innerHeight, heightSpace, true) +
+			getAxisMargin(child, "row", NaN);
+		least = wrap ? Math.max(least, width) : least + width;
+	}
+	return Math.max(least, innerWidth);
+}
+
+// What an item adds to its row's min-content or max-content width: its own,
+// no more than its flex-basis if it cannot grow and no less if it cannot
+// shrink. For its max-content width its basis has been computed.
+function getRowContribution(
+	node: LayoutNode,
+	child: LayoutNode,
+	innerHeight: number,
+	heightSpace: AvailableSpace,
+	minContent: boolean,
+): number {
+	const flexBasis = resolveFlexBasis(child, "row");
+	const stated = resolveValue(flexBasis, NaN);
+	let width = resolveValue(child.style.width, NaN);
+	if (Number.isNaN(width)) {
+		if (minContent) {
+			layoutNode(
+				child,
+				0,
+				innerHeight,
+				"shrink-to-fit",
+				Number.isNaN(innerHeight) ? "indefinite" : heightSpace,
+				NaN,
+				innerHeight,
+				false,
+			);
+			width = child.result.width;
+		} else {
+			width = Number.isNaN(stated)
+				? child.result.computedFlexBasis
+				: getMaxContentMainSize(child, "row", NaN, innerHeight);
+		}
+	}
+	if (!Number.isNaN(stated)) {
+		if (resolveFlexGrow(child) === 0 && stated < width) {
+			const minimum = getAutoMinimumMainSize(
+				node,
+				child,
+				NaN,
+				innerHeight,
+				heightSpace,
+				NaN,
+				innerHeight,
+			);
+			width = Number.isNaN(minimum) ? stated : Math.max(stated, minimum);
+		}
+		if (resolveFlexShrink(child) === 0) {
+			width = Math.max(width, stated);
+		}
+	}
+	return Math.max(
+		boundAxisWithinMinMax(child, "row", width, NaN),
+		getAxisPaddingAndBorder(child, "row", NaN),
+	);
 }
 
 // An automatic minimum below the item's basis, not found yet. Being negative,
@@ -2334,6 +2440,37 @@ function layoutFlexbox(
 		? Math.max(0, availableHeight - marginColumn - paddingBorderColumn)
 		: NaN;
 
+	if (mainIsRow && widthSpace !== "definite") {
+		const width = boundAxis(
+			node,
+			"row",
+			getRowContentWidth(
+				node,
+				innerWidth,
+				innerHeight,
+				widthSpace,
+				heightSpace,
+			) + paddingBorderRow,
+			ownerWidth,
+			ownerWidth,
+		);
+		if (widthOnly && !placing) {
+			setMeasuredWidth(node, width, ownerWidth);
+			return;
+		}
+		layoutFlexbox(
+			node,
+			width + marginRow,
+			availableHeight,
+			"definite",
+			heightSpace,
+			ownerWidth,
+			ownerHeight,
+			placing,
+		);
+		return;
+	}
+
 	// The items' containing block is the container's content box
 	// (css-flexbox-1 §4), so their percentages resolve against it. While the
 	// width is being found, a percentage of it is cyclic and counts as auto
@@ -2341,7 +2478,7 @@ function layoutFlexbox(
 	// found.
 	const cyclic =
 		widthSpace !== "definite" &&
-		node.children.some((child) => readsOwnerWidth(child, mainIsRow));
+		node.children.some((child) => readsOwnerWidth(child));
 	const itemOwnerWidth = cyclic ? NaN : innerWidth;
 	const itemOwnerHeight = innerHeight;
 
@@ -2397,7 +2534,6 @@ function layoutFlexbox(
 		inFlow.sort((a, b) => a.style.order - b.style.order);
 	}
 
-	const minContent = mainIsRow && isMinContent(widthSpace, availableWidth);
 	const lines = collectFlexLines(
 		node,
 		inFlow,
@@ -2416,26 +2552,16 @@ function layoutFlexbox(
 			? Math.max(0, innerMain - lineGap)
 			: innerMain;
 
-		if (minContent) {
-			for (const child of line.items) {
-				child.result.computedFlexBasis = getMinContentContribution(
-					child,
-					itemOwnerWidth,
-					itemOwnerHeight,
-				);
-			}
-		} else {
-			resolveFlexibleLengths(
-				line,
-				node,
-				mainForItems,
-				mainSpace,
-				innerCross,
-				crossSpace,
-				itemOwnerWidth,
-				itemOwnerHeight,
-			);
-		}
+		resolveFlexibleLengths(
+			line,
+			node,
+			mainForItems,
+			mainSpace,
+			innerCross,
+			crossSpace,
+			itemOwnerWidth,
+			itemOwnerHeight,
+		);
 
 		for (let childIndex = 0; childIndex < line.items.length; childIndex++) {
 			const child = line.items[childIndex];
@@ -2743,38 +2869,6 @@ function getMaxContentMainSize(
 	return isRow(mainAxis) ? child.result.width : child.result.height;
 }
 
-// What a row's item adds to the row's min-content width (css-flexbox-1
-// §9.9.1): the width it states, or its content's. Overflow it hides lets
-// the item shrink further once the row has a width, not the row.
-function getMinContentContribution(
-	child: LayoutNode,
-	ownerWidth: number,
-	ownerHeight: number,
-): number {
-	const basis = child.result.computedFlexBasis;
-	let contribution = resolveValue(child.style.width, ownerWidth);
-	if (Number.isNaN(contribution)) {
-		layoutNode(
-			child,
-			0,
-			NaN,
-			"shrink-to-fit",
-			"indefinite",
-			ownerWidth,
-			ownerHeight,
-			false,
-		);
-		contribution = child.result.width;
-	}
-	if (resolveFlexShrink(child) === 0) {
-		contribution = Math.max(contribution, basis);
-	}
-	return Math.max(
-		boundAxisWithinMinMax(child, "row", contribution, ownerWidth),
-		getAxisPaddingAndBorder(child, "row", ownerWidth),
-	);
-}
-
 // Each line being flexed keeps its items' base sizes, targets, frozen
 // flags and clamp directions in four runs of one buffer, a buffer for each
 // depth of flex lines resolved inside one another's measuring.
@@ -2948,7 +3042,10 @@ function flexLine(
 			return;
 		}
 		for (let i = 0; i < count; i++) {
-			if (items[i].result.automaticMinimumSize === UNKNOWN_MINIMUM) {
+			if (
+				items[i].result.automaticMinimumSize === UNKNOWN_MINIMUM &&
+				resolveFlexShrink(items[i]) > 0
+			) {
 				setAutoMinimum(
 					node,
 					items[i],
@@ -3047,9 +3144,8 @@ function flexLine(
 	commitFlexTargets(items, scratch, target);
 }
 
-// Whether the item's basis is its content's width with room to spare, which is
-// never under the content's minimum. Only a line that shrinks needs that
-// minimum found.
+// Whether the item's basis is its content's width, which is never under the
+// content's minimum. Only a line that shrinks needs that minimum found.
 function startsAboveMinimum(
 	node: LayoutNode,
 	child: LayoutNode,
@@ -3059,10 +3155,7 @@ function startsAboveMinimum(
 	const mainAxis = node.style.flexDirection;
 	return isRow(mainAxis) &&
 		Number.isNaN(child.style.aspectRatio) &&
-		!hasStatedBasis(child, mainAxis, innerMain, ownerWidth) &&
-		(Number.isNaN(innerMain) ||
-			child.result.computedFlexBasis +
-				getAxisMargin(child, mainAxis, ownerWidth) < innerMain);
+		!hasStatedBasis(child, mainAxis, innerMain, ownerWidth);
 }
 
 function setAutoMinimum(
@@ -3090,8 +3183,8 @@ function setAutoMinimum(
 
 // css-flexbox-1 §4.5: min-width/height `auto` floors a flex item at
 // its min-content size, or it shrinks to nothing and its text paints
-// over its neighbour. NaN when a specified minimum wins, the item cannot
-// shrink, or it is a scroll container, whose automatic minimum is zero.
+// over its neighbour. NaN when a specified minimum wins, or it is a scroll
+// container, whose automatic minimum is zero.
 function getAutoMinimumMainSize(
 	node: LayoutNode,
 	child: LayoutNode,
@@ -3110,7 +3203,7 @@ function getAutoMinimumMainSize(
 		return NaN;
 	}
 
-	if (resolveFlexShrink(child) === 0 || child.style.scrollContainer) {
+	if (child.style.scrollContainer) {
 		return NaN;
 	}
 
