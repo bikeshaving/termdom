@@ -327,3 +327,18 @@ test("one sheet edit over n inline buttons or spans gaining or losing a ::before
 		expect(large / Math.max(small, 5)).toBeLessThan(8);
 	}
 });
+
+test("an element moved into a frame before layout gets no ::before of the outer page", async () => {
+	const {termdom, document} = await mount(
+		".x::before { content: 'outer'; }",
+		"<p id=moved>a</p><p id=kept>b</p><iframe srcdoc='<p>in</p>'></iframe>",
+	);
+	const moved = document.getElementById("moved")!;
+	moved.className = "x";
+	expect(termdom.window.getComputedStyle(moved as never).display).toBe("block");
+	document.querySelector("iframe")!.contentDocument!.body.append(moved);
+	moved.getBoundingClientRect();
+	document.getElementById("kept")!.getBoundingClientRect();
+	expect(beforeText(moved)).toBe(null);
+	termdom.dispose();
+});

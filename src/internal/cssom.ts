@@ -5430,19 +5430,25 @@ function mayHavePseudoElements(cascade: Cascade, element: Element): boolean {
 
 // Marks an element whose ::before, ::after and ::marker may have to be
 // attached, updated or removed. That is done once before the next layout,
-// however many changes reach the element until then.
+// however many changes reach the element until then. While every element is
+// due to be attached, none is marked.
 function attachPseudoElementsToElement(
 	cascade: Cascade,
 	element: Element,
 ): void {
 	dropPseudoDeclared(cascade, element);
-	(cascade.pseudoWaiting ??= new Map()).set(element, true);
+	if (!cascade.pseudoElementsPending) {
+		(cascade.pseudoWaiting ??= new Map()).set(element, true);
+	}
 }
 
 // Marks only the ::marker. A restyle that leaves ::before and ::after
 // unchanged still needs this, because the marker depends on the inherited
 // list-style-position.
 function attachMarkerToElement(cascade: Cascade, element: Element): void {
+	if (cascade.pseudoElementsPending) {
+		return;
+	}
 	const waiting = (cascade.pseudoWaiting ??= new Map());
 	if (!waiting.has(element)) {
 		waiting.set(element, false);
@@ -5458,7 +5464,12 @@ function attachWaitingPseudoElements(cascade: Cascade): void {
 	}
 	for (const [element, all] of waiting) {
 		waiting.delete(element);
-		if (!element.isConnected || !mayHavePseudoElements(cascade, element)) {
+		// It can have moved to a frame's document since it was marked.
+		if (
+			!element.isConnected ||
+			getOwnerDocument(element) !== cascade.document ||
+			!mayHavePseudoElements(cascade, element)
+		) {
 			continue;
 		}
 		if (!all) {
@@ -6347,6 +6358,13 @@ export class Cascade {
 				for (const host of this.pseudoHosts) {
 					if (!host.isConnected) {
 						this.pseudoHosts.delete(host);
+					}
+				}
+				if (this.pseudoWaiting !== null) {
+					for (const element of this.pseudoWaiting.keys()) {
+						if (!element.isConnected) {
+							this.pseudoWaiting.delete(element);
+						}
 					}
 				}
 				for (const user of this.counterUsers.keys()) {
@@ -17520,7 +17538,6 @@ export function settleBeforeLayout(document: Document): void {
 
 function attachEveryPseudoElement(cascade: Cascade): void {
 	cascade.pseudoElementsPending = false;
-	cascade.pseudoWaiting = null;
 	// Keep existing nodes instead of clearing them all. Layout keys a
 	// pseudo-element's boxes by its node, so replacing the nodes would orphan
 	// the boxes.
