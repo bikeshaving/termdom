@@ -3,6 +3,8 @@ import {
 	createStyleReadLog,
 	endStyleReads,
 	establishesFixedContainingBlock,
+	FLOATING,
+	getBoxFlag,
 	getBoxModel,
 	getCellBlockSize,
 	getCellBorderWidths,
@@ -21,6 +23,7 @@ import {
 	getUsedOverflow,
 	givesViewportOverflow,
 	hasLayoutOrPaintContainment,
+	OUT_OF_FLOW,
 	readStyleAgain,
 	replayStyleReads,
 	resolveLength,
@@ -162,7 +165,6 @@ function getPosition(element: Element): Position {
 }
 
 const POSITIONED = new Set(["relative", "absolute", "fixed", "sticky"]);
-const OUT_OF_FLOW = new Set(["absolute", "fixed"]);
 
 // For the questions a fixed box answers the same whether or not an ancestor
 // contains it, which takes a walk to tell.
@@ -180,7 +182,7 @@ function isOutOfFlow(node: Node): boolean {
 	if (getNodeType(node) !== node.ELEMENT_NODE) {
 		return false;
 	}
-	return hasPosition(node as Element, OUT_OF_FLOW);
+	return getBoxFlag(node as Element, OUT_OF_FLOW);
 }
 
 // display:contents generates no box. The UA sheet gives slots this, so
@@ -245,6 +247,57 @@ const BLOCKIFIED_TABLE_PARTS = new Set<Display>([
 	"table-cell",
 ]);
 
+// What a layout pass has worked out about the elements it meets. Styles and
+// the tree are settled before it starts, so each answer holds until it ends.
+interface PassAnswers {
+	kinds: Map<Element, number>;
+	boxParents: Map<Node, Element | null>;
+}
+
+let passAnswers: PassAnswers | null = null;
+
+// The low bits of a kind are the display's place in DISPLAY_LIST, from 1.
+const DISPLAY_BITS = 31;
+const BLOCKIFIED_READ = 32;
+const BLOCKIFIED = 64;
+const RUN_READ = 128;
+const RUN = 256;
+const DISPLAY_LIST = [...DISPLAYS] as Display[];
+const DISPLAY_PLACES = new Map(
+	DISPLAY_LIST.map((display, index) => [display, index + 1]),
+);
+
+// Answers a yes or no question once per pass. A measurement that is logging
+// the styles it reads has to read them, so it is answered afresh.
+function answerOnce(
+	element: Element,
+	read: number,
+	yes: number,
+	ask: (element: Element) => boolean,
+): boolean {
+	const kinds = passAnswers === null || getStyleReadLog() !== null
+		? null
+		: passAnswers.kinds;
+	if (kinds === null) {
+		return ask(element);
+	}
+	const kind = kinds.get(element) ?? 0;
+	if ((kind & read) !== 0) {
+		const answer = (kind & yes) !== 0;
+		if (import.meta.litest) {
+			if (answer !== ask(element)) {
+				throw createInvariantError(
+					`A pass's answer changed at ${getElementLabel(element)}`,
+				);
+			}
+		}
+		return answer;
+	}
+	const answer = ask(element);
+	kinds.set(element, (kinds.get(element) ?? 0) | read | (answer ? yes : 0));
+	return answer;
+}
+
 // display has two axes (css-display-3 §2), and blockification (§2.7) changes
 // only the OUTER one. An absolutely positioned inline-grid sits on rows of its
 // own and is still a grid inside. So the outer question (is this box on a line)
@@ -254,11 +307,39 @@ const BLOCKIFIED_TABLE_PARTS = new Set<Display>([
 // declare, before blockification, whose inner axis is the same. `none` and
 // `contents` are on neither axis and are used as declared.
 function getLayoutDisplay(element: Element): Display {
+	const kinds = passAnswers === null ? null : passAnswers.kinds;
+	if (kinds === null) {
+		return readLayoutDisplay(element);
+	}
+	const kind = kinds.get(element) ?? 0;
+	if ((kind & DISPLAY_BITS) !== 0) {
+		const answer = DISPLAY_LIST[(kind & DISPLAY_BITS) - 1];
+		if (import.meta.litest) {
+			if (answer !== readLayoutDisplay(element)) {
+				throw createInvariantError(
+					`A pass's display changed at ${getElementLabel(element)}`,
+				);
+			}
+		}
+		return answer;
+	}
+	const display = readLayoutDisplay(element);
+	// These two depend on styles a measurement logs.
+	if (!isDocumentElement(element) && !isReplacedBox(element)) {
+		kinds.set(element, kind | DISPLAY_PLACES.get(display)!);
+	}
+	return display;
+}
+
+function readLayoutDisplay(element: Element): Display {
 	// The root is on no line and in no container, so the one thing its
 	// blockification changes is its own, and layout reads it computed.
 	const value = isDocumentElement(element)
 		? getComputedValue(element, "display")
 		: getDeclaredDisplay(element);
+	if (value === "block" || value === "none" || value === "contents") {
+		return value;
+	}
 	if (value === "inline math") {
 		return "inline-block";
 	}
@@ -315,6 +396,25 @@ function isGridDisplay(display: Display): boolean {
 // generates no box, so its children belong to the nearest ancestor
 // that does (css-display-3 §2.5).
 function getBoxParentElement(node: Node): Element | null {
+	if (passAnswers === null) {
+		return findBoxParentElement(node);
+	}
+	const {boxParents} = passAnswers;
+	let parent = boxParents.get(node);
+	if (parent === undefined) {
+		parent = findBoxParentElement(node);
+		boxParents.set(node, parent);
+	} else if (import.meta.litest) {
+		if (parent !== findBoxParentElement(node)) {
+			throw createInvariantError(
+				`A pass's box parent changed at ${node.nodeName}`,
+			);
+		}
+	}
+	return parent;
+}
+
+function findBoxParentElement(node: Node): Element | null {
 	let parent = flatParentElement(node);
 	while (parent !== null && isDisplayContents(parent)) {
 		parent = flatParentElement(parent);
@@ -335,6 +435,10 @@ export function isBlockifiedInPlace(element: Element): boolean {
 
 // css-display-3 §2.7.
 function isBlockified(element: Element): boolean {
+	return answerOnce(element, BLOCKIFIED_READ, BLOCKIFIED, readBlockified);
+}
+
+function readBlockified(element: Element): boolean {
 	return isOutOfFlow(element) ||
 		hasItemParent(element) ||
 		getFloatType(element) !== "none";
@@ -344,8 +448,7 @@ function isBlockified(element: Element): boolean {
 // floats (css-flexbox-1 §3), and the root and body hold the page. The
 // flow-relative sides follow the containing block's direction.
 export function getFloatType(element: Element): FloatType {
-	const value = getComputedValue(element, "float");
-	if (value === "none" || value === "") {
+	if (!getBoxFlag(element, FLOATING)) {
 		return "none";
 	}
 	if (
@@ -360,7 +463,8 @@ export function getFloatType(element: Element): FloatType {
 	if (display === "none" || display === "contents") {
 		return "none";
 	}
-	return toPhysicalSide(element, value) === "left" ? "left" : "right";
+	const side = toPhysicalSide(element, getComputedValue(element, "float"));
+	return side === "left" ? "left" : "right";
 }
 
 function toPhysicalSide(element: Element, value: string): string {
@@ -423,6 +527,10 @@ function establishesIndependentFormattingContext(element: Element): boolean {
 // block inside it. One holding only inline content still measures as a
 // run, which is what gives a flex item its intrinsic size.
 function isMeasuredAsRun(element: Element): boolean {
+	return answerOnce(element, RUN_READ, RUN, readMeasuredAsRun);
+}
+
+function readMeasuredAsRun(element: Element): boolean {
 	if (isOutOfFlow(element) || getFloatType(element) !== "none") {
 		return false;
 	}
@@ -7440,7 +7548,13 @@ export class Layout {
 		applyRecords(this);
 		this.inPass = true;
 		try {
-			this.runLayoutPass();
+			const outer = passAnswers;
+			passAnswers = null;
+			try {
+				this.runLayoutPass();
+			} finally {
+				passAnswers = outer;
+			}
 		} finally {
 			this.inPass = false;
 			this.added = null;
@@ -7465,6 +7579,7 @@ export class Layout {
 		if (this.rootElement.ownerDocument !== null) {
 			settleBeforeLayout(this.rootElement.ownerDocument);
 		}
+		passAnswers = {kinds: new Map(), boxParents: new Map()};
 		this.pass++;
 		if (this.measuredAdvances !== this.clusterWidths.advances.size) {
 			this.measuredAdvances = this.clusterWidths.advances.size;

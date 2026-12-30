@@ -2270,11 +2270,75 @@ function readComputedValue(
 			getPseudoDeclaration(cascade, element, pseudoElement),
 		).computedValue(property);
 	}
+	return readComputedSlots(cascade, element).computedValue(property);
+}
+
+// The slots of an element's style, remembered for the next read of it.
+function readComputedSlots(
+	cascade: Cascade,
+	element: Element,
+): Slots<ComputedStyleDeclaration> {
+	if (
+		lastRead.element === element &&
+		lastRead.cache === cascade.computedStyleCache
+	) {
+		return lastRead.slots!;
+	}
 	const slots = computedSlotsFor(cascade, element);
 	lastRead.element = element;
 	lastRead.cache = cascade.computedStyleCache;
 	lastRead.slots = slots;
-	return slots.computedValue(property);
+	return slots;
+}
+
+export const OUT_OF_FLOW = 1;
+export const FLOATING = 2;
+const FLAGS_READ = 4;
+const FLAG_PROPERTIES = {[OUT_OF_FLOW]: "position", [FLOATING]: "float"};
+
+/**
+ * Whether an element's position takes it out of flow, or its float is not
+ * none. Layout asks both many times for each element.
+ */
+export function getBoxFlag(
+	element: Element,
+	flag: typeof OUT_OF_FLOW | typeof FLOATING,
+): boolean {
+	const document = getOwnerDocument(element);
+	const cascade = document ? documentCascades.get(document) : undefined;
+	if (
+		readLog !== null ||
+		cascade === undefined ||
+		cascade.activeTransitions.size > 0 ||
+		getPseudoHost(element) !== null
+	) {
+		const value = getComputedValue(element, FLAG_PROPERTIES[flag]);
+		return (toBoxFlag(value) & flag) !== 0;
+	}
+	const slots = readComputedSlots(cascade, element);
+	const values = slots.resolved;
+	if (values.boxFlags === 0) {
+		values.boxFlags =
+			FLAGS_READ |
+			toBoxFlag(slots.computedValue("position")) |
+			toBoxFlag(slots.computedValue("float"));
+	}
+	return (values.boxFlags & flag) !== 0;
+}
+
+function toBoxFlag(value: string): number {
+	switch (value) {
+		case "absolute":
+		case "fixed":
+			return OUT_OF_FLOW;
+		case "left":
+		case "right":
+		case "inline-start":
+		case "inline-end":
+			return FLOATING;
+		default:
+			return 0;
+	}
 }
 
 // Displays that can't be contained or transformed because they generate no
@@ -2692,12 +2756,15 @@ class ResolvedValues {
 	declare under: PassedToken | ResolvedValues | null;
 	// What an element with these values passes down. Null until it is asked for.
 	declare passed: PassedToken | null;
+	// The flags getBoxFlag() reads, or 0 before it has.
+	declare boxFlags: number;
 
 	constructor() {
 		this.common = NO_BITS.slice();
 		this.others = null;
 		this.custom = null;
 		this.passed = null;
+		this.boxFlags = 0;
 		this.size = 0;
 		this.groups = null;
 		this.key = null;
@@ -4344,7 +4411,7 @@ export function getDeclaredDisplay(element: Element): string {
 		return getComputedValue(element, "display");
 	}
 	if (host === null) {
-		return readDeclaredDisplay(computedSlotsFor(cascade, element));
+		return readDeclaredDisplay(readComputedSlots(cascade, element));
 	}
 	const slots = _(
 		getPseudoDeclaration(cascade, host, getPseudoName(element) as string),
