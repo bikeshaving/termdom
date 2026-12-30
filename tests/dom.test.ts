@@ -2581,3 +2581,28 @@ test("an svg's xmlns attribute in markup has no prefix", () => {
 	svg.setAttribute("xmlns", url);
 	expect(svg.attributes.length).toBe(1);
 });
+
+test("a held collection's indices and names follow each change under it", () => {
+	const {document} = new TermDOM();
+	document.body.innerHTML = "<div><p><!----></p><b id=b>b</b></div>";
+	const root = document.querySelector("div")!;
+	const all = root.getElementsByTagName("*");
+	const ids = () => Object.getOwnPropertyNames(all).sort().join(" ");
+	expect(ids()).toBe("0 1 b");
+	const first = document.createElement("i");
+	first.id = "x";
+	const p = root.querySelector("p")!;
+	p.insertBefore(first, p.firstChild);
+	expect(ids()).toBe("0 1 2 b x");
+	expect(all[1]).toBe(first);
+	const earlier = document.createElement("i");
+	earlier.id = "x";
+	root.prepend(earlier);
+	expect(ids()).toBe("0 1 2 3 b x");
+	expect(all[0]).toBe(earlier);
+	expect(all.namedItem("x")).toBe(earlier);
+	earlier.remove();
+	expect((all as unknown as Record<string, Element>).x).toBe(first);
+	p.remove();
+	expect(ids()).toBe("0 b");
+});
