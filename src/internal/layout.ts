@@ -7142,6 +7142,9 @@ function getLiveLayoutNodes(layout: Layout): LayoutNode[] {
 	return [...seen];
 }
 
+// How many mutation records wait for a layout before they are read anyway.
+const MAX_RECORDS = 1000;
+
 export class Layout {
 	// Under test: each live node's result as the last pass left it, which
 	// nothing but a pass may write.
@@ -7409,6 +7412,8 @@ export class Layout {
 			this.runLayoutPass();
 		} finally {
 			this.inPass = false;
+			this.added = null;
+			this.removed = null;
 			this.hiddenElements = null;
 			this.splitRuns = null;
 			if (import.meta.litest) {
@@ -7611,6 +7616,9 @@ export class Layout {
 		this.invalidatedNodes = new Set();
 		this.anonymousBoxes = new Map();
 		this.dirtyRunContainers = new Set();
+		this.records = null;
+		this.added = null;
+		this.removed = null;
 	}
 
 	gridTracks(element: Element, rows: boolean): number[] | null {
@@ -8309,8 +8317,15 @@ export class Layout {
 		}
 		this.overlapsStale = true;
 		const records = (this.records ??= []);
+		let assigns = false;
 		for (const record of mutations) {
 			records.push(record);
+			assigns ||= changesSlots(record);
+		}
+		// Only the last slot a node left is known, so each change of slots is
+		// read as it comes. A page nobody lays out never reads the rest.
+		if (assigns || records.length > MAX_RECORDS) {
+			applyRecords(this);
 		}
 	}
 
@@ -8854,6 +8869,7 @@ function checkLayoutCurrent(layout: Layout, read: string): void {
 		!(layout.initialBlock.stale ||
 			layout.invalidatedNodes.size > 0 ||
 			layout.dirtyRunContainers.size > 0 ||
+			layout.records !== null ||
 			layout.restyled.size > 0)
 	) {
 		return;
@@ -8862,6 +8878,7 @@ function checkLayoutCurrent(layout: Layout, read: string): void {
 		layout.initialBlock.stale ? "root" : "",
 		layout.invalidatedNodes.size > 0 ? "nodes" : "",
 		layout.dirtyRunContainers.size > 0 ? "runs" : "",
+		layout.records !== null ? "records" : "",
 		layout.restyled.size > 0 ? "restyled" : "",
 	].filter(Boolean).join(" ");
 	const trace = getLayoutTrace(layout);
@@ -10229,6 +10246,17 @@ function restyleOverlaps(layout: Layout): void {
 	}
 }
 
+// Whether the record can change which slot a node is in.
+function changesSlots(record: MutationRecord): boolean {
+	if (record.type === "attributes") {
+		return record.attributeName === "slot" || record.attributeName === "name";
+	}
+	const {target} = record;
+	return record.type === "childList" &&
+		getNodeType(target) === target.ELEMENT_NODE &&
+		getShadowRoot(target as Element) !== null;
+}
+
 // Every record's enumerations are dropped before any measure is found.
 // Finding one derives its container again, so a pass that changes many
 // children of one container would otherwise derive it once for each of them.
@@ -10250,9 +10278,22 @@ function applyRecords(layout: Layout): void {
 	}
 	const measured = new Set<Node>();
 	for (const record of records) {
-		// What changed in a new subtree is read when its boxes are built.
 		if (!isNew(layout, record.target)) {
 			invalidateForRecord(layout, record, measured);
+			continue;
+		}
+		// What changed in a new subtree is read when its boxes are built. A
+		// node laid out before and put in one may have changed while it was
+		// out of the document, where no record follows it.
+		for (const node of getAddedNodes(record)) {
+			if (
+				layout.removed?.has(node) ||
+				layout.nodeMap.has(node) ||
+				layout.boxes.has(node)
+			) {
+				invalidateSubtreeDerivation(layout, node);
+				measured.add(node);
+			}
 		}
 	}
 	const done = new Set<object>();

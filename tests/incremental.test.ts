@@ -307,3 +307,44 @@ test("a new subtree added, filled, moved into and restyled before a frame lays o
 	});
 	expect(changed).toBe(await show(null));
 });
+
+test("a node that changes hosts twice before a frame leaves its first slot", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = "<div id=a><span>CC</span></div><div id=b></div>";
+	await nextFrame(dom);
+	const {document} = dom;
+	const moved = document.querySelector("span")!;
+	for (const id of ["a", "b"]) {
+		document.getElementById(id)!.attachShadow({mode: "open"}).innerHTML =
+			"<div>[<slot></slot>]</div>";
+	}
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toContain("[CC]");
+	document.getElementById("b")!.append(moved);
+	await Promise.resolve();
+	document.body.append(moved);
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).not.toContain("[CC]");
+	dom.dispose();
+});
+
+test("a box changed while out and put in a new element is drawn as it is now", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML = "<p>top</p><div id=x>old<b>bb</b></div>";
+	await nextFrame(dom);
+	const {document} = dom;
+	const x = document.getElementById("x")!;
+	x.remove();
+	await Promise.resolve();
+	x.lastChild!.remove();
+	const wrapper = document.createElement("div");
+	document.body.append(wrapper);
+	await Promise.resolve();
+	wrapper.append(x);
+	await nextFrame(dom);
+	expect(terminal.getScreenContents()).toContain("old");
+	expect(terminal.getScreenContents()).not.toContain("bb");
+	dom.dispose();
+});
