@@ -572,10 +572,13 @@ export function queueMutationRecord(
 			}
 		}
 	}
+	const cascade = _maybe(getAttachedDocument(target))?.extra.cascade;
+	if (interested === null || !_(target).connected) {
+		cascade?.changedUnrecorded(target);
+	}
 	if (interested === null) {
 		return;
 	}
-	const cascade = _maybe(getAttachedDocument(target))?.extra.cascade;
 	const revision = cascade === undefined ? 0 : ++cascade.revision;
 	for (const [observer, mappedOldValue] of interested) {
 		const record = new MutationRecord(

@@ -3431,8 +3431,9 @@ defineSteps(ComputedStyleDeclaration, {
 	usedValue(property: string): string {
 		const slots = this;
 		const cascade = slots.cascade!;
-		const used = getUsedValues(cascade, slots);
-		const memoized = used.get(property);
+		const memoized = cascade.usedStale
+			? undefined
+			: getUsedValues(cascade, slots).get(property);
 		if (memoized !== undefined) {
 			return memoized;
 		}
@@ -3443,7 +3444,8 @@ defineSteps(ComputedStyleDeclaration, {
 			property,
 			computed,
 		);
-		used.set(property, value);
+		// Measuring can run layout, which starts a new memo.
+		getUsedValues(cascade, slots).set(property, value);
 		return value;
 	},
 
@@ -5982,6 +5984,22 @@ export class Cascade {
 	// display or its numbering attributes change.
 	listNumberings: WeakMap<Element, ListNumbering>;
 
+	// The subtrees that left the document with their styles, by their top, and
+	// what each needs to be the same to have them back. Null until one leaves.
+	departures: WeakMap<Element, Departure> | null;
+	// The revision at which what is under an element was last restyled, by that
+	// element. What had left by then missed it. Null until a subtree leaves.
+	restyledUnder: WeakMap<Element, number> | null;
+	// The rules each shadow tree had when it left.
+	departedRules: WeakMap<ShadowRoot, RootRules>;
+	// The shadow trees that came back in this batch with their styles.
+	returnedRoots: Set<ShadowRoot> | null;
+	// The document's sheets before they last changed, and the revisions of that
+	// change and the one before it.
+	earlierSheets: CSSStyleSheet[] | null;
+	sheetsChangedAt: number;
+	earlierSheetsChangedAt: number;
+
 	// The document's own sheets in order, as of the last parse, or null before
 	// the first one. A style element added since is read on the next style
 	// computation, so a sheet appended right before the first paint applies
@@ -6126,6 +6144,13 @@ export class Cascade {
 			this.replacing = 0;
 			this.placesRead = 0;
 		}
+		this.departures = null;
+		this.restyledUnder = null;
+		this.departedRules = new WeakMap();
+		this.returnedRoots = null;
+		this.earlierSheets = null;
+		this.sheetsChangedAt = 0;
+		this.earlierSheetsChangedAt = 0;
 		this.revision = 0;
 		this.changedSince = Infinity;
 		this.ruleOrders = new WeakMap();
@@ -6204,6 +6229,43 @@ export class Cascade {
 	// Called when a node joins or leaves a parent, or is assigned to a slot.
 	flatParentChanged(): void {
 		this.clearAbove = null;
+	}
+
+	/**
+	 * Notes a change the cascade gets no record of. It matters outside the
+	 * document, and in a shadow tree that is back in it but not observed again
+	 * yet.
+	 */
+	changedUnrecorded(node: Node): void {
+		if (node.isConnected) {
+			const root = node.getRootNode() as Node;
+			if (
+				!isShadowRoot(root) ||
+				isUAShadowTree(root) ||
+				this.shadowRoots.has(root)
+			) {
+				return;
+			}
+		}
+		this.changedAway(node);
+	}
+
+	/**
+	 * Notes that a subtree leaving the document, or outside it, can't keep the
+	 * styles it left with.
+	 */
+	changedAway(node: Node): void {
+		// The nearest element with a style stands for the subtree.
+		for (let at: Node | null = node; at !== null;) {
+			if (getNodeType(at) === ELEMENT_NODE) {
+				const style = this.computedStyleCache.get(at as Element);
+				if (style !== undefined) {
+					style.madeAt = Infinity;
+					return;
+				}
+			}
+			at = isShadowRoot(at) ? at.host as Element : at.parentNode;
+		}
 	}
 
 	// Called when a slot's assigned nodes change, since they now inherit
@@ -6457,6 +6519,7 @@ export class Cascade {
 					for (const element of this.pseudoWaiting.keys()) {
 						if (!element.isConnected) {
 							this.pseudoWaiting.delete(element);
+							this.changedAway(element);
 						}
 					}
 				}
@@ -6494,6 +6557,7 @@ export class Cascade {
 			this.batching = false;
 			this.answersCurrent = false;
 			this.changedSince = Infinity;
+			this.returnedRoots = null;
 		}
 		if (import.meta.litest) {
 			if (this.trace !== null) {
@@ -7144,6 +7208,7 @@ function noteButtonChildren(
 // match different ::slotted() rules. If a child is itself a slot, so may its
 // assigned nodes. Their descendants only need inherited values updated.
 function invalidateAssigned(cascade: Cascade, host: Element): void {
+	noteRestyledUnder(cascade, host);
 	for (
 		let child = host.firstElementChild;
 		child !== null;
@@ -7206,6 +7271,117 @@ function noteSlotsMoved(
 			}
 		}
 	}
+}
+
+// What a subtree left, for its styles to be kept if it comes back.
+interface Departure {
+	parent: Node;
+	revision: number;
+	// The document's sheets its styles were made under.
+	sheets: CSSStyleSheet[];
+}
+
+function noteDeparture(
+	cascade: Cascade,
+	mutation: MutationRecord,
+	element: Element,
+): void {
+	const revision = getEarliestRevision([mutation]);
+	const sheets = revision > cascade.sheetsChangedAt
+		? cascade.documentSheets
+		: revision > cascade.earlierSheetsChangedAt ? cascade.earlierSheets : null;
+	if (
+		sheets === null ||
+		revision === 0 ||
+		revision === Infinity ||
+		!cascade.computedStyleCache.has(element)
+	) {
+		cascade.departures?.delete(element);
+		return;
+	}
+	cascade.restyledUnder ??= new WeakMap();
+	(cascade.departures ??= new WeakMap()).set(element, {
+		parent: mutation.target,
+		revision,
+		sheets,
+	});
+}
+
+// Notes that what is under the element restyles, which reaches only what is in
+// the document.
+function noteRestyledUnder(cascade: Cascade, element: Element): void {
+	cascade.restyledUnder?.set(element, cascade.revision);
+}
+
+// Keeps the styles of a subtree that came back to where it was, if nothing they
+// depend on changed while it was away. `elements` are those in it, with the ones
+// in its shadow trees. Returns whether it did.
+function keepReturningStyles(
+	cascade: Cascade,
+	top: Element,
+	elements: readonly Element[],
+): boolean {
+	const departure = cascade.departures?.get(top);
+	if (departure === undefined) {
+		return false;
+	}
+	cascade.departures!.delete(top);
+	const {parent, revision, sheets} = departure;
+	const now = getDocumentStyleSheets(cascade.document);
+	if (
+		top.parentNode !== parent ||
+		// Dropped while away, for a change to the top itself.
+		!cascade.computedStyleCache.has(top) ||
+		sheets.length !== now.length ||
+		sheets.some((sheet, index) => sheet !== now[index])
+	) {
+		return false;
+	}
+	let above = flatParentElement(top);
+	if (above === null) {
+		return false;
+	}
+	for (; above !== null; above = flatParentElement(above)) {
+		if (
+			(cascade.restyledUnder!.get(above) ?? -1) >= revision ||
+			cascade.unsettled.has(above)
+		) {
+			return false;
+		}
+	}
+	for (let index = 0; index < elements.length; index++) {
+		const style = cascade.computedStyleCache.get(elements[index]);
+		if (style !== undefined && style.madeAt >= revision) {
+			return false;
+		}
+	}
+	const counted = cascade.countersCounted && !cascade.countersStale;
+	for (let index = 0; index < elements.length; index++) {
+		const each = elements[index];
+		const root = getShadowRoot(each) as ShadowRoot | null;
+		if (!cascade.computedStyleCache.has(each) || cascade.unsettled.has(each)) {
+			markStale(cascade, each);
+			attachPseudoElementsToElement(cascade, each);
+		} else {
+			if (pseudoElementCount(each) > 0) {
+				attachPseudoElementsToElement(cascade, each);
+			}
+			if (root !== null) {
+				(cascade.returnedRoots ??= new Set()).add(root);
+			}
+			if (counted) {
+				cascade.counterSets.delete(each);
+				cascade.counterEnds.delete(each);
+				noteRestyledCounters(cascade, each);
+			}
+		}
+		if (root !== null) {
+			registerConnectedShadowRoots(cascade, each);
+		}
+	}
+	// Its siblings may not be those it left.
+	invalidateSibling(cascade, top);
+	return true;
 }
 
 function handleChildListMutation(
@@ -7281,6 +7457,14 @@ function handleChildListMutation(
 					}
 				};
 				collect(element as unknown as DOMNode, false);
+				if (connected && keepReturningStyles(cascade, element, elements)) {
+					for (const each of elements) {
+						if (!inShadow.has(each) && isStyleElement(each)) {
+							noteSheetMoved(batch, each);
+						}
+					}
+					continue;
+				}
 				for (const each of elements) {
 					// A sheet inside the added subtree, such as a <style> in an added
 					// <head>, is synced like one added directly.
@@ -7304,6 +7488,7 @@ function handleChildListMutation(
 				batch.sheetsMoved = true;
 			}
 			batch.removedElements = true;
+			noteDeparture(cascade, mutation, element);
 			if (cascade.countersCounted && !cascade.countersStale) {
 				const names = getDeclaredCounters(cascade, element);
 				if (names.size > 0) {
@@ -7432,6 +7617,7 @@ function handleAttributeMutation(
 		markStale(cascade, element, notifyLayout);
 		attachPseudoElementsToElement(cascade, element);
 		if (subjects.length > 0) {
+			noteRestyledUnder(cascade, element);
 			// Walk the flat tree, because boxes follow it. A host's children there
 			// come from its shadow tree, including a form control's.
 			for (const descendant of flatDescendants(element)) {
@@ -7632,6 +7818,7 @@ function restyleAcrossTrees(
 				contextScans.add(parent);
 			}
 			if (!covered) {
+				noteRestyledUnder(cascade, parent);
 				visit(parent as unknown as ParentNode);
 			}
 		}
@@ -7666,6 +7853,7 @@ function restyleParts(cascade: Cascade, host: Element): void {
 	if (shadow === null || isUAShadowTree(shadow)) {
 		return;
 	}
+	noteRestyledUnder(cascade, host);
 	for (const part of shadow.querySelectorAll("[part]")) {
 		restyleInherited(cascade, part as unknown as Element, {soft: true});
 	}
@@ -7681,6 +7869,7 @@ function invalidateSlotted(cascade: Cascade, element: Element): void {
 	) {
 		return;
 	}
+	noteRestyledUnder(cascade, element);
 	for (const child of flatChildren(element)) {
 		if (
 			getNodeType(child as unknown as Node) === ELEMENT_NODE &&
@@ -7770,6 +7959,7 @@ function settle(cascade: Cascade, element: Element): void {
 		if (!element.isConnected) {
 			dropStyle(cascade, element, false);
 			cascade.unsettled.delete(element);
+			cascade.changedAway(element);
 		} else if (waiting.stale && !waiting.under) {
 			dropStyle(cascade, element, false);
 		} else {
@@ -8336,6 +8526,12 @@ function forgetShadowRoots(
 	}
 	const summary = cascade.summary;
 	for (const root of roots) {
+		const kept = cascade.trees.get(root)?.kept;
+		if (kept === undefined) {
+			cascade.departedRules.delete(root);
+		} else {
+			cascade.departedRules.set(root, kept);
+		}
 		cascade.rootsPending?.delete(root);
 		summary.siblingRuleIndexes.delete(root);
 		summary.scopeRules.delete(root);
@@ -8673,7 +8869,14 @@ function syncShadowRoots(
 		if (host !== null && isUnderTrees(host, trees)) {
 			continue;
 		}
+		if (
+			cascade.returnedRoots?.has(root) &&
+			cascade.departedRules.get(root) === cascade.trees.get(root)?.kept
+		) {
+			continue;
+		}
 		if (host !== null) {
+			noteRestyledUnder(cascade, host);
 			markStale(cascade, host);
 		}
 		for (const child of root.children) {
@@ -8990,6 +9193,7 @@ function restyleSubjectsUnder(
 	root: Element,
 	subjects: readonly StateAnchor[],
 ): void {
+	noteRestyledUnder(cascade, root);
 	// Subjects whose rules set inherited values. These are walked after every
 	// subject under the root has been restyled for its own rules.
 	const passing: Element[] = [];
@@ -9171,6 +9375,9 @@ function invalidateForState(
 	states: readonly string[],
 	contextScans?: Set<Element>,
 ): void {
+	if (!element.isConnected) {
+		cascade.changedAway(element);
+	}
 	// An `of S` list can test the state, so its matching siblings must be
 	// counted again.
 	cascade.filteredSiblingsForMatching = null;
@@ -11286,7 +11493,10 @@ function tickTransitions(cascade: Cascade): void {
 			cascade.activeTransitions.delete(element);
 		}
 		markStale(cascade, element);
-		if (inherited && !disconnected) {
+		if (disconnected) {
+			cascade.changedAway(element);
+		} else if (inherited) {
+			noteRestyledUnder(cascade, element);
 			for (const descendant of flatDescendants(element)) {
 				markStale(cascade, descendant, !paintOnly);
 			}
@@ -11602,6 +11812,12 @@ function findWhereRulesMatch(
 	return found;
 }
 
+function noteSheetsChange(cascade: Cascade): void {
+	cascade.earlierSheets = cascade.documentSheets;
+	cascade.earlierSheetsChangedAt = cascade.sheetsChangedAt;
+	cascade.sheetsChangedAt = cascade.revision;
+}
+
 // Parses only the sheets added since the last parse and ranks their rules by
 // sheet position. Returns false if a full parse is needed, because a sheet
 // moved, a removed one could affect ranking, or a new one declares a layer.
@@ -11613,6 +11829,7 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	}
 	if (removed.size > 0) {
 		dropDocumentSheets(cascade, removed);
+		noteSheetsChange(cascade);
 		cascade.documentSheets = cascade.documentSheets!.filter((sheet) =>
 			!removed.has(sheet));
 	}
@@ -11635,6 +11852,7 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	) {
 		return false;
 	}
+	noteSheetsChange(cascade);
 	cascade.documentSheets = sheets;
 	fileFreshDocumentRules(cascade, before);
 	return true;
@@ -11675,6 +11893,8 @@ function readAppendedRules(cascade: Cascade): boolean {
 	) {
 		return false;
 	}
+	// What is outside the document missed these.
+	cascade.departures = null;
 	fileFreshDocumentRules(cascade, before);
 	return true;
 }
@@ -12317,6 +12537,7 @@ function restyleForClassChanges(
 			continue;
 		}
 		const root = element.getRootNode();
+		noteRestyledUnder(cascade, element);
 		restyleWhereRulesMatch(
 			cascade,
 			element,
@@ -12358,6 +12579,7 @@ function restyleForClassChanges(
 			}
 			return otherwise;
 		};
+		noteRestyledUnder(cascade, element);
 		restyleWhereRulesMatch(
 			cascade,
 			element,
@@ -12428,6 +12650,7 @@ function invalidateSubtree(
 	// shadow tree was reached through its host.
 	slottedWalked = false,
 ): void {
+	noteRestyledUnder(cascade, element);
 	// A paint-only change cannot create or remove a pseudo-element, since
 	// `content` is not a paint property, so the attachment pass is skipped
 	// with layout.
@@ -12620,6 +12843,9 @@ function restyleInherited(
 	} = {},
 ): void {
 	parseStylesheetsIfStale(cascade);
+	if (under) {
+		noteRestyledUnder(cascade, element);
+	}
 	if (soft && !settling) {
 		restyleParts(cascade, element);
 	}
@@ -12683,6 +12909,9 @@ function restyleInherited(
 			cascade.unsettled.delete(element);
 			under ||= waiting.under;
 			stale = waiting.stale;
+			if (under) {
+				noteRestyledUnder(cascade, element);
+			}
 		}
 		if (soft && before !== undefined && !stale) {
 			const rules = getCascadeRules(cascade, element);

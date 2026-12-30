@@ -3471,8 +3471,12 @@ export function removeNode(node: Node, suppressObservers = false): void {
 					? (_(parent).extra.host as Element)
 					: getNodeType(parent) === ELEMENT_NODE ? (parent as Element) : null;
 				const attached = getAttachedDocument(document);
-				if (left !== null && attached !== undefined) {
-					_(attached).extra.cascade.handleFocusChange(left);
+				if (attached !== undefined) {
+					const {cascade} = _(attached).extra;
+					cascade.changedAway(active);
+					if (left !== null) {
+						cascade.handleFocusChange(left);
+					}
 				}
 				break;
 			}
@@ -5483,6 +5487,8 @@ export class Element extends Node implements globalThis.Element {
 				_(attached).extra.layout.invalidate(this);
 				invalidate(_(attached).extra.framebuffer);
 				void _(attached).extra.render();
+			} else {
+				_(attached).extra.cascade.changedAway(this);
 			}
 		}
 		return root as unknown as globalThis.ShadowRoot;
@@ -27849,7 +27855,7 @@ function releasePointerCaptureOnRemoval(document: Document, node: Node): void {
 // When the pressed or hovered element is removed, :active and :hover pass to
 // its former parent, as in browsers, since the button is still down and the
 // pointer has not moved. The parent already matched through the element, so
-// no styles change.
+// only what was removed changes styles.
 function movePointerStatesOffRemoval(
 	document: Document,
 	node: Node,
@@ -27865,6 +27871,7 @@ function movePointerStatesOffRemoval(
 			element !== undefined && isShadowIncludingInclusiveAncestor(node, element)
 		) {
 			extra[key] = heir ?? undefined;
+			_maybe(getAttachedDocument(document))?.extra.cascade.changedAway(element);
 		}
 	}
 }
