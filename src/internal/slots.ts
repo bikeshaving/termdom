@@ -77,8 +77,8 @@ class Slot extends Stamp {
 	static read(value: object): SlotRecord {
 		try {
 			return (value as Slot).#record;
-		} catch {
-			throw new TypeError("Illegal invocation");
+		} catch (cause) {
+			throw new TypeError("Illegal invocation", {cause});
 		}
 	}
 }

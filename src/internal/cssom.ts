@@ -59,6 +59,7 @@ import {
 	addElementKey,
 	addFilterKey,
 	compareRules,
+	dropFromRuleIndex,
 	EMPTY_FILTER,
 	FILTER_WORDS,
 	getAncestorBits,
@@ -2540,12 +2541,18 @@ function usesCounters(
 	block: {readonly declarations: Readonly<Record<string, string>>},
 ): boolean {
 	const {declarations} = block;
-	return Boolean(
-		declarations["counter-reset"] ||
-		declarations["counter-increment"] ||
-		declarations["counter-set"] ||
-		readsCounters(declarations.content ?? ""),
-	);
+	return setsCounter(declarations["counter-reset"]) ||
+		setsCounter(declarations["counter-increment"]) ||
+		setsCounter(declarations["counter-set"]) ||
+		readsCounters(declarations.content ?? "");
+}
+
+// An `all: revert` gives the counter properties its keyword too, which names no
+// counter.
+const COUNTERLESS = new Set(["", "initial", "revert", "revert-layer", "unset"]);
+
+function setsCounter(value: string | undefined): boolean {
+	return value !== undefined && !COUNTERLESS.has(value);
 }
 
 function readsCounters(content: string): boolean {
@@ -8348,18 +8355,42 @@ function forgetShadowRoots(
 	cascade.hasResults = null;
 }
 
-// Drops rules that no tree uses. A component can adopt a separate sheet for
-// each instance, so these would otherwise accumulate.
+// How many tokens, candidate lists and unused root rules are kept when a
+// shadow tree leaves.
+const KEPT_TOKENS = 1024;
+const KEPT_CANDIDATE_LISTS = 2048;
+const KEPT_ROOT_RULES = 64;
+
+// Drops the shared tables after rules are dropped, once there are many. Their
+// keys hold the ids of the rules, and tables a token reaches outlive the
+// elements that filled them. A few are kept for elements that come back.
+function trimSharedTables(cascade: Cascade): void {
+	if (cascade.passedTokens.size > KEPT_TOKENS) {
+		cascade.sharedRoot = new Map();
+		cascade.passedTokens = new Map();
+	}
+}
+
+// Drops rules that no tree uses, once there are many. A component can adopt a
+// separate sheet for each instance, so these would otherwise accumulate. A few
+// are kept for components that come back.
 function dropUnusedRootRules(cascade: Cascade): void {
 	const used = new Set<RootRules | undefined>();
 	for (const tree of cascade.trees.values()) {
 		used.add(tree.kept);
 	}
 	const {rootRules, sheetRules} = cascade.summary;
+	const unused: string[] = [];
 	for (const [key, kept] of rootRules) {
 		if (!used.has(kept)) {
-			rootRules.delete(key);
+			unused.push(key);
 		}
+	}
+	if (unused.length <= KEPT_ROOT_RULES) {
+		return;
+	}
+	for (const key of unused) {
+		rootRules.delete(key);
 	}
 	const sheets = getTreeSheets(cascade);
 	for (const [key, sheet] of sheetRules) {
@@ -8580,10 +8611,6 @@ function syncPendingRoots(cascade: Cascade): void {
 	}
 }
 
-// How many tokens and candidate lists are kept when a shadow tree leaves.
-const KEPT_TOKENS = 1024;
-const KEPT_CANDIDATE_LISTS = 1024;
-
 // The roots' sheets are read again, and their rules filed among the rest
 // in one merge.
 function syncShadowRoots(
@@ -8606,12 +8633,7 @@ function syncShadowRoots(
 	}
 	if (dropped.size > 0) {
 		dropScopedRules(cascade, dropped);
-		// The shared tables' keys hold the ids of the rules dropped above,
-		// and tables a token reaches outlive the elements that filled them.
-		// A few are kept for elements that come back.
-		if (cascade.passedTokens.size > KEPT_TOKENS) {
-			cascade.passedTokens = new Map();
-		}
+		trimSharedTables(cascade);
 	}
 	const read: ShadowRoot[] = [];
 	const fresh: TreeRules[] = [];
@@ -11471,7 +11493,18 @@ function dropDocumentSheets(
 	// Matches must be found while the rules are still filed, but restyled after
 	// they are gone, since attaching pseudo-elements reads the element's style.
 	const found = findWhereRulesMatch(cascade, dropped);
-	cascade.parsedRules = cascade.parsedRules.filter((rule) => !from(rule));
+	const kept = cascade.parsedRules.filter((rule) => !from(rule));
+	const index = cascade.ruleIndex;
+	if (
+		index !== null &&
+		index.rules === cascade.parsedRules &&
+		index.length === cascade.parsedRules.length
+	) {
+		dropFromRuleIndex(index, kept, new Set(dropped));
+	} else {
+		cascade.ruleIndex = null;
+	}
+	cascade.parsedRules = kept;
 	for (const [type, rules] of cascade.pseudoRulesByType) {
 		const kept = rules.filter((rule) => !from(rule));
 		if (kept.length === 0) {
@@ -11480,9 +11513,7 @@ function dropDocumentSheets(
 			cascade.pseudoRulesByType.set(type, kept);
 		}
 	}
-	cascade.ruleIndex = null;
-	cascade.sharedRoot = new Map();
-	cascade.passedTokens = new Map();
+	trimSharedTables(cascade);
 	cascade.pseudoSubjectTags = undefined;
 	cascade.hasResults = null;
 	// Recompute whether hover needs tracking. Other flags set by a dropped rule
@@ -11660,8 +11691,6 @@ function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 	} else {
 		fileFreshRules(cascade, before, compare);
 	}
-	cascade.sharedRoot = new Map();
-	cascade.passedTokens = new Map();
 	cascade.pseudoSubjectTags = undefined;
 	restyleForFreshRules(cascade, fresh);
 }
