@@ -6759,15 +6759,7 @@ function invalidateHasAnchors(
 		named === null ||
 		changesHasAnswer(record, named),
 	);
-	const added = mutations.some((record) => record.type === "attributes")
-		? null
-		: mutations.flatMap((record) => getAddedNodes(record)).filter((node) =>
-			getNodeType(node) === ELEMENT_NODE);
-	const walk = createHasAnchorWalk(
-		cascade,
-		batch,
-		added as unknown as DOMElement[] | null,
-	);
+	const walk = createHasAnchorWalk(cascade, batch, getTouched(mutations));
 	if (walk === null) {
 		return;
 	}
@@ -6811,6 +6803,32 @@ function invalidateHasAnchors(
 			}
 		}
 	}
+}
+
+// The elements that were added or whose attributes changed, without those
+// under another.
+function getTouched(records: MutationRecord[]): DOMElement[] {
+	const touched = new Set<Node>();
+	for (const record of records) {
+		if (record.type === "attributes") {
+			touched.add(record.target);
+		}
+		for (const node of getAddedNodes(record)) {
+			if (getNodeType(node) === ELEMENT_NODE) {
+				touched.add(node);
+			}
+		}
+	}
+	return [...touched].filter((node) => {
+		for (
+			let above = node.parentNode; above !== null; above = above.parentNode
+		) {
+			if (touched.has(above)) {
+				return false;
+			}
+		}
+		return true;
+	}) as unknown as DOMElement[];
 }
 
 // The classes and attributes named by compounds that contain a :has(), both
@@ -6887,7 +6905,7 @@ interface HasAnchorWalk {
 function createHasAnchorWalk(
 	cascade: Cascade,
 	batch: MutationBatch,
-	added: readonly DOMElement[] | null,
+	touched: readonly DOMElement[] | null,
 ): HasAnchorWalk | null {
 	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
 		return null;
@@ -6915,7 +6933,7 @@ function createHasAnchorWalk(
 			return;
 		}
 		anchors.add(element);
-		if (hasAnswersChanged(cascade, element, added)) {
+		if (hasAnswersChanged(cascade, element, touched)) {
 			// The rules' candidates are read by the classes elements had before,
 			// which quirks mode folds.
 			if (
@@ -8166,7 +8184,7 @@ function answersOtherwise(
 	cascade: Cascade,
 	element: Element,
 	of: "has" | "heads",
-	added: readonly DOMElement[] | null = null,
+	touched: readonly DOMElement[] | null = null,
 ): boolean {
 	return answersChanged(
 		element as unknown as DOMElement,
@@ -8178,7 +8196,7 @@ function answersOtherwise(
 			siblings: (cascade.siblingIndexesForMatching ??= new WeakMap()),
 			filteredSiblings: (cascade.filteredSiblingsForMatching ??= new WeakMap()),
 		},
-		added,
+		touched,
 	);
 }
 
@@ -8192,7 +8210,7 @@ function holdsUntestableHas(cascade: Cascade, element: Element): boolean {
 function hasAnswersChanged(
 	cascade: Cascade,
 	element: Element,
-	added: readonly DOMElement[] | null,
+	touched: readonly DOMElement[] | null,
 ): boolean {
 	if (holdsUntestableHas(cascade, element)) {
 		return true;
@@ -8202,7 +8220,7 @@ function hasAnswersChanged(
 			cascade.trace.asked.set(element, ++cascade.trace.clock);
 		}
 	}
-	return answersOtherwise(cascade, element, "has", added);
+	return answersOtherwise(cascade, element, "has", touched);
 }
 
 // Removes the roots' rules and summaries without a full parse, which would
