@@ -10278,7 +10278,8 @@ function applyRecords(layout: Layout): void {
 	}
 	const measured = new Set<Node>();
 	for (const record of records) {
-		if (!isNew(layout, record.target)) {
+		// A new node's change of slot changes the boxes of slots that aren't new.
+		if (changesSlots(record) || !isNew(layout, record.target)) {
 			invalidateForRecord(layout, record, measured);
 			continue;
 		}
