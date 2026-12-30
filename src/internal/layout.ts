@@ -3518,19 +3518,17 @@ function syncIndependentFormattingContext(
 	if (!needsContextRoot(element)) {
 		if (box.independentFormattingContext) {
 			dropIndependentFormattingContext(box);
-			invalidateOutOfFlowDescendants(layout, element);
+			hangOutOfFlowDescendants(layout, element);
 		}
 		return;
 	}
 
 	let root = box.independentFormattingContext;
+	const isNew = root === null;
 	if (!root) {
 		root = new LayoutNode(layout.cachePool);
 		box.independentFormattingContext = root;
 		contextHosts.set(root, element);
-		// What it holds moves under another root, so an out-of-flow box among
-		// it may no longer reach its containing block from where it hangs.
-		invalidateOutOfFlowDescendants(layout, element);
 		// A change inside, a restyle no run records, leaves the box's
 		// measure answering with the old size unless the box hears of it.
 		root.onStale = () => {
@@ -3551,6 +3549,9 @@ function syncIndependentFormattingContext(
 		} else if (getNodeType(child) === child.TEXT_NODE) {
 			addNode(layout, child, root);
 		}
+	}
+	if (isNew) {
+		hangOutOfFlowDescendants(layout, element);
 	}
 
 	// The measure laying this root out may be running right now. Its boxes
@@ -10872,6 +10873,20 @@ function getElementPlacementKind(
 		: isOutOfFlow(element)
 		? "out of flow"
 		: getComputedValue(element, "float") !== "none" ? "float" : "block";
+}
+
+// What an element holds has moved under another root, so an out-of-flow box
+// among it may have to hang from another node. The box itself is as it was.
+function hangOutOfFlowDescendants(layout: Layout, element: Element): void {
+	for (const child of flatChildren(element)) {
+		if (getNodeType(child) !== child.ELEMENT_NODE) {
+			continue;
+		}
+		if (layout.nodeMap.has(child) && isOutOfFlow(child)) {
+			addNode(layout, child);
+		}
+		hangOutOfFlowDescendants(layout, child as Element);
+	}
 }
 
 // The box an out-of-flow descendant hangs from, and for a fixed one its
