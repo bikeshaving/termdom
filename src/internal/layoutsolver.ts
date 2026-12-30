@@ -2047,6 +2047,19 @@ function layoutEmptyContainer(
 	setMeasuredSize(node, width, height, ownerWidth, ownerHeight);
 }
 
+// Whether an item's basis is its flex-basis, not its size or its content.
+function hasStatedBasis(
+	child: LayoutNode,
+	mainAxis: FlexDirection,
+	innerMain: number,
+	mainOwnerSize: number,
+): boolean {
+	return !Number.isNaN(innerMain) &&
+		!Number.isNaN(
+			resolveValue(resolveFlexBasis(child, mainAxis), mainOwnerSize),
+		);
+}
+
 // css-flexbox-1 §9.2.
 function computeFlexBasisForChild(
 	node: LayoutNode,
@@ -2073,7 +2086,7 @@ function computeFlexBasisForChild(
 		ownerHeight,
 	);
 
-	if (!Number.isNaN(resolvedBasis) && !Number.isNaN(mainAxisSize)) {
+	if (hasStatedBasis(child, mainAxis, mainAxisSize, mainAxisOwnerSize)) {
 		child.result.computedFlexBasis = Math.max(
 			resolvedBasis,
 			getAxisPaddingAndBorder(child, mainAxis, ownerWidth),
@@ -2324,17 +2337,6 @@ function layoutFlexbox(
 			continue;
 		}
 
-		// Before the basis, because this lays the child out and would clobber a
-		// basis computed first.
-		child.result.automaticMinimumSize = getAutoMinimumMainSize(
-			node,
-			child,
-			innerCross,
-			crossSpace,
-			itemOwnerWidth,
-			itemOwnerHeight,
-		);
-
 		computeFlexBasisForChild(
 			node,
 			child,
@@ -2345,6 +2347,18 @@ function layoutFlexbox(
 			itemOwnerWidth,
 			itemOwnerHeight,
 		);
+		// Finding the minimum lays the child out, which clobbers its basis.
+		const basis = child.result.computedFlexBasis;
+		child.result.automaticMinimumSize = getAutoMinimumMainSize(
+			node,
+			child,
+			innerMain,
+			innerCross,
+			crossSpace,
+			itemOwnerWidth,
+			itemOwnerHeight,
+		);
+		child.result.computedFlexBasis = basis;
 		inFlow.push(child);
 	}
 
@@ -2977,6 +2991,7 @@ function flexLine(
 function getAutoMinimumMainSize(
 	node: LayoutNode,
 	child: LayoutNode,
+	innerMain: number,
 	innerCross: number,
 	crossSpace: AvailableSpace,
 	ownerWidth: number,
@@ -2993,6 +3008,22 @@ function getAutoMinimumMainSize(
 
 	if (resolveFlexShrink(child) === 0 || child.style.scrollContainer) {
 		return NaN;
+	}
+
+	// A column item's min-content height is its content's height at the width
+	// it takes, which is its basis when nothing else sets one. The space
+	// across the column is not that width: the item can be wider or narrower.
+	const max = resolveValue(
+		mainIsRow ? child.style.maxWidth : child.style.maxHeight,
+		mainOwnerSize,
+	);
+	if (
+		!mainIsRow &&
+		!hasStatedBasis(child, mainAxis, innerMain, mainOwnerSize) &&
+		!isStyleDimensionDefined(child, "column", ownerHeight)
+	) {
+		const basis = child.result.computedFlexBasis;
+		return Number.isNaN(max) ? basis : Math.min(basis, max);
 	}
 
 	// The cross axis keeps its real size. A column item's min-content
@@ -3023,8 +3054,6 @@ function getAutoMinimumMainSize(
 		floor = Math.min(floor, specified);
 	}
 
-	const maxSize = mainIsRow ? child.style.maxWidth : child.style.maxHeight;
-	const max = resolveValue(maxSize, mainOwnerSize);
 	if (!Number.isNaN(max)) {
 		floor = Math.min(floor, max);
 	}
