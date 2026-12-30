@@ -133,6 +133,7 @@ import {
 	getNodeType,
 	getOwnerDocument,
 	isMathRoot,
+	isShadowRoot,
 } from "./tree.ts";
 import {getCellSize, pxFromCells, UNIT_CELL} from "./units.ts";
 
@@ -2079,7 +2080,7 @@ function styleNode(
 	const wasHidden = layoutNode.style.displayType === "none";
 	styleLayoutNode(element, layoutNode, layout.positionedElements, layout.pass);
 	if (getBoxModel(element).overlapMargins) {
-		layout.overlapElements.add(element);
+		layout.overlapElements.set(element, null);
 	} else {
 		layout.overlapElements.delete(element);
 	}
@@ -7199,8 +7200,11 @@ export class Layout {
 
 	// The elements whose margins depend on the boxes around them, and
 	// whether any box has changed since they were last read.
-	overlapElements: Set<Element>;
-	overlapsStale: boolean;
+	// The elements whose margins depend on the borders around them, each with
+	// the outermost box its margins read, or null where that is not known.
+	overlapElements: Map<Element, Element | null>;
+	// What changed since those were last read.
+	overlapChanges: Set<Node> | null;
 
 	// The terminal reorders bidirectional text itself (negotiateBidi), so
 	// lines stay logical. One reordering is correct and two is backwards
@@ -7335,8 +7339,8 @@ export class Layout {
 		this.stickyRows = new Map();
 		this.selectionRows = null;
 		this.positionedElements = new Set<Element>();
-		this.overlapElements = new Set<Element>();
-		this.overlapsStale = false;
+		this.overlapElements = new Map<Element, Element | null>();
+		this.overlapChanges = null;
 		this.terminalReordersText = false;
 		this.rectTextIndices =
 			new WeakMap<object, Map<Node, TextFragmentEntry[]>>();
@@ -7630,6 +7634,7 @@ export class Layout {
 		this.records = null;
 		this.slotted = null;
 		this.unslotted = null;
+		this.overlapChanges = null;
 		this.added = null;
 	}
 
@@ -8327,10 +8332,10 @@ export class Layout {
 				);
 			}
 		}
-		this.overlapsStale = true;
 		const records = (this.records ??= []);
 		for (const record of mutations) {
 			records.push(record);
+			this.noteOverlapChange(record.target);
 		}
 		if (records.length > MAX_RECORDS) {
 			applyRecords(this);
@@ -8344,6 +8349,7 @@ export class Layout {
 		}
 		const slotted = (this.slotted ??= new Map());
 		slotted.set(slot, slotted.get(slot) ?? false);
+		this.noteOverlapChange(slot);
 		for (const node of moved) {
 			slotted.set(node, true);
 		}
@@ -8369,7 +8375,13 @@ export class Layout {
 			noteLayoutChange(this, "style");
 		}
 		this.restyled.add(element);
-		this.overlapsStale = true;
+		this.noteOverlapChange(element);
+	}
+
+	noteOverlapChange(node: Node): void {
+		if (this.overlapElements.size > 0) {
+			(this.overlapChanges ??= new Set()).add(node);
+		}
 	}
 
 	// A chain reaching a fixed box puts the geometry in viewport space
@@ -10290,18 +10302,40 @@ function invalidateMeasureReaders(elements: Iterable<Element>): void {
 }
 
 // A box laid over another's border moves when that border comes or goes,
-// though its own style is as it was.
+// though its own style is as it was. Its margins read nothing outside one box
+// around it, so they stand where nothing in that box changed.
 function restyleOverlaps(layout: Layout): void {
-	if (!layout.overlapsStale) {
+	const changes = layout.overlapChanges;
+	if (changes === null) {
 		return;
 	}
-	layout.overlapsStale = false;
-	for (const element of layout.overlapElements) {
+	layout.overlapChanges = null;
+	const holders = new Set<Node>();
+	for (const change of changes) {
+		for (
+			let node: Node | null = isShadowRoot(change) ? change.host : change;
+			node !== null && !holders.has(node);
+			node = flatParentElement(node) as Node | null
+		) {
+			holders.add(node);
+		}
+	}
+	for (const [element, outermost] of layout.overlapElements) {
+		if (outermost !== null && !holders.has(outermost)) {
+			continue;
+		}
 		const layoutNode = layout.nodeMap.get(element);
 		if (layoutNode === undefined || !flatIsConnected(element)) {
 			continue;
 		}
-		const margins = getCellMargins(element);
+		// A border shared with the parent also reads the box around that.
+		const read = {levels: 2};
+		const margins = getCellMargins(element, read);
+		let box = element;
+		for (; read.levels > 0; read.levels--) {
+			box = flatParentElement(box) ?? box;
+		}
+		layout.overlapElements.set(element, box);
 		if (EDGES.some((edge) =>
 			typeof margins[edge] === "number" &&
 				margins[edge] !== layoutNode.style.margin[edge].value,
