@@ -14,6 +14,7 @@ import {
 	getFocusHolder,
 	getFocusInTreeOf,
 	getFrameOwner,
+	getHoveredElement,
 	getKeyboardActivation,
 	getKeyTarget,
 	getPointerState,
@@ -415,9 +416,9 @@ export class Input {
 	pendingWheel: WireMouse | null;
 
 	hoverElement: Element | null;
-	// The element hovered in each document the pointer is over: the one it
-	// is on, and the iframe it is in, in the document the iframe is in.
-	hoveredByDocument: Map<Document, Element>;
+	// The documents the pointer is over: the one it is on something of, and
+	// each one an iframe it is in is in.
+	hoveredDocuments: Set<Document>;
 	// Each frame's view of the input, and the one a press in a frame runs
 	// its default actions through until its last button lets go, with where
 	// the frame's coordinates start.
@@ -484,7 +485,7 @@ export class Input {
 		this.pendingProgramMotion = null;
 		this.pendingWheel = null;
 		this.hoverElement = null;
-		this.hoveredByDocument = new Map();
+		this.hoveredDocuments = new Set();
 		this.frameViews = new WeakMap();
 		this.pressView = null;
 		this.pressOffset = {left: 0, top: 0};
@@ -716,9 +717,9 @@ export function deliverPendingMouse(input: Input): void {
 		altKey,
 		ctrlKey,
 	};
+	updateHoveredDocuments(input, target);
 	if (target !== previous) {
 		input.hoverElement = target;
-		updateHoveredDocuments(input, target);
 		// Up through the frames: a frame's root is in the iframe that shows it.
 		const getChain = (element: Element | null): Element[] => {
 			const chain: Element[] = [];
@@ -847,9 +848,10 @@ function updateHoveredDocuments(input: Input, target: Element): void {
 	) {
 		next.set(node.ownerDocument as Document, node);
 	}
-	const previous = input.hoveredByDocument;
-	for (const document of new Set([...previous.keys(), ...next.keys()])) {
-		const was = previous.get(document) ?? null;
+	const documents = new Set(next.keys());
+	for (const document of new Set([...input.hoveredDocuments, ...documents])) {
+		// Removing the hovered element passed hover to its parent.
+		const was = getHoveredElement(document);
 		const now = next.get(document) ?? null;
 		if (was === now) {
 			continue;
@@ -866,7 +868,7 @@ function updateHoveredDocuments(input: Input, target: Element): void {
 			}
 		}
 	}
-	input.hoveredByDocument = next;
+	input.hoveredDocuments = documents;
 }
 
 // The window an event at `target` is made by: the one its document is
