@@ -160,7 +160,7 @@ Requests start after the script that set `src` finishes, so a listener
 added right after inserting markup still sees its images.
 
 Only a `file:` document can load `file:` URLs, whatever the policy
-says. Node's `fetch` can't read files; Bun's and Deno's can. To load
+says. Node's `fetch` can't read files; Bun's can. To load
 local files on every runtime, answer those requests in a listener.
 
 The page's `window.fetch` resolves relative URLs against the document
@@ -262,7 +262,7 @@ A cell grid is capped at 2^22 cells.
 ### Decoding
 
 Images decode one at a time on a web `Worker`, so large images don't
-stall the page. Bun and Deno have one. Node 26.9 and later have one
+stall the page. Bun has one. Node 26.9 and later have one
 behind `--experimental-web-worker`, which you can pass to `node` or set
 in `NODE_OPTIONS`.
 

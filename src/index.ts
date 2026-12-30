@@ -377,7 +377,7 @@ export interface TermDOMOptions {
 	 *   from anywhere else, such as email, must never start a program.
 	 * - `"shell"`: it runs `src` with `/bin/sh -c` in a pseudo-terminal:
 	 *   Bun's own, or on Node the node-pty package when it is installed.
-	 *   Where there is none, such as on Deno or on Windows, it fires
+	 *   Where there is none, such as on Windows, it fires
 	 *   `error`.
 	 * - `"auto"`: deprecated, the name `"shell"` had in 0.2.8. It will be
 	 *   removed in a later release.
@@ -2528,8 +2528,8 @@ function disposedError(): DOMException {
 	return new DOMException("The TermDOM has been disposed", "InvalidStateError");
 }
 
-// Names that stay the runtime's wherever it has them: its storage. Deno's,
-// and Node's given --localstorage-file, persist where the window's do not.
+// Names that stay the runtime's wherever it has them: its storage.
+// Node's given --localstorage-file persists where the window's does not.
 const RUNTIME_KEPT = new Set(["localStorage", "sessionStorage"]);
 
 // Node defines localStorage even without --localstorage-file, as
@@ -2611,8 +2611,7 @@ export function installGlobals(termDOM: TermDOM): () => void {
 			} else {
 				// What a terminal does not have, such as indexedDB, reads as
 				// undefined. Not installed, `typeof indexedDB` finds it missing,
-				// as feature detection expects, or finds the runtime's own, such
-				// as Deno's caches.
+				// as feature detection expects, or finds the runtime's own.
 				let current: unknown;
 				try {
 					current = window[name];
@@ -2653,17 +2652,6 @@ export function installGlobals(termDOM: TermDOM): () => void {
 	// The process is the page's now, so a promise it rejects with no
 	// handler is reported as a browser reports one, with unhandledrejection
 	// on the window, and the program goes on, where a runtime would end it.
-	// Deno fires its own unhandledrejection at the global, which is the
-	// window's now, before it calls the process's listeners, so a promise
-	// the window has heard about is reported without firing again.
-	const heard = new WeakSet<object>();
-	const hear = (event: Event) => {
-		const promise = (event as PromiseRejectionEvent).promise;
-		if (promise instanceof Object) {
-			heard.add(promise);
-		}
-	};
-	termDOM.window.addEventListener("unhandledrejection", hear);
 	const reasons = new WeakMap<object, unknown>();
 	const onHandled = (promise: Promise<unknown>) => {
 		dispatchAsUserAgent(
@@ -2678,28 +2666,22 @@ export function installGlobals(termDOM: TermDOM): () => void {
 	};
 	const onRejection = (reason: unknown, promise: Promise<unknown>) => {
 		reasons.set(promise, reason);
-		if (!heard.has(promise)) {
-			const event = constructInternal(() =>
-				new termDOM.window.PromiseRejectionEvent("unhandledrejection", {
-					promise,
-					reason,
-					cancelable: true,
-				}),
-			);
-			dispatchAsUserAgent(termDOM.window, event);
-			if (event.defaultPrevented) {
-				return;
-			}
+		const event = constructInternal(() =>
+			new termDOM.window.PromiseRejectionEvent("unhandledrejection", {
+				promise,
+				reason,
+				cancelable: true,
+			}),
+		);
+		dispatchAsUserAgent(termDOM.window, event);
+		if (event.defaultPrevented) {
+			return;
 		}
 		termDOMSlots.errored = true;
 		reportUncaught(termDOM, reason);
 	};
 	process.on("unhandledRejection", onRejection);
-	// Deno fires its own rejectionhandled at the global, which is the
-	// window's now, after the process hears of it.
-	if (!("Deno" in globalThis)) {
-		process.on("rejectionHandled", onHandled);
-	}
+	process.on("rejectionHandled", onHandled);
 	global[kGlobalsInstalled] = true;
 	let uninstalled = false;
 	return () => {
@@ -2709,7 +2691,6 @@ export function installGlobals(termDOM: TermDOM): () => void {
 		uninstalled = true;
 		process.removeListener("unhandledRejection", onRejection);
 		process.removeListener("rejectionHandled", onHandled);
-		termDOM.window.removeEventListener("unhandledrejection", hear);
 		// A name something else has since redefined is that code's now.
 		for (const [name, {ours, before}] of installed) {
 			const current = Object.getOwnPropertyDescriptor(globalThis, name);

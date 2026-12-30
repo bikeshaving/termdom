@@ -1246,7 +1246,7 @@ interface WebWorker {
 	terminate(): void;
 }
 
-// The runtime's own web Worker, where it has one: Bun, Deno, a browser,
+// The runtime's own web Worker, where it has one: Bun, a browser,
 // and Node from 26.9 with --experimental-web-worker. Without one, images
 // decode on this thread. It is read when this module loads, so a Worker an
 // app puts on globalThis afterward does not run TermDOM's decoder.
@@ -1288,7 +1288,6 @@ function listenTo(
 ): DecodeWorker {
 	const hear = (event: {data: unknown}) => onMessage(event.data);
 	const fail = (event: {error?: unknown; preventDefault?(): void}) => {
-		// Deno ends the program on a worker's error nothing handled.
 		event.preventDefault?.();
 		onError(event.error ?? event);
 	};

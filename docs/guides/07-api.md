@@ -340,7 +340,7 @@ Copies the window's globals onto `globalThis`, for code that reads
 Vue, Svelte, and CodeMirror.
 
 Names both the window and runtime define, such as `setTimeout`,
-`navigator`, and on Bun and Deno `addEventListener` and `alert`, point
+`navigator`, and on Bun `addEventListener` and `alert`, point
 to the window's until you uninstall. Methods are bound to the window;
 other properties read and write through to it, so `scrollY` stays
 current.
@@ -365,10 +365,10 @@ again before uninstalling throws.
 These keep the runtime's version:
 
 - `Event`, `EventTarget`, `CustomEvent`, `ErrorEvent`, and
-  `MessageEvent`. On Bun and Deno, the runtime's event targets accept
+  `MessageEvent`. On Bun, the runtime's event targets accept
   only the runtime's events, and the document accepts both.
-- `localStorage` and `sessionStorage`, if the runtime has them. Deno's,
-  and Node's with `--localstorage-file`, persist between runs. The
+- `localStorage` and `sessionStorage`, if the runtime has them. Node's
+  with `--localstorage-file` persist between runs. The
   window's are in memory only, and are installed on Bun and on Node
   without `--localstorage-file`.
 

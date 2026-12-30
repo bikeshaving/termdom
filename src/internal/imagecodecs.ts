@@ -85,7 +85,7 @@ function readUint32(bytes: Uint8Array, offset: number): number {
 	);
 }
 
-// zlib, which is what CompressionStream calls "deflate". Node, Bun, Deno
+// zlib, which is what CompressionStream calls "deflate". Node, Bun
 // and browsers all have it, and nothing else here needs a platform API.
 // Reading stops at `limit` bytes: deflate shrinks a run of zeros a
 // thousandfold, so what a stream would inflate to is no bound at all.

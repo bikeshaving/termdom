@@ -104,16 +104,12 @@ const isTrustedProperty: PropertyDescriptor = {
 
 export const RuntimeEvent = globalThis.Event;
 
-function probeRuntimeEvent(
-	Runtime: typeof globalThis.Event,
-	writableTag: boolean,
-): object | null {
+function probeRuntimeEvent(Runtime: typeof globalThis.Event): object | null {
 	class Probe extends Runtime {}
 
 	Object.defineProperty(Probe.prototype, Symbol.toStringTag, {
 		value: "Probe",
 		configurable: true,
-		writable: writableTag,
 	});
 	try {
 		return new Probe("probe");
@@ -124,13 +120,6 @@ function probeRuntimeEvent(
 		throw error;
 	}
 }
-
-// Whether the runtime's Event constructor writes a toStringTag onto each
-// event, as Deno's does. That fails if a subclass's prototype has a read-only
-// toStringTag.
-const runtimeTagsEvents =
-	probeRuntimeEvent(RuntimeEvent, false) === null &&
-	probeRuntimeEvent(RuntimeEvent, true) !== null;
 
 // How this DOM's events relate to the runtime's Event class. "construct":
 // events are built by the runtime's constructor, so its dispatchEvent accepts
@@ -145,7 +134,7 @@ function getRuntimeEventSupport(
 	if (Runtime === undefined) {
 		return "none";
 	}
-	const probe = probeRuntimeEvent(Runtime, runtimeTagsEvents);
+	const probe = probeRuntimeEvent(Runtime);
 	if (probe === null) {
 		return "chain";
 	}
@@ -224,31 +213,6 @@ function skipsRuntimeEvent(): boolean {
 	return runtimeEventSupport === "untrusted" && isInternalConstruction();
 }
 
-const writableTagTypes = new WeakSet<object>();
-
-function makeEventTagsWritable(type: object): void {
-	if (writableTagTypes.has(type)) {
-		return;
-	}
-	writableTagTypes.add(type);
-	for (
-		let prototype = (type as {prototype: object}).prototype;
-		prototype !== RuntimeEvent.prototype;
-		prototype = Object.getPrototypeOf(prototype) as object
-	) {
-		const tag = Object.getOwnPropertyDescriptor(prototype, Symbol.toStringTag);
-		if (tag !== undefined && tag.writable === false) {
-			Object.defineProperty(prototype, Symbol.toStringTag, {writable: true});
-		}
-	}
-}
-
-function prepareEventType(type: object): void {
-	if (runtimeTagsEvents) {
-		makeEventTagsWritable(type);
-	}
-}
-
 function createSkippedEvent<T>(
 	type: {prototype: object},
 	init: ConvertedEventInit,
@@ -275,11 +239,6 @@ function startEvent(
 	init: ConvertedEventInit,
 	runtime: boolean,
 ): void {
-	if (runtime && runtimeTagsEvents) {
-		(event as {[Symbol.toStringTag]: string})[Symbol.toStringTag] = (
-			type as {prototype: {[Symbol.toStringTag]: string}}
-		).prototype[Symbol.toStringTag];
-	}
 	seal(event, type as typeof Event, Event);
 	const slots = _(event as Event);
 	slots.state = new EventState(runtime);
@@ -327,7 +286,6 @@ export class Event extends EventBase {
 	static readonly BUBBLING_PHASE = BUBBLING_PHASE;
 	constructor(type: string, eventInitDict: EventInit = {}) {
 		const init = convertEventInit(arguments.length, type, eventInitDict);
-		prepareEventType(new.target);
 		if (skipsRuntimeEvent()) {
 			return createSkippedEvent(new.target, init);
 		}
@@ -480,10 +438,9 @@ function getEventBase(Runtime: object | undefined): typeof Event {
 		: Event;
 }
 
-// Whether the runtime's class stores state in own properties of the event, as
-// Deno's MessageEvent does for data and origin. Its constructor would then
-// throw when writing over the accessors defined here. In browsers, only
-// isTrusted is an own property.
+// Whether the runtime's class stores state in own properties of the event.
+// Its constructor would then throw when writing over the accessors defined
+// here. In browsers, only isTrusted is an own property.
 function keepsOwnFields(base: typeof globalThis.Event): boolean {
 	try {
 		return Object.getOwnPropertyNames(new base("probe"))
@@ -589,7 +546,6 @@ export class CustomEvent<T = any>
 	implements globalThis.CustomEvent<T> {
 	constructor(type: string, eventInitDict: CustomEventInit<T> = {}) {
 		const converted = convertEventInit(arguments.length, type, eventInitDict);
-		prepareEventType(new.target);
 		let event: this;
 		if (skipsRuntimeEvent()) {
 			event = createSkippedEvent(new.target, converted);
@@ -1032,7 +988,6 @@ export interface ErrorEvent {
 export class ErrorEvent extends Event {
 	constructor(type: string, eventInitDict: ErrorEventInit = {}) {
 		const converted = convertEventInit(arguments.length, type, eventInitDict);
-		prepareEventType(new.target);
 		let event: this;
 		if (skipsRuntimeEvent()) {
 			event = createSkippedEvent(new.target, converted);
@@ -1121,7 +1076,6 @@ export interface MessageEvent<T = any> {
 export class MessageEvent<T = any> extends Event {
 	constructor(type: string, eventInitDict: MessageEventInit<T> = {}) {
 		const converted = convertEventInit(arguments.length, type, eventInitDict);
-		prepareEventType(new.target);
 		let event: this;
 		if (skipsRuntimeEvent()) {
 			event = createSkippedEvent(new.target, converted);

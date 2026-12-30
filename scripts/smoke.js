@@ -3,7 +3,7 @@
  * and checks the result.
  *
  * termdom is developed under Bun, where Bun.stringWidth does the width
- * work. On Node and Deno that falls back to the pure-JS implementations in
+ * work. On Node that falls back to the pure-JS implementations in
  * src/internal/runtime.ts, and nothing in `bun test` ever executes that
  * path -- so a regression there is invisible to the entire suite and
  * misrenders text on every runtime except the one we develop on.
@@ -13,13 +13,10 @@
  * position), colors via the ANSI a render emits to a fake process.
  *
  *   bun run build && node scripts/smoke.mjs
- *   bun run build && deno run -A --node-modules-dir=manual scripts/smoke.mjs
  */
 import {TermDOM, transportFromProcess} from "../dist/index.js";
 
-const runtime = typeof Deno !== "undefined"
-	? "Deno"
-	: typeof Bun !== "undefined" ? "Bun" : "Node";
+const runtime = typeof Bun !== "undefined" ? "Bun" : "Node";
 const failures = [];
 
 function check(label, actual, expected) {

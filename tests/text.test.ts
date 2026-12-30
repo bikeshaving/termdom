@@ -55,7 +55,7 @@ describe("getStringWidth matches the recorded oracle", () => {
 	// The -1 runs are the sweep's exclusions, and the fixture is the only
 	// authority on them: re-deriving them here would ask the running engine
 	// for \p{Cn}, whose table moves with the engine's Unicode version, so
-	// the same fixture would cover different codepoints on node and deno.
+	// the same fixture would cover different codepoints on node and bun.
 	test("every codepoint in the BMP and astral planes", () => {
 		const widths: number[] = [];
 		for (const run of requireSweep(oracleFixture.planes, "planes").split(" ")) {

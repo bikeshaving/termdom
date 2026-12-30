@@ -6,7 +6,7 @@ import {
 import {convertArabic} from "./arabicshaper.ts";
 import {getEmbeddingLevels, getReorderedString} from "./bidi.ts";
 
-// Bun has a native getStringWidth. Node and Deno use the fallback.
+// Bun has a native getStringWidth. Node uses the fallback.
 const bun = globalThis.Bun;
 
 const copiedCodes = new Uint16Array(4096);
@@ -222,7 +222,7 @@ export function getStringWidth(str: string): number {
 }
 
 // Must agree with Bun.stringWidth wherever Bun is still consulted, or
-// text misrenders on Node and Deno only.
+// text misrenders on Node only.
 function getStringWidthFallback(str: string): number {
 	let width = 0;
 	for (const {segment} of graphemeSegmenter.segment(str)) {

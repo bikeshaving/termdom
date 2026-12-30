@@ -548,7 +548,7 @@ function getEffectiveDirective(
 	policy: ContentSecurityPolicy,
 	destination: RequestDestination,
 ): string | null {
-	// Deno's Request has no destination, which is a fetch()'s, "".
+	// A Request without a destination is a fetch()'s, "".
 	const directive = FETCH_DIRECTIVES[destination ?? ""];
 	if (directive !== undefined && policy.directives.has(directive)) {
 		return directive;

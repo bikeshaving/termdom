@@ -111,7 +111,7 @@ browser at [termdom.org/examples](https://termdom.org/examples/).
 
 ## Runtimes
 
-Node, Bun, and Deno. There are no native dependencies, so
+Node and Bun. There are no native dependencies, so
 `bun build --compile` works.
 
 ## Compatibility

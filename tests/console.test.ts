@@ -47,12 +47,12 @@ interface NodePTY {
 	): PTY;
 }
 
-const globals = globalThis as {Bun?: unknown; Deno?: unknown};
+const globals = globalThis as {Bun?: unknown};
 
 let loadError: unknown = null;
 
 function loadNodePTY(): NodePTY | null {
-	if (globals.Bun !== undefined || globals.Deno !== undefined) {
+	if (globals.Bun !== undefined) {
 		return null;
 	}
 	// Resolved from this file, since the test runs as a bundle somewhere

@@ -49,7 +49,7 @@ export async function mountAndRemove(
 }
 
 // Measured from after a warm-up: the first rounds fill caches and compile
-// code, which Deno counts as some megabytes of heap that then stay level.
+// code, which can count as some megabytes of heap that then stay level.
 export const WARM_UP = 10;
 
 // Each leak these tests were written for held at least 17 MB over 80
@@ -60,7 +60,7 @@ export const MB = 12;
 // Without a leak the heap still swings by several megabytes: the tables
 // behind the engine's per-element WeakMaps shrink only some collections
 // after their elements go, and compiled code comes and goes. One reading
-// caught at the top of a swing read as 15 MB held on Deno and Node 20. A
+// caught at the top of a swing read as 15 MB held on Node 20. A
 // leak only grows, so what is held after the churn is the lowest of
 // readings a few rounds apart.
 const SETTLE_ROUNDS = 5;

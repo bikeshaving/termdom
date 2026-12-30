@@ -3224,8 +3224,7 @@ function installCursorRestoreOnExit(): void {
 	exitHookInstalled = true;
 	process.on("exit", restoreEngagedProcesses);
 	// An exception nothing handles ends the process. Bun prints it before
-	// the exit hook runs, and Deno runs none, so the restore goes first
-	// here, or the error is printed on the alternate screen and lost with
+	// the exit hook runs, so the restore goes first here, or the error is printed on the alternate screen and lost with
 	// it. Only watching, this changes nothing about whether the process
 	// dies.
 	process.on("uncaughtExceptionMonitor", () => {

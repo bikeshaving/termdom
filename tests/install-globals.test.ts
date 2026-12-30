@@ -280,13 +280,6 @@ test("while installed, a rejection handled late fires rejectionhandled on the wi
 	const term = new TermDOM();
 	const listeners = process.listenerCount("rejectionHandled");
 	const uninstall = installGlobals(term);
-	// Deno fires its own at the global, which is the window's.
-	if ("Deno" in globalThis) {
-		expect(process.listenerCount("rejectionHandled")).toBe(listeners);
-		uninstall();
-		term.dispose();
-		return;
-	}
 	expect(process.listenerCount("rejectionHandled")).toBe(listeners + 1);
 	const heard: PromiseRejectionEvent[] = [];
 	const listener = (event: Event) => {

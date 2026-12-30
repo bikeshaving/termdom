@@ -115,24 +115,6 @@ jobs:
       - name: Test on Bun
         run: bun node_modules/@b9g/libuild/cli.js test -p bun --timeout 180000
 
-  deno:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - run: bun install --frozen-lockfile
-
-      - name: Test on Deno
-        run: npx libuild test -p deno --timeout 180000
-
   # src/generated/ has one author per file: its generator. This job reruns
   # the hermetic generators and fails on any drift -- a hand edit to a
   # generated file, or a generator change without its regenerated output.
@@ -164,7 +146,7 @@ jobs:
   # termdom is developed under Bun, so nothing in `bun test` ever executes the
   # pure-JS fallbacks in src/runtime.ts. A regression there is invisible to the
   # whole suite and misrenders text on every runtime except the one we develop
-  # on. These jobs render a document with the compiled library and check it.
+  # on. This job renders a document with the compiled library and checks it.
   smoke:
     runs-on: ubuntu-latest
     steps:
@@ -185,10 +167,3 @@ jobs:
 
       - name: Smoke test on Node
         run: node scripts/smoke.js
-
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - name: Smoke test on Deno
-        run: deno run -A --node-modules-dir=manual scripts/smoke.js

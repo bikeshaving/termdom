@@ -297,9 +297,6 @@ export function findSpawner(): PTYSpawner | null {
 	if (bun !== undefined && typeof bun.spawn === "function") {
 		return createBunSpawner(bun);
 	}
-	if ("Deno" in globalThis) {
-		return null;
-	}
 	const nodePTY = loadNodePTY();
 	return nodePTY === null ? null : createNodePTYSpawner(nodePTY);
 }

@@ -2,7 +2,7 @@
  * Realms for frames. A browser gives each frame a JavaScript realm of
  * its own: its own Object, Array and Function, and its own copy of every
  * interface, so an array or a node from a frame is not `instanceof` the
- * parent's. node:vm makes such a realm in Node, Bun and Deno. Where there
+ * parent's. node:vm makes such a realm in Node and Bun. Where there
  * is none, as in a browser running TermDOM, a frame shares the parent's.
  */
 import {

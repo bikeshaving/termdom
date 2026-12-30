@@ -9,7 +9,7 @@ description: Install TermDOM and render a document.
 npm install @b9g/termdom
 ```
 
-TermDOM runs on Node, Bun, and Deno, with no native or WASM
+TermDOM runs on Node and Bun, with no native or WASM
 dependencies.
 
 ## Usage
