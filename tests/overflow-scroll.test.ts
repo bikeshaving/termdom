@@ -235,6 +235,7 @@ test("wheel scrolls the innermost scroller, then chains to the camera", async ()
 	// A wheel tick is 3 rows. The scroller has 2 rows of room (5 lines in
 	// 3), so the first tick exhausts it -- and the camera doesn't move.
 	await send(terminal, "\x1b[<65;2;2M");
+	await nextFrame(dom);
 	expect(box.scrollTop).toBe(2);
 	expect(dom.window.scrollY).toBe(0);
 
@@ -250,6 +251,7 @@ test("wheel scrolls the innermost scroller, then chains to the camera", async ()
 	await nextFrame(dom);
 	expect(dom.window.scrollY).toBe(0);
 	await send(terminal, "\x1b[<64;2;2M");
+	await nextFrame(dom);
 	expect(box.scrollTop).toBe(0);
 	expect(dom.window.scrollY).toBe(0);
 	dom.dispose();
@@ -264,6 +266,7 @@ test("preventDefault on wheel keeps a scroller still", async () => {
 		{passive: false},
 	);
 	await send(terminal, "\x1b[<65;2;2M");
+	await nextFrame(dom);
 	expect(box.scrollTop).toBe(0);
 	dom.dispose();
 });
@@ -602,12 +605,35 @@ test("a sideways wheel, or Shift with the wheel, scrolls a box sideways", async 
 	await nextFrame(dom);
 	const box = dom.document.getElementById("s")!;
 	await send(terminal, "\x1b[<67;2;1M");
+	await nextFrame(dom);
 	expect(box.scrollLeft).toBe(3);
 	await send(terminal, "\x1b[<69;2;1M");
+	await nextFrame(dom);
 	expect(box.scrollLeft).toBe(6);
 	await send(terminal, "\x1b[<66;2;1M");
+	await nextFrame(dom);
 	await send(terminal, "\x1b[<68;2;1M");
+	await nextFrame(dom);
 	expect(box.scrollLeft).toBe(0);
 	expect(dom.window.scrollY).toBe(0);
+	dom.dispose();
+});
+
+test("a point finds what hangs out of an inline-block on a scrolled line", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<div id="box" style="height: 4lh; overflow: auto">' +
+		"<div>0</div><div>1</div><div>2</div><div>3</div><div>4</div>" +
+		'<div>a<span style="display: inline-block; height: 1lh">' +
+		'<div>b</div><div id="out">c</div></span></div></div>';
+	await nextFrame(dom);
+	const box = document.getElementById("box")!;
+	box.scrollTop = box.scrollHeight;
+	await nextFrame(dom);
+	const out = document.getElementById("out")!;
+	const {left, top} = out.getBoundingClientRect();
+	expect(document.elementFromPoint(left, top)).toBe(out);
 	dom.dispose();
 });
