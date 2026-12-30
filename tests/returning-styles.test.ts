@@ -183,3 +183,131 @@ test("a used height read before a layout change isn't kept", async () => {
 		Assert.notEqual(style.height, before);
 	});
 });
+
+test("a subtree whose parent moved while it was out is restyled", async () => {
+	await withPage(".on i { color: red }", async ({around, document}) => {
+		const main = document.querySelector("main")!;
+		const div = document.createElement("div");
+		div.className = "on";
+		document.body.append(div);
+		Assert.equal(await around(() => div.append(main)), RED);
+	});
+});
+
+test("a change above a subtree just before it leaves shows", async () => {
+	await withPage(
+		"[data-on] i { color: red }",
+		async ({around, document, post}) => {
+			const main = document.querySelector("main")!;
+			main.setAttribute("data-on", "");
+			post.remove();
+			main.append(post);
+			main.removeAttribute("data-on");
+			await around(() => {});
+			main.setAttribute("data-on", "");
+			Assert.equal(await around(() => {}), RED);
+		},
+	);
+});
+
+test("the first subtree to leave shows a change made with it", async () => {
+	await withPage("[data-on] i { color: red }", async ({around, document}) => {
+		document.querySelector("main")!.setAttribute("data-on", "");
+		Assert.equal(await around(() => {}), RED);
+	});
+});
+
+test("a :has() answer changed just before a subtree leaves shows", async () => {
+	await withPage(
+		"article:has(.x) i { color: red }",
+		async ({around, document, post}) => {
+			const span = document.createElement("span");
+			span.className = "x";
+			post.append(span);
+			Assert.equal(await around(() => {}), RED);
+		},
+	);
+});
+
+test("a :has() answer changed by a sibling as a subtree leaves shows", async () => {
+	await withPage(
+		"article:has(+ .x) i { color: red }",
+		async ({around, document, post}) => {
+			const span = document.createElement("span");
+			span.className = "x";
+			post.after(span);
+			Assert.equal(await around(() => {}), RED);
+		},
+	);
+});
+
+test("a rule inserted in the task a subtree leaves in applies", async () => {
+	await withPage("b { margin: 0 }", async ({document, post, window}) => {
+		const main = post.parentNode!;
+		document.querySelector("p")!.style.color = "blue";
+		post.remove();
+		document.styleSheets[0].insertRule("i { color: red }", 0);
+		void window.getComputedStyle(main as Element).color;
+		main.append(post);
+		Assert.equal(
+			window.getComputedStyle(document.querySelector("i")!).color,
+			RED,
+		);
+	});
+});
+
+test(":target changed while a subtree is out shows", async () => {
+	await withPage(":target { color: red }", async ({around, post, window}) => {
+		post.id = "a";
+		Assert.equal(
+			await around(() => {
+				window.location.hash = "#a";
+			}),
+			RED,
+		);
+		Assert.notEqual(
+			await around(() => {
+				window.location.hash = "#b";
+			}),
+			RED,
+		);
+	});
+});
+
+test("a nested shadow root's sheets changed while it is out apply", async () => {
+	await withPage("", async ({around, document, post, window}) => {
+		const shared = new window.CSSStyleSheet();
+		shared.replaceSync("div { margin: 0 }");
+		const root = post.attachShadow({mode: "open"});
+		root.innerHTML = "<div></div>";
+		root.adoptedStyleSheets = [shared];
+		const nested = root.firstElementChild!.attachShadow({mode: "open"});
+		nested.innerHTML = "<em>nested</em>";
+		const sheet = new window.CSSStyleSheet();
+		sheet.replaceSync("em { color: red }");
+		await around(() => {});
+		await around(() => {
+			nested.adoptedStyleSheets = [sheet];
+		});
+		Assert.equal(window.getComputedStyle(nested.firstElementChild!).color, RED);
+		Assert.ok(document.contains(post));
+	});
+});
+
+test("a node assigned to another slot is restyled, in or out", async () => {
+	await withPage("", async ({around, document, inner, post, window}) => {
+		const root = document.querySelector("main")!.attachShadow({
+			mode: "open",
+			slotAssignment: "manual",
+		});
+		root.innerHTML = "<slot></slot><slot style='color: red'></slot>";
+		const [plain, red] = root.querySelectorAll("slot");
+		plain.assign(post);
+		Assert.notEqual(await around(() => {}), RED);
+		Assert.equal(await around(() => red.assign(post)), RED);
+		plain.assign(post);
+		Assert.notEqual(window.getComputedStyle(inner).color, RED);
+		red.assign(post);
+		Assert.equal(window.getComputedStyle(inner).color, RED);
+	});
+});

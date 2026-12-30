@@ -9300,7 +9300,8 @@ export class HTMLSlotElement extends HTMLElement {
 		}
 		const roots: Node[] = [getRoot(this)];
 		const slots = _(this);
-		for (const slottable of slots.extra.manualAssignment ?? []) {
+		const before = slots.extra.manualAssignment ?? [];
+		for (const slottable of before) {
 			_(slottable).manualSlot = null;
 		}
 		const assigned: Slottable[] = [];
@@ -9332,6 +9333,10 @@ export class HTMLSlotElement extends HTMLElement {
 				const host = _(root).extra.host as Element;
 				_maybe(getAttachedDocument(host))?.extra.layout.invalidate(host);
 			}
+		}
+		const cascade = _maybe(getAttachedDocument(this))?.extra.cascade;
+		for (const slottable of new Set([...before, ...assigned])) {
+			cascade?.slotReassigned(slottable);
 		}
 	}
 }
@@ -28115,8 +28120,12 @@ function getTargetElements(document: Document): Element[] {
 // and new ones. Returns the new target.
 function moveToURL(document: Document, url: string): Element | null {
 	const previous = getTargetElements(document);
+	const fragment = _(document).extra.targetFragment?.raw;
 	setDocumentURL(document, url);
 	const next = getTargetElements(document);
+	if (_(document).extra.targetFragment?.raw !== fragment) {
+		_maybe(getAttachedDocument(document))?.extra.cascade.targetChanged();
+	}
 	reportAsOneChange(document, () => {
 		for (const element of new Set([...previous, ...next])) {
 			stateChanged(element, ["target", "target-within"]);
