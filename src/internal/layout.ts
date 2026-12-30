@@ -7241,6 +7241,9 @@ export class Layout {
 	// the box around one reads its ancestors' styles, which wait until then
 	// to be settled.
 	changedSubtrees: Set<Node>;
+	// The nodes added and the nodes removed since the last pass, or null.
+	added: Set<Node> | null;
+	removed: Set<Node> | null;
 
 	// Geometry moved since the last painted frame.
 	geometryMoved: boolean;
@@ -7325,6 +7328,8 @@ export class Layout {
 		this.dirtyRunContainers = new Set<Element>();
 		this.restyled = new Set<Element>();
 		this.changedSubtrees = new Set<Node>();
+		this.added = null;
+		this.removed = null;
 		this.window = window;
 		this.domRect = window.DOMRect;
 		this.rootElement = window.document.documentElement;
@@ -7444,6 +7449,8 @@ export class Layout {
 		// can be resolved against the current styles.
 		restyleOverlaps(this);
 		applyRestyles(this);
+		this.added = null;
+		this.removed = null;
 		flushStaleHosts(this);
 		if (import.meta.litest) {
 			markTracedPass(this);
@@ -8299,6 +8306,14 @@ export class Layout {
 		const measured = new Set<Node>();
 		for (const record of mutations) {
 			invalidateForRecord(this, record, measured);
+			if (record.type === "childList") {
+				for (const node of getAddedNodes(record)) {
+					(this.added ??= new Set()).add(node);
+				}
+				for (const node of getRemovedNodes(record)) {
+					(this.removed ??= new Set()).add(node);
+				}
+			}
 		}
 		const done = new Set<object>();
 		for (const node of measured) {
@@ -10221,6 +10236,27 @@ function restyleOverlaps(layout: Layout): void {
 	}
 }
 
+// Whether the element came in under an added node and has no box yet, so that
+// its parent's build makes it. A block in an inline splits the line around
+// them, which the parent's build doesn't see.
+function isBuiltWithParent(layout: Layout, element: Element): boolean {
+	const {added, removed} = layout;
+	if (added === null || added.has(element) || layout.nodeMap.has(element)) {
+		return false;
+	}
+	for (let node: Node | null = element; !added.has(node);) {
+		if (removed?.has(node)) {
+			return false;
+		}
+		node = node.parentNode ?? (node as ShadowRoot).host ?? null;
+		if (node === null) {
+			return false;
+		}
+	}
+	const parent = getBoxParentElement(element);
+	return parent === null || !isInlineLevel(parent) || isInlineLevel(element);
+}
+
 function applyRestyles(layout: Layout): void {
 	if (layout.restyledSinceLayout.size === 0 && layout.restyled.size === 0) {
 		return;
@@ -10241,7 +10277,7 @@ function applyRestyles(layout: Layout): void {
 		layout.restyled.clear();
 		for (let index = 0; index < restyled.length; index++) {
 			const element = restyled[index];
-			if (!flatIsConnected(element)) {
+			if (!flatIsConnected(element) || isBuiltWithParent(layout, element)) {
 				continue;
 			}
 			// The body's used overflow follows the root's, which decides

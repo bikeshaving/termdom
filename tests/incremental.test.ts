@@ -12,6 +12,7 @@
  */
 import {expect, test} from "@b9g/libuild/test";
 
+import {TermDOM} from "../src/index.ts";
 import {
 	firstMismatch,
 	fresh,
@@ -20,7 +21,7 @@ import {
 	record,
 	rects,
 } from "./fuzz-pages.ts";
-import {nextFrame} from "./test-utils.ts";
+import {MockProcess, nextFrame} from "./test-utils.ts";
 
 const [LAYOUT, FLOW] = PAGES;
 
@@ -265,4 +266,44 @@ test("a subtree changed while out of the document shows its changes back in it",
 			},
 		],
 	);
+});
+
+test("a new subtree added, filled, moved into and restyled before a frame lays out as one built whole", async () => {
+	const css = `<style>
+		.block { display: block } .box { display: inline-block }
+		.flex { display: flex } .float { float: right }
+	</style>`;
+	const show = async (change: ((document: Document) => void) | null) => {
+		const terminal = new MockProcess({cols: 30, rows: 12});
+		const dom = new TermDOM({
+			transport: terminal.transport,
+			html: change === null
+				? `${css}<p>one <b><i>new <span class="block">split</span>
+					<span class="box">old <u class="block">in</u></span></i></b></p>
+					<div class="flex"><s><u class="float">far</u>s</s></div>`
+				: `${css}<p>one </p><span class="box">old <u>in</u></span>
+					<div class="flex"></div>`,
+		});
+		await nextFrame(dom);
+		if (change !== null) {
+			change(dom.document);
+			await nextFrame(dom);
+		}
+		const screen = terminal.getScreenContents();
+		await dom.dispose();
+		return screen;
+	};
+	const changed = await show((document) => {
+		const bold = document.createElement("b");
+		document.querySelector("p")!.append(bold);
+		bold.innerHTML = "<i>new <span>split</span> </i>";
+		const old = document.querySelector(".box")!;
+		bold.firstElementChild!.append(old);
+		bold.querySelector("span")!.className = "block";
+		old.querySelector("u")!.className = "block";
+		const flex = document.querySelector(".flex")!;
+		flex.innerHTML = "<s><u>far</u>s</s>";
+		flex.querySelector("u")!.className = "float";
+	});
+	expect(changed).toBe(await show(null));
 });
