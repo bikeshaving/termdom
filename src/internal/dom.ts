@@ -27908,6 +27908,14 @@ export function takeHoverStale(document: globalThis.Document): boolean {
 	return stale;
 }
 
+/** Returns the innermost element `:hover` matches. */
+export function getHoveredElement(
+	document: globalThis.Document,
+): globalThis.Element | null {
+	return (_(document as Document).extra.hoveredElement ?? null) as
+		globalThis.Element | null;
+}
+
 /** Record what `:hover` should match. */
 export function setHoveredElement(
 	document: globalThis.Document,

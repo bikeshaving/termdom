@@ -704,3 +704,34 @@ test("a wheel that scrolls nothing leaves the pointer's moves alone", async () =
 	expect(moves).toEqual(rows);
 	await termdom.dispose();
 });
+
+test("hover passed to a parent by a removal ends when the pointer moves off it", async () => {
+	const {proc, termdom, document} = makeApp();
+	document.head.innerHTML =
+		"<style>div:hover, b:hover { color: rgb(255, 0, 0) }</style>";
+	document.body.innerHTML = "<div><b>text</b></div><p>other</p>";
+	const div = document.querySelector("div")!;
+	const bold = document.querySelector("b")!;
+	const red = (element: Element): boolean =>
+		termdom.window.getComputedStyle(element).color === "rgb(255, 0, 0)";
+	await nextFrame(termdom);
+	await send(proc, motion(1, 1));
+	await nextFrame(termdom);
+	expect([red(div), red(bold)]).toEqual([true, true]);
+
+	bold.remove();
+	expect(red(div)).toBe(true);
+	await nextFrame(termdom);
+	expect(red(div)).toBe(false);
+
+	// Removed and put back between two frames, it is still under the pointer.
+	div.append(bold);
+	await nextFrame(termdom);
+	await send(proc, motion(1, 1));
+	await nextFrame(termdom);
+	bold.remove();
+	div.append(bold);
+	await nextFrame(termdom);
+	expect([red(div), red(bold)]).toEqual([true, true]);
+	termdom.dispose();
+});
