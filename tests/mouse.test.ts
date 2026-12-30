@@ -69,9 +69,11 @@ test("wheel scrolls the document camera", async () => {
 	await nextFrame(termdom);
 
 	await send(proc, "\x1b[<65;5;3M"); // wheel down at col 5, row 3
+	await nextFrame(termdom);
 	expect(termdom.window.scrollY).toBe(3);
 
 	await send(proc, "\x1b[<64;5;3M"); // wheel up
+	await nextFrame(termdom);
 	expect(termdom.window.scrollY).toBe(0);
 	termdom.dispose();
 });
@@ -93,6 +95,7 @@ test("wheel dispatches a cancelable WheelEvent; preventDefault stops the camera"
 	);
 
 	await send(proc, "\x1b[<65;5;3M");
+	await nextFrame(termdom);
 	expect(seen).toEqual([{deltaY: 3, deltaMode: 1}]);
 	expect(termdom.window.scrollY).toBe(0); // canceled
 	termdom.dispose();
@@ -108,8 +111,40 @@ test("wheel notches that arrive together at one cell are one WheelEvent", async 
 	});
 
 	await send(proc, "\x1b[<65;5;3M".repeat(4) + "\x1b[<65;6;3M");
+	await nextFrame(termdom);
 	expect(seen).toEqual([12, 3]);
 	expect(termdom.window.scrollY).toBe(15);
+	termdom.dispose();
+});
+
+test("wheel notches that arrive one by one are one WheelEvent a frame", async () => {
+	const {proc, termdom, document} = makeDocumentModeApp(60);
+	await nextFrame(termdom);
+
+	const seen: string[] = [];
+	document.body.addEventListener("wheel", (event: any) => {
+		seen.push(`wheel ${event.deltaY} at ${termdom.window.scrollY}`);
+	});
+	document.addEventListener("keydown", () => {
+		seen.push(`key at ${termdom.window.scrollY}`);
+	});
+	const emit = (data: string) =>
+		(proc.stdin as any).emit("data", Buffer.from(data));
+
+	for (let i = 0; i < 5; i++) {
+		emit("\x1b[<65;5;3M");
+		await Promise.resolve();
+	}
+	// A key comes after the wheel turned before it.
+	await send(proc, "j");
+	await nextFrame(termdom);
+	expect(seen).toEqual(["wheel 15 at 0", "key at 15"]);
+
+	// Turning back is a second event.
+	await send(proc, "\x1b[<65;5;3M\x1b[<64;5;3M\x1b[<64;5;3M");
+	await nextFrame(termdom);
+	expect(seen.slice(2)).toEqual(["wheel 3 at 15", "wheel -6 at 18"]);
+	expect(termdom.window.scrollY).toBe(12);
 	termdom.dispose();
 });
 
@@ -140,11 +175,15 @@ test("a tall document keeps the wheel: its top is a stop", async () => {
 		chunks().filter((chunk) => chunk.includes(DISABLE)).length;
 
 	await send(proc, "\x1b[<65;5;3M");
+	await nextFrame(termdom);
 	expect(termdom.window.scrollY).toBe(3);
 	await send(proc, "\x1b[<64;5;3M");
+	await nextFrame(termdom);
 	expect(termdom.window.scrollY).toBe(0);
 	await send(proc, "\x1b[<64;5;3M");
+	await nextFrame(termdom);
 	await send(proc, "\x1b[<64;5;3M");
+	await nextFrame(termdom);
 	expect(termdom.window.scrollY).toBe(0);
 	expect(disables()).toBe(0);
 	expect(termdom.document.visibilityState).toBe("visible");
@@ -204,6 +243,7 @@ test("the wheel over a scrolling box at its top, or the page around it, keeps th
 		"</div><p>below</p>";
 	await nextFrame(termdom);
 	await send(proc, "\x1b[<64;2;6M");
+	await nextFrame(termdom);
 	await send(proc, "\x1b[<64;2;8M");
 	await nextFrame(termdom);
 	expect(document.visibilityState).toBe("visible");
@@ -223,6 +263,7 @@ test("preventDefault on wheel opts out of the handoff", async () => {
 	);
 
 	await send(proc, "\x1b[<64;5;2M"); // wheel up over the shell's rows
+	await nextFrame(termdom);
 	expect(chunks().filter((c) => c.includes(DISABLE)).length).toBe(0);
 	expect(document.visibilityState).toBe("visible");
 	termdom.dispose();
@@ -711,6 +752,7 @@ test("a scrolled document reports the pointer in viewport coordinates", async ()
 	const {proc, termdom, document} = makeDocumentModeApp();
 	await nextFrame(termdom);
 	await send(proc, "\x1b[<65;5;3M");
+	await nextFrame(termdom);
 	expect(termdom.window.scrollY).toBe(3);
 
 	const seen: Array<{target: string; clientY: number; pageY: number}> = [];

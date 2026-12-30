@@ -2819,9 +2819,9 @@ function drainChunk(session: Exchange, chunk: string): void {
 	}
 }
 
-// A chunk is dispatched in one pass, so a burst of keys or wheel ticks
-// costs one round of the page's microtasks and one layout, not one each.
-// A reply is read where it falls in the stream.
+// A chunk is dispatched in one pass, so a burst of keys costs one round of
+// the page's microtasks and one layout, not one each. A reply is read
+// where it falls in the stream.
 function routeItems(session: Exchange, items: WireItem[]): void {
 	let keys: WireKey[] = [];
 	const input = session.input!;
@@ -2857,16 +2857,7 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 				}
 				keys.push(item);
 				break;
-			case "mouse": {
-				flushKeys();
-				let ticks = 1;
-				while (isSameWheelNotch(item, items[i + ticks])) {
-					ticks++;
-				}
-				i += ticks - 1;
-				dispatchInput(input, ticks === 1 ? item : {...item, ticks});
-				break;
-			}
+			case "mouse":
 			case "paste":
 			case "focus":
 				flushKeys();
@@ -2886,23 +2877,6 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 		}
 	}
 	flushKeys();
-}
-
-// A trackpad reports a notch at a time, dozens to a chunk. As a browser
-// coalesces wheel events, notches in a row at one cell are one wheel event
-// that scrolls by all of them.
-function isSameWheelNotch(
-	wheel: WireMouse,
-	next: WireItem | undefined,
-): boolean {
-	return (
-		(wheel.button & 64) !== 0 &&
-		next?.kind === "mouse" &&
-		next.button === wheel.button &&
-		next.col === wheel.col &&
-		next.row === wheel.row &&
-		next.release === wheel.release
-	);
 }
 
 type ReplyItem<K extends WireItem["kind"]> = Extract<WireItem, {kind: K}>;
