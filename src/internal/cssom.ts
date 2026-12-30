@@ -57,6 +57,7 @@ import {
 } from "./css/mediaqueries.ts";
 import {
 	addElementKey,
+	addFilterClasses,
 	addFilterKey,
 	compareRules,
 	dropFromRuleIndex,
@@ -16377,9 +16378,7 @@ function getChildFilter(cascade: Cascade, parent: Element): Uint32Array {
 		if (id !== null) {
 			added = addFilterKey(next, `#${toASCIILowercase(id)}`) || added;
 		}
-		for (const name of getClassTokens(at)) {
-			added = addFilterKey(next, `.${toASCIILowercase(name)}`) || added;
-		}
+		added = addFilterClasses(next, getClassTokens(at)) || added;
 		if (filter === undefined || added) {
 			if (!isSameFilter(cascade.lastFilter, next)) {
 				cascade.lastFilter = next.slice();
@@ -17520,6 +17519,18 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 				cascade.trace.reads?.push(rule, "rule");
 			}
 		}
+		// Most candidates end here, without their selector being read. Only
+		// rules for the element itself have these bits.
+		const bits = ancestorBits[index];
+		if (bits !== undefined && !hasFilterBits(filter, bits)) {
+			if (import.meta.litest) {
+				if (cascade.trace !== null && cascade.trace.reads !== null) {
+					traceFilteredRule(cascade, element, rule, rootNode);
+				}
+				addPlacesRead(READ_FILTERED);
+			}
+			continue;
+		}
 		const pseudo = getComplex(rule).pseudoElement;
 		if (pseudo !== null) {
 			// The rule's compounds describe the slot, and its argument the
@@ -17568,23 +17579,6 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 				isRuleMatch(shadowHost, rule)
 			) {
 				matched.push(rule);
-			}
-			continue;
-		}
-		const bits = ancestorBits[index];
-		if (import.meta.litest) {
-			if (
-				cascade.trace !== null &&
-				cascade.trace.reads !== null &&
-				bits !== undefined &&
-				!hasFilterBits(filter, bits)
-			) {
-				traceFilteredRule(cascade, element, rule, rootNode);
-			}
-		}
-		if (bits !== undefined && !hasFilterBits(filter, bits)) {
-			if (import.meta.litest) {
-				addPlacesRead(READ_FILTERED);
 			}
 			continue;
 		}
