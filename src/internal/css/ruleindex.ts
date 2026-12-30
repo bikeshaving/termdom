@@ -181,9 +181,11 @@ export function addElementKey(keys: ElementKeys, key: string): void {
 function createRuleBuckets(): RuleBuckets {
 	return {
 		keyed: Object.create(null),
+		classKeys: new WeakMap(),
 		tagged: Object.create(null),
 		unkeyedPositions: [],
 		pseudoKeyed: Object.create(null),
+		pseudoClassKeys: new WeakMap(),
 		pseudoTagged: Object.create(null),
 		pseudoUnkeyedPositions: [],
 	};
@@ -473,6 +475,8 @@ export function shiftRuleIndex(
 		bits[moved[position]] = index.ancestorBits[position];
 	}
 	index.candidates = new Map();
+	index.classKeys = new WeakMap();
+	index.pseudoClassKeys = new WeakMap();
 	index.rules = merged;
 	index.length = merged.length;
 	index.ancestorBits = bits;
@@ -600,10 +604,21 @@ export function getCandidateRules(
 			}
 		}
 		if (element !== null && reach === "own") {
-			key += getCandidateKey(element, quirks, buckets.keyed);
+			key += getCandidateKey(
+				element,
+				quirks,
+				buckets.keyed,
+				buckets.classKeys,
+			);
 		}
 		if (host !== null && hostReach === "own") {
-			key += ` ::${getCandidateKey(host, quirks, buckets.pseudoKeyed)} `;
+			const hostKey = getCandidateKey(
+				host,
+				quirks,
+				buckets.pseudoKeyed,
+				buckets.pseudoClassKeys,
+			);
+			key += ` ::${hostKey} `;
 		}
 	}
 	// The order of the trees breaks ties between rules, so it is part of the
@@ -694,6 +709,7 @@ function getCandidateKey(
 	element: Element,
 	quirks: boolean,
 	keyed: Record<string, number[] | undefined>,
+	classKeys: WeakMap<ReadonlySet<string>, string>,
 ): string {
 	const ownId = getIdValue(element);
 	const id = quirks && ownId !== null ? toASCIILowercase(ownId) : ownId;
@@ -701,11 +717,20 @@ function getCandidateKey(
 	if (id !== null && keyed[`#${id}`] !== undefined) {
 		key += ` #${id}`;
 	}
-	for (const name of getClassTokens(element)) {
-		const token = `.${quirks ? toASCIILowercase(name) : name}`;
-		if (keyed[token] !== undefined) {
-			key += ` ${token}`;
+	const classes = getClassTokens(element);
+	if (classes.size > 0) {
+		let classKey = classKeys.get(classes);
+		if (classKey === undefined) {
+			classKey = "";
+			for (const name of classes) {
+				const token = `.${quirks ? toASCIILowercase(name) : name}`;
+				if (keyed[token] !== undefined) {
+					classKey += ` ${token}`;
+				}
+			}
+			classKeys.set(classes, classKey);
 		}
+		key += classKey;
 	}
 	const attributes = getAttributeList(element);
 	for (let index = 0; index < attributes.length; index++) {

@@ -3966,6 +3966,25 @@ export function matchesCompiled(
 	return matchesAny(selector, element, createMatchState(options));
 }
 
+/**
+ * Whether the element matches a selector of nothing but a type, ids and
+ * classes, or null if the selector asks more.
+ */
+export function matchesNames(
+	element: Element,
+	selector: CompiledSelector,
+): boolean | null {
+	if (selector.length !== 1 || selector[0].compounds.length !== 1) {
+		return null;
+	}
+	const compound = selector[0].compounds[0];
+	return compound.tests.length > 0 ||
+		compound.origin !== null ||
+		selector[0].heads !== null
+		? null
+		: matchNames(compound, element);
+}
+
 /** Whether the element matches one compound, with no combinator. */
 export function matchesCompound(
 	element: Element,
