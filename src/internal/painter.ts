@@ -1426,7 +1426,7 @@ function paintInside(
 		return;
 	}
 	paintContent(painter, element, style, rect, ctx, content);
-	strokeSharedBorders(element, style, rect, ctx);
+	strokeSharedBorders(painter, element, style, rect, ctx);
 	paintOutline(element, style, rect, ctx);
 }
 
@@ -1909,6 +1909,7 @@ function paintBackgroundImages(
 // parent strokes its top and bottom again over the cells the child left
 // blank, so the line shows across the child's padding and not its text.
 function strokeSharedBorders(
+	painter: Painter,
 	element: Element,
 	style: PaintStyle,
 	rect: Rect,
@@ -1918,21 +1919,30 @@ function strokeSharedBorders(
 	if (border === null || !style.visible || (!border.top && !border.bottom)) {
 		return;
 	}
-	const shared = {top: false, bottom: false};
-	for (let child = element.firstElementChild;
-		child;
-		child = child.nextElementSibling) {
-		shared.top ||= Boolean(border.top) && sharesBorderRow(child, "top");
-		shared.bottom ||=
-			Boolean(border.bottom) && sharesBorderRow(child, "bottom");
-	}
-	if (!shared.top && !shared.bottom) {
-		return;
-	}
 	const x = Math.round(rect.left);
 	const y = Math.round(rect.top);
 	const right = x + Math.round(rect.width);
 	const bottom = y + Math.round(rect.height) - 1;
+	const covers = (child: Element, row: number): boolean => {
+		const box = painter.layout.getRect(child);
+		return box !== null &&
+			Math.round(box.y) <= row &&
+			row < Math.round(box.y + box.height);
+	};
+	const shared = {top: false, bottom: false};
+	for (let child = element.firstElementChild;
+		child;
+		child = child.nextElementSibling) {
+		shared.top ||=
+			Boolean(border.top) && sharesBorderRow(child, "top") && covers(child, y);
+		shared.bottom ||=
+			Boolean(border.bottom) &&
+			sharesBorderRow(child, "bottom") &&
+			covers(child, bottom);
+	}
+	if (!shared.top && !shared.bottom) {
+		return;
+	}
 	const cap = (adjacent: LineStyle | undefined, corner: "round" | undefined) =>
 		adjacent ? corner : "square";
 	for (const [side, row, start, end] of [
