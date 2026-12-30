@@ -10605,7 +10605,8 @@ function getElementPlacementKind(
 
 // The box an out-of-flow descendant hangs from, and for a fixed one its
 // position type, depend on every ancestor between, so an element that
-// starts or stops containing them sends each back to be placed again.
+// starts or stops containing them sends each back to be placed again. One
+// with no node yet hangs from nothing.
 function invalidateOutOfFlowDescendants(
 	layout: Layout,
 	element: Element,
@@ -10614,7 +10615,7 @@ function invalidateOutOfFlowDescendants(
 		if (getNodeType(child) !== child.ELEMENT_NODE) {
 			continue;
 		}
-		if (isOutOfFlow(child)) {
+		if (layout.nodeMap.has(child) && isOutOfFlow(child)) {
 			layout.restyled.add(child as Element);
 			invalidateNode(layout, child);
 		}

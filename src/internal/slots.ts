@@ -72,16 +72,14 @@ class Slot extends Stamp {
 		return #record in value ? (value as Slot).#record : null;
 	}
 
+	// The access itself throws when there is no record. Asking first would
+	// look the field up twice.
 	static read(value: object): SlotRecord {
-		if (
-			(typeof value !== "object" && typeof value !== "function") ||
-			value === null ||
-			!(#record in value)
-		) {
+		try {
+			return (value as Slot).#record;
+		} catch {
 			throw new TypeError("Illegal invocation");
 		}
-
-		return (value as Slot).#record;
 	}
 }
 

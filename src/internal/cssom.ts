@@ -106,6 +106,7 @@ import {
 	isSiblingCombinator,
 	matchesCompiled,
 	matchesCompound,
+	matchesNames,
 	namesInternalPseudoClass,
 	type NamesRead,
 	NO_CHILDREN,
@@ -2153,12 +2154,31 @@ export function replayStyleReads(reads: ReadonlyArray<Element | string>): void {
 	if (readLog === null) {
 		return;
 	}
-	for (let i = 0; i < reads.length; i += 3) {
+	const into = readLog.reads;
+	let i = 0;
+	// What the log's last element read may be read again here. Past it, the
+	// reads are already without repeats.
+	if (into !== null) {
+		const last = into[readLog.runStart];
+		while (i < reads.length && reads[i] === last) {
+			i += 3;
+		}
+	}
+	for (let at = 0; at < i; at += 3) {
 		noteStyleRead(
-			reads[i] as Element,
-			reads[i + 1] as string,
-			reads[i + 2] as string,
+			reads[at] as Element,
+			reads[at + 1] as string,
+			reads[at + 2] as string,
 		);
+	}
+	if (into === null || i === reads.length) {
+		return;
+	}
+	for (; i < reads.length; i += 3) {
+		if (into[readLog.runStart] !== reads[i]) {
+			readLog.runStart = into.length;
+		}
+		into.push(reads[i], reads[i + 1], reads[i + 2]);
 	}
 }
 
@@ -2884,7 +2904,7 @@ function getPassedValues(
 	}
 	const slots = computedSlotsFor(cascade, element);
 	let token: PassedToken | undefined;
-	if (!isShareable(element)) {
+	if (!canPassToken(element)) {
 		token = {id: ++nextPassedId, signature: null, base};
 	} else {
 		const names = getDeclaredInheritedNames(slots);
@@ -2936,6 +2956,12 @@ function getDeclaredInheritedNames(
 	// A table resets a legacy alignment that it would otherwise pass down.
 	if (TABLE_DISPLAY.test(getDeclaredDisplay(slots.element))) {
 		names.add("text-align");
+	}
+	if (UNSHARED_ELEMENTS.has(getLocalName(slots.element))) {
+		names.add("list-style-type");
+	}
+	if (getAttributeValue(slots.element, "dir") === "auto") {
+		names.add("direction");
 	}
 	return [...names].sort();
 }
@@ -2998,10 +3024,16 @@ function getAllResolved(slots: Slots<ComputedStyleDeclaration>): Set<string> {
 }
 
 function isShareable(element: Element): boolean {
+	return !UNSHARED_ELEMENTS.has(getLocalName(element)) &&
+		getAttributeValue(element, "dir") !== "auto" &&
+		canPassToken(element);
+}
+
+// Whether what the element passes down can be named by its values: those its
+// rules declare, a list's marker type and the direction of its text.
+function canPassToken(element: Element): boolean {
 	return (
 		getNamespace(element) !== MATHML_NAMESPACE &&
-		!UNSHARED_ELEMENTS.has(getLocalName(element)) &&
-		getAttributeValue(element, "dir") !== "auto" &&
 		getFullscreenElement(getOwnerDocument(element)!) !== element &&
 		getPseudoHost(element) === null
 	);
@@ -4593,7 +4625,27 @@ function getDeclaredSlotName(
 	return winner;
 }
 
+// Whether each pair asked of a block is declared in that order. An `all` sets
+// hundreds of names, so finding two of them takes a while.
+const declaredOrders = new WeakMap<
+	CSSValues.DeclarationBlock,
+	Record<string, boolean>
+>();
+
 function isDeclaredBefore(
+	block: CSSValues.DeclarationBlock,
+	name: string,
+	other: string,
+): boolean {
+	let orders = declaredOrders.get(block);
+	if (orders === undefined) {
+		orders = Object.create(null) as Record<string, boolean>;
+		declaredOrders.set(block, orders);
+	}
+	return orders[`${name} ${other}`] ??= isFirstDeclared(block, name, other);
+}
+
+function isFirstDeclared(
 	block: CSSValues.DeclarationBlock,
 	name: string,
 	other: string,
@@ -8327,7 +8379,7 @@ function dropScopedRules(
 	}
 	treesChanged(cascade);
 	const index = cascade.ruleIndex;
-	if (index !== null) {
+	if (index !== null && index.candidates.size > KEPT_CANDIDATE_LISTS) {
 		index.candidates = new Map();
 	}
 }
@@ -8528,6 +8580,10 @@ function syncPendingRoots(cascade: Cascade): void {
 	}
 }
 
+// How many tokens and candidate lists are kept when a shadow tree leaves.
+const KEPT_TOKENS = 1024;
+const KEPT_CANDIDATE_LISTS = 1024;
+
 // The roots' sheets are read again, and their rules filed among the rest
 // in one merge.
 function syncShadowRoots(
@@ -8552,7 +8608,10 @@ function syncShadowRoots(
 		dropScopedRules(cascade, dropped);
 		// The shared tables' keys hold the ids of the rules dropped above,
 		// and tables a token reaches outlive the elements that filled them.
-		cascade.passedTokens = new Map();
+		// A few are kept for elements that come back.
+		if (cascade.passedTokens.size > KEPT_TOKENS) {
+			cascade.passedTokens = new Map();
+		}
 	}
 	const read: ShadowRoot[] = [];
 	const fresh: TreeRules[] = [];
@@ -15849,6 +15908,9 @@ function requiresHost(compound: CompiledCompound): boolean {
 // Positions in the rule list, filed by what a rule's subject requires.
 export interface RuleBuckets {
 	keyed: Record<string, number[] | undefined>;
+	// The classes that rules are filed under, by an element's classes. Emptied
+	// when rules are filed.
+	classKeys: WeakMap<ReadonlySet<string>, string>;
 	// The remaining rules by the tag name their subject requires, so a span
 	// never tries the rules for inputs or table cells.
 	tagged: Record<string, number[] | undefined>;
@@ -15857,6 +15919,7 @@ export interface RuleBuckets {
 	// since they match through it and don't style ordinary elements. Rules with
 	// ::part() or :host stay unkeyed.
 	pseudoKeyed: Record<string, number[] | undefined>;
+	pseudoClassKeys: WeakMap<ReadonlySet<string>, string>;
 	pseudoTagged: Record<string, number[] | undefined>;
 	pseudoUnkeyedPositions: number[];
 }
@@ -17232,12 +17295,13 @@ function ruleSelectorMatches(
 	if (root === undefined && opensWithCombinator(getComplex(rule))) {
 		return false;
 	}
-	return isSelectedBy(
-		element,
-		rule.selector,
-		root ?? element,
-		getRuleShadow(element, rule),
-	);
+	return matchesNames(element as unknown as DOMElement, rule.selector) ??
+		isSelectedBy(
+			element,
+			rule.selector,
+			root ?? element,
+			getRuleShadow(element, rule),
+		);
 }
 
 function selectForRule(root: Node, rule: ParsedCSSRule): Element[] {
