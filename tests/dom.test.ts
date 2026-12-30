@@ -2606,3 +2606,23 @@ test("a held collection's indices and names follow each change under it", () => 
 	p.remove();
 	expect(ids()).toBe("0 b");
 });
+
+test("the document's lists follow each change to it", () => {
+	const {document} = new TermDOM();
+	document.body.innerHTML = "<div></div><p><img name=b><a href=#>b</a></p>";
+	const {images, links} = document;
+	expect(images.length).toBe(1);
+	expect(links.length).toBe(1);
+	const div = document.querySelector("div")!;
+	div.innerHTML = "<i><img id=a></i><a>none</a>";
+	expect(Object.getOwnPropertyNames(images).sort().join(" ")).toBe("0 1 a b");
+	expect(images[0].id).toBe("a");
+	expect(links.length).toBe(1);
+	const anchor = div.querySelector("a")!;
+	anchor.setAttribute("href", "#");
+	expect([...links]).toEqual([...document.querySelectorAll("a")]);
+	anchor.removeAttribute("href");
+	expect(links.length).toBe(1);
+	div.remove();
+	expect(Object.getOwnPropertyNames(images).sort().join(" ")).toBe("0 b");
+});

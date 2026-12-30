@@ -10519,15 +10519,8 @@ export class HTMLDataListElement extends HTMLElement {
 		let options = slots.extra.options;
 		if (options === null) {
 			options = live(
-				new HTMLCollection(() => {
-					const found: Element[] = [];
-					for (const node of descendants(this)) {
-						if (implementsInterface(node, HTMLOptionElement)) {
-							found.push(node);
-						}
-					}
-					return found;
-				}, this),
+				createMatchingHTMLCollection(this, null, (element) =>
+					implementsInterface(element, HTMLOptionElement)),
 			);
 			slots.extra.options = options;
 		}
@@ -11447,18 +11440,10 @@ export class HTMLFieldSetElement extends HTMLElement {
 		let elements = slots.extra.elements;
 		if (elements === null) {
 			elements = live(
-				new HTMLCollection(() => {
-					const listed: Element[] = [];
-					for (const node of descendants(this)) {
-						if (getNodeType(node) !== ELEMENT_NODE) {
-							continue;
-						}
-						if (isListed(node as Element)) {
-							listed.push(node as Element);
-						}
-					}
-					return listed;
-				}, this),
+				// Upgrading a custom element can list it, which no change to the tree
+				// reports, so this reads the tree again after each one.
+				new HTMLCollection(() =>
+					getDescendantElements(this, []).filter(isListed), this),
 			);
 			slots.extra.elements = elements;
 		}
@@ -15561,15 +15546,8 @@ export class HTMLMapElement extends HTMLElement {
 		let areas = slots.extra.areas;
 		if (areas === null) {
 			areas = live(
-				new HTMLCollection(() => {
-					const found: Element[] = [];
-					for (const node of descendants(this)) {
-						if (implementsInterface(node, HTMLAreaElement)) {
-							found.push(node);
-						}
-					}
-					return found;
-				}, this),
+				createMatchingHTMLCollection(this, null, (element) =>
+					implementsInterface(element, HTMLAreaElement)),
 			);
 			slots.extra.areas = areas;
 		}
@@ -23189,12 +23167,7 @@ function getDocumentCollection(
 	const cache = getCollectionCache(document);
 	let collection = cache[kind];
 	if (collection === undefined) {
-		collection = live(
-			new HTMLCollection(() =>
-				getDescendantElements(document, []).filter(
-					match,
-				), document, null, watched),
-		);
+		collection = live(createMatchingHTMLCollection(document, watched, match));
 		cache[kind] = collection;
 	}
 	return collection;
@@ -23296,10 +23269,8 @@ export class HTMLAllCollection {
 		}
 		const document = _(this).owner as Document;
 		return live(
-			new HTMLCollection(() =>
-				getDescendantElements(document, []).filter((element) =>
-					isAllNamed(element, key),
-				), document, null, ANY_ATTRIBUTE),
+			createMatchingHTMLCollection(document, ANY_ATTRIBUTE, (element) =>
+				isAllNamed(element, key)),
 		);
 	}
 }
