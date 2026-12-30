@@ -682,9 +682,6 @@ export function getCollectionCache(
 	return cache;
 }
 
-// A name belongs to the first member in tree order that carries it,
-// which depends on the whole list. So a collection splices members in and
-// out only when no name is affected.
 // watched: the attribute the test reads, if any.
 export function createMatchingHTMLCollection(
 	root: Node,
