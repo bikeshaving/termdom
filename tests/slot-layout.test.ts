@@ -133,3 +133,34 @@ test("a slotted inline-block that loses its block child is measured as a run", a
 	expect(`${rect.width}x${rect.height}`).toBe("1x1");
 	dom.dispose();
 });
+
+test("a child no slot takes gets no box when it changes", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>.ib { display: inline-block } .f { display: flex }</style>";
+	document.body.innerHTML =
+		"<section id=host><div id=a>a<p>p</p></div><div id=b>b</div></section>";
+	const host = document.getElementById("host")!;
+	host.attachShadow({mode: "open"}).innerHTML = "<slot></slot>";
+	await dom.attach();
+	await nextFrame(dom);
+	const a = document.getElementById("a")!;
+	const b = document.getElementById("b")!;
+	a.slot = "none";
+	for (const name of ["ib", "f", ""]) {
+		a.className = name;
+		b.textContent = name;
+		await nextFrame(dom);
+		a.append(document.createElement("i"), name);
+		a.querySelector("p")!.className = name;
+		await nextFrame(dom);
+		expect(a.getClientRects().length).toBe(0);
+	}
+	a.slot = "";
+	await nextFrame(dom);
+	expect(a.getBoundingClientRect().height).toBeGreaterThan(1);
+	dom.dispose();
+});

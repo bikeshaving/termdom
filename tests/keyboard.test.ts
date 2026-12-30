@@ -3381,3 +3381,31 @@ test("an element hidden before the focus moves is blurred once", async () => {
 	expect(document.activeElement).toBe(get("to"));
 	dom.dispose();
 });
+
+test("a page with its body removed draws, and its events go to the root", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	const {body} = document;
+	body.innerHTML = "<p>text</p>";
+	await dom.attach();
+	await nextFrame(dom);
+	const targets: string[] = [];
+	for (const type of ["keydown", "mousedown", "paste"]) {
+		document.addEventListener(type, (event) => {
+			targets.push(`${type} ${(event.target as Element).localName}`);
+		});
+	}
+	body.remove();
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).not.toContain("text");
+	terminal.stdin.simulateResponse("x");
+	terminal.stdin.simulateResponse("\x1b[<0;2;2M");
+	terminal.stdin.simulateResponse("\x1b[200~hi\x1b[201~");
+	await nextFrame(dom);
+	expect(targets).toEqual(["keydown html", "mousedown html", "paste html"]);
+	document.documentElement.append(body);
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).toContain("text");
+	await dom.dispose();
+});
