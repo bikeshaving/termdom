@@ -7241,7 +7241,9 @@ export class Layout {
 	// the box around one reads its ancestors' styles, which wait until then
 	// to be settled.
 	changedSubtrees: Set<Node>;
-	// The nodes added and the nodes removed since the last pass, or null.
+	// What changed since the last pass, for the next one to read.
+	records: MutationRecord[] | null;
+	// The nodes those records added and removed, during the pass.
 	added: Set<Node> | null;
 	removed: Set<Node> | null;
 
@@ -7328,6 +7330,7 @@ export class Layout {
 		this.dirtyRunContainers = new Set<Element>();
 		this.restyled = new Set<Element>();
 		this.changedSubtrees = new Set<Node>();
+		this.records = null;
 		this.added = null;
 		this.removed = null;
 		this.window = window;
@@ -7395,6 +7398,7 @@ export class Layout {
 			checkResultsKept(this);
 			traced = beginTracedPass(this);
 		}
+		applyRecords(this);
 		this.inPass = true;
 		try {
 			this.runLayoutPass();
@@ -8284,10 +8288,6 @@ export class Layout {
 		this.invalidateFrame();
 	}
 
-	// Every record's enumerations are dropped before any measure is found.
-	// Finding one derives its container again, so a batch that changes
-	// many children of one container would otherwise derive it once for
-	// each of them.
 	handleMutations(mutations: MutationRecord[]): void {
 		if (!this.built) {
 			return;
@@ -8303,21 +8303,9 @@ export class Layout {
 			}
 		}
 		this.overlapsStale = true;
-		const measured = new Set<Node>();
+		const records = (this.records ??= []);
 		for (const record of mutations) {
-			invalidateForRecord(this, record, measured);
-			if (record.type === "childList") {
-				for (const node of getAddedNodes(record)) {
-					(this.added ??= new Set()).add(node);
-				}
-				for (const node of getRemovedNodes(record)) {
-					(this.removed ??= new Set()).add(node);
-				}
-			}
-		}
-		const done = new Set<object>();
-		for (const node of measured) {
-			invalidateEnclosingMeasure(this, node, done);
+			records.push(record);
 		}
 	}
 
@@ -10236,22 +10224,68 @@ function restyleOverlaps(layout: Layout): void {
 	}
 }
 
-// Whether the element came in under an added node and has no box yet, so that
-// its parent's build makes it. A block in an inline splits the line around
-// them, which the parent's build doesn't see.
-function isBuiltWithParent(layout: Layout, element: Element): boolean {
+// Every record's enumerations are dropped before any measure is found.
+// Finding one derives its container again, so a pass that changes many
+// children of one container would otherwise derive it once for each of them.
+function applyRecords(layout: Layout): void {
+	const {records} = layout;
+	if (records === null) {
+		return;
+	}
+	layout.records = null;
+	for (const record of records) {
+		if (record.type === "childList") {
+			for (const node of getAddedNodes(record)) {
+				(layout.added ??= new Set()).add(node);
+			}
+			for (const node of getRemovedNodes(record)) {
+				(layout.removed ??= new Set()).add(node);
+			}
+		}
+	}
+	const measured = new Set<Node>();
+	for (const record of records) {
+		// What changed in a new subtree is read when its boxes are built.
+		if (!isNew(layout, record.target)) {
+			invalidateForRecord(layout, record, measured);
+		}
+	}
+	const done = new Set<object>();
+	for (const node of measured) {
+		invalidateEnclosingMeasure(layout, node, done);
+	}
+}
+
+// Whether the node came into the document since the last pass, in a subtree
+// that holds nothing laid out before.
+function isNew(layout: Layout, node: Node): boolean {
 	const {added, removed} = layout;
-	if (added === null || added.has(element) || layout.nodeMap.has(element)) {
+	if (added === null) {
 		return false;
 	}
-	for (let node: Node | null = element; !added.has(node);) {
-		if (removed?.has(node)) {
+	for (let at: Node | null = node; at !== null;) {
+		const box = layout.boxes.get(at);
+		if (
+			removed?.has(at) ||
+			layout.nodeMap.has(at) ||
+			box?.children ||
+			box?.independentFormattingContext
+		) {
 			return false;
 		}
-		node = node.parentNode ?? (node as ShadowRoot).host ?? null;
-		if (node === null) {
-			return false;
+		if (added.has(at)) {
+			return true;
 		}
+		at = at.parentNode ?? (at as ShadowRoot).host ?? null;
+	}
+	return false;
+}
+
+// Whether the build of the parent's boxes makes the element's. A block in an
+// inline splits the line around them, which that build doesn't see.
+function isBuiltWithParent(layout: Layout, element: Element): boolean {
+	if (layout.added?.has(element) || !isNew(layout, element)) {
+		return false;
 	}
 	const parent = getBoxParentElement(element);
 	return parent === null || !isInlineLevel(parent) || isInlineLevel(element);
