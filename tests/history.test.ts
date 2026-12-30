@@ -10,7 +10,7 @@ import {
 	type HistoryTraverseEvent,
 	TermDOM,
 } from "../src/index.ts";
-import {MockProcess} from "./test-utils.js";
+import {MockProcess, nextFrame} from "./test-utils.js";
 
 function created(html = "<a id=link href=c>c</a>"): TermDOM {
 	return new TermDOM({
@@ -228,5 +228,28 @@ test("a fragment restyles every element :target matches where an id repeats", as
 	expect(colors()).toEqual(["rgb(255, 0, 0)", "rgb(255, 0, 0)"]);
 	window.location.hash = "";
 	expect(colors()).toEqual(["rgb(255, 255, 255)", "rgb(255, 255, 255)"]);
+	dom.dispose();
+});
+
+test("an element given the fragment's id after the navigation matches :target", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 20, rows: 4}).transport,
+		url: "https://example.com/",
+	});
+	const {document, window} = dom;
+	document.head.innerHTML =
+		"<style>:target b { color: rgb(255, 0, 0) }</style>";
+	document.body.innerHTML = "<p><b>text</b></p>";
+	await nextFrame(dom);
+	const paragraph = document.querySelector("p")!;
+	const color = (): string =>
+		window.getComputedStyle(document.querySelector("b")!).color;
+	const before = color();
+	window.location.hash = "#here";
+	await nextFrame(dom);
+	paragraph.id = "here";
+	expect(color()).toBe("rgb(255, 0, 0)");
+	paragraph.removeAttribute("id");
+	expect(color()).toBe(before);
 	dom.dispose();
 });
