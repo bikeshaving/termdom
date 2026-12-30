@@ -1041,17 +1041,20 @@ test("an inline-flex box's inline children are flex items", () => {
 		.toEqual(["x abc y"]);
 });
 
-test("a fit-content flex container takes its growing items' content, not their zero bases", () => {
+test("a fit-content flex container is as wide as its growing items' content, not their zero bases", () => {
 	// flex: 1 is a basis of 0, so a container fitting the bases came out
 	// as wide as its padding and squeezed every label to nothing. It fits
-	// their content, as DuckDuckGo's search mode toggle expects, within
-	// the room it has.
-	const measure = (parentWidth: string): {width: number; text: string} => {
+	// their content, then shares its width evenly, whatever the room it has.
+	// The expected boxes are Chromium's.
+	const measure = (
+		parentWidth: string,
+		item = "min-width: 0; overflow: hidden",
+	): {width: number; text: string} => {
 		const dom = new TermDOM({
 			html:
 				"<!DOCTYPE html><html><head><style>" +
 				".row { display: flex; width: fit-content }" +
-				".row span { flex: 1; min-width: 0; overflow: hidden }" +
+				`.row span { flex: 1; ${item} }` +
 				"</style></head><body>" +
 				`<div style="width: ${parentWidth}"><div class="row">` +
 				"<span>Search</span><span>Duck</span></div></div></body></html>",
@@ -1062,8 +1065,96 @@ test("a fit-content flex container takes its growing items' content, not their z
 	};
 	const roomy = measure("40ch");
 	expect(roomy.width).toBe(10);
-	expect(roomy.text).toBe("SearchDuck");
-	expect(measure("6ch").width).toBe(6);
+	expect(roomy.text).toBe("SearcDuck");
+	expect(measure("6ch").width).toBe(10);
+	expect(measure("40ch", "").text).toBe("SearchDuck");
+});
+
+// The boxes of every element with an id, as "x y width height".
+async function boxes(html: string): Promise<Record<string, string>> {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 60, rows: 24}).transport,
+	});
+	dom.document.body.innerHTML = html;
+	await nextFrame(dom);
+	const found: Record<string, string> = {};
+	for (const element of dom.document.querySelectorAll("[id]")) {
+		const {x, y, width, height} = element.getBoundingClientRect();
+		found[element.id] = `${x} ${y} ${width} ${height}`;
+	}
+	dom.dispose();
+	return found;
+}
+
+// The expected boxes in the tests below are Chromium's.
+test("items share a row by their full content, not by what fits in it", async () => {
+	const words = (count: number): string => "word ".repeat(count);
+	expect(
+		await boxes(
+			"<div style=\"display: flex; width: 40ch\">" +
+			`<div id="a">${words(20)}</div><div id="b">${words(6)}</div></div>` +
+			"<div style=\"display: flex; width: 40ch\">" +
+			`<div id="c" style="flex: none">${words(12)}</div>` +
+			"<div id=\"d\">x</div></div>",
+		),
+	).toEqual({a: "0 0 31 4", b: "31 0 9 4", c: "0 4 59 1", d: "59 4 1 1"});
+});
+
+test("a line break stays in the flex item its text is in", async () => {
+	expect(
+		await boxes(
+			"<div id=\"row\" style=\"display: flex\">one<br>two three<b id=\"a\">x</b></div>" +
+			"<div id=\"column\" style=\"display: flex; flex-direction: column\">" +
+			"one<br>two<b id=\"b\">x</b></div>",
+		),
+	).toEqual({row: "0 0 60 2", a: "9 0 1 2", column: "0 2 60 3", b: "0 4 60 1"});
+});
+
+test("a row's min-content and max-content widths follow its items' flex", async () => {
+	const width = async (
+		keyword: string,
+		flex: string,
+		text: string,
+	): Promise<number> => {
+		const {row} = await boxes(
+			`<div id="row" style="display: flex; width: ${keyword}">` +
+			`<div style="flex: ${flex}">${text}</div></div>`,
+		);
+		return Number(row.split(" ")[2]);
+	};
+	const hidden = "; overflow: hidden";
+	for (const [flex, least, most] of [
+		["none", 3, 6],
+		["0 0 5ch", 5, 5],
+		["0 1 5ch", 3, 5],
+		["0 0 1ch", 3, 3],
+		[`0 0 1ch${hidden}`, 1, 1],
+		[`0 1 1ch${hidden}`, 1, 1],
+		["1 0 5ch", 5, 6],
+		["1 1 5ch", 3, 6],
+		["1 1 0px", 3, 6],
+		["0 1 20ch", 3, 6],
+		["0 0 20ch", 20, 20],
+		["0 1 1ch; width: 4ch", 3, 3],
+	] as const) {
+		expect([flex, await width("min-content", flex, "aa bbb")])
+			.toEqual([flex, least]);
+		expect([flex, await width("max-content", flex, "aa bbb")])
+			.toEqual([flex, most]);
+	}
+});
+
+test("a row is no narrower than its content needs, but keeps its maximum", async () => {
+	const label = "overflow: hidden; white-space: nowrap";
+	expect(
+		await boxes(
+			"<div style=\"width: 6ch\"><div id=\"a\" style=\"display: inline-flex\">" +
+			`<span style="${label}">Search Duck</span></div></div>` +
+			"<div style=\"width: 30ch\">" +
+			"<div id=\"b\" style=\"display: inline-flex; max-width: 8ch\">" +
+			`<span id="c" style="${label}">Search Duck</span></div></div>`,
+		),
+	).toEqual({a: "0 0 11 1", b: "0 1 8 1", c: "0 1 8 1"});
 });
 
 test("a single line in a definite height centers in that height, though an item overflows it", async () => {

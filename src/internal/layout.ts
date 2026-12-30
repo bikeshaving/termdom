@@ -423,7 +423,12 @@ function findBoxParentElement(node: Node): Element | null {
 	return parent;
 }
 
+// A line break is never an item. It stays in the text around it, whose item
+// it breaks.
 export function hasItemParent(element: Element): boolean {
+	if (getHTMLLocalName(element) === "br") {
+		return false;
+	}
 	const parent = getBoxParentElement(element);
 	return parent !== null && hasItemChildren(getLayoutDisplay(parent));
 }
@@ -5122,7 +5127,12 @@ function measureAtomicInline(
 			finalContentWidth > getComputedWidth(independentFormattingContext);
 		const taller =
 			finalContentHeight > getComputedHeight(independentFormattingContext);
-		if (wider || taller) {
+		// A row is as wide as its min-content width, whatever it is offered,
+		// so a maximum or the width of its item is given to it as its own.
+		const capped =
+			(maxWidthCap !== undefined || offerOwnsWidth) &&
+			finalContentWidth < getComputedWidth(independentFormattingContext);
+		if (wider || taller || capped) {
 			// The width is the used one now, not a ceiling to fit under.
 			independentFormattingContext.style.widthSizing = "none";
 			independentFormattingContext.performLayout(
