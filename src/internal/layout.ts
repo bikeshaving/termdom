@@ -1418,6 +1418,14 @@ function computePaintExtents(
 		? undefined
 		: getMeasuredLines(layout, node);
 	const subject = node.measureSubject as MeasureSubject | null;
+	// Lines align within the box they ended up in, which can be narrower than
+	// the space they were broken in.
+	if (measured !== undefined && subject?.kind === "run") {
+		const {width, padding} = node.result;
+		const {border} = node.style;
+		measured.containerWidth =
+			width - padding.left - padding.right - border.left - border.right;
+	}
 	const reaches: Array<[number, number]> = [];
 	const shifts = measured === undefined
 		? ""
