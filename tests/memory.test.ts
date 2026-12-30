@@ -47,6 +47,29 @@ import {
 	},
 );
 
+// Elements wait for the first layout to get their pseudo-elements, which a
+// document read only for its styles never has.
+(collect === null ? test.skip : test)(
+	"elements removed before the first layout are collected",
+	async () => {
+		const dom = create();
+		const {document, window} = dom;
+		const mount = () => {
+			const element = document.createElement("div");
+			document.body.append(element);
+			window.getComputedStyle(element).getPropertyValue("color");
+			element.remove();
+			window.getComputedStyle(document.body).getPropertyValue("color");
+			// eslint-disable-next-line no-restricted-globals
+			return [new WeakRef(element)];
+		};
+		// Bounded caches keep the last few hundred.
+		const mounts = Array.from({length: 1000}, mount);
+		expect(await countHeld(mounts, settle)).toBeLessThan(500);
+		dom.dispose();
+	},
+);
+
 // A frame's realm has its own interfaces, and the engine keeps tables by
 // class, which a class a frame's page makes is one of. Through that class
 // a table would hold the whole realm.
