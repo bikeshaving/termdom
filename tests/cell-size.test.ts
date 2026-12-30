@@ -291,6 +291,21 @@ test("an inline's negative margin does not reach the block on the next line", ()
 	dom.dispose();
 });
 
+test("a box below its parent's border does not have it drawn again", async () => {
+	const {dom, terminal} = make(EIGHT_BY_SIXTEEN);
+	dom.document.body.innerHTML =
+		"<div style=\"height: 48px; border: 1px solid; width: 80px\">" +
+		"<div style=\"border: 1px solid blue\"></div>" +
+		"<div id=\"below\" style=\"padding: 16px\"></div></div>";
+	await nextFrame(dom);
+	const border = (): string => terminal.getScreenContents().split("\n")[2];
+	const before = border();
+	dom.document.getElementById("below")!.style.padding = "0";
+	await nextFrame(dom);
+	expect(border()).toBe(before);
+	dom.dispose();
+});
+
 test("a negative margin follows the borders around it as they change", () => {
 	const {dom} = make(EIGHT_BY_SIXTEEN);
 	const {document} = dom;
