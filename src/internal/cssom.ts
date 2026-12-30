@@ -2979,7 +2979,7 @@ function getAllResolved(slots: Slots<ComputedStyleDeclaration>): Set<string> {
 
 function isShareable(element: Element): boolean {
 	return (
-		getNamespace(element) === HTML_NAMESPACE &&
+		getNamespace(element) !== MATHML_NAMESPACE &&
 		!UNSHARED_ELEMENTS.has(getLocalName(element)) &&
 		getAttributeValue(element, "dir") !== "auto" &&
 		getFullscreenElement(getOwnerDocument(element)!) !== element &&
@@ -3034,7 +3034,11 @@ function getSharedResolved(
 	if (ids === null) {
 		return new ResolvedValues();
 	}
+	const namespace = getNamespace(element);
 	let key = getLocalName(element) + ids;
+	if (namespace !== HTML_NAMESPACE) {
+		key += `\0${namespace}`;
+	}
 	for (let index = 0; index < KEYED_ATTRIBUTES.length; index++) {
 		const name = KEYED_ATTRIBUTES[index];
 		const value = getAttributeValue(element, name);
