@@ -4668,6 +4668,9 @@ function runAttributeSteps(
 		attribute.namespace,
 	);
 	syncAttributeCollections(element, attribute.localName);
+	if (attribute.localName === "id" || attribute.localName === "name") {
+		reportTargetName(element, oldValue, value);
+	}
 }
 
 const NO_ATTRIBUTES: Attribute[] = [];
@@ -28103,6 +28106,26 @@ export function setDocumentURL(document: Document, url: string): void {
 		// A fragment that is not valid percent-encoding is used as-is.
 	}
 	extra.targetFragment = {raw, decoded};
+}
+
+// Reports that an element took or lost the name the URL's fragment gives.
+function reportTargetName(
+	element: Element,
+	oldValue: string | null,
+	value: string | null,
+): void {
+	const slots = _(element);
+	const target = _(slots.document).extra.targetFragment;
+	if (target == null || !slots.connected) {
+		return;
+	}
+	const {raw, decoded} = target;
+	if (
+		(oldValue === raw || oldValue === decoded) !==
+			(value === raw || value === decoded)
+	) {
+		stateChanged(element, ["target", "target-within"]);
+	}
 }
 
 // Returns every element :target matches. There can be several if the document
