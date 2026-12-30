@@ -425,9 +425,9 @@ const OPAQUE_TO_AUTO = new Set(["bdi", "script", "style", "textarea"]);
 // strong character under a `dir=auto`, or the inherited direction. The
 // first-strong scan follows the bidirectional algorithm's paragraph rule, so
 // spaces, digits and punctuation before the first letter are ignored.
-export function getDirectionality(element: Element): "ltr" | "rtl" {
+export function getDirectionality(element: globalThis.Element): "ltr" | "rtl" {
 	for (
-		let node: Element | null = element;
+		let node: Element | null = element as Element;
 		node !== null;
 		node = parentElement(node)
 	) {
@@ -442,9 +442,11 @@ export function getDirectionality(element: Element): "ltr" | "rtl" {
 	return "ltr";
 }
 
-// Includes `bdi`'s default.
-function getDeclaredDirection(element: Element): "ltr" | "rtl" | "auto" | null {
-	if (getNodeType(element) !== ELEMENT_NODE) {
+/** Returns the direction `dir` gives an element, or `bdi`'s default. */
+export function getDeclaredDirection(
+	element: globalThis.Element,
+): "ltr" | "rtl" | "auto" | null {
+	if (getNodeType(element as Element) !== ELEMENT_NODE) {
 		return null;
 	}
 	const html = getNamespace(element) === HTML_NAMESPACE;

@@ -1665,3 +1665,28 @@ test("an element whose text becomes empty matches :empty", async () => {
 	expect(styles()).toEqual(["normal", "normal"]);
 	void dom.dispose();
 });
+
+test("dir=auto follows its text as the text changes", async () => {
+	const dom = domFor(
+		"<style>:dir(rtl) > b { font-style: italic }</style>" +
+		"<p dir=\"auto\"><b>text</b></p>",
+	);
+	await nextFrame(dom);
+	const paragraph = dom.document.querySelector("p")!;
+	const bold = dom.document.querySelector("b")!;
+	const read = (): string[] => {
+		const {direction, fontStyle} = dom.window.getComputedStyle(bold);
+		return [direction, fontStyle];
+	};
+	expect(read()).toEqual(["ltr", "normal"]);
+	(bold.firstChild as Text).data = "\u05D0\u05D1";
+	expect(read()).toEqual(["rtl", "italic"]);
+	paragraph.prepend("first");
+	expect(read()).toEqual(["ltr", "normal"]);
+	paragraph.firstChild!.remove();
+	expect(read()).toEqual(["rtl", "italic"]);
+	bold.dir = "rtl";
+	paragraph.append("last");
+	expect(dom.window.getComputedStyle(paragraph).direction).toBe("ltr");
+	void dom.dispose();
+});
