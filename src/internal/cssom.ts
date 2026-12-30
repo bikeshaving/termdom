@@ -61,7 +61,6 @@ import {
 	compareRules,
 	dropFromRuleIndex,
 	EMPTY_FILTER,
-	FILTER_WORDS,
 	getAncestorBits,
 	getAttributeKey,
 	getCandidateReads,
@@ -71,6 +70,7 @@ import {
 	getRequiredKeys,
 	getRuleFiling,
 	getScopedRule,
+	hasFilterBits,
 	isOfPart,
 	isOfSlotted,
 	reachesHost,
@@ -8453,7 +8453,7 @@ export interface SheetFiling {
 	// Unique to this filing, so candidate lists can be keyed by it.
 	id: number;
 	buckets: RuleBuckets;
-	ancestorBits: Array<Uint32Array | undefined>;
+	ancestorBits: Array<readonly number[] | undefined>;
 	// Whether any of the rules is copied for each tree.
 	copied: boolean;
 	// Whether any of the rules is a ::slotted() rule.
@@ -8957,7 +8957,7 @@ function getStateSubjects(
 			if (
 				couldAnchor(cascade, element, anchor) &&
 				(anchor.ancestorBits === undefined ||
-					hasAncestorBits(
+					hasFilterBits(
 						getAncestorFilter(cascade, element),
 						anchor.ancestorBits,
 					))
@@ -12277,7 +12277,7 @@ function restyleForClassChanges(
 	// or before the batch, apart from the classes that changed. Most rules
 	// under a changed class on <html> name another part of the page or
 	// another skin, and this rejects them without matching.
-	const bitsAbove = new Map<ParsedCSSRule, Uint32Array | undefined>();
+	const bitsAbove = new Map<ParsedCSSRule, readonly number[] | undefined>();
 	const couldReach = (candidate: Element, rule: ParsedCSSRule): boolean => {
 		let bits = bitsAbove.get(rule);
 		if (bits === undefined && !bitsAbove.has(rule)) {
@@ -12292,7 +12292,7 @@ function restyleForClassChanges(
 			bitsAbove.set(rule, bits);
 		}
 		return bits === undefined ||
-			hasAncestorBits(getAncestorFilter(cascade, candidate), bits);
+			hasFilterBits(getAncestorFilter(cascade, candidate), bits);
 	};
 	const listEarlier = (
 		candidate: Element,
@@ -13210,7 +13210,7 @@ interface SiblingRuleIndex {
 	// For each rule that counts siblings with `of S`, what it requires above
 	// them. S may read any attribute, but only on an element with those
 	// ancestors.
-	anchorsUnder: Uint32Array[];
+	anchorsUnder: Array<readonly number[]>;
 	// Whether a rule counts `of S` from the end, so that a change to one
 	// sibling changes what those before it match too.
 	anchorsFromEnd: boolean;
@@ -13356,7 +13356,7 @@ function changeReachesLaterSiblings(
 	}
 	if (index.anchorsUnder.length > 0) {
 		const filter = getAncestorFilter(cascade, element);
-		if (index.anchorsUnder.some((bits) => hasAncestorBits(filter, bits))) {
+		if (index.anchorsUnder.some((bits) => hasFilterBits(filter, bits))) {
 			return true;
 		}
 	}
@@ -14727,7 +14727,7 @@ interface StateAnchor {
 	// tested by its keys alone is in a tree with that sheet or hosts one.
 	sheet?: ScopeRules;
 	// The ancestor filter bits of the compounds left of it in the rule.
-	ancestorBits?: Uint32Array;
+	ancestorBits?: readonly number[];
 	// For a state before a sibling combinator, the keys for each way the next
 	// compound can match. A later sibling must have those of at least one to be
 	// affected.
@@ -15960,7 +15960,7 @@ const UNSCOPED = Number.MAX_SAFE_INTEGER;
 // bits of each.
 export interface CandidateRules {
 	rules: ParsedCSSRule[];
-	ancestorBits: Array<Uint32Array | undefined>;
+	ancestorBits: Array<readonly number[] | undefined>;
 	// What matching these rules can read. Computed on demand.
 	reads?: CandidateReads;
 }
@@ -15982,7 +15982,7 @@ export interface CandidateReads {
 	anywhere: Set<string>;
 	places: Set<string>;
 }
-const SCRATCH_FILTER = new Uint32Array(FILTER_WORDS);
+const SCRATCH_FILTER = EMPTY_FILTER.slice();
 
 function getAncestorFilter(cascade: Cascade, element: Element): Uint32Array {
 	const above = getFilterParent(element);
@@ -16017,20 +16017,16 @@ function getChildFilter(cascade: Cascade, parent: Element): Uint32Array {
 		const at = chain[i];
 		const next = SCRATCH_FILTER;
 		next.set(filter ?? EMPTY_FILTER);
-		addFilterKey(next, `<${toASCIILowercase(getLocalName(at))}`);
+		let added = addFilterKey(next, `<${toASCIILowercase(getLocalName(at))}`);
 		const id = getIdValue(at);
 		if (id !== null) {
-			addFilterKey(next, `#${toASCIILowercase(id)}`);
+			added = addFilterKey(next, `#${toASCIILowercase(id)}`) || added;
 		}
 		for (const name of getClassTokens(at)) {
-			addFilterKey(next, `.${toASCIILowercase(name)}`);
+			added = addFilterKey(next, `.${toASCIILowercase(name)}`) || added;
 		}
-		if (filter === undefined || !hasAncestorBits(filter, next)) {
-			// Two filters are equal when each has the other's bits.
-			if (
-				!hasAncestorBits(cascade.lastFilter, next) ||
-				!hasAncestorBits(next, cascade.lastFilter)
-			) {
+		if (filter === undefined || added) {
+			if (!isSameFilter(cascade.lastFilter, next)) {
 				cascade.lastFilter = next.slice();
 			}
 			filter = cascade.lastFilter;
@@ -16038,6 +16034,15 @@ function getChildFilter(cascade: Cascade, parent: Element): Uint32Array {
 		filters.set(at, filter);
 	}
 	return filter!;
+}
+
+function isSameFilter(a: Uint32Array, b: Uint32Array): boolean {
+	for (let word = 0; word < a.length; word++) {
+		if (a[word] !== b[word]) {
+			return false;
+		}
+	}
+	return true;
 }
 
 // Drops the filters of the element and its descendants. A filter is only
@@ -16064,15 +16069,6 @@ function dropFiltersUnder(cascade: Cascade, element: Element): void {
 			dropFiltersUnder(cascade, child as Element);
 		}
 	}
-}
-
-function hasAncestorBits(filter: Uint32Array, bits: Uint32Array): boolean {
-	for (let i = 0; i < FILTER_WORDS; i++) {
-		if ((bits[i] & ~filter[i]) !== 0) {
-			return false;
-		}
-	}
-	return true;
 }
 
 // A record of what each element's match read from which nodes. Tests use it
@@ -17226,12 +17222,12 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 				cascade.trace !== null &&
 				cascade.trace.reads !== null &&
 				bits !== undefined &&
-				!hasAncestorBits(filter, bits)
+				!hasFilterBits(filter, bits)
 			) {
 				traceFilteredRule(cascade, element, rule, rootNode);
 			}
 		}
-		if (bits !== undefined && !hasAncestorBits(filter, bits)) {
+		if (bits !== undefined && !hasFilterBits(filter, bits)) {
 			if (import.meta.litest) {
 				addPlacesRead(READ_FILTERED);
 			}
@@ -17928,7 +17924,7 @@ function anyRuleMatches(
 // Whether a pseudo-element rule passes the host's ancestor filter. The rule's
 // compounds describe its host, so the filter applies as it does to an
 // element's rules, unless they describe a shadow host or a slot.
-const hostAncestorBits = new WeakMap<ParsedCSSRule, Uint32Array | null>();
+const hostAncestorBits = new WeakMap<ParsedCSSRule, readonly number[] | null>();
 
 function hostAncestorsCouldMatch(
 	cascade: Cascade,
@@ -17944,7 +17940,7 @@ function hostAncestorsCouldMatch(
 		hostAncestorBits.set(rule, bits);
 	}
 	return bits === null ||
-		hasAncestorBits(getAncestorFilter(cascade, element), bits);
+		hasFilterBits(getAncestorFilter(cascade, element), bits);
 }
 
 // Whether the element has the tag the rule's subject requires. This rules out

@@ -213,7 +213,7 @@ export interface RuleIndex extends RuleBuckets {
 	// rule is skipped without running the selector. Undefined if the rule
 	// requires nothing of its ancestors, or matches them in a way the filter
 	// doesn't cover.
-	ancestorBits: Array<Uint32Array | undefined>;
+	ancestorBits: Array<readonly number[] | undefined>;
 	// Candidates keyed by the element's name, id and classes. Similar elements,
 	// such as an editor's lines, share a list.
 	candidates: Map<string, CandidateRules>;
@@ -224,7 +224,7 @@ export interface RuleIndex extends RuleBuckets {
 interface RuleSource {
 	rules: readonly ParsedCSSRule[];
 	buckets: RuleBuckets;
-	ancestorBits: ReadonlyArray<Uint32Array | undefined>;
+	ancestorBits: ReadonlyArray<readonly number[] | undefined>;
 	// Both null for the document's rules.
 	filing: SheetFiling | null;
 	tree: TreeRules | null;
@@ -372,7 +372,7 @@ function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 
 // The keys a rule is indexed under.
 export interface RuleFiling {
-	ancestorBits: Uint32Array | undefined;
+	ancestorBits: readonly number[] | undefined;
 	subjectKey: string | undefined;
 	subjectTag: string | undefined;
 	// The element names the subject can match, or null if it can match any
@@ -426,7 +426,7 @@ function fileRule(
 	quirks: boolean,
 	position: number,
 	rule: ParsedCSSRule,
-): Uint32Array | undefined {
+): readonly number[] | undefined {
 	const complex = getComplex(rule);
 	const pseudo = complex.pseudoElement !== null && !isOfSlotted(rule);
 	const filing = getRuleFiling(complex);
@@ -524,7 +524,7 @@ export function shiftRuleIndex(
 		moved[position] = position + before;
 	}
 	moveRuleBuckets(index, moved);
-	const bits: Array<Uint32Array | undefined> = new Array(merged.length);
+	const bits: Array<readonly number[] | undefined> = new Array(merged.length);
 	for (let position = 0; position < start; position++) {
 		bits[moved[position]] = index.ancestorBits[position];
 	}
@@ -696,7 +696,7 @@ function findCandidates(
 ): CandidateRules {
 	const found: Array<{
 		rule: ParsedCSSRule;
-		bits: Uint32Array | undefined;
+		bits: readonly number[] | undefined;
 		serial: number;
 	}> = [];
 	for (const source of sources) {
@@ -876,15 +876,46 @@ function addCandidatePositions(
 // name, id and each class of every ancestor, including a shadow tree's host
 // and its ancestors, all in lowercase. If a key's bits are missing, no
 // ancestor has it. Lowercasing and collisions can only cause false positives,
-// which the selector itself then rejects. All filters are dropped on
-// mutation, like the cascade's other caches.
-export const FILTER_WORDS = 8;
-export const EMPTY_FILTER = new Uint32Array(FILTER_WORDS);
+// which the selector itself then rejects. A page nested thirty deep in utility
+// classes has hundreds of keys, so the filter is large enough to hold them. All
+// filters are dropped on mutation, like the cascade's other caches.
+const FILTER_BITS = 2048;
+export const EMPTY_FILTER = new Uint32Array(FILTER_BITS / 32);
 
-export function addFilterKey(filter: Uint32Array, key: string): void {
+// Sets the key's bits. Returns whether any wasn't set.
+export function addFilterKey(filter: Uint32Array, key: string): boolean {
 	const hash = hashFilterKey(key);
-	filter[(hash & 255) >>> 5] |= 1 << (hash & 31);
-	filter[((hash >>> 8) & 255) >>> 5] |= 1 << ((hash >>> 8) & 31);
+	const added = setFilterBit(filter, getFirstBit(hash));
+	return setFilterBit(filter, getSecondBit(hash)) || added;
+}
+
+function setFilterBit(filter: Uint32Array, bit: number): boolean {
+	const before = filter[bit >>> 5];
+	const after = (before | (1 << (bit & 31))) >>> 0;
+	filter[bit >>> 5] = after;
+	return after !== before;
+}
+
+function getFirstBit(hash: number): number {
+	return hash & (FILTER_BITS - 1);
+}
+
+function getSecondBit(hash: number): number {
+	return (hash >>> 16) & (FILTER_BITS - 1);
+}
+
+// Whether the filter has every one of the bits.
+export function hasFilterBits(
+	filter: Uint32Array,
+	bits: readonly number[],
+): boolean {
+	for (let index = 0; index < bits.length; index++) {
+		const bit = bits[index];
+		if ((filter[bit >>> 5] & (1 << (bit & 31))) === 0) {
+			return false;
+		}
+	}
+	return true;
 }
 
 // FNV-1a.
@@ -906,30 +937,30 @@ export function getAncestorBits(
 	complex: CompiledComplex,
 	// Lowercase class names to leave out.
 	without?: ReadonlySet<string>,
-): Uint32Array | undefined {
-	const bits = new Uint32Array(FILTER_WORDS);
-	let any = false;
+): readonly number[] | undefined {
+	const bits: number[] = [];
+	const add = (key: string): void => {
+		const hash = hashFilterKey(key);
+		bits.push(getFirstBit(hash), getSecondBit(hash));
+	};
 	for (let i = 0; i < complex.compounds.length - 1; i++) {
 		if (isSiblingCombinator(complex.combinators[i])) {
 			continue;
 		}
 		const {tag, ids, classes} = getRequiredKeys(complex.compounds[i]);
 		if (tag !== null) {
-			addFilterKey(bits, `<${toASCIILowercase(tag)}`);
-			any = true;
+			add(`<${toASCIILowercase(tag)}`);
 		}
 		for (const id of ids) {
-			addFilterKey(bits, `#${toASCIILowercase(id)}`);
-			any = true;
+			add(`#${toASCIILowercase(id)}`);
 		}
 		for (const name of classes) {
 			const folded = toASCIILowercase(name);
 			if (without?.has(folded)) {
 				continue;
 			}
-			addFilterKey(bits, `.${folded}`);
-			any = true;
+			add(`.${folded}`);
 		}
 	}
-	return any ? bits : undefined;
+	return bits.length > 0 ? bits : undefined;
 }
