@@ -465,6 +465,82 @@ test("::slotted() styles the elements assigned to its tree's slots, and only the
 	dom.dispose();
 });
 
+test("::slotted() styles what reaches its slot through another slot", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 10}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML = "<div id=outer><ul class=on></ul></div>";
+	const list = document.querySelector("ul")!;
+	const outer = document.getElementById("outer")!.attachShadow({mode: "open"});
+	outer.innerHTML =
+		"<style>::slotted(ul) { padding-top: 1px }</style>" +
+		"<section><slot class=a></slot></section>";
+	const inner = outer.querySelector("section")!.attachShadow({mode: "open"});
+	inner.innerHTML =
+		"<style>::slotted(:not([slot])) { display: grid; " +
+		"padding-top: 5px } .open ::slotted(.on) { order: 3 } " +
+		"slot.a::slotted(ul) { order: 7 }</style><div><slot></slot></div>";
+	const read = () => {
+		const style = dom.window.getComputedStyle(list);
+		return `${style.display} ${style.paddingTop} ${style.order}`;
+	};
+	const steps: Array<[() => void, string]> = [
+		// The outer tree's padding wins, and its slot's class is its own.
+		[() => {}, "grid 1px 0"],
+		[() => inner.querySelector("div")!.className = "open", "grid 1px 3"],
+		[() => list.className = "", "grid 1px 0"],
+		[() => inner.querySelector("slot")!.className = "a", "grid 1px 7"],
+	];
+	for (const [change, expected] of steps) {
+		change();
+		expect(read()).toBe(expected);
+		await nextFrame(dom);
+		expect(read()).toBe(expected);
+	}
+	dom.dispose();
+});
+
+test("rules from nested trees win from the outside in, and important ones from the inside out", () => {
+	const dom = new TermDOM();
+	const {document, window} = dom;
+	document.body.innerHTML = "<div id=outer><p></p></div>";
+	const slotted = document.querySelector("p")!;
+	const style = (property: string, order: number, important = "") =>
+		`{ order: ${order}; ${property}: ${order}px ${important} }`;
+	slotted.attachShadow({mode: "open"}).innerHTML =
+		`<style>:host(p:not(.x))${style("top", 1, "!important")}</style>`;
+	const outer = document.getElementById("outer")!.attachShadow({mode: "open"});
+	outer.innerHTML =
+		`<style>::slotted(p)${style("top", 3, "!important")}</style>` +
+		"<section><slot></slot></section>";
+	const inner = outer.querySelector("section")!.attachShadow({mode: "open"});
+	inner.innerHTML =
+		`<style>::slotted(p:not(.x))${style("top", 2, "!important")}</style>` +
+		"<slot></slot>";
+	const computed = window.getComputedStyle(slotted);
+	expect(computed.order).toBe("3");
+	expect(computed.top).toBe("1px");
+	dom.dispose();
+});
+
+test("a class above a slot restyles what is slotted into it", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 10}).transport,
+	});
+	const {document, window} = dom;
+	document.body.innerHTML = "<div id=host><p></p></div>";
+	const slotted = document.querySelector("p")!;
+	const root = document.getElementById("host")!.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<style>.open ::slotted(p) { order: 3 }</style><div><slot></slot></div>";
+	await nextFrame(dom);
+	expect(window.getComputedStyle(slotted).order).toBe("0");
+	root.querySelector("div")!.className = "open";
+	expect(window.getComputedStyle(slotted).order).toBe("3");
+	dom.dispose();
+});
+
 test("::slotted() reaches the slots of a closed shadow root", () => {
 	const dom = new TermDOM();
 	const {document, window} = dom;

@@ -4858,6 +4858,7 @@ function resolvePropertyValueRaw(
 	let importantOrigin = false;
 	let importantLayer = 0;
 	let importantInner = false;
+	let importantRule: CascadedRule | null = null;
 	const rules = declarationSlots.cssRules;
 	const index = getRuleListIndex(rules);
 	let winner = -1;
@@ -4898,8 +4899,13 @@ function resolvePropertyValueRaw(
 			importantRuleValue === "" ||
 			((rule.origin === "ua") === importantOrigin &&
 				rule.layerRank === importantLayer &&
-				inner === importantInner)
+				inner === importantInner &&
+				// Of several inner trees, the furthest in wins.
+				(!inner ||
+					(rule.scope === importantRule!.scope &&
+						rule.reach === importantRule!.reach)))
 		) {
+			importantRule = rule;
 			importantRuleValue = rule.block.declarations[importantName];
 			importantOrigin = (rule.origin === "ua");
 			importantLayer = rule.layerRank;
@@ -7249,6 +7255,9 @@ function createHasAnchorWalk(
 						invalidateOnce(cascade, batch, child as unknown as Element);
 					}
 				}
+				forEachAssigned(element, (assigned) => {
+					invalidateOnce(cascade, batch, assigned);
+				});
 			}
 			for (
 				let later = stylesSiblings ? element.nextElementSibling : null;
@@ -8545,6 +8554,13 @@ function getReachingScopeRules(
 		]
 	) {
 		const rules = tree ? scopeRules.get(tree as Node) : undefined;
+		if (rules !== undefined && !reaching.includes(rules)) {
+			reaching.push(rules);
+		}
+	}
+	let slot = getSlotOf(element as unknown as DOMElement);
+	while (slot !== null && (slot = getSlotOf(slot)) !== null) {
+		const rules = scopeRules.get(getRoot(slot) as Node);
 		if (rules !== undefined && !reaching.includes(rules)) {
 			reaching.push(rules);
 		}
@@ -12369,11 +12385,13 @@ function restyleWhereRulesMatch(
 	// display: contents. A slot's children are its assigned nodes.
 	const isSlot = (element: Element): boolean =>
 		getHTMLLocalName(element) === "slot";
-	// Inside a ::slotted() rule's own tree, the change can affect which slot
-	// its compounds select. Outside it, the rule is tested on the element
-	// itself, so slotted content it doesn't match is not restyled.
+	// The change can affect which slots of its own tree a ::slotted() rule
+	// selects. Any other element is tested itself, so slotted content the rule
+	// doesn't match is not restyled.
 	const isUnderSlottedRule = (element: Element, rule: ParsedCSSRule): boolean =>
-		rule.scope !== undefined && getRoot(element) === rule.scope;
+		isSlot(element) &&
+		rule.scope !== undefined &&
+		getRoot(element) === rule.scope;
 	// A rule through a host's part or :host is assumed to
 	// match, since the cascade decides the rest, and the properties that
 	// matching rules declare are added to `changed`.
@@ -12502,6 +12520,11 @@ function restyleWhereRulesMatch(
 			}
 			if (verdict !== UNTOUCHED) {
 				found.push([element, false]);
+				if (isSlot(element)) {
+					forEachAssigned(element, (assigned) => {
+						found.push([assigned, false]);
+					});
+				}
 			}
 		} else if (
 			// The whole document restyles, so drop everything as a full parse does.
@@ -12529,6 +12552,11 @@ function restyleWhereRulesMatch(
 			markStale(cascade, element, notifyLayout);
 			if (notifyLayout) {
 				attachPseudoElementsToElement(cascade, element);
+			}
+			if (isSlot(element)) {
+				forEachAssigned(element, (assigned) => {
+					restyleInherited(cascade, assigned, {notifyLayout, soft: true});
+				});
 			}
 		}
 		// A pseudo-element without its own node, such as an outside marker, has
@@ -17601,15 +17629,20 @@ function checkReadersRestyled(cascade: Cascade, changes: TracedChange[]): void {
 }
 
 // A ::slotted() rule's compounds describe the slot, in the rule's tree,
-// and its argument the element given to it.
+// and its argument the element given to it, directly or through the slots of
+// outer trees.
 function matchesSlotted(element: Element, rule: ParsedCSSRule): boolean {
 	const pseudo = getComplex(rule).pseudoElement!;
-	const slot = getSlotOf(element as unknown as DOMElement) as Element | null;
+	let slot = getSlotOf(element as unknown as DOMElement);
+	while (
+		slot !== null && rule.scope !== undefined && getRoot(slot) !== rule.scope
+	) {
+		slot = getSlotOf(slot);
+	}
 	return slot !== null &&
 		pseudo.after === null &&
-		(rule.scope === undefined || getRoot(slot) === rule.scope) &&
 		isSelectedBy(element, pseudo.selects!, element) &&
-		isRuleMatch(slot, rule);
+		isRuleMatch(slot as unknown as Element, rule);
 }
 
 function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
@@ -17719,7 +17752,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	// The sort is stable, so a comparison that only compares proximity
 	// leaves every other tier as it was.
 	if (!cascade.summary.scopedRulesExist) {
-		return crossing ? putInnerTreesFirst(matched, rootNode) : matched;
+		return crossing ? putInnerTreesFirst(element, matched, rootNode) : matched;
 	}
 	const proximity = new Map(
 		matched.map(
@@ -17742,7 +17775,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 		}
 		return proximity.get(b)! - proximity.get(a)!;
 	});
-	return crossing ? putInnerTreesFirst(matched, rootNode) : matched;
+	return crossing ? putInnerTreesFirst(element, matched, rootNode) : matched;
 }
 
 // Moves author rules from inner shadow trees, which the element hosts or is
@@ -17750,6 +17783,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 // they lose to the own tree's rules before layers and specificity are
 // compared (css-cascade-5 §6.1, Context). UA rules stay first, in order.
 function putInnerTreesFirst(
+	element: Element,
 	rules: ParsedCSSRule[],
 	root: Node,
 ): ParsedCSSRule[] {
@@ -17762,6 +17796,27 @@ function putInnerTreesFirst(
 	for (let index = at; index < rules.length; index++) {
 		const rule = rules[index];
 		(isFromInnerTree(rule, root) ? inner : own).push(rule);
+	}
+	// The tree the element hosts comes first, then those it is slotted into,
+	// from the furthest in.
+	if (inner.length > 1) {
+		const getDepth = (rule: ParsedCSSRule): number => {
+			if (rule.reach !== "slotted") {
+				return Number.MAX_SAFE_INTEGER;
+			}
+			let depth = 0;
+			let slot = getSlotOf(element as unknown as DOMElement);
+			while (
+				slot !== null &&
+				rule.scope !== undefined &&
+				getRoot(slot) !== rule.scope
+			) {
+				depth++;
+				slot = getSlotOf(slot);
+			}
+			return depth;
+		};
+		inner.sort((a, b) => getDepth(b) - getDepth(a));
 	}
 	return [...rules.slice(0, at), ...inner, ...own];
 }
