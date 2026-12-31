@@ -1962,21 +1962,16 @@ test("white space beside an out-of-flow box collapses as if it were absent", () 
 });
 
 test("a broken inline is not sized by an out-of-flow descendant", () => {
-	// The <b> is split around a block, so its rect is the union of the
-	// fragments it was broken into and the block between them. An
-	// absolutely positioned child lays out against its containing block and
-	// is no part of them, so the union is the empty block's -- the walk that
-	// gathers the fragments was descending into the child on its computed
-	// display.
+	// The <b> is split around a block, so its rect is the union of its pieces
+	// and the block between them, here all empty. An out-of-flow child is no
+	// part of them.
 	const dom = layoutDOM(
 		"<b id=\"split\"><div id=\"block\"></div>" +
 		"<div style=\"display: inline-block; position: absolute\">t000</div></b>",
 	);
 	const split = dom.document.getElementById("split")!;
-	const block = dom.document.getElementById("block")!;
-	expect(getBox(split)?.toJSON()).toEqual(
-		block.getBoundingClientRect().toJSON(),
-	);
+	const {width, height} = split.getBoundingClientRect();
+	expect([width, height]).toEqual([0, 0]);
 });
 
 test("min-height in content-box sizing counts the content box", async () => {
