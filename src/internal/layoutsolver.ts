@@ -427,6 +427,8 @@ const SIZE_COUNT = SLOT;
 const INDEFINITE = 0;
 const DEFINITE = 1;
 const SHRINK_TO_FIT = 2;
+// Of the first entry, before the node is placed.
+const NOT_PLACED = -1;
 
 const MIN_POOL = 256;
 
@@ -469,9 +471,16 @@ function getCachedSizeCount(node: LayoutNode): number {
 
 function dropCachedResults(node: LayoutNode): void {
 	node.hasCachedLayout = false;
+	node.forgotAnswer = false;
 	if (hasCache(node)) {
-		node.pool.data[node.cacheAt * ENTRY + SIZE_COUNT] = 0;
+		clearEntries(node);
 	}
+}
+
+function clearEntries(node: LayoutNode): void {
+	const at = node.cacheAt * ENTRY;
+	node.pool.data[at + SIZE_COUNT] = 0;
+	node.pool.data[at + WIDTH_SPACE] = NOT_PLACED;
 }
 
 function compactPool(pool: CachePool, needed: number): void {
@@ -554,11 +563,15 @@ function reserveCache(node: LayoutNode, entries: number): void {
 		pool.dead += node.cacheCapacity;
 	} else {
 		node.hasCachedLayout = false;
-		pool.data[at * ENTRY + SIZE_COUNT] = 0;
+		node.forgotAnswer ||= node.cacheCapacity > 0;
 	}
+	const kept = hasCache(node);
 	node.cacheAt = at;
 	node.cacheCapacity = capacity;
 	node.cacheGeneration = pool.generation;
+	if (!kept) {
+		clearEntries(node);
+	}
 }
 
 function getSpaceCode(space: AvailableSpace): number {
@@ -876,6 +889,7 @@ const NODE_FLAGS = [
 	"lostChild",
 	"floatShaped",
 	"holdsFloats",
+	"forgotAnswer",
 ];
 const NEW_NODE_FLAGS = getFlagBits(NODE_FLAGS, [
 	"stale",
@@ -972,6 +986,9 @@ export class LayoutNode {
 	// Whether the last layout of a block laid out only its stale children
 	// and left the rest where they were, so rounding visits those alone.
 	declare keptChildren: boolean;
+	// Whether an answer it gave since it was last laid out again is no longer
+	// in its cache.
+	declare forgotAnswer: boolean;
 	// What the last measure broke the box's text to: the width it was
 	// given, and the Size fields that say whether another edge would break
 	// it differently.
@@ -1170,17 +1187,37 @@ function layOutRoot(
 
 	// Text measured at an edge it did not land on breaks again where it
 	// landed. A box placed at a whole cell, as most are, never does.
+	const heightSpace = !Number.isNaN(availableHeight)
+		? "definite"
+		: "indefinite";
 	for (let pass = 0; pass < 3; pass++) {
-		layoutNode(
-			node,
-			availableWidth,
-			availableHeight,
-			widthSpace,
-			!Number.isNaN(availableHeight) ? "definite" : "indefinite",
-			ownerWidth,
-			ownerHeight,
-			true,
-		);
+		if (
+			!node.stale ||
+			!hasCache(node) ||
+			!isMatchingConstraints(
+				node.pool.data,
+				node.cacheAt * ENTRY,
+				availableWidth,
+				availableHeight,
+				getSpaceCode(widthSpace),
+				getSpaceCode(heightSpace),
+				ownerWidth,
+				ownerHeight,
+				false,
+			) ||
+			!settleStale(node)
+		) {
+			layoutNode(
+				node,
+				availableWidth,
+				availableHeight,
+				widthSpace,
+				heightSpace,
+				ownerWidth,
+				ownerHeight,
+				true,
+			);
+		}
 		const misplaced: LayoutNode[] = [];
 		roundToGrid(node, 0, 0, misplaced);
 		if (misplaced.length === 0) {
@@ -9049,6 +9086,7 @@ function storeSizeEntry(
 			base + end * ENTRY,
 		);
 		writeCacheEntry(cache, base + (end - 1) * ENTRY, slot, entry);
+		node.forgotAnswer = true;
 	}
 }
 
@@ -9236,25 +9274,6 @@ function layoutNode(
 			node.ownerFree,
 		);
 
-	if (
-		placing &&
-		node.stale &&
-		!node.selfStale &&
-		!floatBound &&
-		relayOutStaleChildren(
-			node,
-			availableWidth,
-			availableHeight,
-			widthCode,
-			heightCode,
-			ownerWidth,
-			ownerHeight,
-		)
-	) {
-		node.stale = false;
-		node.keptChildren = true;
-		return;
-	}
 	node.keptChildren = false;
 
 	// Whatever dirtied the node invalidated every cached result.
@@ -9345,12 +9364,21 @@ function layoutNode(
 	entry.height = skipped ? NO_HEIGHT : node.result.height;
 	if (placing) {
 		reserveCache(node, 1);
-		writeCacheEntry(
-			node.pool.data,
-			node.cacheAt * ENTRY,
-			getCachedSizeCount(node),
-			entry,
-		);
+		const at = node.cacheAt * ENTRY;
+		node.forgotAnswer ||=
+			node.pool.data[at + WIDTH_SPACE] !== NOT_PLACED &&
+			!isMatchingConstraints(
+				node.pool.data,
+				at,
+				availableWidth,
+				availableHeight,
+				widthCode,
+				heightCode,
+				ownerWidth,
+				ownerHeight,
+				false,
+			);
+		writeCacheEntry(node.pool.data, at, getCachedSizeCount(node), entry);
 		node.hasCachedLayout = true;
 	} else {
 		// A sizing pass that ran wrote its own results over the subtree the
@@ -9371,62 +9399,28 @@ function layoutNode(
 	node.selfStale = false;
 }
 
-// What of a child its siblings and its block depend on: its size, its
-// margins and how they collapse, and as bits, whether it collapses through
-// and the two flags the block's own cache reuse is derived from.
-const SIBLING_STATE = 11;
+// What of a child its container depends on besides the sizes it answers with:
+// its margins, how they collapse, and as bits, whether it collapses through
+// and the two flags the container's own cache reuse is derived from.
 const SELF_COLLAPSING = 1;
 const WIDTH_DEPENDENT = 2;
 const OWNER_FREE = 4;
 
-// The states read before each stale child's layout, a block's at its depth
-// in the nesting of blocks laying out their stale children, so a child's
-// own pass keeps its block's state.
-let siblingStates = new Float64Array(SIBLING_STATE * 16);
-let siblingDepth = 0;
-
-function siblingFlags(child: LayoutNode): number {
-	return (child.result.collapse.through ? SELF_COLLAPSING : 0) |
-		(child.widthDependent ? WIDTH_DEPENDENT : 0) |
-		(child.ownerFree ? OWNER_FREE : 0);
-}
-
-function readSiblingState(
-	child: LayoutNode,
-	into: Float64Array,
-	at: number,
-): void {
-	const {result} = child;
-	into[at] = result.width;
-	into[at + 1] = result.height;
-	into[at + 2] = result.margin.left;
-	into[at + 3] = result.margin.top;
-	into[at + 4] = result.margin.right;
-	into[at + 5] = result.margin.bottom;
-	into[at + 6] = result.collapse.topPositive;
-	into[at + 7] = result.collapse.topNegative;
-	into[at + 8] = result.collapse.bottomPositive;
-	into[at + 9] = result.collapse.bottomNegative;
-	into[at + 10] = siblingFlags(child);
-}
-
-function matchesSiblingState(
-	child: LayoutNode,
-	state: Float64Array,
-	at: number,
-): boolean {
-	const {result} = child;
-	return Object.is(state[at], result.width) &&
-		Object.is(state[at + 1], result.height) &&
-		Object.is(state[at + 2], result.margin.left) &&
-		Object.is(state[at + 3], result.margin.top) &&
-		Object.is(state[at + 4], result.margin.right) &&
-		Object.is(state[at + 5], result.margin.bottom) &&
-		Object.is(state[at + 6], result.collapse.topPositive) &&
-		Object.is(state[at + 7], result.collapse.topNegative) &&
-		Object.is(state[at + 8], result.collapse.bottomPositive) &&
-		Object.is(state[at + 9], result.collapse.bottomNegative) &&
-		state[at + 10] === siblingFlags(child);
+function readSiblingState(node: LayoutNode): number[] {
+	const {margin, collapse} = node.result;
+	return [
+		margin.left,
+		margin.top,
+		margin.right,
+		margin.bottom,
+		collapse.topPositive,
+		collapse.topNegative,
+		collapse.bottomPositive,
+		collapse.bottomNegative,
+		(collapse.through ? SELF_COLLAPSING : 0) |
+			(node.widthDependent ? WIDTH_DEPENDENT : 0) |
+			(node.ownerFree ? OWNER_FREE : 0),
+	];
 }
 
 function getAvailableSpace(code: number): AvailableSpace {
@@ -9435,103 +9429,113 @@ function getAvailableSpace(code: number): AvailableSpace {
 		: code === DEFINITE ? "definite" : "shrink-to-fit";
 }
 
-// A block whose own request, style and children are as its placed layout
-// had them, stale only for something under it, lays out its stale
-// children again under the requests they were placed under. When every
-// one comes back the same size, with the same margins, nothing in the
-// block moves and its layout stands. Otherwise the block lays out whole,
-// and the children answer from what was just found. A request follows
-// the child's own style too, so a child that changed itself sends the
-// block the whole way. So does a block sized to its content, whose width
-// follows what its children hold rather than where they land. A positioned
-// box is placed after, by its containing block.
-function relayOutStaleChildren(
-	node: LayoutNode,
-	availableWidth: number,
-	availableHeight: number,
-	widthCode: number,
-	heightCode: number,
-	ownerWidth: number,
-	ownerHeight: number,
-): boolean {
+// Lays out what changed under a node from the bottom up, and answers whether
+// the node's own layout stands. A layout follows from what its children answer
+// when asked their sizes, so where every child that changed gives the answers
+// it gave before, nothing in the node or above it moves. A node with one that
+// answers otherwise is asked again what it was asked.
+function settleStale(node: LayoutNode): boolean {
 	if (
-		widthCode !== DEFINITE ||
+		node.selfStale ||
 		node.measure !== null ||
-		node.style.displayType !== "block" ||
-		(node.floats !== null && node.floats.count > 0) ||
 		!node.hasCachedLayout ||
 		!hasCache(node) ||
-		!isMatchingConstraints(
-			node.pool.data,
-			node.cacheAt * ENTRY,
-			availableWidth,
-			availableHeight,
-			widthCode,
-			heightCode,
-			ownerWidth,
-			ownerHeight,
-			node.ownerFree,
-		)
+		node.floatShaped ||
+		node.holdsFloats ||
+		(node.floatCount !== 0 && !node.style.blockFormattingContext)
 	) {
 		return false;
 	}
-	const at = siblingDepth * SIBLING_STATE;
-	if (at + SIBLING_STATE > siblingStates.length) {
-		const grown = new Float64Array(siblingStates.length * 2);
-		grown.set(siblingStates);
-		siblingStates = grown;
+	if (!settleStaleChildren(node)) {
+		return node.parent !== null && answersAsBefore(node);
 	}
-	siblingDepth++;
-	try {
-		if (!relayOutStaleChildrenAt(node, at)) {
-			return false;
-		}
-	} finally {
-		siblingDepth--;
-	}
+	node.stale = false;
+	node.keptChildren = true;
 	placeOutOfFlow(node);
 	return true;
 }
 
-function relayOutStaleChildrenAt(node: LayoutNode, at: number): boolean {
-	const children = node.children;
+function settleStaleChildren(node: LayoutNode): boolean {
+	const {children} = node;
+	const {displayType, alignItems} = node.style;
+	if (
+		(displayType !== "block" &&
+			displayType !== "flex" &&
+			displayType !== "grid") || (node.floats !== null && node.floats.count > 0)
+	) {
+		return false;
+	}
+	for (let index = 0; index < children.length; index++) {
+		const {style, selfStale} = children[index];
+		// A grid places an absolute box by its tracks, which it does not keep.
+		if (
+			isOutOfFlowType(style.positionType) ? displayType === "grid" : selfStale
+		) {
+			return false;
+		}
+	}
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
 		if (!child.stale || isOutOfFlowType(child.style.positionType)) {
 			continue;
 		}
-		// Floats under a child that joins this context are placed here.
+		// A baseline is read from the boxes in the child, not asked for.
 		if (
-			child.selfStale ||
-			!child.hasCachedLayout ||
-			!hasCache(child) ||
-			(child.floatCount !== 0 && !child.style.blockFormattingContext)
+			alignItems === "baseline" ||
+			child.style.alignSelf === "baseline" ||
+			!settleStale(child)
 		) {
-			return false;
-		}
-		const cache = child.pool.data;
-		const entry = child.cacheAt * ENTRY;
-		const {result} = child;
-		const left = result.left;
-		const top = result.top;
-		readSiblingState(child, siblingStates, at);
-		layoutNode(
-			child,
-			cache[entry + AVAILABLE_WIDTH],
-			cache[entry + AVAILABLE_HEIGHT],
-			getAvailableSpace(cache[entry + WIDTH_SPACE]),
-			getAvailableSpace(cache[entry + HEIGHT_SPACE]),
-			cache[entry + OWNER_WIDTH],
-			cache[entry + OWNER_HEIGHT],
-			true,
-		);
-		result.left = left;
-		result.top = top;
-		if (!matchesSiblingState(child, siblingStates, at)) {
 			return false;
 		}
 	}
 	return true;
+}
+
+// Asks a node everything it was asked since it was last laid out, its placing
+// last, up to the first answer that is not what it was.
+function answersAsBefore(node: LayoutNode): boolean {
+	if (node.forgotAnswer) {
+		return false;
+	}
+	const base = node.cacheAt * ENTRY;
+	const asked = node.pool.data.slice(
+		base,
+		base + (getCachedSizeCount(node) + 1) * ENTRY,
+	);
+	const before = readSiblingState(node);
+	const {result} = node;
+	const {left, top} = result;
+	const outer = widthOnly;
+	const skippedAbove = heightSkipped;
+	try {
+		for (let at = asked.length - ENTRY; at >= 0; at -= ENTRY) {
+			widthOnly = asked[at + HEIGHT] === NO_HEIGHT;
+			layoutNode(
+				node,
+				asked[at + AVAILABLE_WIDTH],
+				asked[at + AVAILABLE_HEIGHT],
+				getAvailableSpace(asked[at + WIDTH_SPACE]),
+				getAvailableSpace(asked[at + HEIGHT_SPACE]),
+				asked[at + OWNER_WIDTH],
+				asked[at + OWNER_HEIGHT],
+				at === 0,
+			);
+			if (
+				result.width !== asked[at + WIDTH] ||
+				(!widthOnly && result.height !== asked[at + HEIGHT])
+			) {
+				return false;
+			}
+		}
+	} finally {
+		widthOnly = outer;
+		heightSkipped = skippedAbove;
+		result.left = left;
+		result.top = top;
+	}
+	return readSiblingState(node).every((value, index) =>
+		Object.is(value, before[index]),
+	);
 }
 
 function layoutNodeImpl(
