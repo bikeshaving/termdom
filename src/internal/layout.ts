@@ -11428,7 +11428,8 @@ function readRecords(
 		if (!isNew(layout, getParentOrHost(node), arrived)) {
 			(layout.added ??= new Set()).add(node);
 		}
-		if (isUnderAny(node, arrived)) {
+		// One in no slot is not among what the drop above it reaches.
+		if (isUnderAny(node, arrived) && isInFlatTree(node)) {
 			continue;
 		}
 		// A box that left the document may have changed while it was out,
