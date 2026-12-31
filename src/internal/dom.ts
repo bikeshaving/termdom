@@ -423,6 +423,13 @@ function reportControlStates(element: Element): void {
 		return;
 	}
 	_(element).reportedControlStates = after;
+	if (
+		isHTMLElementNamed(element, "form") ||
+		isHTMLElementNamed(element, "fieldset")
+	) {
+		const {extra} = _(_(element).document);
+		(extra.validityOwners ??= new Set()).add(element);
+	}
 	stateChanged(
 		element,
 		CONTROL_STATE_BITS.filter(([, bit]) => ((before ^ after) & bit) !== 0)
@@ -20531,6 +20538,7 @@ export class ElementInternals {
 		}
 		slots.validityFlags = next;
 		slots.validationMessage = anyFailed ? String(message ?? "") : "";
+		syncUAShadowTree(slots.elementInternalsTarget);
 	}
 
 	checkValidity(): boolean {
@@ -20860,6 +20868,7 @@ function checkValidity(element: Element): boolean {
 
 function setCustomValidity(element: Element, error: string): void {
 	_(element).customValidityMessage = String(error);
+	syncUAShadowTree(element);
 }
 
 function getValidityState(element: Element): ValidityState {
@@ -21910,6 +21919,10 @@ export interface DocumentExtra extends NodeExtra {
 	focusVisible?: boolean;
 	fullscreenStack?: Element[];
 	engineObserver?: MutationObserver;
+	// The forms and fieldsets whose validity was reported, and the version of
+	// the lists of form controls it was last read from.
+	validityOwners?: Set<Element>;
+	validityVersion?: number;
 	// The nodes that left the document and are yet to be released.
 	departed?: Node[];
 	// Whether a live collection was ever registered in the document. It is
@@ -29929,22 +29942,53 @@ function handleMutationRecords(
 		}
 	}
 	// A textarea nobody has edited shows its default value, which is its
-	// text children, so a change to them changes what it shows.
+	// text children, so a change to them changes what it shows. A select shows
+	// one of its options.
 	for (const record of relevant) {
-		const textarea = record.type === "childList"
+		const changed = record.type === "childList"
 			? record.target
 			: record.type === "characterData" ? record.target.parentNode : null;
-		if (
-			implementsInterface(textarea, HTMLTextAreaElement) &&
-			!_(textarea).extra.dirty
-		) {
-			syncUAShadowTree(textarea);
+		if (implementsInterface(changed, HTMLTextAreaElement)) {
+			if (!_(changed).extra.dirty) {
+				syncUAShadowTree(changed);
+			}
+		} else if (implementsInterface(changed, HTMLSelectElement)) {
+			syncUAShadowTree(changed);
+		} else if (implementsInterface(changed, HTMLOptGroupElement)) {
+			const select = getSelect(changed);
+			if (select !== null) {
+				syncUAShadowTree(select);
+			}
 		}
 	}
+	reportValidityOwners(document);
 	_(attached).extra.cascade.handleMutations(relevant);
 	_(attached).extra.layout.handleMutations(relevant);
 	focusAutofocusedNodes(relevant);
 	dropUnfocusableFocus(document);
+}
+
+// A form or fieldset is valid or not by the controls it has, so it reports
+// again after one joins or leaves it.
+function reportValidityOwners(document: Document): void {
+	const {extra} = _(document);
+	if (
+		extra.validityOwners === undefined ||
+		extra.validityVersion === listedVersion
+	) {
+		return;
+	}
+	extra.validityVersion = listedVersion;
+	const owners = extra.validityOwners;
+	reportAsOneChange(document, () => {
+		for (const owner of owners) {
+			if (owner.isConnected) {
+				reportControlStates(owner);
+			} else {
+				owners.delete(owner);
+			}
+		}
+	});
 }
 
 // Focuses an inserted element with `autofocus`, or one inside it, if nothing
@@ -30161,6 +30205,7 @@ export function checkFormControls(document: globalThis.Document): void {
 	const describe = (element: Element): string =>
 		`${element.localName}${element.id ? `#${element.id}` : ""}`;
 	const stale: string[] = [];
+	const checked = new Set<Element>();
 	for (const root of _(attached).extra.cascade.shadowRoots) {
 		if (!isUAShadowTree(root) || !root.host.isConnected) {
 			continue;
@@ -30171,13 +30216,16 @@ export function checkFormControls(document: globalThis.Document): void {
 		if (root.innerHTML !== before) {
 			stale.push(describe(control));
 		}
-		for (const element of [control, ...getValidityOwners(control)]) {
-			const reported = _(element).reportedControlStates;
-			if (reported !== getControlStateBits(element)) {
-				stale.push(
-					`${describe(element)} ${reported}/${getControlStateBits(element)}`,
-				);
-			}
+		checked.add(control);
+		for (const owner of getValidityOwners(control)) {
+			checked.add(owner);
+		}
+	}
+	for (const element of checked) {
+		const reported = _(element).reportedControlStates;
+		const current = getControlStateBits(element);
+		if (reported !== current) {
+			stale.push(`${describe(element)} ${reported}/${current}`);
 		}
 	}
 	if (stale.length > 0) {

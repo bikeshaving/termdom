@@ -414,3 +414,88 @@ test("a control's state set while it is away shows when it is back", async () =>
 	}
 	dom.dispose();
 });
+
+test("a form follows the validity of the controls that join and leave it", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 8}).transport,
+		html:
+			"<style>:invalid { order: 7; }</style>" +
+			"<form id=form><fieldset id=set><input id=field></fieldset></form>" +
+			"<select id=select required><option value=''>-<option>a</select>",
+	});
+	await nextFrame(dom);
+	const {document} = dom;
+	const byId = (id: string): any => document.getElementById(id);
+	const invalid = (): string[] =>
+		["form", "set", "field", "select"].filter((id) =>
+			byId(id) !== null && dom.window.getComputedStyle(byId(id)).order === "7");
+	const after = async (change: () => void): Promise<string[]> => {
+		change();
+		const read = invalid();
+		await nextFrame(dom);
+		await nextFrame(dom);
+		expect(invalid()).toEqual(read);
+		return read;
+	};
+	const field = byId("field");
+	expect(await after(() => field.setCustomValidity("no")))
+		.toEqual(["form", "set", "field", "select"]);
+	expect(await after(() => field.remove())).toEqual(["select"]);
+	expect(await after(() => byId("form").append(field)))
+		.toEqual(["form", "field", "select"]);
+	expect(await after(() => field.setAttribute("form", "none")))
+		.toEqual(["field", "select"]);
+	expect(await after(() => field.setCustomValidity(""))).toEqual(["select"]);
+	expect(await after(() => byId("select").firstElementChild.remove()))
+		.toEqual([]);
+	dom.dispose();
+});
+
+test("a custom element's validity restyles it and its form", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 8}).transport,
+		html: "<style>:invalid { order: 7; }</style><form></form>",
+	});
+	const {document, window} = dom;
+	let internals: ElementInternals | null = null;
+	(window as any).customElements.define(
+		"x-field",
+		class extends (window as any).HTMLElement {
+			static formAssociated = true;
+			constructor() {
+				super();
+				internals = (this as any).attachInternals();
+			}
+		},
+	);
+	const form = document.querySelector("form")!;
+	form.append(document.createElement("x-field"));
+	await nextFrame(dom);
+	const orders = (): string[] =>
+		[form, form.firstElementChild!].map((element) =>
+			window.getComputedStyle(element).order);
+	expect(orders()).toEqual(["0", "0"]);
+	internals!.setValidity({customError: true}, "no");
+	expect(orders()).toEqual(["7", "7"]);
+	internals!.setValidity({});
+	expect(orders()).toEqual(["0", "0"]);
+	dom.dispose();
+});
+
+test("contenteditable restyles what it makes editable", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 8}).transport,
+		html: "<style>:read-write { order: 7; }</style><div><p><b>b</b></p></div>",
+	});
+	await nextFrame(dom);
+	const {document, window} = dom;
+	const div = document.querySelector("div")!;
+	const order = (): string =>
+		window.getComputedStyle(document.querySelector("b")!).order;
+	expect(order()).toBe("0");
+	div.setAttribute("contenteditable", "");
+	expect(order()).toBe("7");
+	div.removeAttribute("contenteditable");
+	expect(order()).toBe("0");
+	dom.dispose();
+});
