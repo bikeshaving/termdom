@@ -210,6 +210,7 @@ import {
 	isHintAttribute,
 	isLayoutHintAttribute,
 } from "./hints.ts";
+import {isReplacedElement} from "./images.ts";
 import type {Layout} from "./layout.ts";
 import {
 	createInvariantError,
@@ -4482,8 +4483,21 @@ export function getDeclaredDisplay(element: Element): string {
 function readDeclaredDisplay(slots: Slots<StyleDeclaration>): string {
 	return slots.declaredDisplay ??= CSSValues.getComputedEntry(
 		"display",
-		resolveCascadedValue(slots, "display") || getInitialStyle(null, "display"),
+		getUnblockifiedDisplay(slots, resolveCascadedValue(slots, "display")),
 	).value;
+}
+
+// `contents` on a replaced element is `none`, as nothing inside it has a box
+// to show in its place (css-display-3 Appendix B).
+function getUnblockifiedDisplay(
+	slots: Slots<StyleDeclaration>,
+	cascaded: string,
+): string {
+	return cascaded === "contents" &&
+			slots.pseudoElement === "" &&
+			isReplacedElement(slots.element)
+		? "none"
+		: cascaded || getInitialStyle(null, "display");
 }
 
 // css-display-3 §2.7: the root element, absolutely positioned and floated
@@ -4553,7 +4567,7 @@ function resolvePropertyValue(
 	return property === "display"
 		? blockifyDisplay(
 			declarationSlots,
-			value || getInitialStyle(null, "display"),
+			getUnblockifiedDisplay(declarationSlots, value),
 		)
 		: value;
 }

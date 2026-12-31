@@ -3900,6 +3900,8 @@ function getContainingBlockLayoutNode(
 	return layout.nodeMap.get(layout.rootElement) ?? null;
 }
 
+// Whether an ancestor shows none of what is in it: one with no box, or one
+// that draws something else.
 function isHiddenByAncestor(layout: Layout, node: Node): boolean {
 	const memo = layout.inPass ? (layout.hiddenElements ??= new Map()) : null;
 	const unknown: Element[] = [];
@@ -3915,7 +3917,7 @@ function isHiddenByAncestor(layout: Layout, node: Node): boolean {
 			break;
 		}
 		unknown.push(ancestor);
-		if (getLayoutDisplay(ancestor) === "none") {
+		if (getLayoutDisplay(ancestor) === "none" || isReplacedBox(ancestor)) {
 			hidden = true;
 			break;
 		}
@@ -8851,6 +8853,11 @@ export class Layout {
 				if (atomic.length > 0) {
 					return unionRects(this, atomic);
 				}
+			}
+
+			// Nothing on a line and nothing to show is no box at all.
+			if (isHiddenByAncestor(this, element)) {
+				return null;
 			}
 
 			// An empty inline gets a zero-width rect at its position, as in a

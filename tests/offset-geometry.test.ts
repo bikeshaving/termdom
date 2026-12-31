@@ -468,6 +468,31 @@ test("what SVG never renders has no box, whatever a page's styles say", async ()
 	dom.dispose();
 });
 
+test("nothing inside a replaced element gets a box, even with display: contents", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 20, rows: 4}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div style='display: flex'><canvas width=0 height=0>" +
+		"<div id=inside>a</div></canvas><b>c</b></div>" +
+		"<div><canvas id=contents style='display: contents'><i>d</i></canvas></div>";
+	await nextFrame(dom);
+	document.getElementById("inside")!.innerHTML = "<p id=added>b</p>";
+	await nextFrame(dom);
+	expect(document.getElementById("added")!.getClientRects()).toHaveLength(0);
+	const canvas = document.querySelector("canvas")!;
+	document.body.append("a", canvas);
+	expect(canvas.getClientRects()).toHaveLength(1);
+	const last = canvas.appendChild(document.createElement("canvas"));
+	expect(last.getClientRects()).toHaveLength(0);
+	const contents = document.getElementById("contents")!;
+	expect(dom.window.getComputedStyle(contents).display).toBe("none");
+	expect(contents.parentElement!.getBoundingClientRect().height).toBe(0);
+	expect(document.querySelector("i")!.getClientRects()).toHaveLength(0);
+	dom.dispose();
+});
+
 test("offsets start inside the offsetParent's border, and outside a body's margin", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 20});
 	const dom = new TermDOM({
