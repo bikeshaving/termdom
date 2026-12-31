@@ -410,7 +410,7 @@ export function getRuleFiling(complex: CompiledComplex): RuleFiling {
 // The keys the rule is indexed under, or null if any element may match it. A
 // ::slotted() rule is tested against the slotted element, but its names, ids
 // and classes describe the slot. A :host rule matches through the tree's host.
-function getFiledKeys(
+export function getFiledKeys(
 	rule: ParsedCSSRule,
 	quirks: boolean,
 ): readonly string[] | null {

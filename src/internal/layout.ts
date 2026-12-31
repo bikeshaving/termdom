@@ -11426,9 +11426,7 @@ function isNew(
 // Whether the node is under one of these in the flat tree.
 function isUnderAny(node: Node, tops: ReadonlySet<Node>): boolean {
 	for (
-		let at = flatParentElement(node);
-		at !== null;
-		at = flatParentElement(at)
+		let at = flatParentElement(node); at !== null; at = flatParentElement(at)
 	) {
 		if (tops.has(at)) {
 			return true;
