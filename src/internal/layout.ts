@@ -80,6 +80,7 @@ import {
 	getComputedHeight,
 	getComputedWidth,
 	getDrawnColumns,
+	getItemStaticPosition,
 	getLineFloats,
 	type Gutter,
 	insertChild,
@@ -1261,6 +1262,27 @@ function getAlignmentConstant(value: string, fallback: Align): Align {
 	return constant === undefined ? fallback : constant;
 }
 
+// A solver lays flex items out by the flex axes alone, so where one runs
+// backwards the keywords that name the writing direction change ends.
+function toFlexAlignment(value: string, reversed: boolean): string {
+	if (!reversed) {
+		return value;
+	}
+	const keyword = CSSValues.parseAlignmentKeyword(value);
+	switch (keyword) {
+		case "start":
+		case "self-start":
+		case "left":
+			return "flex-end";
+		case "end":
+		case "self-end":
+		case "right":
+			return "flex-start";
+		default:
+			return keyword;
+	}
+}
+
 function getJustifyContentConstant(value: string): Justify {
 	const constant =
 		JUSTIFY_CONTENT_CONSTANTS[CSSValues.parseAlignmentKeyword(value)];
@@ -1338,16 +1360,18 @@ function applyFlexContainer(style: Style, element: Element): void {
 		getComputedValue(element, "flex-direction"),
 	);
 	style.flexWrap = parseFlexWrap(getComputedValue(element, "flex-wrap"));
+	const mainReversed = style.flexDirection.endsWith("-reverse");
+	const crossReversed = style.flexWrap === "wrap-reverse";
 	style.justifyContent = getJustifyContentConstant(
-		getComputedValue(element, "justify-content"),
+		toFlexAlignment(getComputedValue(element, "justify-content"), mainReversed),
 	);
 	style.alignItems = getAlignmentConstant(
-		getComputedValue(element, "align-items"),
+		toFlexAlignment(getComputedValue(element, "align-items"), crossReversed),
 		"stretch",
 	);
 	style.alignContent = getAlignmentConstant(
-		getComputedValue(element, "align-content"),
-		"flex-start",
+		toFlexAlignment(getComputedValue(element, "align-content"), crossReversed),
+		"normal",
 	);
 }
 
@@ -2225,12 +2249,20 @@ function styleLayoutNodeProperties(
 			.startsWith("column"),
 		element,
 	);
+	style.basisSizing = flexBasisText === "content"
+		? "max-content"
+		: getWidthSizingConstant(flexBasisText);
 	style.flexBasis = toValue(
 		flexBasis ?? (flexBasisText === "auto" ? "auto" : undefined),
 	);
 
 	style.alignSelf = getAlignmentConstant(
-		getItemValue(element, parentIsFlex, "align-self", "auto"),
+		toFlexAlignment(
+			getItemValue(element, parentIsFlex, "align-self", "auto"),
+			parentIsFlex &&
+				getComputedValue(getBoxParentElement(element)!, "flex-wrap") ===
+				"wrap-reverse",
+		),
 		"auto",
 	);
 	style.justifySelf = getAlignmentConstant(
@@ -2351,8 +2383,8 @@ function styleNode(
 		dropHiddenContent(layout, element);
 	}
 	if (isOutOfFlow(element)) {
-		layoutNode.staticPosition = (containingBlock) =>
-			getStaticPosition(layout, element, containingBlock);
+		layoutNode.staticPosition = (containingBlock, width, height) =>
+			getStaticPosition(layout, element, containingBlock, width, height);
 		layoutNode.containingArea = (node) =>
 			getInlineContainingArea(layout, element, node);
 	} else if (layoutNode.staticPosition) {
@@ -4914,7 +4946,8 @@ function measureAtomicInline(
 	// definite-width inline-block in a narrow block overflows rather
 	// than re-wrapping.
 	let offerOwnsWidth = false;
-	if (Number.isFinite(availableWidth) && hasItemParent(element)) {
+	const inItem = hasItemParent(element);
+	if (Number.isFinite(availableWidth) && inItem) {
 		const offered = Math.max(0, availableWidth - horizontalBoxSpace);
 		if (availableWidthMode === "definite") {
 			contentWidth = offered;
@@ -4928,6 +4961,9 @@ function measureAtomicInline(
 			contentWidth = offered;
 			contentWidthMode = "shrink-to-fit";
 			offerOwnsWidth = true;
+			if (widthSizing === "none") {
+				widthSizing = "fit-content";
+			}
 		}
 	}
 
@@ -4936,8 +4972,7 @@ function measureAtomicInline(
 	// overflows the capped box. A percentage resolves against the
 	// run's available width, or `max-width: 100%` (every text
 	// control's value part) broke at its natural width and
-	// overflowed its text control. A definite offer to an item is within
-	// the percentage already.
+	// overflowed its text control. An item's container has applied it already.
 	const maxWidthValue = toCellLength(
 		CSSValues.parseUnitValue(getComputedValue(element, "max-width")),
 		false,
@@ -4949,7 +4984,7 @@ function measureAtomicInline(
 	} else if (
 		maxWidthValue &&
 		"percentage" in maxWidthValue &&
-		!(offerOwnsWidth && contentWidthMode === "definite") &&
+		!inItem &&
 		Number.isFinite(availableWidth) &&
 		availableWidth < Number.MAX_SAFE_INTEGER
 	) {
@@ -4970,8 +5005,21 @@ function measureAtomicInline(
 		}
 	}
 
+	const maxHeight = getUsedBlockSize(element, "max-height");
+	const minHeight = getCellBlockSize(element, "min-height");
+	const boundHeight = (height: number): number => {
+		const most = typeof maxHeight === "number"
+			? Math.min(height, maxHeight - verticalInset)
+			: height;
+		return Math.max(
+			0,
+			typeof minHeight === "number"
+				? Math.max(most, minHeight - verticalInset)
+				: most,
+		);
+	};
 	if (boxModel.height !== undefined) {
-		contentHeight = Math.max(0, boxModel.height - verticalInset);
+		contentHeight = boundHeight(boxModel.height - verticalInset);
 		contentHeightMode = "definite";
 	}
 
@@ -5001,6 +5049,8 @@ function measureAtomicInline(
 		finalContentHeight = getComputedHeight(independentFormattingContext);
 	} else {
 		const contentStart = flatFirstRenderableChild(element);
+		const readsOuterWidth = readsLineWidth;
+		readsLineWidth = false;
 		if (contentStart) {
 			inlineBlockResult = breakNodes(
 				layout,
@@ -5009,6 +5059,35 @@ function measureAtomicInline(
 				contentWidthMode,
 			);
 		}
+		// A percentage of a width its content sets counts as auto in finding
+		// that width, and is of the width found (css-sizing-3 §5.2.1).
+		if (readsLineWidth && contentWidthMode !== "definite" && contentStart) {
+			const box = getPrincipalBox(layout, contentStart);
+			const preferred = breakNodes(
+				layout,
+				box,
+				Number.MAX_SAFE_INTEGER,
+				"indefinite",
+			).maxLineWidth;
+			contentWidth = contentWidthMode === "indefinite"
+				? preferred
+				: Math.min(
+					preferred,
+					Math.max(
+						contentWidth,
+						breakNodes(layout, box, 0, "shrink-to-fit").maxLineWidth,
+					),
+				);
+			contentWidthMode = "definite";
+			inlineBlockResult = breakNodes(
+				layout,
+				box,
+				contentWidth,
+				contentWidthMode,
+			);
+			inlineBlockResult.maxLineWidth = contentWidth;
+		}
+		readsLineWidth = readsOuterWidth;
 		finalContentWidth = inlineBlockResult?.maxLineWidth ?? 0;
 		finalContentHeight = inlineBlockResult?.totalHeight ?? 0;
 		// Shrink-to-fit is the lesser of the preferred width and the
@@ -5080,35 +5159,25 @@ function measureAtomicInline(
 	// This leaf IS where an inline-block's box gets its size (the
 	// layout node only reports the whole run), so min/max apply here.
 	// Values are of the box box-sizing names. Convert to content-box.
-	const minWidthValue = toCellLength(
+	let minWidthValue = toCellLength(
 		CSSValues.parseUnitValue(getComputedValue(element, "min-width")),
 		false,
 		element,
 	);
+	if (
+		minWidthValue !== null &&
+		typeof minWidthValue === "object" &&
+		"percentage" in minWidthValue &&
+		!inItem &&
+		Number.isFinite(availableWidth) &&
+		availableWidth < Number.MAX_SAFE_INTEGER
+	) {
+		minWidthValue = CSSValues.resolvePercentage(minWidthValue, availableWidth);
+	}
 	if (typeof minWidthValue === "number") {
 		finalContentWidth = Math.max(
 			finalContentWidth,
 			minWidthValue - horizontalInset,
-		);
-	}
-	const minHeightValue = getCellBlockSize(element, "min-height");
-	if (typeof minHeightValue === "number") {
-		finalContentHeight = Math.max(
-			finalContentHeight,
-			minHeightValue - verticalInset,
-		);
-	}
-	if (typeof maxWidthValue === "number") {
-		finalContentWidth = Math.min(
-			finalContentWidth,
-			Math.max(0, maxWidthValue - horizontalInset),
-		);
-	}
-	const maxHeightValue = getUsedBlockSize(element, "max-height");
-	if (typeof maxHeightValue === "number") {
-		finalContentHeight = Math.min(
-			finalContentHeight,
-			Math.max(0, maxHeightValue - verticalInset),
 		);
 	}
 
@@ -5126,9 +5195,9 @@ function measureAtomicInline(
 		}
 		finalContentWidth = Math.max(0, width - horizontalInset);
 	}
-	if (boxModel.height !== undefined) {
-		finalContentHeight = Math.max(0, boxModel.height - verticalInset);
-	}
+	finalContentHeight = boxModel.height === undefined
+		? boundHeight(finalContentHeight)
+		: contentHeight;
 
 	// Its lines align within the box it ended up in, as text-align
 	// asks, not within the space they were broken in.
@@ -5350,14 +5419,22 @@ function readSplitRun(
 		: (opener as Element);
 	const {whiteSpace, wordBreak, overflowWrap} = getTextStyle(styleElement);
 	const processedContent = processWhitespace(layout, leafNodes);
-	// `pre` suppresses wrapping as `nowrap` does. Treating it as wrappable
-	// folds text a browser lets overflow.
-	const preservesLines = whiteSpace === "pre";
-	const nowrap = preservesLines || (whiteSpace || "normal") === "nowrap";
-	let breaks = withoutBreaksInsideNowrap(
-		processedContent,
-		findBreakPoints(processedContent, whiteSpace || "normal", nowrap),
+	const blockNowrap = isNowrap(
+		getTextStyle(getLineBlock(source) ?? styleElement).whiteSpace,
 	);
+	const nowrapLeaf = hasNowrapLeaf(processedContent);
+	const nowrap =
+		blockNowrap && processedContent.items.every(({leafNode}) =>
+			leafNode.type !== "text" || isNowrap(getWhiteSpace(leafNode.node)),
+		);
+	let breaks = findBreakPoints(
+		processedContent,
+		whiteSpace || "normal",
+		nowrap,
+	);
+	if (!nowrap && (blockNowrap || nowrapLeaf)) {
+		breaks = withoutBreaksInsideNowrap(processedContent, breaks);
+	}
 	// An <input> is one line, whatever its value holds.
 	if (SEPARATOR.test(processedContent.text) && isInInput(styleElement)) {
 		const {text} = processedContent;
@@ -5371,10 +5448,16 @@ function readSplitRun(
 		processedContent,
 		breaks,
 		nowrap,
-		nowrapLeaf: hasNowrapLeaf(processedContent),
+		nowrapLeaf,
 		wordBreak,
 		overflowWrap,
 	};
+}
+
+// The block that a run's lines are in.
+function getLineBlock(source: Box): Element | null {
+	return source.styledFrom ??
+		(source.parent ? source.container : flatParentElement(source.head));
 }
 
 function breakNodes(
@@ -5424,10 +5507,7 @@ function breakNodes(
 	// box. Undeclared, the first strong character wins (UAX #9 §P2), which
 	// is what makes an Arabic string in an undeclared <div> come out right.
 	// That is how such a string usually arrives.
-	const block =
-		source.styledFrom ??
-		(source.parent ? source.container : flatParentElement(source.head)) ??
-		styleElement;
+	const block = getLineBlock(source) ?? styleElement;
 	const declared = getTextStyle(block).direction;
 	const base: "ltr" | "rtl" = declared === "rtl"
 		? "rtl"
@@ -5710,11 +5790,16 @@ function processWhitespace(
 	};
 }
 
+// `pre` keeps a line whole as `nowrap` does.
+function isNowrap(whiteSpace: string): boolean {
+	return whiteSpace === "nowrap" || whiteSpace === "pre";
+}
+
 function hasNowrapLeaf(content: ProcessedContent): boolean {
 	const items = content.items;
 	for (let index = 0; index < items.length; index++) {
 		const leaf = items[index].leafNode;
-		if (leaf.type === "text" && getWhiteSpace(leaf.node) === "nowrap") {
+		if (leaf.type === "text" && isNowrap(getWhiteSpace(leaf.node))) {
 			return true;
 		}
 	}
@@ -5723,21 +5808,19 @@ function hasNowrapLeaf(content: ProcessedContent): boolean {
 
 // white-space applies to the text it styles, not to the line (css-text-3
 // §5.1). A nowrap span keeps its own text whole, and the text around it
-// still breaks, at the span's edges too.
+// still breaks, at the span's edges too. A box on the line is part of the
+// text its parent styles.
 function withoutBreaksInsideNowrap(
 	content: ProcessedContent,
 	breaks: BreakPoint[],
 ): BreakPoint[] {
-	if (!hasNowrapLeaf(content)) {
-		return breaks;
-	}
 	const nowrapAt = new Uint8Array(content.text.length);
-	for (const item of content.items) {
-		if (
-			item.leafNode.type === "text" &&
-			getWhiteSpace(item.leafNode.node) === "nowrap"
-		) {
-			nowrapAt.fill(1, item.start, item.end);
+	for (const {leafNode, start, end} of content.items) {
+		const whiteSpace = leafNode.type === "text"
+			? getWhiteSpace(leafNode.node)
+			: getTextStyle(flatParentElement(leafNode.node)!).whiteSpace;
+		if (isNowrap(whiteSpace)) {
+			nowrapAt.fill(1, start, end);
 		}
 	}
 	return breaks.filter(({position, required}) =>
@@ -6931,22 +7014,68 @@ function isOnClippingEdge(
 		!(x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom);
 }
 
+// Where a node starts in the tree of `root` while that is being solved. A node
+// in an atomic inline's own tree is reached through the line that holds the
+// inline.
+function getSolvingOrigin(
+	layout: Layout,
+	node: LayoutNode,
+	root: LayoutNode,
+): {x: number; y: number} | null {
+	const origin = getAbsolutePosition(layout, node, true);
+	const ownRoot = getLayoutRoot(node);
+	if (ownRoot === root) {
+		return origin;
+	}
+	const host = contextHosts.get(ownRoot);
+	const container = host === undefined ? null : getRunContainer(layout, host);
+	if (host === undefined || container === null) {
+		return null;
+	}
+	const run = getEntryIn(getContainerBox(layout, container), container, host);
+	const lines = run?.fragments;
+	const placed = lines ? findInlineBlockSegment(lines, host) : null;
+	if (!run?.layoutNode || !lines || placed === null) {
+		return null;
+	}
+	const runOrigin = getSolvingOrigin(layout, run.layoutNode, root);
+	if (runOrigin === null) {
+		return null;
+	}
+	const {line, segment, leaf} = placed;
+	const {boxModel} = leaf;
+	return {
+		x:
+			origin.x +
+			runOrigin.x +
+			getLineStart(container, lines, line) +
+			lines.getX(segment) +
+			boxModel.borderLeftWidth +
+			boxModel.paddingLeft,
+		y:
+			origin.y +
+			runOrigin.y +
+			lines.getY(line) +
+			lines.getDY(segment) +
+			boxModel.borderTopWidth +
+			boxModel.paddingTop,
+	};
+}
+
 // CSS 2 §10.3.7, read from the flow the box left: after the previous
 // box of a block container, or at the inline position in the line it
-// would have joined. A flex container reports none (css-flexbox-1
-// §4.1). Called during the containing block's layout, so its own offset
+// would have joined. Called during the containing block's layout, so its own offset
 // is not final, but it appears in both sums and cancels in the
 // difference.
 function getStaticPosition(
 	layout: Layout,
 	element: Element,
 	containingBlock: LayoutNode,
-): {left: number; top: number} | null {
+	width: number,
+	height: number,
+): ReturnType<NonNullable<LayoutNode["staticPosition"]>> {
 	const container = getRunContainer(layout, element);
 	if (!container) {
-		return null;
-	}
-	if (hasItemChildren(getLayoutDisplay(container))) {
 		return null;
 	}
 	const containerNode = getContainerLayoutNode(layout, container);
@@ -6954,16 +7083,31 @@ function getStaticPosition(
 		return null;
 	}
 
-	// Positions count from the root of the tree a node is in, the
-	// document's or an inline-block's own, and one from another root says
-	// nothing about where this box would be.
-	if (getLayoutRoot(containerNode) !== getLayoutRoot(containingBlock)) {
+	const origin = getSolvingOrigin(
+		layout,
+		containerNode,
+		getLayoutRoot(containingBlock),
+	);
+	if (origin === null) {
 		return null;
 	}
-	const origin = getAbsolutePosition(layout, containerNode, true);
 	const containingOrigin = getAbsolutePosition(layout, containingBlock, true);
 	const offsetLeft = origin.x - containingOrigin.x;
 	const offsetTop = origin.y - containingOrigin.y;
+	if (hasItemChildren(getLayoutDisplay(container))) {
+		const position = getItemStaticPosition(
+			containerNode,
+			width,
+			height,
+			layout.nodeMap.get(element)!.style,
+			containerNode === containingBlock,
+		);
+		return {
+			left: offsetLeft + position.left,
+			top: offsetTop + position.top,
+			across: position.across,
+		};
+	}
 	const contentLeft =
 		containerNode.style.border.left + containerNode.result.padding.left;
 	const contentTop =
@@ -6977,12 +7121,21 @@ function getStaticPosition(
 	if (entry?.kind === "anonymous") {
 		const runNode = entry.layoutNode;
 		if (runNode) {
-			const runOrigin = getAbsolutePosition(layout, runNode, true);
-			const cursor = getInlineCursorBefore(entry, element);
-			return {
-				left: runOrigin.x - containingOrigin.x + cursor.x,
-				top: runOrigin.y - containingOrigin.y + cursor.y,
-			};
+			// A block would have started a line of its own.
+			const cursor = getDeclaredDisplay(element).startsWith("inline")
+				? getInlineCursorBefore(entry, element)
+				: {x: 0, y: getLinesBottomBefore(entry, element)};
+			let left = offsetLeft + cursor.x;
+			let top = offsetTop + cursor.y;
+			for (
+				let node: LayoutNode | null = runNode;
+				node !== null && node !== containerNode;
+				node = node.parent
+			) {
+				left += node.result.left;
+				top += node.result.top;
+			}
+			return {left, top, across: "start"};
 		}
 	}
 
@@ -7012,9 +7165,14 @@ function getStaticPosition(
 					? previousNode.result.height
 					: 0) +
 				previousNode.result.margin.bottom,
+			across: "start",
 		};
 	}
-	return {left: offsetLeft + contentLeft, top: offsetTop + contentTop};
+	return {
+		left: offsetLeft + contentLeft,
+		top: offsetTop + contentTop,
+		across: "start",
+	};
 }
 
 // The container's entry a node is in: its own box, or the run it flows in.
@@ -7252,6 +7410,24 @@ function getInlineCursorBefore(
 		}
 	}
 	return cursor;
+}
+
+// Where the lines of a run that come before a node in it end.
+function getLinesBottomBefore(run: Box, element: Element): number {
+	const lines = run.fragments;
+	let bottom = 0;
+	for (let line = 0; lines !== null && line < lines.count; line++) {
+		const start = lines.getStart(line);
+		if (
+			start === lines.getEnd(line) ||
+			!(element.compareDocumentPosition(lines.getNode(start)) &
+				element.DOCUMENT_POSITION_PRECEDING)
+		) {
+			break;
+		}
+		bottom = lines.getY(line) + lines.getLineHeight(line);
+	}
+	return bottom;
 }
 
 function getNodesInRange(
@@ -8241,7 +8417,8 @@ export class Layout {
 			}
 
 			if (display === "inline" && holdsBlock(element)) {
-				const rects = getSplitInlineRects(this, element);
+				const rects = getSplitInlineRects(this, element)
+					.filter((rect) => rect.width !== 0 && rect.height !== 0);
 				if (rects.length > 0) {
 					return unionRects(this, rects);
 				}
@@ -10261,11 +10438,20 @@ function unionRects(layout: Layout, rects: readonly LineRect[]): DOMRect {
 	if (rects.length === 0) {
 		return new layout.domRect();
 	}
+	// Rects with no area count only when no rect has any, and then the first
+	// is the answer, as in Chromium.
+	if (rects.every((rect) => rect.width === 0 || rect.height === 0)) {
+		const [{x, y, width, height}] = rects;
+		return new layout.domRect(x, y, width, height);
+	}
 	let left = Infinity;
 	let top = Infinity;
 	let right = -Infinity;
 	let bottom = -Infinity;
 	for (const rect of rects) {
+		if (rect.width === 0 || rect.height === 0) {
+			continue;
+		}
 		left = Math.min(left, rect.x);
 		top = Math.min(top, rect.y);
 		right = Math.max(right, rect.x + rect.width);

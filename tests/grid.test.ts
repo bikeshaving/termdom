@@ -1115,7 +1115,9 @@ test("a placed out-of-flow child is contained by its grid area", async () => {
 			"<i>x</i><i style=\"position: absolute; grid-column: 2 / 4; grid-row: 1\">p</i>",
 		),
 	);
-	expect(item(1)).toEqual({left: 5, top: 0, width: 10, height: 3});
+	// Its insets are auto, so it fits its content rather than fill the area
+	// (css-position-3 §4.1).
+	expect(item(1)).toEqual({left: 5, top: 0, width: 1, height: 1});
 });
 
 test("insets on a placed out-of-flow child measure from its area", async () => {
