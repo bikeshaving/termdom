@@ -7054,12 +7054,13 @@ function invalidateHasAnchors(
 	batch: MutationBatch,
 	records: MutationRecord[],
 ): void {
-	const named = getHasNames(cascade);
+	const untestable = someScopeRules(cascade, (rules) => rules.hasUntestable);
+	const named: HasNames = new Map();
 	const mutations = records.filter(
 		(record) =>
 			record.type !== "attributes" ||
-		named === null ||
-		changesHasAnswer(record, named),
+		untestable ||
+		changesHasAnswer(cascade, record, named),
 	);
 	const walk = createHasAnchorWalk(cascade, batch, getTouched(mutations));
 	if (walk === null) {
@@ -7145,29 +7146,23 @@ function getTouched(records: MutationRecord[]): TouchedElements {
 	return under;
 }
 
-// The classes and attributes named by compounds that contain a :has(), both
-// in its arguments and in the compound itself, in lowercase.
-interface HasNames {
-	classes: ReadonlySet<string>;
-	attributes: ReadonlySet<string>;
-}
+// Whether a compound that contains a :has() names a class or an attribute, in
+// its arguments or beside them. The answers are kept for one batch.
+type HasNames = Map<string, boolean>;
 
-// Returns null if some :has() can't be tested on its own.
-function getHasNames(cascade: Cascade): HasNames | null {
-	const classes = new Set<string>();
-	const attributes = new Set<string>();
-	for (const rules of cascade.summary.scopeRules.values()) {
-		if (rules.hasUntestable) {
-			return null;
-		}
-		for (const name of rules.hasClasses) {
-			classes.add(name);
-		}
-		for (const name of rules.hasAttributes) {
-			attributes.add(name);
-		}
+function isNamedInHas(
+	cascade: Cascade,
+	named: HasNames,
+	name: string,
+	kind: "hasClasses" | "hasAttributes",
+): boolean {
+	const key = kind + name;
+	let answer = named.get(key);
+	if (answer === undefined) {
+		answer = someScopeRules(cascade, (rules) => rules[kind].has(name));
+		named.set(key, answer);
 	}
-	return {classes, attributes};
+	return answer;
 }
 
 // Whether an attribute change could change the result of a :has(). A class,
@@ -7175,25 +7170,41 @@ function getHasNames(cascade: Cascade): HasNames | null {
 // reads those. This check matters because an anchor tested for the first time
 // counts as changed. Without it, a class toggled on a leaf restyled every
 // ancestor a :has() could be tested on, and so the page.
-function changesHasAnswer(mutation: MutationRecord, named: HasNames): boolean {
+function changesHasAnswer(
+	cascade: Cascade,
+	mutation: MutationRecord,
+	named: HasNames,
+): boolean {
 	// Lowercased to match the stored names, because attributes outside HTML
 	// keep their case.
 	const name = toASCIILowercase(mutation.attributeName!);
-	if (mutation.attributeNamespace !== null || named.attributes.has(name)) {
+	if (name !== "class" && name !== "style" && !name.startsWith("data-")) {
+		return true;
+	}
+	if (
+		mutation.attributeNamespace !== null ||
+		isNamedInHas(cascade, named, name, "hasAttributes")
+	) {
 		return true;
 	}
 	if (name !== "class") {
-		return name !== "style" && !name.startsWith("data-");
+		return false;
 	}
 	const before = getValueTokens(mutation.oldValue ?? "");
 	const after = getClassTokens(mutation.target as Element);
 	for (const token of before) {
-		if (!after.has(token) && named.classes.has(toASCIILowercase(token))) {
+		if (
+			!after.has(token) &&
+			isNamedInHas(cascade, named, toASCIILowercase(token), "hasClasses")
+		) {
 			return true;
 		}
 	}
 	for (const token of after) {
-		if (!before.has(token) && named.classes.has(toASCIILowercase(token))) {
+		if (
+			!before.has(token) &&
+			isNamedInHas(cascade, named, toASCIILowercase(token), "hasClasses")
+		) {
 			return true;
 		}
 	}
