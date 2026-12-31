@@ -614,6 +614,20 @@ test("a run of dots is one null cell however long it is", async () => {
 	expect(item(0).left).toBe(5);
 });
 
+test("a dot ends the name it touches in an area map", async () => {
+	for (const [row, left] of [["b.", 0], [".b", 5], ["b...", 0]] as const) {
+		const {item, resolved} = await render(
+			grid(
+				`grid-template-areas: "a c" "${row}"; grid-template-columns: 5px 5px; grid-template-rows: 1px 1px`,
+				"<i style=\"grid-area:b\">b</i>",
+			),
+		);
+		expect(item(0)).toEqual({left, top: 1, width: 5, height: 1});
+		expect(resolved("grid-template-areas"))
+			.toBe(left === 0 ? "\"a c\" \"b .\"" : "\"a c\" \". b\"");
+	}
+});
+
 test("an area map with unequal rows declares nothing", async () => {
 	// Not a valid map (css-grid-2 §7.3), so no area named `b` exists and the
 	// name resolves to an implicit line past the explicit grid instead.

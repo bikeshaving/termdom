@@ -3891,6 +3891,13 @@ export function collapseRadius(property: string, value: string): string {
 	return parts.length === 2 && parts[0] === parts[1] ? parts[0] : value;
 }
 
+// A row's cells, null for a run of dots, which ends a name it touches
+// (css-grid-2 §7.3).
+function getAreaCells(row: string): Array<string | null> {
+	const tokens = row.match(/\.+|[^\s.]+/g) ?? [];
+	return tokens.map((token) => token[0] === "." ? null : token);
+}
+
 // The spacing an author uses to line up a picture of the grid is not
 // part of the value. Every row writes its cells one space apart
 // (css-grid-2 §7.3).
@@ -3905,7 +3912,7 @@ function normalizeGridAreas(value: string): string {
 	}
 	return children
 		.map((node) =>
-			`"${(node.value ?? "").trim().split(WHITESPACE_RUN).join(" ")}"`,
+			`"${getAreaCells(node.value ?? "").map((cell) => cell ?? ".").join(" ")}"`,
 		)
 		.join(" ");
 }
@@ -7104,12 +7111,7 @@ function parseGridAreasValue(value: string): GridAreaMap | null {
 		if (node.type !== "String") {
 			return null;
 		}
-		const cells = (node.value ?? "")
-			.trim()
-			.split(WHITESPACE_RUN)
-			.filter((cell) => cell.length > 0)
-			// A run of dots is one null cell, however many dots it has.
-			.map((cell) => (/^\.+$/.test(cell) ? null : cell));
+		const cells = getAreaCells(node.value ?? "");
 		if (cells.length === 0) {
 			return null;
 		}
