@@ -6020,6 +6020,10 @@ export class Cascade {
 	// same batch can then share new results.
 	batching: boolean;
 	answersCurrent: boolean;
+	// Elements added in this batch that are marked and have no style yet, along
+	// with everything under them. Marking them again would do nothing. Null as
+	// soon as one of them gets a style.
+	unstyledArrivals: Set<Element> | null;
 	unsettled: Map<Element, UnsettledStyle>;
 	// Elements with no unsettled style on them or above them, so reading a
 	// style doesn't have to walk to the root to check. Reset when a flat-tree
@@ -6256,6 +6260,7 @@ export class Cascade {
 		this.rootsPending = null;
 		this.batching = false;
 		this.answersCurrent = false;
+		this.unstyledArrivals = null;
 		this.unsettled = new Map();
 		this.clearAbove = null;
 		if (import.meta.litest) {
@@ -6681,6 +6686,7 @@ export class Cascade {
 		} finally {
 			this.batching = false;
 			this.answersCurrent = false;
+			this.unstyledArrivals = null;
 			this.changedSince = Infinity;
 			this.returnedRoots = null;
 			this.batchSheets = null;
@@ -7588,7 +7594,7 @@ function handleChildListMutation(
 					batch,
 					getHTMLLocalName(element) === "style" ? element : null,
 				);
-			} else {
+			} else if (!cascade.unstyledArrivals?.has(element)) {
 				// A detached tree gets no pseudo-elements or registered shadow roots
 				// until a record brings it into the document. Its styles still work
 				// in getComputedStyle.
@@ -7644,16 +7650,26 @@ function handleChildListMutation(
 					continue;
 				}
 				noteRestyledUnder(cascade, element);
+				let unstyled = connected && !isShadowRoot(getRoot(element));
 				for (const each of elements) {
 					// A sheet inside the added subtree, such as a <style> in an added
 					// <head>, is synced like one added directly.
 					if (each !== element && !inShadow.has(each) && isStyleElement(each)) {
 						noteSheetMoved(batch, each);
 					}
-					markStale(cascade, each);
+					markStaleAlone(cascade, each, true);
 					if (connected) {
 						attachPseudoElementsToElement(cascade, each);
 						registerConnectedShadowRoots(cascade, each);
+					}
+					unstyled &&= !cascade.computedStyleCache.has(each);
+				}
+				// A slot in a tree that was already there also restyles what it
+				// holds.
+				if (unstyled) {
+					const arrivals = (cascade.unstyledArrivals ??= new Set());
+					for (const each of elements) {
+						arrivals.add(each);
 					}
 				}
 			}
@@ -8203,6 +8219,9 @@ function installComputedSlots(
 	}
 	const dropped = _(element as DOMElement).computedStyle;
 	cascade.computedStyleCache.set(element, fresh);
+	if (cascade.unstyledArrivals?.has(element)) {
+		cascade.unstyledArrivals = null;
+	}
 	if (
 		dropped !== null &&
 		cascade.transitionsExist &&
@@ -12905,7 +12924,9 @@ function invalidateSubtree(
 		node !== null;
 		node = nextElementUnder(node, element)
 	) {
-		markStale(cascade, node, notifyLayout);
+		if (!cascade.unstyledArrivals?.has(node)) {
+			markStaleAlone(cascade, node, notifyLayout);
+		}
 		if (notifyLayout) {
 			if (reattach || node === element || cascade.counterUsers.has(node)) {
 				attachPseudoElementsToElement(cascade, node);
@@ -13091,6 +13112,9 @@ function restyleInherited(
 	} = {},
 ): void {
 	parseStylesheetsIfStale(cascade);
+	if (cascade.unstyledArrivals?.has(element)) {
+		return;
+	}
 	if (under) {
 		noteRestyledUnder(cascade, element);
 	}
@@ -13238,6 +13262,9 @@ function restyleInheritor(
 	display: boolean,
 	restyle: InheritedRestyle,
 ): void {
+	if (cascade.unstyledArrivals?.has(element)) {
+		return;
+	}
 	const before = cascade.computedStyleCache.get(element);
 	let passesDisplay = true;
 	// Skip a style that is no longer current, since its rules may have changed,
@@ -14320,14 +14347,26 @@ function settleAppearances(cascade: Cascade): void {
 	}
 }
 
-// Marks the element's style to be dropped before its next read, even if its
-// rules turn out the same. Layout, paint and the counters are notified now.
 function markStale(
 	cascade: Cascade,
 	element: Element,
 	notifyLayout = true,
 ): void {
-	restyleParts(cascade, element);
+	if (!cascade.unstyledArrivals?.has(element)) {
+		restyleParts(cascade, element);
+		markStaleAlone(cascade, element, notifyLayout);
+	}
+}
+
+// Marks the element's style to be dropped before its next read, even if its
+// rules turn out the same. Layout, paint and the counters are notified now.
+// This leaves out the element's parts, for a caller that marks everything in
+// its shadow tree too.
+function markStaleAlone(
+	cascade: Cascade,
+	element: Element,
+	notifyLayout: boolean,
+): void {
 	dropPseudoDeclared(cascade, element);
 	const style = cascade.computedStyleCache.get(element);
 	// During a layout pass, drop the style now, since layout has already read
