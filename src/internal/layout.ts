@@ -2306,6 +2306,9 @@ function styleLayoutNodeProperties(
 	for (const edge of masked) {
 		style.padding[edge] = toValue(0);
 		style.border[edge] = 0;
+		if (edge === "top" || edge === "bottom") {
+			style.paddingRemainder = 0;
+		}
 	}
 	if (masked.length > 0) {
 		const box = getBoxModel(element);

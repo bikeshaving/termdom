@@ -2063,6 +2063,18 @@ function withPaddingRemainder(node: LayoutNode, contentHeight: number): number {
 		: contentHeight;
 }
 
+// The content's height in a box `height` tall. The row given back is
+// padding, so a stretched child doesn't fill it.
+function getInnerHeight(
+	node: LayoutNode,
+	height: number,
+	paddingBorderColumn: number,
+): number {
+	const inner = Math.max(0, height - paddingBorderColumn);
+	const content = inner - node.style.paddingRemainder;
+	return Math.round(content) > 1 ? content : inner;
+}
+
 function layoutEmptyContainer(
 	node: LayoutNode,
 	availableWidth: number,
@@ -2500,7 +2512,7 @@ function layoutFlexbox(
 		? Math.max(0, availableWidth - marginRow - paddingBorderRow)
 		: NaN;
 	const innerHeight = !Number.isNaN(availableHeight)
-		? Math.max(0, availableHeight - marginColumn - paddingBorderColumn)
+		? getInnerHeight(node, availableHeight - marginColumn, paddingBorderColumn)
 		: NaN;
 
 	if (mainIsRow && widthSpace !== "definite") {
@@ -2756,7 +2768,9 @@ function layoutFlexbox(
 	// A minimum or a maximum can leave its size over or under its content's,
 	// and the lines are justified within what it came to.
 	if (mainSpace !== "definite") {
-		const innerMeasured = measuredMain - paddingBorderMain;
+		const innerMeasured = mainIsRow
+			? measuredMain - paddingBorderMain
+			: getInnerHeight(node, measuredMain, paddingBorderColumn);
 		for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
 			const line = lines[lineIndex];
 			if (innerMeasured !== line.mainDim) {
@@ -2773,8 +2787,13 @@ function layoutFlexbox(
 		}
 	}
 
-	const containerInnerCross =
-		(crossIsRow ? node.result.width : node.result.height) - paddingBorderCross;
+	const innerWidthFinal = node.result.width - paddingBorderRow;
+	const innerHeightFinal = getInnerHeight(
+		node,
+		node.result.height,
+		paddingBorderColumn,
+	);
+	const containerInnerCross = crossIsRow ? innerWidthFinal : innerHeightFinal;
 
 	// A single line is as tall as the container came to, its minimum and
 	// maximum included, so its items align within that (css-flexbox-1
@@ -2795,8 +2814,7 @@ function layoutFlexbox(
 	);
 
 	if (isReverse(mainAxis)) {
-		const containerInnerMain =
-			(mainIsRow ? node.result.width : node.result.height) - paddingBorderMain;
+		const containerInnerMain = mainIsRow ? innerWidthFinal : innerHeightFinal;
 		mirrorWithinContentBox(
 			lines,
 			mainAxis,
@@ -2812,9 +2830,6 @@ function layoutFlexbox(
 			leadingPaddingBorderCross,
 		);
 	}
-
-	const innerWidthFinal = node.result.width - paddingBorderRow;
-	const innerHeightFinal = node.result.height - paddingBorderColumn;
 
 	for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
 		const line = lines[lineIndex];
@@ -7061,7 +7076,7 @@ function layoutGrid(
 		? Math.max(0, availableWidth - marginRow - paddingBorderRow)
 		: NaN;
 	const innerHeight = !Number.isNaN(availableHeight)
-		? Math.max(0, availableHeight - marginColumn - paddingBorderColumn)
+		? getInnerHeight(node, availableHeight - marginColumn, paddingBorderColumn)
 		: NaN;
 
 	const columnGap = node.style.gap["column"];
@@ -7326,7 +7341,11 @@ function layoutGrid(
 	}
 
 	const usedInnerWidth = Math.max(0, node.result.width - paddingBorderRow);
-	const usedInnerHeight = Math.max(0, node.result.height - paddingBorderColumn);
+	const usedInnerHeight = getInnerHeight(
+		node,
+		node.result.height,
+		paddingBorderColumn,
+	);
 
 	// A minimum that made the grid taller than its rows is the space they
 	// are sized in, as a height would be (css-grid-2 §12.1).
@@ -8670,7 +8689,7 @@ function layoutBlock(
 	// so their percentages resolve against it: a width they can read
 	// before it is known is not definite.
 	const innerHeight = heightSpace === "definite"
-		? Math.max(0, availableHeight - marginColumn - paddingBorderColumn)
+		? getInnerHeight(node, availableHeight - marginColumn, paddingBorderColumn)
 		: NaN;
 
 	// The width is resolved before the children lay out, min/max included,
@@ -8874,7 +8893,12 @@ function layoutBlock(
 
 	// A table cell taller than its content places the content by its
 	// vertical-align, which is align-content on a block.
-	const spare = node.result.height - paddingBorderColumn - contentHeight;
+	const innerHeightFinal = getInnerHeight(
+		node,
+		node.result.height,
+		paddingBorderColumn,
+	);
+	const spare = innerHeightFinal - contentHeight;
 	const alignShift = node.style.displayType !== "table-cell"
 		? 0
 		: node.style.alignContent === "baseline"
@@ -8897,7 +8921,6 @@ function layoutBlock(
 	}
 
 	const innerWidthFinal = node.result.width - paddingBorderRow;
-	const innerHeightFinal = node.result.height - paddingBorderColumn;
 	for (let childIndex = 0; childIndex < inFlow.length; childIndex++) {
 		offsetRelative(inFlow[childIndex], innerWidthFinal, innerHeightFinal);
 	}
