@@ -30,6 +30,7 @@ import {
 	getClassTokens,
 	getParentShadowRoot,
 	getShadowRoot,
+	getSlotOf,
 	isDocumentElement,
 	isInQuirksMode,
 } from "../dom.ts";
@@ -609,6 +610,10 @@ export function getCandidateRules(
 			host: "own",
 		},
 	];
+	// Whether the element is given to a slot that is itself given to another.
+	// Its ::slotted() rules then name their trees, to tell which slot each is
+	// about.
+	let nested = false;
 	if (cascade.trees.size > 0) {
 		// A tree's rules reach the elements in it, its host and the elements
 		// slotted into it. They also reach through the host.
@@ -641,11 +646,17 @@ export function getCandidateRules(
 			add(getRoot(element), "own", host && "host");
 			add(getShadowRoot(element), "host", null);
 			add(getParentShadowRoot(element), "slotted", null);
+			let slot = getSlotOf(element as unknown as DOMNode);
+			while (slot !== null && (slot = getSlotOf(slot)) !== null) {
+				nested = true;
+				add(getRoot(slot), "slotted", null);
+			}
 		} else {
 			add(getShadowRoot(host!), null, "host");
 		}
 		add(host?.getRootNode(), null, "own");
 	}
+	treesNamed ||= nested;
 	let key = "";
 	for (const {
 		filing,
