@@ -602,3 +602,20 @@ test("offsets start inside the offsetParent's border, and outside a body's margi
 	expect(offsets("a")).toEqual([0, 0]);
 	dom.dispose();
 });
+
+test("a point finds the box on its row, inline or past its line", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 20, rows: 12}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<p id=p style='margin: 0; width: 6px'>one <a id=a>two <b id=b>six</b></a> " +
+		"<i id=i style='display: inline-block; height: 1px'>x<br><u id=u>y</u></i></p>" +
+		"<div style='display: inline-flex'><span id=s>s</span></div>";
+	for (const id of ["a", "b", "u", "s"]) {
+		const {x, y} = document.getElementById(id)!.getBoundingClientRect();
+		expect(document.elementFromPoint(x, y)?.id).toBe(id);
+	}
+	expect(document.elementFromPoint(0, 0)?.id).toBe("p");
+	dom.dispose();
+});
