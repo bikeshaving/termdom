@@ -381,3 +381,36 @@ test("roots sharing an adopted sheet each follow their own states", async () => 
 	expect(read()).toEqual([on, off]);
 	termdom.dispose();
 });
+
+test("a control's state set while it is away shows when it is back", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 6}).transport,
+		html:
+			"<style>input:checked, input:checked + b, div:has(:checked) " +
+			"{ color: rgb(1, 2, 3); }</style>" +
+			"<div><input type=checkbox><b>b</b></div>",
+	});
+	await nextFrame(dom);
+	const {document} = dom;
+	const div = document.querySelector("div")!;
+	const input = document.querySelector("input")!;
+	const read = (): string[] =>
+		[div, input, document.querySelector("b")!].map((element) =>
+			dom.window.getComputedStyle(element).color);
+	const before = read();
+	for (const away of [div, input]) {
+		const parent = away.parentNode!;
+		const next = away.nextSibling;
+		away.remove();
+		await nextFrame(dom);
+		input.checked = true;
+		parent.insertBefore(away, next);
+		expect(read()).toEqual(Array(3).fill("rgb(1, 2, 3)"));
+		away.remove();
+		input.checked = false;
+		await nextFrame(dom);
+		parent.insertBefore(away, next);
+		expect(read()).toEqual(before);
+	}
+	dom.dispose();
+});

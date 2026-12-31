@@ -18838,6 +18838,11 @@ function stateChanged(element: Element, states: readonly string[]): void {
 	if (attached === undefined) {
 		return;
 	}
+	if (!element.isConnected) {
+		// Nothing shows it, and a style kept from before it left is made again.
+		_(attached).extra.cascade.changedAway(element);
+		return;
+	}
 	_(attached).extra.cascade.handleStateChange(element, states);
 	invalidate(_(attached).extra.framebuffer);
 	queueMicrotask(() => {
@@ -28465,6 +28470,9 @@ export function isIndeterminateControl(element: Element): boolean {
 
 function getValidityOwners(element: Element): Element[] {
 	const owners: Element[] = [];
+	if (!isListed(element)) {
+		return owners;
+	}
 	for (let nodeSlots = _(element).parent;
 		nodeSlots !== null;
 		nodeSlots = nodeSlots.parent) {
@@ -28473,7 +28481,7 @@ function getValidityOwners(element: Element): Element[] {
 			owners.push(node as Element);
 		}
 	}
-	const form = isListed(element) ? getFormOwner(element) : null;
+	const form = getFormOwner(element);
 	if (form !== null) {
 		owners.push(form as unknown as Element);
 	}
