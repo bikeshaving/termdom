@@ -85,6 +85,9 @@ export interface Size {
 	columns?: number;
 	wrapped?: boolean;
 	lineColumns?: number;
+	// The left edge text beside floats was measured at. The room a float leaves
+	// is part of the width, and rounds by its own edges.
+	floatLeft?: number;
 	// Whether the content resolved a percentage against the width given,
 	// so that measured at another request it would not be the same.
 	widthDependent?: boolean;
@@ -9620,7 +9623,13 @@ function breaksElsewhere(node: LayoutNode): boolean {
 	if (measured === null || measured.columns === undefined) {
 		return false;
 	}
-	const columns = getDrawnColumns(getContentLeft(node), node.measuredWidth);
+	const left = getContentLeft(node);
+	const {floatLeft} = measured;
+	if (floatLeft !== undefined) {
+		const from = Number.isNaN(floatLeft) ? 0 : floatLeft;
+		return !approximatelyEqual((left - from) % 1, 0);
+	}
+	const columns = getDrawnColumns(left, node.measuredWidth);
 	return columns !== measured.columns &&
 		(measured.wrapped === true || measured.lineColumns! > columns);
 }
