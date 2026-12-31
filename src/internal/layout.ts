@@ -1562,8 +1562,7 @@ function damageLostRows(
 			child.parent !== null ||
 			extent.frame !== frame ||
 			node.style.clipsOverflow ||
-			(child.style.positionType !== "static" &&
-				child.style.positionType !== "relative")
+			child.style.positionType === "sticky"
 		) {
 			return false;
 		}
@@ -7230,7 +7229,10 @@ function hitTestInFlow(
 	// long list is not walked whole for every pointer move.
 	const candidates = contained && isOnClippingEdge(layout, element, x, y)
 		? []
-		: unscrolled ? getVisibleChildren(layout, element, y, y + 1) : null;
+		: unscrolled
+		? getVisibleChildren(layout, element, y, y + 1) ??
+			getChildrenOnRow(layout, element, y)
+		: null;
 	const children: Element[] = [];
 	for (const child of candidates ?? flowContent(element)) {
 		if (getNodeType(child) !== 1) {
@@ -7285,7 +7287,11 @@ function hitTestFloats(
 		}
 		const node = layout.nodeMap.get(childElement);
 		if (node !== undefined) {
-			if (node.style.blockFormattingContext || node.measure !== null) {
+			if (
+				node.style.blockFormattingContext ||
+				node.measure !== null ||
+				node.floatCount === 0
+			) {
 				continue;
 			}
 			const extent = unscrolled
@@ -10581,6 +10587,89 @@ function getVisibleChildren(
 		}
 	}
 	return result;
+}
+
+// The element's children with something on the row, from the boxes and lines
+// under its node. Null when what they reach is not known.
+function getChildrenOnRow(
+	layout: Layout,
+	element: Element,
+	row: number,
+): Node[] | null {
+	const node = layout.nodeMap.get(element);
+	const found = new Set<Node>();
+	return node !== undefined && addBoxesOnRow(layout, node, row, element, found)
+		? flowContent(element).filter((child) => found.has(child))
+		: null;
+}
+
+// Adds what is on the row in the node's lines, or among its children, and the
+// boxes each is in, up to `end`.
+function addBoxesOnRow(
+	layout: Layout,
+	node: LayoutNode,
+	row: number,
+	end: Element,
+	found: Set<Node>,
+): boolean {
+	const add = (from: Node): void => {
+		for (
+			let box: Node | null = from;
+			box !== null && box !== end && !found.has(box);
+			box = flatParentElement(box)
+		) {
+			found.add(box);
+		}
+	};
+	if (node.measure === null) {
+		return node.children.every((child) => {
+			if (child.style.displayType === "none") {
+				return true;
+			}
+			const extent = paintExtent(child, layout.initialBlock);
+			if (extent === undefined) {
+				return false;
+			}
+			if (!extent.fixed && (row < extent.top || row >= extent.bottom)) {
+				return true;
+			}
+			const owner = child.owner as Node | null;
+			if (owner !== null && layout.nodeMap.get(owner) === child) {
+				add(owner);
+				return true;
+			}
+			return child.measure !== null &&
+				addBoxesOnRow(layout, child, row, end, found);
+		});
+	}
+	const extent = paintExtent(node, layout.initialBlock);
+	const subject = node.measureSubject as MeasureSubject | null;
+	const lines = subject?.kind === "run"
+		? getMeasuredLines(layout, node)
+		: undefined;
+	// Relative positioning moves what it holds off its line.
+	if (extent === undefined || lines === undefined || extent.shifts !== "") {
+		return false;
+	}
+	const top = extent.origin + node.style.border.top + node.result.padding.top;
+	for (let line = 0; line < lines.count; line++) {
+		const from = top + lines.getY(line);
+		const isOnRow = row >= from && row < from + lines.getLineHeight(line);
+		const segmentEnd = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < segmentEnd; segment++) {
+			// An inline-block can reach past its line.
+			if (!isOnRow && lines.getInlineBlock(segment) === null) {
+				continue;
+			}
+			const box = lines.getNode(segment);
+			// The line of a box on its own says nothing of what is in the box.
+			if (box === end) {
+				return false;
+			}
+			add(box);
+		}
+	}
+	return true;
 }
 
 /** The cells a <math> element paints, laid out if no pass has yet. */
