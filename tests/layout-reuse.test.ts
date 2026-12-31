@@ -1,0 +1,77 @@
+/**
+ * Boxes that keep a size they were measured at must lay out after a change
+ * as they do on a page that starts with it.
+ */
+
+import {expect, test} from "@b9g/libuild/test";
+
+import {TermDOM} from "../src/index.ts";
+import {MockProcess, nextFrame} from "./test-utils.ts";
+
+async function open(html: string): Promise<TermDOM> {
+	const proc = new MockProcess({cols: 40, rows: 14});
+	const dom = new TermDOM({transport: proc.transport});
+	dom.document.body.innerHTML = html;
+	await nextFrame(dom);
+	return dom;
+}
+
+function readBoxes(dom: TermDOM): string[] {
+	return [...dom.document.body.querySelectorAll("*")].map((element) => {
+		const {x, y, width, height} = element.getBoundingClientRect();
+		return `${element.localName} ${x},${y} ${width}x${height}`;
+	});
+}
+
+async function expectAsFresh(html: string, style: string): Promise<string[]> {
+	const changed = await open(html);
+	const before = readBoxes(changed);
+	changed.document.getElementById("t")!.setAttribute("style", style);
+	await nextFrame(changed);
+	const fresh = await open(changed.document.body.innerHTML);
+	const boxes = readBoxes(changed);
+	expect(boxes).toEqual(readBoxes(fresh));
+	changed.dispose();
+	fresh.dispose();
+	return boxes.filter((box, index) => box !== before[index]);
+}
+
+test("shrink-to-fit text takes the same width wherever its box was before", async () => {
+	const moved = await expectAsFresh(
+		"<div style=\"display:flex\">&lt;<div>日本 word longer xx 日本</div>" +
+		"<div style=\"flex:1\">word longer</div><div style=\"display:flex;" +
+		"flex-direction:column;align-items:flex-start\">" +
+		"<button id=\"t\">word xx axx longer 日本</button></div></div>",
+		"display:inline-flex",
+	);
+	expect(moved).toEqual(["button 23,0 16x2"]);
+});
+
+test("margins that escape a box come with the size it was measured at", async () => {
+	await expectAsFresh(
+		"<div style=\"display:flex;align-items:flex-start\"><div style=\"" +
+		"display:flex;flex-direction:column;flex-wrap:wrap;max-height:4px\">" +
+		"<div><div><div id=\"t\" style=\"margin-bottom:1px\">aaaaaaaaaa</div>" +
+		"</div><div>bb</div></div><div style=\"width:5px\">c<br>d</div></div>" +
+		"<div>next</div></div>",
+		"margin-bottom:10%",
+	);
+});
+
+for (
+	const [display, width, style, moved] of [
+		["block", "40px", "line-height:2", ["div 0,0 40x2", "p 0,0 40x2"]],
+		["flex", "40px", "line-height:2", ["div 0,0 40x2", "p 0,0 40x2"]],
+		["block", "fit-content", "white-space:pre", ["div 0,0 8x1", "p 0,0 8x1"]],
+	] as const
+) {
+	test(`a ${display} ::before is measured again under ${style}`, async () => {
+		expect(
+			await expectAsFresh(
+				`<style>p::before{content:"a      b";display:${display}}</style>` +
+				`<div id="t" style="width:${width}"><p style="margin:0"></p></div>`,
+				`width:${width};${style}`,
+			),
+		).toEqual([...moved]);
+	});
+}

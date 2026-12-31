@@ -189,6 +189,7 @@ import {
 	pseudoElement,
 	pseudoElementCount,
 	readingClassesBefore,
+	releaseLater,
 	reobserveShadowRoot,
 	requestRender,
 	takeDeparted,
@@ -6336,6 +6337,9 @@ export class Cascade {
 			return;
 		}
 		this.shadowRoots.add(root);
+		if (!root.isConnected) {
+			releaseLater(root, this.document);
+		}
 		noteShadowHost(this, root.host);
 		// Sync only this root. Rebuilding every sheet for each UA shadow tree
 		// made a document with n of them reparse everything n times.
@@ -8665,11 +8669,6 @@ function hasAnswersChanged(
 	return answersOtherwise(cascade, element, "has", touched);
 }
 
-// Removes the roots' rules and summaries without a full parse, which would
-// renew every rule's id and invalidate every shared table. Roots that left
-// the document together are handled in one pass. With one pass each, a feed
-// that drops posts of a hundred components walked the whole cascade a hundred
-// times.
 // Releases what left the document: elements with styles to settle or with
 // pseudo-elements, and shadow roots with their rules. A host that is connected
 // again registers its root then.
@@ -8701,6 +8700,11 @@ function releaseDeparted(cascade: Cascade): void {
 	cascade.layout.nodesDeparted(gone);
 }
 
+// Removes the roots' rules and summaries without a full parse, which would
+// renew every rule's id and invalidate every shared table. Roots that left
+// the document together are handled in one pass. With one pass each, a feed
+// that drops posts of a hundred components walked the whole cascade a hundred
+// times.
 function forgetShadowRoots(
 	cascade: Cascade,
 	roots: ReadonlySet<ShadowRoot>,

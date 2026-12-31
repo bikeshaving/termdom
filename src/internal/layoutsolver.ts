@@ -372,6 +372,10 @@ class LayoutResult {
 	// NO_COLLAPSE for the many boxes nothing escapes.
 	declare collapse: MarginCollapse;
 
+	// The margins that go with each cached result, in the order of the cache's
+	// entries. Null when nothing escapes under any of them.
+	declare collapses: MarginCollapse[] | null;
+
 	constructor() {
 		this.left = 0;
 		this.top = 0;
@@ -387,6 +391,7 @@ defineDefaults(LayoutResult, {
 	automaticMinimumSize: NaN,
 	grid: null,
 	collapse: NO_COLLAPSE,
+	collapses: null,
 });
 
 // Returns `last` if it holds the same edges.
@@ -481,6 +486,33 @@ function clearEntries(node: LayoutNode): void {
 	const at = node.cacheAt * ENTRY;
 	node.pool.data[at + SIZE_COUNT] = 0;
 	node.pool.data[at + WIDTH_SPACE] = NOT_PLACED;
+	if (node.result.collapses !== null) {
+		node.result.collapses = null;
+	}
+}
+
+// Keeps the node's margins with the cache entry about to be written at
+// `index`, which takes the place of `replaced` entries.
+function keepCollapse(node: LayoutNode, index: number, replaced: 0 | 1): void {
+	const {result} = node;
+	if (result.collapses === null) {
+		if (result.collapse === NO_COLLAPSE) {
+			return;
+		}
+		result.collapses =
+			new Array<MarginCollapse>(getCachedSizeCount(node) + 1).fill(NO_COLLAPSE);
+	}
+	result.collapses.splice(index, replaced, result.collapse);
+}
+
+function isSameCollapse(a: MarginCollapse, b: MarginCollapse): boolean {
+	return a === b || (
+		a.topPositive === b.topPositive &&
+		a.topNegative === b.topNegative &&
+		a.bottomPositive === b.bottomPositive &&
+		a.bottomNegative === b.bottomNegative &&
+		a.through === b.through
+	);
 }
 
 function compactPool(pool: CachePool, needed: number): void {
@@ -9070,6 +9102,7 @@ function storeSizeEntry(
 		index++;
 	}
 	if (index < end) {
+		keepCollapse(node, index, 1);
 		writeCacheEntry(cache, base + index * ENTRY, slot, entry);
 	} else if (end - start < CACHE_SLOT_DEPTH) {
 		cache.copyWithin(
@@ -9077,6 +9110,7 @@ function storeSizeEntry(
 			base + end * ENTRY,
 			base + (count + 1) * ENTRY,
 		);
+		keepCollapse(node, end, 0);
 		writeCacheEntry(cache, base + end * ENTRY, slot, entry);
 		cache[base + SIZE_COUNT] = count + 1;
 	} else {
@@ -9085,6 +9119,8 @@ function storeSizeEntry(
 			base + (start + 1) * ENTRY,
 			base + end * ENTRY,
 		);
+		keepCollapse(node, end, 0);
+		node.result.collapses?.splice(start, 1);
 		writeCacheEntry(cache, base + (end - 1) * ENTRY, slot, entry);
 		node.forgotAnswer = true;
 	}
@@ -9249,6 +9285,10 @@ function layoutNode(
 				node.result.height = NO_HEIGHT;
 				heightSkipped = true;
 			}
+			const {collapses} = node.result;
+			if (collapses !== null) {
+				node.result.collapse = collapses[(hit - base) / ENTRY];
+			}
 			return;
 		}
 	}
@@ -9378,6 +9418,7 @@ function layoutNode(
 				ownerHeight,
 				false,
 			);
+		keepCollapse(node, 0, 1);
 		writeCacheEntry(node.pool.data, at, getCachedSizeCount(node), entry);
 		node.hasCachedLayout = true;
 	} else {
@@ -9400,25 +9441,19 @@ function layoutNode(
 }
 
 // What of a child its container depends on besides the sizes it answers with:
-// its margins, how they collapse, and as bits, whether it collapses through
-// and the two flags the container's own cache reuse is derived from.
-const SELF_COLLAPSING = 1;
-const WIDTH_DEPENDENT = 2;
-const OWNER_FREE = 4;
+// its margins, and as bits, the two flags the container's own cache reuse is
+// derived from.
+const WIDTH_DEPENDENT = 1;
+const OWNER_FREE = 2;
 
 function readSiblingState(node: LayoutNode): number[] {
-	const {margin, collapse} = node.result;
+	const {margin} = node.result;
 	return [
 		margin.left,
 		margin.top,
 		margin.right,
 		margin.bottom,
-		collapse.topPositive,
-		collapse.topNegative,
-		collapse.bottomPositive,
-		collapse.bottomNegative,
-		(collapse.through ? SELF_COLLAPSING : 0) |
-			(node.widthDependent ? WIDTH_DEPENDENT : 0) |
+		(node.widthDependent ? WIDTH_DEPENDENT : 0) |
 			(node.ownerFree ? OWNER_FREE : 0),
 	];
 }
@@ -9504,7 +9539,7 @@ function answersAsBefore(node: LayoutNode): boolean {
 	);
 	const before = readSiblingState(node);
 	const {result} = node;
-	const {left, top} = result;
+	const {left, top, collapses} = result;
 	const outer = widthOnly;
 	const skippedAbove = heightSkipped;
 	try {
@@ -9521,8 +9556,13 @@ function answersAsBefore(node: LayoutNode): boolean {
 				at === 0,
 			);
 			if (
-				result.width !== asked[at + WIDTH] ||
-				(!widthOnly && result.height !== asked[at + HEIGHT])
+				result.width !== asked[at + WIDTH] || (!widthOnly && (
+					result.height !== asked[at + HEIGHT] ||
+					!isSameCollapse(
+						result.collapse,
+						collapses?.[at / ENTRY] ?? NO_COLLAPSE,
+					)
+				))
 			) {
 				return false;
 			}
@@ -9755,8 +9795,8 @@ function getContentLeft(node: LayoutNode): number {
 }
 
 // Whether text measured before its box landed where it did would break
-// into other lines there: its lines no longer fit the columns it is drawn
-// across, or it wrapped and may fit more of them.
+// into other lines there: its lines don't fit the columns it is drawn across
+// or was measured with, or it wrapped and may fit more of them.
 function breaksElsewhere(node: LayoutNode): boolean {
 	const measured = node.measured;
 	if (measured === null || measured.columns === undefined) {
@@ -9770,7 +9810,8 @@ function breaksElsewhere(node: LayoutNode): boolean {
 	}
 	const columns = getDrawnColumns(left, node.measuredWidth);
 	return columns !== measured.columns &&
-		(measured.wrapped === true || measured.lineColumns! > columns);
+		(measured.wrapped === true ||
+			measured.lineColumns! > Math.min(columns, measured.columns));
 }
 
 /**
