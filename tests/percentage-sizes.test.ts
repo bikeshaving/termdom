@@ -167,3 +167,34 @@ test("a full-width flex item leaves its content-sized container beside the text 
 	expect(terminal.getVisibleText()).toContain("Xtext");
 	dom.dispose();
 });
+
+test("round(), abs() and the other math functions compute", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 4}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML = "<div style=\"--size: 47px\">text</div>";
+	const box = document.body.firstElementChild as HTMLElement;
+	const cases: Array<[string, number]> = [
+		["round(var(--size) * 1, 10px)", 50],
+		["round(up, 41px, 10px)", 50],
+		["round(down, 49px, 10px)", 40],
+		["round(to-zero, 49px, 10px)", 40],
+		["mod(-3px, 10px)", 7],
+		["calc(20px + rem(-3px, 10px))", 17],
+		["abs(-8px)", 8],
+		["calc(8px * sign(-2) * -1)", 8],
+		["hypot(30px, 40px)", 50],
+		["calc(8px * sqrt(4))", 16],
+		["calc(2px * pow(2, 3))", 16],
+		["max(4px, min(9px, 12px))", 9],
+		// One this doesn't know is no value, not its argument.
+		["calc(8px * cos(4))", 80],
+	];
+	for (const [width, columns] of cases) {
+		box.style.width = width;
+		expect([width, box.getBoundingClientRect().width])
+			.toEqual([width, columns]);
+	}
+	dom.dispose();
+});

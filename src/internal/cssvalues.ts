@@ -3081,6 +3081,11 @@ function hasPercent(math: LengthMath): boolean {
 	}
 }
 
+const MATH_NAMES =
+	"calc|min|max|clamp|round|mod|rem|abs|sign|hypot|sqrt|pow|exp";
+const HAS_MATH = new RegExp(`(?:${MATH_NAMES})\\(`, "i");
+const MATH_FUNCTION = new RegExp(`(?<![\\w-])(${MATH_NAMES})\\(`, "gi");
+
 // Past this many, a min() or max() is left as written rather than
 // computed, so a page cannot make one cost what its length allows.
 const MAX_COMPARISON_ARGUMENTS = 1024;
@@ -4140,7 +4145,7 @@ export function getComputedEntry(
 			contextual:
 				ABSOLUTIZED_PROPERTIES.has(property) &&
 				(RELATIVE_UNIT.test(value) ||
-					/(?:calc|min|max|clamp)\(/i.test(value) ||
+					HAS_MATH.test(value) ||
 					(FONT_RELATIVE_PERCENTAGES.has(property) && value.includes("%"))),
 			// A custom property holds tokens, which resolve where they are used.
 			schemed: !property.startsWith("--") && LIGHT_DARK.test(value),
@@ -4280,9 +4285,7 @@ export function absolutizeLengths(
 	value: string,
 	context: LengthContext,
 ): string {
-	const reduced = /(?:calc|min|max|clamp)\(/i.test(value)
-		? replaceCalc(value, context)
-		: value;
+	const reduced = HAS_MATH.test(value) ? replaceCalc(value, context) : value;
 	let out = "";
 	let index = 0;
 	LENGTH_TOKEN.lastIndex = 0;
@@ -4302,8 +4305,6 @@ export function absolutizeLengths(
 	}
 	return index === 0 ? reduced : out + reduced.slice(index);
 }
-
-const MATH_FUNCTION = /(?<![\w-])(calc|min|max|clamp)\(/gi;
 
 function replaceCalc(value: string, context: LengthContext): string {
 	let out = "";
@@ -4325,11 +4326,7 @@ function replaceCalc(value: string, context: LengthContext): string {
 				break;
 			}
 		}
-		const body = value.slice(start + found[1].length + 1, end);
-		const name = toASCIILowercase(found[1]);
-		const terms = name === "calc"
-			? evaluateCalc(body, context)
-			: evaluateComparison(name, body, context);
+		const terms = evaluateCalc(value.slice(start, end + 1), context);
 		out += terms === null ? value.slice(start, end + 1) : serializeCalc(terms);
 		index = end + 1;
 		MATH_FUNCTION.lastIndex = index;
@@ -4337,60 +4334,96 @@ function replaceCalc(value: string, context: LengthContext): string {
 	return out + value.slice(index);
 }
 
-// min(), max() and clamp() of terms of one kind, with no percentage to
-// wait for: null for anything else, which is left as written.
-function evaluateComparison(
+// A math function of numbers, or null for one this does not know or that
+// has no answer.
+function callMath(
 	name: string,
-	body: string,
-	context: LengthContext,
-): CalcTerms | null {
-	const values: number[] = [];
-	let kind: "px" | "number" | null = null;
-	let depth = 0;
-	let from = 0;
-	const args: string[] = [];
-	for (let at = 0; at <= body.length; at++) {
-		const char = body[at];
-		if (char === "(") {
-			depth++;
-		} else if (char === ")") {
-			depth--;
-		} else if (at === body.length || (char === "," && depth === 0)) {
-			args.push(body.slice(from, at));
-			from = at + 1;
+	args: number[],
+	strategy: string,
+): number | null {
+	const [a, b = 1] = args;
+	switch (name) {
+		case "min":
+			return args.reduce((least, value) => Math.min(least, value));
+		case "max":
+			return args.reduce((most, value) => Math.max(most, value));
+		case "clamp":
+			return args.length === 3 ? Math.max(a, Math.min(b, args[2])) : null;
+		case "hypot":
+			return Math.hypot(...args);
+		case "round": {
+			const step = Math.abs(b);
+			const steps = a / step;
+			return step * (
+				strategy === "up"
+					? Math.ceil(steps)
+					: strategy === "down"
+						? Math.floor(steps)
+						: strategy === "to-zero"
+							? Math.trunc(steps)
+							: Math.floor(steps + 0.5)
+			);
 		}
+		case "mod":
+			return a - b * Math.floor(a / b);
+		case "rem":
+			return a % b;
+		case "pow":
+			return a ** b;
+		case "abs":
+		case "sign":
+		case "sqrt":
+		case "exp":
+			return Math[name](a);
+		default:
+			return null;
 	}
+}
+
+// How many arguments a function takes, where that is not any number.
+const MATH_ARITY: Record<string, [least: number, most: number]> = {
+	round: [1, 2],
+	mod: [2, 2],
+	rem: [2, 2],
+	pow: [2, 2],
+	abs: [1, 1],
+	sign: [1, 1],
+	sqrt: [1, 1],
+	exp: [1, 1],
+};
+const NUMBER_FUNCTIONS = new Set(["sqrt", "exp", "pow"]);
+
+// A math function of terms of one kind, with no percentage to wait for:
+// null for anything else, which is left as written.
+function evaluateMath(
+	name: string,
+	args: CalcTerms[],
+	strategy: string,
+): CalcTerms | null {
+	if (name === "" || name === "calc") {
+		return args.length === 1 ? args[0] : null;
+	}
+	const [least, most] = MATH_ARITY[name] ?? [1, MAX_COMPARISON_ARGUMENTS];
+	const isNumber =
+		args.some((arg) => arg.number !== 0) || NUMBER_FUNCTIONS.has(name);
 	if (
-		name === "clamp"
-			? args.length !== 3
-			: args.length === 0 || args.length > MAX_COMPARISON_ARGUMENTS
+		args.length < least ||
+		args.length > most ||
+		args.some((arg) => arg.percent !== 0 || (isNumber && arg.px !== 0))
 	) {
 		return null;
 	}
-	for (const arg of args) {
-		const terms = evaluateCalc(arg, context);
-		if (terms === null || terms.percent !== 0) {
-			return null;
-		}
-		const argKind = terms.px !== 0 || terms.number === 0 ? "px" : "number";
-		if ((kind ??= argKind) !== argKind) {
-			return null;
-		}
-		values.push(argKind === "px" ? terms.px : terms.number);
+	const result = callMath(
+		name,
+		args.map((arg) => isNumber ? arg.number : arg.px),
+		strategy,
+	);
+	if (result === null || !Number.isFinite(result)) {
+		return null;
 	}
-	let result = values[0];
-	if (name === "clamp") {
-		result = Math.max(values[0], Math.min(values[1], values[2]));
-	} else {
-		for (const value of values) {
-			result = name === "min"
-				? Math.min(result, value)
-				: Math.max(result, value);
-		}
-	}
-	return kind === "px"
-		? {px: result, percent: 0, number: 0}
-		: {px: 0, percent: 0, number: result};
+	return isNumber || name === "sign"
+		? {px: 0, percent: 0, number: result}
+		: {px: result, percent: 0, number: 0};
 }
 
 interface CalcTerms {
@@ -4418,14 +4451,17 @@ function serializeCalc(terms: CalcTerms): string {
 	return `calc(${px}px ${percent < 0 ? "-" : "+"} ${Math.abs(percent)}%)`;
 }
 
+const ROUNDING = /^(?:nearest|up|down|to-zero)$/i;
+
 // css-values-4 asks for at least 20 levels of nesting in a math function.
 const MAX_CALC_DEPTH = 100;
 
-// Null for anything this cannot reduce (a nested min()/max()/clamp(),
-// an unsubstituted var()), which leaves the value as written.
+// Null for anything this cannot reduce (a percentage in a min(), an
+// unsubstituted var()), which leaves the value as written.
 function evaluateCalc(body: string, context: LengthContext): CalcTerms | null {
-	const matched =
-		body.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:%|[a-zA-Z]+)?|[()*/+-]/g);
+	const matched = body.match(
+		/[+-]?(?:\d+\.?\d*|\.\d+)(?:%|[a-zA-Z]+)?|[a-z][\w-]*\(?|[(),*/+-]/gi,
+	);
 	if (!matched) {
 		return null;
 	}
@@ -4436,7 +4472,8 @@ function evaluateCalc(body: string, context: LengthContext): CalcTerms | null {
 	// A value nested past the limit is left as written, like any other
 	// this cannot reduce, instead of taking a stack frame for each "(" a
 	// page sends until the stack runs out.
-	let depth = 0;
+	// The function's own parenthesis isn't nesting.
+	let depth = -1;
 
 	const scale = (terms: CalcTerms, by: number): CalcTerms => ({
 		px: terms.px * by,
@@ -4449,16 +4486,29 @@ function evaluateCalc(body: string, context: LengthContext): CalcTerms | null {
 		if (token === undefined) {
 			return null;
 		}
-		if (token === "(") {
+		if (token.endsWith("(")) {
 			if (++depth > MAX_CALC_DEPTH) {
 				return null;
 			}
-			const inner = sum();
-			if (inner === null || tokens[position++] !== ")") {
+			const name = toASCIILowercase(token.slice(0, -1));
+			let strategy = "nearest";
+			if (name === "round" && ROUNDING.test(peek() ?? "")) {
+				strategy = toASCIILowercase(tokens[position]);
+				position += 2;
+			}
+			const args: CalcTerms[] = [];
+			do {
+				const argument = sum();
+				if (argument === null) {
+					return null;
+				}
+				args.push(argument);
+			} while (tokens[position++] === ",");
+			if (tokens[position - 1] !== ")") {
 				return null;
 			}
 			depth--;
-			return inner;
+			return evaluateMath(name, args, strategy);
 		}
 		if (token === "-" || token === "+") {
 			if (++depth > MAX_CALC_DEPTH) {
