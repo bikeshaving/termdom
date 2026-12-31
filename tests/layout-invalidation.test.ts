@@ -1126,6 +1126,13 @@ test("a padded box shares its parent's border row while it is at the edge", asyn
 		document.getElementById("x")!.className = "box";
 	});
 	await expectFreshBoxes(
+		".box { border: 1px solid } .row { display: flex; height: 48px }",
+		`<div id="x"><div class="box">${padded}</div></div>`,
+		(document) => {
+			document.getElementById("x")!.className = "row";
+		},
+	);
+	await expectFreshBoxes(
 		styles,
 		`<div class="box">${padded}</div>`,
 		(document) => {
@@ -1149,6 +1156,19 @@ test("a slotted float floats once its host is no longer a flex box", async () =>
 		"</template><i style=\"float: left; padding-top: 16px\"></i></div>",
 		(document) => {
 			document.getElementById("x")!.className = "";
+		},
+	);
+});
+
+test("a flex item is measured again when a box two inline-blocks in changes", async () => {
+	await expectFreshBoxes(
+		".row { display: flex } span { display: inline-block }",
+		"<div class=\"row\"><span><span><div id=\"x\">" +
+		"<template shadowrootmode=\"open\" shadowrootserializable><slot></slot>" +
+		"</template>text</div></span></span></div>",
+		(document) => {
+			document.getElementById("x")!.shadowRoot!.querySelector("slot")!.name =
+				"other";
 		},
 	);
 });
