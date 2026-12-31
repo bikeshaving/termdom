@@ -11,6 +11,7 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {invalidate, repaintAll} from "../src/internal/framebuffer.ts";
+import {takeDamageBands} from "../src/internal/layout.ts";
 import {_} from "../src/internal/slots.ts";
 import {MockProcess, nextFrame, takePartialFrame} from "./test-utils.ts";
 
@@ -462,4 +463,120 @@ test("a scroll box with an outline repaints the rows its ring is on as it scroll
 		expect(box.scrollTop).toBe(4);
 		await dom.dispose();
 	}
+});
+
+test("a change below the screen repaints no row on it", async () => {
+	const post =
+		"<article style=\"border: 1px solid\"><p>a <b>b</b></p>" +
+		"<button>go</button></article>";
+	const changes: Array<(feed: HTMLElement) => void> = [
+		(feed) => feed.insertAdjacentHTML("beforeend", post.repeat(60)),
+		(feed) => feed.lastElementChild!.remove(),
+		(feed) => {
+			feed.lastElementChild!.querySelector("p")!.textContent = "changed";
+		},
+		(feed) => {
+			feed.lastElementChild!.replaceWith("text");
+		},
+	];
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div style=\"display: flex; background: navy\"><div id=feed style=\"width: 30ch\">" +
+		post.repeat(8) +
+		"</div><div style=\"position: sticky; top: 0; overflow: hidden\">" +
+		"side</div></div>";
+	await nextFrame(dom);
+	await nextFrame(dom);
+	const feed = dom.document.getElementById("feed")!;
+	const {layout} = _(dom as any) as any;
+	for (const change of changes) {
+		change(feed);
+		feed.getBoundingClientRect();
+		const bands = takeDamageBands(layout, 0, () => true, 0);
+		expect(bands).toBeDefined();
+		expect(bands!.length).toBeGreaterThan(0);
+		for (const [top] of bands!) {
+			expect(top).toBeGreaterThan(12);
+		}
+		await nextFrame(dom);
+		await nextFrame(dom);
+	}
+	dom.dispose();
+});
+
+async function openRows(
+	html: string,
+): Promise<{terminal: MockProcess; dom: TermDOM; row: (at: number) => string}> {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html: `<style>p, body { margin: 0 }</style>${html}`,
+	});
+	await dom.attach();
+	await nextFrame(dom);
+	const row = (at: number): string => {
+		const buffer = terminal.terminal.buffer.active;
+		const line = buffer.getLine(buffer.viewportY + at)!;
+		return line.translateToString().trimEnd();
+	};
+	return {terminal, dom, row};
+}
+
+const LINES = Array.from({length: 20}, (_, i) => `<p>line ${i}</p>`).join("");
+
+test("a change on a scrolled page in fullscreen repaints its row", async () => {
+	const {dom, row} = await openRows(LINES);
+	await dom.document.documentElement.requestFullscreen();
+	await nextFrame(dom);
+	dom.window.scrollTo(0, 5);
+	await nextFrame(dom);
+	const lines = dom.document.querySelectorAll("p");
+	expect(lines[0].getBoundingClientRect().top).toBe(-5);
+	lines[7].textContent = "changed";
+	await nextFrame(dom);
+	expect(row(2)).toBe("changed");
+	dom.dispose();
+});
+
+test("a fixed box taken off a scrolled page leaves nothing behind", async () => {
+	for (const nested of [false, true]) {
+		const bar = "<b style='position: fixed; bottom: 0; right: 0'>BAR</b>";
+		const {dom, row} = await openRows(
+			LINES + `<div id="gone">${nested ? `<i>${bar}</i>` : bar}</div>`,
+		);
+		dom.window.scrollTo(0, 5);
+		await nextFrame(dom);
+		expect(row(5)).toBe("line 10          BAR");
+		const gone = dom.document.getElementById("gone")!;
+		(nested ? gone : gone.firstElementChild!).remove();
+		await nextFrame(dom);
+		expect(row(5)).toBe("line 10");
+		dom.dispose();
+	}
+});
+
+test("a box over half a wide character stays when the character goes", async () => {
+	const {dom, row} = await openRows(
+		"<p>日本日本</p><div style='position: absolute; top: 0; left: 3ch;" +
+			" border-left: 1px solid; background: navy'>word</div>",
+	);
+	expect(row(0)).toBe("日 │word");
+	dom.document.querySelector("p")!.textContent = "plain";
+	await nextFrame(dom);
+	expect(row(0)).toBe("pla│word");
+	dom.dispose();
+});
+
+test("a wide character replaced by a narrow one leaves no color", async () => {
+	const {terminal, dom} =
+		await openRows("<p><span style='background: navy'>日</span></p>");
+	const span = dom.document.querySelector("span")!;
+	span.textContent = "a";
+	await nextFrame(dom);
+	const buffer = terminal.terminal.buffer.active;
+	const line = buffer.getLine(buffer.viewportY)!;
+	expect(line.getCell(0)!.getBgColor()).not.toBe(-1);
+	expect(line.getCell(1)!.getBgColor()).toBe(-1);
+	dom.dispose();
 });

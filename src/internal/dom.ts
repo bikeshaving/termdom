@@ -10146,7 +10146,8 @@ function invalidateReplaced(element: Element, reflow: boolean): void {
 			_(attached).extra.layout.invalidate(parent as unknown as Node);
 		}
 	}
-	invalidate(_(attached).extra.framebuffer);
+	_(attached).extra.layout.repaint(element);
+	requestFrame(_(attached).extra.framebuffer);
 	void _(attached).extra.render();
 }
 

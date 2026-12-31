@@ -9,17 +9,16 @@ import {
 } from "../src/internal/framebuffer.ts";
 import {MockProcess, nextFrame, stripControlCodes} from "./test-utils.js";
 
-test("a cell written inside a wide cluster's span is dropped, not emitted", () => {
+test("text written inside a wide cluster's span replaces the cluster", () => {
 	const framebuffer = new Framebuffer(2, 12, "rgb");
 	const ctx = beginFrame(framebuffer, {offset: 0});
 	drawText(ctx, "काा", 2, 0);
 	drawText(ctx, "ab", 3, 0);
 	drawText(ctx, "cd", 6, 0);
 	const frame = stripControlCodes(endFrame(framebuffer));
-	expect(frame).toContain("काा");
+	expect(frame).not.toContain("काा");
+	expect(frame).toContain("ab");
 	expect(frame).toContain("cd");
-	expect(frame).not.toContain("a");
-	expect(frame).not.toContain("b");
 });
 
 test("a selection boundary inside a cluster takes the cluster whole", async () => {

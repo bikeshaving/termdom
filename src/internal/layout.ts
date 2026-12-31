@@ -24,6 +24,7 @@ import {
 	getUsedOverflow,
 	givesViewportOverflow,
 	hasLayoutOrPaintContainment,
+	MAX_RESTYLED,
 	OUT_OF_FLOW,
 	readStyleAgain,
 	replayStyleReads,
@@ -1504,6 +1505,8 @@ interface Extent {
 	left: number;
 	width: number;
 	height: number;
+	// Whether its rows stay put when the document scrolls.
+	fixed: boolean;
 	// The rows the subtree can paint, in rows of its frame. Absolutely
 	// positioned children push it outside the box.
 	top: number;
@@ -1534,6 +1537,58 @@ interface Extent {
 // A subtree roundToGrid left alone keeps its record while its top holds.
 function getStoredExtent(node: LayoutNode): Extent | undefined {
 	return node.extent as Extent | undefined;
+}
+
+// The rows of the fixed boxes in a subtree that left, which its own rows
+// name as if they scrolled with the document.
+function damageFixedRows(layout: Layout, node: LayoutNode): void {
+	const extent = getStoredExtent(node);
+	if (extent === undefined) {
+		return;
+	}
+	if (extent.fixed) {
+		pushDamage(layout, extent.top, extent.bottom, true);
+		return;
+	}
+	for (let index = 0; index < node.children.length; index++) {
+		damageFixedRows(layout, node.children[index]);
+	}
+	const lost = node.lostChildren;
+	for (let index = 0; lost !== null && index < lost.length; index++) {
+		damageFixedRows(layout, lost[index]);
+	}
+}
+
+// Adds the rows of the children that left the box. False when they are not
+// known, and all of the box's own may have changed.
+function damageLostRows(
+	layout: Layout,
+	node: LayoutNode,
+	frame: LayoutNode,
+): boolean {
+	const lost = node.lostChildren!;
+	for (let index = 0; index < lost.length; index++) {
+		damageFixedRows(layout, lost[index]);
+	}
+	for (let index = 0; index < lost.length; index++) {
+		const child = lost[index];
+		if (child.parent === node) {
+			continue;
+		}
+		const extent = getStoredExtent(child)!;
+		if (
+			child.parent !== null ||
+			extent.frame !== frame ||
+			node.style.clipsOverflow ||
+			(child.style.positionType !== "static" &&
+				child.style.positionType !== "relative")
+		) {
+			return false;
+		}
+		addDamage(layout, node, extent.top, extent.bottom, extent.fixed);
+	}
+	node.lostChildren = null;
+	return true;
 }
 
 function computePaintExtents(
@@ -1596,7 +1651,9 @@ function computePaintExtents(
 			(extent.width !== getComputedWidth(node) ||
 				extent.height !== getComputedHeight(node));
 		moved =
-			node.lostChild ||
+			(node.lostChildren !== null &&
+				extent !== undefined &&
+				!damageLostRows(layout, node, frame)) ||
 			((shifted || resized) &&
 				(layout.restyledForPaint.has(node.owner as Element) ||
 					paintsOwnBox(layout, node))) ||
@@ -1610,10 +1667,35 @@ function computePaintExtents(
 	if (measured !== undefined && subject !== null) {
 		subject.painted = measured;
 	}
-	node.lostChild = false;
+	// The rows from here down are the ones that changed.
+	let changedFrom = -Infinity;
 	if (moved && layout.collecting && extent !== undefined) {
-		addDamage(layout, node, extent.top, extent.bottom, fixed);
+		if (
+			node.lostChildren === null &&
+			extent.origin === top &&
+			extent.left === left &&
+			extent.width === getComputedWidth(node) &&
+			node.measure === null &&
+			!layout.restyledForPaint.has(node.owner as Element) &&
+			isPlainBox(layout, node)
+		) {
+			changedFrom =
+				Math.floor(
+					top +
+					Math.min(extent.height, getComputedHeight(node)) -
+					node.style.border.bottom,
+				) - 1;
+		}
+		addDamage(
+			layout,
+			node,
+			Math.max(extent.top, changedFrom),
+			extent.bottom,
+			extent.fixed,
+		);
 	}
+	node.lostChild = false;
+	node.lostChildren = null;
 	if (extent === undefined) {
 		extent = {
 			frame,
@@ -1621,6 +1703,7 @@ function computePaintExtents(
 			left: 0,
 			width: 0,
 			height: 0,
+			fixed,
 			top,
 			bottom: top,
 			rowOrdered: true,
@@ -1730,10 +1813,11 @@ function computePaintExtents(
 	extent.left = left;
 	extent.width = getComputedWidth(node);
 	extent.height = getComputedHeight(node);
+	extent.fixed = fixed;
 	extent.top = highest;
 	extent.bottom = lowest;
 	if (moved && layout.collecting) {
-		addDamage(layout, node, highest, lowest, fixed);
+		addDamage(layout, node, Math.max(highest, changedFrom), lowest, fixed);
 	}
 	extent.shifts = shifts;
 	extent.rowOrdered = rowOrdered;
@@ -9037,7 +9121,21 @@ export class Layout {
 		} else {
 			this.changedSubtrees.add(node);
 		}
-		this.invalidateFrame();
+		this.repaint(node);
+	}
+
+	/** Has the next frame paint the node's rows, whatever moved in them. */
+	repaint(node: Node): void {
+		const element = getNodeType(node) === node.ELEMENT_NODE
+			? node as Element
+			: flatParentElement(node);
+		const {restyledForPaint} = this;
+		if (element === null || restyledForPaint.size >= MAX_RESTYLED) {
+			this.invalidateFrame();
+			return;
+		}
+		restyledForPaint.set(element, null);
+		this.invalidateFrame(false);
 	}
 
 	handleMutations(mutations: MutationRecord[]): void {
@@ -9210,7 +9308,8 @@ function invalidateMeasuredNodes(layout: Layout): void {
 }
 
 // A sticky box's extent holds its descendants', so its rows before and
-// after cover everything its shift moved. One an inline-block lays out
+// after cover everything its shift moved. One that stays where it was reports
+// what changed in it as any box does. One an inline-block lays out
 // moves only within the box it flows in, inside the inline-block, so the
 // inline-block's rows cover it.
 function damageShiftedStickyBoxes(layout: Layout): void {
@@ -9236,7 +9335,7 @@ function damageShiftedStickyBoxes(layout: Layout): void {
 		if (
 			old === undefined ||
 			old.top !== rows.top ||
-			old.bottom !== rows.bottom ||
+			old.fixed !== rows.fixed ||
 			old.shift !== rows.shift
 		) {
 			pushDamage(layout, rows.top, rows.bottom, rows.fixed);
@@ -9326,8 +9425,8 @@ export function framePainted(layout: Layout): void {
 	layout.selectionMoved = false;
 }
 
-// Past this many moved boxes a frame repaints whole, which is cheaper
-// than merging them, and bounds what a document never painted keeps.
+// This many ranges are merged where they touch, and a frame whose ranges stay
+// apart repaints whole. It bounds what a document never painted keeps.
 const MAX_DAMAGE = 64;
 
 function addDamage(
@@ -9350,13 +9449,33 @@ function pushDamage(
 	if (!layout.collecting || bottom <= top) {
 		return;
 	}
-	if (layout.damage.length >= MAX_DAMAGE) {
-		layout.wholeDamage = true;
-		layout.collecting = false;
-		layout.damage = [];
-		return;
+	const {damage} = layout;
+	if (damage.length >= MAX_DAMAGE) {
+		mergeDamage(damage);
+		if (damage.length > MAX_DAMAGE / 2) {
+			layout.wholeDamage = true;
+			layout.collecting = false;
+			layout.damage = [];
+			return;
+		}
 	}
-	layout.damage.push([top, bottom, fixed]);
+	damage.push([top, bottom, fixed]);
+}
+
+// Joins the ranges that touch, in place.
+function mergeDamage(damage: Array<[number, number, boolean]>): void {
+	damage.sort((a, b) => Number(a[2]) - Number(b[2]) || a[0] - b[0]);
+	let count = 0;
+	for (let index = 0; index < damage.length; index++) {
+		const range = damage[index];
+		const last = count === 0 ? null : damage[count - 1];
+		if (last !== null && last[2] === range[2] && range[0] <= last[1]) {
+			last[1] = Math.max(last[1], range[1]);
+		} else {
+			damage[count++] = range;
+		}
+	}
+	damage.length = count;
 }
 
 function isSameLines(
@@ -9394,6 +9513,21 @@ function isStartAligned(node: LayoutNode): boolean {
 		align !== "right" &&
 		align !== "end" &&
 		!getTextStyle(element).textIndent.includes("%");
+}
+
+// Whether a box that only grew or shrank downward draws its other rows as it
+// did: a flat fill, borders at its sides, a clip.
+function isPlainBox(layout: Layout, node: LayoutNode): boolean {
+	const element = node.owner as Element | null;
+	return element !== null &&
+		getNodeType(element) === element.ELEMENT_NODE &&
+		!isReplacedBox(element) &&
+		!isMathRoot(element) &&
+		!layout.getBox(element)?.fragments &&
+		getComputedValue(element, "background-image") === "none" &&
+		getComputedValue(element, "outline-style") === "none" &&
+		getComputedValue(element, "box-shadow") === "none" &&
+		getComputedValue(element, "display") !== "list-item";
 }
 
 // Whether a box draws anything of its own that its size or place decides:

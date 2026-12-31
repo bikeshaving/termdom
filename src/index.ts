@@ -2335,7 +2335,10 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		termDOMSlots.layout,
 		-termDOMSlots.framebuffer.scrollTop,
 		(element, key) => paintsAsBefore(termDOMSlots.painter, element, key),
-		journalled === null && clamped.frameScroll === 0 ? 0 : 1,
+		// Layout noted a scrolled box's rows before the box scrolled.
+		journalled !== null
+			? 1 + Math.abs(journalled.delta)
+			: clamped.frameScroll === 0 ? 0 : 1,
 	);
 	const context = beginFrame(termDOMSlots.framebuffer, {
 		offset: -termDOMSlots.framebuffer.scrollTop,
