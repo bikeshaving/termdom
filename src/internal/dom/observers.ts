@@ -484,13 +484,17 @@ function normalizeObserverOptions(
  * Removes the engine's own observer from nodes that have left the document.
  * Needed because that observer lives as long as the document.
  */
-export function releaseRemovedNodes(document: globalThis.Document): void {
+export function releaseRemovedNodes(
+	document: globalThis.Document,
+	removed: Iterable<Node>,
+): void {
 	const observer = _(document as unknown as Document).extra.engineObserver;
 	if (observer === undefined) {
 		return;
 	}
-	for (const node of [..._(observer).nodes]) {
-		if (node.isConnected) {
+	const {nodes} = _(observer);
+	for (const node of removed) {
+		if (!nodes.has(node)) {
 			continue;
 		}
 		const list = _(node).registeredObservers;
@@ -502,7 +506,7 @@ export function releaseRemovedNodes(document: globalThis.Document): void {
 				}
 			}
 		}
-		_(observer).nodes.delete(node);
+		nodes.delete(node);
 	}
 }
 

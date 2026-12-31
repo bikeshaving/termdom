@@ -52,7 +52,6 @@ import {
 	getPseudoName,
 	getScrollOffset,
 	getShadowRoot,
-	getUnlinkCount,
 	isBodyElement,
 	isConnectedNode,
 	isDocumentElement,
@@ -8012,7 +8011,8 @@ export class Layout {
 	// boxes a re-derivation drops must still be dropped.
 	anonymousBoxes: Map<LayoutNode, Box>;
 	// The unlink count when nodes that left the document were last swept.
-	prunedAtUnlinks: number;
+	// The nodes that left the document since the last layout.
+	departed: Set<Node> | null;
 	// The nodes that left a slot since then or went to another, and the
 	// children of elements that became shadow hosts. They may be in the
 	// document but not drawn.
@@ -8133,7 +8133,7 @@ export class Layout {
 		this.laidOutMath = false;
 		this.derivedContainers = new WeakSet<Element>();
 		this.anonymousBoxes = new Map<LayoutNode, Box>();
-		this.prunedAtUnlinks = -1;
+		this.departed = null;
 		this.unslotted = null;
 		this.dirtyRunContainers = new Set<Element>();
 		this.restyled = new Set<Element>();
@@ -8414,6 +8414,15 @@ export class Layout {
 	// A scroll moves a sticky box with no layout pass, so the rows each
 	// was last painted on are taken again at a pass after one, solved or
 	// not.
+	// Notes the nodes with boxes among those that left the document.
+	nodesDeparted(nodes: Iterable<Node>): void {
+		for (const node of nodes) {
+			if (this.nodeMap.has(node) || this.boxes.get(node)?.children) {
+				(this.departed ??= new Set()).add(node);
+			}
+		}
+	}
+
 	recordStickyRows(): void {
 		if (this.stickyRows.size === 0 || !this.scrolled) {
 			return;
@@ -10915,57 +10924,54 @@ function unionRects(layout: Layout, rects: readonly LineRect[]): DOMRect {
 	return new layout.domRect(left, top, right - left, bottom - top);
 }
 
+// Drops the boxes of what left the document, and of what left the flat tree
+// when a slot let it go.
 function pruneDisconnectedNodes(layout: Layout): void {
-	// Nothing can have left the document while no node left its parent,
-	// and nothing left the flat tree while no slot let a node go.
-	const unlinks = getUnlinkCount();
 	const {unslotted} = layout;
-	if (unlinks === layout.prunedAtUnlinks && unslotted === null) {
-		return;
-	}
-	layout.prunedAtUnlinks = unlinks;
+	const gone = layout.departed ?? new Set<Node>();
+	layout.departed = null;
 	layout.unslotted = null;
-	const unrendered = new Set<Node>();
 	for (const node of unslotted ?? []) {
 		if (isConnectedNode(node) && !isInFlatTree(node)) {
-			addWithContent(node, unrendered);
+			addWithContent(node, gone);
 		}
 	}
-	// A pseudo-element is in the document where its element is.
-	const renders = unrendered.size === 0
-		? flatIsConnected
-		: (target: Node): boolean => {
-			for (let node: Node | null = target; node !== null;) {
-				if (isConnectedNode(node)) {
-					return !unrendered.has(node);
-				}
-				node = flatParentElement(node) as Node | null;
+	for (const node of gone) {
+		// It may have come back, or be in a slot that did not leave with it.
+		const shown = getPseudoHost(node) ?? node;
+		if (
+			node === layout.rootElement ||
+			(isConnectedNode(shown) && isRendered(shown))
+		) {
+			continue;
+		}
+		for (const box of layout.boxes.get(node)?.children ?? []) {
+			if (box.kind === "anonymous") {
+				dropAnonymousBox(layout, box);
 			}
-			return false;
-		};
-	// A box outlives the nodes that pass through it, but not its
-	// container.
-	// Map.forEach hands each entry over without an entry array, and
-	// visits none deleted before it is reached, as for...of does.
-	layout.anonymousBoxes.forEach((box) => {
-		if (!renders(box.container)) {
-			dropAnonymousBox(layout, box);
 		}
-	});
-	layout.nodeMap.forEach((layoutNode, node) => {
-		if (node === layout.rootElement || renders(node)) {
-			return;
+		const layoutNode = layout.nodeMap.get(node);
+		if (layoutNode !== undefined) {
+			layoutNode.parent?.removeChild(layoutNode);
+			stopMeasuring(layoutNode);
+			untrackNode(layout, node);
 		}
-
-		const parent = layoutNode.parent;
-		if (parent) {
-			parent.removeChild(layoutNode);
-		}
-
-		stopMeasuring(layoutNode);
-		untrackNode(layout, node);
 		layout.invalidatedNodes.delete(node);
-	});
+	}
+	if (import.meta.litest) {
+		for (const node of layout.nodeMap.keys()) {
+			if (!flatIsConnected(node)) {
+				throw createInvariantError(`${node.nodeName} left and kept its box`);
+			}
+		}
+		for (const box of layout.anonymousBoxes.values()) {
+			if (!flatIsConnected(box.container)) {
+				throw createInvariantError(
+					`${box.container.nodeName} left and kept a line's box`,
+				);
+			}
+		}
+	}
 }
 
 // Whether the node is in the flat tree, or is a pseudo-element of one that is.
