@@ -651,11 +651,15 @@ function hasPercentLength(style: Style): boolean {
 	);
 }
 
-// An out-of-flow child resolves against a containing block that may be
-// above this node, so it counts as reading the owner.
+// A block or flex box is its children's owner, so only its own style reads
+// the one it has. A grid or a table hands its owner on.
 function isOwnerFree(node: LayoutNode): boolean {
 	if (usesPercent(node.style)) {
 		return false;
+	}
+	const {displayType} = node.style;
+	if (displayType === "block" || displayType === "flex") {
+		return true;
 	}
 	const children = node.children;
 	for (let index = 0; index < children.length; index++) {
@@ -9190,6 +9194,27 @@ function layoutNode(
 			return;
 		}
 	}
+
+	// A stale box asked only its size, under the request it was last placed
+	// under, is most often placed under it next. Placed now, it answers both.
+	placing ||=
+		node.stale &&
+		!floatBound &&
+		!widthOnly &&
+		node.measure === null &&
+		node.hasCachedLayout &&
+		hasCache(node) &&
+		isMatchingConstraints(
+			node.pool.data,
+			node.cacheAt * ENTRY,
+			availableWidth,
+			availableHeight,
+			widthCode,
+			heightCode,
+			ownerWidth,
+			ownerHeight,
+			node.ownerFree,
+		);
 
 	if (
 		placing &&
