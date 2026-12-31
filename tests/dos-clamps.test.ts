@@ -285,3 +285,30 @@ test("a frame's time grows no faster than the controls in a form", async () => {
 	// Six times the controls takes 36 times as long where each reads them all.
 	expect(await timeFrame(1200)).toBeLessThan(small * 18 + 50);
 });
+
+test("listing every form's controls walks the page once", async () => {
+	const timeForms = (count: number): number => {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 80, rows: 24}).transport,
+			html:
+				"<form><input></form>".repeat(count) +
+				"<input form='late'><form id='late'></form>",
+		});
+		const {document} = dom;
+		const forms = [...document.forms];
+		let least = Infinity;
+		for (let round = 0; round < 3; round++) {
+			document.body.append(document.createElement("input"));
+			const start = performance.now();
+			for (const form of forms) {
+				expect(form.elements.length).toBe(1);
+			}
+			least = Math.min(least, performance.now() - start);
+		}
+		dom.dispose();
+		return least;
+	};
+	timeForms(50);
+	const small = timeForms(200);
+	expect(timeForms(1600)).toBeLessThan(small * 24 + 50);
+});
