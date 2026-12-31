@@ -11658,8 +11658,8 @@ export class HTMLFormElement extends HTMLElement {
 
 declareExtraFlags(HTMLFormElement, ["firingReset", "constructingEntryList"]);
 
-// A version number for cached lists of form controls. Finding a form's
-// controls walks its whole tree, since a control anywhere in it can name the
+// A version number for cached lists of form controls. Finding the forms'
+// controls walks their whole tree, since a control anywhere in it can name the
 // form. The list can change only when a control or form joins or leaves a
 // tree, an id or a control's form or type changes, or a custom element is
 // upgraded. Each of these increments the version, and a form reuses its list
@@ -11736,33 +11736,46 @@ function getListedElements(form: HTMLFormElement): Element[] {
 	if (known !== undefined && known.version === listedVersion) {
 		return [...known.controls];
 	}
-	const controls = findListedElements(form);
-	_(form).extra.listed = {version: listedVersion, controls};
-	return [...controls];
+	listFormControls(form);
+	return [..._(form).extra.listed!.controls];
 }
 
-function findListedElements(form: HTMLFormElement): Element[] {
-	const controls: Element[] = [];
-	const root = getRoot(form);
-	for (const node of descendants(root)) {
+// Lists the controls of every form in the form's tree, which takes one walk
+// however many forms ask.
+function listFormControls(form: HTMLFormElement): void {
+	const lists = new Map<HTMLFormElement, Element[]>([[form, []]]);
+	for (const node of descendants(getRoot(form))) {
 		if (getNodeType(node) !== ELEMENT_NODE) {
 			continue;
 		}
 		const element = node as Element;
-		if (!isListed(element)) {
-			continue;
-		}
-		if (getFormOwner(element) !== form) {
+		if (implementsInterface(element, HTMLFormElement)) {
+			if (!lists.has(element)) {
+				lists.set(element, []);
+			}
 			continue;
 		}
 		if (
-			implementsInterface(element, HTMLInputElement) && element.type === "image"
+			!isListed(element) ||
+			(implementsInterface(element, HTMLInputElement) &&
+				element.type === "image")
 		) {
 			continue;
 		}
-		controls.push(element);
+		const owner = getFormOwner(element);
+		if (owner === null) {
+			continue;
+		}
+		const controls = lists.get(owner);
+		if (controls === undefined) {
+			lists.set(owner, [element]);
+		} else {
+			controls.push(element);
+		}
 	}
-	return controls;
+	for (const [owner, controls] of lists) {
+		_(owner).extra.listed = {version: listedVersion, controls};
+	}
 }
 
 function isSubmitButton(element: Element): boolean {
