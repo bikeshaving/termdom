@@ -2851,46 +2851,66 @@ function placeOutOfFlow(node: LayoutNode): void {
 	}
 }
 
-// An out-of-flow box is placed by its containing block, not by the box
-// that contains it, so the search reaches through in-flow boxes and
-// stops at any containing block. Whatever is under that one is its to
-// place.
+// An out-of-flow box hangs from the node that places it: a fixed one from
+// the root, and an absolute one from its containing block, or with none, from
+// the root element, which the root holds.
 function getOutOfFlowDescendants(
 	node: LayoutNode,
 	viewport: boolean,
 ): LayoutNode[] {
 	const found: LayoutNode[] = [];
-	if (
-		node.outOfFlowCount !== 0 &&
-		(node.parent === null || isContainingBlock(node.style))
-	) {
-		collectOutOfFlow(node, viewport, found);
+	const root = node.parent === null;
+	if (node.outOfFlowCount === 0 || (!root && !isContainingBlock(node.style))) {
+		return found;
+	}
+	const wanted = viewport ? "fixed" : "absolute";
+	for (let index = 0; index < node.children.length; index++) {
+		const child = node.children[index];
+		if (child.style.displayType === "none") {
+			continue;
+		}
+		if (child.style.positionType === wanted) {
+			found.push(child);
+		}
+		if (!root || viewport || isContainingBlock(child.style)) {
+			continue;
+		}
+		for (let under = 0; under < child.children.length; under++) {
+			const {style} = child.children[under];
+			if (style.positionType === wanted && style.displayType !== "none") {
+				found.push(child.children[under]);
+			}
+		}
+	}
+	if (import.meta.litest) {
+		const reached: LayoutNode[] = [];
+		collectOutOfFlow(node, viewport, reached);
+		if (reached.length !== found.length) {
+			throw new Error(
+				`${reached.length - found.length} ${wanted} boxes hang too deep`,
+			);
+		}
 	}
 	return found;
 }
 
+// Every out-of-flow box a containing block reaches, however deep, for tests.
 function collectOutOfFlow(
 	parent: LayoutNode,
 	viewport: boolean,
 	found: LayoutNode[],
 ): void {
-	const children = parent.children;
 	const wanted = viewport ? "fixed" : "absolute";
-	for (let childIndex = 0; childIndex < children.length; childIndex++) {
-		const child = children[childIndex];
+	for (const child of parent.children) {
 		if (child.style.displayType === "none" || !child.holdsOutOfFlow) {
 			continue;
 		}
 		if (child.style.positionType === wanted) {
 			found.push(child);
 		}
-		// A fixed box belongs to the viewport however deep it is. An
-		// absolute one stops at the first containing block, itself
-		// included.
-		if (!viewport && isContainingBlock(child.style)) {
-			continue;
+		if (viewport || !isContainingBlock(child.style)) {
+			collectOutOfFlow(child, viewport, found);
 		}
-		collectOutOfFlow(child, viewport, found);
 	}
 }
 
