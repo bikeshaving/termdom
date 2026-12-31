@@ -8540,9 +8540,20 @@ export class Layout {
 		}
 		const parent = this.offsetParent(element);
 		const parentRect = parent ? layoutRect(this, parent) : null;
+		// A body with no position is only where the search stops, so what it
+		// holds is measured from the page's corner, as browsers do.
+		if (
+			parent === null ||
+			parentRect === null ||
+			(getLocalName(parent) === "body" &&
+				getComputedValue(parent, "position") === "static")
+		) {
+			return {top: Math.round(rect.top), left: Math.round(rect.left)};
+		}
+		const border = getCellBorderWidths(parent);
 		return {
-			top: Math.round(rect.top - (parentRect?.top ?? 0)),
-			left: Math.round(rect.left - (parentRect?.left ?? 0)),
+			top: Math.round(rect.top - parentRect.top - border.top),
+			left: Math.round(rect.left - parentRect.left - border.left),
 		};
 	}
 
