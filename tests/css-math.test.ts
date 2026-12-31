@@ -121,3 +121,140 @@ test("inset() and rect() clip by lengths with math in them", async () => {
 		.toEqual(expect.arrayContaining(["abcdefg", "klm"]));
 	dom.dispose();
 });
+
+test("shorthands take math, any case, and slashes in brackets and strings", async () => {
+	const {dom, box} = await openPage();
+	const style = dom.window.getComputedStyle(box);
+	for (const [property, value, longhand, computed] of [
+		["font", "calc(10px + 2px) serif", "font-size", "12px"],
+		["font", "12px/calc(1 + 1) serif", "line-height", "2"],
+		["font", "12px / 2 \"A / B\", serif", "font-family", "\"A / B\", serif"],
+		["grid", "AUTO-FLOW 10px / 20px", "grid-auto-rows", "10px"],
+		[
+			"grid",
+			"[auto-flow] 10px / 20px",
+			"grid-template-rows",
+			"[auto-flow] 10px",
+		],
+		["grid", "[a dense] auto-flow / 20px", "grid-auto-flow", "row"],
+		["border-radius", "calc(10px / 2) / 5px", "border-top-left-radius", "5px"],
+		["transition", "opacity calc(1s + 1s)", "transition-duration", "2s"],
+	] as const) {
+		box.removeAttribute("style");
+		box.style.setProperty(property, value);
+		expect([
+			value,
+			style.getPropertyValue(longhand),
+		]).toEqual([value, computed]);
+	}
+	for (const font of ["/12px serif", "12px/ serif", "12px/2/3 serif", "12px"]) {
+		box.removeAttribute("style");
+		box.style.font = font;
+		expect([font, style.fontSize]).toEqual([font, "16px"]);
+	}
+	dom.dispose();
+});
+
+test("var() is replaced as a function, and not in a string or a URL", async () => {
+	const {dom, box} = await openPage();
+	const style = dom.window.getComputedStyle(box);
+	box.style.setProperty("--a", "3px");
+	for (const [property, value, computed] of [
+		["content", "\"var(--a)\"", "\"var(--a)\""],
+		["background-image", "url(\"var(--a).png\")", "url(\"var(--a).png\")"],
+		["min-width", "VAR(--a)", "3px"],
+		["min-width", "var(--none, calc(1px + var(--a)))", "4px"],
+		["min-width", "calc(var(--a) * var(--none, 2))", "6px"],
+		["content", "var(--none, \")\")", "\")\""],
+		["min-width", "var(--a", "3px"],
+	] as const) {
+		box.style.removeProperty("min-width");
+		box.style.setProperty(property, value);
+		expect([
+			value,
+			style.getPropertyValue(property),
+		]).toEqual([value, computed]);
+	}
+	dom.dispose();
+});
+
+test("media queries are written from their parsed form", async () => {
+	const {dom} = await openPage();
+	for (const [query, written, matches] of [
+		["SCREEN AND (MIN-WIDTH: 1PX)", "screen and (min-width: 1px)", true],
+		["all and (min-width:1px)", "(min-width: 1px)", true],
+		["not all and (min-width:1px)", "not all and (min-width: 1px)", false],
+		[
+			"screen/**/and/**/(min-width:/**/1px)",
+			"screen and (min-width: 1px)",
+			true,
+		],
+		["(1px<=width<=9999px)", "(1px <= width <= 9999px)", true],
+		["(min-aspect-ratio:1/100)", "(min-aspect-ratio: 1 / 100)", true],
+		[
+			"((min-width:1px) or (NOT (hover)))",
+			"((min-width: 1px) or (not (hover)))",
+			true,
+		],
+		["(min-width: 1px", "(min-width: 1px)", true],
+		["(min-width: 1px) (color)", "not all", false],
+		["(min-width: 1px) and (color) or (hover)", "not all", false],
+		["screen and (min-width: 1px) or (color)", "not all", false],
+		["screen and", "not all", false],
+		["print, , (min-width:1px)", "print, not all, (min-width: 1px)", true],
+	] as const) {
+		const list = dom.window.matchMedia(query);
+		expect([
+			query,
+			list.media,
+			list.matches,
+		]).toEqual([query, written, matches]);
+	}
+	dom.dispose();
+});
+
+test("a declaration's name, value and !important are read as tokens", async () => {
+	const {dom, box} = await openPage();
+	for (const [text, property, value, priority] of [
+		["content: \"; color: red\"", "content", "\"; color: red\"", ""],
+		["content: \"!important\"", "content", "\"!important\"", ""],
+		["color: red ! /**/ IMPORTANT", "color", "red", "important"],
+		["/* a: b; */ color: red", "color", "red", ""],
+		["--a: {b: c; d: e}; color: red", "color", "red", ""],
+		["@media x { color: blue } color: red", "color", "red", ""],
+		["a { color: blue } color: green; color: red", "color", "red", ""],
+	] as const) {
+		box.setAttribute("style", text);
+		expect([
+			text,
+			box.style.getPropertyValue(property),
+			box.style.getPropertyPriority(property),
+		]).toEqual([text, value, priority]);
+	}
+	dom.dispose();
+});
+
+test("colors take every number and angle CSS writes", async () => {
+	await expectComputed([
+		["color", "hsl(1.2e2deg 100% 50%)", "rgb(0, 255, 0)"],
+		["color", "hsl(-240 100% 50%)", "rgb(0, 255, 0)"],
+		["color", "hsl(.5turn, 100%, 50%)", "rgb(0, 255, 255)"],
+		["color", "rgb(1e2 0 0)", "rgb(100, 0, 0)"],
+		["color", "rgb(255,0,0,.5)", "rgba(255, 0, 0, 0.5)"],
+		["color", "rgb(from rgb(1 2 3) b g r)", "rgb(3, 2, 1)"],
+	]);
+});
+
+test("generated content is its strings, without its spoken alternative", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.head.innerHTML =
+		"<style>p { counter-reset: a 3 }" +
+		"p::before { content: \"(\\\") \" counter(a, decimal) \" \" attr(title)" +
+		" / \"spoken\" }</style>";
+	dom.document.body.innerHTML = "<p title=\"t; )\">text</p>";
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).toContain("(\") 3 t; )text");
+	expect(terminal.getVisibleText()).not.toContain("spoken");
+	dom.dispose();
+});

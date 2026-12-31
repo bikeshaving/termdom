@@ -2428,7 +2428,7 @@ function hasContainment(element: Element, kinds: Set<string>): boolean {
 	if (BOXLESS_DISPLAYS.has(display) || UNCONTAINED_DISPLAYS.has(display)) {
 		return false;
 	}
-	for (const keyword of contain.split(" ")) {
+	for (const keyword of CSSValues.splitComponents(contain)) {
 		if (kinds.has(keyword)) {
 			return true;
 		}
@@ -2519,15 +2519,16 @@ interface Containment {
 const CONTAINMENT: StyleGroup<Containment> = {
 	name: "containment",
 	read: (element) => ({
-		contain: getComputedValue(element, "contain")
-			.split(" ")
+		contain: CSSValues.splitComponents(getComputedValue(element, "contain"))
 			.some((keyword) => LAYOUT_OR_PAINT_CONTAINMENT.has(keyword)),
 		effect:
 			FIXED_CONTAINING_PROPERTIES.some((property) => {
 				const value = getComputedValue(element, property);
 				return value !== "" && value !== "none";
-			}) || getComputedValue(element, "will-change").split(",").some((name) =>
-				FIXED_CONTAINING_WILL_CHANGE.has(toASCIILowercase(name.trim()))),
+			}) ||
+			CSSValues.splitCommaList(getComputedValue(element, "will-change"))
+				.some((name) =>
+					FIXED_CONTAINING_WILL_CHANGE.has(toASCIILowercase(name))),
 	}),
 };
 
@@ -4378,40 +4379,16 @@ function substituteVar(
 	declarationSlots: Slots<StyleDeclaration>,
 	value: string,
 ): string | null {
-	if (!CSSValues.holdsVariables(value)) {
+	const references = CSSValues.getVariableReferences(value);
+	if (references === null) {
 		return value;
 	}
 
 	let out = "";
-	let i = 0;
-	while (i < value.length) {
-		const start = indexOfVariable(value, i);
-		if (start === -1) {
-			out += value.slice(i);
-			break;
-		}
-		out += value.slice(i, start);
-
-		let parenDepth = 1;
-		let j = start + 4;
-		for (; j < value.length && parenDepth > 0; j++) {
-			if (value[j] === "(") {
-				parenDepth++;
-			} else if (value[j] === ")") {
-				parenDepth--;
-			}
-		}
-		const inner = value.slice(start + 4, j - 1);
-		const commaIndex = inner.indexOf(",");
-		const name = (
-			commaIndex === -1 ? inner : inner.slice(0, commaIndex)
-		).trim();
-		const fallback = commaIndex === -1
-			? undefined
-			: inner.slice(commaIndex + 1).trim();
-
+	let at = 0;
+	for (const {start, end, environment, name, fallback} of references) {
 		let resolved: string | null = null;
-		if (value[start] === "e") {
+		if (environment) {
 			resolved = ENVIRONMENT_VARIABLE.test(name) ? "0px" : null;
 		} else if (name.startsWith("--")) {
 			const at = substitutingProperties.findIndex((entry) =>
@@ -4425,27 +4402,20 @@ function substituteVar(
 				}
 			}
 		}
-		if (resolved === null && fallback !== undefined) {
+		if (resolved === null && fallback !== null) {
 			resolved = substituteVar(declarationSlots, fallback);
 		}
 		if (resolved === null) {
 			return null;
 		}
-		out += resolved;
+		out += value.slice(at, start) + resolved;
 		if (out.length > MAX_SUBSTITUTED_LENGTH) {
 			return null;
 		}
-		i = j;
+		at = end;
 	}
+	out += value.slice(at);
 	return out.length > MAX_SUBSTITUTED_LENGTH ? null : out;
-}
-
-function indexOfVariable(value: string, from: number): number {
-	const custom = value.indexOf("var(", from);
-	const environment = value.indexOf("env(", from);
-	return custom === -1 || (environment !== -1 && environment < custom)
-		? environment
-		: custom;
 }
 
 /**
@@ -5353,8 +5323,9 @@ function getRoundedCorner(
 	element: Element,
 	corner: string,
 ): "round" | undefined {
-	const radii = getComputedValue(element, `border-${corner}-radius`)
-		.split(CSSValues.WHITESPACE_RUN);
+	const radii = CSSValues.splitComponents(
+		getComputedValue(element, `border-${corner}-radius`),
+	);
 	let any = false;
 	for (let index = 0; index < radii.length; index++) {
 		const radius = radii[index];
@@ -6747,8 +6718,8 @@ export class Cascade {
 		if (queries) {
 			return queries.some((query) => mediaQueryNodeMatches(this, query));
 		}
-		return CSSValues.splitMediaQueryList(text).some((piece) => {
-			const parsed = CSSValues.parseMediaQueryList(piece);
+		return CSSValues.readMediaQueries(text).some((query) => {
+			const parsed = CSSValues.parseMediaQueryList(query);
 			return parsed?.length === 1 && mediaQueryNodeMatches(this, parsed[0]);
 		});
 	}
@@ -9240,9 +9211,9 @@ function evaluateContent(
 	content: string,
 ): string {
 	let names: Set<string> | null = null;
-	const text = CSSValues.unquoteContent(content, (name, args) => {
+	const text = CSSValues.getContentText(content, (name, args) => {
 		if (name === "attr") {
-			const attribute = toASCIILowercase(args.trim());
+			const attribute = toASCIILowercase(args[0]?.name ?? "");
 			let read = attributeReaders.get(element);
 			if (read === undefined) {
 				attributeReaders.set(element, (read = new Set()));
@@ -9253,7 +9224,8 @@ function evaluateContent(
 		if (name !== "counter" && name !== "counters") {
 			return null;
 		}
-		const [counterName = "", ...rest] = CSSValues.splitCommaList(args);
+		const counterName = args[0]?.name ?? "";
+		const style = args[name === "counter" ? 1 : 2]?.name || "decimal";
 		(names ??= new Set()).add(counterName);
 		const counters = getCounters(cascade, element, pseudoType);
 		const values = counters
@@ -9263,11 +9235,11 @@ function evaluateContent(
 			values.push(0);
 		}
 		if (name === "counter") {
-			return CSSValues.formatCounterValue(values.at(-1)!, rest[0] || "decimal");
+			return CSSValues.formatCounterValue(values.at(-1)!, style);
 		}
-		const separator = CSSValues.unquoteContent(rest[0] ?? "\"\"");
+		const separator = args[1]?.value ?? "";
 		return values
-			.map((value) => CSSValues.formatCounterValue(value, rest[1] || "decimal"))
+			.map((value) => CSSValues.formatCounterValue(value, style))
 			.join(separator);
 	});
 	if (names !== null) {
@@ -15049,8 +15021,9 @@ function toUsedColorScheme(
 	colorScheme: string,
 	document: globalThis.Document | null,
 ): "light" | "dark" {
-	const light = /(?:^|\s)light(?:\s|$)/.test(colorScheme);
-	const dark = /(?:^|\s)dark(?:\s|$)/.test(colorScheme);
+	const schemes = CSSValues.splitComponents(colorScheme);
+	const light = schemes.includes("light");
+	const dark = schemes.includes("dark");
 	if (light && dark) {
 		return getColorScheme(document);
 	}
@@ -16090,10 +16063,11 @@ function indexPseudoContentKeys(
 		summary.pseudoContentInputs.add("quotes");
 		summary.pseudoContentInputs.add("content");
 	}
-	if (/^\s*inherit\s*$/i.test(content)) {
+	if (toASCIILowercase(content.trim()) === "inherit") {
 		summary.pseudoContentInputs.add("content");
 	}
-	if (/(?:open|close)-quote/i.test(content)) {
+	if (CSSValues.splitComponents(toASCIILowercase(content)).some((word) =>
+		word === "open-quote" || word === "close-quote")) {
 		summary.pseudoContentInputs.add("quotes");
 	}
 	const names = getVarNames(content);
@@ -16149,11 +16123,14 @@ function addInputKeys(
 // name contains an escape, which isn't decoded here.
 function getVarNames(value: string): string[] | null {
 	const names: string[] = [];
-	for (const [, name] of value.matchAll(/var\(\s*([^\s,)]*)/gi)) {
-		if (name.includes("\\")) {
+	for (
+		const {name, fallback} of CSSValues.getVariableReferences(value) ?? []
+	) {
+		const nested = fallback === null ? [] : getVarNames(fallback);
+		if (name.includes("\\") || nested === null) {
 			return null;
 		}
-		names.push(name);
+		names.push(name, ...nested);
 	}
 	return names;
 }
@@ -17661,9 +17638,9 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 			// every browser, and a page reaches them only through the
 			// pseudo-elements above.
 			if (pseudo.name === "part") {
-				partNames ??= (getAttributeValue(element, "part") ?? "")
-					.split(CSSValues.WHITESPACE_RUN)
-					.filter(Boolean);
+				partNames ??= splitOnASCIIWhitespace(
+					getAttributeValue(element, "part") ?? "",
+				);
 				const names = partNames;
 				if (
 					(rule.origin === "ua" || !isUAShadowTree(root)) &&
@@ -17886,7 +17863,7 @@ function getPartPseudos(element: Element, root: Node): string[] {
 	}
 	const host = getHTMLLocalName((root as unknown as ShadowRoot).host) ?? "";
 	const pseudos: string[] = [];
-	for (const name of part.split(CSSValues.WHITESPACE_RUN)) {
+	for (const name of splitOnASCIIWhitespace(part)) {
 		pseudos.push(
 			...(PART_PSEUDOS["*"][name] ?? PART_PSEUDOS[host]?.[name] ?? []),
 		);

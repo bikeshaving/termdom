@@ -29313,7 +29313,7 @@ export class MediaQueryList extends EventTarget {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
-		slots.mediaQueryText = CSSValues.serializeMediaQueryList(media);
+		slots.mediaQueryText = CSSValues.readMediaQueries(media).join(", ");
 		slots.mediaQueryDocument = document as Document;
 		slots.mediaQueryNotified = this.matches;
 	}

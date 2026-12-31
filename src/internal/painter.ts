@@ -1600,13 +1600,7 @@ function getOverflowMarkers(
 	if (value === "" || value === "clip") {
 		return null;
 	}
-	const markers = (value.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s]+/g) ??
-		[])
-		.map((token) =>
-			token === "ellipsis"
-				? "…"
-				: /^["']/.test(token) ? token.slice(1, -1).replace(/\\(.)/g, "$1") : "",
-		);
+	const markers = CSSValues.getOverflowMarks(value);
 	if (markers.length === 2) {
 		return {left: markers[0], right: markers[1]};
 	}

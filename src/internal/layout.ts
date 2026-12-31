@@ -1353,7 +1353,7 @@ function applyFlexContainer(style: Style, element: Element): void {
 	// Left and right are not along a column, and count as start there.
 	if (
 		style.flexDirection.startsWith("column") &&
-		/\b(?:left|right)$/i.test(justify.trim())
+		["left", "right"].includes(CSSValues.parseAlignmentKeyword(justify))
 	) {
 		justify = "start";
 	}
@@ -6579,7 +6579,7 @@ function getLineHeightRows(value: string, fontSizeValue: string): number {
 	const fontSize = parseFloat(fontSizeValue);
 	const ratio = value.endsWith("px")
 		? parseFloat(value) / fontSize
-		: /^\d*\.?\d+$/.test(value) ? parseFloat(value) : NaN;
+		: Number(value);
 	return ratio >= 2 && Number.isFinite(ratio) ? Math.floor(ratio) : 1;
 }
 
@@ -13128,13 +13128,14 @@ function getClipPropertyRect(
 // here, and the other shapes are not rectangles, so they clip nothing.
 function getInsetClipRect(layout: Layout, element: Element): ClipRect | null {
 	const value = getComputedValue(element, "clip-path");
-	const rect = value.startsWith("inset(") && value.endsWith(")")
-		? layout.getRect(element)
-		: null;
+	const inset = value.includes("inset(")
+		? CSSValues.parseFunctionList(value).find(({name}) => name === "inset")
+		: undefined;
+	const rect = inset === undefined ? null : layout.getRect(element);
 	if (rect === null) {
 		return null;
 	}
-	const words = CSSValues.splitComponents(value.slice("inset(".length, -1));
+	const words = CSSValues.splitComponents(inset!.args[0] ?? "");
 	const round = words.indexOf("round");
 	const parts = round === -1 ? words : words.slice(0, round);
 	if (parts.length < 1 || parts.length > 4) {
@@ -13162,7 +13163,10 @@ function getInsetClipRect(layout: Layout, element: Element): ClipRect | null {
 
 function getClipRect(layout: Layout, element: Element): ClipRect | null {
 	const value = getComputedValue(element, "clip");
-	if (!value.startsWith("rect(") || !value.endsWith(")")) {
+	const args = value.includes("rect(")
+		? CSSValues.parseFunctionList(value)[0]?.args
+		: undefined;
+	if (args === undefined) {
 		return null;
 	}
 	const position = getComputedValue(element, "position");
@@ -13171,10 +13175,7 @@ function getClipRect(layout: Layout, element: Element): ClipRect | null {
 	}
 	const rect = layout.getRect(element);
 	// The oldest pages wrote it without commas.
-	const written = value.slice("rect(".length, -1);
-	const parts = written.includes(",")
-		? CSSValues.splitCommaList(written)
-		: CSSValues.splitComponents(written);
+	const parts = args.length === 1 ? CSSValues.splitComponents(args[0]) : args;
 	if (rect === null || parts.length !== 4) {
 		return null;
 	}

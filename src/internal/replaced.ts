@@ -326,10 +326,8 @@ interface Placement {
 
 // object-position: two keywords, lengths or percentages, center by default.
 function readObjectPosition(element: Element): [string, string] {
-	const value = getComputedValue(element, "object-position")
-		.trim()
-		.toLowerCase();
-	const parts = value === "" ? ["50%", "50%"] : value.split(/\s+/);
+	const value = getComputedValue(element, "object-position").toLowerCase();
+	const parts = CSSValues.splitComponents(value || "50% 50%");
 	let x = "50%";
 	let y = "50%";
 	const vertical = new Set(["top", "bottom"]);
