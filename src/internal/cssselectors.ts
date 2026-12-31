@@ -629,9 +629,9 @@ export interface CompiledComplex {
 	// which only matches with the shadow root it was written in.
 	host: boolean;
 
-	// Whether it asks only the names of an element and of those above it, up
-	// to the anchor, so children that come and go, or a name that changes,
-	// change it for none but what is in them.
+	// Whether matching an element depends only on its own and its ancestors'
+	// names, attributes, hover and focus. If so, a change to the page can only
+	// create a match on the changed nodes or inside them.
 	namesOnly: boolean;
 
 	// The selector up to each compound that keeps the answers it gives: one
@@ -1036,16 +1036,21 @@ function compileComplex(
 	};
 }
 
+// Adding or removing nodes and changing attributes never puts an element in
+// one of these states. When the pointer or focus moves, :has() rules that use
+// them are checked separately.
+const POINTED_STATES = new Set(["hover", "active", "focus", "focus-visible"]);
+
 // A list in `:not()`, `:is()` or `:where()` asks the element's own names
 // where nothing in it steps to another element.
 function asksNamesOnly(compound: CompiledCompound): boolean {
 	return compound.origin === null &&
-		compound.pseudoClasses.every(
-			({name, args}) =>
-				(name === "not" || name === "is" || name === "where") &&
-			args !== null &&
-			args.every((inner) => inner.namesOnly && inner.compounds.length === 1),
-		);
+		compound.pseudoClasses.every(({name, args}) =>
+			POINTED_STATES.has(name) ||
+				((name === "not" || name === "is" || name === "where") &&
+					args !== null &&
+					args.every((inner) =>
+						inner.namesOnly && inner.compounds.length === 1)));
 }
 
 // selectors-4 §17: ids, then classes/attributes/pseudo-classes, then
