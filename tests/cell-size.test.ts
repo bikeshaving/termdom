@@ -361,13 +361,13 @@ test("boxes with backgrounds laid over each other join as bare ones do", () => {
 });
 
 // Each is a row taller than its line, so it runs onto the next.
-test("a filled box that only overflows onto another covers its border", () => {
+test("a filled box that overflows onto another joins the walls above it", () => {
 	const {dom} = make(EIGHT_BY_SIXTEEN);
 	const box =
 		"<div style=\"height: 16px\"><div style=\"width: 32px; height: 16px; " +
 		"border: 1px solid; background: navy\"></div></div>";
 	dom.document.body.innerHTML = box + box + box;
-	expect(drawn(dom).slice(0, 4)).toEqual(["┌──┐", "┌──┐", "┌──┐", "└──┘"]);
+	expect(drawn(dom).slice(0, 4)).toEqual(["┌──┐", "├──┤", "├──┤", "└──┘"]);
 	dom.dispose();
 });
 
