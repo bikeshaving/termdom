@@ -9164,16 +9164,16 @@ function assignSlottables(slot: HTMLSlotElement): void {
 			);
 		}
 	}
-	const left = assigned.filter((node) =>
-		_(node).assignedSlot === slot && !slottables.includes(node));
-	for (const node of left) {
-		_(node).assignedSlot = null;
-	}
-	if (attached !== undefined) {
-		_(attached).extra.layout.slotsLeft(left);
-	}
-	slotSlots.extra.assignedNodes = slottables;
 	if (!identical) {
+		const left = assigned.filter((node) =>
+			_(node).assignedSlot === slot && !slottables.includes(node));
+		for (const node of left) {
+			_(node).assignedSlot = null;
+		}
+		if (attached !== undefined) {
+			_(attached).extra.layout.slotsLeft(left);
+		}
+		slotSlots.extra.assignedNodes = slottables;
 		noteFlatParentChange(slot);
 	}
 	for (const slottable of slottables) {

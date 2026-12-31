@@ -6346,12 +6346,13 @@ function parseCSSTime(token: string): number {
 export function getMatchedTransitions(
 	values: BaseValues,
 ): Map<string, TransitionTiming> | null {
-	const durations = splitCommaList(
-		getTransitionBase(values, "transition-duration"),
-	).map(parseCSSTime);
-	const delays = splitCommaList(
-		getTransitionBase(values, "transition-delay"),
-	).map(parseCSSTime);
+	const duration = getTransitionBase(values, "transition-duration");
+	const delay = getTransitionBase(values, "transition-delay");
+	if (duration === "0s" && delay === "0s") {
+		return null;
+	}
+	const durations = splitCommaList(duration).map(parseCSSTime);
+	const delays = splitCommaList(delay).map(parseCSSTime);
 	if (!durations.some((d) => d > 0) && !delays.some((d) => d > 0)) {
 		return null;
 	}
