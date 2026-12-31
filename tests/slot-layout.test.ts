@@ -188,3 +188,25 @@ test("a child that moves to a slot which is not drawn loses its box", async () =
 	expect(b.getClientRects().length).toBe(0);
 	dom.dispose();
 });
+
+test("a node moves into a host whose slot leaves for another tree at once", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 8}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div id=outer><div id=inner>a</div></div><p id=moved>b<i>c</i></p>";
+	const outer = document.getElementById("outer")!.attachShadow({mode: "open"});
+	outer.innerHTML = "<b>x</b><slot></slot>";
+	const host = document.getElementById("inner")!;
+	const inner = host.attachShadow({mode: "open"});
+	inner.innerHTML = "<slot></slot><u>w</u>";
+	await nextFrame(dom);
+	const moved = document.getElementById("moved")!;
+	expect(moved.getClientRects().length).toBe(1);
+	outer.querySelector("b")!.append(inner.querySelector("slot")!);
+	host.append(moved);
+	await nextFrame(dom);
+	expect(moved.getClientRects().length).toBe(0);
+	dom.dispose();
+});
