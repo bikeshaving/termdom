@@ -35,7 +35,12 @@ import {
 	isInQuirksMode,
 } from "../dom.ts";
 import {toASCIILowercase} from "../text.ts";
-import {getAttributeList, getLocalName, getRoot} from "../tree.ts";
+import {
+	getAttributeList,
+	getLocalName,
+	getRoot,
+	isShadowRoot,
+} from "../tree.ts";
 
 export function getComplex(rule: ParsedCSSRule): CompiledComplex {
 	return rule.selector[0];
@@ -657,7 +662,8 @@ export function getCandidateRules(
 		add(host?.getRootNode(), null, "own");
 	}
 	treesNamed ||= nested;
-	let key = "";
+	const inTree = element !== null && isShadowRoot(getRoot(element));
+	let key = inTree ? "^" : "";
 	for (const {
 		filing,
 		buckets,
@@ -693,7 +699,14 @@ export function getCandidateRules(
 	}
 	let candidates = index.candidates.get(key);
 	if (candidates === undefined) {
-		candidates = findCandidates(sources, element, host, quirks, treesNamed);
+		candidates = findCandidates(
+			sources,
+			element,
+			host,
+			quirks,
+			treesNamed,
+			inTree,
+		);
 		if (index.candidates.size < MAX_CANDIDATE_LISTS) {
 			index.candidates.set(key, candidates);
 		}
@@ -707,10 +720,12 @@ function findCandidates(
 	host: Element | null,
 	quirks: boolean,
 	treesNamed: boolean,
+	inTree: boolean,
 ): CandidateRules {
 	const found: Array<{
 		rule: ParsedCSSRule;
 		bits: readonly number[] | undefined;
+		certain: boolean;
 		serial: number;
 	}> = [];
 	for (const source of sources) {
@@ -749,6 +764,12 @@ function findCandidates(
 				continue;
 			}
 			const rule = rules[position];
+			const verdict = element === null
+				? null
+				: judgeCandidate(element, rule, quirks, inTree);
+			if (verdict === false) {
+				continue;
+			}
 			found.push({
 				rule:
 					rule.reach === "beyond" ||
@@ -756,6 +777,7 @@ function findCandidates(
 						? getScopedRule(tree!, rule)
 						: rule,
 				bits: source.ancestorBits[position],
+				certain: verdict === true,
 				serial: tree === null ? 0 : tree.serial,
 			});
 		}
@@ -768,7 +790,52 @@ function findCandidates(
 	return {
 		rules: found.map(({rule}) => rule),
 		ancestorBits: found.map(({bits}) => bits),
+		certain: found.map(({certain}) => certain),
 	};
+}
+
+// Whether the rule matches every element with this candidate list, or none, or
+// null if each has to be tested. Those elements have the same name, and all
+// have the key the rule was found by.
+function judgeCandidate(
+	element: Element,
+	rule: ParsedCSSRule,
+	quirks: boolean,
+	inTree: boolean,
+): boolean | null {
+	const {compounds, heads, pseudoElement} = getComplex(rule);
+	if (pseudoElement !== null || isOfPart(rule)) {
+		return null;
+	}
+	// The document's own rules stay outside shadow trees.
+	if (inTree && rule.reach === null && rule.origin === "author") {
+		return false;
+	}
+	if ((rule.reach !== null && rule.reach !== "own") || reachesHost(rule)) {
+		return null;
+	}
+	const name = getLocalName(element);
+	const {subjectTag} = getRuleFiling(getComplex(rule));
+	if (
+		subjectTag !== undefined &&
+		subjectTag !== name &&
+		subjectTag !== toASCIILowercase(name)
+	) {
+		return false;
+	}
+	const {tests, origin, local, namespace, ids, classes} = compounds[0];
+	return compounds.length === 1 &&
+			heads === null &&
+			tests.length === 0 &&
+			origin === null &&
+			ids.length + classes.length <= 1 &&
+			(local === null || local === name) &&
+			namespace === undefined &&
+			rule.selector.length === 1 &&
+			!rule.scopes &&
+			!quirks
+		? true
+		: null;
 }
 
 // Returns the element's name plus only the ids, classes and attributes that
