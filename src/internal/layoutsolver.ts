@@ -7320,10 +7320,11 @@ function layoutGrid(
 		columnTracks = sizeColumns(innerWidth);
 		columnsTotal = getTrackTotal(columnTracks, columnGap);
 	}
-	// A minimum that makes the grid wider than its columns is the space
-	// they are sized in, as a width would be (css-grid-2 §12.1).
+	// A minimum that makes the grid wider than its columns, or a maximum
+	// that makes it narrower, is the space they are sized in, as a width
+	// would be (css-grid-2 §12.1).
 	if (widthSpace !== "definite") {
-		const minimum =
+		const bounded =
 			boundAxis(
 				node,
 				"row",
@@ -7331,8 +7332,8 @@ function layoutGrid(
 				ownerWidth,
 				ownerWidth,
 			) - paddingBorderRow;
-		if (minimum > columnsTotal + EPSILON) {
-			columnTracks = sizeColumns(minimum);
+		if (Math.abs(bounded - columnsTotal) > EPSILON) {
+			columnTracks = sizeColumns(bounded);
 			columnsTotal = getTrackTotal(columnTracks, columnGap);
 		}
 	}

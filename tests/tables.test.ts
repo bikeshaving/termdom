@@ -1433,3 +1433,15 @@ test("a cell's width holds against a long auto column, and gives way first when 
 		dom.dispose();
 	}
 });
+
+test("a row is as tall as a grid whose max-width wraps its text", async () => {
+	const {box, dom} = await render(
+		"<div style=\"display: table-row\"><div>wider than the grid</div></div>" +
+		"<div id=\"row\" style=\"display: table-row\">" +
+		"<div id=\"grid\" style=\"display: grid; max-width: 10ch\">" +
+		"xxword xx xx</div></div>",
+	);
+	expect(box("#grid").height).toBe(2);
+	expect(box("#row").height).toBe(2);
+	dom.dispose();
+});
