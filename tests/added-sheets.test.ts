@@ -438,12 +438,16 @@ test("a host slotted into another tree takes the rules of both trees in cascade 
 	await nextFrame(dom);
 	const inner =
 		dom.document.querySelector("x-inner")!.attachShadow({mode: "open"});
-	inner.adoptedStyleSheets = [sheet(":host { color: blue }")];
+	inner.adoptedStyleSheets = [
+		sheet(":host { color: blue; text-align: right }"),
+	];
 	const style = dom.window.getComputedStyle(
 		dom.document.querySelector("x-inner")!,
 	);
-	expect(style.color).toBe("rgb(0, 0, 255)");
+	// The outer tree wins, as in a browser.
+	expect(style.color).toBe("rgb(255, 0, 0)");
 	expect(style.backgroundColor).toBe("rgb(255, 0, 0)");
+	expect(style.textAlign).toBe("right");
 	dom.dispose();
 });
 
