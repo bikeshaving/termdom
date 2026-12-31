@@ -7488,6 +7488,13 @@ function layoutGrid(
 	}
 }
 
+function isPlacedOnLines(style: LayoutNode["style"]): boolean {
+	return style.gridColumnStart !== AUTO_PLACEMENT ||
+		style.gridColumnEnd !== AUTO_PLACEMENT ||
+		style.gridRowStart !== AUTO_PLACEMENT ||
+		style.gridRowEnd !== AUTO_PLACEMENT;
+}
+
 // css-grid-2 §9.2: an absolutely positioned grid child placed on lines
 // is contained by that area, with an `auto` line meaning the padding
 // edge. Null when all four are auto, meaning the padding box.
@@ -7506,12 +7513,7 @@ function getAbsoluteGridArea(
 	contentTop: number,
 ): {left: number; top: number; width: number; height: number} | null {
 	const style = child.style;
-	const placed =
-		style.gridColumnStart !== AUTO_PLACEMENT ||
-		style.gridColumnEnd !== AUTO_PLACEMENT ||
-		style.gridRowStart !== AUTO_PLACEMENT ||
-		style.gridRowEnd !== AUTO_PLACEMENT;
-	if (!placed) {
+	if (!isPlacedOnLines(style)) {
 		return null;
 	}
 
@@ -9465,9 +9467,11 @@ function settleStaleChildren(node: LayoutNode): boolean {
 	}
 	for (let index = 0; index < children.length; index++) {
 		const {style, selfStale} = children[index];
-		// A grid places an absolute box by its tracks, which it does not keep.
+		// An absolute box on a grid's lines needs its tracks, which are not kept.
 		if (
-			isOutOfFlowType(style.positionType) ? displayType === "grid" : selfStale
+			isOutOfFlowType(style.positionType)
+				? displayType === "grid" && isPlacedOnLines(style)
+				: selfStale
 		) {
 			return false;
 		}
