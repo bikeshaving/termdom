@@ -1172,3 +1172,39 @@ test("a flex item is measured again when a box two inline-blocks in changes", as
 		},
 	);
 });
+
+test("an item's own alignment follows the container's wrapping", async () => {
+	const html =
+		"<style>i { align-self: start; }</style>" +
+		"<div style=\"display: flex; flex-wrap: wrap; height: 3lh\"><i>x</i></div>" +
+		"<div style=\"display: flex; flex-wrap: wrap-reverse; height: 3lh\"><i>x</i></div>";
+	const dom = new TermDOM({transport: new MockProcess().transport, html});
+	await nextFrame(dom);
+	const [first, second] = dom.document.querySelectorAll("i");
+	expect(first.getBoundingClientRect().y).toBe(0);
+	expect(second.getBoundingClientRect().y).toBe(3);
+	(first.parentNode as HTMLElement).style.flexWrap = "wrap-reverse";
+	await nextFrame(dom);
+	expect(first.getBoundingClientRect().y).toBe(0);
+	dom.dispose();
+});
+
+test("an out-of-flow box keeps its place when an inline was a flex box", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess().transport,
+		html:
+			"<span id=p>long <div style=\"display: inline-block\">" +
+			"<span id=a style=\"position: absolute\">word</span>" +
+			"<div>x</div></div></span>",
+	});
+	await nextFrame(dom);
+	const box = dom.document.getElementById("a")!;
+	const parent = dom.document.getElementById("p")!;
+	expect(box.getBoundingClientRect().x).toBe(5);
+	parent.style.display = "flex";
+	await nextFrame(dom);
+	parent.style.display = "";
+	await nextFrame(dom);
+	expect(box.getBoundingClientRect().x).toBe(5);
+	dom.dispose();
+});
