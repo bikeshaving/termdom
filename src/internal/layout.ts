@@ -6875,8 +6875,10 @@ function getStickyShift(
 		// CSS pixels: a whole number of cells.
 		const window = layout.window;
 		const cell = getCellSize(window.document);
-		portLeft = window.scrollX / cell.width;
-		portTop = window.scrollY / cell.height;
+		// The viewport stays put under what is in a fixed box.
+		const fixed = layout.isInFixedSpace(node.owner as Element);
+		portLeft = fixed ? 0 : window.scrollX / cell.width;
+		portTop = fixed ? 0 : window.scrollY / cell.height;
 		portWidth = layout.initialBlock.snappedWidth;
 		portHeight = layout.initialBlock.style.height.value;
 	} else {
@@ -8433,14 +8435,6 @@ export class Layout {
 		return getComputedGridTracks(layoutNode, rows)?.sizes ?? null;
 	}
 
-	// The root box's height extended to cover top-layer boxes, which
-	// contribute nothing to the flow's height. A picker opening at the
-	// bottom edge must still get rows to paint into, and a modal's
-	// ::backdrop takes the whole viewport. Reserving less lets the frame's
-	// last rows push the terminal past its bottom, a physical scroll no
-	// bookkeeping records. The root, not body's scroll height: an inline
-	// body's box measures one line however many rows its hoisted block
-	// children paint.
 	/** How far across the document reaches, at least the viewport's width. */
 	documentPaintWidth(): number {
 		const root = this.nodeMap.get(this.rootElement);
@@ -8451,6 +8445,14 @@ export class Layout {
 		);
 	}
 
+	// The root box's height extended to cover top-layer boxes, which
+	// contribute nothing to the flow's height. A picker opening at the
+	// bottom edge must still get rows to paint into, and a modal's
+	// ::backdrop takes the whole viewport. Reserving less lets the frame's
+	// last rows push the terminal past its bottom, a physical scroll no
+	// bookkeeping records. The root, not body's scroll height: an inline
+	// body's box measures one line however many rows its hoisted block
+	// children paint.
 	documentPaintHeight(): number {
 		const root = this.rootElement;
 		const rootRect = this.getRect(root);

@@ -4329,6 +4329,8 @@ const MAX_SUBSTITUTED_LENGTH = 64 * 1024;
 // The longest allowed chain of custom properties that each reference the
 // next.
 const MAX_SUBSTITUTION_DEPTH = 256;
+// How many var() a fallback can be nested in. Each level is read again.
+const MAX_FALLBACK_DEPTH = 64;
 
 // The custom properties being substituted, innermost last. A reference to a
 // property already on this stack closes a cycle, which includes every
@@ -4378,7 +4380,11 @@ const ENVIRONMENT_VARIABLE = /^safe-area-(?:max-)?inset-(?:top|right|bottom|left
 function substituteVar(
 	declarationSlots: Slots<StyleDeclaration>,
 	value: string,
+	depth = 0,
 ): string | null {
+	if (depth > MAX_FALLBACK_DEPTH) {
+		return null;
+	}
 	const references = CSSValues.getVariableReferences(value);
 	if (references === null) {
 		return value;
@@ -4403,7 +4409,7 @@ function substituteVar(
 			}
 		}
 		if (resolved === null && fallback !== null) {
-			resolved = substituteVar(declarationSlots, fallback);
+			resolved = substituteVar(declarationSlots, fallback, depth + 1);
 		}
 		if (resolved === null) {
 			return null;
@@ -16121,12 +16127,15 @@ function addInputKeys(
 
 // Returns the custom properties named in a value's var() calls, or null if a
 // name contains an escape, which isn't decoded here.
-function getVarNames(value: string): string[] | null {
+function getVarNames(value: string, depth = 0): string[] | null {
+	if (depth > MAX_FALLBACK_DEPTH) {
+		return null;
+	}
 	const names: string[] = [];
 	for (
 		const {name, fallback} of CSSValues.getVariableReferences(value) ?? []
 	) {
-		const nested = fallback === null ? [] : getVarNames(fallback);
+		const nested = fallback === null ? [] : getVarNames(fallback, depth + 1);
 		if (name.includes("\\") || nested === null) {
 			return null;
 		}

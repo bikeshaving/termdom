@@ -236,3 +236,73 @@ test("a frame's page scrolls sideways before the page it is in", async () => {
 	expect(row(0)).toBe(LINE.slice(6, 18));
 	dom.dispose();
 });
+
+test("static output draws fixed and sticky boxes where they are before the page scrolls", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div style=\"width: 40px\">" +
+		"<div style=\"position: sticky; left: 0; top: 0; width: 3px\">STK</div>" +
+		"<div>row</div>".repeat(12) +
+		"</div><div style=\"position: fixed; left: 0; top: 2px\">FIX</div>";
+	await dom.attach();
+	await nextFrame(dom);
+	const before = dom.renderANSI();
+	expect(before).toContain("FIX");
+	dom.window.scrollTo(7, 4);
+	await nextFrame(dom);
+	const shown = terminal.getVisibleText();
+	expect(dom.renderANSI()).toBe(before);
+	expect([dom.window.scrollX, dom.window.scrollY]).toEqual([7, 4]);
+	dom.document.body.append("more");
+	await nextFrame(dom);
+	expect(terminal.getVisibleText()).toBe(shown);
+	dom.dispose();
+});
+
+test("a sticky box in a fixed one stays put when the page scrolls", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div style=\"width: 40px; height: 12px\"></div>" +
+		"<div style=\"position: fixed; left: 0; top: 1px; width: 20px; height: 4px\">" +
+		"<div style=\"position: sticky; left: 0; top: 0; width: 4px\">STK</div></div>";
+	await dom.attach();
+	await nextFrame(dom);
+	dom.window.scrollTo(7, 3);
+	await nextFrame(dom);
+	const lines = terminal.getVisibleText().split("\n");
+	expect(lines.findIndex((line) => line.startsWith("STK"))).toBe(1);
+	dom.dispose();
+});
+
+test("a frame's page scrolls back when it shrinks or the frame grows", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<iframe style=\"width: 10px; height: 3px; border: 0\" srcdoc='" +
+		"<body style=\"margin: 0\"><div style=\"width: 40px; height: 12px\">wide" +
+		"</div></body>'></iframe>";
+	await dom.attach();
+	await nextFrame(dom);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	await nextFrame(dom);
+	const frame = dom.document.querySelector("iframe")!;
+	const view = frame.contentWindow!;
+	view.scrollTo(30, 9);
+	await nextFrame(dom);
+	expect([view.scrollX, view.scrollY]).toEqual([30, 9]);
+	frame.style.width = "20px";
+	frame.style.height = "5px";
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect([view.scrollX, view.scrollY]).toEqual([20, 7]);
+	const box = frame.contentDocument!.querySelector("div")!;
+	box.removeAttribute("style");
+	box.textContent = "short";
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect([view.scrollX, view.scrollY]).toEqual([0, 0]);
+	expect(terminal.getVisibleText()).toContain("short");
+	dom.dispose();
+});

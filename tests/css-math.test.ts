@@ -59,6 +59,83 @@ test("a math function computes to one length, or to what waits for a percentage"
 	]);
 });
 
+test("math that waits for an element or a percentage is computed as it was written", async () => {
+	await expectComputed([
+		["min-width", "calc(0em + 0vw)", "0px"],
+		["min-width", "calc(1em - 1em)", "0px"],
+		["min-width", "max(calc(1em - 1em), 80px)", "80px"],
+		["min-width", "calc(16px + 80px * ((100vw - 320px) / 480px))", "96px"],
+		["min-width", "calc(10em * 2px / 1px)", "320px"],
+		["min-width", "calc(80px * (100% / 200px))", "40%"],
+		["min-width", "calc(100em * (1em / 1px) * (1px / 1em))", "1600px"],
+		["min-width", "calc(80px / (1em / 8px))", "40px"],
+		["min-width", "calc(80px * sin(atan2(5em, 0px)))", "80px"],
+		["min-width", "calc(80px * cos(60deg * sign(1em)))", "40px"],
+		["min-width", "calc(1px * tan(atan2(5em, 1px)))", "80px"],
+		["min-width", "calc(80px * sin(30deg * (3rem / 16px)))", "80px"],
+		["min-width", "clamp(none, 10em, 100px)", "100px"],
+		["min-width", "clamp(none, 50%, 100px)", "clamp(none, 50%, 100px)"],
+		["min-width", "clamp(50px, 50%, none)", "clamp(50px, 50%, none)"],
+		["min-width", "mod(80px, infinity * 1px)", "80px"],
+		["min-width", "round(up, 5px, infinity * 1px)", "33554400px"],
+		["min-width", "round(5px, infinity * 1px)", "0px"],
+		["font-size", "calc(16px * (100vw / 400px))", "32px"],
+		["z-index", "calc(infinity)", "33554400"],
+		["z-index", "calc(NaN)", "0"],
+	]);
+	const {dom, box} = await openPage();
+	for (const [width, used] of [
+		["calc(min(50%, 80px) * (100% / 400px))", 80],
+		["calc(1px * (min(50%, 80px) / 1px) * (1em / 1px) / 16)", 80],
+		["calc(1px / (1px / min(50%, 80px)))", 80],
+		["calc(80px * sin(90deg * sign(50%)))", 80],
+		["clamp(none, 50%, 100px)", 104],
+	] as const) {
+		box.style.width = width;
+		expect([width, box.getBoundingClientRect().width]).toEqual([width, used]);
+	}
+	dom.dispose();
+});
+
+test("comments and open blocks in a media query change nothing", async () => {
+	const {dom} = await openPage();
+	for (const [query, media] of [
+		["screen /*c*/", "screen"],
+		["/*a*/screen/*b*/", "screen"],
+		["screen/**/and/**/(min-width:/**/1px)", "screen and (min-width: 1px)"],
+		["(min-width: calc(1px + 2px", "(min-width: calc(1px + 2px))"],
+	]) {
+		const list = dom.window.matchMedia(query);
+		expect([query, list.media, list.matches]).toEqual([query, media, true]);
+	}
+	dom.dispose();
+});
+
+test("a deeply nested var() fallback is dropped, not followed", async () => {
+	const {dom, box} = await openPage();
+	const nest = (depth: number): string =>
+		"var(--a,".repeat(depth) + "50px" + ")".repeat(depth);
+	box.style.setProperty("min-width", nest(60));
+	const style = dom.window.getComputedStyle(box);
+	expect(style.minWidth).toBe("50px");
+	box.style.setProperty("min-width", nest(20000));
+	const dropped = style.minWidth;
+	box.style.setProperty("min-width", "var(--a)");
+	expect(dropped).toBe(style.minWidth);
+	dom.dispose();
+});
+
+test("a grid-template's strings and sizes need no space between them", async () => {
+	const {dom, box} = await openPage();
+	box.setAttribute(
+		"style",
+		"display:grid;grid-template:\"a a\"40px\"b c\"48px/1fr 1fr",
+	);
+	expect(box.style.gridTemplateRows).toBe("40px 48px");
+	expect(box.style.gridTemplateAreas).toBe("\"a a\" \"b c\"");
+	dom.dispose();
+});
+
 test("math of the wrong type is refused", async () => {
 	const {dom, box} = await openPage();
 	for (const width of [

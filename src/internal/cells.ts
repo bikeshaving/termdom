@@ -1299,8 +1299,13 @@ export class CellPainter {
 		lower: number,
 		x: number,
 		y: number,
-		under: number | null = this.getCell(x, y)?.bg || null,
+		under?: number | null,
 	): void {
+		if (under === undefined) {
+			const {cluster, bg} = this.grid;
+			const index = this.getIndex(y, x);
+			under = index >= 0 && cluster[index] !== 0 ? bg[index] || null : null;
+		}
 		const top = readPixel(pixels, upper, under);
 		const bottom = readPixel(pixels, lower, under);
 		if (top === null && bottom === null) {

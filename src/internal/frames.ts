@@ -12,6 +12,7 @@ import {
 	applyMutations,
 	attachDocument,
 	type BoxRenderer,
+	clampDocumentScroll,
 	clampScrollOffsets,
 	type Document,
 	flushObservers,
@@ -200,6 +201,7 @@ export function buildFrameRenderer(
 		runFocusFixup(page);
 		layout.performLayout();
 		clampScrollOffsets(page);
+		clampDocumentScroll({framebuffer, layout}, rows);
 		revealPendingCaret(page);
 		revealPendingEditingCaret(page);
 		revealTextControlCaret(page);
