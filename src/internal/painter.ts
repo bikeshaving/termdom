@@ -788,6 +788,59 @@ function getScreenLeft(
 		: rect.left - painter.framebuffer.scrollCol;
 }
 
+/** The buffer rows a shift leaves empty. */
+export function getExposedRows(
+	{delta, top, end}: {delta: number; top: number; end: number},
+): [number, number] {
+	return delta > 0 ? [end - delta, end] : [top, top - delta];
+}
+
+/**
+ * The buffer rows to paint after the terminal shifted the page's: those it
+ * exposed, those it left alone, and each fixed box's, with the ones it was
+ * shifted to. Undefined when something else stays put. Sticky boxes report
+ * their own.
+ */
+export function getRowsAfterPageScroll(
+	painter: Painter,
+	shift: {delta: number; top: number; end: number},
+	regionHeight: number,
+): Array<[number, number]> | undefined {
+	const {layout} = painter;
+	const canvas = findCanvasElement(painter);
+	const style = canvas === null ? null : getPaintStyle(painter, canvas);
+	if (
+		renderedTopLayer(painter.document).length > 0 ||
+		(style !== null && (style.gradient !== null || style.images !== null))
+	) {
+		return undefined;
+	}
+	const rows = [getExposedRows(shift)];
+	if (shift.top > 0) {
+		rows.push([0, shift.top]);
+	}
+	if (shift.end < regionHeight) {
+		rows.push([shift.end, regionHeight]);
+	}
+	for (const element of layout.positionedElements) {
+		const node = getLayoutNode(layout, element);
+		if (node?.style.positionType !== "fixed" || !flatIsConnected(element)) {
+			continue;
+		}
+		const extent = paintExtent(node, layout.initialBlock);
+		if (extent === undefined) {
+			return undefined;
+		}
+		if (extent.fixed) {
+			rows.push(
+				[extent.top, extent.bottom],
+				[extent.top - shift.delta, extent.bottom - shift.delta],
+			);
+		}
+	}
+	return rows;
+}
+
 /**
  * Whether a frame can paint only the rows a box's scroll exposed, and
  * those that changed, the rest carried by the shift: the shift spans the

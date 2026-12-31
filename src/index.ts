@@ -139,6 +139,8 @@ import {
 import {noteEngineError} from "./internal/litest.ts";
 import {
 	checkPartialFrame,
+	getExposedRows,
+	getRowsAfterPageScroll,
 	paint,
 	Painter,
 	paintsAsBefore,
@@ -2162,34 +2164,36 @@ function renderStatic(
 	}
 }
 
-// The rows a frame paints over the last one, or undefined for all of them.
-// A box scrolled moves rows no box reports, so after one the frame paints
-// all, unless the terminal shifted the box's rows and nothing over them
-// stays put: then the rows the shift exposed are all it adds.
-function chooseBands(
+// The rows a scroll leaves for the frame to paint, or undefined for all of
+// them. The terminal shifts the rest, unless something over them stays put.
+function getRowsAfterScroll(
 	termDOM: TermDOM,
-	damage: Array<[number, number]> | undefined,
 	journalled: {element: Element; delta: number} | null,
 	boxShift: {delta: number; top: number; end: number} | null,
+	pageShift: {delta: number; top: number; end: number} | null,
+	regionHeight: number,
 ): Array<[number, number]> | undefined {
-	const termDOMSlots = _(termDOM);
-	if (termDOMSlots.framebuffer.wholeDamage || damage === undefined) {
+	const {framebuffer, painter} = _(termDOM);
+	if (framebuffer.wholeDamage) {
 		return undefined;
 	}
+	const {frameScrollRows} = framebuffer.journal;
 	if (journalled === null) {
-		return termDOMSlots.framebuffer.journal.frameScrollRows === 0 ||
-				!isPageScrollable(termDOM.document)
-			? damage
-			: undefined;
+		return frameScrollRows === 0 || !isPageScrollable(termDOM.document)
+			? []
+			: getRowsAfterPageScroll(
+				painter,
+				pageShift ?? {delta: frameScrollRows, top: 0, end: regionHeight},
+				regionHeight,
+			);
 	}
 	if (
 		boxShift === null ||
-		!rowShiftCarriesPaint(termDOMSlots.painter, journalled.element, boxShift)
+		!rowShiftCarriesPaint(painter, journalled.element, boxShift)
 	) {
 		return undefined;
 	}
-	const {delta, top, end} = boxShift;
-	return [...damage, delta > 0 ? [end - delta, end] : [top, top - delta]];
+	return [getExposedRows(boxShift)];
 }
 
 /**
@@ -2336,7 +2340,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 			));
 	// Read after the clamp, which adds to the journal.
 	const clamped = termDOMSlots.framebuffer.journal;
-	const damage = takeDamageBands(
+	const bands = takeDamageBands(
 		termDOMSlots.layout,
 		-termDOMSlots.framebuffer.scrollRow,
 		(element, key) => paintsAsBefore(termDOMSlots.painter, element, key),
@@ -2344,6 +2348,8 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		journalled !== null
 			? 1 + Math.abs(journalled.delta)
 			: clamped.frameScrollRows === 0 ? 0 : 1,
+		getRowsAfterScroll(termDOM, journalled, boxShift, shift, regionHeight),
+		clamped.frameScrollRows,
 	);
 	// Drawn in the flow under what came before it, the page fills to the
 	// screen's bottom row and no further: a full screen of rows from its
@@ -2364,9 +2370,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		regionRows: top + regionHeight,
 		delta: shift ? shift.delta : fullscreen ? 0 : clamped.frameScrollRows,
 		shift: shift ?? undefined,
-		bands: refilled
-			? undefined
-			: chooseBands(termDOM, damage, journalled, boxShift),
+		bands: refilled ? undefined : bands,
 	});
 	paint(termDOMSlots.painter, context);
 	if (import.meta.litest && context.partial) {
