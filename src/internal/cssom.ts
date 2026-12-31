@@ -16519,6 +16519,8 @@ const UNSCOPED = Number.MAX_SAFE_INTEGER;
 export interface CandidateRules {
 	rules: ParsedCSSRule[];
 	ancestorBits: Array<readonly number[] | undefined>;
+	// Whether each rule matches every element with this list.
+	certain: boolean[];
 	// What matching these rules can read. Computed on demand.
 	reads?: CandidateReads;
 }
@@ -17712,7 +17714,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	let crossing = false;
 	const filter = getAncestorFilter(cascade, element);
 	const listed = getCandidateRules(cascade, element, shadowHost);
-	const {rules: candidates, ancestorBits} = listed;
+	const {rules: candidates, ancestorBits, certain} = listed;
 	const matched: ParsedCSSRule[] = [];
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
@@ -17731,6 +17733,17 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 				}
 				addPlacesRead(READ_FILTERED);
 			}
+			continue;
+		}
+		if (certain[index]) {
+			if (import.meta.litest) {
+				if (!isRuleMatch(element, rule, rootNode)) {
+					throw createInvariantError(
+						`A rule was taken to match <${getLocalName(element)}>`,
+					);
+				}
+			}
+			matched.push(rule);
 			continue;
 		}
 		const pseudo = getComplex(rule).pseudoElement;
