@@ -6,6 +6,7 @@
  * by itself. It shares the terminal and the cell size of the document the
  * iframe is in, and asks that one for a frame when it changes.
  */
+import {type Caret, CellGrid, CellPainter} from "./cells.ts";
 import {Cascade, dispose} from "./cssom.ts";
 import {
 	applyMutations,
@@ -26,16 +27,7 @@ import {
 } from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
 import {dispatchAsUserAgent} from "./dom/events.ts";
-import {
-	adoptCellPixels,
-	type Caret,
-	CellContext,
-	CellGrid,
-	clearGrid,
-	Framebuffer,
-	resize,
-	settleBorders,
-} from "./framebuffer.ts";
+import {Framebuffer} from "./framebuffer.ts";
 import {keepNamedImages} from "./kitty.ts";
 import {framePainted, Layout} from "./layout.ts";
 import {paint, Painter} from "./painter.ts";
@@ -175,7 +167,7 @@ export function buildFrameRenderer(
 			framebuffer.cellPixels.width !== cell.width ||
 			framebuffer.cellPixels.height !== cell.height
 		) {
-			adoptCellPixels(framebuffer, cell.width, cell.height);
+			framebuffer.adoptCellPixels(cell.width, cell.height);
 			stale = true;
 		}
 		framebuffer.pixelRatio = parentSlots.framebuffer.pixelRatio;
@@ -211,11 +203,9 @@ export function buildFrameRenderer(
 		revealPendingCaret(page);
 		revealPendingEditingCaret(page);
 		revealTextControlCaret(page);
-		clearGrid(grid);
-		const context = new CellContext(
+		grid.clear();
+		const context = new CellPainter(
 			grid,
-			rows,
-			cols,
 			-framebuffer.scrollRow,
 			-framebuffer.scrollCol,
 		);
@@ -223,7 +213,7 @@ export function buildFrameRenderer(
 		context.graphics = graphics;
 		paint(painter, context);
 		// Joined here, since the layers do not leave with the grid.
-		settleBorders(grid, layers);
+		grid.settleBorders(layers);
 		framePainted(layout);
 		painted++;
 		// The painter puts the caret in document rows. The grid's rows are
@@ -247,7 +237,7 @@ function resizeFrame(
 	rows: number,
 ): void {
 	const changed = cols !== framebuffer.cols || rows !== framebuffer.rows;
-	resize(framebuffer, rows, cols);
+	framebuffer.resize(rows, cols);
 	layout.resize(cols, rows);
 	cascade.syncStylesheets();
 	if (changed) {

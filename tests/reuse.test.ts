@@ -9,7 +9,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {CellContext, CellGrid, drawRect} from "../src/internal/framebuffer.ts";
+import {CellGrid, CellPainter} from "../src/internal/cells.ts";
 import {inputDispatched, MockProcess, nextFrame} from "./test-utils.js";
 
 interface Cell {
@@ -326,10 +326,10 @@ test("text around and inside an inline-block keeps its place across frames", asy
 
 test("a fill under a clip with fractional edges covers the cells whose left edges it holds", () => {
 	const grid = new CellGrid(3, 10);
-	const context = new CellContext(grid, 3, 10, 0);
+	const context = new CellPainter(grid);
 	context.clipRect = {left: 2.5, top: 0.5, right: 6.5, bottom: 2.5} as any;
 	const blue = 0x10000ff;
-	drawRect(context, 0, 0, 10, 3, blue);
+	context.drawRect(0, 0, 10, 3, blue);
 	const filled = (row: number): number[] =>
 		Array.from({length: 10}, (_, col) => col)
 			.filter((col) => grid.bg[row * 10 + col] === blue);

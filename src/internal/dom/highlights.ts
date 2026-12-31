@@ -13,7 +13,6 @@ import {
 	Range,
 	type Text,
 } from "../dom.ts";
-import {invalidate, requestFrame} from "../framebuffer.ts";
 import {
 	_,
 	declareSealedRoot,
@@ -344,9 +343,9 @@ function highlightRangeChanged(
 		}
 		const framebuffer = _(attached).extra.framebuffer;
 		if (damageHighlightedText(attached, range)) {
-			requestFrame(framebuffer);
+			framebuffer.requestFrame();
 		} else {
-			invalidate(framebuffer);
+			framebuffer.invalidate();
 		}
 		void _(attached).extra.render();
 	}

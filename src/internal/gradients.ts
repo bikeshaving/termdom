@@ -3,6 +3,7 @@
  * their repeating forms read from a `background-image`, and drawn one
  * background color per cell.
  */
+import type {CellPainter} from "./cells.ts";
 import {
 	evaluateMath,
 	hasPercent,
@@ -21,7 +22,6 @@ import {
 	toCellColor,
 	TRANSPARENCY_UNIT,
 } from "./cssvalues.ts";
-import {type CellContext, drawRect} from "./framebuffer.ts";
 
 /**
  * One `<color-stop>`. The position is what the author wrote. The color
@@ -588,7 +588,7 @@ function getRadii(
  * gradient's, as a share of the ending shape there.
  */
 function renderRadialGradient(
-	ctx: CellContext,
+	ctx: CellPainter,
 	gradient: Gradient,
 	shape: RadialShape,
 	rect: {left: number; top: number; cols: number; rows: number},
@@ -626,7 +626,7 @@ function renderRadialGradient(
 			const x = (col + 0.5 - center.x) / radiusX;
 			const color = getStopColor(stops, Math.hypot(x, y), gradient.repeating);
 			if (color !== null) {
-				drawRect(ctx, rect.left + col, rect.top + row, 1, 1, color);
+				ctx.drawRect(rect.left + col, rect.top + row, 1, 1, color);
 			}
 		}
 	}
@@ -640,7 +640,7 @@ function renderRadialGradient(
  * pixels, which a stop's length divides by.
  */
 export function renderGradient(
-	ctx: CellContext,
+	ctx: CellPainter,
 	gradient: Gradient,
 	rect: {left: number; top: number; width: number; height: number},
 	aspect: number,
@@ -709,14 +709,14 @@ export function renderGradient(
 		for (let col = firstCol; col < lastCol; col++) {
 			const color = colorAt(col + 0.5 - startX, 0);
 			if (color !== null) {
-				drawRect(ctx, left + col, top, 1, rows, color);
+				ctx.drawRect(left + col, top, 1, rows, color);
 			}
 		}
 	} else if (dx === 0) {
 		for (let row = firstRow; row < lastRow; row++) {
 			const color = colorAt(0, (row + 0.5) * aspect - startY);
 			if (color !== null) {
-				drawRect(ctx, left, top + row, cols, 1, color);
+				ctx.drawRect(left, top + row, cols, 1, color);
 			}
 		}
 	} else {
@@ -725,7 +725,7 @@ export function renderGradient(
 			for (let col = firstCol; col < lastCol; col++) {
 				const color = colorAt(col + 0.5 - startX, y);
 				if (color !== null) {
-					drawRect(ctx, left + col, top + row, 1, 1, color);
+					ctx.drawRect(left + col, top + row, 1, 1, color);
 				}
 			}
 		}

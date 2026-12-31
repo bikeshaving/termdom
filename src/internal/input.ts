@@ -61,7 +61,7 @@ import {dispatchAsUserAgent} from "./dom/events.ts";
 import {getTextControlValueText} from "./dom/textcontrols.ts";
 import {requestEditingInsert} from "./editing.ts";
 import type {WireFocus, WireKey, WireMouse, WirePaste} from "./exchange.ts";
-import {type Framebuffer, repaintAll, requestFrame} from "./framebuffer.ts";
+import type {Framebuffer} from "./framebuffer.ts";
 import type {Layout} from "./layout.ts";
 import {getChordKey} from "./pty.ts";
 import {_, implementsInterface} from "./slots.ts";
@@ -517,7 +517,7 @@ export function dispatchInput(
 ): void {
 	// Pseudo-state and the selection move with no mutation record. Each
 	// names the rows it changes.
-	requestFrame(input.framebuffer);
+	input.framebuffer.requestFrame();
 	if (!isUnpressedMotion(item)) {
 		if (addToPendingWheel(input, item)) {
 			return;
@@ -562,7 +562,7 @@ export function dispatchInput(
 function deliverFocus(input: Input, focused: boolean): void {
 	input.terminalFocused = focused;
 	if (focused) {
-		repaintAll(input.framebuffer);
+		input.framebuffer.repaintAll();
 	}
 	syncSystemFocus(input);
 	requestRender(input.document);
@@ -2022,7 +2022,7 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 		// A terminal program's redraw, for a screen stray output scribbled
 		// on: clear what shows and paint the whole document again.
 		if (chord === "l" && ctrlKey && !altKey && !shiftKey && !metaKey) {
-			repaintAll(input.framebuffer);
+			input.framebuffer.repaintAll();
 			requestRender(input.document);
 		}
 		if (chord === "z" && ctrlKey && !altKey && !shiftKey && !metaKey) {

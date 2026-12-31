@@ -7,7 +7,6 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import {pseudoElementCount} from "../src/internal/dom.ts";
-import {invalidate, repaintAll} from "../src/internal/framebuffer.ts";
 import {_} from "../src/internal/slots.ts";
 import {captureRawOutput, MockProcess, nextFrame} from "./test-utils.js";
 
@@ -862,8 +861,8 @@ async function paintedRows(
 		);
 	const shown = terminal.getScreenContents();
 	const colored = yellow();
-	repaintAll(framebuffer);
-	invalidate(framebuffer);
+	framebuffer.repaintAll();
+	framebuffer.invalidate();
 	await nextFrame(dom);
 	expect(terminal.getScreenContents()).toBe(shown);
 	expect(yellow()).toEqual(colored);

@@ -12,12 +12,7 @@ import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
 import type {Exchange} from "../src/internal/exchange.ts";
-import {
-	beginFrame,
-	drawText,
-	endFrame,
-	Framebuffer,
-} from "../src/internal/framebuffer.ts";
+import {Framebuffer} from "../src/internal/framebuffer.ts";
 import {getPlaceholder} from "../src/internal/kitty.ts";
 import {ClusterWidths, getStringWidth} from "../src/internal/text.ts";
 import {getClusterWidths} from "../src/internal/tree.ts";
@@ -141,21 +136,21 @@ function emit(
 ): string {
 	const framebuffer = new Framebuffer(rows, cols, "rgb");
 	framebuffer.measurer = measurer;
-	const context = beginFrame(framebuffer, {offset: 0});
+	const context = framebuffer.beginFrame({offset: 0});
 	for (const [index, cluster] of cells) {
-		drawText(context, cluster, index % cols, Math.floor(index / cols));
+		context.drawText(cluster, index % cols, Math.floor(index / cols));
 	}
-	return endFrame(framebuffer);
+	return framebuffer.endFrame();
 }
 
 test("an image placeholder is not asked about, and page text spelled like one is", () => {
 	const {probes, measurer} = recordingMeasurer();
 	const framebuffer = new Framebuffer(1, 20, "rgb");
 	framebuffer.measurer = measurer;
-	const context = beginFrame(framebuffer, {offset: 0});
+	const context = framebuffer.beginFrame({offset: 0});
 	context.grid.setPlaceholder(0, 0, 0, {fg: 0x1000001});
-	drawText(context, getPlaceholder(1, 1), 4, 0);
-	const output = endFrame(framebuffer);
+	context.drawText(getPlaceholder(1, 1), 4, 0);
+	const output = framebuffer.endFrame();
 	expect(probes.map((probe) => probe.cluster)).toEqual([getPlaceholder(1, 1)]);
 	expect(output).toContain(getPlaceholder(0, 0));
 	expect(output).toContain(`${getPlaceholder(1, 1)}\x1b[6n`);

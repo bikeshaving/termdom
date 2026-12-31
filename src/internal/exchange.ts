@@ -8,16 +8,7 @@ import {
 } from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
 import {dispatchAsUserAgent, Event, EventTarget} from "./dom/events.ts";
-import {
-	adoptCellPixels,
-	flushProbes,
-	type Framebuffer,
-	measureRewrap,
-	repaintAll,
-	replaced,
-	resize,
-	scrolled,
-} from "./framebuffer.ts";
+import type {Framebuffer} from "./framebuffer.ts";
 import {dispatchInput, type Input} from "./input.ts";
 import {wrapForTmux} from "./kitty.ts";
 import {
@@ -1718,7 +1709,7 @@ export async function negotiateCellPixels(
 	return (
 		answer !== null &&
 		!exchange.disposed &&
-		adoptCellPixels(exchange.framebuffer, answer.width, answer.height)
+		exchange.framebuffer.adoptCellPixels(answer.width, answer.height)
 	);
 }
 
@@ -2001,7 +1992,7 @@ function takeLateAnswer(
 			const cell = readCellPixels(item);
 			if (
 				cell !== null &&
-				adoptCellPixels(exchange.framebuffer, cell.width, cell.height)
+				exchange.framebuffer.adoptCellPixels(cell.width, cell.height)
 			) {
 				exchange.dispatchEvent(
 					constructInternal(() => new Event("cellchange")),
@@ -2371,7 +2362,7 @@ export function reserveRows(exchange: Exchange, rows: number): number {
 		// The previous buffer is not shifted. Its rows are region-relative
 		// and the region top moved by exactly the scroll. A pending
 		// post-resize reset is screen-absolute and does shift.
-		scrolled(framebuffer, push);
+		framebuffer.scrolled(push);
 	}
 	return framebuffer.documentTop;
 }
@@ -2481,7 +2472,7 @@ function requestDeferredProbeFrame(session: Exchange): void {
 			return;
 		}
 		// Deferred probes go out with the next frame even if nothing changed.
-		flushProbes(session.framebuffer);
+		session.framebuffer.flushProbes();
 		requestRender(session.window.document);
 	}, WIDTH_DEFERRAL_WAIT_MS);
 }
@@ -2573,7 +2564,7 @@ function settleWidthProbe(
 	// corrected measurements.
 	if (session.layout.clusterWidths.record(probe.cluster, advance)) {
 		invalidateTextMeasurement(session.layout);
-		repaintAll(session.framebuffer);
+		session.framebuffer.repaintAll();
 		requestRender(session.window.document);
 	}
 }
@@ -2661,7 +2652,7 @@ function resizeViewport(
 		session.resizeUnannounced = true;
 	}
 	applyMutations(session.window.document);
-	resize(framebuffer, height, width);
+	framebuffer.resize(height, width);
 	session.layout.resize(width, height);
 	session.cascade.viewportResized();
 }
@@ -2702,7 +2693,7 @@ function handleResize(session: Exchange): void {
 	}
 	// Where the frame is after the resize, for the re-anchor.
 	const framebuffer = session.framebuffer;
-	const rewrap = measureRewrap(framebuffer, newWidth);
+	const rewrap = framebuffer.measureRewrap(newWidth);
 	const documentTop = framebuffer.documentTop;
 	const settling = session.settlingResize;
 
@@ -2716,7 +2707,7 @@ function handleResize(session: Exchange): void {
 			requestRender(session.window.document);
 			return;
 		}
-		replaced(framebuffer, startRow);
+		framebuffer.replaced(startRow);
 		requestRender(session.window.document);
 
 		// The frame is placed by the screen reset. Cursor detection is

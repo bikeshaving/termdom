@@ -15,12 +15,7 @@ import {
 } from "../src/index.ts";
 import {framePainted} from "../src/internal/dom.ts";
 import type {ColorDepth} from "../src/internal/exchange.ts";
-import {
-	beginFrame,
-	drawText,
-	endFrame,
-	Framebuffer,
-} from "../src/internal/framebuffer.ts";
+import {Framebuffer} from "../src/internal/framebuffer.ts";
 import {takeEngineErrors} from "../src/internal/litest.ts";
 import {_} from "../src/internal/slots.ts";
 import {getStringWidth} from "../src/internal/text.ts";
@@ -383,7 +378,7 @@ export class MockProcess extends EventEmitter implements ProcessLike {
 			this.terminal.cols,
 			this.colorDepth,
 		);
-		const context = beginFrame(framebuffer, {offset: 0});
+		const context = framebuffer.beginFrame({offset: 0});
 
 		for (let row = 0; row < this.terminal.rows; row++) {
 			const line = buffer.getLine(buffer.viewportY + row);
@@ -411,7 +406,7 @@ export class MockProcess extends EventEmitter implements ProcessLike {
 				// color modes carry over, so defaults stay the terminal's own.
 				const hasExplicitFg = cell.getFgColorMode() !== 0;
 				const hasExplicitBg = cell.getBgColorMode() !== 0;
-				drawText(context, chars, outputCol, row, {
+				context.drawText(chars, outputCol, row, {
 					fg: hasExplicitFg ? cell.getFgColor() : undefined,
 					bg: hasExplicitBg ? cell.getBgColor() : undefined,
 					bold: !!cell.isBold(),
@@ -427,7 +422,7 @@ export class MockProcess extends EventEmitter implements ProcessLike {
 
 		// The frame emitter withholds the final row's line ending (the screen
 		// has nothing below it); the oracle's callers split on lines.
-		return stripControlCodes(endFrame(framebuffer) + "\r\n");
+		return stripControlCodes(framebuffer.endFrame() + "\r\n");
 	}
 }
 
@@ -559,12 +554,12 @@ export function stripControlCodes(ansi: string): string {
  */
 export function renderFrame(
 	renderer: Framebuffer,
-	options: Parameters<typeof beginFrame>[1],
+	options: Parameters<Framebuffer["beginFrame"]>[0],
 	draw: (ctx: any) => void,
 ): string {
-	const context = beginFrame(renderer, options);
+	const context = renderer.beginFrame(options);
 	draw(context);
-	return endFrame(renderer);
+	return renderer.endFrame();
 }
 
 /** The same, for a frame that stands alone. */

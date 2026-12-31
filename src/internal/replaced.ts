@@ -13,20 +13,10 @@
  * cell size, whatever its context: where a CSS pixel is a cell, those
  * are cells.
  */
-import {type CanvasTextRun, halfBlockCell} from "./canvas.ts";
+import type {CanvasTextRun} from "./canvas.ts";
+import {CellGrid, CellPainter, type CellStyle} from "./cells.ts";
 import {getBoxModel, getComputedValue, toCellLength} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {
-	CellContext,
-	CellGrid,
-	type CellStyle,
-	cloneGrid,
-	drawBox,
-	drawGrid,
-	drawText,
-	setCaret,
-	settleBorders,
-} from "./framebuffer.ts";
 import {
 	type Bitmap,
 	getNaturalHeight,
@@ -471,20 +461,8 @@ function getBitmapCells(
 		return kept;
 	}
 	const pixels = drawPlaced(bitmap, place, cols, rows * 2, 1, 1, smooth);
-	const cells = new CellContext(new CellGrid(rows, cols), rows, cols, 0);
-	for (let row = 0; row < rows; row++) {
-		for (let col = 0; col < cols; col++) {
-			const half = halfBlockCell(
-				pixels,
-				(row * 2 * cols + col) * 4,
-				((row * 2 + 1) * cols + col) * 4,
-				under,
-			);
-			if (half !== null) {
-				drawText(cells, half.char, col, row, half.style);
-			}
-		}
-	}
+	const cells = new CellPainter(new CellGrid(rows, cols));
+	cells.drawImage(pixels, 0, 0, cols, rows, under);
 	if (grids.size >= MAX_BITMAP_GRIDS) {
 		grids.delete(grids.keys().next().value!);
 	}
@@ -675,7 +653,7 @@ function getGridImagePixels(image: GridImage): Uint8ClampedArray {
 // placement covers, and its cells are placeholders. Elsewhere its cells
 // are half blocks.
 function drawGridImages(
-	ctx: CellContext,
+	ctx: CellPainter,
 	images: GridImage[],
 	left: number,
 	top: number,
@@ -687,7 +665,7 @@ function drawGridImages(
 	if (images.length === 0) {
 		return;
 	}
-	const overlay = new CellContext(new CellGrid(rows, cols), rows, cols, 0);
+	const overlay = new CellPainter(new CellGrid(rows, cols));
 	const graphics = ctx.graphics;
 	for (const image of images) {
 		const cell = graphics?.images ? graphics.cellPixels() : null;
@@ -732,18 +710,18 @@ function drawGridImages(
 				);
 				continue;
 			}
-			const half = halfBlockCell(
+			const upper = (place.imageRow * 2 * image.cols + place.imageCol) * 4;
+			overlay.drawHalfBlock(
 				pixels!,
-				(place.imageRow * 2 * image.cols + place.imageCol) * 4,
-				((place.imageRow * 2 + 1) * image.cols + place.imageCol) * 4,
+				upper,
+				upper + image.cols * 4,
+				place.col,
+				place.row,
 				bg,
 			);
-			if (half !== null) {
-				drawText(overlay, half.char, place.col, place.row, half.style);
-			}
 		}
 	}
-	drawGrid(ctx, overlay.grid, left, top, style);
+	ctx.drawGrid(overlay.grid, left, top, style);
 }
 
 // A cellgrid's cells with its lines joined among themselves and
@@ -756,8 +734,8 @@ function getSettledGrid(
 	if (cached?.version === content.version) {
 		return cached.grid;
 	}
-	const grid = cloneGrid(source);
-	settleBorders(grid);
+	const grid = source.clone();
+	grid.settleBorders();
 	settledGrids.set(source, {version: content.version, grid});
 	return grid;
 }
@@ -772,7 +750,7 @@ function getSettledGrid(
 export function renderReplaced(
 	element: Element,
 	rect: {left: number; top: number; width: number; height: number},
-	ctx: CellContext,
+	ctx: CellPainter,
 	style: CellStyle,
 	under: number | null,
 	textRuns: CanvasTextRun[] = [],
@@ -823,8 +801,7 @@ export function renderReplaced(
 		if (content.kind === "text") {
 			drawPlaceholder(content.text, left, top, cols, rows, ctx, style);
 		} else if (content.kind === "grid") {
-			drawGrid(
-				ctx,
+			ctx.drawGrid(
 				getSettledGrid(content, content.fit(cols, rows)),
 				left,
 				top,
@@ -855,13 +832,12 @@ export function renderReplaced(
 				row >= clip.top &&
 				row < clip.bottom
 			) {
-				setCaret(ctx, col, row, caret.shape, caret.color);
+				ctx.setCaret(col, row, caret.shape, caret.color);
 			}
 		} else if (cols * rows * 2 <= MAX_IMAGE_PIXELS) {
 			// Past the limit the pixels a box samples are more than an image
 			// may hold, and like a canvas past it, the box shows nothing.
-			drawGrid(
-				ctx,
+			ctx.drawGrid(
 				drawsKittyImage(element, ctx.graphics, cols, rows)
 					? getPlaceholderCells(
 						element,
@@ -905,23 +881,22 @@ function drawPlaceholder(
 	top: number,
 	cols: number,
 	rows: number,
-	ctx: CellContext,
+	ctx: CellPainter,
 	style: CellStyle,
 ): void {
 	const {clusterWidths} = ctx.grid;
 	if (cols < 3 || rows < 3) {
-		drawText(ctx, fitText(text, cols, clusterWidths), left, top, style);
+		ctx.drawText(fitText(text, cols, clusterWidths), left, top, style);
 		return;
 	}
 	const side = {style: "solid" as const, color: style.fg};
-	drawBox(ctx, left, top, cols, rows, {
+	ctx.drawBox(left, top, cols, rows, {
 		top: side,
 		right: side,
 		bottom: side,
 		left: side,
 	});
-	drawText(
-		ctx,
+	ctx.drawText(
 		fitText(text, cols - 2, clusterWidths),
 		left + 1,
 		top + 1,
@@ -964,7 +939,7 @@ function paintTextRuns(
 	top: number,
 	cols: number,
 	rows: number,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const cell = getImageCellSize(element as unknown as Node);
 	const place = placeImage(
@@ -1001,7 +976,7 @@ function paintTextRuns(
 			continue;
 		}
 		const {r, g, b} = run.color;
-		drawText(ctx, run.text, left + col, top + row, {
+		ctx.drawText(run.text, left + col, top + row, {
 			fg: CSSValues.toCellColor(
 				(Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b),
 			),

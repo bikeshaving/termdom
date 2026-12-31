@@ -1,16 +1,7 @@
 import {describe, expect, test} from "@b9g/libuild/test";
 
-import {
-	beginFrame,
-	type CellContext,
-	drawBox,
-	drawLine,
-	drawRect,
-	drawText,
-	Framebuffer,
-	type LineStyle,
-	repaintAll,
-} from "../src/internal/framebuffer.ts";
+import type {CellPainter, LineStyle} from "../src/internal/cells.ts";
+import {Framebuffer} from "../src/internal/framebuffer.ts";
 import {renderFrame, stripControlCodes} from "./test-utils.js";
 
 describe("cells through the pen", () => {
@@ -20,10 +11,10 @@ describe("cells through the pen", () => {
 		const family = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}";
 		const framebuffer = new Framebuffer(1, 8);
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawText(ctx, family, 0, 0);
-			drawText(ctx, "é", 2, 0);
-			drawText(ctx, "\u{1f1ef}\u{1f1f5}", 3, 0);
-			drawText(ctx, "日", 5, 0);
+			ctx.drawText(family, 0, 0);
+			ctx.drawText("é", 2, 0);
+			ctx.drawText("\u{1f1ef}\u{1f1f5}", 3, 0);
+			ctx.drawText("日", 5, 0);
 		});
 
 		expect(output).toContain(family);
@@ -39,9 +30,9 @@ describe("cells through the pen", () => {
 		const family = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}";
 		const framebuffer = new Framebuffer(1, 20);
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawText(ctx, "M\u200c\u200ba\u200cr\u034fk", 0, 0);
-			drawText(ctx, "e\u200dt", 5, 0);
-			drawText(ctx, family, 8, 0);
+			ctx.drawText("M\u200c\u200ba\u200cr\u034fk", 0, 0);
+			ctx.drawText("e\u200dt", 5, 0);
+			ctx.drawText(family, 8, 0);
 		});
 
 		expect(stripControlCodes(output)).toContain("Mark");
@@ -53,7 +44,7 @@ describe("cells through the pen", () => {
 
 	test("measureText and the layout agree on widths", () => {
 		const framebuffer = new Framebuffer(1, 10);
-		const context = beginFrame(framebuffer, {offset: 0});
+		const context = framebuffer.beginFrame({offset: 0});
 		expect(
 			context.measureText("\u{1f468}\u200d\u{1f469}\u200d\u{1f467}")
 				.width,
@@ -71,7 +62,7 @@ describe("Framebuffer", () => {
 
 			// Test basic drawing functionality
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "X", 0, 0);
+				ctx.drawText("X", 0, 0);
 			});
 
 			expect(output).toContain("X");
@@ -81,9 +72,9 @@ describe("Framebuffer", () => {
 			const framebuffer = new Framebuffer(5, 10, "ansi");
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "X", 0, 0, {fg: 0xcd0000});
-				drawText(ctx, "Y", 1, 0, {fg: 0xff0000});
-				drawText(ctx, "Z", 2, 0, {bg: 0x7f7f7f});
+				ctx.drawText("X", 0, 0, {fg: 0xcd0000});
+				ctx.drawText("Y", 1, 0, {fg: 0xff0000});
+				ctx.drawText("Z", 2, 0, {bg: 0x7f7f7f});
 			});
 
 			expect(output).toContain("\x1b[31mX");
@@ -97,7 +88,7 @@ describe("Framebuffer", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "Hello", 1, 2);
+				ctx.drawText("Hello", 1, 2);
 			});
 
 			expect(output).toContain("Hello");
@@ -107,7 +98,7 @@ describe("Framebuffer", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawRect(ctx, 0, 0, 3, 2, 0xff0000);
+				ctx.drawRect(0, 0, 3, 2, 0xff0000);
 			});
 
 			// Should contain background color ANSI codes
@@ -118,7 +109,7 @@ describe("Framebuffer", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 2}, (ctx) => {
-				drawText(ctx, "Test", 0, 0);
+				ctx.drawText("Test", 0, 0);
 			});
 
 			// Should contain cursor positioning for offset
@@ -131,7 +122,7 @@ describe("Framebuffer", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "Test", 0, 0);
+				ctx.drawText("Test", 0, 0);
 			});
 
 			// Should hide cursor and enable sync mode. The cursor stays hidden
@@ -146,14 +137,14 @@ describe("Framebuffer", () => {
 
 			// First frame
 			renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "First", 0, 0);
+				ctx.drawText("First", 0, 0);
 			});
 
-			repaintAll(framebuffer);
+			framebuffer.repaintAll();
 
 			// Second frame should render everything (no diff)
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "Second", 0, 0);
+				ctx.drawText("Second", 0, 0);
 			});
 
 			expect(output).toContain("Second");
@@ -169,11 +160,11 @@ describe("Framebuffer", () => {
 			const framebuffer = new Framebuffer(10, 40);
 
 			renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "Initial", 0, 0);
+				ctx.drawText("Initial", 0, 0);
 			});
 
 			const output = renderFrame(framebuffer, {offset: 3}, (ctx) => {
-				drawText(ctx, "Scrolled", 0, 0);
+				ctx.drawText("Scrolled", 0, 0);
 			});
 
 			expect(output).not.toContain("\x1b[3S");
@@ -185,11 +176,11 @@ describe("Framebuffer", () => {
 			const framebuffer = new Framebuffer(10, 40);
 
 			renderFrame(framebuffer, {offset: 3}, (ctx) => {
-				drawText(ctx, "Initial", 0, 0);
+				ctx.drawText("Initial", 0, 0);
 			});
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "Scrolled", 0, 0);
+				ctx.drawText("Scrolled", 0, 0);
 			});
 
 			expect(output).not.toContain("\x1b[3T");
@@ -202,12 +193,12 @@ describe("Framebuffer", () => {
 
 			// Frame 1
 			renderFrame(framebuffer, {offset: 2}, (ctx) => {
-				drawText(ctx, "Frame1", 0, 0);
+				ctx.drawText("Frame1", 0, 0);
 			});
 
 			// Frame 2 with same offset
 			const output = renderFrame(framebuffer, {offset: 2}, (ctx) => {
-				drawText(ctx, "Frame2", 0, 1);
+				ctx.drawText("Frame2", 0, 1);
 			});
 
 			expect(output).not.toContain("S");
@@ -231,14 +222,14 @@ describe("Framebuffer", () => {
 
 			// First frame
 			renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "Hello", 0, 0);
-				drawText(ctx, "World", 1, 0);
+				ctx.drawText("Hello", 0, 0);
+				ctx.drawText("World", 1, 0);
 			});
 
 			// Second frame - only change second line
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawText(ctx, "Hello", 0, 0); // Same
-				drawText(ctx, "Test", 1, 0); // Changed
+				ctx.drawText("Hello", 0, 0); // Same
+				ctx.drawText("Test", 1, 0); // Changed
 			});
 
 			// Should contain new content but not duplicate unchanged content
@@ -263,7 +254,7 @@ describe("glyphs where lines meet", () => {
 	function glyphs(
 		rows: number,
 		cols: number,
-		draw: (ctx: CellContext) => void,
+		draw: (ctx: CellPainter) => void,
 	): string {
 		const framebuffer = new Framebuffer(rows, cols);
 		return stripControlCodes(renderFrame(framebuffer, {offset: 0}, draw));
@@ -271,7 +262,7 @@ describe("glyphs where lines meet", () => {
 
 	test("two lines turning in a cell make its corner", () => {
 		const output = glyphs(3, 6, (ctx) => {
-			drawBox(ctx, 0, 0, 3, 3, {
+			ctx.drawBox(0, 0, 3, 3, {
 				top: solid,
 				right: solid,
 				bottom: solid,
@@ -284,18 +275,18 @@ describe("glyphs where lines meet", () => {
 
 	test("a line ending on another's run makes the tee", () => {
 		const output = glyphs(3, 8, (ctx) => {
-			drawLine(ctx, 0, 0, 0, 3, solid); // a wall
-			drawLine(ctx, 0, 1, 4, 1, solid); // a rule leaving it rightward
+			ctx.drawLine(0, 0, 0, 3, solid); // a wall
+			ctx.drawLine(0, 1, 4, 1, solid); // a rule leaving it rightward
 		});
 		expect(output).toContain("├───");
 		const inverted = glyphs(3, 8, (ctx) => {
-			drawLine(ctx, 4, 0, 4, 3, solid);
-			drawLine(ctx, 0, 1, 5, 1, solid);
+			ctx.drawLine(4, 0, 4, 3, solid);
+			ctx.drawLine(0, 1, 5, 1, solid);
 		});
 		expect(inverted).toContain("───┤");
 		const down = glyphs(3, 8, (ctx) => {
-			drawLine(ctx, 0, 0, 5, 0, solid);
-			drawLine(ctx, 2, 0, 2, 3, solid);
+			ctx.drawLine(0, 0, 5, 0, solid);
+			ctx.drawLine(2, 0, 2, 3, solid);
 		});
 		expect(down).toContain("─┬─");
 		expect(down).not.toContain("┼");
@@ -303,16 +294,16 @@ describe("glyphs where lines meet", () => {
 
 	test("two lines crossing make the cross", () => {
 		const output = glyphs(3, 6, (ctx) => {
-			drawLine(ctx, 0, 1, 5, 1, solid);
-			drawLine(ctx, 2, 0, 2, 3, solid);
+			ctx.drawLine(0, 1, 5, 1, solid);
+			ctx.drawLine(2, 0, 2, 3, solid);
 		});
 		expect(output).toContain("─┼─");
 	});
 
 	test("a line is its line, and its ends still draw", () => {
 		const output = glyphs(2, 6, (ctx) => {
-			drawLine(ctx, 0, 0, 2, 0, solid);
-			drawLine(ctx, 4, 0, 4, 2, solid);
+			ctx.drawLine(0, 0, 2, 0, solid);
+			ctx.drawLine(4, 0, 4, 2, solid);
 		});
 		expect(output).toContain("──");
 		expect(output).toContain("│");
@@ -320,8 +311,8 @@ describe("glyphs where lines meet", () => {
 
 	test("the style is the line's", () => {
 		const output = glyphs(2, 8, (ctx) => {
-			drawLine(ctx, 0, 0, 3, 0, {style: "double"});
-			drawLine(ctx, 4, 0, 7, 0, {style: "dashed"});
+			ctx.drawLine(0, 0, 3, 0, {style: "double"});
+			ctx.drawLine(4, 0, 7, 0, {style: "dashed"});
 		});
 		expect(output).toContain("═");
 		expect(output).toContain("╌");
@@ -329,23 +320,23 @@ describe("glyphs where lines meet", () => {
 
 	test("a round cap bends the corner, not the run", () => {
 		const output = glyphs(3, 6, (ctx) => {
-			drawLine(ctx, 0, 0, 3, 0, {style: "solid", startCap: "round"});
-			drawLine(ctx, 0, 0, 0, 3, {style: "solid", startCap: "round"});
+			ctx.drawLine(0, 0, 3, 0, {style: "solid", startCap: "round"});
+			ctx.drawLine(0, 0, 0, 3, {style: "solid", startCap: "round"});
 		});
 		expect(output).toContain("╭──");
 
 		// The dashes are the border style's; only the turn bends.
 		const dashed = glyphs(3, 6, (ctx) => {
-			drawLine(ctx, 0, 0, 3, 0, {style: "dashed", endCap: "round"});
-			drawLine(ctx, 2, 0, 2, 3, {style: "dashed", startCap: "round"});
+			ctx.drawLine(0, 0, 3, 0, {style: "dashed", endCap: "round"});
+			ctx.drawLine(2, 0, 2, 3, {style: "dashed", startCap: "round"});
 		});
 		expect(dashed).toContain("╮");
 
 		// Unicode draws no rounded double corner, so the radius cannot
 		// reach one.
 		const double = glyphs(3, 6, (ctx) => {
-			drawLine(ctx, 0, 2, 3, 2, {style: "double", startCap: "round"});
-			drawLine(ctx, 0, 0, 0, 3, {style: "double", endCap: "round"});
+			ctx.drawLine(0, 2, 3, 2, {style: "double", startCap: "round"});
+			ctx.drawLine(0, 0, 0, 3, {style: "double", endCap: "round"});
 		});
 		expect(double).toContain("╚══");
 	});
@@ -357,7 +348,7 @@ describe("Border Drawing", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawBox(ctx, 1, 1, 4, 3, {
+				ctx.drawBox(1, 1, 4, 3, {
 					top: {style: "solid"},
 					right: {style: "solid"},
 					bottom: {style: "solid"},
@@ -375,7 +366,7 @@ describe("Border Drawing", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawBox(ctx, 1, 1, 4, 3, {
+				ctx.drawBox(1, 1, 4, 3, {
 					top: {style: "solid"},
 					bottom: {style: "solid"},
 					left: {style: "solid"},
@@ -394,14 +385,14 @@ describe("Border Drawing", () => {
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 				// Draw two overlapping rectangles to create border intersections
-				drawBox(ctx, 1, 1, 4, 3, {
+				ctx.drawBox(1, 1, 4, 3, {
 					top: {style: "solid"},
 					right: {style: "solid"},
 					bottom: {style: "solid"},
 					left: {style: "solid"},
 				});
 
-				drawBox(ctx, 2, 0, 4, 3, {
+				ctx.drawBox(2, 0, 4, 3, {
 					top: {style: "solid"},
 					right: {style: "solid"},
 					bottom: {style: "solid"},
@@ -423,13 +414,13 @@ describe("Border Drawing", () => {
 			// page's verticals, which take the connecting stub: ├ and ┤, as a
 			// browser's touching one-pixel lines would draw.
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawBox(ctx, 0, 0, 10, 5, {
+				ctx.drawBox(0, 0, 10, 5, {
 					top: {style: "solid"},
 					right: {style: "solid"},
 					bottom: {style: "solid"},
 					left: {style: "solid"},
 				});
-				drawBox(ctx, 1, 2, 8, 1, {top: {style: "solid"}});
+				ctx.drawBox(1, 2, 8, 1, {top: {style: "solid"}});
 			});
 
 			expect(output).toContain("├────────┤");
@@ -442,13 +433,13 @@ describe("Border Drawing", () => {
 			// parallel strokes, which meet nothing head-on. No junction forms
 			// -- the seam stays ┐┌, the way two browser boxes stay two boxes.
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawBox(ctx, 0, 0, 4, 3, {
+				ctx.drawBox(0, 0, 4, 3, {
 					top: {style: "solid"},
 					right: {style: "solid"},
 					bottom: {style: "solid"},
 					left: {style: "solid"},
 				});
-				drawBox(ctx, 4, 0, 4, 3, {
+				ctx.drawBox(4, 0, 4, 3, {
 					top: {style: "solid"},
 					right: {style: "solid"},
 					bottom: {style: "solid"},
@@ -465,7 +456,7 @@ describe("Border Drawing", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 2}, (ctx) => {
-				drawBox(ctx, 0, 0, 3, 2, {
+				ctx.drawBox(0, 0, 3, 2, {
 					top: {style: "solid"},
 					right: {style: "solid"},
 					bottom: {style: "solid"},
@@ -482,7 +473,7 @@ describe("Border Drawing", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawBox(ctx, 1, 1, 4, 3, {
+				ctx.drawBox(1, 1, 4, 3, {
 					top: {style: "double"},
 					right: {style: "double"},
 					bottom: {style: "double"},
@@ -500,7 +491,7 @@ describe("Border Drawing", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawBox(ctx, 1, 1, 4, 3, {});
+				ctx.drawBox(1, 1, 4, 3, {});
 			});
 
 			// Should not contain any border patterns
@@ -511,7 +502,7 @@ describe("Border Drawing", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-				drawBox(ctx, 1, 1, 4, 3, {
+				ctx.drawBox(1, 1, 4, 3, {
 					top: {style: "solid", color: 0xff0000},
 					right: {style: "solid", color: 0xff0000},
 					bottom: {style: "solid", color: 0xff0000},
@@ -529,7 +520,7 @@ describe("Border Drawing", () => {
 
 			const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 				// Draw border that extends beyond viewport
-				drawBox(ctx, 0, 0, 10, 10, {
+				ctx.drawBox(0, 0, 10, 10, {
 					top: {style: "solid"},
 					right: {style: "solid"},
 					bottom: {style: "solid"},
@@ -550,15 +541,15 @@ describe("Border Integration", () => {
 		const framebuffer = new Framebuffer(4, 8);
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawBox(ctx, 1, 0, 6, 4, {
+			ctx.drawBox(1, 0, 6, 4, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
 			});
 			// Fill inside to ensure proper spacing
-			drawText(ctx, "    ", 2, 1);
-			drawText(ctx, "    ", 2, 2);
+			ctx.drawText("    ", 2, 1);
+			ctx.drawText("    ", 2, 2);
 		});
 
 		// Strip control codes but keep ANSI colors for testing
@@ -574,7 +565,7 @@ describe("Border Integration", () => {
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Draw border
-			drawBox(ctx, 1, 1, 6, 3, {
+			ctx.drawBox(1, 1, 6, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -582,7 +573,7 @@ describe("Border Integration", () => {
 			});
 
 			// Add text inside border
-			drawText(ctx, "Hi", 2, 2);
+			ctx.drawText("Hi", 2, 2);
 		});
 
 		expect(output).toContain("┌────┐"); // Complete top border
@@ -595,10 +586,10 @@ describe("Border Integration", () => {
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Fill background
-			drawRect(ctx, 1, 1, 4, 3, 0x00ff00);
+			ctx.drawRect(1, 1, 4, 3, 0x00ff00);
 
 			// Draw border on top
-			drawBox(ctx, 1, 1, 4, 3, {
+			ctx.drawBox(1, 1, 4, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -614,7 +605,7 @@ describe("Border Integration", () => {
 		const framebuffer = new Framebuffer(5, 7);
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawBox(ctx, 0, 0, 5, 4, {
+			ctx.drawBox(0, 0, 5, 4, {
 				top: {style: "double"},
 				right: {style: "double"},
 				bottom: {style: "double"},
@@ -633,7 +624,7 @@ describe("Border Integration", () => {
 		const framebuffer = new Framebuffer(5, 8);
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawBox(ctx, 0, 0, 6, 4, {
+			ctx.drawBox(0, 0, 6, 4, {
 				top: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
@@ -653,9 +644,9 @@ describe("Border Integration", () => {
 		const framebuffer = new Framebuffer(3, 10);
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawText(ctx, "Hello", 0, 0);
-			drawText(ctx, "World", 0, 1);
-			drawText(ctx, "Test", 0, 2);
+			ctx.drawText("Hello", 0, 0);
+			ctx.drawText("World", 0, 1);
+			ctx.drawText("Test", 0, 2);
 		});
 
 		// Strip control codes but keep ANSI colors for testing
@@ -677,7 +668,7 @@ describe("Border Integration", () => {
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// First box
-			drawBox(ctx, 0, 0, 5, 4, {
+			ctx.drawBox(0, 0, 5, 4, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -685,7 +676,7 @@ describe("Border Integration", () => {
 			});
 
 			// Second box overlapping
-			drawBox(ctx, 2, 2, 5, 4, {
+			ctx.drawBox(2, 2, 5, 4, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -708,11 +699,11 @@ describe("Border Integration", () => {
 		const framebuffer = new Framebuffer(5, 10);
 
 		// Clear previous buffer to ensure output
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Draw a simple box that fits in viewport
-			drawBox(ctx, 1, 1, 3, 3, {
+			ctx.drawBox(1, 1, 3, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -736,18 +727,18 @@ describe("Border Integration", () => {
 
 		// First render to establish baseline
 		renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawText(ctx, "Line 1", 0, 0);
-			drawText(ctx, "Line 2", 0, 1);
-			drawText(ctx, "Line 3", 0, 2);
-			drawText(ctx, "Line 4", 0, 3);
+			ctx.drawText("Line 1", 0, 0);
+			ctx.drawText("Line 2", 0, 1);
+			ctx.drawText("Line 3", 0, 2);
+			ctx.drawText("Line 4", 0, 3);
 		});
 
 		// Second render with minimal changes
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawText(ctx, "Line 1", 0, 0);
-			drawText(ctx, "Line TWO", 0, 1); // Changed
-			drawText(ctx, "Line 3", 0, 2);
-			drawText(ctx, "Line 4", 0, 3);
+			ctx.drawText("Line 1", 0, 0);
+			ctx.drawText("Line TWO", 0, 1); // Changed
+			ctx.drawText("Line 3", 0, 2);
+			ctx.drawText("Line 4", 0, 3);
 		});
 
 		// The framebuffer optimizes by only updating changed content
@@ -762,20 +753,20 @@ describe("Border Integration", () => {
 		const framebuffer = new Framebuffer(5, 8);
 
 		// Clear any previous state
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Draw box
-			drawBox(ctx, 0, 0, 8, 5, {
+			ctx.drawBox(0, 0, 8, 5, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
 			});
 			// Add text inside
-			drawText(ctx, " TEST ", 1, 1);
-			drawText(ctx, " BOX  ", 1, 2);
-			drawText(ctx, " HERE ", 1, 3);
+			ctx.drawText(" TEST ", 1, 1);
+			ctx.drawText(" BOX  ", 1, 2);
+			ctx.drawText(" HERE ", 1, 3);
 		});
 
 		// Check that we have a complete box with text
@@ -790,14 +781,14 @@ describe("Border Integration", () => {
 	test("renders collapsed table borders - 2x2 grid", () => {
 		const framebuffer = new Framebuffer(5, 9);
 
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Simulate CSS collapsed table borders by drawing each cell's borders
 			// This should create proper junctions where borders meet
 
 			// Cell (0,0) - top-left
-			drawBox(ctx, 0, 0, 5, 3, {
+			ctx.drawBox(0, 0, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -805,7 +796,7 @@ describe("Border Integration", () => {
 			});
 
 			// Cell (0,1) - top-right
-			drawBox(ctx, 4, 0, 5, 3, {
+			ctx.drawBox(4, 0, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -813,7 +804,7 @@ describe("Border Integration", () => {
 			});
 
 			// Cell (1,0) - bottom-left
-			drawBox(ctx, 0, 2, 5, 3, {
+			ctx.drawBox(0, 2, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -821,7 +812,7 @@ describe("Border Integration", () => {
 			});
 
 			// Cell (1,1) - bottom-right
-			drawBox(ctx, 4, 2, 5, 3, {
+			ctx.drawBox(4, 2, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -829,10 +820,10 @@ describe("Border Integration", () => {
 			});
 
 			// Add cell content
-			drawText(ctx, "A1", 1, 1);
-			drawText(ctx, "B1", 5, 1);
-			drawText(ctx, "A2", 1, 3);
-			drawText(ctx, "B2", 5, 3);
+			ctx.drawText("A1", 1, 1);
+			ctx.drawText("B1", 5, 1);
+			ctx.drawText("A2", 1, 3);
+			ctx.drawText("B2", 5, 3);
 		});
 
 		const cleanOutput = stripControlCodes(output);
@@ -849,12 +840,12 @@ describe("Border Integration", () => {
 	test("renders collapsed table borders - mixed border styles", () => {
 		const framebuffer = new Framebuffer(3, 11);
 
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Test border merging with different styles
 			// Left cell with solid borders
-			drawBox(ctx, 0, 0, 6, 3, {
+			ctx.drawBox(0, 0, 6, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -862,7 +853,7 @@ describe("Border Integration", () => {
 			});
 
 			// Right cell with double borders (should merge with solid)
-			drawBox(ctx, 5, 0, 6, 3, {
+			ctx.drawBox(5, 0, 6, 3, {
 				top: {style: "double"},
 				right: {style: "double"},
 				bottom: {style: "double"},
@@ -870,8 +861,8 @@ describe("Border Integration", () => {
 			});
 
 			// Add content to differentiate the cells
-			drawText(ctx, "Sol", 1, 1);
-			drawText(ctx, "Dbl", 6, 1);
+			ctx.drawText("Sol", 1, 1);
+			ctx.drawText("Dbl", 6, 1);
 		});
 
 		const cleanOutput = stripControlCodes(output);
@@ -886,28 +877,28 @@ describe("Border Integration", () => {
 	test("renders collapsed table borders - header and data rows", () => {
 		const framebuffer = new Framebuffer(5, 13); // 3 columns x 4 chars + 1 = 13 width
 
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Simulate a typical HTML table with header and data rows
 			// For collapsed borders, cells share borders at their edges
 
 			// Header row cells (row 0-2)
-			drawBox(ctx, 0, 0, 5, 3, {
+			ctx.drawBox(0, 0, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
 			});
 
-			drawBox(ctx, 4, 0, 5, 3, {
+			ctx.drawBox(4, 0, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
 			});
 
-			drawBox(ctx, 8, 0, 5, 3, {
+			ctx.drawBox(8, 0, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -915,21 +906,21 @@ describe("Border Integration", () => {
 			});
 
 			// Data row cells (row 2-4, sharing top border with header cells)
-			drawBox(ctx, 0, 2, 5, 3, {
+			ctx.drawBox(0, 2, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
 			});
 
-			drawBox(ctx, 4, 2, 5, 3, {
+			ctx.drawBox(4, 2, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
 			});
 
-			drawBox(ctx, 8, 2, 5, 3, {
+			ctx.drawBox(8, 2, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -937,12 +928,12 @@ describe("Border Integration", () => {
 			});
 
 			// Cell content - placed inside the cells (max 3 chars per cell)
-			drawText(ctx, "Nam", 1, 1);
-			drawText(ctx, "Age", 5, 1);
-			drawText(ctx, "Cty", 9, 1);
-			drawText(ctx, "Jon", 1, 3);
-			drawText(ctx, "25", 5, 3);
-			drawText(ctx, "NYC", 9, 3);
+			ctx.drawText("Nam", 1, 1);
+			ctx.drawText("Age", 5, 1);
+			ctx.drawText("Cty", 9, 1);
+			ctx.drawText("Jon", 1, 3);
+			ctx.drawText("25", 5, 3);
+			ctx.drawText("NYC", 9, 3);
 		});
 
 		const cleanOutput = stripControlCodes(output);
@@ -955,10 +946,10 @@ describe("Border Integration", () => {
 
 	test("renders simple single cell with border", () => {
 		const framebuffer = new Framebuffer(4, 6);
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawBox(ctx, 1, 1, 4, 2, {
+			ctx.drawBox(1, 1, 4, 2, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -975,16 +966,16 @@ describe("Border Integration", () => {
 
 	test("renders double border box", () => {
 		const framebuffer = new Framebuffer(5, 8);
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawBox(ctx, 1, 1, 6, 3, {
+			ctx.drawBox(1, 1, 6, 3, {
 				top: {style: "double"},
 				right: {style: "double"},
 				bottom: {style: "double"},
 				left: {style: "double"},
 			});
-			drawText(ctx, "Test", 2, 2);
+			ctx.drawText("Test", 2, 2);
 		});
 
 		const cleanOutput = stripControlCodes(output);
@@ -997,11 +988,11 @@ describe("Border Integration", () => {
 
 	test("renders partial borders - top and left only", () => {
 		const framebuffer = new Framebuffer(4, 6);
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawBox(ctx, 0, 0, 5, 3, {top: {style: "solid"}, left: {style: "solid"}});
-			drawText(ctx, "Part", 1, 1);
+			ctx.drawBox(0, 0, 5, 3, {top: {style: "solid"}, left: {style: "solid"}});
+			ctx.drawText("Part", 1, 1);
 		});
 
 		const cleanOutput = stripControlCodes(output);
@@ -1018,11 +1009,11 @@ describe("Border Integration", () => {
 		// the end rows too. Skipping them is what cut a blockquote's border
 		// off at its first and last row.
 		const framebuffer = new Framebuffer(5, 8);
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawBox(ctx, 0, 0, 6, 4, {left: {style: "solid"}});
-			drawText(ctx, "Quote", 2, 1);
+			ctx.drawBox(0, 0, 6, 4, {left: {style: "solid"}});
+			ctx.drawText("Quote", 2, 1);
 		});
 
 		// includes, not startsWith: the reset frame's erase sequence survives
@@ -1034,18 +1025,18 @@ describe("Border Integration", () => {
 
 	test("renders L-shaped table border pattern", () => {
 		const framebuffer = new Framebuffer(4, 7);
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Top row - 2 cells
-			drawBox(ctx, 0, 0, 4, 2, {
+			ctx.drawBox(0, 0, 4, 2, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
 			});
 
-			drawBox(ctx, 3, 0, 4, 2, {
+			ctx.drawBox(3, 0, 4, 2, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -1053,7 +1044,7 @@ describe("Border Integration", () => {
 			});
 
 			// Bottom left cell only
-			drawBox(ctx, 0, 1, 4, 2, {
+			ctx.drawBox(0, 1, 4, 2, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -1073,11 +1064,11 @@ describe("Border Integration", () => {
 
 	test("renders mixed border styles in adjacent cells", () => {
 		const framebuffer = new Framebuffer(3, 9);
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Solid border cell
-			drawBox(ctx, 0, 0, 3, 3, {
+			ctx.drawBox(0, 0, 3, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
@@ -1085,7 +1076,7 @@ describe("Border Integration", () => {
 			});
 
 			// Double border cell
-			drawBox(ctx, 2, 0, 3, 3, {
+			ctx.drawBox(2, 0, 3, 3, {
 				top: {style: "double"},
 				right: {style: "double"},
 				bottom: {style: "double"},
@@ -1093,16 +1084,16 @@ describe("Border Integration", () => {
 			});
 
 			// Heavy border cell
-			drawBox(ctx, 4, 0, 3, 3, {
+			ctx.drawBox(4, 0, 3, 3, {
 				top: {style: "groove"},
 				right: {style: "groove"},
 				bottom: {style: "groove"},
 				left: {style: "groove"},
 			});
 
-			drawText(ctx, "S", 1, 1);
-			drawText(ctx, "D", 3, 1);
-			drawText(ctx, "H", 5, 1);
+			ctx.drawText("S", 1, 1);
+			ctx.drawText("D", 3, 1);
+			ctx.drawText("H", 5, 1);
 		});
 
 		const cleanOutput = stripControlCodes(output);
@@ -1115,11 +1106,11 @@ describe("Border Integration", () => {
 
 	test("renders nested borders", () => {
 		const framebuffer = new Framebuffer(7, 11); // Wider to accommodate text
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Outer border
-			drawBox(ctx, 0, 0, 9, 7, {
+			ctx.drawBox(0, 0, 9, 7, {
 				top: {style: "double"},
 				right: {style: "double"},
 				bottom: {style: "double"},
@@ -1127,16 +1118,16 @@ describe("Border Integration", () => {
 			});
 
 			// Inner border
-			drawBox(ctx, 2, 2, 5, 3, {
+			ctx.drawBox(2, 2, 5, 3, {
 				top: {style: "solid"},
 				right: {style: "solid"},
 				bottom: {style: "solid"},
 				left: {style: "solid"},
 			});
 
-			drawText(ctx, "Out", 1, 1);
-			drawText(ctx, "In", 3, 3);
-			drawText(ctx, "Out", 5, 5); // Moved left by 2 to avoid overlap
+			ctx.drawText("Out", 1, 1);
+			ctx.drawText("In", 3, 3);
+			ctx.drawText("Out", 5, 5); // Moved left by 2 to avoid overlap
 		});
 
 		const cleanOutput = stripControlCodes(output);
@@ -1151,7 +1142,7 @@ describe("Border Integration", () => {
 
 	test("renders grid layout - 3x3 table", () => {
 		const framebuffer = new Framebuffer(7, 11);
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
 			// Draw 3x3 grid of cells
@@ -1160,14 +1151,14 @@ describe("Border Integration", () => {
 					const x = col * 3;
 					const y = row * 2;
 
-					drawBox(ctx, x, y, 4, 3, {
+					ctx.drawBox(x, y, 4, 3, {
 						top: {style: "solid"},
 						right: {style: "solid"},
 						bottom: {style: "solid"},
 						left: {style: "solid"},
 					});
 
-					drawText(ctx, `${row + 1}${col + 1}`, x + 1, y + 1);
+					ctx.drawText(`${row + 1}${col + 1}`, x + 1, y + 1);
 				}
 			}
 		});
@@ -1183,18 +1174,18 @@ describe("Border Integration", () => {
 
 	test("renders borders with background colors", () => {
 		const framebuffer = new Framebuffer(3, 7);
-		repaintAll(framebuffer);
+		framebuffer.repaintAll();
 
 		const output = renderFrame(framebuffer, {offset: 0}, (ctx) => {
-			drawRect(ctx, 1, 0, 5, 3, 0x00ff00);
-			drawBox(ctx, 1, 0, 5, 3, {
+			ctx.drawRect(1, 0, 5, 3, 0x00ff00);
+			ctx.drawBox(1, 0, 5, 3, {
 				top: {style: "solid", color: 0xff0000},
 				right: {style: "solid", color: 0xff0000},
 				bottom: {style: "solid", color: 0xff0000},
 				left: {style: "solid", color: 0xff0000},
 			});
 
-			drawText(ctx, "Col", 2, 1);
+			ctx.drawText("Col", 2, 1);
 		});
 
 		const cleanOutput = stripControlCodes(output);

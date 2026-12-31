@@ -791,6 +791,22 @@ test("fillText writes glyphs, fillRect fills backgrounds, clearRect empties", as
 	dom.dispose();
 });
 
+test("a fill far past the canvas costs only the cells on it", async () => {
+	const {dom, document} =
+		await mount("<canvas id=g width=4 height=2></canvas>");
+	const ctx = grid(document);
+	for (const color of ["canvastext", "rgba(255, 0, 0, 0.8)", "red"]) {
+		ctx.fillStyle = color;
+		ctx.fillRect(-1e9, -1e9, 2e9, 2e9);
+		ctx.fillRect(1e12, 1e12, 5, 5);
+		expect(ctx.getCell(3, 1)).not.toBeNull();
+		ctx.clearRect(-1e9, -1e9, 2e9, 2e9);
+		expect(ctx.getCell(3, 1)).toBeNull();
+	}
+	expect(ctx.getCell(NaN, 0)).toBeNull();
+	dom.dispose();
+});
+
 test("textDecoration draws underline and line-through, and getCell reads them back", async () => {
 	const {dom, document} =
 		await mount("<canvas id=g width=12 height=1></canvas>");

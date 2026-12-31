@@ -7,14 +7,9 @@
  * each cell where it has any pixel. Text over an image takes the cell from
  * it, and stands on the average color of the pixels it covers.
  */
+import {CellGrid, type CellPainter, type CellStyle} from "./cells.ts";
 import {getComputedValue, readCellLength} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import {
-	type CellContext,
-	CellGrid,
-	type CellStyle,
-	drawGrid,
-} from "./framebuffer.ts";
 import {
 	type Bitmap,
 	getNaturalHeight,
@@ -326,7 +321,7 @@ function createPlaceholders(
 
 /** Draws one image of a background behind the border box `rect`. */
 export function renderBackgroundImage(
-	ctx: CellContext,
+	ctx: CellPainter,
 	element: Element,
 	image: BackgroundImage,
 	bitmap: Bitmap,
@@ -439,7 +434,7 @@ export function renderBackgroundImage(
 				under: null,
 				grid: createPlaceholders(held.id, held.pixels!, cols, rows, cell),
 			};
-			drawGrid(ctx, held.cells.grid, area.left + col, area.top + row);
+			ctx.drawGrid(held.cells.grid, area.left + col, area.top + row);
 		}
 	}
 }

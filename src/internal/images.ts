@@ -13,7 +13,7 @@
  * and the canvas and the painter read it back through the registry at
  * the bottom.
  */
-import type {Caret, CellGrid} from "./framebuffer.ts";
+import type {Caret, CellGrid} from "./cells.ts";
 import type * as ImageCodecs from "./imagecodecs.ts";
 import {requireFromSource} from "./require.ts";
 import {clearTimeout, setTimeout} from "./timers.ts";

@@ -108,15 +108,7 @@ import {
 	transportFromProcess,
 	writeLines,
 } from "./internal/exchange.ts";
-import {
-	adoptCellPixels,
-	beginFrame,
-	endFrame,
-	Framebuffer,
-	invalidate,
-	rebind,
-	repaintAll,
-} from "./internal/framebuffer.ts";
+import {Framebuffer} from "./internal/framebuffer.ts";
 import {buildFrameRenderer} from "./internal/frames.ts";
 import {
 	getImageDecoder,
@@ -1141,7 +1133,7 @@ export class TermDOM extends EventTarget {
 		if (answer === null || !isAttached(this)) {
 			return null;
 		}
-		if (adoptCellPixels(slots.framebuffer, answer.width, answer.height)) {
+		if (slots.framebuffer.adoptCellPixels(answer.width, answer.height)) {
 			cellMeasured(this);
 			void render(this);
 		}
@@ -1373,7 +1365,7 @@ function listenToExchange(term: TermDOM, exchange: Exchange): void {
 		// Translucent colors blend with the terminal's background, which no
 		// cell's own change says moved.
 		if (slots.renderCount > 0) {
-			repaintAll(slots.framebuffer);
+			slots.framebuffer.repaintAll();
 		}
 		void render(term);
 	});
@@ -1408,7 +1400,7 @@ function startSession(term: TermDOM): void {
 	const depthSettled = slots.colorDepth === undefined
 		? negotiateColorDepth(slots.exchange).then((depth) => {
 			if (isAttached(term) && depth !== slots.framebuffer.colorDepth) {
-				rebind(slots.framebuffer, depth);
+				slots.framebuffer.rebind(depth);
 				syncMediaQueries(term.document);
 				void render(term);
 			}
@@ -1569,7 +1561,7 @@ async function suspendTermDOM(termDOM: TermDOM): Promise<void> {
 		void termDOMSlots.exchange.setTitle(termDOM.document.title);
 	}
 	if (fullscreen) {
-		repaintAll(termDOMSlots.framebuffer);
+		termDOMSlots.framebuffer.repaintAll();
 	}
 	setDocumentVisible(termDOM.document, true);
 	void render(termDOM);
@@ -2193,7 +2185,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	if (termDOMSlots.exchange.sealed) {
 		scrollDocument(termDOMSlots, "top", 0);
 		scrollDocument(termDOMSlots, "left", 0);
-		repaintAll(termDOMSlots.framebuffer);
+		termDOMSlots.framebuffer.repaintAll();
 		// detectAnchor reads a reply, so the listener must be attached.
 		if (termDOMSlots.transport.interactive) {
 			termDOM.attach();
@@ -2241,7 +2233,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		}
 		// Drop the diff model, or this frame patches one screen against the
 		// other's content.
-		repaintAll(termDOMSlots.framebuffer);
+		termDOMSlots.framebuffer.repaintAll();
 		syncMouseReporting(termDOM);
 		syncHoverReporting(termDOM);
 	}
@@ -2366,7 +2358,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		: Math.max(contentHeight, termDOMSlots.framebuffer.scrollRow + rows - top);
 	const refilled =
 		Math.min(filledBefore ?? rows, rows) !== Math.min(canvasRows ?? rows, rows);
-	const context = beginFrame(termDOMSlots.framebuffer, {
+	const context = termDOMSlots.framebuffer.beginFrame({
 		offset: -termDOMSlots.framebuffer.scrollRow,
 		cursorRow: top,
 		regionRows: top + regionHeight,
@@ -2384,7 +2376,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 			termDOMSlots.framebuffer.prevFrame?.caret ?? null,
 		);
 	}
-	const ansi = endFrame(termDOMSlots.framebuffer);
+	const ansi = termDOMSlots.framebuffer.endFrame();
 	framePainted(termDOMSlots.layout);
 	// The images the frame's cells name go first, so the terminal has
 	// them when it draws the cells.
@@ -2405,7 +2397,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 				termDOMSlots.framebuffer.rows !== rows ||
 				termDOMSlots.framebuffer.cols !== cols
 			) {
-				repaintAll(termDOMSlots.framebuffer);
+				termDOMSlots.framebuffer.repaintAll();
 				return;
 			}
 		}
@@ -2473,7 +2465,7 @@ function startKittyGraphics(termDOM: TermDOM, passthrough: boolean): void {
 	const slots = _(termDOM);
 	enableKittyGraphics(termDOM, "auto");
 	slots.framebuffer.graphics!.passthrough = passthrough;
-	invalidate(slots.framebuffer);
+	slots.framebuffer.invalidate();
 	void render(termDOM);
 }
 

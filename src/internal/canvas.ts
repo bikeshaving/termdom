@@ -13,25 +13,19 @@
  * programs draw: one glyph, one color and one background a cell.
  */
 import {
+	type CellPainter,
+	type CellStyle,
+	LINE_STYLES,
+	type LineStyle,
+} from "./cells.ts";
+import {
 	getSystemColor,
 	numberFromCSSColor,
 	parseCanvasFont,
 	parseColor,
+	splitComponents,
 	toCellColor,
 } from "./cssvalues.ts";
-import {
-	type CellContext,
-	type CellStyle,
-	clearGrid,
-	clearRange,
-	drawBox,
-	drawLine,
-	drawRect,
-	drawText,
-	LINE_STYLES,
-	type LineStyle,
-	readCell,
-} from "./framebuffer.ts";
 import {
 	averageBitmap,
 	type Bitmap,
@@ -50,7 +44,7 @@ import {
 	type internals,
 	type Slots,
 } from "./slots.ts";
-import {graphemeSegmenter, toVisualOrder} from "./text.ts";
+import {getGraphemes, toVisualOrder} from "./text.ts";
 import {getClusterWidths} from "./tree.ts";
 import {seal} from "./webidl.ts";
 
@@ -3153,7 +3147,7 @@ export function clearCanvasText(context: CanvasRenderingContext2D): void {
 interface GridHost {
 	canvas: object;
 	// The canvas's cells, `width` columns by `height` rows.
-	cells(): CellContext;
+	cells(): CellPainter;
 	changed(): void;
 	// The canvas element's own direction, which "inherit" takes.
 	direction(): "ltr" | "rtl";
@@ -3358,7 +3352,7 @@ export class CanvasCellGridContext {
 	}
 
 	set textDecoration(value: string) {
-		const words = String(value).trim().toLowerCase().split(/\s+/);
+		const words = splitComponents(String(value).toLowerCase());
 		const slots = _(this);
 		if (words.length === 1 && words[0] === "none") {
 			slots.gridState.textDecoration = "none";
@@ -3400,7 +3394,7 @@ export class CanvasCellGridContext {
 			return;
 		}
 		const [x0, y0, x1, y1] = rect;
-		drawRect(slots.gridHost.cells(), x0, y0, x1 - x0, y1 - y0, fill);
+		slots.gridHost.cells().drawRect(x0, y0, x1 - x0, y1 - y0, fill);
 		slots.gridHost.changed();
 	}
 
@@ -3410,12 +3404,8 @@ export class CanvasCellGridContext {
 		if (rect === null) {
 			return;
 		}
-		const {grid, cols, rows} = slots.gridHost.cells();
-		const x0 = Math.max(0, rect[0]);
-		const x1 = Math.min(cols, rect[2]);
-		for (let row = Math.max(0, rect[1]); row < Math.min(rows, rect[3]); row++) {
-			clearRange(grid, row * cols + x0, row * cols + x1);
-		}
+		const [x0, y0, x1, y1] = rect;
+		slots.gridHost.cells().clearRect(x0, y0, x1 - x0, y1 - y0);
 		slots.gridHost.changed();
 	}
 
@@ -3429,22 +3419,12 @@ export class CanvasCellGridContext {
 			return;
 		}
 		const cells = slots.gridHost.cells();
-		const rtl = resolveGridDirection(slots) === "rtl";
-		const {clusterWidths} = slots.gridHost.cells().grid;
-		const clusters = [
-			...graphemeSegmenter.segment(
-				toVisualOrder(
-					String(text).replace(/[\t\n\f\r]/g, " "),
-					rtl ? "rtl" : "ltr",
-				),
-			),
-		]
-			.map((segment) => segment.segment)
-			.filter((cluster) => clusterWidths.measure(cluster) > 0);
-		const width = clusters.reduce(
-			(sum, cluster) => sum + clusterWidths.measure(cluster),
-			0,
+		const rtl = getGridDirection(slots) === "rtl";
+		const visual = toVisualOrder(
+			String(text).replace(/[\t\n\f\r]/g, " "),
+			rtl ? "rtl" : "ltr",
 		);
+		const {width} = cells.measureText(visual);
 		let col = Math.round(x);
 		const state = slots.gridState;
 		const align = state.textAlign;
@@ -3468,35 +3448,22 @@ export class CanvasCellGridContext {
 			underline: state.textDecoration.includes("underline"),
 			strikethrough: state.textDecoration.includes("line-through"),
 		};
-		const {grid} = cells;
-		for (const cluster of clusters) {
-			const columns = clusterWidths.measure(cluster);
+		for (const cluster of getGraphemes(visual)) {
+			const columns = cells.grid.clusterWidths.measure(cluster);
 			if (col + columns > limit) {
 				break;
 			}
-			const index = row * cells.cols + col;
-			const inside =
-				row >= 0 && row < cells.rows && col >= 0 && col < cells.cols;
 			// Over a cell filled with the terminal's foreground, which only
 			// inverse video can show, the cell stays inverse: its background
 			// is then what shows as the glyph's color.
-			const inverse =
-				inside &&
-				grid.cluster[index] !== 0 &&
-				readCell(grid, index)?.inverse === true;
-			drawText(
-				cells,
+			cells.drawText(
 				cluster,
 				col,
 				row,
-				inverse ? {...base, inverse: true, bg: color} : {...base, fg: color},
+				cells.getCell(col, row)?.inverse
+					? {...base, inverse: true, bg: color}
+					: {...base, fg: color},
 			);
-			// A wide glyph covers the columns after its first.
-			for (let extra = 1; extra < columns; extra++) {
-				if (inside && col + extra < cells.cols) {
-					grid.cluster[index + extra] = 0;
-				}
-			}
 			col += columns;
 		}
 		slots.gridHost.changed();
@@ -3522,13 +3489,13 @@ export class CanvasCellGridContext {
 		const line: LineStyle = {style, color};
 		const cells = slots.gridHost.cells();
 		if (b === d) {
-			drawLine(cells, Math.min(a, c), b, Math.max(a, c) + 1, b, {
+			cells.drawLine(Math.min(a, c), b, Math.max(a, c) + 1, b, {
 				...line,
 				startCap: a === c ? "square" : undefined,
 				endCap: a === c ? "square" : undefined,
 			});
 		} else if (a === c) {
-			drawLine(cells, a, Math.min(b, d), a, Math.max(b, d) + 1, line);
+			cells.drawLine(a, Math.min(b, d), a, Math.max(b, d) + 1, line);
 		} else {
 			return;
 		}
@@ -3552,7 +3519,8 @@ export class CanvasCellGridContext {
 		const [x0, y0, x1, y1] = rect;
 		const side: LineStyle = {style, color};
 		const corner = slots.gridState.lineJoin === "round" ? "round" : undefined;
-		drawBox(slots.gridHost.cells(), x0, y0, x1 - x0, y1 - y0, {
+		const cells = slots.gridHost.cells();
+		cells.drawBox(x0, y0, x1 - x0, y1 - y0, {
 			top: side,
 			right: side,
 			bottom: side,
@@ -3568,7 +3536,7 @@ export class CanvasCellGridContext {
 	measureText(text: string): {width: number} {
 		const slots = _(this);
 		return slots.gridHost.cells()
-			.measureText(toVisualOrder(String(text), resolveGridDirection(slots)));
+			.measureText(toVisualOrder(String(text), getGridDirection(slots)));
 	}
 
 	/**
@@ -3629,7 +3597,6 @@ export class CanvasCellGridContext {
 		const left = Math.round(dx);
 		const top = Math.round(dy);
 		const cells = slots.gridHost.cells();
-		const {grid} = cells;
 		// Only the cells on the grid are sampled, from the part of the
 		// source that lands on them.
 		const firstCol = Math.max(0, -left);
@@ -3645,24 +3612,13 @@ export class CanvasCellGridContext {
 			width: (shownCols / cols) * sw,
 			height: (shownRows / rows) * sh,
 		});
-		for (let row = 0; row < shownRows; row++) {
-			for (let col = 0; col < shownCols; col++) {
-				const x = left + firstCol + col;
-				const y = top + firstRow + row;
-				const index = y * cells.cols + x;
-				const half = halfBlockCell(
-					pixels,
-					(row * 2 * shownCols + col) * 4,
-					((row * 2 + 1) * shownCols + col) * 4,
-					grid.cluster[index] !== 0 && grid.bg[index] !== 0
-						? grid.bg[index]
-						: null,
-				);
-				if (half !== null) {
-					drawText(cells, half.char, x, y, half.style);
-				}
-			}
-		}
+		cells.drawImage(
+			pixels,
+			left + firstCol,
+			top + firstRow,
+			shownCols,
+			shownRows,
+		);
 		slots.gridHost.changed();
 	}
 
@@ -3681,53 +3637,42 @@ export class CanvasCellGridContext {
 		strikethrough: boolean;
 		inverse: boolean;
 	} | null {
-		const {grid, cols, rows} = _(this).gridHost.cells();
-		const col = Math.round(x);
-		const row = Math.round(y);
-		if (col < 0 || row < 0 || col >= cols || row >= rows) {
-			return null;
-		}
-		const cell = readCell(grid, row * cols + col);
+		const cell = isFiniteAll(x, y)
+			? _(this).gridHost.cells().getCell(Math.round(x), Math.round(y))
+			: null;
 		if (cell === null) {
 			return null;
 		}
-		const css = (value: number) => {
-			if (value === 0) {
-				return null;
-			}
-			const rgb = value & 0xffffff;
-			return serializeColor({
-				r: rgb >> 16,
-				g: (rgb >> 8) & 0xff,
-				b: rgb & 0xff,
-				a: 1,
-			});
-		};
+		const {fg, bg, ...rest} = cell;
 		return {
-			char: cell.char,
-			color: css(cell.fg),
-			background: css(cell.bg),
-			bold: cell.bold,
-			italic: cell.italic,
-			dim: cell.dim,
-			underline: cell.underline,
-			strikethrough: cell.strikethrough,
-			inverse: cell.inverse,
+			...rest,
+			color: serializeCellColor(fg),
+			background: serializeCellColor(bg),
 		};
 	}
 
 	reset(): void {
 		const slots = _(this);
-		clearGrid(slots.gridHost.cells().grid);
+		slots.gridHost.cells().grid.clear();
 		slots.gridState = defaultGridState();
 		slots.gridStack = [];
 		slots.gridHost.changed();
 	}
 }
 
-function resolveGridDirection(
-	slots: Slots<CanvasCellGridContext>,
-): "ltr" | "rtl" {
+// A cell's color as CSS writes it, null for the terminal's own.
+function serializeCellColor(color: number): string | null {
+	return color === 0
+		? null
+		: serializeColor({
+			r: (color >> 16) & 0xff,
+			g: (color >> 8) & 0xff,
+			b: color & 0xff,
+			a: 1,
+		});
+}
+
+function getGridDirection(slots: Slots<CanvasCellGridContext>): "ltr" | "rtl" {
 	const {direction} = slots.gridState;
 	return direction === "inherit" ? slots.gridHost.direction() : direction;
 }
@@ -3801,63 +3746,4 @@ function toGridFill(value: string): number | "default" | "inverse" | undefined {
 		return undefined;
 	}
 	return numberFromCSSColor(value);
-}
-
-/**
- * The cell two stacked pixels make: the lower half block in the lower
- * pixel's color over a background in the upper's, the upper half block
- * when only the upper pixel shows, a space in one color when both match,
- * and null when neither shows. A pixel at least half opaque shows; a
- * partly transparent one is first blended over `under` when there is a
- * color under it. A half block with no background keeps the one under it.
- *
- * Two colors go in the lower half block, not the upper, because a
- * terminal that draws block characters from the font shows the font's
- * glyph, and Menlo's and SF Mono's both sit low in the cell: the upper
- * one leaves the cell's top in the wrong color and runs past the middle.
- * The background fills whatever the glyph leaves, so with the lower half
- * block only the seam is off. Terminals that draw the blocks themselves
- * show either one exactly.
- */
-export function halfBlockCell(
-	pixels: Uint8ClampedArray,
-	upper: number,
-	lower: number,
-	under: number | null,
-): {char: string; style: CellStyle} | null {
-	const read = (at: number): number | null => {
-		const alpha = pixels[at + 3] / 255;
-		let r = pixels[at];
-		let g = pixels[at + 1];
-		let b = pixels[at + 2];
-		if (under !== null && alpha < 1) {
-			const ur = (under >> 16) & 0xff;
-			const ug = (under >> 8) & 0xff;
-			const ub = under & 0xff;
-			if (alpha === 0) {
-				return null;
-			}
-			r = Math.round(r * alpha + ur * (1 - alpha));
-			g = Math.round(g * alpha + ug * (1 - alpha));
-			b = Math.round(b * alpha + ub * (1 - alpha));
-		} else if (alpha < 0.5) {
-			return null;
-		}
-		return toCellColor((r << 16) | (g << 8) | b);
-	};
-	const top = read(upper);
-	const bottom = read(lower);
-	if (top === null && bottom === null) {
-		return null;
-	}
-	if (top === null) {
-		return {char: "▄", style: {fg: bottom}};
-	}
-	if (bottom === null) {
-		return {char: "▀", style: {fg: top}};
-	}
-	if (top === bottom) {
-		return {char: " ", style: {bg: top}};
-	}
-	return {char: "▄", style: {fg: bottom, bg: top}};
 }

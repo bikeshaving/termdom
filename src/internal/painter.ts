@@ -3,6 +3,14 @@ import {
 	readBackgroundImages,
 	renderBackgroundImage,
 } from "./backgrounds.ts";
+import {
+	type BorderPaint,
+	type Caret,
+	CellGrid,
+	CellPainter,
+	type CellStyle,
+	type LineStyle,
+} from "./cells.ts";
 import {reduceMath} from "./cssmath.ts";
 import {
 	type Cascade,
@@ -57,24 +65,7 @@ import {
 	getTextControlValueText,
 } from "./dom/textcontrols.ts";
 import {getEditingCaretPoint} from "./editing.ts";
-import {
-	type BorderPaint,
-	type Caret,
-	CellContext,
-	CellGrid,
-	type CellStyle,
-	drawBox,
-	drawDecoration,
-	drawLine,
-	drawRect,
-	drawText,
-	type Framebuffer,
-	insetShiftPays,
-	keptCaret,
-	type LineStyle,
-	setCaret,
-	settleGlyphs,
-} from "./framebuffer.ts";
+import type {Framebuffer} from "./framebuffer.ts";
 import type {Gradient} from "./gradients.ts";
 import {
 	applyTextTransform,
@@ -777,7 +768,7 @@ export function resolveRowShift(
 	const delta = record.delta;
 	if (
 		(left > 0 || right < framebuffer.cols) &&
-		!insetShiftPays(framebuffer, {delta, top, end, left, right})
+		!framebuffer.insetShiftPays({delta, top, end, left, right})
 	) {
 		return null;
 	}
@@ -938,7 +929,7 @@ export function resolveDocumentScrollBand(
 	return {delta, top, end};
 }
 
-export function paint(painter: Painter, ctx: CellContext): void {
+export function paint(painter: Painter, ctx: CellPainter): void {
 	clearMap(painter.paintedText);
 	clearMap(painter.opacities);
 	clearMap(painter.decorated);
@@ -979,8 +970,7 @@ export function paint(painter: Painter, ctx: CellContext): void {
 		if (canvasFill !== null && fillBottom > top) {
 			const clip = ctx.clipRect;
 			ctx.clipRect = null;
-			drawRect(
-				ctx,
+			ctx.drawRect(
 				-ctx.columnOffset,
 				top - ctx.rowOffset,
 				ctx.cols,
@@ -1025,13 +1015,11 @@ function findCanvasElement(painter: Painter): Element | null {
  */
 export function checkPartialFrame(
 	painter: Painter,
-	ctx: CellContext,
+	ctx: CellPainter,
 	previousCaret: Caret | null,
 ): void {
-	const whole = new CellContext(
+	const whole = new CellPainter(
 		new CellGrid(ctx.rows, ctx.cols, ctx.grid.clusterWidths),
-		ctx.rows,
-		ctx.cols,
 		ctx.rowOffset,
 		ctx.columnOffset,
 	);
@@ -1041,8 +1029,8 @@ export function checkPartialFrame(
 		? null
 		: new Uint32Array(ctx.layers.length);
 	paint(painter, whole);
-	settleGlyphs(ctx.grid);
-	settleGlyphs(whole.grid);
+	ctx.grid.settleGlyphs();
+	whole.grid.settleGlyphs();
 	const differences: string[] = [];
 	const a = ctx.grid;
 	const b = whole.grid;
@@ -1062,7 +1050,7 @@ export function checkPartialFrame(
 			);
 		}
 	}
-	const caret = keptCaret(ctx, previousCaret);
+	const caret = ctx.getCaret(previousCaret);
 	if (JSON.stringify(caret) !== JSON.stringify(whole.caret)) {
 		differences.push(
 			`caret ${JSON.stringify(caret)}, whole ${JSON.stringify(whole.caret)}`,
@@ -1078,7 +1066,7 @@ export function checkPartialFrame(
 
 function paintBand(
 	painter: Painter,
-	ctx: CellContext,
+	ctx: CellPainter,
 	root: Element,
 	rendered: Element[],
 	layers: Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}>,
@@ -1132,7 +1120,7 @@ function getPaintStyle(painter: Painter, element: Element): PaintStyle {
 }
 
 // Whatever the ::backdrop rules resolve to, the UA sheet's included.
-function renderBackdrop(element: Element, ctx: CellContext): void {
+function renderBackdrop(element: Element, ctx: CellPainter): void {
 	const fill = getBackgroundFill(
 		getComputedValue(element, "background-color", "::backdrop"),
 	);
@@ -1140,7 +1128,7 @@ function renderBackdrop(element: Element, ctx: CellContext): void {
 		return;
 	}
 	// The viewport in document coordinates.
-	drawRect(ctx, -ctx.columnOffset, -ctx.rowOffset, ctx.cols, ctx.rows, fill);
+	ctx.drawRect(-ctx.columnOffset, -ctx.rowOffset, ctx.cols, ctx.rows, fill);
 }
 
 // CSS layer order: the root's box, negative-z contexts, in-flow
@@ -1150,7 +1138,7 @@ function renderBackdrop(element: Element, ctx: CellContext): void {
 function renderStackingContext(
 	painter: Painter,
 	root: Element,
-	ctx: CellContext,
+	ctx: CellPainter,
 	layers: Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}>,
 ): void {
 	const outer = ctx.layer;
@@ -1178,7 +1166,7 @@ function getLayerNumber(root: Element): number {
 function renderContextLayers(
 	painter: Painter,
 	root: Element,
-	ctx: CellContext,
+	ctx: CellPainter,
 	layers: Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}>,
 ): void {
 	const bucket = layers.get(root);
@@ -1301,7 +1289,7 @@ function getDecoratedCell(painter: Painter, element: Element): CellStyle {
 function paintEntry(
 	painter: Painter,
 	element: Element,
-	ctx: CellContext,
+	ctx: CellPainter,
 	afterOwnBox?: () => void,
 ): void {
 	const layout = painter.layout;
@@ -1341,7 +1329,7 @@ function paintEntry(
 function isEntryCulled(
 	painter: Painter,
 	element: Element,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): boolean {
 	const node = getLayoutNode(painter.layout, element);
 	if (node === null) {
@@ -1377,7 +1365,7 @@ function paintInFrame(
 
 function isOutsideViewport(
 	painter: Painter,
-	ctx: CellContext,
+	ctx: CellPainter,
 	node: LayoutNode,
 	element: Element | null,
 ): boolean {
@@ -1400,7 +1388,7 @@ function paintBlock(
 	element: Element,
 	node: LayoutNode,
 	origin: Origin,
-	ctx: CellContext,
+	ctx: CellPainter,
 	afterOwnBox?: () => void,
 ): void {
 	if (isOutsideViewport(painter, ctx, node, element)) {
@@ -1436,7 +1424,7 @@ function paintInside(
 	element: Element,
 	style: PaintStyle,
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 	content: LayoutNode | InlineBlockLeaf,
 ): void {
 	if (isReplacedBox(element)) {
@@ -1465,7 +1453,7 @@ function paintContent(
 	element: Element,
 	style: PaintStyle,
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 	content: LayoutNode | InlineBlockLeaf,
 ): void {
 	const layout = painter.layout;
@@ -1609,7 +1597,7 @@ function getOverflowMarkers(
 function paintOverflowMarkers(
 	painter: Painter,
 	element: Element,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const clip = ctx.clipRect;
 	const markers = getOverflowMarkers(element);
@@ -1640,7 +1628,7 @@ function paintOverflowMarkers(
 			continue;
 		}
 		if (markers.left !== "" && span.left < clip.left) {
-			drawText(ctx, markers.left, clip.left, row, cell);
+			ctx.drawText(markers.left, clip.left, row, cell);
 		}
 		if (
 			markers.right !== "" &&
@@ -1648,7 +1636,7 @@ function paintOverflowMarkers(
 			Number.isFinite(clip.right)
 		) {
 			const width = ctx.measureText(markers.right).width;
-			drawText(ctx, markers.right, clip.right - width, row, cell);
+			ctx.drawText(markers.right, clip.right - width, row, cell);
 		}
 	}
 }
@@ -1665,7 +1653,7 @@ function paintNodes(
 	painter: Painter,
 	node: LayoutNode,
 	origin: Origin,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const layout = painter.layout;
 	const children = visibleChildren(painter, ctx, node);
@@ -1731,7 +1719,7 @@ function paintNodes(
 
 function visibleChildren(
 	painter: Painter,
-	ctx: CellContext,
+	ctx: CellPainter,
 	node: LayoutNode,
 ): LayoutNode[] {
 	const layout = painter.layout;
@@ -1824,7 +1812,7 @@ function paintBox(
 	style: PaintStyle,
 	fragments: Rect[],
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	if (!style.visible) {
 		return;
@@ -1836,8 +1824,7 @@ function paintBox(
 			: null;
 		const fill = style.field ? getFieldBackground(element) : style.fill;
 		for (const fragment of fragments) {
-			drawRect(
-				ctx,
+			ctx.drawRect(
 				Math.round(fragment.left),
 				Math.round(fragment.top),
 				Math.round(fragment.width),
@@ -1868,8 +1855,7 @@ function paintBox(
 		paintBackgroundImages(painter, element, style.images, fragments, ctx);
 	}
 	if (style.border !== null) {
-		drawBox(
-			ctx,
+		ctx.drawBox(
 			Math.round(rect.left),
 			Math.round(rect.top),
 			Math.round(rect.width),
@@ -1884,7 +1870,7 @@ function paintBackgroundImages(
 	element: Element,
 	images: BackgroundImage[],
 	fragments: Rect[],
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const border = getCellBorderWidths(element);
 	const model = getBoxModel(element);
@@ -1933,7 +1919,7 @@ function strokeSharedBorders(
 	element: Element,
 	style: PaintStyle,
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const border = style.border;
 	if (border === null || !style.visible || (!border.top && !border.bottom)) {
@@ -1970,7 +1956,7 @@ function strokeSharedBorders(
 		[border.bottom, bottom, border.bottomLeft, border.bottomRight],
 	] as const) {
 		if (side) {
-			drawLine(ctx, x, row, right, row, {
+			ctx.drawLine(x, row, right, row, {
 				...side,
 				startCap: cap(border.left, start),
 				endCap: cap(border.right, end),
@@ -1987,7 +1973,7 @@ function paintOutline(
 	element: Element,
 	style: PaintStyle,
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 	fragments?: readonly Rect[],
 ): void {
 	// A box paints only the rows it covers, which is what its extent
@@ -2003,7 +1989,7 @@ function paintOutline(
 		const ring =
 			(line: LineStyle["style"] | undefined): LineStyle | undefined =>
 				line && {style: line, color};
-		drawBox(ctx,
+		ctx.drawBox(
 			Math.round(rect.left),
 			Math.round(rect.top),
 			Math.round(rect.width),
@@ -2024,13 +2010,13 @@ function paintOutline(
 			if (Math.round(fragment.height) < 1) {
 				continue;
 			}
-			drawDecoration(ctx,
+			ctx.drawDecoration(
 				Math.round(fragment.left),
 				Math.round(fragment.top),
 				Math.round(fragment.width),
 				{overline: true, fg: color},
 			);
-			drawDecoration(ctx,
+			ctx.drawDecoration(
 				Math.round(fragment.left),
 				Math.round(fragment.top + fragment.height) - 1,
 				Math.round(fragment.width),
@@ -2044,7 +2030,7 @@ function paintCaret(
 	painter: Painter,
 	element: Element,
 	style: PaintStyle,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	if (
 		!style.visible ||
@@ -2100,14 +2086,14 @@ function paintCaret(
 function setCaretAt(
 	painter: Painter,
 	element: Element,
-	ctx: CellContext,
+	ctx: CellPainter,
 	x: number,
 	y: number,
 ): void {
 	const lift = painter.layout.isInFixedSpace(element)
 		? painter.framebuffer.scrollRow
 		: 0;
-	setCaret(ctx, x, y + lift, getCursorShape(element), getCursorColor(element));
+	ctx.setCaret(x, y + lift, getCursorShape(element), getCursorColor(element));
 }
 
 // css-ui-4 §6.2: the shapes the terminal's cursor can take, as the
@@ -2150,7 +2136,7 @@ function paintRun(
 	painter: Painter,
 	box: Box,
 	origin: Origin,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const lines = box.fragments;
 	if (lines === null) {
@@ -2182,7 +2168,7 @@ function paintLines(
 	container: Element,
 	alignContainer: Element,
 	origin: Origin,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const run = takeRun();
 	try {
@@ -2199,7 +2185,7 @@ function paintMember(
 	painter: Painter,
 	node: Node,
 	run: PainterRun,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	if (getNodeType(node) === node.TEXT_NODE) {
 		paintText(painter, node as Text, run, ctx);
@@ -2224,7 +2210,7 @@ function paintInline(
 	painter: Painter,
 	element: Element,
 	run: PainterRun,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const style = getPaintStyle(painter, element);
 	if (style.display === "none" || style.opacity === 0) {
@@ -2267,7 +2253,7 @@ function getBorderless(style: PaintStyle): PaintStyle {
 function paintInlineBorder(
 	style: PaintStyle,
 	fragments: Rect[],
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	if (!style.visible || style.border === null) {
 		return;
@@ -2275,7 +2261,7 @@ function paintInlineBorder(
 	const first = fragments[0];
 	const last = fragments[fragments.length - 1];
 	if (style.border.left) {
-		drawBox(ctx,
+		ctx.drawBox(
 			Math.round(first.left),
 			Math.round(first.top),
 			1,
@@ -2284,7 +2270,7 @@ function paintInlineBorder(
 		);
 	}
 	if (style.border.right) {
-		drawBox(ctx,
+		ctx.drawBox(
 			Math.round(last.left + last.width) - 1,
 			Math.round(last.top),
 			1,
@@ -2301,7 +2287,7 @@ function paintReplaced(
 	element: Element,
 	style: PaintStyle,
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	if (!style.visible) {
 		return;
@@ -2321,7 +2307,7 @@ function paintAtomic(
 	element: Element,
 	leaf: InlineBlockLeaf,
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const style = getPaintStyle(painter, element);
 	if (style.display === "none" || style.opacity === 0) {
@@ -2573,7 +2559,7 @@ function paintText(
 	painter: Painter,
 	textNode: Text,
 	run: PainterRun,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const fragments = run.texts.get(textNode);
 	if (fragments === undefined || !textNode.data) {
@@ -2616,8 +2602,7 @@ function paintText(
 		const lined =
 			cell.invisible === true &&
 			(cell.underline === true || cell.strikethrough === true);
-		drawText(
-			ctx,
+		ctx.drawText(
 			lined ? " ".repeat(clusterWidths.measure(drawn)) : drawn,
 			Math.round(fragment.rect.left),
 			Math.round(fragment.rect.top),
@@ -2634,7 +2619,7 @@ function renderOutsideMarker(
 	element: Element,
 	style: PaintStyle,
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	if (style.display !== "list-item") {
 		return;
@@ -2672,7 +2657,7 @@ function renderOutsideMarker(
 	if (markerX < 0) {
 		return;
 	}
-	drawText(ctx, markerContent, markerX, Math.round(rect.top), markerTextStyle);
+	ctx.drawText(markerContent, markerX, Math.round(rect.top), markerTextStyle);
 }
 
 // A marker's text style, by the object its element's style keeps until it
@@ -2713,7 +2698,7 @@ function toMarkerStyle({
 function renderEditingCaret(
 	painter: Painter,
 	element: Element,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const point = getEditingCaretPoint(painter.document);
 	if (
@@ -2749,7 +2734,7 @@ function renderMath(
 	painter: Painter,
 	element: Element,
 	rect: Rect,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const box = getMathBox(painter.layout, element);
 	const boxModel = getBoxModel(element);
@@ -2775,7 +2760,7 @@ function renderMath(
 		for (const cell of box.cells[row]) {
 			const style = getMathCellStyle(painter, cell, selections);
 			if (!loadMathML().isBlankCell(cell) || style !== cell.style) {
-				drawText(ctx, cell.text, x, top + row, style ?? undefined);
+				ctx.drawText(cell.text, x, top + row, style ?? undefined);
 			}
 			x += cell.width;
 		}
@@ -3197,7 +3182,7 @@ function renderTextHighlights(
 	textNode: Text,
 	textStyle: CellStyle,
 	textTransform: string,
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	const runs = painter.highlightedText;
 	const head = runs.heads.get(textNode);
@@ -3287,7 +3272,7 @@ function drawHighlightSegment(
 	textStyle: CellStyle,
 	textTransform: string,
 	prepared: PreparedFragment[],
-	ctx: CellContext,
+	ctx: CellPainter,
 ): void {
 	let style = textStyle;
 	for (let i = 0; i < layers.length; i++) {
@@ -3307,8 +3292,7 @@ function drawHighlightSegment(
 	const {clusterWidths} = ctx.grid;
 	forEachSelectionSpan(clusterWidths, from, to, prepared, (text, x, y) => {
 		const drawn = applyTextTransform(text, textTransform);
-		drawText(
-			ctx,
+		ctx.drawText(
 			blank ? " ".repeat(clusterWidths.measure(drawn)) : drawn,
 			x,
 			y,
