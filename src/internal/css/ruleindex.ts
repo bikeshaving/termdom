@@ -25,9 +25,16 @@ import {
 	placeSelectorReads,
 	type ReadPlace,
 } from "../cssselectors.ts";
-import {getClassTokens, getShadowRoot, isDocumentElement} from "../dom.ts";
+import {
+	type Node as DOMNode,
+	getClassTokens,
+	getParentShadowRoot,
+	getShadowRoot,
+	isDocumentElement,
+	isInQuirksMode,
+} from "../dom.ts";
 import {toASCIILowercase} from "../text.ts";
-import {getAttributeList, getLocalName} from "../tree.ts";
+import {getAttributeList, getLocalName, getRoot} from "../tree.ts";
 
 export function getComplex(rule: ParsedCSSRule): CompiledComplex {
 	return rule.selector[0];
@@ -589,7 +596,7 @@ export function getCandidateRules(
 	treesNamed = false,
 ): CandidateRules {
 	const subject = (element ?? host)!;
-	const quirks = subject.ownerDocument?.compatMode === "BackCompat";
+	const quirks = isInQuirksMode(subject as unknown as DOMNode);
 	const index = getRuleIndex(cascade, quirks);
 	const sources: RuleSource[] = [
 		{
@@ -631,13 +638,9 @@ export function getCandidateRules(
 		};
 		if (element !== null) {
 			// The host's shadow root is the element's root.
-			add(element.getRootNode(), "own", host && "host");
+			add(getRoot(element), "own", host && "host");
 			add(getShadowRoot(element), "host", null);
-			add(
-				element.parentElement && getShadowRoot(element.parentElement),
-				"slotted",
-				null,
-			);
+			add(getParentShadowRoot(element), "slotted", null);
 		} else {
 			add(getShadowRoot(host!), null, "host");
 		}
