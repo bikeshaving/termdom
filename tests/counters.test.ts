@@ -548,3 +548,35 @@ test("a host whose counted children its shadow tree does not show stops counting
 		),
 	).toEqual(["1. a", "s", "2. b"]);
 });
+
+test("removing a last child recounts what follows its parent's ::after", async () => {
+	const css =
+		".n { counter-increment: n } p::after { content: \"after\" } " +
+		"div::after { content: counter(n) }";
+	expect(
+		await render(
+			css,
+			"<div><p class=\"n\"><b id=\"last\" class=\"n\"></b></p></div>",
+			(document) => document.getElementById("last").remove(),
+		),
+	).toEqual(["after", "1"]);
+});
+
+test("a counter's reader is recounted each time it moves", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>.set { counter-reset: n 5 } " +
+		"#read::after { content: \"n=\" counter(n) }</style>";
+	document.body.innerHTML =
+		"<p class=\"set\" id=\"set\"></p>" + "<p id=\"read\"></p>";
+	const texts = [];
+	for (const id of ["set", "read", "set", "read"]) {
+		document.body.append(document.getElementById(id)!);
+		await nextFrame(dom);
+		texts.push(/n=\d/.exec(terminal.getScreenContents())![0]);
+	}
+	dom.dispose();
+	expect(texts).toEqual(["n=0", "n=5", "n=0", "n=5"]);
+});

@@ -11588,8 +11588,12 @@ function applyRestyles(layout: Layout): void {
 				: getPlacementKind(layoutNode.style);
 			const nowKind = getElementPlacementKind(element);
 			// A box that joins a run is measured by the run, which no node
-			// left from its block-level box is part of.
-			if (wasKind !== "inline" && nowKind === "inline") {
+			// left from its block-level box is part of. With display: contents it
+			// has no box at all.
+			if (
+				layoutNode !== undefined &&
+				(nowKind === "inline" || nowKind === "contents")
+			) {
 				dropLayoutNode(layout, element);
 			}
 			// What its parent holds decides whether the parent measures its
@@ -11647,9 +11651,12 @@ function getPlacementKind(
 // run has no node to hold one.
 function getElementPlacementKind(
 	element: Element,
-): "none" | "inline" | "out of flow" | "float" | "block" {
+): "none" | "contents" | "inline" | "out of flow" | "float" | "block" {
 	if (getLayoutDisplay(element) === "none") {
 		return "none";
+	}
+	if (isDisplayContents(element)) {
+		return "contents";
 	}
 	return isInlineLevel(element)
 		? "inline"

@@ -7523,16 +7523,19 @@ function keepReturningStyles(
 			markStale(cascade, each);
 			attachPseudoElementsToElement(cascade, each);
 		} else {
+			if (counted) {
+				forgetElementCounts(cascade, each);
+				noteRestyledCounters(cascade, each);
+			}
 			if (pseudoElementCount(each) > 0) {
 				attachPseudoElementsToElement(cascade, each);
+				// What it reads is only known once the whole batch is in.
+				if (counted && cascade.counterUsers.has(each)) {
+					cascade.staleCounterUsers.add(each);
+				}
 			}
 			if (root !== null) {
 				(cascade.returnedRoots ??= new Set()).add(root);
-			}
-			if (counted) {
-				cascade.counterSets.delete(each);
-				cascade.counterEnds.delete(each);
-				noteRestyledCounters(cascade, each);
 			}
 		}
 		if (root !== null) {
@@ -10402,8 +10405,7 @@ function noteShadowHost(cascade: Cascade, host: Element): void {
 		return;
 	}
 	for (const each of held) {
-		cascade.counterSets.delete(each);
-		cascade.counterEnds.delete(each);
+		forgetElementCounts(cascade, each);
 	}
 }
 
@@ -10451,14 +10453,29 @@ function noteCounterChange(cascade: Cascade, element: Element): void {
 		forgetCountsFrom(cascade, flatParentElement(element), element, names);
 	} else {
 		for (const each of under) {
-			cascade.counterSets.delete(each);
-			cascade.counterEnds.delete(each);
+			forgetElementCounts(cascade, each);
 		}
 	}
 	if (after === null) {
 		cascade.counterKeys.delete(element);
 	} else {
 		cascade.counterKeys.set(element, after);
+	}
+}
+
+// Forgets the counts at an element and at its pseudo-elements.
+function forgetElementCounts(cascade: Cascade, element: Element): void {
+	cascade.counterSets.delete(element);
+	cascade.counterEnds.delete(element);
+	if (pseudoElementCount(element) === 0) {
+		return;
+	}
+	for (const name of ["::marker", "::before", "::after"]) {
+		const pseudo = pseudoElement<Element>(element, name);
+		if (pseudo !== null) {
+			cascade.counterSets.delete(pseudo);
+			cascade.counterEnds.delete(pseudo);
+		}
 	}
 }
 
@@ -10507,7 +10524,7 @@ const FORGOTTEN_TAILS = 8;
 
 /**
  * Forgets the counts affected by a change at `child` in the flat children of
- * `parent`, or after the last child if null. That is everything from there on
+ * `parent`, or after its last child if null. That is everything from there on
  * in tree order, plus the end counts of each ancestor. Counts before it don't
  * depend on it. A reversed list numbers from its item count, so a change in
  * one starts at the list. Content is read again if it reads a counter in
@@ -10545,6 +10562,7 @@ function forgetCountsFrom(
 		return;
 	}
 	let siblings = flatElementChildren(parent);
+	child ??= pseudoElement(parent, "::after");
 	let index = child === null ? siblings.length : siblings.indexOf(child);
 	if (index === -1) {
 		noteStaleCounterNames(cascade, names);
@@ -14324,8 +14342,7 @@ function markStale(
 	}
 	forgetLastRead(element);
 	cascade.hasResults = null;
-	cascade.counterSets.delete(element);
-	cascade.counterEnds.delete(element);
+	forgetElementCounts(cascade, element);
 	cascade.listNumberings.delete(element);
 	const parent = getParentElement(element);
 	if (parent) {
@@ -14396,8 +14413,7 @@ function dropStyle(
 		}
 	}
 	dropPseudoStyles(cascade, element);
-	cascade.counterSets.delete(element);
-	cascade.counterEnds.delete(element);
+	forgetElementCounts(cascade, element);
 	cascade.listNumberings.delete(element);
 	const parent = getParentElement(element);
 	if (parent) {
