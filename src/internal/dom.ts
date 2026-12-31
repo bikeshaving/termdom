@@ -29983,11 +29983,31 @@ export function syncFormControls(document: globalThis.Document): void {
 	if (attached === undefined) {
 		return;
 	}
+	const controls: Element[] = [];
 	for (const root of _(attached).extra.cascade.shadowRoots) {
 		if (isUAShadowTree(root) && root.host.isConnected) {
-			syncUAShadowTree(root.host as unknown as Element);
+			const control = root.host as unknown as Element;
+			_(control).syncUAShadowTree?.();
+			controls.push(control);
 		}
 	}
+	if (controls.length === 0) {
+		return;
+	}
+	reportAsOneChange(attached, () => {
+		// A form's state is read from all its controls, so it is read once,
+		// after them.
+		const owners = new Set<Element>();
+		for (const control of controls) {
+			reportControlStates(control);
+			for (const owner of getValidityOwners(control)) {
+				owners.add(owner);
+			}
+		}
+		for (const owner of owners) {
+			reportControlStates(owner);
+		}
+	});
 }
 
 /**
@@ -30006,7 +30026,7 @@ export function checkFormControls(document: globalThis.Document): void {
 			continue;
 		}
 		const before = root.innerHTML;
-		syncUAShadowTree(root.host as unknown as Element);
+		_(root.host as unknown as Element).syncUAShadowTree?.();
 		if (root.innerHTML !== before) {
 			const host = root.host;
 			stale.push(`${host.localName}${host.id ? `#${host.id}` : ""}`);

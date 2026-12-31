@@ -77,6 +77,7 @@ import type {Gradient} from "./gradients.ts";
 import {
 	applyTextTransform,
 	type Box,
+	type ClipRect,
 	collectStackingLayers,
 	type Display,
 	forEachSelectionSpan,
@@ -1165,6 +1166,7 @@ function renderContextLayers(
 		return;
 	}
 	const contextClip = ctx.clipRect;
+	const clips = new Map<Element, ClipRect | null>();
 	// A context in fixed space was entered with the scroll cancelled.
 	const fixedRoot = painter.layout.isInFixedSpace(root);
 	const paintMember = (element: Element) => {
@@ -1197,6 +1199,8 @@ function renderContextLayers(
 				element,
 				root,
 				contextClip,
+				false,
+				clips,
 			);
 			if (context) {
 				renderStackingContext(painter, element, ctx, layers);
