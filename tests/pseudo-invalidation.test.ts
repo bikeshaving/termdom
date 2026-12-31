@@ -347,3 +347,64 @@ test("an element moved into a frame before layout gets no ::before of the outer 
 	expect(beforeText(moved)).toBe(null);
 	termdom.dispose();
 });
+
+for (const [name, css, before, after, around] of [
+	[
+		"turns from a table to inline",
+		".a::after { content: '>>'; display: table } .b::after { content: 't' }",
+		"a",
+		"a b",
+		["", ""],
+	],
+	[
+		"gets text in a block that had none",
+		".a::after { content: ''; display: block } .b::after { content: 'x' }",
+		"a",
+		"a b",
+		["<div>q", "r</div>"],
+	],
+] as const) {
+	test(`generated content that ${name} is laid out again`, async () => {
+		const open = (className: string): TermDOM => {
+			const dom = new TermDOM({
+				transport: new MockProcess({cols: 20, rows: 8}).transport,
+			});
+			dom.document.head.innerHTML = `<style>${css}</style>`;
+			dom.document.body.innerHTML = `${around[0]}<b class="${className}"></b>${around[1]}`;
+			return dom;
+		};
+		const boxes = (dom: TermDOM): string[] =>
+			[...dom.document.querySelectorAll("html, b")].map((element) => {
+				const {x, y, width, height} = element.getBoundingClientRect();
+				return [x, y, width, height].join();
+			});
+		const dom = open(before);
+		await nextFrame(dom);
+		dom.document.querySelector("b")!.className = after;
+		await nextFrame(dom);
+		const fresh = open(after);
+		await nextFrame(fresh);
+		expect(boxes(dom)).toEqual(boxes(fresh));
+		dom.dispose();
+		fresh.dispose();
+	});
+}
+
+test("hiding an element repaints its generated content on other rows", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>.a::before { content: '>>'; position: absolute; top: 0; right: 0 }" +
+		".hide { visibility: hidden }</style>";
+	document.body.innerHTML = "<p>x</p><p>y</p><p>z</p><p class=a>w</p>";
+	await nextFrame(dom);
+	const top = (): string =>
+		(terminal as any).terminal.buffer.active.getLine(0).translateToString(true);
+	expect(top()).toContain(">>");
+	document.querySelector(".a")!.classList.add("hide");
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(top()).not.toContain(">>");
+	dom.dispose();
+});

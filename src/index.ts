@@ -47,7 +47,6 @@ import {
 	runScrollSteps,
 	scrollDocument,
 	setDocumentVisible,
-	syncFormControls,
 	syncMediaQueries,
 	takeRowShift,
 	traverseHistory,
@@ -2263,7 +2262,6 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	if (import.meta.litest) {
 		checkFormControls(termDOM.document);
 	}
-	syncFormControls(termDOM.document);
 	applyMutations(termDOM.document);
 	runFocusFixup(termDOM.document);
 
