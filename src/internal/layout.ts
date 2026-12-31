@@ -11792,6 +11792,8 @@ function invalidateLineHolder(layout: Layout, inline: Element): void {
 		holder = getBoxParentElement(holder);
 	}
 	if (holder !== null) {
+		// A split inline draws no outline or border of its own.
+		layout.repaint(holder);
 		invalidateBoxDerivation(layout, holder);
 		const parent = getBoxParentElement(holder);
 		if (parent !== null) {

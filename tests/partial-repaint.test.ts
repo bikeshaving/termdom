@@ -691,3 +691,22 @@ test("a scrolled page emptied to one row fills the screen again", async () => {
 	expect(colors).toEqual(new Array(6).fill(0x000080));
 	dom.dispose();
 });
+
+test("an outline goes with the line a block splits", async () => {
+	const {terminal, dom} =
+		await openRows("<div>hi <b style='outline: 1px solid red'>one</b></div>");
+	const underlined = (): boolean => {
+		const buffer = terminal.terminal.buffer.active;
+		return buffer.getLine(buffer.viewportY)!.getCell(4)!.isUnderline() !== 0;
+	};
+	expect(underlined()).toBe(true);
+	const block = dom.document.createElement("div");
+	block.textContent = "two";
+	dom.document.querySelector("b")!.append(block);
+	await nextFrame(dom);
+	expect(underlined()).toBe(false);
+	block.remove();
+	await nextFrame(dom);
+	expect(underlined()).toBe(true);
+	dom.dispose();
+});
