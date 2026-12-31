@@ -1470,6 +1470,29 @@ test("a margin over a border follows the box beside it, in a shadow tree too", a
 	dom.dispose();
 });
 
+test("the row padding gets back is not the content's to fill", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	const button = (display: string): string =>
+		`<a style="display: ${display}; padding: 7px; border: 1px solid">Go</a>`;
+	const heights = (html: string): number[] => {
+		document.body.innerHTML = html;
+		return [...document.querySelectorAll<HTMLElement>("section, a")]
+			.map((element) => element.offsetHeight);
+	};
+	const inside = (style: string, display: string): number[] =>
+		heights(`<section style="${style}">${button(display)}</section>`);
+	// A button's own height, and not a row more.
+	expect(inside("display: flex", "inline-flex")).toEqual([48, 48]);
+	for (const display of ["flex", "inline-flex", "block"]) {
+		expect(inside("display: flex; padding: 8px", display)).toEqual([64, 48]);
+		expect(inside("display: grid; padding: 8px", display)).toEqual([64, 48]);
+	}
+	expect(inside("display: flex; padding: 8px; height: 80px", "flex"))
+		.toEqual([80, 64]);
+	dom.dispose();
+});
+
 test("a box taller than a row gets back the row its padding rounds away", () => {
 	const {dom} = make(EIGHT_BY_SIXTEEN);
 	const {document} = dom;
