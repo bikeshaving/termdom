@@ -3008,8 +3008,9 @@ export function beginFrame(
 	);
 	const scrolling =
 		delta !== 0 &&
-		Math.abs(delta) < framebuffer.rowCount &&
-		bandEnd > viewportTop &&
+		// A shift of every row keeps none, and terminals refuse to scroll a
+		// region of one.
+		Math.abs(delta) < bandEnd - viewportTop &&
 		framebuffer.prev !== null &&
 		// A rigid transform only makes sense between grids of one width.
 		framebuffer.prev.cols === cols &&

@@ -580,3 +580,114 @@ test("a wide character replaced by a narrow one leaves no color", async () => {
 	expect(line.getCell(1)!.getBgColor()).toBe(-1);
 	dom.dispose();
 });
+
+test("a new page background fills the screen beside another change", async () => {
+	const cases: Array<[html: string, change: (document: Document) => void]> = [
+		[
+			"<canvas width=5 height=2></canvas><p>x</p>",
+			(document) => {
+				document.querySelector("canvas")!.width = 8;
+				document.body.style.background = "red";
+			},
+		],
+		[
+			"<style>body.on::before { content: 'hi' } body.on { background: red }" +
+				"</style><p>x</p>",
+			(document) => {
+				document.body.className = "on";
+			},
+		],
+		[
+			"<style>html.on::before { content: 'hi' } html.on { background: red }" +
+			"</style><p>x</p>",
+			(document) => {
+				document.documentElement.className = "on";
+			},
+		],
+		[
+			"<style>body { background: red } #a.on::before { content: 'hi' }" +
+			"</style><div id=a></div>",
+			(document) => {
+				document.getElementById("a")!.className = "on";
+			},
+		],
+		[
+			"<style>body { background: red }</style><div id=a></div>",
+			(document) => {
+				document.getElementById("a")!.textContent = "hi";
+			},
+		],
+	];
+	for (const [html, change] of cases) {
+		const {terminal, dom} = await openRows(html);
+		const read = (): number[] => {
+			const buffer = terminal.terminal.buffer.active;
+			return Array.from({length: 6}, (_, at) =>
+				buffer.getLine(buffer.viewportY + at)!.getCell(15)!.getBgColor());
+		};
+		const before = read();
+		change(dom.document);
+		await nextFrame(dom);
+		expect(new Set(read()).size).toBe(1);
+		expect(read()).not.toEqual(before);
+		dom.dispose();
+	}
+});
+
+test("a fullscreen page scrolls to its end and no further", async () => {
+	const {terminal, dom, row} = await openRows(LINES);
+	await dom.document.documentElement.requestFullscreen();
+	await nextFrame(dom);
+	const lines = dom.document.querySelectorAll("p");
+	lines[19].scrollIntoView();
+	await nextFrame(dom);
+	expect(dom.window.scrollY).toBe(14);
+	expect([row(0), row(5)]).toEqual(["line 14", "line 19"]);
+	for (let at = 10; at < 20; at++) {
+		lines[at].remove();
+	}
+	await nextFrame(dom);
+	expect([row(0), row(5)]).toEqual(["line 4", "line 9"]);
+	(terminal.stdin as unknown as {emit(e: string, d: Buffer): void}).emit(
+		"data",
+		Buffer.from("\x1b[<64;1;1M"),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	await nextFrame(dom);
+	expect(row(0)).toBe("line 1");
+	dom.dispose();
+});
+
+test("an inline box does not scroll", async () => {
+	const {dom, row} = await openRows(
+		"<p>top</p><span style='overflow: auto; height: 2em'>" +
+			"<p>one</p><p>two</p><p>three</p></span>",
+	);
+	const span = dom.document.querySelector("span")!;
+	span.scrollTop = 2;
+	await nextFrame(dom);
+	expect(span.scrollTop).toBe(0);
+	expect([row(0), row(1), row(2), row(3)]).toEqual([
+		"top",
+		"one",
+		"two",
+		"three",
+	]);
+	dom.dispose();
+});
+
+test("a scrolled page emptied to one row fills the screen again", async () => {
+	const {terminal, dom} = await openRows(
+		"<style>html { background: navy } body::before { content: 'hi' }" +
+			`</style>${LINES}`,
+	);
+	dom.window.scrollTo(0, 2);
+	await nextFrame(dom);
+	dom.document.body.textContent = "";
+	await nextFrame(dom);
+	const buffer = terminal.terminal.buffer.active;
+	const colors = Array.from({length: 6}, (_, at) =>
+		buffer.getLine(buffer.viewportY + at)!.getCell(10)!.getBgColor());
+	expect(colors).toEqual(new Array(6).fill(0x000080));
+	dom.dispose();
+});
