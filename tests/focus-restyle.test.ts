@@ -349,7 +349,7 @@ function restyleRecorder(
 	};
 }
 
-test("a focus move restyles the two chains, not the document", async () => {
+test("a focus move restyles what a rule tests, not the chains", async () => {
 	const items = Array.from({length: 60}, (_, i) =>
 		`<div class=item id=item${i}><button class=r id=r${i}>${i}</button>` +
 			"<span class=icon>i</span></div>",
@@ -365,13 +365,12 @@ test("a focus move restyles the two chains, not the document", async () => {
 	const restyled = restyleRecorder(dom);
 	const first = document.getElementById("r10")!;
 	const second = document.getElementById("r40")!;
-	const chain = ["html", "body", "main"];
 	expect(await restyled(() => first.focus()))
-		.toEqual([...chain, "item10", "r10", "span"]);
+		.toEqual(["r10", "span"]);
 	expect(await restyled(() => second.focus()))
-		.toEqual([...chain, "item10", "r10", "span", "item40", "r40", "span"]);
+		.toEqual(["r10", "span", "r40", "span"]);
 	expect(await restyled(() => second.blur()))
-		.toEqual([...chain, "item40", "r40", "span"]);
+		.toEqual(["r40", "span"]);
 	dom.dispose();
 });
 
@@ -417,7 +416,7 @@ test("an :is() of alternatives requires none of their keys", async () => {
 	dom.dispose();
 });
 
-test("a focus move under a nested rule restyles the chains", async () => {
+test("a focus move under a nested rule restyles what it tests", async () => {
 	const items = Array.from({length: 40}, (_, i) =>
 		`<div class=row id=row${i}><button class=r id=r${i}>${i}</button>` +
 			"<span class=icon>i</span></div>",
@@ -426,11 +425,10 @@ test("a focus move under a nested rule restyles the chains", async () => {
 		html(NESTED_CSS, `<main class=list id=main>${items}</main>`),
 	);
 	const restyled = restyleRecorder(dom);
-	const chain = ["html", "body", "main"];
 	expect(await restyled(() => document.getElementById("r5")!.focus()))
-		.toEqual([...chain, "row5", "r5", "span"]);
+		.toEqual(["row5", "r5", "span"]);
 	expect(await restyled(() => document.getElementById("r5")!.blur()))
-		.toEqual([...chain, "row5", "r5", "span"]);
+		.toEqual(["row5", "r5", "span"]);
 	dom.dispose();
 });
 
@@ -584,7 +582,7 @@ test("state and attribute changes restyle what they reach", async () => {
 		await restyled(() => {
 			box.checked = true;
 		}),
-	).toEqual(["m7", "c7", "span"]);
+	).toEqual(["m7", "span"]);
 	await restyled(() => document.body.setAttribute("data-x", "1"));
 	expect(await restyled(() => document.body.setAttribute("data-x", "2")))
 		.toEqual(["body"]);
@@ -673,19 +671,18 @@ test("a keyless :focus rule follows the focus without the document", async () =>
 test("a keyless :focus rule restyles the focused subtree, not each ancestor's", async () => {
 	const {dom, document, terminal} = await mount(buildKeyless);
 	const restyled = restyleRecorder(dom);
-	const chain = ["html", "body", "main"];
 	expect(await restyled(() => document.getElementById("a")!.focus()))
-		.toEqual([...chain, "row", "a", "i", "lab", "lc"]);
+		.toEqual(["a", "i", "lab", "lc"]);
 	expect(await restyled(() => document.getElementById("b")!.focus()))
-		.toEqual([...chain, "row", "a", "i", "lab", "b", "lc"]);
+		.toEqual(["a", "i", "lab", "b", "lc"]);
 	expect(await restyled(() => document.getElementById("b")!.blur()))
-		.toEqual([...chain, "lab", "b", "lc"]);
+		.toEqual(["lab", "b", "lc"]);
 	// A press and the terminal's focus report, with nothing focused.
 	expect(
 		await restyled(() => {
 			void send(terminal, "\x1b[<0;30;8M\x1b[<0;30;8m");
 		}),
-	).toEqual(["html", "body"]);
+	).toEqual([]);
 	expect(
 		await restyled(() => {
 			(terminal.stdin as unknown as {simulateResponse(data: string): void})
