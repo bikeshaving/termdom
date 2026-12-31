@@ -174,11 +174,13 @@ import {
 	type Framebuffer,
 	invalidate,
 	requestFrame,
-	scrollSideways,
 	scrollTo,
 } from "./framebuffer.ts";
-import {isScriptedDocument, markScriptedDocument} from "./hints.ts";
-import {parseDimension} from "./hints.ts";
+import {
+	isScriptedDocument,
+	markScriptedDocument,
+	parseDimension,
+} from "./hints.ts";
 import {
 	getInterface,
 	getReflections,
@@ -30001,11 +30003,11 @@ export function scrollDocument(
 	cells: number,
 ): void {
 	const {scrollLeft, scrollTop} = view.framebuffer;
-	if (axis === "top") {
-		scrollTo(view.framebuffer, cells);
-	} else {
-		scrollSideways(view.framebuffer, cells);
-	}
+	scrollTo(
+		view.framebuffer,
+		axis === "top" ? cells : scrollTop,
+		axis === "left" ? cells : scrollLeft,
+	);
 	if (
 		view.framebuffer.scrollTop !== scrollTop ||
 		view.framebuffer.scrollLeft !== scrollLeft

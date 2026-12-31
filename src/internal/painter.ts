@@ -3,6 +3,7 @@ import {
 	readBackgroundImages,
 	renderBackgroundImage,
 } from "./backgrounds.ts";
+import {reduceMath} from "./cssmath.ts";
 import {
 	type Cascade,
 	declaredPseudoProperties,
@@ -14,6 +15,7 @@ import {
 	getComputedValue,
 	getDeclaredDisplay,
 	getFieldBackground,
+	getLengthContext,
 	getLineMargins,
 	getMarkerContent,
 	getPseudoStyleGroup,
@@ -25,7 +27,6 @@ import {
 	OPPOSITE_EDGE,
 	type PseudoStyleGroup,
 	resolveBorderSides,
-	resolveLength,
 	sharesBorderRow,
 	type StyleGroup,
 } from "./cssom.ts";
@@ -150,8 +151,8 @@ function getGradient(element: Element): Gradient | null {
 		? loadGradients().parseGradient(image)
 		: null;
 	return gradient &&
-		loadGradients().resolveGradientLengths(gradient, (length, unit, vertical) =>
-			resolveLength(element, length, unit, vertical),
+		loadGradients().resolveGradientLengths(gradient, (length, vertical) =>
+			reduceMath(length, getLengthContext(element, vertical)),
 		);
 }
 
@@ -403,7 +404,7 @@ function readPaintStyle(element: Element): PaintStyle {
 		display: getDeclaredDisplay(element),
 		undecorated:
 			isAtomicInline(getDeclaredDisplay(element) as Display) ||
-			/^(absolute|fixed)$/.test(getComputedValue(element, "position")),
+			["absolute", "fixed"].includes(getComputedValue(element, "position")),
 		visible: getComputedValue(element, "visibility") === "visible",
 		opacity: parseOpacity(getComputedValue(element, "opacity")),
 		fg,

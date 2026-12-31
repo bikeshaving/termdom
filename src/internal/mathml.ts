@@ -5,10 +5,16 @@
  * the block and inline engines place, and what the painter blits.
  */
 
+import {isLengthUnit} from "./cssmath.ts";
 import {getComputedValue, resolveLength} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import type {CellStyle} from "./framebuffer.ts";
-import {type ClusterWidths, graphemeSegmenter, TABLE_WIDTHS} from "./text.ts";
+import {
+	type ClusterWidths,
+	graphemeSegmenter,
+	TABLE_WIDTHS,
+	toASCIILowercase,
+} from "./text.ts";
 import {
 	getAttributeValue,
 	getClusterWidths,
@@ -1220,7 +1226,7 @@ function parseMathLength(
 	if (match[2] === "") {
 		return number;
 	}
-	if (!CSSValues.isLengthUnit(match[2])) {
+	if (!isLengthUnit(toASCIILowercase(match[2]))) {
 		return null;
 	}
 	const px = resolveLength(element, number, match[2], vertical);
@@ -1259,7 +1265,7 @@ function readSpace(element: Element, name: string, fallback: number): number {
 	if (match[2] === "" || match[2].toLowerCase() === "em") {
 		return number;
 	}
-	const px = CSSValues.isLengthUnit(match[2])
+	const px = isLengthUnit(toASCIILowercase(match[2]))
 		? resolveLength(element, number, match[2], false)
 		: null;
 	const font = CSSValues.getFontSize(

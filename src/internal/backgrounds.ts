@@ -7,7 +7,7 @@
  * each cell where it has any pixel. Text over an image takes the cell from
  * it, and stands on the average color of the pixels it covers.
  */
-import {getComputedValue, resolveLengths, toCellLength} from "./cssom.ts";
+import {getComputedValue, readCellLength} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {
 	type CellContext,
@@ -81,11 +81,7 @@ export function readBackgroundImages(
 	const origin = list("origin");
 	const clip = list("clip");
 	const toCells = (text: string, vertical: boolean): CSSValues.UnitValue =>
-		toCellLength(
-			CSSValues.parseSignedUnitValue(resolveLengths(element, text, vertical)),
-			vertical,
-			element,
-		);
+		readCellLength(element, text, vertical);
 	const images: BackgroundImage[] = [];
 	const layers = CSSValues.splitCommaList(value);
 	for (let index = 0; index < layers.length; index++) {

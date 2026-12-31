@@ -793,7 +793,7 @@ test("a media feature keeps a custom name's case, spaces a ratio, and sums a res
 	);
 	expect(media("(resolution: calc(6x / 2))")).toBe("(resolution: calc(3dppx))");
 	expect(media("(resolution: calc(1x + 1dpi))"))
-		.toBe("(resolution: calc(1x + 1dpi))");
+		.toBe("(resolution: calc(1.010417dppx))");
 	expect(media("\\{screen and (--\\(FOO: bar)"))
 		.toBe("\\{screen and (--\\(FOO: bar)");
 });

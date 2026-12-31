@@ -1,3 +1,4 @@
+import {toLinearLength} from "./cssmath.ts";
 import {
 	beginStyleReads,
 	createStyleReadLog,
@@ -27,10 +28,9 @@ import {
 	hasLayoutOrPaintContainment,
 	MAX_RESTYLED,
 	OUT_OF_FLOW,
+	readCellLength,
 	readStyleAgain,
 	replayStyleReads,
-	resolveLength,
-	resolveLengths,
 	settleBeforeLayout,
 	type StyleGroup,
 	toCellLength,
@@ -1087,8 +1087,6 @@ function readMinMax(
 
 const INSET_EDGES = ["left", "top", "right", "bottom"] as const;
 
-const LENGTH = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z]*|%)$/i;
-
 // The part of `translate` and `transform` that moves the box, which is the
 // part a grid of cells can draw. A rotation, scale or skew draws the box
 // as it is.
@@ -1151,33 +1149,17 @@ function addTranslation(
 	if (value === undefined) {
 		return;
 	}
-	const match = LENGTH.exec(value.trim());
-	if (match === null) {
-		const length = toCellLength(
-			CSSValues.parseSignedUnitValue(resolveLengths(element, value, vertical)),
-			vertical,
-			element,
-		);
-		const linear = typeof length === "number"
+	const length = readCellLength(element, value + unit, vertical);
+	const linear = length === null
+		? null
+		: typeof length === "number"
 			? {length, percent: 0}
-			: length?.math ? CSSValues.toLinearLength(length.math) : null;
-		if (linear !== null) {
-			translation[vertical ? "y" : "x"] += linear.length;
-			translation[vertical ? "yPercent" : "xPercent"] += linear.percent;
-		}
-		return;
-	}
-	const number = parseFloat(match[1]);
-	if (match[2] === "%") {
-		translation[vertical ? "yPercent" : "xPercent"] += number;
-		return;
-	}
-	const px = match[2] === "" && unit === ""
-		? number === 0 ? 0 : null
-		: resolveLength(element, number, match[2] || unit, vertical);
-	const cells = px === null ? null : toCellLength(px, vertical, element);
-	if (typeof cells === "number") {
-		translation[vertical ? "y" : "x"] += cells;
+			: length.math
+				? toLinearLength(length.math)
+				: {length: 0, percent: length.percentage};
+	if (linear !== null) {
+		translation[vertical ? "y" : "x"] += linear.length;
+		translation[vertical ? "yPercent" : "xPercent"] += linear.percent;
 	}
 }
 
@@ -9073,9 +9055,12 @@ export class Layout {
 	// a body that is inline, inline-block or display: contents, or was removed.
 	getPaintRoot(): Element {
 		const body = this.window.document.body as Element | null;
-		return body !== null && !/^(contents|inline)/.test(getDeclaredDisplay(body))
-			? body
-			: this.rootElement;
+		const display = body && getDeclaredDisplay(body);
+		return display === null ||
+			display === "contents" ||
+			display.startsWith("inline")
+			? this.rootElement
+			: body!;
 	}
 
 	/** A document point in the space the element's boxes are laid out in. */
@@ -13149,16 +13134,14 @@ function getInsetClipRect(layout: Layout, element: Element): ClipRect | null {
 	if (rect === null) {
 		return null;
 	}
-	const parts = value.slice(6, -1).split(/\bround\b/)[0].trim().split(/\s+/);
+	const words = CSSValues.splitComponents(value.slice("inset(".length, -1));
+	const round = words.indexOf("round");
+	const parts = round === -1 ? words : words.slice(0, round);
 	if (parts.length < 1 || parts.length > 4) {
 		return null;
 	}
 	const edge = (index: number, vertical: boolean): number => {
-		const parsed = toCellLength(
-			CSSValues.parseSignedUnitValue(parts[index]),
-			vertical,
-			element,
-		);
+		const parsed = readCellLength(element, parts[index], vertical);
 		return typeof parsed === "number"
 			? parsed
 			: parsed === null
@@ -13187,22 +13170,16 @@ function getClipRect(layout: Layout, element: Element): ClipRect | null {
 		return null;
 	}
 	const rect = layout.getRect(element);
-	const parts = value.slice(5, -1).trim().split(/\s*,\s*|\s+/);
+	// The oldest pages wrote it without commas.
+	const written = value.slice("rect(".length, -1);
+	const parts = written.includes(",")
+		? CSSValues.splitCommaList(written)
+		: CSSValues.splitComponents(written);
 	if (rect === null || parts.length !== 4) {
 		return null;
 	}
 	const edge = (part: string, vertical: boolean, auto: number): number => {
-		const match = /^(-?\d*\.?\d+)([a-z]*)$/i.exec(part);
-		if (part === "auto" || match === null) {
-			return auto;
-		}
-		const px = resolveLength(
-			element,
-			parseFloat(match[1]),
-			match[2] || "px",
-			vertical,
-		);
-		const cells = px === null ? null : toCellLength(px, vertical, element);
+		const cells = readCellLength(element, part, vertical);
 		return typeof cells === "number" ? cells : auto;
 	};
 	return {
