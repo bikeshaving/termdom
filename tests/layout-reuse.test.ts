@@ -107,6 +107,21 @@ test("a centered box at a half cell stays where it is as its text changes", asyn
 	dom.dispose();
 });
 
+test("the root closes up when the body leaves the flow", async () => {
+	for (const style of ["position:absolute", "position:fixed;top:1lh"]) {
+		const changed = await open("one");
+		readBoxes(changed);
+		changed.document.body.setAttribute("style", style);
+		const fresh = await open("one");
+		fresh.document.body.setAttribute("style", style);
+		for (const {document} of [changed, fresh]) {
+			expect(document.documentElement.getBoundingClientRect().height).toBe(0);
+		}
+		changed.dispose();
+		fresh.dispose();
+	}
+});
+
 test("absolute boxes in a grid follow it as what is beside them changes", async () => {
 	const grid = (style: string) =>
 		"<main style=\"display:grid;position:relative;" +
