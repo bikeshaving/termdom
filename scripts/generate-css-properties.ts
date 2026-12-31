@@ -110,13 +110,15 @@ for (const name of directLonghands.keys()) {
 }
 
 /**
- * Shorthands whose longhand order the property index states from an older
- * level of the spec. CSS UI 4 writes `outline` as `<'outline-color'> ||
+ * Shorthands whose longhands the property index states from an older level
+ * of the spec. CSS UI 4 writes `outline` as `<'outline-color'> ||
  * <'outline-style'> || <'outline-width'>`, and a shorthand serializes in the
  * order its grammar names its components.
  */
 const grammarOrder: Record<string, string[]> = {
 	outline: ["outline-color", "outline-style", "outline-width"],
+	// The gaps are no longer the shorthand's to reset (css-grid-2 §7.8).
+	grid: shorthands.grid.filter((name) => !name.endsWith("-gap")),
 };
 for (const [shorthand, order] of Object.entries(grammarOrder)) {
 	shorthands[shorthand] = order;

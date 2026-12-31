@@ -2267,31 +2267,34 @@ function expandGridTemplate(value: string): Record<string, string> {
 
 	const strings: string[] = [];
 	const rowTracks: string[] = [];
-	let pendingNames: string[] = [];
-	let sawString = false;
+	// The names of the line between two rows, which both can state.
+	let names: string[] = [];
+	let size: string | null = null;
+	const endRow = (): void => {
+		// A row with no size is `auto`, written out so the track list stays
+		// positional.
+		if (strings.length > 0) {
+			rowTracks.push(size ?? "auto");
+		}
+		if (names.length > 0) {
+			rowTracks.push(`[${names.join(" ")}]`);
+		}
+		names = [];
+		size = null;
+	};
 	for (const component of splitGridComponents(rowsText)) {
 		if (component.startsWith("[")) {
-			pendingNames.push(component);
-			continue;
-		}
-		if (component.startsWith('"') || component.startsWith("'")) {
-			// A row's own track size follows its string. A row with none is
-			// `auto`, written out so the track list stays positional.
-			if (sawString && rowTracks.length < strings.length) {
-				rowTracks.push("auto");
-			}
+			names.push(
+				...component.slice(1, -1).split(WHITESPACE_RUN).filter(Boolean),
+			);
+		} else if (component.startsWith('"') || component.startsWith("'")) {
+			endRow();
 			strings.push(component);
-			rowTracks.push(...pendingNames);
-			pendingNames = [];
-			sawString = true;
-			continue;
+		} else {
+			size = component;
 		}
-		rowTracks.push(component);
 	}
-	if (sawString && rowTracks.length < strings.length) {
-		rowTracks.push("auto");
-	}
-	rowTracks.push(...pendingNames);
+	endRow();
 
 	return {
 		"grid-template-rows": rowTracks.length > 0 ? rowTracks.join(" ") : "none",

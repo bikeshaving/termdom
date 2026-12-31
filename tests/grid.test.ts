@@ -854,6 +854,24 @@ test("the gap shorthand states the row gap first", async () => {
 	expect(items()[2].top).toBe(2);
 });
 
+test("the grid shorthand leaves the gaps as they were", async () => {
+	const {item} = await render(
+		grid("gap: 1px 2px; grid: 1px 1px / 5px 5px", "<i>a</i><i>b</i><i>c</i>"),
+	);
+	expect(item(1).left).toBe(7);
+	expect(item(2).top).toBe(2);
+});
+
+test("a named line keeps the size of the row beside it", async () => {
+	const {resolved} = await render(
+		grid(
+			"grid-template: [top] \"a\" [end] [mid] \"b\" 3px \"c\" [last] / 5px",
+			"<i style=\"grid-area:a\">a</i><i style=\"grid-area:c\">c</i>",
+		),
+	);
+	expect(resolved("grid-template-rows")).toBe("1px 3px 1px");
+});
+
 test("the legacy grid-gap shorthand declares the same gaps", async () => {
 	const {items} = await render(
 		grid(
