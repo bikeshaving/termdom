@@ -4791,6 +4791,11 @@ export function supportsDeclaration(name: string, value: string): boolean {
 	return text !== "" && isValidDeclaration(property, text);
 }
 
+/** Whether a value has var() or env() to replace before its grammar reads it. */
+export function holdsVariables(value: string): boolean {
+	return value.includes("var(") || value.includes("env(");
+}
+
 // A shorthand whose value holds var() cannot be split until its variables
 // are known, so each longhand holds the whole value until then, the
 // pending-substitution value of css-variables-1. The marker starts with a
@@ -4845,7 +4850,7 @@ function readShorthandValue(
 			longhands.map((longhand) => [longhand, toASCIILowercase(value)]),
 		);
 	}
-	if (value.includes("var(")) {
+	if (holdsVariables(value)) {
 		const pending = `${PENDING_MARK}${property}${PENDING_MARK}${value}`;
 		return Object.fromEntries(longhands.map((longhand) => [longhand, pending]));
 	}
@@ -5054,6 +5059,11 @@ export function serializeShorthandValue(
 		}
 		const spelled = stated.map(at).filter((value) => value !== "normal");
 		return spelled.length > 0 ? spelled.join(" ") : "normal";
+	}
+
+	// All three, since `flex: 1` states another basis than the initial one.
+	if (shorthand === "flex") {
+		return values.join(" ");
 	}
 
 	switch (SHORTHAND_SHAPES.get(shorthand)) {

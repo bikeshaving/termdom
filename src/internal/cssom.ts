@@ -4316,7 +4316,11 @@ function substituteCustomProperty(
 	return substituted || CSSValues.EMPTY_CUSTOM_VALUE;
 }
 
-// Substitutes the var() references in a value. Returns null if the value is
+// What env() names: how far a device's notch or rounded corners reach into
+// each side of the screen, which a terminal has none of (css-env-1 §2.1).
+const ENVIRONMENT_VARIABLE = /^safe-area-(?:max-)?inset-(?:top|right|bottom|left)$/;
+
+// Substitutes the var() and env() references in a value. Returns null if the value is
 // invalid at computed-value time, because a reference has no value and no
 // fallback, or the result is too long. Each custom property is read as its
 // element's computed value, which is substituted once and memoized, so a
@@ -4325,14 +4329,14 @@ function substituteVar(
 	declarationSlots: Slots<StyleDeclaration>,
 	value: string,
 ): string | null {
-	if (!value.includes("var(")) {
+	if (!CSSValues.holdsVariables(value)) {
 		return value;
 	}
 
 	let out = "";
 	let i = 0;
 	while (i < value.length) {
-		const start = value.indexOf("var(", i);
+		const start = indexOfVariable(value, i);
 		if (start === -1) {
 			out += value.slice(i);
 			break;
@@ -4358,7 +4362,9 @@ function substituteVar(
 			: inner.slice(commaIndex + 1).trim();
 
 		let resolved: string | null = null;
-		if (name.startsWith("--")) {
+		if (value[start] === "e") {
+			resolved = ENVIRONMENT_VARIABLE.test(name) ? "0px" : null;
+		} else if (name.startsWith("--")) {
 			const at = substitutingProperties.findIndex((entry) =>
 				entry.declarationSlots === declarationSlots && entry.name === name);
 			if (at === -1) {
@@ -4383,6 +4389,14 @@ function substituteVar(
 		i = j;
 	}
 	return out.length > MAX_SUBSTITUTED_LENGTH ? null : out;
+}
+
+function indexOfVariable(value: string, from: number): number {
+	const custom = value.indexOf("var(", from);
+	const environment = value.indexOf("env(", from);
+	return custom === -1 || (environment !== -1 && environment < custom)
+		? environment
+		: custom;
 }
 
 /**
@@ -4536,7 +4550,7 @@ function resolveCascadedValue(
 	// into another property, they are serialized again by that property's
 	// grammar.
 	let value = raw;
-	if (raw.includes("var(")) {
+	if (CSSValues.holdsVariables(raw)) {
 		if (property.startsWith("--")) {
 			value = substituteCustomProperty(declarationSlots, property, raw);
 		} else {
@@ -4585,7 +4599,7 @@ function resolvePendingValue(
 	if (
 		substituted === null ||
 		substituted.trim() === "" ||
-		substituted.includes("var(")
+		CSSValues.holdsVariables(substituted)
 	) {
 		return "";
 	}
@@ -11023,7 +11037,7 @@ function readPseudoDeclared(
 	property: string,
 ): string | undefined {
 	const value = declared[property];
-	return value?.includes("var(")
+	return value !== undefined && CSSValues.holdsVariables(value)
 		? _(getPseudoDeclaration(cascade, element, type)).computedValue(property)
 		: value;
 }
