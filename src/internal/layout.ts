@@ -4219,7 +4219,11 @@ function invalidateNode(
 				// changed wholesale (attachShadow on a host already rendering
 				// its light children), and stale children keep painting.
 				// Survivors reattach through the re-add sweep. The rest stay
-				// tracked but detached.
+				// tracked but detached. A run of generated content has no node
+				// for the sweep to add, so the container places it.
+				if (layoutNode.children.length > 0) {
+					layout.dirtyRunContainers.add(node as Element);
+				}
 				while (layoutNode.children.length > 0) {
 					const childLayoutNode = layoutNode.children[0];
 					layoutNode.removeChild(childLayoutNode);
@@ -7545,15 +7549,11 @@ function getInlineContainingArea(
 			top: origin.y - nodeOrigin.y + box.borderTopWidth,
 			width: Math.max(
 				0,
-				getComputedWidth(blockNode) -
-					box.borderLeftWidth -
-					box.borderRightWidth,
+				blockNode.result.width - box.borderLeftWidth - box.borderRightWidth,
 			),
 			height: Math.max(
 				0,
-				getComputedHeight(blockNode) -
-					box.borderTopWidth -
-					box.borderBottomWidth,
+				blockNode.result.height - box.borderTopWidth - box.borderBottomWidth,
 			),
 		};
 	}
@@ -8309,19 +8309,24 @@ export class Layout {
 		this.touched = new Set<Node>();
 		invalidateStaleMeasures(this, synced);
 
-		const early = this.hungEarly;
-		this.hungEarly = null;
-		for (const element of early ?? []) {
-			if (this.nodeMap.has(element)) {
-				addNode(this, element);
-			}
-		}
-		this.hungEarly = null;
-
 		// The boxes added above may have joined a box's own formatting
 		// context, whose box is measured again in the runs around it.
 		flushStaleHosts(this);
 		syncDirtyRuns(this);
+
+		// Syncing the runs builds the last of the containing blocks.
+		const early = this.hungEarly;
+		if (early !== null) {
+			this.hungEarly = null;
+			for (const element of early) {
+				if (this.nodeMap.has(element)) {
+					addNode(this, element);
+				}
+			}
+			flushStaleHosts(this);
+			syncDirtyRuns(this);
+			this.hungEarly = null;
+		}
 		this.added = null;
 
 		// A clean root means the previous layout is still exact. Recomputing
@@ -8563,14 +8568,22 @@ export class Layout {
 	// skipping one the element cannot see from its own tree (a slotted
 	// node's ancestors inside the shadow tree). A fixed box no ancestor
 	// contains has viewport offsets and so no offsetParent, and a fixed
-	// ancestor the element cannot see ends the walk with null.
+	// ancestor the element cannot see ends the walk with null. An element
+	// with no box has none, which is how scripts tell that it is hidden.
 	offsetParent(element: Element): Element | null {
 		if (!element.isConnected || !isInFlatTree(element)) {
 			return null;
 		}
 		const document = this.window.document;
 		const body = document.body ?? null;
-		if (element === body || element === document.documentElement) {
+		const display = getLayoutDisplay(element);
+		if (
+			element === body ||
+			element === document.documentElement ||
+			display === "none" ||
+			display === "contents" ||
+			isHiddenByAncestor(this, element)
+		) {
 			return null;
 		}
 		if (
@@ -11448,10 +11461,15 @@ function applyRestyles(layout: Layout): void {
 				}
 			}
 			const layoutNode = layout.nodeMap.get(element);
+			// A box that starts or stops being positioned starts or stops
+			// containing its absolute descendants. An inline had no node to
+			// hang them from.
 			if (
-				layoutNode !== undefined &&
-				layoutNode.style.containsPositioned !==
-					establishesFixedContainingBlock(element)
+				layoutNode === undefined
+					? !isInlineLevel(element) && getPosition(element) !== "static"
+					: layoutNode.style.positionType !== getPosition(element) ||
+						layoutNode.style.containsPositioned !==
+							establishesFixedContainingBlock(element)
 			) {
 				invalidateOutOfFlowDescendants(layout, element);
 			}
@@ -11462,14 +11480,6 @@ function applyRestyles(layout: Layout): void {
 				pseudoElementCount(element) === 0
 					? probeLayoutStyle(element)
 					: null;
-			// A box that starts or stops being positioned starts or stops
-			// containing its absolute descendants.
-			if (
-				probe !== null &&
-				probe.style.positionType !== layoutNode!.style.positionType
-			) {
-				invalidateOutOfFlowDescendants(layout, element);
-			}
 			if (probe !== null) {
 				// A restyle that left every property layout reads as it was (a
 				// color, a decoration) changes no box and no measurement, and
@@ -13655,7 +13665,7 @@ function measureScrollExtent(
 	element: Element,
 ): {width: number | null; height: number} | null {
 	const layoutNode = layout.nodeMap.get(element);
-	if (!layoutNode) {
+	if (!layoutNode || layoutNode.style.displayType === "none") {
 		return null;
 	}
 	const border = layoutNode.style.border;

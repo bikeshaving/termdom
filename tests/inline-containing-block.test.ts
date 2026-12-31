@@ -278,3 +278,78 @@ test("an absolute box built before the ancestor that contains it hangs from it",
 	expect(rect("abs")).toBe("0,2 1x1");
 	dom.dispose();
 });
+
+test("a positioned inline flex item places what it holds on the first layout", async () => {
+	const {dom, rect} = await render(
+		"<div style=\"display:flex\"><span style=\"position:relative;height:4px;" +
+		"width:10px\">x<b id=\"abs\" style=\"position:absolute;top:50%;right:0\">" +
+		"ab</b></span></div>",
+	);
+	expect(rect("abs")).toBe("8,2 2x1");
+	dom.dispose();
+});
+
+test("a positioned flex item that grows moves what it holds with it", async () => {
+	const {dom, rect} = await render(
+		"<div style=\"display:flex\"><span id=\"item\" style=\"position:relative;" +
+		"width:10px\">x<b id=\"abs\" style=\"position:absolute;top:0;right:0\">" +
+		"ab</b></span></div>",
+	);
+	dom.document.getElementById("item")!.style.width = "20px";
+	expect(rect("abs")).toBe("18,0 2x1");
+	dom.dispose();
+});
+
+test("an inline that turns into a positioned block contains what it holds", async () => {
+	const {dom, rect} = await render(
+		"word<span id=\"cb\"><div><b id=\"abs\" style=\"position:absolute;" +
+		"bottom:0;right:0\">ab</b></div></span>",
+	);
+	dom.document.getElementById("cb")!.setAttribute(
+		"style",
+		"position:relative;display:block;width:10px;height:3px",
+	);
+	await nextFrame(dom);
+	expect(rect("abs")).toBe("8,3 2x1");
+	dom.dispose();
+});
+
+test("a box with generated content that becomes positioned contains what it holds", async () => {
+	const {dom, rect} = await render(
+		"<style>#cb::before { content: \"<\" }</style>word<div id=\"cb\" style=\"" +
+		"width:10px;height:3px\"><b id=\"abs\" style=\"position:absolute;" +
+		"bottom:0;right:0\">ab</b></div>",
+	);
+	dom.document.getElementById("cb")!.style.position = "relative";
+	await nextFrame(dom);
+	expect(rect("abs")).toBe("8,3 2x1");
+	dom.dispose();
+});
+
+test("a flex box of generated content alone keeps it when its container moves", async () => {
+	const {dom, proc} = await render(
+		"<style>#gen::before { content: \"made\" }</style><div id=\"outer\" style=\"" +
+		"position:absolute\"><div style=\"position:absolute\"><div id=\"gen\" " +
+		"style=\"display:flex\"></div></div></div>",
+	);
+	expect(proc.getScreenContents()).toContain("made");
+	dom.document.getElementById("outer")!.style.position = "";
+	await nextFrame(dom);
+	expect(proc.getScreenContents()).toContain("made");
+	dom.dispose();
+});
+
+test("a hidden element has no offsetParent and no scroll size", async () => {
+	const {dom} = await render(
+		"<div id=\"box\" style=\"border:1px solid\"><b id=\"inner\">x</b></div>",
+	);
+	const box = dom.document.getElementById("box")!;
+	const inner = dom.document.getElementById("inner")!;
+	expect(inner.offsetParent).toBe(dom.document.body);
+	box.style.display = "none";
+	await nextFrame(dom);
+	expect(box.offsetParent).toBe(null);
+	expect(inner.offsetParent).toBe(null);
+	expect([box.scrollWidth, box.scrollHeight]).toEqual([0, 0]);
+	dom.dispose();
+});
