@@ -804,6 +804,17 @@ export function getThinBorderFloor(element: Element): number {
 }
 
 /**
+ * Returns the row that rounding equal padding above and below each to whole
+ * rows takes from the two together: 1 for 8px each of 16px rows, or 0.
+ */
+export function getPaddingRemainder(element: Element): number {
+	const top = readPadding(element, "top", true);
+	return typeof top === "number" && top === readPadding(element, "bottom", true)
+		? Math.max(0, toWholeCells(2 * top) - 2 * toWholeCells(top))
+		: 0;
+}
+
+/**
  * Returns an element's padding in cells, or toCellLength's result for a side
  * that can't be resolved yet. Equal opposite sides are rounded to whole
  * cells, with an exact half rounding down, so they stay equal.

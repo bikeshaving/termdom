@@ -16,6 +16,7 @@ import {
 	getWhiteSpace as getElementWhiteSpace,
 	getFixedContainingBlock,
 	getLineMargins,
+	getPaddingRemainder,
 	getSharedValues,
 	getStyleGroup,
 	getStyleReadLog,
@@ -2154,6 +2155,7 @@ function applyBoxEdges(style: Style, element: Element): void {
 	// A blockified inline, a flex item or a positioned span, keeps its
 	// padding, margin and border like any block (css-display-3 §2.7).
 	const padding = getCellPadding(element);
+	style.paddingRemainder = getPaddingRemainder(element);
 	const borders = getCellBorderWidths(element);
 	const margins = getCellMargins(element);
 	for (let index = 0; index < EDGES.length; index++) {

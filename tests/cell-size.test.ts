@@ -1469,3 +1469,24 @@ test("a margin over a border follows the box beside it, in a shadow tree too", a
 	expect(last.getBoundingClientRect().height).toBe(32);
 	dom.dispose();
 });
+
+test("a box taller than a row gets back the row its padding rounds away", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	const tall = "<div style='height: 48px'></div>";
+	const heightOf = (style: string, content: string): number => {
+		document.body.innerHTML = `<div style="${style}">${content}</div>`;
+		return (document.body.firstElementChild as HTMLElement).offsetHeight;
+	};
+	for (const display of ["block", "flex", "grid"]) {
+		expect(heightOf(`display: ${display}; padding: 8px`, tall)).toBe(64);
+		expect(heightOf(`display: ${display}; padding: 8px`, "one line")).toBe(16);
+	}
+	expect(heightOf("display: flex; flex-direction: column; padding: 8px", tall))
+		.toBe(64);
+	expect(heightOf("padding: 8px; width: 40px", "two lines")).toBe(48);
+	expect(heightOf("padding: 24px 0", tall)).toBe(96);
+	expect(heightOf("padding: 16px 0", tall)).toBe(80);
+	expect(heightOf("padding: 4px 0", tall)).toBe(48);
+	dom.dispose();
+});
