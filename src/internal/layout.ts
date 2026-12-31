@@ -4284,7 +4284,11 @@ function invalidateBox(
 	box: Box,
 	done: Set<object> | null = null,
 ): void {
-	box.layoutNode?.invalidate();
+	// Invalidating a node adds the box that lays its root out to staleHosts.
+	if (box.layoutNode) {
+		box.layoutNode.invalidate();
+		return;
+	}
 	const host = getEnclosingIndependentFormattingContext(layout, box.container);
 	if (host) {
 		invalidateEnclosingMeasure(layout, host, done);
@@ -4413,6 +4417,7 @@ function markRunMeasureDirty(
 	}
 	if (layoutNode.measure) {
 		layoutNode.invalidate();
+		return;
 	}
 	const host = getEnclosingIndependentFormattingContext(
 		layout,
