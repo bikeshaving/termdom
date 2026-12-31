@@ -13046,14 +13046,20 @@ function intersectClips(
 // A chain that skips the root, as a fixed box inside a z-indexed bar
 // does, goes on past it to a top layer element or the viewport, and the
 // root's clip does not apply.
+//
+// What clips from an ancestor on up is the same for every box in the
+// context, and is kept in `known`.
 export function getPositionedClip(
 	layout: Layout,
 	element: Element,
 	contextRoot: Element,
 	contextClip: ClipRect | null,
 	insideRoot = false,
+	known: Map<Element, ClipRect | null> = new Map(),
 ): ClipRect | null {
-	let clip = getClipPropertyRect(layout, element);
+	const containers: Element[] = [];
+	const clips: Array<ClipRect | null> = [];
+	let clip: ClipRect | null = null;
 	let position = getComputedValue(element, "position");
 	let topLayer: Element[] | null = null;
 	for (
@@ -13068,7 +13074,7 @@ export function getPositionedClip(
 		const isTop = topLayer !== null && topLayer.includes(ancestor);
 		if (skipped) {
 			if (isTop) {
-				return clip;
+				break;
 			}
 			if (ancestor === contextRoot) {
 				topLayer = renderedTopLayer(element.ownerDocument) as Element[];
@@ -13076,25 +13082,41 @@ export function getPositionedClip(
 			continue;
 		}
 		if (insideRoot && ancestor === contextRoot) {
-			return clip;
+			break;
+		}
+		const above = known.get(ancestor);
+		if (above !== undefined) {
+			clip = above;
+			break;
 		}
 		position = getComputedValue(ancestor, "position");
 		const overflowX = getUsedOverflow(ancestor, "x");
 		const overflowY = getUsedOverflow(ancestor, "y");
-		if (isClippingOverflow(overflowX) || isClippingOverflow(overflowY)) {
-			const rect = layout.getRect(ancestor);
-			if (rect) {
-				clip = getOverflowClipRect(ancestor, rect, overflowX, overflowY, clip);
-			}
-		}
+		containers.push(ancestor);
+		clips.push(
+			isClippingOverflow(overflowX) || isClippingOverflow(overflowY)
+				? getOverflowClipRect(
+					ancestor,
+					layout.getRect(ancestor),
+					overflowX,
+					overflowY,
+					null,
+				)
+				: null,
+		);
 		if (ancestor === contextRoot) {
-			return intersectClips(contextClip, clip);
+			clip = contextClip;
+			break;
 		}
 		if (isTop) {
-			return clip;
+			break;
 		}
 	}
-	return clip;
+	for (let index = containers.length - 1; index >= 0; index--) {
+		clip = intersectClips(clips[index], clip);
+		known.set(containers[index], clip);
+	}
+	return intersectClips(getClipPropertyRect(layout, element), clip);
 }
 
 // `y` is in the space `root` is laid out in, the viewport's for a root in a
@@ -13110,6 +13132,7 @@ function hitTestContext(
 ): Element | null {
 	const bucket = layers.get(root) ?? null;
 	const fixedRoot = layout.isInFixedSpace(root);
+	const clips = new Map<Element, ClipRect | null>();
 	const probeMember = (element: Element): Element | null => {
 		// A fixed box's layout lives in viewport space, and fixed-space is a
 		// property of the chain. An absolute box inside a fixed bar lives there
@@ -13128,7 +13151,14 @@ function hitTestContext(
 		}
 		// Clipped as the painter clips it, so a box cut out of view takes
 		// no clicks.
-		const clip = getPositionedClip(layout, element, root, contextClip);
+		const clip = getPositionedClip(
+			layout,
+			element,
+			root,
+			contextClip,
+			false,
+			clips,
+		);
 		if (
 			clip &&
 			!(x >= clip.left &&

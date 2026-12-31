@@ -262,3 +262,16 @@ test("nested inline-blocks with percentage widths lay out quickly", async () => 
 		);
 	}
 });
+
+test("a frame reads a form's validity once, not once per control", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 24}).transport,
+		html: `<p>a</p><form>${"<input>".repeat(1500)}</form>`,
+	});
+	await nextFrame(dom);
+	const start = Date.now();
+	dom.document.querySelector("p")!.textContent = "b";
+	await nextFrame(dom);
+	expect(Date.now() - start).toBeLessThan(3000);
+	dom.dispose();
+});
