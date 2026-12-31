@@ -6868,7 +6868,7 @@ function getStickyShift(
 			y += getScrollOffset(crossedScroller, "top") - crossedRect!.y;
 		}
 	}
-	let portLeft = 0;
+	let portLeft: number;
 	let portTop: number;
 	let portWidth: number;
 	let portHeight: number;
@@ -6887,9 +6887,11 @@ function getStickyShift(
 			(box.borderTopWidth || 0) -
 			(box.borderBottomWidth || 0);
 	} else if (scroller === null) {
-		// scrollY is CSS pixels: a whole number of rows, each a cell tall.
+		// CSS pixels: a whole number of cells.
 		const window = layout.window;
-		portTop = window.scrollY / getCellSize(window.document).height;
+		const cell = getCellSize(window.document);
+		portLeft = window.scrollX / cell.width;
+		portTop = window.scrollY / cell.height;
 		portWidth = layout.initialBlock.snappedWidth;
 		portHeight = layout.initialBlock.style.height.value;
 	} else {
@@ -8454,6 +8456,16 @@ export class Layout {
 	// bookkeeping records. The root, not body's scroll height: an inline
 	// body's box measures one line however many rows its hoisted block
 	// children paint.
+	/** How far across the document reaches, at least the viewport's width. */
+	documentPaintWidth(): number {
+		const root = this.nodeMap.get(this.rootElement);
+		const extent = root ? getStoredExtent(root) : undefined;
+		return Math.max(
+			this.initialBlock.snappedWidth,
+			extent ? Math.ceil(root!.snappedLeft + extent.overflowRight) : 0,
+		);
+	}
+
 	documentPaintHeight(): number {
 		const root = this.rootElement;
 		const rootRect = this.getRect(root);
@@ -9063,6 +9075,22 @@ export class Layout {
 			: this.rootElement;
 	}
 
+	/** A document point in the space the element's boxes are laid out in. */
+	getPointInSpaceOf(
+		element: Element,
+		x: number,
+		y: number,
+	): {x: number; y: number} {
+		if (!this.isInFixedSpace(element)) {
+			return {x, y};
+		}
+		const cell = getCellSize(this.window.document);
+		return {
+			x: x - this.window.scrollX / cell.width,
+			y: y - this.window.scrollY / cell.height,
+		};
+	}
+
 	// The inverse of the paint order collectStackingLayers produces. A
 	// positioned box is probed at its CONTEXT, not through its parents, so a
 	// box hanging outside its parent's rect is still clickable.
@@ -9071,7 +9099,7 @@ export class Layout {
 		x: number,
 		y: number,
 		topLayer: Set<Element>,
-		documentScrollTop: number,
+		scroll: DocumentScroll,
 	): Element | null {
 		const layers = collectStackingLayers(this, topLayer);
 		const paintRoot = root === this.window.document.documentElement
@@ -9081,19 +9109,20 @@ export class Layout {
 			if (!flatIsConnected(element)) {
 				continue;
 			}
+			const fixed = this.isInFixedSpace(element);
 			const hit = hitTestContext(
 				this,
 				element,
-				x,
-				this.isInFixedSpace(element) ? y - documentScrollTop : y,
+				fixed ? x - scroll.scrollLeft : x,
+				fixed ? y - scroll.scrollTop : y,
 				layers,
-				documentScrollTop,
+				scroll,
 			);
 			if (hit) {
 				return hit;
 			}
 		}
-		return hitTestContext(this, paintRoot, x, y, layers, documentScrollTop);
+		return hitTestContext(this, paintRoot, x, y, layers, scroll);
 	}
 
 	// The observer drain calls this once per mutation batch. The cascade calls
@@ -13278,15 +13307,20 @@ export function getPositionedClip(
 	return intersectClips(getClipPropertyRect(layout, element), clip);
 }
 
-// `y` is in the space `root` is laid out in, the viewport's for a root in a
-// fixed box and the document's for any other.
+interface DocumentScroll {
+	scrollLeft: number;
+	scrollTop: number;
+}
+
+// The point is in the space `root` is laid out in, the viewport's for a root
+// in a fixed box and the document's for any other.
 function hitTestContext(
 	layout: Layout,
 	root: Element,
 	x: number,
 	y: number,
 	layers: Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}>,
-	documentScrollTop: number,
+	scroll: DocumentScroll,
 	contextClip: ClipRect | null = null,
 ): Element | null {
 	const bucket = layers.get(root) ?? null;
@@ -13296,15 +13330,15 @@ function hitTestContext(
 		// A fixed box's layout lives in viewport space, and fixed-space is a
 		// property of the chain. An absolute box inside a fixed bar lives there
 		// too.
-		const probeY = !fixedRoot && layout.isInFixedSpace(element)
-			? y - documentScrollTop
-			: y;
+		const fixed = !fixedRoot && layout.isInFixedSpace(element);
+		const probeX = fixed ? x - scroll.scrollLeft : x;
+		const probeY = fixed ? y - scroll.scrollTop : y;
 		// Most members are nowhere near the point, so the clip is found only
 		// for one that is, unless it has members of its own to pass it to.
 		const holdsMembers = layers.has(element);
 		const hit = holdsMembers
 			? null
-			: hitTestInFlow(layout, element, x, probeY, true);
+			: hitTestInFlow(layout, element, probeX, probeY, true);
 		if (!holdsMembers && hit === null) {
 			return null;
 		}
@@ -13320,23 +13354,15 @@ function hitTestContext(
 		);
 		if (
 			clip &&
-			!(x >= clip.left &&
-				x < clip.right &&
+			!(probeX >= clip.left &&
+				probeX < clip.right &&
 				probeY >= clip.top &&
 				probeY < clip.bottom)
 		) {
 			return null;
 		}
 		return holdsMembers
-			? hitTestContext(
-				layout,
-				element,
-				x,
-				probeY,
-				layers,
-				documentScrollTop,
-				clip,
-			)
+			? hitTestContext(layout, element, probeX, probeY, layers, scroll, clip)
 			: hit;
 	};
 	// Topmost first, the reverse of the order they paint in.

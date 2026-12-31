@@ -642,7 +642,8 @@ function sendPendingProgramMotion(input: Input): void {
 	if (!programsWantMotion(input.document)) {
 		return;
 	}
-	const {x, code} = pending;
+	const {code} = pending;
+	const x = pending.x + input.framebuffer.scrollLeft;
 	const y = pending.y + input.framebuffer.scrollTop;
 	const level =
 		elementAtPointThroughFrames(input.document, x, y).levels.at(-1)!;
@@ -689,7 +690,8 @@ export function deliverPendingMouse(input: Input): void {
 		return;
 	}
 	input.pendingHover = null;
-	const {x, shiftKey, altKey, ctrlKey} = pending;
+	const {shiftKey, altKey, ctrlKey} = pending;
+	const x = pending.x + input.framebuffer.scrollLeft;
 	const y = pending.y + input.framebuffer.scrollTop;
 	processPendingPointerCapture(input);
 	const buttons = getPointerState(input.document).buttons;
@@ -796,7 +798,7 @@ export function deliverPendingMouse(input: Input): void {
 			button: -1,
 		});
 		dispatchMouseLike(input, "mouse", "mousemove", target, moveInit);
-		input.lastMouse = {x, y: pending.y};
+		input.lastMouse = {x: pending.x, y: pending.y};
 	}
 }
 
@@ -828,7 +830,11 @@ function getLevelClientPoint(
 	return level.document === input.document
 		? getClientPoint(input, x, y)
 		: {
-			clientX: pxFromCells(x - level.left, false, level.document),
+			clientX: pxFromCells(
+				x - level.left - level.scrollLeft,
+				false,
+				level.document,
+			),
 			clientY: pxFromCells(
 				y - level.top - level.scrollTop,
 				true,
@@ -974,6 +980,7 @@ function deliverMouseReport(input: Input, {
 	}
 
 	const {x, y, isInDocument} = getDocumentPoint(input, col, row);
+	const viewportX = x - input.framebuffer.scrollLeft;
 	const viewportY = y - input.framebuffer.scrollTop;
 
 	// A report arrives per cell crossed, so motion is coalesced to one
@@ -981,7 +988,7 @@ function deliverMouseReport(input: Input, {
 	// and selection updates are per report.
 	if (isMotion) {
 		input.pendingHover = {
-			x,
+			x: viewportX,
 			y: viewportY,
 			shiftKey,
 			altKey,
@@ -990,7 +997,7 @@ function deliverMouseReport(input: Input, {
 		};
 		if (base > 2) {
 			input.pendingProgramMotion = isInDocument
-				? {x, y: viewportY, code}
+				? {x: viewportX, y: viewportY, code}
 				: null;
 			requestRender(input.document);
 			return;
@@ -1058,7 +1065,7 @@ function deliverMouseReport(input: Input, {
 			requestRender(input.document);
 			return;
 		}
-		if (scrollByWheel(input, hit, wheelDeltaY)) {
+		if (scrollByWheel(input, hit, wheelDeltaY, "top")) {
 			holdHover(input);
 		}
 		return;
@@ -1066,18 +1073,12 @@ function deliverMouseReport(input: Input, {
 
 	if (wheelDeltaX !== null) {
 		const notCanceled = dispatchWheel({deltaX: wheelDeltaX});
-		// The document never scrolls sideways, so a notch no box takes
-		// goes nowhere.
-		const scroller = notCanceled && !sendToProgram()
-			? getWheelScroller(input, hit, wheelDeltaX, "left")
-			: null;
-		if (scroller !== null) {
+		if (
+			notCanceled &&
+			!sendToProgram() &&
+			scrollByWheel(input, hit, wheelDeltaX, "left")
+		) {
 			holdHover(input);
-			setScrollOffset(
-				scroller,
-				"left",
-				scroller.scrollLeft + pxFromCells(wheelDeltaX, false, input.document),
-			);
 		}
 		return;
 	}
@@ -1134,7 +1135,7 @@ function deliverMouseReport(input: Input, {
 		cancelable: true,
 		composed: true,
 	};
-	input.lastMouse = {x, y: viewportY};
+	input.lastMouse = {x: viewportX, y: viewportY};
 
 	processPendingPointerCapture(input);
 	const target = state.active ?? hit;
@@ -1240,7 +1241,7 @@ function sendMouseToProgram(
 	reach: "inside" | "anywhere",
 ): boolean {
 	const program = getRunningProgram(level.element);
-	const {layout, framebuffer} = _(level.document).extra;
+	const {layout} = _(level.document).extra;
 	// The point is where the pointer was on the frame painted.
 	const box = program === null
 		? null
@@ -1248,13 +1249,13 @@ function sendMouseToProgram(
 	if (program === null || box === null) {
 		return false;
 	}
-	const left = Math.floor(x - level.left - box.left);
-	const top = Math.floor(
-		y -
-		level.top -
-		box.top -
-			(layout.isInFixedSpace(level.element!) ? framebuffer.scrollTop : 0),
+	const point = layout.getPointInSpaceOf(
+		level.element!,
+		x - level.left,
+		y - level.top,
 	);
+	const left = Math.floor(point.x - box.left);
+	const top = Math.floor(point.y - box.top);
 	if (
 		reach === "inside" &&
 		(left < 0 || left >= program.cols || top < 0 || top >= program.rows)
@@ -1399,7 +1400,11 @@ function getDocumentPoint(input: Input, col: number, row: number): {
 		: 0;
 	const documentRow = row - 1 - top + framebuffer.scrollTop;
 	const isInDocument = documentRow >= 0;
-	return {x: col - 1, y: isInDocument ? documentRow : 0, isInDocument};
+	return {
+		x: col - 1 + framebuffer.scrollLeft,
+		y: isInDocument ? documentRow : 0,
+		isInDocument,
+	};
 }
 
 // The cell a report named, at its top left corner in CSS pixels, so a
@@ -1410,7 +1415,11 @@ function getClientPoint(
 	y: number,
 ): {clientX: number; clientY: number} {
 	return {
-		clientX: pxFromCells(x, false, input.document),
+		clientX: pxFromCells(
+			x - input.framebuffer.scrollLeft,
+			false,
+			input.document,
+		),
 		clientY: pxFromCells(y - input.framebuffer.scrollTop, true, input.document),
 	};
 }
@@ -1424,7 +1433,11 @@ function getMovement(
 	return last === null
 		? {movementX: 0, movementY: 0}
 		: {
-			movementX: pxFromCells(x - last.x, false, input.document),
+			movementX: pxFromCells(
+				x - input.framebuffer.scrollLeft - last.x,
+				false,
+				input.document,
+			),
 			movementY: pxFromCells(
 				y - input.framebuffer.scrollTop - last.y,
 				true,
@@ -1445,7 +1458,7 @@ function getScreenPoint(
 		? framebuffer.documentTop
 		: 0;
 	return {
-		screenX: pxFromCells(x, false, input.document),
+		screenX: pxFromCells(x - framebuffer.scrollLeft, false, input.document),
 		screenY: pxFromCells(y - framebuffer.scrollTop + top, true, input.document),
 	};
 }
@@ -1457,54 +1470,48 @@ function getScreenPoint(
 // so the wheel goes to the terminal's scrollback. Fullscreen has no
 // document scroll to move, so a tick past every scroller does nothing.
 // Returns whether anything scrolled.
-function scrollByWheel(input: Input, target: Element, deltaY: number): boolean {
+function scrollByWheel(
+	input: Input,
+	target: Element,
+	delta: number,
+	axis: "top" | "left",
+): boolean {
+	const offset = axis === "top" ? "scrollTop" : "scrollLeft";
 	// Out through the frames the target is in: a box in the frame that can
 	// scroll, then the frame's own document, then on from the iframe in the
 	// document it is in, as a scroll chains past what cannot take it.
 	for (
-		let owner = getFrameOwner(target.ownerDocument);
-		owner !== null;
-		owner = getFrameOwner(target.ownerDocument)
+		let node: Element | null = target;
+		node !== null;
+		node = getFrameOwner(node.ownerDocument)
 	) {
-		const scroller = getWheelScroller(input, target, deltaY, "top");
+		const document: Document = node.ownerDocument;
+		const scroller = getWheelScroller(input, node, delta, axis);
 		if (scroller) {
 			setScrollOffset(
 				scroller,
-				"top",
-				scroller.scrollTop + pxFromCells(deltaY, true, target.ownerDocument),
+				axis,
+				scroller[offset] + pxFromCells(delta, axis === "top", document),
 			);
 			return true;
 		}
-		const framebuffer = _(getAttachedDocument(target)!).extra.framebuffer;
-		const before = framebuffer.scrollTop;
-		if (!isViewportLocked(target.ownerDocument)) {
-			scrollDocumentTo(target.ownerDocument, before + deltaY);
+		if (!isPageScrollable(document) || isViewportLocked(document, axis)) {
+			continue;
 		}
-		if (framebuffer.scrollTop !== before) {
+		const framebuffer = _(getAttachedDocument(node)!).extra.framebuffer;
+		const before = framebuffer[offset];
+		scrollDocumentTo(document, axis, before + delta);
+		if (framebuffer[offset] !== before) {
 			return true;
 		}
-		target = owner;
 	}
-	const scroller = getWheelScroller(input, target, deltaY, "top");
-	if (scroller) {
-		setScrollOffset(
-			scroller,
-			"top",
-			scroller.scrollTop + pxFromCells(deltaY, true, input.document),
-		);
-		return true;
-	}
-	const before = input.framebuffer.scrollTop;
-	if (isPageScrollable(input.document) && !isViewportLocked(input.document)) {
-		scrollDocumentTo(input.document, before + deltaY);
-	}
-	return input.framebuffer.scrollTop !== before;
+	return false;
 }
 
 // A viewport whose overflow hides or clips its content scrolls for
 // scripts but not for the user's wheel or keys (css-overflow-3 §3.1).
-function isViewportLocked(document: Document): boolean {
-	const overflow = getViewportOverflow(document, "y");
+function isViewportLocked(document: Document, axis: "top" | "left"): boolean {
+	const overflow = getViewportOverflow(document, axis === "top" ? "y" : "x");
 	return overflow === "hidden" || overflow === "clip";
 }
 
@@ -1534,22 +1541,37 @@ function takesKeys(element: Element, key: string): boolean {
 	);
 }
 
+// How far a sideways arrow key scrolls, as a wheel's notch does.
+const ARROW_COLUMNS = 3;
+
 /**
  * A browser's scrolling keys, as the default action of a keydown nothing
- * canceled: the arrows a row, PageUp, PageDown and Space a page, Home and
- * End to an edge. They move the nearest scroller around the focus that can
- * go that way, and the document otherwise. A page keeps one row of the
- * last in view.
+ * canceled: the arrows a row or a few columns, PageUp, PageDown and Space a
+ * page, Home and End to an edge. They move the nearest scroller around the
+ * focus that can go that way, and the document otherwise. A page keeps one
+ * row of the last in view.
  */
 function scrollByKey(input: Input, target: Element, key: string): void {
-	const direction = key === "ArrowUp" || key === "PageUp" || key === "Home"
-		? -1
-		: key === "ArrowDown" || key === "PageDown" || key === " " || key === "End"
+	const sideways = key === "ArrowLeft" || key === "ArrowRight";
+	const direction =
+		key === "ArrowUp" ||
+			key === "ArrowLeft" ||
+			key === "PageUp" ||
+			key === "Home"
+			? -1
+			: sideways ||
+				key === "ArrowDown" ||
+				key === "PageDown" ||
+				key === " " ||
+				key === "End"
 			? 1
 			: 0;
 	if (direction === 0) {
 		return;
 	}
+	const axis = sideways ? "left" : "top";
+	const offset = sideways ? "scrollLeft" : "scrollTop";
+	const step = sideways ? ARROW_COLUMNS : 1;
 	// The focused node's own document scrolls, a frame's for a node in one.
 	const document = target.ownerDocument;
 	const attached = getAttachedDocument(target);
@@ -1558,9 +1580,9 @@ function scrollByKey(input: Input, target: Element, key: string): void {
 		: _(attached).extra.framebuffer;
 	const edge = key === "Home" || key === "End";
 	const page = key === "PageUp" || key === "PageDown" || key === " ";
-	const scroller = getWheelScroller(input, target, direction, "top");
+	const scroller = getWheelScroller(input, target, direction, axis);
 	if (scroller) {
-		const rowPx = pxFromCells(1, true, document);
+		const cellPx = pxFromCells(1, !sideways, document);
 		if (edge) {
 			setScrollOffset(
 				scroller,
@@ -1568,28 +1590,28 @@ function scrollByKey(input: Input, target: Element, key: string): void {
 				direction < 0 ? 0 : scroller.scrollHeight,
 			);
 		} else {
-			const rows = page
-				? Math.max(1, Math.round(scroller.clientHeight / rowPx) - 1)
-				: 1;
+			const cells = page
+				? Math.max(1, Math.round(scroller.clientHeight / cellPx) - 1)
+				: step;
 			setScrollOffset(
 				scroller,
-				"top",
-				scroller.scrollTop + direction * rows * rowPx,
+				axis,
+				scroller[offset] + direction * cells * cellPx,
 			);
 		}
 		requestRender(document);
 		return;
 	}
-	if (!isPageScrollable(document) || isViewportLocked(document)) {
+	if (!isPageScrollable(document) || isViewportLocked(document, axis)) {
 		return;
 	}
-	const top = framebuffer.scrollTop;
-	const rows = page ? Math.max(1, framebuffer.rows - 1) : 1;
+	const cells = page ? Math.max(1, framebuffer.rows - 1) : step;
 	scrollDocumentTo(
 		document,
+		axis,
 		edge
 			? (direction < 0 ? 0 : Number.MAX_SAFE_INTEGER)
-			: top + direction * rows,
+			: framebuffer[offset] + direction * cells,
 	);
 }
 
@@ -2333,7 +2355,8 @@ function getTextPosition(
 		return null;
 	}
 	const layout = input.layout;
-	const exact = layout.caretPositionFromPoint(x, y, element);
+	const point = layout.getPointInSpaceOf(element, x, y);
+	const exact = layout.caretPositionFromPoint(point.x, point.y, element);
 	if (exact !== null || isEmptyEditableLine(element)) {
 		return exact;
 	}
@@ -2345,7 +2368,7 @@ function getTextPosition(
 		box !== null;
 		box = flatParentElement(box)
 	) {
-		const near = layout.caretPositionFromPoint(x, y, box, true);
+		const near = layout.caretPositionFromPoint(point.x, point.y, box, true);
 		if (near !== null) {
 			return near;
 		}

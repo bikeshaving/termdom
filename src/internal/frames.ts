@@ -85,7 +85,7 @@ export function buildFrameRenderer(
 				document as unknown as globalThis.Document,
 				layout,
 				new window.DOMRect(
-					0,
+					framebuffer.scrollLeft,
 					framebuffer.scrollTop,
 					framebuffer.cols,
 					framebuffer.rows,
@@ -212,7 +212,13 @@ export function buildFrameRenderer(
 		revealPendingEditingCaret(page);
 		revealTextControlCaret(page);
 		clearGrid(grid);
-		const context = new CellContext(grid, rows, cols, -framebuffer.scrollTop);
+		const context = new CellContext(
+			grid,
+			rows,
+			cols,
+			-framebuffer.scrollTop,
+			-framebuffer.scrollLeft,
+		);
 		context.layers = layers;
 		context.graphics = graphics;
 		paint(painter, context);
