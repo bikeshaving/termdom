@@ -499,3 +499,24 @@ test("contenteditable restyles what it makes editable", async () => {
 	expect(order()).toBe("0");
 	dom.dispose();
 });
+
+test("a state asked of a slot styles what is slotted into it", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML = "<div><b>a</b></div>";
+	const host = document.querySelector("div")!;
+	const root = host.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<style>slot:focus::slotted(b) { color: red }" +
+		"b:focus { color: blue }</style><slot tabindex=0 style=display:block></slot>";
+	const color = (): string =>
+		dom.window.getComputedStyle(document.querySelector("b")!).color;
+	await nextFrame(dom);
+	const before = color();
+	root.querySelector("slot")!.focus();
+	expect(color()).toBe("rgb(255, 0, 0)");
+	root.querySelector("slot")!.blur();
+	expect(color()).toBe(before);
+	dom.dispose();
+});

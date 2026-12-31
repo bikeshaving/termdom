@@ -426,7 +426,7 @@ function matchNothing(): boolean {
 	return false;
 }
 
-interface MatchState {
+export interface MatchState {
 
 	// Each parent's element children, gathered once per query, with each
 	// child's index and the children by type. :nth-child and the of-type
@@ -1802,6 +1802,40 @@ const PSEUDO_CLASS_TESTS: Readonly<Record<string, Predicate>> = {
 	"read-only": (element) => !isMutable(element),
 	"read-write": isMutable,
 };
+
+// The states few elements are in, which many rules ask for. Each is a bit, by
+// its place here.
+const RARE_STATES: ReadonlyArray<[string, (element: Element) => boolean]> = [
+	["visited", matchNothing],
+	["hover", isHovered],
+	["active", isActive],
+	["focus", hasFocus],
+	["focus-visible", isFocusVisible],
+	["focus-within", hasFocusWithin],
+];
+
+/** The rare states an element is in, as bits. */
+export function getRareStates(element: Element): number {
+	let states = 0;
+	for (let index = 0; index < RARE_STATES.length; index++) {
+		if (RARE_STATES[index][1](element)) {
+			states |= 1 << index;
+		}
+	}
+	return states;
+}
+
+/** The rare states an element must be in to match the compound, as bits. */
+export function getRequiredStates(compound: CompiledCompound): number {
+	let states = 0;
+	for (const {name} of compound.pseudoClasses) {
+		const index = RARE_STATES.findIndex(([state]) => state === name);
+		if (index !== -1) {
+			states |= 1 << index;
+		}
+	}
+	return states;
+}
 
 function compilePseudoClass(
 	part: CSSTree.SelectorNode,
@@ -3494,6 +3528,9 @@ function matchStep(
 		return MATCHES;
 	}
 	const combinator = complex.combinators[index - 1];
+	// Most of the elements a walk passes lack the next compound's names.
+	const next = complex.compounds[index - 1];
+	const named = complex.heads === null && next.origin === null ? next : null;
 	if (import.meta.litest) {
 		placesRead |= combinator === "+" || combinator === "~"
 			? READ_BEFORE
@@ -3534,6 +3571,9 @@ function matchStep(
 				sibling !== null;
 				sibling = getPreviousElement(sibling)
 			) {
+				if (named !== null && !matchNames(named, sibling)) {
+					continue;
+				}
 				const result = matchFrom(complex, index - 1, sibling, state, false);
 				if (result !== FAILS_HERE) {
 					return result;
@@ -3548,6 +3588,9 @@ function matchStep(
 				step !== null;
 				below = step, step = getParentStep(step, state)
 			) {
+				if (named !== null && !matchNames(named, step)) {
+					continue;
+				}
 				const result = matchFrom(
 					complex,
 					index - 1,
@@ -3961,7 +4004,7 @@ export interface MatchOptions {
 
 interface QueryOptions extends CompileOptions, MatchOptions {}
 
-function createMatchState(options: MatchOptions): MatchState {
+export function createMatchState(options: MatchOptions): MatchState {
 	return {
 		scope: options.scope ?? null,
 		shadow: options.shadow ?? null,
@@ -3975,9 +4018,9 @@ function createMatchState(options: MatchOptions): MatchState {
 	};
 }
 
-function matchesAny(
-	selector: CompiledSelector,
+export function matchesCompiled(
 	element: Element,
+	selector: CompiledSelector,
 	state: MatchState,
 ): boolean {
 	for (let index = 0; index < selector.length; index++) {
@@ -3986,14 +4029,6 @@ function matchesAny(
 		}
 	}
 	return false;
-}
-
-export function matchesCompiled(
-	element: Element,
-	selector: CompiledSelector,
-	options: MatchOptions = {},
-): boolean {
-	return matchesAny(selector, element, createMatchState(options));
 }
 
 /**
@@ -4019,10 +4054,9 @@ export function matchesNames(
 export function matchesCompound(
 	element: Element,
 	compound: CompiledCompound,
-	options: MatchOptions = {},
+	state: MatchState,
 ): boolean {
-	return matchCompound(compound, element, createMatchState(options), false) !==
-		null;
+	return matchCompound(compound, element, state, false) !== null;
 }
 
 /** In tree order. */
@@ -4038,7 +4072,7 @@ export function selectAllCompiled(
 		node !== null;
 		node = nextInTree(node, root)
 	) {
-		if (isElement(node) && matchesAny(selector, node, state)) {
+		if (isElement(node) && matchesCompiled(node, selector, state)) {
 			found.push(node);
 		}
 	}
@@ -4050,7 +4084,11 @@ export function matchesSelector(
 	text: string,
 	options: QueryOptions = {},
 ): boolean {
-	return matchesCompiled(element, compileSelector(text, options), options);
+	return matchesCompiled(
+		element,
+		compileSelector(text, options),
+		createMatchState(options),
+	);
 }
 
 export function selectAll(
@@ -4073,7 +4111,7 @@ export function selectFirst(
 		node !== null;
 		node = nextInTree(node, root)
 	) {
-		if (isElement(node) && matchesAny(selector, node, state)) {
+		if (isElement(node) && matchesCompiled(node, selector, state)) {
 			return node;
 		}
 	}
@@ -4092,7 +4130,7 @@ export function closestSelector(
 		node !== null;
 		node = parentElement(node)
 	) {
-		if (matchesAny(selector, node, state)) {
+		if (matchesCompiled(node, selector, state)) {
 			return node;
 		}
 	}

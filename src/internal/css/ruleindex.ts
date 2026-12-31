@@ -19,6 +19,7 @@ import {
 	type CompiledComplex,
 	type CompiledCompound,
 	composePlaces,
+	getRequiredStates,
 	getSiblingPlaces,
 	isSiblingCombinator,
 	type PlacedRead,
@@ -388,6 +389,7 @@ function getSubjectTagAlternatives(subject: CompiledCompound): string[] | null {
 // The keys a rule is indexed under.
 export interface RuleFiling {
 	ancestorBits: readonly number[] | undefined;
+	requiredStates: number;
 	subjectKey: string | undefined;
 	subjectTag: string | undefined;
 	// The element names the subject can match, or null if it can match any
@@ -406,6 +408,11 @@ export function getRuleFiling(complex: CompiledComplex): RuleFiling {
 		: undefined;
 	return complex.filing = {
 		ancestorBits: getAncestorBits(complex),
+		requiredStates:
+			subject.pseudoElement === null &&
+				complex.pseudoElement === null
+				? getRequiredStates(subject)
+				: 0,
 		subjectKey: getSubjectKey(required),
 		subjectTag,
 		subjectTags: subjectTag === undefined
@@ -804,6 +811,11 @@ function findCandidates(
 	return {
 		rules: found.map(({rule}) => rule),
 		ancestorBits: found.map(({bits}) => bits),
+		requiredStates: found.map(({rule}) =>
+			rule.selector.length === 1
+				? getRuleFiling(getComplex(rule)).requiredStates
+				: 0,
+		),
 		certain: found.map(({certain}) => certain),
 	};
 }
