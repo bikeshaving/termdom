@@ -38,6 +38,7 @@ import {
 import {toASCIILowercase} from "../text.ts";
 import {
 	getAttributeList,
+	getAttributeValue,
 	getLocalName,
 	getRoot,
 	isShadowRoot,
@@ -608,6 +609,14 @@ export function getCandidateRules(
 	treesNamed = false,
 ): CandidateRules {
 	const subject = (element ?? host)!;
+	const root = element === null ? null : getRoot(element);
+	const inTree = !isShadowRoot(root)
+		? "none"
+		: isUAShadowTree(root) ? "ua" : "author";
+	// Only ::part() rules reach into a page's tree through its host.
+	if (inTree === "author" && getAttributeValue(element!, "part") === null) {
+		host = null;
+	}
 	const quirks = isInQuirksMode(subject as unknown as DOMNode);
 	const index = getRuleIndex(cascade, quirks);
 	const sources: RuleSource[] = [
@@ -654,7 +663,7 @@ export function getCandidateRules(
 		};
 		if (element !== null) {
 			// The host's shadow root is the element's root.
-			add(getRoot(element), "own", host && "host");
+			add(root as Node, "own", host && "host");
 			add(getShadowRoot(element), "host", null);
 			add(getParentShadowRoot(element), "slotted", null);
 			let slot = getSlotOf(element as unknown as DOMNode);
@@ -668,10 +677,6 @@ export function getCandidateRules(
 		add(host?.getRootNode(), null, "own");
 	}
 	treesNamed ||= nested;
-	const root = element === null ? null : getRoot(element);
-	const inTree = !isShadowRoot(root)
-		? "none"
-		: isUAShadowTree(root) ? "ua" : "author";
 	let key = inTree === "none" ? "" : `${inTree}^`;
 	for (const {
 		filing,
@@ -863,12 +868,7 @@ function getCandidateKey(
 	keyed: Record<string, number[] | undefined>,
 	classKeys: WeakMap<ReadonlySet<string>, string>,
 ): string {
-	const ownId = getIdValue(element);
-	const id = quirks && ownId !== null ? toASCIILowercase(ownId) : ownId;
 	let key = getLocalName(element);
-	if (id !== null && keyed[`#${id}`] !== undefined) {
-		key += ` #${id}`;
-	}
 	const classes = getClassTokens(element);
 	if (classes.size > 0) {
 		let classKey = classKeys.get(classes);
@@ -890,6 +890,12 @@ function getCandidateKey(
 		const token = getAttributeKey(attribute.localName);
 		if (keyed[token] !== undefined) {
 			key += ` ${token}`;
+		}
+		if (attribute.localName === "id" && attribute.namespace === null) {
+			const id = quirks ? toASCIILowercase(attribute.value) : attribute.value;
+			if (keyed[`#${id}`] !== undefined) {
+				key += ` #${id}`;
+			}
 		}
 	}
 	if (isDocumentElement(element)) {
