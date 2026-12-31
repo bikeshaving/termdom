@@ -12,6 +12,9 @@ export interface InlineBlockLeaf {
 	// The narrowest line it measures the same on, or Infinity where any
 	// other width may change it.
 	sameFrom: number;
+	// For a flex or grid item measured with no width to fit, the width it came
+	// out at. Given just that width, it measures the same.
+	sameAt?: number;
 }
 
 // Where an inline box opens or closes on its line (css2 §10.3.1): its

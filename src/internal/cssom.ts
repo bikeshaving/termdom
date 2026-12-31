@@ -14724,7 +14724,11 @@ function invalidateEnclosingList(
 // Updates the numbers of the items whose markers are inside, which are text.
 // Outside markers are read when they are painted.
 function renumberMarkers(cascade: Cascade, parent: ListParent | null): void {
-	for (const item of parent?.children ?? []) {
+	for (
+		let item = parent?.firstElementChild ?? null;
+		item !== null;
+		item = item.nextElementSibling
+	) {
 		if (pseudoElement(item, "::marker") !== null) {
 			attachMarkerToElement(cascade, item);
 		}

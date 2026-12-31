@@ -5436,6 +5436,14 @@ function measureAtomicInline(
 		sameFrom: inItem || readsLineWidth
 			? Infinity
 			: boxModel.width !== undefined ? -Infinity : fits ? lineWidth : Infinity,
+		sameAt:
+			inItem &&
+				!readsLineWidth &&
+				boxModel.width === undefined &&
+				widthSizing === "none" &&
+				contentWidthMode === "indefinite"
+				? lineWidth
+				: undefined,
 		breakResult: inlineBlockResult,
 		boxModel,
 		marginLeft,
@@ -5715,13 +5723,19 @@ function breakNodes(
 		return breakRun(layout, source, width, widthSpace, maxWidth, lineFloats);
 	}
 	const known = layout.brokenRuns?.get(source);
+	const only = known?.lines.leaves.length === 1 ? known.lines.leaves[0] : null;
 	if (
 		known !== undefined &&
 		((known.widthSpace === widthSpace &&
 			Object.is(known.width, width) &&
 			known.maxWidth === maxWidth) ||
 			(known.lines.sameFrom <= maxWidth &&
-				(widthSpace === "indefinite" || known.lines.sameFrom <= width)))
+				(widthSpace === "indefinite" || known.lines.sameFrom <= width)) ||
+			(widthSpace === "definite" &&
+				only !== null &&
+				"type" in only &&
+				only.type === "inline-block" &&
+				only.sameAt === width))
 	) {
 		replayStyleReads(known.reads, known.readsFrom, known.readsTo);
 		readsLineWidth ||= known.readsLineWidth;
