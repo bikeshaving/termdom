@@ -381,11 +381,11 @@ test("text in a shrunk flex item breaks for where the item landed", async () => 
 
 test("a box that becomes positioned contains an absolute box in an inline in it", async () => {
 	const {dom, rect} = await render(
-		"<div id=\"cb\" style=\"height:3px\"><span><b id=\"abs\" style=\"" +
-		"position:absolute;bottom:0\">ab</b></span></div>",
+		"<div id=\"cb\" style=\"height:3px\"><div><span>x<b id=\"abs\" style=\"" +
+		"position:absolute;bottom:0\">ab</b></span></div></div>",
 	);
-	expect(rect("abs")).toBe("0,9 2x1");
+	expect(rect("abs")).toBe("1,9 2x1");
 	dom.document.getElementById("cb")!.style.position = "relative";
-	expect(rect("abs")).toBe("0,2 2x1");
+	expect(rect("abs")).toBe("1,2 2x1");
 	dom.dispose();
 });

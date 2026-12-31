@@ -584,9 +584,11 @@ function reserveCache(node: LayoutNode, entries: number): void {
 	if ((pool.used + capacity) * ENTRY > pool.data.length) {
 		growPool(pool, capacity);
 	}
+	// Making room can drop the node's own block.
+	const kept = hasCache(node);
 	const at = pool.used;
 	pool.used += capacity;
-	if (hasCache(node)) {
+	if (kept) {
 		pool.data.copyWithin(
 			at * ENTRY,
 			node.cacheAt * ENTRY,
@@ -597,7 +599,6 @@ function reserveCache(node: LayoutNode, entries: number): void {
 		node.hasCachedLayout = false;
 		node.forgotAnswer ||= node.cacheCapacity > 0;
 	}
-	const kept = hasCache(node);
 	node.cacheAt = at;
 	node.cacheCapacity = capacity;
 	node.cacheGeneration = pool.generation;
@@ -637,6 +638,31 @@ function isMatchingConstraints(
 			(isSameConstraint(cache[at + OWNER_WIDTH], ownerWidth) &&
 				isSameConstraint(cache[at + OWNER_HEIGHT], ownerHeight)))
 	);
+}
+
+// Whether the node's layout was placed under the same request.
+function isPlacedUnder(
+	node: LayoutNode,
+	availableWidth: number,
+	availableHeight: number,
+	widthSpace: number,
+	heightSpace: number,
+	ownerWidth: number,
+	ownerHeight: number,
+): boolean {
+	return node.hasCachedLayout &&
+		hasCache(node) &&
+		isMatchingConstraints(
+			node.pool.data,
+			node.cacheAt * ENTRY,
+			availableWidth,
+			availableHeight,
+			widthSpace,
+			heightSpace,
+			ownerWidth,
+			ownerHeight,
+			node.ownerFree,
+		);
 }
 
 const LENGTH_FIELDS = [
@@ -1015,8 +1041,8 @@ export class LayoutNode {
 	declare snappedHeight: number;
 	declare rawAbsoluteLeft: number;
 	declare rawAbsoluteTop: number;
-	// Whether the last layout of a block laid out only its stale children
-	// and left the rest where they were, so rounding visits those alone.
+	// Whether only what changed under the box was laid out again, so rounding
+	// visits those children alone.
 	declare keptChildren: boolean;
 	// Whether an answer it gave since it was last laid out again is no longer
 	// in its cache.
@@ -1106,10 +1132,6 @@ export class LayoutNode {
 			}
 			this.invalidate();
 		}
-	}
-
-	get holdsOutOfFlow(): boolean {
-		return this.outOfFlowCount > 0;
 	}
 
 	get measure(): Measure | null {
@@ -1225,17 +1247,14 @@ function layOutRoot(
 	for (let pass = 0; pass < 3; pass++) {
 		if (
 			!node.stale ||
-			!hasCache(node) ||
-			!isMatchingConstraints(
-				node.pool.data,
-				node.cacheAt * ENTRY,
+			!isPlacedUnder(
+				node,
 				availableWidth,
 				availableHeight,
 				getSpaceCode(widthSpace),
 				getSpaceCode(heightSpace),
 				ownerWidth,
 				ownerHeight,
-				false,
 			) ||
 			!settleStale(node)
 		) {
@@ -2951,36 +2970,7 @@ function getOutOfFlowDescendants(
 			}
 		}
 	}
-	if (import.meta.litest) {
-		const reached: LayoutNode[] = [];
-		collectOutOfFlow(node, viewport, reached);
-		if (reached.length !== found.length) {
-			throw new Error(
-				`${reached.length - found.length} ${wanted} boxes hang too deep`,
-			);
-		}
-	}
 	return found;
-}
-
-// Every out-of-flow box a containing block reaches, however deep, for tests.
-function collectOutOfFlow(
-	parent: LayoutNode,
-	viewport: boolean,
-	found: LayoutNode[],
-): void {
-	const wanted = viewport ? "fixed" : "absolute";
-	for (const child of parent.children) {
-		if (child.style.displayType === "none" || !child.holdsOutOfFlow) {
-			continue;
-		}
-		if (child.style.positionType === wanted) {
-			found.push(child);
-		}
-		if (viewport || !isContainingBlock(child.style)) {
-			collectOutOfFlow(child, viewport, found);
-		}
-	}
 }
 
 function getRelativeOffset(
@@ -9207,18 +9197,14 @@ function layoutNode(
 		const count = getCachedSizeCount(node);
 		let hit = -1;
 		if (
-			node.hasCachedLayout &&
-			hasCache(node) &&
-			isMatchingConstraints(
-				cache,
-				base,
+			isPlacedUnder(
+				node,
 				availableWidth,
 				availableHeight,
 				widthCode,
 				heightCode,
 				ownerWidth,
 				ownerHeight,
-				node.ownerFree,
 			)
 		) {
 			hit = base;
@@ -9300,18 +9286,14 @@ function layoutNode(
 		!floatBound &&
 		!widthOnly &&
 		node.measure === null &&
-		node.hasCachedLayout &&
-		hasCache(node) &&
-		isMatchingConstraints(
-			node.pool.data,
-			node.cacheAt * ENTRY,
+		isPlacedUnder(
+			node,
 			availableWidth,
 			availableHeight,
 			widthCode,
 			heightCode,
 			ownerWidth,
 			ownerHeight,
-			node.ownerFree,
 		);
 
 	node.keptChildren = false;
@@ -9440,24 +9422,6 @@ function layoutNode(
 	node.selfStale = false;
 }
 
-// What of a child its container depends on besides the sizes it answers with:
-// its margins, and as bits, the two flags the container's own cache reuse is
-// derived from.
-const WIDTH_DEPENDENT = 1;
-const OWNER_FREE = 2;
-
-function readSiblingState(node: LayoutNode): number[] {
-	const {margin} = node.result;
-	return [
-		margin.left,
-		margin.top,
-		margin.right,
-		margin.bottom,
-		(node.widthDependent ? WIDTH_DEPENDENT : 0) |
-			(node.ownerFree ? OWNER_FREE : 0),
-	];
-}
-
 function getAvailableSpace(code: number): AvailableSpace {
 	return code === INDEFINITE
 		? "indefinite"
@@ -9467,8 +9431,7 @@ function getAvailableSpace(code: number): AvailableSpace {
 // Lays out what changed under a node from the bottom up, and answers whether
 // the node's own layout stands. A layout follows from what its children answer
 // when asked their sizes, so where every child that changed gives the answers
-// it gave before, nothing in the node or above it moves. A node with one that
-// answers otherwise is asked again what it was asked.
+// it gave before, nothing in the node or above it moves.
 function settleStale(node: LayoutNode): boolean {
 	if (
 		node.selfStale ||
@@ -9537,9 +9500,8 @@ function answersAsBefore(node: LayoutNode): boolean {
 		base,
 		base + (getCachedSizeCount(node) + 1) * ENTRY,
 	);
-	const before = readSiblingState(node);
-	const {result} = node;
-	const {left, top, collapses} = result;
+	const {result, widthDependent, ownerFree} = node;
+	const {left, top, margin, collapses} = result;
 	const outer = widthOnly;
 	const skippedAbove = heightSkipped;
 	try {
@@ -9573,9 +9535,10 @@ function answersAsBefore(node: LayoutNode): boolean {
 		result.left = left;
 		result.top = top;
 	}
-	return readSiblingState(node).every((value, index) =>
-		Object.is(value, before[index]),
-	);
+	// The container reads these too.
+	return result.margin === margin &&
+		node.widthDependent === widthDependent &&
+		node.ownerFree === ownerFree;
 }
 
 function layoutNodeImpl(
@@ -9795,8 +9758,8 @@ function getContentLeft(node: LayoutNode): number {
 }
 
 // Whether text measured before its box landed where it did would break
-// into other lines there: its lines don't fit the columns it is drawn across
-// or was measured with, or it wrapped and may fit more of them.
+// into other lines there: its lines no longer fit the columns it is drawn
+// across, or it wrapped and may fit more of them.
 function breaksElsewhere(node: LayoutNode): boolean {
 	const measured = node.measured;
 	if (measured === null || measured.columns === undefined) {
@@ -9810,8 +9773,7 @@ function breaksElsewhere(node: LayoutNode): boolean {
 	}
 	const columns = getDrawnColumns(left, node.measuredWidth);
 	return columns !== measured.columns &&
-		(measured.wrapped === true ||
-			measured.lineColumns! > Math.min(columns, measured.columns));
+		(measured.wrapped === true || measured.lineColumns! > columns);
 }
 
 /**

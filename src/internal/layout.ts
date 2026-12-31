@@ -4210,7 +4210,7 @@ function invalidateNode(
 				parent.removeChild(layoutNode);
 			}
 
-			if (!node.isConnected) {
+			if (!node.isConnected || node.ownerDocument !== layout.window.document) {
 				stopMeasuring(layoutNode);
 				untrackNode(layout, node);
 			} else {
@@ -4807,15 +4807,15 @@ function measureInlineRun(
 
 	// css2 §10.3.5: shrink-to-fit is the lesser of the preferred width and
 	// the space offered, so text that had to wrap takes all the space, not
-	// its longest line, and text that fits the columns drawn across the
-	// space takes no more than the space.
+	// its longest line, and text that fits the space's cells takes no more
+	// than the space.
 	const columns = widthSpace !== "indefinite" && width > 0
 		? getDrawnColumns(left, width)
 		: undefined;
 	const lineColumns = Math.round(breakResult.maxLineWidth);
 	let used = breakResult.maxLineWidth;
 	if (widthSpace === "shrink-to-fit" && columns !== undefined) {
-		if (lineColumns <= columns) {
+		if (lineColumns <= Math.ceil(width)) {
 			used = Math.min(used, width);
 		}
 		if (breakResult.wrapped) {
@@ -7976,8 +7976,9 @@ export class Layout {
 	// What changed since those were last read.
 	overlapChanges: Set<Node> | null;
 
-	// The out-of-flow boxes hung while a positioned ancestor had no node, which
-	// may be their containing block once it is built.
+	// The out-of-flow boxes to hang again once every box is built: those hung
+	// while a positioned ancestor had no node, and those whose node was dropped
+	// from under them.
 	hungEarly: Element[] | null;
 
 	// The terminal reorders bidirectional text itself (negotiateBidi), so
@@ -8294,7 +8295,7 @@ export class Layout {
 		pruneDisconnectedNodes(this);
 
 		for (const node of this.invalidatedNodes) {
-			if (isConnectedNode(node) && isInFlatTree(node)) {
+			if (isConnectedNode(node) && isRendered(this, node)) {
 				// It hangs from its containing block, whatever its parent is.
 				if (isOutOfFlow(node)) {
 					addNode(this, node);
@@ -9421,9 +9422,11 @@ function damageShiftedStickyBoxes(layout: Layout): void {
 			old.shift !== rows.shift
 		) {
 			pushDamage(layout, rows.top, rows.bottom, rows.fixed);
-			if (old !== undefined) {
-				pushDamage(layout, old.top, old.bottom, old.fixed);
-			}
+			// One that has just turned sticky was painted unshifted.
+			const {shift} = rows;
+			const painted =
+				old ?? {...rows, top: rows.top - shift, bottom: rows.bottom - shift};
+			pushDamage(layout, painted.top, painted.bottom, painted.fixed);
 		}
 		before.delete(node);
 	}
@@ -9646,6 +9649,7 @@ function paintsOwnBox(layout: Layout, node: LayoutNode): boolean {
 		getComputedValue(element, "background-image") !== "none" ||
 		getComputedValue(element, "outline-style") !== "none" ||
 		getComputedValue(element, "box-shadow") !== "none" ||
+		getComputedValue(element, "clip-path") !== "none" ||
 		getComputedValue(element, "display") === "list-item";
 }
 
@@ -9806,7 +9810,7 @@ function syncDirtyRuns(layout: Layout): Set<Element> {
 		const containers = [...layout.dirtyRunContainers];
 		layout.dirtyRunContainers.clear();
 		for (const container of containers) {
-			if (synced.has(container) || !isRendered(container)) {
+			if (synced.has(container) || !isRendered(layout, container)) {
 				continue;
 			}
 			synced.add(container);
@@ -10942,9 +10946,7 @@ function pruneDisconnectedNodes(layout: Layout): void {
 		const shown = getPseudoHost(node) ?? node;
 		if (
 			node === layout.rootElement ||
-			(isConnectedNode(shown) &&
-				shown.ownerDocument === layout.window.document &&
-				isRendered(shown))
+			(isConnectedNode(shown) && isRendered(layout, shown))
 		) {
 			continue;
 		}
@@ -10977,11 +10979,13 @@ function pruneDisconnectedNodes(layout: Layout): void {
 	}
 }
 
-// Whether the node is in the flat tree, or is a pseudo-element of one that is.
-function isRendered(target: Node): boolean {
+// Whether the node is in the flat tree of the layout's document, or is a
+// pseudo-element of one that is.
+function isRendered(layout: Layout, target: Node): boolean {
 	for (let node: Node | null = target; node !== null;) {
 		if (isConnectedNode(node)) {
-			return isInFlatTree(node);
+			return node.ownerDocument === layout.window.document &&
+				isInFlatTree(node);
 		}
 		node = flatParentElement(node) as Node | null;
 	}
@@ -11484,7 +11488,7 @@ function applyRestyles(layout: Layout): void {
 		layout.restyled.clear();
 		for (let index = 0; index < restyled.length; index++) {
 			const element = restyled[index];
-			if (!isRendered(element) || isBuiltWithParent(layout, element)) {
+			if (!isRendered(layout, element) || isBuiltWithParent(layout, element)) {
 				continue;
 			}
 			// The body's used overflow follows the root's, which decides

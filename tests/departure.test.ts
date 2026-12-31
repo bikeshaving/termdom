@@ -59,6 +59,45 @@ test("a shadow tree changes after its host moves to a document with no window", 
 	dom.dispose();
 });
 
+test("an element restyled as it moves to a document with no window goes", async () => {
+	const {dom, proc} =
+		open("<style>.big{padding:1px}</style><div id=\"b\">bold</div>");
+	await nextFrame(dom);
+	const {document} = dom;
+	const element = document.getElementById("b")!;
+	element.className = "big";
+	document.implementation.createHTMLDocument("").body.append(element);
+	await nextFrame(dom);
+	expect(proc.getScreenContents()).not.toContain("bold");
+	dom.dispose();
+});
+
+(collect === null ? test.skip : test)(
+	"nodes made and dropped outside the document are collected with no change to the page",
+	async () => {
+		const {dom} = open("<p>page</p>");
+		await nextFrame(dom);
+		const {document} = dom;
+		const left: Array<WeakRef<Node>> = [];
+		document.createElement("div").attachShadow({mode: "open"});
+		const drop = () => {
+			const holder = document.createElement("div");
+			holder.innerHTML = "<b>x</b>";
+			// eslint-disable-next-line no-restricted-globals
+			left.push(new WeakRef(holder.firstChild!));
+			holder.innerHTML = "";
+		};
+		for (let i = 0; i < 20; i++) {
+			drop();
+			await null;
+		}
+		await settle();
+		expect(left.filter((ref) => ref.deref() !== undefined).length)
+			.toBeLessThan(5);
+		dom.dispose();
+	},
+);
+
 const DEPARTURES: Record<string, (dom: TermDOM) => Promise<Element> | Element> =
 	{
 		"a shadow host that was never inserted": ({document}) => {

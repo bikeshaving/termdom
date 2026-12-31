@@ -204,6 +204,7 @@ const PAINTED_ELSEWHERE = [
 	"overflow-x",
 	"overflow-y",
 	"contain",
+	"clip-path",
 ];
 
 /**
@@ -1392,6 +1393,8 @@ function paintBlock(
 	afterOwnBox?: () => void,
 ): void {
 	if (isOutsideViewport(painter, ctx, node, element)) {
+		// A fixed box in the layer may still be in view.
+		afterOwnBox?.();
 		return;
 	}
 	const style = getPaintStyle(painter, element);
