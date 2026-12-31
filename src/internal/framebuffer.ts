@@ -1367,13 +1367,14 @@ export class Framebuffer {
 			this.prev !== null &&
 			prevBorders !== null &&
 			prevFrame !== null &&
-			// A box's shift the terminal performed leaves the rest as it was,
-			// which a frame given bands paints over.
-			(delta === 0 ? !scrolling : scrolling && shift !== undefined) &&
+			// A shift the terminal performed leaves the rest as it was, which a
+			// frame given bands paints over.
+			scrolling === (delta !== 0) &&
 			!overflowing &&
 			this.prev.rows === frameRows &&
 			this.prev.cols === cols &&
-			prevFrame.offset === offset &&
+			// Only the document's own scroll moves the offset.
+			(prevFrame.offset === offset || prevFrame.offset - delta === offset) &&
 			prevFrame.cursorRow === cursorPosition &&
 			!this.needsScreenReset &&
 			!this.needsFullClear &&

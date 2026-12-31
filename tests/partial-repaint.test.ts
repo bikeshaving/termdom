@@ -492,7 +492,7 @@ test("a change below the screen repaints no row on it", async () => {
 	for (const change of changes) {
 		change(feed);
 		feed.getBoundingClientRect();
-		const bands = takeDamageBands(layout, 0, () => true, 0);
+		const bands = takeDamageBands(layout, 0, () => true, 0, [], 0);
 		expect(bands).toBeDefined();
 		expect(bands!.length).toBeGreaterThan(0);
 		for (const [top] of bands!) {
@@ -707,5 +707,38 @@ test("an outline goes with the line a block splits", async () => {
 	block.remove();
 	await nextFrame(dom);
 	expect(underlined()).toBe(true);
+	dom.dispose();
+});
+
+test("a page scroll repaints what a fixed box leaves behind", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 10});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document, window} = dom;
+	document.body.innerHTML =
+		"<div id=bar style='position: fixed; top: 4em; left: 0'>bar</div>" +
+		Array.from({length: 40}, (_, i) => `<div>row ${i}</div>`).join("");
+	await nextFrame(dom);
+	await nextFrame(dom);
+	const row = window.innerHeight / 10;
+	const bar = document.getElementById("bar")!;
+	const shown = (): string[] =>
+		Array.from(
+			{length: 10},
+			(_, y) =>
+				terminal.terminal.buffer.active.getLine(
+					terminal.terminal.buffer.active.viewportY + y,
+				)!.translateToString(true),
+		);
+	window.scrollBy(0, 2 * row);
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(shown().map((line) => line.includes("bar")).indexOf(true)).toBe(4);
+	expect(shown().filter((line) => line.includes("bar")).length).toBe(1);
+	window.scrollBy(0, 2 * row);
+	bar.style.top = "7em";
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(shown().filter((line) => line.includes("bar")).length).toBe(1);
+	expect(shown()[2]).toBe("row 6");
 	dom.dispose();
 });

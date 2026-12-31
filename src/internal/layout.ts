@@ -10364,24 +10364,29 @@ function getSelectionRows(layout: Layout): [number, number] | null {
  * The buffer rows the next frame must repaint, merged into bands, or
  * undefined when every row must. offset turns document rows into buffer
  * rows, as the frame's viewport offset does, and beside is how many rows
- * past each change a band reaches.
+ * past each change a band reaches. scrolled holds the buffer rows a scroll
+ * leaves to paint, undefined for all, and pageRows is how many rows the page
+ * scrolled.
  */
 export function takeDamageBands(
 	layout: Layout,
 	offset: number,
 	paintsAsBefore: (element: Element, key: object) => boolean | "whole",
 	beside: number,
+	scrolled: Array<[number, number]> | undefined,
+	pageRows: number,
 ): Array<[number, number]> | undefined {
 	const selectionRows = getSelectionRows(layout);
 	const previousSelection = layout.selectionRows;
 	layout.selectionRows = selectionRows;
-	if (layout.wholeDamage) {
+	if (layout.wholeDamage || scrolled === undefined) {
 		return undefined;
 	}
-	const rows: Array<[number, number]> = [];
+	const rows = scrolled;
 	const damage = layout.damage;
 	for (let index = 0; index < damage.length; index++) {
-		addRows(rows, offset, damage[index][0], damage[index][1], damage[index][2]);
+		const [top, bottom, fixed] = damage[index];
+		addRows(rows, offset, pageRows, top, bottom, fixed);
 	}
 	let stuck: Map<Element, Element[]> | null = null;
 	for (const [element, key] of layout.restyledForPaint) {
@@ -10400,7 +10405,7 @@ export function takeDamageBands(
 			...withPseudoElements([element]),
 			...(stuck.get(element) ?? []),
 		]) {
-			if (!addElementRows(layout, rows, offset, drawn)) {
+			if (!addElementRows(layout, rows, offset, pageRows, drawn)) {
 				return undefined;
 			}
 		}
@@ -10410,8 +10415,8 @@ export function takeDamageBands(
 			return undefined;
 		}
 		for (const [top, bottom] of [previousSelection, selectionRows]) {
-			addRows(rows, offset, top, bottom, false);
-			addRows(rows, offset, top, bottom, true);
+			addRows(rows, offset, pageRows, top, bottom, false);
+			addRows(rows, offset, pageRows, top, bottom, true);
 		}
 	}
 	// A scrolled frame shifts rows its damage does not name, and a row
@@ -10466,6 +10471,7 @@ function addElementRows(
 	layout: Layout,
 	rows: Array<[number, number]>,
 	offset: number,
+	pageRows: number,
 	element: Element,
 ): boolean {
 	let box: Element | null = element;
@@ -10496,6 +10502,7 @@ function addElementRows(
 	addRows(
 		rows,
 		offset,
+		pageRows,
 		extent.top + shift,
 		extent.bottom + shift,
 		isInFixedSpace(node),
@@ -10503,14 +10510,20 @@ function addElementRows(
 	return true;
 }
 
+// A page scroll moves what a fixed box last painted along with the page, so
+// those rows need painting too.
 function addRows(
 	rows: Array<[number, number]>,
 	offset: number,
+	pageRows: number,
 	top: number,
 	bottom: number,
 	fixed: boolean,
 ): void {
 	rows.push(fixed ? [top, bottom] : [top + offset, bottom + offset]);
+	if (fixed && pageRows !== 0) {
+		rows.push([top - pageRows, bottom - pageRows]);
+	}
 }
 
 function byTop(a: [number, number], b: [number, number]): number {
