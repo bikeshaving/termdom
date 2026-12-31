@@ -3241,17 +3241,14 @@ function linkChild(node: Node, parent: Node, before: Node | null): void {
 	}
 }
 
-// Notes a node leaving its document, for takeDeparted(). While one waits, a
-// node taken out of a detached tree is noted too, as it may have left with it.
-function noteDeparture(node: Node): void {
-	const {extra} = _(_(node).document);
-	if (extra.exchange === undefined) {
-		return;
-	}
-	if (extra.departed !== undefined) {
-		extra.departed.push(node);
-	} else if (isConnectedNode(node)) {
-		extra.departed = [node];
+/** Has takeDeparted() look at a node that may be outside the document. */
+export function releaseLater(
+	node: globalThis.Node,
+	document: globalThis.Document,
+): void {
+	const {extra} = _(document as Document);
+	if (extra.exchange !== undefined) {
+		(extra.departed ??= []).push(node as Node);
 	}
 }
 
@@ -3269,7 +3266,10 @@ export function takeDeparted(document: globalThis.Document): Set<Node> | null {
 	const gone = new Set<Node>();
 	for (let node = departed.pop(); node !== undefined; node = departed.pop()) {
 		const slots = getSlots(node);
-		if (slots.connected || gone.has(node)) {
+		if (
+			(slots.connected && slots.document === (document as Document)) ||
+			gone.has(node)
+		) {
 			continue;
 		}
 		gone.add(node);
@@ -3292,8 +3292,13 @@ export function takeDeparted(document: globalThis.Document): Set<Node> | null {
 }
 
 function unlinkChild(node: Node): void {
-	noteDeparture(node);
 	const nodeSlots = getSlots(node);
+	const {document} = nodeSlots;
+	// While a node waits, one taken out of a detached tree is noted too, as it
+	// may have left with it.
+	if (nodeSlots.connected || _(document).extra.departed !== undefined) {
+		releaseLater(node, document);
+	}
 	const parentSlots = nodeSlots.parent!;
 	const previous = nodeSlots.previous;
 	const next = nodeSlots.next;
@@ -3584,6 +3589,8 @@ function adoptNode(node: Node, document: Document): void {
 	for (const descendant of shadowIncludingInclusiveDescendants(node)) {
 		const descendantSlots = _(descendant);
 		descendantSlots.document = document;
+		// The old document isn't told when it leaves the new one.
+		releaseLater(descendant, oldDocument);
 		const registry = descendantSlots.registry;
 		if (implementsInterface(descendant, ShadowRoot)) {
 			// A shadow root takes the new document's registry, unless it has a
@@ -21200,10 +21207,7 @@ export function dropPseudoElement(
 		delete slots![name];
 		// It leaves the document as a removed node does, and its box with it.
 		_(element as unknown as Element).pseudoHost = null;
-		const {extra} = _(_(element as unknown as Element).document);
-		if (extra.exchange !== undefined) {
-			(extra.departed ??= []).push(element as unknown as Element);
-		}
+		releaseLater(element, host.ownerDocument);
 	}
 }
 

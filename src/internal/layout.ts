@@ -8010,7 +8010,6 @@ export class Layout {
 	// reach every box (resize, pruning, disposal) walk. Strong, because
 	// boxes a re-derivation drops must still be dropped.
 	anonymousBoxes: Map<LayoutNode, Box>;
-	// The unlink count when nodes that left the document were last swept.
 	// The nodes that left the document since the last layout.
 	departed: Set<Node> | null;
 	// The nodes that left a slot since then or went to another, and the
@@ -8280,6 +8279,7 @@ export class Layout {
 		// not worth paying.
 		if (
 			!this.initialBlock.stale &&
+			this.departed === null &&
 			this.invalidatedNodes.size === 0 &&
 			this.dirtyRunContainers.size === 0
 		) {
@@ -8411,9 +8411,6 @@ export class Layout {
 		}
 	}
 
-	// A scroll moves a sticky box with no layout pass, so the rows each
-	// was last painted on are taken again at a pass after one, solved or
-	// not.
 	// Notes the nodes with boxes among those that left the document.
 	nodesDeparted(nodes: Iterable<Node>): void {
 		for (const node of nodes) {
@@ -8423,6 +8420,9 @@ export class Layout {
 		}
 	}
 
+	// A scroll moves a sticky box with no layout pass, so the rows each
+	// was last painted on are taken again at a pass after one, solved or
+	// not.
 	recordStickyRows(): void {
 		if (this.stickyRows.size === 0 || !this.scrolled) {
 			return;
@@ -10937,11 +10937,14 @@ function pruneDisconnectedNodes(layout: Layout): void {
 		}
 	}
 	for (const node of gone) {
-		// It may have come back, or be in a slot that did not leave with it.
+		// It may have come back, or be in a slot that did not leave with it. One
+		// moved to another document is gone from this one.
 		const shown = getPseudoHost(node) ?? node;
 		if (
 			node === layout.rootElement ||
-			(isConnectedNode(shown) && isRendered(shown))
+			(isConnectedNode(shown) &&
+				shown.ownerDocument === layout.window.document &&
+				isRendered(shown))
 		) {
 			continue;
 		}
@@ -10985,8 +10988,8 @@ function isRendered(target: Node): boolean {
 	return false;
 }
 
-// Adds the node and all it holds: what is under it, in its shadow trees, and
-// in their slots.
+// Adds the node and all it holds: what is under it, its pseudo-elements, and
+// what is in its shadow trees and their slots.
 function addWithContent(top: Node, into: Set<Node>): void {
 	const waiting: Node[] = [top];
 	for (let node = waiting.pop(); node !== undefined; node = waiting.pop()) {
@@ -10998,9 +11001,12 @@ function addWithContent(top: Node, into: Set<Node>): void {
 			waiting.push(child);
 		}
 		if (getNodeType(node) === node.ELEMENT_NODE) {
-			const shadow = getShadowRoot(node as Element);
-			if (shadow !== null) {
-				waiting.push(shadow);
+			const {shadowRoot, pseudoElements} = _(node as DOMElement);
+			if (shadowRoot !== null) {
+				waiting.push(shadowRoot);
+			}
+			if (pseudoElements !== null) {
+				waiting.push(...Object.values(pseudoElements));
 			}
 			if (getHTMLLocalName(node as Element) === "slot") {
 				waiting.push(...(node as HTMLSlotElement).assignedNodes());
@@ -11463,6 +11469,11 @@ function applyRestyles(layout: Layout): void {
 	for (const element of layout.restyledSinceLayout) {
 		if (flatIsConnected(element)) {
 			connected.push(element);
+			// Its pseudo-elements inherit from it, and restyle with it.
+			const {pseudoElements} = _(element as DOMElement);
+			if (pseudoElements !== null) {
+				connected.push(...Object.values(pseudoElements));
+			}
 		}
 	}
 	invalidateMeasureReaders(connected);
