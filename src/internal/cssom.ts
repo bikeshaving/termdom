@@ -107,11 +107,13 @@ import {
 	COUNTS_MATCHING,
 	COUNTS_MATCHING_FROM_END,
 	countStyleStep,
+	createMatchState,
 	endMatchReads,
 	type FilteredSiblingIndexes,
 	getAskedPlaces,
 	getNamingKeys,
 	getOwnReads,
+	getRareStates,
 	getSiblingPlaces,
 	HAS_COMBINATOR,
 	HAS_SIBLING,
@@ -120,6 +122,7 @@ import {
 	matchesCompiled,
 	matchesCompound,
 	matchesNames,
+	type MatchState,
 	namesInternalPseudoClass,
 	type NamesRead,
 	NO_CHILDREN,
@@ -5572,8 +5575,22 @@ function isSelectedBy(
 	scope: Node,
 	shadow: Node | null = null,
 ): boolean {
+	const state = createElementMatchState(element, scope, shadow);
+	const subject = element as unknown as DOMElement;
+	return Array.isArray(selector)
+		? matchesCompiled(subject, selector, state)
+		: matchesCompound(subject, selector, state);
+}
+
+// The state to match selectors against an element with, which keeps what is
+// worked out in the cascade's stores.
+function createElementMatchState(
+	element: Element,
+	scope: Node,
+	shadow: Node | null,
+): MatchState {
 	const cascade = documentCascades.get(getOwnerDocument(element) as object);
-	const options = {
+	return createMatchState({
 		scope: scope as unknown as DOMNode,
 		shadow: shadow as DOMNode | null,
 		hasResults: cascade === undefined
@@ -5586,11 +5603,7 @@ function isSelectedBy(
 		filteredSiblings: cascade === undefined
 			? null
 			: (cascade.filteredSiblingsForMatching ??= new WeakMap()),
-	};
-	const subject = element as unknown as DOMElement;
-	return Array.isArray(selector)
-		? matchesCompiled(subject, selector, options)
-		: matchesCompound(subject, selector, options);
+	});
 }
 
 const NO_RULES: readonly ParsedCSSRule[] = Object.freeze([]);
@@ -11090,11 +11103,15 @@ function getPseudoCounterEffects(
 		"counters",
 		declaresCounterProperties,
 	);
+	if (counting.length === 0) {
+		return null;
+	}
 	const root = getRoot(element) as unknown as Node;
+	const filter = getAncestorFilter(cascade, element);
 	if (
 		!counting.some(
 			(rule) =>
-				hostAncestorsCouldMatch(cascade, element, rule) &&
+				hostAncestorsCouldMatch(filter, rule) &&
 				isRuleMatch(element, rule, root),
 		)
 	) {
@@ -12866,10 +12883,11 @@ function restyleForClassChanges(
 			let otherwise = answers.get(compound);
 			if (otherwise === undefined) {
 				const match = (): boolean =>
-					matchesCompound(element as unknown as DOMElement, compound, {
-						hasResults: null,
-						asked: cascade.asked,
-					});
+					matchesCompound(
+						element as unknown as DOMElement,
+						compound,
+						createMatchState({asked: cascade.asked}),
+					);
 				otherwise = match() !== asBefore(match);
 				answers.set(compound, otherwise);
 			}
@@ -16553,10 +16571,11 @@ export interface RuleBuckets {
 const UNSCOPED = Number.MAX_SAFE_INTEGER;
 
 // The rules an element could match, in cascade order, with the ancestor
-// bits of each.
+// bits of each and the states its subject must be in.
 export interface CandidateRules {
 	rules: ParsedCSSRule[];
 	ancestorBits: Array<readonly number[] | undefined>;
+	requiredStates: number[];
 	// Whether each rule matches every element with this list.
 	certain: boolean[];
 	// What matching these rules can read. Computed on demand.
@@ -17752,7 +17771,9 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	let crossing = false;
 	const filter = getAncestorFilter(cascade, element);
 	const listed = getCandidateRules(cascade, element, shadowHost);
-	const {rules: candidates, ancestorBits, certain} = listed;
+	const {rules: candidates, ancestorBits, requiredStates, certain} = listed;
+	let states = -1;
+	let state: MatchState | null = null;
 	const matched: ParsedCSSRule[] = [];
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
@@ -17772,6 +17793,22 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 				addPlacesRead(READ_FILTERED);
 			}
 			continue;
+		}
+		const required = requiredStates[index];
+		if (required !== 0) {
+			if (states === -1) {
+				states = getRareStates(element as unknown as DOMElement);
+			}
+			if ((states & required) !== required) {
+				if (import.meta.litest) {
+					if (isRuleMatch(element, rule, rootNode)) {
+						throw createInvariantError(
+							`A state was taken to rule out <${getLocalName(element)}>`,
+						);
+					}
+				}
+				continue;
+			}
 		}
 		if (certain[index]) {
 			if (import.meta.litest) {
@@ -17839,7 +17876,8 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 		if (import.meta.litest && rule.scopes) {
 			addPlacesRead(READ_ABOVE);
 		}
-		if (isRuleMatch(element, rule, rootNode)) {
+		state ??= createElementMatchState(element, element, null);
+		if (isRuleMatch(element, rule, rootNode, state)) {
 			matched.push(rule);
 			crossing ||= isFromInnerTree(rule, rootNode);
 		}
@@ -17935,6 +17973,7 @@ function ruleSelectorMatches(
 	element: Element,
 	rule: ParsedCSSRule,
 	root?: Element,
+	state: MatchState | null = null,
 ): boolean {
 	if (import.meta.litest) {
 		countStyleStep();
@@ -17944,13 +17983,18 @@ function ruleSelectorMatches(
 	if (root === undefined && opensWithCombinator(getComplex(rule))) {
 		return false;
 	}
-	return matchesNames(element as unknown as DOMElement, rule.selector) ??
-		isSelectedBy(
-			element,
-			rule.selector,
-			root ?? element,
-			getRuleShadow(element, rule),
-		);
+	const subject = element as unknown as DOMElement;
+	const named = matchesNames(subject, rule.selector);
+	if (named !== null) {
+		return named;
+	}
+	const shadow = getRuleShadow(element, rule);
+	if (state === null) {
+		state = createElementMatchState(element, root ?? element, shadow);
+	} else {
+		state.shadow = shadow as DOMNode | null;
+	}
+	return matchesCompiled(subject, rule.selector, state);
 }
 
 function selectForRule(root: Node, rule: ParsedCSSRule): Element[] {
@@ -17982,9 +18026,13 @@ function getRuleShadow(element: Element, rule: ParsedCSSRule): Node | null {
 			null;
 }
 
-function matchesRule(element: Element, rule: ParsedCSSRule): boolean {
+function matchesRule(
+	element: Element,
+	rule: ParsedCSSRule,
+	state: MatchState | null,
+): boolean {
 	if (!rule.scopes) {
-		return ruleSelectorMatches(element, rule);
+		return ruleSelectorMatches(element, rule, undefined, state);
 	}
 	return getScopingRoot(element, rule) !== null;
 }
@@ -18076,6 +18124,7 @@ function isRuleMatch(
 	element: Element,
 	rule: ParsedCSSRule,
 	elementRoot?: Node,
+	state: MatchState | null = null,
 ): boolean {
 	// The cheapest rejections come first. One identity check rejects a
 	// UA shadow tree's whole sheet for every element outside it.
@@ -18098,22 +18147,22 @@ function isRuleMatch(
 		}
 	}
 	if (rule.reach !== null) {
-		return matchesRule(element, rule);
+		return matchesRule(element, rule, state);
 	}
 	// The selector itself tests the host that the part belongs to. Only UA
 	// rules can style a built-in control's parts.
 	if (isOfPart(rule)) {
 		return (rule.origin === "ua" || !isUAShadowTree(root)) &&
-			matchesRule(element, rule);
+			matchesRule(element, rule, state);
 	}
 	// UA document rules apply in EVERY tree scope, as a browser's own UA
 	// sheet styles shadow trees.
 	if (rule.origin === "ua") {
-		return matchesRule(element, rule);
+		return matchesRule(element, rule, state);
 	}
 	// Author document rules match everything outside shadow trees,
 	// detached elements included, because styles resolve before insertion.
-	return !isShadowRoot(root) && matchesRule(element, rule);
+	return !isShadowRoot(root) && matchesRule(element, rule, state);
 }
 
 // The declarations of a pseudo-element that no rule matches.
@@ -18156,12 +18205,12 @@ function matchPseudoRules(
 		rules ??
 		getPseudoCandidates(cascade, element).get(pseudoElement) ??
 		NO_RULES;
+	const filter = getAncestorFilter(cascade, element);
 	const matching: ParsedCSSRule[] = [];
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
 		if (
-			hostAncestorsCouldMatch(cascade, element, rule) &&
-			isRuleMatch(element, rule, root)
+			hostAncestorsCouldMatch(filter, rule) && isRuleMatch(element, rule, root)
 		) {
 			matching.push(rule);
 		}
@@ -18465,12 +18514,13 @@ function pseudoRuleCouldMatch(
 	// again.
 	let missed: Set<CompiledSelector> | null = null;
 	const candidates = narrowCandidates(rules, "content", mayGiveContent);
+	const filter = getAncestorFilter(cascade, element);
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
 		if (
 			(missed !== null && !reachesHost(rule) && missed.has(rule.selector)) ||
 			!subjectCouldMatch(element, rule) ||
-			!hostAncestorsCouldMatch(cascade, element, rule)
+			!hostAncestorsCouldMatch(filter, rule)
 		) {
 			continue;
 		}
@@ -18630,23 +18680,18 @@ function anyRuleMatches(
 // Whether a pseudo-element rule passes the host's ancestor filter. The rule's
 // compounds describe its host, so the filter applies as it does to an
 // element's rules, unless they describe a shadow host or a slot.
-const hostAncestorBits = new WeakMap<ParsedCSSRule, readonly number[] | null>();
-
 function hostAncestorsCouldMatch(
-	cascade: Cascade,
-	element: Element,
+	filter: Uint32Array,
 	rule: ParsedCSSRule,
 ): boolean {
-	let bits = hostAncestorBits.get(rule);
-	if (bits === undefined) {
-		const complex = getComplex(rule);
-		bits = isOfPart(rule) || isOfSlotted(rule) || complex.host || rule.scopes
-			? null
-			: getAncestorBits(complex) ?? null;
-		hostAncestorBits.set(rule, bits);
-	}
-	return bits === null ||
-		hasFilterBits(getAncestorFilter(cascade, element), bits);
+	const complex = getComplex(rule);
+	const bits = getRuleFiling(complex).ancestorBits;
+	return bits === undefined ||
+		hasFilterBits(filter, bits) ||
+		isOfPart(rule) ||
+		isOfSlotted(rule) ||
+		complex.host ||
+		!!rule.scopes;
 }
 
 // Whether the element has the tag the rule's subject requires. This rules out
