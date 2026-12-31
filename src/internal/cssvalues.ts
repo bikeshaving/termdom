@@ -10,9 +10,23 @@ import {
 	CSS_RESET_ONLY_LONGHANDS,
 	CSS_SHORTHANDS,
 } from "../generated/cssproperties.ts";
+import {
+	evaluateMath,
+	hasPercent,
+	hasRelativeLength,
+	isLengthUnit,
+	isMathFunction,
+	type LengthContext,
+	type MathExpression,
+	readMath,
+	reduceMath,
+	serializeCSSNumber,
+	serializeMath,
+	splitArguments as splitNodesAtCommas,
+	type TypedExpression,
+} from "./cssmath.ts";
 import type {CompiledSelector} from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
-import {resolveLengthMath} from "./layoutsolver.ts";
 import {toASCIILowercase} from "./text.ts";
 
 // A regular expression literal is a new object each time it runs, so the
@@ -36,17 +50,8 @@ export interface Value {
 	value: number;
 
 	/** On a percent: the expression that takes the basis instead. */
-	math?: LengthMath;
+	math?: MathExpression;
 }
-
-/**
- * A calc(), min(), max() or clamp() that still holds a percentage, so
- * it waits for a basis. Lengths are px until a caller scales them.
- */
-export type LengthMath =
-	{type: "linear"; length: number; percent: number} |
-	{type: "sum" | "min" | "max"; terms: LengthMath[]} |
-	{type: "scale"; term: LengthMath; factor: number};
 
 const CSS_WIDE_KEYWORDS = new Set([
 	"inherit",
@@ -191,6 +196,8 @@ export function parseFunctionList(
 	return functions;
 }
 
+const LEADING_NUMBER = /^[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?/i;
+
 // A declared value in its CSSOM spelling. The property's grammar decides
 // the details: a custom property keeps every number as written, a family
 // name written as identifiers drops its quotes, and a counter() naming
@@ -213,84 +220,44 @@ export function serializeCSSValue(input: string, property = ""): string {
 		}
 	};
 	let space = false;
-
-	for (let i = 0; i < input.length; i++) {
-		const character = input[i];
-		if (WHITESPACE.has(character)) {
-			space = last !== "";
-			continue;
-		}
-		if (character === "/" && input[i + 1] === "*") {
-			const end = input.indexOf("*/", i + 2);
-			i = end === -1 ? input.length : end + 1;
-			space = last !== "";
-			continue;
-		}
-		if (character === '"' || character === "'") {
-			const end = endOfString(input, i);
-			append(
-				space,
-				serializeCSSString(unescapeCSSString(input.slice(i + 1, end))),
-			);
-			space = false;
-			i = end;
-			continue;
-		}
-		if (character === "," || character === ")") {
-			parts.push(character);
-			last = character;
-			space = false;
-			continue;
-		}
-		if (startsNumber(input, i)) {
-			const number = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(
-				input.slice(i),
-			)![0];
-			i += number.length;
-			const unit = /^(?:%|[a-zA-Z\u0080-\uFFFF]+)/.exec(input.slice(i))?.[0];
-			if (unit) {
-				i += unit.length;
-			}
-			append(
-				space,
-				(custom ? number : serializeCSSNumber(number)) +
-				(unit === "%" ? "%" : toASCIILowercase(unit ?? "")),
-			);
-			space = false;
-			i--;
-			continue;
-		}
-		if (startsIdentifier(input, i)) {
-			const name = /^[a-zA-Z0-9_\u0080-\uFFFF\\-]+/.exec(input.slice(i))![0];
-			i += name.length;
-			// A url() token's body is not an identifier list. It runs to the
-			// closing parenthesis, quoted or not, and serializes quoted.
-			if (toASCIILowercase(name) === "url" && input[i] === "(") {
-				const end = input.indexOf(")", i);
-				const body = input.slice(i + 1, end === -1 ? input.length : end).trim();
-				const url = body.startsWith('"') || body.startsWith("'")
-					? unescapeCSSString(body.slice(1, -1))
-					: unescapeCSSString(body);
-				append(space, `url(${serializeCSSString(url)})`);
+	CSSTree.tokenize(input, (type, start, end) => {
+		let token = input.slice(start, end);
+		switch (type) {
+			case CSSTree.tokenTypes.WhiteSpace:
+			case CSSTree.tokenTypes.Comment:
+				space = last !== "";
+				return;
+			case CSSTree.tokenTypes.Comma:
+			case CSSTree.tokenTypes.RightParenthesis:
 				space = false;
-				i = end === -1 ? input.length : end;
-				continue;
+				parts.push(token);
+				last = token;
+				return;
+			case CSSTree.tokenTypes.String: {
+				const closed = token.length > 1 && token.endsWith(token[0]);
+				token = serializeCSSString(
+					unescapeCSSString(token.slice(1, closed ? -1 : undefined)),
+				);
+				break;
 			}
-			append(space, name);
-			space = false;
-			i--;
-			continue;
+			case CSSTree.tokenTypes.Url: {
+				const url = parseURL(token.endsWith(")") ? token : `${token})`);
+				token = `url(${serializeCSSString(url ?? "")})`;
+				break;
+			}
+			case CSSTree.tokenTypes.Number:
+			case CSSTree.tokenTypes.Percentage:
+			case CSSTree.tokenTypes.Dimension: {
+				const number = LEADING_NUMBER.exec(token)![0];
+				token =
+					(custom ? number : serializeCSSNumber(number)) +
+					toASCIILowercase(token.slice(number.length));
+				break;
+			}
 		}
-		if (character === "#") {
-			const name = /^#[a-zA-Z0-9_\u0080-\uFFFF\\-]*/.exec(input.slice(i))![0];
-			append(space, name);
-			space = false;
-			i += name.length - 1;
-			continue;
-		}
-		append(space, character);
+		append(space, token);
 		space = false;
-	}
+	});
 	const out = parts.join("");
 	return custom ? out : canonicalizeValue(property, out);
 }
@@ -364,18 +331,6 @@ function shortenCounter(whole: string, name: string, args: string): string {
 	return `${name}(${kept})`;
 }
 
-function endOfString(input: string, start: number): number {
-	const quote = input[start];
-	for (let i = start + 1; i < input.length; i++) {
-		if (input[i] === "\\") {
-			i++;
-		} else if (input[i] === quote) {
-			return i;
-		}
-	}
-	return input.length;
-}
-
 // css-syntax-3 §4.3.7: a backslash and up to six hex digits are that code
 // point, one white space after them ends the escape and is dropped, and
 // zero, a surrogate or past the last code point is U+FFFD. A backslash
@@ -406,48 +361,6 @@ function unescapeCSSString(text: string): string {
 			return other ?? "";
 		},
 	);
-}
-
-function startsNumber(input: string, index: number): boolean {
-	const rest = input.slice(index, index + 3);
-	return /^[+-]?(\d|\.\d)/.test(rest);
-}
-
-function startsIdentifier(input: string, index: number): boolean {
-	return /^[a-zA-Z_\u0080-\uFFFF\\-]/.test(input[index]);
-}
-
-// CSSOM: the shortest form that round-trips, with no leading + and no
-// negative zero.
-function serializeCSSNumber(text: string): string {
-	const value = Number(text);
-	if (!Number.isFinite(value)) {
-		return text;
-	}
-	if (Object.is(value, -0)) {
-		return "0";
-	}
-	const out = String(value);
-	return out.includes("e") ? expandExponential(out) : out;
-}
-
-// CSS has no scientific notation, so 1e24 is written with its zeros.
-function expandExponential(text: string): string {
-	const parts = /^([+-]?)(\d+)(?:\.(\d+))?e([+-]?\d+)$/i.exec(text);
-	if (!parts) {
-		return text;
-	}
-	const [, sign, whole, fraction = "", exponentText] = parts;
-	const exponent = Number(exponentText);
-	const digits = whole + fraction;
-	const point = whole.length + exponent;
-	if (point <= 0) {
-		return `${sign}0.${"0".repeat(-point)}${digits}`;
-	}
-	if (point >= digits.length) {
-		return `${sign}${digits}${"0".repeat(point - digits.length)}`;
-	}
-	return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
 export function serializeCSSString(text: string): string {
@@ -1115,69 +1028,6 @@ const COLOR_SPACES: Record<string, ColorModel> = {
 };
 
 const CHANNEL_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/;
-const MAX_CHANNEL_DEPTH = 32;
-const CHANNEL_TOKEN = /[a-z]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?|[()*/+-]/g;
-
-// A channel's calc(): numbers, percentages of the channel's range, and
-// in a relative color the origin's channels by name.
-function evaluateChannelMath(
-	body: string,
-	scale: number,
-	origin: Record<string, number>,
-): number | null {
-	if (body.replace(CHANNEL_TOKEN, "").trim() !== "") {
-		return null;
-	}
-	const tokens = body.match(CHANNEL_TOKEN) ?? [];
-	let position = 0;
-	let depth = 0;
-	const primary = (): number => {
-		const token = tokens[position++];
-		if (token === undefined || ++depth > MAX_CHANNEL_DEPTH) {
-			return NaN;
-		}
-		let value: number;
-		if (token === "(" || token === "calc") {
-			if (token === "calc" && tokens[position++] !== "(") {
-				return NaN;
-			}
-			value = sum();
-			if (tokens[position++] !== ")") {
-				return NaN;
-			}
-		} else if (token === "-" || token === "+") {
-			value = (token === "-" ? -1 : 1) * primary();
-		} else if (token in origin) {
-			value = origin[token];
-		} else if (token.endsWith("%")) {
-			value = (Number(token.slice(0, -1)) / 100) * scale;
-		} else {
-			value = Number(token);
-		}
-		depth--;
-		return value;
-	};
-	const product = (): number => {
-		let value = primary();
-		while (tokens[position] === "*" || tokens[position] === "/") {
-			value = tokens[position++] === "*"
-				? value * primary()
-				: value / primary();
-		}
-		return value;
-	};
-
-	function sum(): number {
-		let value = product();
-		while (tokens[position] === "+" || tokens[position] === "-") {
-			value += tokens[position++] === "+" ? product() : -product();
-		}
-		return value;
-	}
-
-	const result = sum();
-	return position === tokens.length && Number.isFinite(result) ? result : null;
-}
 
 function parseChannel(
 	raw: string,
@@ -1190,8 +1040,12 @@ function parseChannel(
 	if (raw in origin) {
 		return origin[raw];
 	}
-	if (raw.startsWith("calc(") && raw.endsWith(")")) {
-		return evaluateChannelMath(raw.slice(5, -1), scale, origin);
+	if (raw.endsWith(")")) {
+		const node = getSingleValueNode(raw);
+		const math = node === undefined ? null : readMath(node, origin);
+		return math === null || math.type.unit === "px"
+			? null
+			: evaluateMath(math.expression, scale);
 	}
 	if (Number.isNaN(scale)) {
 		return parseHue(raw);
@@ -3005,247 +2859,35 @@ export function isInheritedProperty(property: string): boolean {
 		?.some((longhand) => INHERITED_PROPERTIES.has(longhand)) ?? false;
 }
 
-export {resolveLengthMath};
-
-export type UnitValue = number | {percentage: number; math?: LengthMath} | null;
-
-/** The same expression with its lengths in another unit. */
-export function scaleLengthMath(math: LengthMath, factor: number): LengthMath {
-	switch (math.type) {
-		case "linear":
-			return {...math, length: math.length * factor};
-		case "scale":
-			return {...math, term: scaleLengthMath(math.term, factor)};
-		default:
-			return {
-				type: math.type,
-				terms: math.terms.map((term) => scaleLengthMath(term, factor)),
-			};
-	}
-}
+export type UnitValue =
+	number | {percentage: number; math?: MathExpression} | null;
 
 export function resolvePercentage(
-	value: {percentage: number; math?: LengthMath},
+	value: {percentage: number; math?: MathExpression},
 	basis: number,
 ): number {
 	return value.math
-		? resolveLengthMath(value.math, basis)
+		? evaluateMath(value.math, basis)
 		: (value.percentage / 100) * basis;
 }
 
-/**
- * A length plus a share of a basis, as a percentage. Null for a min() or
- * max() that waits for the basis, which is no one sum of the two.
- */
-export function toLinearLength(
-	math: LengthMath,
-): {length: number; percent: number} | null {
-	switch (math.type) {
-		case "linear":
-			return {length: math.length, percent: math.percent};
-		case "scale": {
-			const term = toLinearLength(math.term);
-			return term &&
-				{
-					length: term.length * math.factor,
-					percent: term.percent * math.factor,
-				};
-		}
-		case "sum": {
-			const total = {length: 0, percent: 0};
-			for (const term of math.terms) {
-				const linear = toLinearLength(term);
-				if (linear === null) {
-					return null;
-				}
-				total.length += linear.length;
-				total.percent += linear.percent;
-			}
-			return total;
-		}
-		default:
-			return hasPercent(math)
-				? null
-				: {length: resolveLengthMath(math, 0), percent: 0};
-	}
-}
-
-function hasPercent(math: LengthMath): boolean {
-	switch (math.type) {
-		case "linear":
-			return math.percent !== 0;
-		case "scale":
-			return hasPercent(math.term);
-		default:
-			return math.terms.some(hasPercent);
-	}
-}
-
-const MATH_NAMES =
-	"calc|min|max|clamp|round|mod|rem|abs|sign|hypot|sqrt|pow|exp";
-const HAS_MATH = new RegExp(`(?:${MATH_NAMES})\\(`, "i");
-const MATH_FUNCTION = new RegExp(`(?<![\\w-])(${MATH_NAMES})\\(`, "gi");
-
-// Past this many, a min() or max() is left as written rather than
-// computed, so a page cannot make one cost what its length allows.
-const MAX_COMPARISON_ARGUMENTS = 1024;
-
-const MATH_FUNCTIONS = new Set(["calc", "min", "max", "clamp"]);
-const MAX_MATH_DEPTH = 32;
-
-// A number is a factor, for the `*` and `/` that take one.
-type MathOperand = LengthMath | number;
-
-function readMathOperator(node: CSSTree.ValueNode | undefined): string | null {
-	return node?.type === "Operator" ? (node.value ?? "").trim() : null;
-}
-
-function parseMathSum(
-	nodes: CSSTree.ValueNode[],
-	depth: number,
-): MathOperand | null {
-	let position = 0;
-	const product = (): MathOperand | null => {
-		let left = parseMathOperand(nodes[position++], depth);
-		for (;;) {
-			const operator = readMathOperator(nodes[position]);
-			if (left === null || (operator !== "*" && operator !== "/")) {
-				return left;
-			}
-			position++;
-			const right = parseMathOperand(nodes[position++], depth);
-			if (right === null) {
-				return null;
-			}
-			if (operator === "/") {
-				if (typeof right !== "number" || right === 0) {
-					return null;
-				}
-				left = typeof left === "number"
-					? left / right
-					: {type: "scale", term: left, factor: 1 / right};
-			} else if (typeof left === "number") {
-				left = typeof right === "number"
-					? left * right
-					: {type: "scale", term: right, factor: left};
-			} else if (typeof right === "number") {
-				left = {type: "scale", term: left, factor: right};
-			} else {
-				return null;
-			}
-		}
-	};
-	let total = product();
-	while (total !== null && position < nodes.length) {
-		const operator = readMathOperator(nodes[position++]);
-		const right = product();
-		if (
-			(operator !== "+" && operator !== "-") ||
-			right === null ||
-			typeof total !== typeof right
-		) {
-			return null;
-		}
-		if (typeof total === "number") {
-			total += (operator === "-" ? -1 : 1) * (right as number);
-		} else {
-			const term = right as LengthMath;
-			total = {
-				type: "sum",
-				terms: [
-					total,
-					operator === "-" ? {type: "scale", term, factor: -1} : term,
-				],
-			};
-		}
-	}
-	return total;
-}
-
-function parseMathOperand(
-	node: CSSTree.ValueNode | undefined,
-	depth: number,
-): MathOperand | null {
-	if (!node || depth > MAX_MATH_DEPTH) {
-		return null;
-	}
-	const number = parseFloat(node.value ?? "");
-	switch (node.type) {
-		case "Number":
-			return Number.isFinite(number) ? number : null;
-		case "Percentage":
-			return Number.isFinite(number)
-				? {type: "linear", length: 0, percent: number}
-				: null;
-		case "Dimension":
-			return Number.isFinite(number) &&
-				toASCIILowercase(node.unit ?? "") === "px"
-				? {type: "linear", length: number, percent: 0}
-				: null;
-		case "Parentheses":
-			return parseMathSum(node.children?.toArray() ?? [], depth + 1);
-		case "Function":
-			return parseMathFunction(node, depth + 1);
-		default:
-			return null;
-	}
-}
-
-function parseMathFunction(
-	node: CSSTree.ValueNode,
-	depth: number,
-): LengthMath | null {
-	const name = toASCIILowercase(node.name ?? "");
-	if (!MATH_FUNCTIONS.has(name)) {
-		return null;
-	}
-	const terms: LengthMath[] = [];
-	let argument: CSSTree.ValueNode[] = [];
-	for (const child of [...(node.children?.toArray() ?? []), null]) {
-		if (child !== null && readMathOperator(child) !== ",") {
-			argument.push(child);
-			continue;
-		}
-		const term = parseMathSum(argument, depth);
-		if (
-			term === null ||
-			typeof term === "number" ||
-			terms.length >= MAX_COMPARISON_ARGUMENTS
-		) {
-			return null;
-		}
-		terms.push(term);
-		argument = [];
-	}
-	switch (name) {
-		case "calc":
-			return terms.length === 1 ? terms[0] : null;
-		case "clamp":
-			// clamp(low, value, high) is max(low, min(value, high)).
-			return terms.length === 3
-				? {
-					type: "max",
-					terms: [terms[0], {type: "min", terms: [terms[1], terms[2]]}],
-				}
-				: null;
-		default:
-			return {type: name as "min" | "max", terms};
-	}
-}
-
-/**
- * A math function as a length: px when nothing in it waits for a
- * basis. Null when the node is not one this reads.
- */
+/** A math function's length, in px where nothing in it waits for a basis. */
 function parseMathLength(node: CSSTree.ValueNode): UnitValue {
-	if (node.type !== "Function") {
+	const read = readMath(node);
+	if (read === null || !isLengthPercentage(read)) {
 		return null;
 	}
-	const math = parseMathFunction(node, 0);
-	if (math === null) {
+	const math = reduceMath(read.expression, null);
+	if (hasRelativeLength(math)) {
 		return null;
 	}
-	return hasPercent(math) ? {percentage: 0, math} : resolveLengthMath(math, 0);
+	return !hasPercent(math)
+		? evaluateMath(math, 0)
+		: math.type === "value" ? {percentage: math.value} : {percentage: 0, math};
+}
+
+function isLengthPercentage({type}: TypedExpression): boolean {
+	return type.power === 1 && (type.unit === "px" || type.unit === "%");
 }
 
 // The legacy alignments `<center>` and `align` give, which every browser
@@ -3302,7 +2944,8 @@ export function parseUnitValue(value: string): UnitValue {
 			percentage: 0,
 			math: {
 				type: "max",
-				terms: [{type: "linear", length: 0, percent: 0}, parsed.math],
+				terms: [{type: "value", value: 0, unit: "px"}, parsed.math],
+				unit: "px",
 			},
 		};
 	}
@@ -3622,44 +3265,88 @@ const grammarMatches = new Map<string, boolean>();
 // A value that does not match its grammar is not a declaration at all.
 // `color: notacolor` is a no-op, not a value. A value with a
 // substitution is not checked.
-const RELATIVE_COLOR = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*from\s/gi;
-
-// The grammars predate relative colors, so one this engine reads stands
-// before them as a color they know.
-function replaceRelativeColors(value: string): string {
-	let out = "";
-	let index = 0;
-	RELATIVE_COLOR.lastIndex = 0;
-	for (
-		let match = RELATIVE_COLOR.exec(value);
-		match !== null;
-		match = RELATIVE_COLOR.exec(value)
-	) {
-		let depth = 0;
-		let end = match.index;
-		for (; end < value.length; end++) {
-			if (value[end] === "(") {
-				depth++;
-			} else if (value[end] === ")" && --depth === 0) {
-				break;
-			}
+// The value with some of its nodes written another way. `rewrite` gives a
+// node's new text, or null to keep the node and look inside it. Its second
+// argument writes the nodes it keeps.
+function rewriteNodes(
+	value: string,
+	rewrite: (
+		node: CSSTree.ValueNode,
+		write: (nodes: CSSTree.ValueNode[]) => string,
+	) => string | null,
+): string {
+	function writeRange(
+		nodes: CSSTree.ValueNode[],
+		start: number,
+		end: number,
+	): string {
+		let out = "";
+		let at = start;
+		for (const node of nodes) {
+			const from = node.loc!.start.offset;
+			const to = node.loc!.end.offset;
+			out += value.slice(at, from);
+			out +=
+				rewrite(node, write) ??
+				writeRange(node.children?.toArray() ?? [], from, to);
+			at = to;
 		}
-		// Unclosed, it runs to the end, as every match after it would.
-		if (end >= value.length) {
-			break;
-		}
-		const color = resolveLightDark(value.slice(match.index, end + 1), false);
-		// A relative color that fails leaves the declaration invalid, and
-		// one inside it is not read again.
-		if (parseColor(color) === null) {
-			RELATIVE_COLOR.lastIndex = end + 1;
-			continue;
-		}
-		out += value.slice(index, match.index) + "rgb(0 0 0)";
-		index = end + 1;
-		RELATIVE_COLOR.lastIndex = index;
+		return out + value.slice(at, end);
 	}
-	return out + value.slice(index);
+
+	function write(nodes: CSSTree.ValueNode[]): string {
+		return nodes.length === 0
+			? ""
+			: writeRange(
+				nodes,
+				nodes[0].loc!.start.offset,
+				nodes[nodes.length - 1].loc!.end.offset,
+			);
+	}
+
+	return writeRange(getCSSValueChildren(value) ?? [], 0, value.length);
+}
+
+function getFunctionName(node: CSSTree.ValueNode): string {
+	return node.type === "Function" ? toASCIILowercase(node.name ?? "") : "";
+}
+
+/** The value with its currentcolor keywords as a color. */
+export function replaceCurrentColor(value: string, color: string): string {
+	return rewriteNodes(value, (node) =>
+		node.type === "Identifier" &&
+			toASCIILowercase(node.name ?? "") === "currentcolor"
+			? color
+			: null);
+}
+
+// The grammars predate relative colors and take any calc() for any number. So
+// a relative color stands before them as a color they know, and a math
+// function as a plain value of its type. A length with a percentage in it
+// must be valid as either, which `asPercent` picks.
+function simplifyForGrammar(value: string, asPercent: boolean): string {
+	return rewriteNodes(value, (node) => {
+		const name = getFunctionName(node);
+		if (isMathFunction(name)) {
+			const type = readMath(node)?.type;
+			return type === undefined || (type.power !== 0 && type.power !== 1)
+				? "!"
+				: `1${type.percent && asPercent ? "%" : type.unit}`;
+		}
+		const first = node.children?.toArray()[0];
+		if (
+			first?.type !== "Identifier" ||
+			toASCIILowercase(first.name ?? "") !== "from" ||
+			(name !== "color" && !Object.hasOwn(COLOR_MODELS, name))
+		) {
+			return null;
+		}
+		// One that fails leaves the declaration invalid.
+		const written = value.slice(node.loc!.start.offset, node.loc!.end.offset);
+		return parseColor(resolveLightDark(written, false)) === null
+			? written
+			: "rgb(0 0 0)";
+	});
 }
 
 // css-ui-4 §7.2: none, auto, base and base-select, then <compat-auto>
@@ -3711,19 +3398,20 @@ function isValidByGrammar(
 	}
 	let valid: boolean;
 	try {
-		const known = replaceRelativeColors(text);
-		const match = atRule
-			? CSSTree.syntax.lexer.matchAtruleDescriptor(
-				atRule.slice(1),
-				property,
-				known,
-			)
-			: CSSTree.syntax.lexer.matchProperty(property, known);
-		// A descriptor or property the grammars do not describe cannot be
-		// checked.
-		valid =
-			match.matched !== null ||
-			/Unknown (?:property|at-rule)/i.test(match.error?.message ?? "");
+		valid = [false, true].every((asPercent) => {
+			const known = simplifyForGrammar(text, asPercent);
+			const match = atRule
+				? CSSTree.syntax.lexer.matchAtruleDescriptor(
+					atRule.slice(1),
+					property,
+					known,
+				)
+				: CSSTree.syntax.lexer.matchProperty(property, known);
+			// A descriptor or property the grammars do not describe cannot be
+			// checked.
+			return match.matched !== null ||
+				/Unknown (?:property|at-rule)/i.test(match.error?.message ?? "");
+		});
 	} catch (_err) {
 		valid = true;
 	}
@@ -3984,9 +3672,6 @@ export function isFontRelativePercentage(property: string): boolean {
 	return FONT_RELATIVE_PERCENTAGES.has(property);
 }
 
-const RELATIVE_UNIT =
-	/[\d.](?:r?em|ex|ch|ic|r?lh|vw|vh|vmin|vmax|in|cm|mm|q|pt|pc)\b/i;
-
 // `contextual` means computing the value needs the element (a relative
 // length, a calc(), a font-relative percentage). Decided once per
 // declared text, so the common case is still just two map lookups.
@@ -4004,8 +3689,6 @@ const EMPTY_ENTRY: ComputedEntry = {
 	schemed: false,
 };
 
-const LIGHT_DARK = /(?<![\w-])light-dark\(/i;
-
 // What light-dark() in a value resolved to, by scheme.
 const lightResolved = new Map<string, string>();
 const darkResolved = new Map<string, string>();
@@ -4017,7 +3700,7 @@ const darkResolved = new Map<string, string>();
  * and a chosen argument is read where it stands before the rest.
  */
 export function resolveLightDark(value: string, dark: boolean): string {
-	if (!LIGHT_DARK.test(value)) {
+	if (!value.includes("(")) {
 		return value;
 	}
 	const cache = dark ? darkResolved : lightResolved;
@@ -4033,97 +3716,45 @@ export function resolveLightDark(value: string, dark: boolean): string {
 }
 
 function resolveLightDarkOnce(value: string, dark: boolean): string {
-	// Each "(" by index: its ")" and the first comma between them at its
-	// own depth, or -1.
-	const close = new Int32Array(value.length).fill(-1);
-	const comma = new Int32Array(value.length).fill(-1);
-	const open: number[] = [];
-	for (let index = 0; index < value.length; index++) {
-		const char = value[index];
-		if (char === "(") {
-			open.push(index);
-		} else if (char === ")") {
-			const at = open.pop();
-			if (at !== undefined) {
-				close[at] = index;
-			}
-		} else if (char === "," && open.length > 0) {
-			const at = open[open.length - 1];
-			if (comma[at] === -1) {
-				comma[at] = index;
-			}
+	return rewriteNodes(value, (node, write) => {
+		if (getFunctionName(node) !== "light-dark") {
+			return null;
 		}
-	}
-	// What is left to read: ranges of the value, the innermost last.
-	const ranges: Array<[number, number]> = [[0, value.length]];
-	let out = "";
-	let quote = "";
-	while (ranges.length > 0) {
-		const range = ranges[ranges.length - 1];
-		const index = range[0];
-		if (index >= range[1]) {
-			ranges.pop();
-			continue;
-		}
-		const char = value[index];
-		range[0] = index + 1;
-		if (char === "\\") {
-			out += value.slice(index, Math.min(index + 2, range[1]));
-			range[0] = Math.min(index + 2, range[1]);
-			continue;
-		}
-		if (quote !== "") {
-			out += char;
-			if (char === quote) {
-				quote = "";
-			}
-			continue;
-		}
-		if (char === "\"" || char === "'") {
-			quote = char;
-			out += char;
-			continue;
-		}
-		const paren = index + "light-dark".length;
-		if (
-			(char === "l" || char === "L") &&
-			value[paren] === "(" &&
-			toASCIILowercase(value.slice(index, paren)) === "light-dark" &&
-			!/[\w-]/.test(out[out.length - 1] ?? "")
-		) {
-			const end = close[paren];
-			const split = comma[paren];
-			// Unclosed, or not two arguments: the grammar admits no other,
-			// and the rest stands as written.
-			if (end === -1 || end >= range[1] || split === -1) {
-				out += value.slice(index, range[1]);
-				range[0] = range[1];
-				for (let at = ranges.length - 2; at >= 0; at--) {
-					out += value.slice(ranges[at][0], ranges[at][1]);
-					ranges[at][0] = ranges[at][1];
-				}
-				break;
-			}
-			let from = dark ? split + 1 : paren + 1;
-			let to = dark ? end : split;
-			while (from < to && /\s/.test(value[from])) {
-				from++;
-			}
-			while (to > from && /\s/.test(value[to - 1])) {
-				to--;
-			}
-			range[0] = end + 1;
-			ranges.push([from, to]);
-			continue;
-		}
-		out += char;
-	}
-	return out;
+		const args = splitNodesAtCommas(node.children?.toArray() ?? []);
+		return args.length === 2 ? write(args[dark ? 1 : 0]) : null;
+	});
 }
 
 // A document uses a small vocabulary of declared values, so the same
 // property/text pair recurs across thousands of elements.
 const computedValues = new Map<string, Map<string, ComputedEntry>>();
+
+const INTEGER_PROPERTIES = new Set(["order", "z-index"]);
+
+// The value with the math and the fixed units that need no element computed.
+function computeMath(property: string, value: string): string {
+	if (
+		property.startsWith("--") ||
+		(!value.includes("(") && !ABSOLUTIZED_PROPERTIES.has(property))
+	) {
+		return value;
+	}
+	let out = "";
+	for (const part of getValueParts(value, false)) {
+		if (typeof part === "string") {
+			out += part;
+		} else if (
+			INTEGER_PROPERTIES.has(property) &&
+			part.type === "value" &&
+			part.unit === ""
+		) {
+			out += String(Math.floor(part.value + 0.5));
+		} else {
+			out += serializeMath(part);
+		}
+	}
+	return out;
+}
 
 export function getComputedEntry(
 	property: string,
@@ -4139,16 +3770,17 @@ export function getComputedEntry(
 	}
 	let entry = byValue.get(declared);
 	if (entry === undefined) {
-		const value = normalizeValue(property, declared);
+		const percent = FONT_RELATIVE_PERCENTAGES.has(property);
+		const value = normalizeValue(property, computeMath(property, declared));
 		entry = {
 			value,
 			contextual:
 				ABSOLUTIZED_PROPERTIES.has(property) &&
-				(RELATIVE_UNIT.test(value) ||
-					HAS_MATH.test(value) ||
-					(FONT_RELATIVE_PERCENTAGES.has(property) && value.includes("%"))),
+				getValueParts(value, percent).some((part) =>
+					typeof part !== "string" && (percent || hasRelativeLength(part))),
 			// A custom property holds tokens, which resolve where they are used.
-			schemed: !property.startsWith("--") && LIGHT_DARK.test(value),
+			schemed:
+				!property.startsWith("--") && resolveLightDark(value, true) !== value,
 		};
 		if (byValue.size >= 512) {
 			byValue.clear();
@@ -4165,33 +3797,6 @@ export function getComputedValueEntry(
 	return getComputedEntry(property, declared).value;
 }
 
-export interface LengthContext {
-	font: number;
-
-	// One cell's width in CSS pixels: the advance of every glyph.
-	cellWidth: number;
-
-	// One cell along the axis of the property being resolved, for `ch`: a
-	// column across, a row down.
-	cellAlong: number;
-
-	// Whether that axis runs down the page.
-	vertical: boolean;
-
-	// The height of a line as the terminal draws it, for `lh` and `rlh`.
-	line: number;
-
-	// For `rem`.
-	root: number;
-	viewportWidth: number;
-	viewportHeight: number;
-	// Told when a viewport unit is read.
-	readsViewport?: () => void;
-
-	// What a percentage is worth, or null where percentages are kept.
-	percent: number | null;
-}
-
 // Without a size of its own a document's font is the initial one, a
 // cell tall, and a declared size still gets the spec's arithmetic.
 export function getFontSize(fontSize: string, initial: number): number {
@@ -4199,390 +3804,75 @@ export function getFontSize(fontSize: string, initial: number): number {
 	return Number.isFinite(size) ? size : initial;
 }
 
-function getUnitFactor(unit: string, context: LengthContext): number | null {
-	switch (toASCIILowercase(unit)) {
-		case "em":
-			return context.font;
-		case "rem":
-			return context.root;
-		// A terminal has no font metrics. Every glyph is one cell, so the
-		// x-height a browser would measure is the half-em fallback.
-		case "ex":
-			return context.font / 2;
-		// One cell along the property's axis whatever font size the document
-		// declares, so a stylesheet counts cells the same way across and
-		// down. CSS takes ch across on both; a cell grid does not.
-		case "ch":
-			return context.cellAlong;
-		// The advance of a CJK ideograph such as U+6C34, which a terminal
-		// draws two cells wide and one row tall whatever the font size, as it
-		// draws every character in whole cells.
-		case "ic":
-			return context.vertical ? context.cellAlong : context.cellWidth * 2;
-		case "lh":
-		case "rlh":
-			return context.line;
-		case "vw":
-			context.readsViewport?.();
-			return context.viewportWidth / 100;
-		case "vh":
-			context.readsViewport?.();
-			return context.viewportHeight / 100;
-		case "vmin":
-			context.readsViewport?.();
-			return Math.min(context.viewportWidth, context.viewportHeight) / 100;
-		case "vmax":
-			context.readsViewport?.();
-			return Math.max(context.viewportWidth, context.viewportHeight) / 100;
-		// The absolute units, fixed to the pixel as css-values-4 §6.2 fixes
-		// them: 96 to the inch.
-		case "in":
-			return 96;
-		case "cm":
-			return 96 / 2.54;
-		case "mm":
-			return 96 / 25.4;
-		case "q":
-			return 96 / 101.6;
-		case "pt":
-			return 96 / 72;
-		case "pc":
-			return 16;
-		case "%":
-			return context.percent;
-		default:
-			return null;
+// Text to keep, and the lengths and math functions between.
+type ValuePart = string | MathExpression;
+
+const valueParts = new Map<string, ValuePart[]>();
+
+// Splits a value at what an element's fonts and the viewport decide, and at
+// percentages where `percent` says those are lengths too.
+function getValueParts(value: string, percent: boolean): ValuePart[] {
+	const key = (percent ? "%" : " ") + value;
+	let parts = valueParts.get(key);
+	if (parts !== undefined) {
+		return parts;
 	}
+	parts = [];
+	let end = 0;
+	const visit = (nodes: CSSTree.ValueNode[]): void => {
+		for (const node of nodes) {
+			if (
+				node.type === "Dimension"
+					? isLengthUnit(toASCIILowercase(node.unit ?? ""))
+					: node.type === "Percentage"
+						? percent
+						: node.type === "Function" &&
+							isMathFunction(toASCIILowercase(node.name ?? ""))
+			) {
+				const read = readMath(node);
+				if (read !== null) {
+					parts!.push(value.slice(end, node.loc!.start.offset));
+					parts!.push(reduceMath(read.expression, null));
+					end = node.loc!.end.offset;
+				}
+			} else if (node.type === "Function" || node.type === "Parentheses") {
+				visit(node.children?.toArray() ?? []);
+			}
+		}
+	};
+	visit(getCSSValueChildren(value) ?? []);
+	parts.push(value.slice(end));
+	if (valueParts.size >= 1024) {
+		valueParts.clear();
+	}
+	valueParts.set(key, parts);
+	return parts;
 }
 
-export const NO_LENGTHS: LengthContext = {
-	font: 0,
-	cellWidth: 0,
-	cellAlong: 0,
-	vertical: false,
-	line: 0,
-	root: 0,
-	viewportWidth: 0,
-	viewportHeight: 0,
-	percent: null,
-};
-
-/** Whether a dimension's unit makes it a `<length>`. */
-export function isLengthUnit(unit: string): boolean {
-	return toASCIILowercase(unit) === "px" ||
-		getUnitFactor(unit, NO_LENGTHS) !== null;
+/** A length's text in px, or null for anything else. */
+export function measureLength(
+	value: string,
+	context: LengthContext,
+): number | null {
+	const node = getSingleValueNode(value.trim());
+	const read = node === undefined ? null : readMath(node);
+	return read === null || !isLengthPercentage(read) || read.type.percent
+		? null
+		: evaluateMath(reduceMath(read.expression, context), 0);
 }
 
-function absoluteLength(px: number): string {
-	return `${Math.round(px * 1e6) / 1e6}px`;
-}
-
-const LENGTH_TOKEN = /([+-]?(?:\d+\.?\d*|\.\d+))(%|[a-zA-Z]+)/g;
-
-// What is left is px, the percentages a property keeps until used, and
-// anything this engine does not measure, untouched.
+/** The value with its lengths in px, and what math that lets it compute. */
 export function absolutizeLengths(
 	value: string,
 	context: LengthContext,
 ): string {
-	const reduced = HAS_MATH.test(value) ? replaceCalc(value, context) : value;
 	let out = "";
-	let index = 0;
-	LENGTH_TOKEN.lastIndex = 0;
-	for (
-		let match = LENGTH_TOKEN.exec(reduced);
-		match !== null;
-		match = LENGTH_TOKEN.exec(reduced)
-	) {
-		const factor = getUnitFactor(match[2], context);
-		if (factor === null) {
-			continue;
-		}
-		out +=
-			reduced.slice(index, match.index) +
-			absoluteLength(parseFloat(match[1]) * factor);
-		index = match.index + match[0].length;
+	for (const part of getValueParts(value, context.percent !== null)) {
+		out += typeof part === "string"
+			? part
+			: serializeMath(reduceMath(part, context));
 	}
-	return index === 0 ? reduced : out + reduced.slice(index);
-}
-
-function replaceCalc(value: string, context: LengthContext): string {
-	let out = "";
-	let index = 0;
-	MATH_FUNCTION.lastIndex = 0;
-	for (
-		let found = MATH_FUNCTION.exec(value);
-		found !== null;
-		found = MATH_FUNCTION.exec(value)
-	) {
-		const start = found.index;
-		out += value.slice(index, start);
-		let depth = 0;
-		let end = start + found[1].length;
-		for (; end < value.length; end++) {
-			if (value[end] === "(") {
-				depth++;
-			} else if (value[end] === ")" && --depth === 0) {
-				break;
-			}
-		}
-		const terms = evaluateCalc(value.slice(start, end + 1), context);
-		out += terms === null ? value.slice(start, end + 1) : serializeCalc(terms);
-		index = end + 1;
-		MATH_FUNCTION.lastIndex = index;
-	}
-	return out + value.slice(index);
-}
-
-// A math function of numbers, or null for one this does not know or that
-// has no answer.
-function callMath(
-	name: string,
-	args: number[],
-	strategy: string,
-): number | null {
-	const [a, b = 1] = args;
-	switch (name) {
-		case "min":
-			return args.reduce((least, value) => Math.min(least, value));
-		case "max":
-			return args.reduce((most, value) => Math.max(most, value));
-		case "clamp":
-			return args.length === 3 ? Math.max(a, Math.min(b, args[2])) : null;
-		case "hypot":
-			return Math.hypot(...args);
-		case "round": {
-			const step = Math.abs(b);
-			const steps = a / step;
-			return step * (
-				strategy === "up"
-					? Math.ceil(steps)
-					: strategy === "down"
-						? Math.floor(steps)
-						: strategy === "to-zero"
-							? Math.trunc(steps)
-							: Math.floor(steps + 0.5)
-			);
-		}
-		case "mod":
-			return a - b * Math.floor(a / b);
-		case "rem":
-			return a % b;
-		case "pow":
-			return a ** b;
-		case "abs":
-		case "sign":
-		case "sqrt":
-		case "exp":
-			return Math[name](a);
-		default:
-			return null;
-	}
-}
-
-// How many arguments a function takes, where that is not any number.
-const MATH_ARITY: Record<string, [least: number, most: number]> = {
-	round: [1, 2],
-	mod: [2, 2],
-	rem: [2, 2],
-	pow: [2, 2],
-	abs: [1, 1],
-	sign: [1, 1],
-	sqrt: [1, 1],
-	exp: [1, 1],
-};
-const NUMBER_FUNCTIONS = new Set(["sqrt", "exp", "pow"]);
-
-// A math function of terms of one kind, with no percentage to wait for:
-// null for anything else, which is left as written.
-function evaluateMath(
-	name: string,
-	args: CalcTerms[],
-	strategy: string,
-): CalcTerms | null {
-	if (name === "" || name === "calc") {
-		return args.length === 1 ? args[0] : null;
-	}
-	const [least, most] = MATH_ARITY[name] ?? [1, MAX_COMPARISON_ARGUMENTS];
-	const isNumber =
-		args.some((arg) => arg.number !== 0) || NUMBER_FUNCTIONS.has(name);
-	if (
-		args.length < least ||
-		args.length > most ||
-		args.some((arg) => arg.percent !== 0 || (isNumber && arg.px !== 0))
-	) {
-		return null;
-	}
-	const result = callMath(
-		name,
-		args.map((arg) => isNumber ? arg.number : arg.px),
-		strategy,
-	);
-	if (result === null || !Number.isFinite(result)) {
-		return null;
-	}
-	return isNumber || name === "sign"
-		? {px: 0, percent: 0, number: result}
-		: {px: result, percent: 0, number: 0};
-}
-
-interface CalcTerms {
-	px: number;
-	percent: number;
-	number: number;
-}
-
-// A lone term serializes as itself. A length still carrying a
-// percentage keeps the calc() that holds the two together.
-function serializeCalc(terms: CalcTerms): string {
-	const round = (value: number): number => Math.round(value * 1e6) / 1e6;
-	const px = round(terms.px);
-	const percent = round(terms.percent);
-	const number = round(terms.number);
-	if (percent === 0 && px === 0 && number !== 0) {
-		return `${number}`;
-	}
-	if (percent === 0) {
-		return `${px}px`;
-	}
-	if (px === 0 && number === 0) {
-		return `${percent}%`;
-	}
-	return `calc(${px}px ${percent < 0 ? "-" : "+"} ${Math.abs(percent)}%)`;
-}
-
-const ROUNDING = /^(?:nearest|up|down|to-zero)$/i;
-
-// css-values-4 asks for at least 20 levels of nesting in a math function.
-const MAX_CALC_DEPTH = 100;
-
-// Null for anything this cannot reduce (a percentage in a min(), an
-// unsubstituted var()), which leaves the value as written.
-function evaluateCalc(body: string, context: LengthContext): CalcTerms | null {
-	const matched = body.match(
-		/[+-]?(?:\d+\.?\d*|\.\d+)(?:%|[a-zA-Z]+)?|[a-z][\w-]*\(?|[(),*/+-]/gi,
-	);
-	if (!matched) {
-		return null;
-	}
-	const tokens: readonly string[] = matched;
-	let position = 0;
-	const peek = (): string | undefined => tokens[position];
-	// How many parentheses and signs are open around the term being read.
-	// A value nested past the limit is left as written, like any other
-	// this cannot reduce, instead of taking a stack frame for each "(" a
-	// page sends until the stack runs out.
-	// The function's own parenthesis isn't nesting.
-	let depth = -1;
-
-	const scale = (terms: CalcTerms, by: number): CalcTerms => ({
-		px: terms.px * by,
-		percent: terms.percent * by,
-		number: terms.number * by,
-	});
-
-	function primary(): CalcTerms | null {
-		const token = tokens[position++];
-		if (token === undefined) {
-			return null;
-		}
-		if (token.endsWith("(")) {
-			if (++depth > MAX_CALC_DEPTH) {
-				return null;
-			}
-			const name = toASCIILowercase(token.slice(0, -1));
-			let strategy = "nearest";
-			if (name === "round" && ROUNDING.test(peek() ?? "")) {
-				strategy = toASCIILowercase(tokens[position]);
-				position += 2;
-			}
-			const args: CalcTerms[] = [];
-			do {
-				const argument = sum();
-				if (argument === null) {
-					return null;
-				}
-				args.push(argument);
-			} while (tokens[position++] === ",");
-			if (tokens[position - 1] !== ")") {
-				return null;
-			}
-			depth--;
-			return evaluateMath(name, args, strategy);
-		}
-		if (token === "-" || token === "+") {
-			if (++depth > MAX_CALC_DEPTH) {
-				return null;
-			}
-			const inner = primary();
-			depth--;
-			return inner === null ? null : scale(inner, token === "-" ? -1 : 1);
-		}
-		const match = /^([+-]?(?:\d+\.?\d*|\.\d+))(%|[a-zA-Z]+)?$/.exec(token);
-		if (!match) {
-			return null;
-		}
-		const number = parseFloat(match[1]);
-		if (!match[2]) {
-			return {px: 0, percent: 0, number};
-		}
-		if (match[2] === "px") {
-			return {px: number, percent: 0, number: 0};
-		}
-		if (match[2] === "%" && context.percent === null) {
-			return {px: 0, percent: number, number: 0};
-		}
-		const factor = getUnitFactor(match[2], context);
-		if (factor === null) {
-			return null;
-		}
-		return {px: number * factor, percent: 0, number: 0};
-	}
-
-	function product(): CalcTerms | null {
-		let left = primary();
-		while (left !== null && (peek() === "*" || peek() === "/")) {
-			const operator = tokens[position++];
-			const right = primary();
-			if (right === null) {
-				return null;
-			}
-			if (operator === "/") {
-				if (right.px !== 0 || right.percent !== 0 || right.number === 0) {
-					return null;
-				}
-				left = scale(left, 1 / right.number);
-			} else if (right.px === 0 && right.percent === 0) {
-				left = scale(left, right.number);
-			} else if (left.px === 0 && left.percent === 0) {
-				left = scale(right, left.number);
-			} else {
-				return null;
-			}
-		}
-		return left;
-	}
-
-	function sum(): CalcTerms | null {
-		let left = product();
-		while (left !== null && (peek() === "+" || peek() === "-")) {
-			const operator = tokens[position++];
-			const right = product();
-			if (right === null) {
-				return null;
-			}
-			const sign = operator === "-" ? -1 : 1;
-			left = {
-				px: left.px + sign * right.px,
-				percent: left.percent + sign * right.percent,
-				number: left.number + sign * right.number,
-			};
-		}
-		return left;
-	}
-
-	const terms = sum();
-	return terms !== null && position === tokens.length ? terms : null;
+	return out;
 }
 
 /** A cascade level's declarations: expanded longhands, and which are `!important`. */
@@ -5484,65 +4774,13 @@ function serializeMediaFeature(feature: string): string {
 	return `(${name}: ${value})`;
 }
 
-// `calc(1x + 2x)` as `calc(3dppx)`. A calc() with anything but x, dppx
-// and plain numbers in it stays as written.
+// A calc() of resolutions as one, in dppx.
 function serializeResolutionCalc(value: string): string {
-	const match = /^calc\((.*)\)$/i.exec(value);
-	if (match === null) {
-		return value;
-	}
-	const tokens = match[1].match(/\d*\.?\d+(?:x|dppx)?|[-+*/()]|\S/gi) ?? [];
-	let at = 0;
-	// Each operand is [amount, whether it is a resolution].
-	let sum: () => [number, boolean] | null = () => null;
-	const primary = (): [number, boolean] | null => {
-		const token = tokens[at++];
-		if (token === "(") {
-			const inner = sum();
-			return tokens[at++] === ")" ? inner : null;
-		}
-		const number = /^(\d*\.?\d+)(x|dppx)?$/i.exec(token ?? "");
-		return number === null
-			? null
-			: [Number(number[1]), number[2] !== undefined];
-	};
-	const product = (): [number, boolean] | null => {
-		let left = primary();
-		while (left !== null && (tokens[at] === "*" || tokens[at] === "/")) {
-			const operator = tokens[at++];
-			const right = primary();
-			if (right === null || (operator === "/" && right[1])) {
-				return null;
-			}
-			if (left[1] && right[1]) {
-				return null;
-			}
-			left = [
-				operator === "*" ? left[0] * right[0] : left[0] / right[0],
-				left[1] || right[1],
-			];
-		}
-		return left;
-	};
-	sum = (): [number, boolean] | null => {
-		let left = product();
-		while (left !== null && (tokens[at] === "+" || tokens[at] === "-")) {
-			const operator = tokens[at++];
-			const right = product();
-			if (right === null || right[1] !== left[1]) {
-				return null;
-			}
-			left = [
-				operator === "+" ? left[0] + right[0] : left[0] - right[0],
-				left[1],
-			];
-		}
-		return left;
-	};
-	const result = sum();
-	return result === null || at !== tokens.length || !result[1]
+	const node = getSingleValueNode(value);
+	const math = node?.type === "Function" ? readMath(node) : null;
+	return math === null || math.type.unit !== "dppx"
 		? value
-		: `calc(${serializeCSSNumber(String(result[0]))}dppx)`;
+		: `calc(${serializeMath(reduceMath(math.expression, null))})`;
 }
 
 // For text css-tree rejects. It passes through as authored, case-folded,

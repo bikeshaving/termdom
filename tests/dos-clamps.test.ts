@@ -1,9 +1,8 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {evaluateMath} from "../src/internal/cssmath.ts";
 import {getStyleSteps} from "../src/internal/cssselectors.ts";
-import {absolutizeLengths, NO_LENGTHS} from "../src/internal/cssvalues.ts";
-import {resolveLengthMath} from "../src/internal/layoutsolver.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
 // Each input here has one number that, unclamped, drives work far past what a
@@ -97,7 +96,7 @@ test(
 	120000,
 );
 
-test("a calc() nested past a hundred levels is left as written", async () => {
+test("a calc() nested past a hundred levels is refused", async () => {
 	const nest = (open: string, depth: number) =>
 		`calc(${open.repeat(depth)}10ch${open === "(" ? ")".repeat(depth) : ""})`;
 	for (const width of [nest("(", 20000), nest("- ", 20000)]) {
@@ -186,18 +185,23 @@ test("light-dark() picks the argument of the element's scheme, nested in either"
 
 // Spread into Math.min(), 125,000 arguments overflowed the stack and
 // ended the process.
-test("a min() or max() of a hundred thousand arguments is left as written, not computed", () => {
+test("a min() or max() of a hundred thousand arguments is refused, not computed", () => {
 	const args = Array.from({length: 130000}, () => "1px").join(",");
-	const context = NO_LENGTHS;
-	expect(absolutizeLengths(`min(${args})`, context)).toBe(`min(${args})`);
-	expect(absolutizeLengths("max(3px, 2px, 5px)", context)).toBe("5px");
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 24}).transport,
+	});
+	const {style} = dom.document.body;
+	style.width = "max(3px, 2px, 5px)";
+	style.width = `min(${args})`;
+	expect(style.width).toBe("max(3px, 2px, 5px)");
+	dom.dispose();
 	const terms = Array.from({length: 200000}, (_, index) => ({
-		type: "linear",
-		length: index,
-		percent: 0,
+		type: "value",
+		value: index,
+		unit: "px",
 	}) as const);
-	expect(resolveLengthMath({type: "max", terms}, 0)).toBe(199999);
-	expect(resolveLengthMath({type: "min", terms}, 0)).toBe(0);
+	expect(evaluateMath({type: "max", terms, unit: "px"}, 0)).toBe(199999);
+	expect(evaluateMath({type: "min", terms, unit: "px"}, 0)).toBe(0);
 });
 
 test("generated content that repeats an attribute stops at 64 KB", async () => {

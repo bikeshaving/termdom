@@ -1,3 +1,4 @@
+import {evaluateMath, type MathExpression} from "./cssmath.ts";
 import type * as CSSValues from "./cssvalues.ts";
 import {defineDefaults} from "./defaults.ts";
 import {defineFlags, getFlagBits} from "./flags.ts";
@@ -149,32 +150,9 @@ export const NO_TRANSLATION: Translation = Object.freeze({
 type Length =
 	number |
 	"auto" |
-	{percentage: number; math?: CSSValues.LengthMath} |
+	{percentage: number; math?: MathExpression} |
 	undefined |
 	null;
-
-export function resolveLengthMath(
-	math: CSSValues.LengthMath,
-	basis: number,
-): number {
-	switch (math.type) {
-		case "linear":
-			return math.length + (math.percent / 100) * basis;
-		case "scale":
-			return resolveLengthMath(math.term, basis) * math.factor;
-		case "sum":
-			return math.terms.reduce(
-				(total, term) => total + resolveLengthMath(term, basis),
-				0,
-			);
-		case "min":
-			return math.terms.reduce((least, term) =>
-				Math.min(least, resolveLengthMath(term, basis)), Infinity);
-		case "max":
-			return math.terms.reduce((most, term) =>
-				Math.max(most, resolveLengthMath(term, basis)), -Infinity);
-	}
-}
 
 export function resolveValue(
 	value: CSSValues.Value,
@@ -188,7 +166,7 @@ export function resolveValue(
 				return NaN;
 			}
 			return value.math
-				? resolveLengthMath(value.math, ownerSize)
+				? evaluateMath(value.math, ownerSize)
 				: (value.value * ownerSize) / 100;
 		default:
 			return NaN;

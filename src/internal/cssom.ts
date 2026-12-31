@@ -80,6 +80,14 @@ import {
 	shiftRuleIndex,
 } from "./css/ruleindex.ts";
 import {
+	evaluateMath,
+	isLengthUnit,
+	type LengthContext,
+	type MathExpression,
+	reduceMath,
+	scaleLengths,
+} from "./cssmath.ts";
+import {
 	addPlacesRead,
 	answersChanged,
 	AnswerStore,
@@ -366,7 +374,7 @@ export function toCellLength(
 	}
 	const factor = value?.math ? cellsFromPx(1, vertical, node) : 1;
 	return value?.math && factor !== 1
-		? {percentage: 0, math: CSSValues.scaleLengthMath(value.math, factor)}
+		? {percentage: 0, math: scaleLengths(value.math, factor)}
 		: value;
 }
 
@@ -535,8 +543,16 @@ function isFloated(element: Element): boolean {
 	return getComputedValue(element, "float") !== "none";
 }
 
+function isFlex(element: Element): boolean {
+	return getComputedValue(element, "display").endsWith("flex");
+}
+
+function isInline(element: Element): boolean {
+	return getComputedValue(element, "display").startsWith("inline");
+}
+
 function isFlexRow(element: Element): boolean {
-	return /flex/.test(getComputedValue(element, "display")) &&
+	return isFlex(element) &&
 		!getComputedValue(element, "flex-direction").startsWith("column");
 }
 
@@ -612,17 +628,15 @@ function meetsThinEdge(
 				read.levels = Math.max(read.levels, above);
 			}
 		}
-		const display = getComputedValue(container, "display");
 		const row = isFlexRow(container);
-		const flex = /flex/.test(display);
+		const flex = isFlex(container);
 		// Boxes that may be on another line than the one before them can meet
 		// it or the container.
 		const wraps =
-			/grid/.test(display) ||
+			getComputedValue(container, "display").endsWith("grid") ||
 			(flex && getComputedValue(container, "flex-wrap") !== "nowrap") ||
 			(!flex && vertical && isFloated(box));
-		const inline =
-			/^inline/.test(getComputedValue(box, "display")) && !isFloated(box);
+		const inline = isInline(box) && !isFloated(box);
 		const besideAlong = flex
 			? row !== vertical
 			: (inline || isFloated(box)) !== vertical;
@@ -662,7 +676,8 @@ function meetsThinEdge(
 
 function isBlockLevel(node: Node): boolean {
 	return node.nodeType === 1 &&
-		!/^(inline|contents)/.test(getComputedValue(node as Element, "display"));
+		!isInline(node as Element) &&
+		getComputedValue(node as Element, "display") !== "contents";
 }
 
 function hasMarginToward(element: Element, edge: Edge): boolean {
@@ -704,7 +719,7 @@ function hasDefiniteRows(element: Element): boolean {
 	const row = flatParentElement(element);
 	if (
 		row === null ||
-		!/flex/.test(getComputedValue(row, "display")) ||
+		!isFlex(row) ||
 		getComputedValue(row, "flex-direction").startsWith("column") ||
 		typeof getCellBlockSize(row, "height") !== "number"
 	) {
@@ -2687,7 +2702,7 @@ function getRuleId(rule: CascadedRule): number {
 const UNSHARED_ELEMENTS = new Set(["select", "ul", "ol"]);
 
 const OWN_LONGHANDS = new Set(["display", "flex-basis"]);
-const TABLE_DISPLAY = /^(?:inline-)?table$/;
+const TABLE_DISPLAYS = new Set(["table", "inline-table"]);
 
 // A shorthand is stored per element if any longhand it covers is, as with
 // `flex` and `all`.
@@ -3045,7 +3060,7 @@ function getDeclaredInheritedNames(
 		}
 	}
 	// A table resets a legacy alignment that it would otherwise pass down.
-	if (TABLE_DISPLAY.test(getDeclaredDisplay(slots.element))) {
+	if (TABLE_DISPLAYS.has(getDeclaredDisplay(slots.element))) {
 		names.add("text-align");
 	}
 	if (UNSHARED_ELEMENTS.has(getLocalName(slots.element))) {
@@ -3705,7 +3720,7 @@ function getAbsolutizedValue(
 	}
 	const absolute = CSSValues.absolutizeLengths(
 		entry.value,
-		getLengthContext(declarationSlots, property),
+		getPropertyLengthContext(declarationSlots, property),
 	);
 	// Two radii written differently (`1ch 1px`) can come out equal, and a
 	// corner with equal radii serializes as one value.
@@ -3736,10 +3751,10 @@ function isVerticalLength(
 
 // `font-size` is relative to the PARENT's font size, so it is the one
 // property that can't use the element's own.
-function getLengthContext(
+function getPropertyLengthContext(
 	declarationSlots: Slots<StyleDeclaration>,
 	property: string,
-): CSSValues.LengthContext {
+): LengthContext {
 	const own = property === "font-size";
 	const parent = own ? getStyleParent(declarationSlots) : null;
 	const initial = getCellSize(declarationSlots.element).height;
@@ -3784,12 +3799,14 @@ export function resolveLength(
 	unit: string,
 	vertical: boolean,
 ): number | null {
-	if (toASCIILowercase(unit) === "px") {
-		return length;
-	}
-	const text = resolveLengths(element, `${length}${unit}`, vertical);
-	const match = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px$/i.exec(text);
-	return match ? parseFloat(match[1]) : null;
+	const math: MathExpression = {
+		type: "value",
+		value: length,
+		unit: toASCIILowercase(unit),
+	};
+	return isLengthUnit(math.unit)
+		? evaluateMath(reduceMath(math, getLengthContext(element, vertical)), 0)
+		: null;
 }
 
 /**
@@ -3801,6 +3818,27 @@ export function resolveLengths(
 	text: string,
 	vertical: boolean,
 ): string {
+	return CSSValues.absolutizeLengths(text, getLengthContext(element, vertical));
+}
+
+/** A length's text in cells, as toCellLength gives them. */
+export function readCellLength(
+	element: Element,
+	text: string,
+	vertical: boolean,
+): CSSValues.UnitValue {
+	return toCellLength(
+		CSSValues.parseSignedUnitValue(resolveLengths(element, text, vertical)),
+		vertical,
+		element,
+	);
+}
+
+/** What an element's lengths are measured from, outside its own style. */
+export function getLengthContext(
+	element: Element,
+	vertical: boolean,
+): LengthContext {
 	const document = element.ownerDocument;
 	const cascade = document ? documentCascades.get(document) : undefined;
 	const block = cascade ? cascade.layout.initialContainingBlock : null;
@@ -3810,7 +3848,7 @@ export function resolveLengths(
 		getComputedValue(element, "font-size"),
 		cell.height,
 	);
-	return CSSValues.absolutizeLengths(text, {
+	return {
 		font,
 		root: CSSValues.getFontSize(
 			root ? getComputedValue(root, "font-size") : "",
@@ -3824,7 +3862,7 @@ export function resolveLengths(
 		viewportHeight: block ? block.height * cell.height : 0,
 		readsViewport: cascade?.noteViewportRead,
 		percent: null,
-	});
+	};
 }
 
 function getRootFontSize(
@@ -4486,8 +4524,6 @@ function blockifyDisplay(
 	return display;
 }
 
-const CURRENT_COLOR = /\bcurrentcolor\b/gi;
-
 // Returns the cascaded value with var() substituted, `currentcolor` replaced
 // by its color, and display blockified.
 function resolvePropertyValue(
@@ -4503,7 +4539,7 @@ function resolvePropertyValue(
 	if (
 		property === "text-align" &&
 		CSSValues.getLegacyAlignment(value) !== null &&
-		TABLE_DISPLAY.test(
+		TABLE_DISPLAYS.has(
 			declarationSlots.pseudoElement === ""
 				? getDeclaredDisplay(declarationSlots.element)
 				: declarationSlots.computedValue("display"),
@@ -4593,7 +4629,7 @@ function resolveCascadedValue(
 				getColorScheme(declarationSlots.element.ownerDocument),
 				getTerminalBackground(declarationSlots.element.ownerDocument),
 			) ?? current;
-		return value.replace(CURRENT_COLOR, mixed);
+		return CSSValues.replaceCurrentColor(value, mixed);
 	}
 	return value;
 }

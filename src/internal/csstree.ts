@@ -144,6 +144,12 @@ export interface ImportPreludeNode {
 
 export const generate: (node: CSSTreeNode) => string = Runtime.generate;
 
+/** Calls `visit` with each token's type and where it starts and ends. */
+export const tokenize: (
+	text: string,
+	visit: (type: number, start: number, end: number) => void,
+) => void = Runtime.tokenize;
+
 export interface MatchResult {
 	matched: unknown;
 	error: Error | null;

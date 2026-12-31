@@ -3,25 +3,25 @@
  * their repeating forms read from a `background-image`, and drawn one
  * background color per cell.
  */
+import {
+	evaluateMath,
+	hasPercent,
+	hasRelativeLength,
+	type MathExpression,
+	readMath,
+	reduceMath,
+	scaleLengths,
+} from "./cssmath.ts";
 import * as CSSTree from "./csstree.ts";
 import {
 	getCSSValueChildren,
 	getSystemColor,
-	isLengthUnit,
 	parseColor,
 	readAngle,
 	toCellColor,
 	TRANSPARENCY_UNIT,
 } from "./cssvalues.ts";
 import {type CellContext, drawRect} from "./framebuffer.ts";
-
-/**
- * Where a stop sits: CSS pixels, a percentage of the gradient line, a
- * length in a unit only an element can measure, or null for one the
- * fixup fills in.
- */
-type StopPosition =
-	number | {percentage: number} | {length: number; unit: string} | null;
 
 /**
  * One `<color-stop>`. The position is what the author wrote. The color
@@ -31,11 +31,11 @@ type StopPosition =
 interface GradientStop {
 	color: number;
 	alpha: number;
-	position: StopPosition;
+	// A length or a share of the gradient line, or null for one the fixup
+	// fills in.
+	position: MathExpression | null;
 	canvas?: boolean;
 }
-
-type ShapeLength = Exclude<StopPosition, null>;
 
 type Extent =
 	"closest-side" | "farthest-side" | "closest-corner" | "farthest-corner";
@@ -43,8 +43,8 @@ type Extent =
 /** The ending shape of a `radial-gradient()`, css-images-3 §3.2. */
 export interface RadialShape {
 	circle: boolean;
-	size: Extent | ShapeLength[];
-	at: [ShapeLength, ShapeLength];
+	size: Extent | MathExpression[];
+	at: [MathExpression, MathExpression];
 }
 
 /**
@@ -135,24 +135,22 @@ function readGradientColor(
 	return parseColor(text);
 }
 
-// Undefined, not null, for a node that is no position at all: null is a
-// position the fixup has yet to fill in.
-function readStopPosition(node: CSSTree.ValueNode): StopPosition | undefined {
-	const number = parseFloat(node.value ?? "");
-	if (!Number.isFinite(number)) {
-		return undefined;
+function toPercentage(value: number): MathExpression {
+	return {type: "value", value, unit: "%"};
+}
+
+function readLength(node: CSSTree.ValueNode): MathExpression | null {
+	if (node.type === "Number") {
+		return Number(node.value) === 0
+			? {type: "value", value: 0, unit: "px"}
+			: null;
 	}
-	if (node.type === "Percentage") {
-		return {percentage: number};
-	}
-	if (node.type === "Dimension") {
-		const unit = (node.unit ?? "").toLowerCase();
-		if (!isLengthUnit(unit)) {
-			return undefined;
-		}
-		return unit === "px" ? number : {length: number, unit};
-	}
-	return node.type === "Number" && number === 0 ? 0 : undefined;
+	const math = readMath(node);
+	return math !== null &&
+		math.type.power === 1 &&
+		(math.type.unit === "px" || math.type.unit === "%")
+		? reduceMath(math.expression, null)
+		: null;
 }
 
 const EXTENTS = new Set([
@@ -173,12 +171,12 @@ const POSITION_KEYWORDS: Record<string, {x?: number; y?: number}> = {
 // css-values-4 §9.1, in its one- and two-value forms.
 function readPosition(
 	nodes: CSSTree.ValueNode[],
-): [ShapeLength, ShapeLength] | null {
+): [MathExpression, MathExpression] | null {
 	if (nodes.length < 1 || nodes.length > 2) {
 		return null;
 	}
-	let x: ShapeLength | null = null;
-	let y: ShapeLength | null = null;
+	let x: MathExpression | null = null;
+	let y: MathExpression | null = null;
 	for (let i = 0; i < nodes.length; i++) {
 		const node = nodes[i];
 		if (node.type === "Identifier") {
@@ -190,17 +188,17 @@ function readPosition(
 				if (x !== null) {
 					return null;
 				}
-				x = {percentage: keyword.x};
+				x = toPercentage(keyword.x);
 			} else if (keyword.y !== undefined) {
 				if (y !== null) {
 					return null;
 				}
-				y = {percentage: keyword.y};
+				y = toPercentage(keyword.y);
 			}
 			continue;
 		}
-		const length = readStopPosition(node);
-		if (length == null) {
+		const length = readLength(node);
+		if (length === null) {
 			return null;
 		}
 		if (i === 0 && x === null) {
@@ -211,13 +209,11 @@ function readPosition(
 			return null;
 		}
 	}
-	return [x ?? {percentage: 50}, y ?? {percentage: 50}];
+	return [x ?? toPercentage(50), y ?? toPercentage(50)];
 }
 
-function isNegative(length: ShapeLength): boolean {
-	return typeof length === "number"
-		? length < 0
-		: "length" in length ? length.length < 0 : length.percentage < 0;
+function isNegative(length: MathExpression): boolean {
+	return length.type === "value" && length.value < 0;
 }
 
 // Undefined when the group is no shape at all, in which case it is the
@@ -227,8 +223,8 @@ function readRadialShape(
 ): RadialShape | null | undefined {
 	let shape: string | null = null;
 	let extent: Extent | null = null;
-	const lengths: ShapeLength[] = [];
-	let at: [ShapeLength, ShapeLength] | null = null;
+	const lengths: MathExpression[] = [];
+	let at: [MathExpression, MathExpression] | null = null;
 	for (let i = 0; i < nodes.length; i++) {
 		const node = nodes[i];
 		const name = node.type === "Identifier"
@@ -252,10 +248,8 @@ function readRadialShape(
 			}
 			extent = name as Extent;
 		} else {
-			const length = node.type === "Identifier"
-				? undefined
-				: readStopPosition(node);
-			if (length == null) {
+			const length = node.type === "Identifier" ? null : readLength(node);
+			if (length === null) {
 				return i === 0 ? undefined : null;
 			}
 			lengths.push(length);
@@ -268,16 +262,14 @@ function readRadialShape(
 		lengths.some(isNegative) ||
 		(shape === "circle" && lengths.length === 2) ||
 		(shape === "ellipse" && lengths.length === 1) ||
-		(lengths.length === 1 &&
-			typeof lengths[0] === "object" &&
-			"percentage" in lengths[0])
+		(lengths.length === 1 && hasPercent(lengths[0]))
 	) {
 		return null;
 	}
 	return {
 		circle: shape === "circle" || lengths.length === 1,
 		size: lengths.length > 0 ? lengths : extent ?? "farthest-corner",
-		at: at ?? [{percentage: 50}, {percentage: 50}],
+		at: at ?? [toPercentage(50), toPercentage(50)],
 	};
 }
 
@@ -326,7 +318,7 @@ function readGradient(value: string): Gradient | null {
 		// A lone length between two stops is a color hint. It moves the
 		// midpoint of a fade, a shift no run of whole cells can show, so it
 		// parses and is then dropped.
-		if (readStopPosition(group[0]) !== undefined) {
+		if (readLength(group[0]) !== null) {
 			if (group.length > 1 || stops.length === 0 || i === args.length - 1) {
 				return null;
 			}
@@ -337,13 +329,13 @@ function readGradient(value: string): Gradient | null {
 			return null;
 		}
 		for (const position of group.length > 1 ? group.slice(1) : [null]) {
-			const resolved = position === null ? null : readStopPosition(position);
-			if (resolved === undefined) {
+			const length = position === null ? null : readLength(position);
+			if (position !== null && length === null) {
 				return null;
 			}
 			// Two positions on one stop are two stops of the same color, so
 			// the run between them takes no gradient at all.
-			stops.push({...color, position: resolved});
+			stops.push({...color, position: length});
 		}
 	}
 	if (stops.length < 2) {
@@ -357,7 +349,7 @@ function readGradient(value: string): Gradient | null {
 				{
 					circle: false,
 					size: "farthest-corner",
-					at: [{percentage: 50}, {percentage: 50}],
+					at: [toPercentage(50), toPercentage(50)],
 				}
 			: null,
 		stops,
@@ -382,14 +374,6 @@ export function parseGradient(value: string): Gradient | null {
 	return gradient;
 }
 
-function isMeasured(
-	position: StopPosition,
-): position is {length: number; unit: string} {
-	return position !== null &&
-		typeof position === "object" &&
-		"length" in position;
-}
-
 // Whether the gradient line runs more down the screen than across it.
 function runsDown(angle: number): boolean {
 	const radians = (angle * Math.PI) / 180;
@@ -403,25 +387,18 @@ function runsDown(angle: number): boolean {
  */
 export function resolveGradientLengths(
 	gradient: Gradient,
-	measure: (length: number, unit: string, vertical: boolean) => number | null,
+	measure: (length: MathExpression, vertical: boolean) => MathExpression,
 ): Gradient {
 	const radial = gradient.radial;
 	const shaped = radial === null
 		? []
 		: [...radial.at, ...(typeof radial.size === "string" ? [] : radial.size)];
 	if (
-		!gradient.stops.some((stop) => isMeasured(stop.position)) &&
-		!shaped.some(isMeasured)
+		!shaped.some(hasRelativeLength) && !gradient.stops.some(({position}) =>
+			position !== null && hasRelativeLength(position))
 	) {
 		return gradient;
 	}
-	const resolve = <T extends StopPosition>(
-		position: T,
-		vertical: boolean,
-	): T | number =>
-		isMeasured(position)
-			? measure(position.length, position.unit, vertical) ?? 0
-			: position;
 	const vertical = radial === null && runsDown(gradient.angle);
 	return {
 		...gradient,
@@ -431,15 +408,22 @@ export function resolveGradientLengths(
 				...radial,
 				size: typeof radial.size === "string"
 					? radial.size
-					: radial.size.map((length, index) => resolve(length, index === 1)),
-				at: [resolve(radial.at[0], false), resolve(radial.at[1], true)],
+					: radial.size.map((length, index) => measure(length, index === 1)),
+				at: [measure(radial.at[0], false), measure(radial.at[1], true)],
 			},
-		stops: gradient.stops.map((stop) =>
-			isMeasured(stop.position)
-				? {...stop, position: resolve(stop.position, vertical)}
-				: stop,
-		),
+		stops: gradient.stops.map((stop) => ({
+			...stop,
+			position: stop.position && measure(stop.position, vertical),
+		})),
 	};
+}
+
+function measureAlong(
+	length: MathExpression,
+	perPx: number,
+	box: number,
+): number {
+	return evaluateMath(scaleLengths(length, perPx), box);
 }
 
 // A stop's position as a fraction of the gradient line, which is what
@@ -463,21 +447,17 @@ function resolveStops(
 	backdrop: number | null,
 	opacity: number,
 ): ResolvedStop[] {
-	const fraction = (px: number): number =>
-		length > 0 ? (px * perPx) / length : 0;
+	const toFraction = (position: MathExpression): number =>
+		length > 0
+			? measureAlong(position, perPx, length) / length
+			: measureAlong(position, 0, 1);
 	// NaN marks a position still to be filled in, so the sweeps below can
 	// tell "not yet known" from a real zero.
 	// A canvas stop is transparent where the backdrop is not known.
 	const resolved = stops.map((stop) => ({
 		color: stop.canvas && backdrop !== null ? backdrop & 0xffffff : stop.color,
 		alpha: (stop.canvas && backdrop !== null ? 1 : stop.alpha) * opacity,
-		position: stop.position === null
-			? NaN
-			: typeof stop.position === "number"
-				? fraction(stop.position)
-				: isMeasured(stop.position)
-					? fraction(stop.position.length)
-					: stop.position.percentage / 100,
+		position: stop.position === null ? NaN : toFraction(stop.position),
 	}));
 	const last = resolved.length - 1;
 	if (Number.isNaN(resolved[0].position)) {
@@ -575,14 +555,6 @@ function getStopColor(
 	const color = mixColors(before.color, after.color, ratio);
 	const transparency = Math.round((1 - alpha) * 127);
 	return transparency >= 127 ? null : transparency * TRANSPARENCY_UNIT + color;
-}
-
-function measureAlong(length: ShapeLength, perPx: number, box: number): number {
-	return typeof length === "number"
-		? length * perPx
-		: "percentage" in length
-			? (length.percentage / 100) * box
-			: length.length * perPx;
 }
 
 /** css-images-3 §3.2: the ending shape's two radii, in cell widths. */

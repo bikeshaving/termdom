@@ -2830,17 +2830,17 @@ export function rebind(framebuffer: Framebuffer, colorDepth: ColorDepth): void {
 	framebuffer.writer = new FrameWriter(colorDepth);
 }
 
-export function scrollTo(framebuffer: Framebuffer, row: number): void {
+export function scrollTo(
+	framebuffer: Framebuffer,
+	row: number,
+	col: number,
+): void {
 	const next = Math.max(0, row);
 	framebuffer.frameScroll += next - framebuffer.scrollRow;
 	framebuffer.scrollRow = next;
-}
-
-/** Scrolls sideways. No terminal shifts columns, so every row is repainted. */
-export function scrollSideways(framebuffer: Framebuffer, col: number): void {
-	const next = Math.max(0, col);
-	if (next !== framebuffer.scrollCol) {
-		framebuffer.scrollCol = next;
+	// No terminal shifts columns, so every row is repainted.
+	if (col !== framebuffer.scrollCol) {
+		framebuffer.scrollCol = Math.max(0, col);
 		invalidate(framebuffer);
 	}
 }

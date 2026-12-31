@@ -281,7 +281,7 @@ export function resolveMediaLength(
 ): number | null {
 	const window = cascade.window;
 	const cell = getCellSize(cascade.document);
-	const text = CSSValues.absolutizeLengths(value, {
+	return CSSValues.measureLength(value, {
 		font: cell.height,
 		root: cell.height,
 		cellWidth: cell.width,
@@ -292,8 +292,6 @@ export function resolveMediaLength(
 		viewportHeight: window.innerHeight,
 		percent: null,
 	});
-	const match = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px$/i.exec(text);
-	return match ? parseFloat(match[1]) : null;
 }
 
 function getMediaValue(

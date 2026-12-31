@@ -59,6 +59,13 @@ const RED = (color: number): number => (color >> 16) & 0xff;
 const GREEN = (color: number): number => (color >> 8) & 0xff;
 const BLUE = (color: number): number => color & 0xff;
 
+function length(
+	value: number,
+	unit: string,
+): {type: string; value: number; unit: string} {
+	return {type: "value", value, unit};
+}
+
 test("an angle reads in any unit and lands in [0, 360)", () => {
 	const angle = (direction: string): number | undefined =>
 		parseGradient(`linear-gradient(${direction}, red, blue)`)?.angle;
@@ -107,14 +114,14 @@ test("stop positions keep the unit the author wrote", () => {
 	const gradient =
 		parseGradient("linear-gradient(to right, red 0%, lime 2ch, blue 100%)");
 	expect(gradient?.stops.map((stop) => stop.position)).toEqual([
-		{percentage: 0},
-		{length: 2, unit: "ch"},
-		{percentage: 100},
+		length(0, "%"),
+		length(2, "ch"),
+		length(100, "%"),
 	]);
 	expect(
 		parseGradient("linear-gradient(red 10em, blue 3px)")?.stops
 			.map((stop) => stop.position),
-	).toEqual([{length: 10, unit: "em"}, 3]);
+	).toEqual([length(10, "em"), length(3, "px")]);
 	expect(parseGradient("linear-gradient(red 10deg, blue)")).toBe(null);
 });
 
@@ -122,9 +129,9 @@ test("a stop with two positions is two stops of one color", () => {
 	const gradient =
 		parseGradient("linear-gradient(to right, red 0%, blue 50% 100%)");
 	expect(gradient?.stops).toEqual([
-		{color: 0xff0000, alpha: 1, position: {percentage: 0}},
-		{color: 0x0000ff, alpha: 1, position: {percentage: 50}},
-		{color: 0x0000ff, alpha: 1, position: {percentage: 100}},
+		{color: 0xff0000, alpha: 1, position: length(0, "%")},
+		{color: 0x0000ff, alpha: 1, position: length(50, "%")},
+		{color: 0x0000ff, alpha: 1, position: length(100, "%")},
 	]);
 });
 
@@ -605,7 +612,7 @@ test("a radial gradient's shape is an ellipse to the farthest corner unless it s
 	expect(parseGradient("radial-gradient(red, blue)")?.radial).toEqual({
 		circle: false,
 		size: "farthest-corner",
-		at: [{percentage: 50}, {percentage: 50}],
+		at: [length(50, "%"), length(50, "%")],
 	});
 	expect(parseGradient("radial-gradient(circle, red, blue)")!.radial!.circle)
 		.toBe(true);
@@ -614,16 +621,16 @@ test("a radial gradient's shape is an ellipse to the farthest corner unless it s
 	).toEqual({
 		circle: true,
 		size: "closest-side",
-		at: [{percentage: 50}, {percentage: 50}],
+		at: [length(50, "%"), length(50, "%")],
 	});
 	// One length is a circle's radius, and two are an ellipse's.
 	expect(parseGradient("radial-gradient(4px, red, blue)")?.radial).toEqual({
 		circle: true,
-		size: [4],
-		at: [{percentage: 50}, {percentage: 50}],
+		size: [length(4, "px")],
+		at: [length(50, "%"), length(50, "%")],
 	});
 	expect(parseGradient("radial-gradient(6ch 50%, red, blue)")!.radial!.size)
-		.toEqual([{length: 6, unit: "ch"}, {percentage: 50}]);
+		.toEqual([length(6, "ch"), length(50, "%")]);
 	expect(
 		parseGradient("repeating-radial-gradient(red, blue 2px)")?.repeating,
 	).toBe(true);
@@ -636,18 +643,22 @@ test("a radial gradient's center reads as a position", () => {
 			parseGradient(`radial-gradient(at ${position}, red, blue)`);
 		return gradient === null ? undefined : gradient.radial!.at;
 	};
-	expect(at("left")).toEqual([{percentage: 0}, {percentage: 50}]);
-	expect(at("top")).toEqual([{percentage: 50}, {percentage: 0}]);
-	expect(at("bottom right")).toEqual([{percentage: 100}, {percentage: 100}]);
-	expect(at("right bottom")).toEqual([{percentage: 100}, {percentage: 100}]);
-	expect(at("center")).toEqual([{percentage: 50}, {percentage: 50}]);
-	expect(at("3px 25%")).toEqual([3, {percentage: 25}]);
-	expect(at("2ch")).toEqual([{length: 2, unit: "ch"}, {percentage: 50}]);
+	expect(at("left")).toEqual([length(0, "%"), length(50, "%")]);
+	expect(at("top")).toEqual([length(50, "%"), length(0, "%")]);
+	expect(at("bottom right")).toEqual([length(100, "%"), length(100, "%")]);
+	expect(at("right bottom")).toEqual([length(100, "%"), length(100, "%")]);
+	expect(at("center")).toEqual([length(50, "%"), length(50, "%")]);
+	expect(at("3px 25%")).toEqual([length(3, "px"), length(25, "%")]);
+	expect(at("2ch")).toEqual([length(2, "ch"), length(50, "%")]);
 	expect(at("left left")).toBeUndefined();
 	expect(at("up")).toBeUndefined();
 	expect(
 		parseGradient("radial-gradient(circle 4px at left, red, blue)")?.radial,
-	).toEqual({circle: true, size: [4], at: [{percentage: 0}, {percentage: 50}]});
+	).toEqual({
+		circle: true,
+		size: [length(4, "px")],
+		at: [length(0, "%"), length(50, "%")],
+	});
 });
 
 test("radial shapes the grammar rejects parse as null", () => {
