@@ -191,6 +191,7 @@ import {
 	readingClassesBefore,
 	reobserveShadowRoot,
 	requestRender,
+	takeDeparted,
 	takeStyleTrees,
 	type Window,
 } from "./dom.ts";
@@ -6646,43 +6647,7 @@ export class Cascade {
 					batch.changedChildren.get(parent)!,
 				);
 			}
-			// Release what left the document: elements with pseudo-elements, and
-			// shadow roots with their rules. A host that is connected again
-			// registers its root then.
-			if (batch.removedElements) {
-				for (const element of this.unsettled.keys()) {
-					if (!element.isConnected) {
-						settle(this, element);
-					}
-				}
-				for (const host of this.pseudoHosts) {
-					if (!host.isConnected) {
-						this.pseudoHosts.delete(host);
-					}
-				}
-				if (this.pseudoWaiting !== null) {
-					for (const element of this.pseudoWaiting.keys()) {
-						if (!element.isConnected) {
-							this.pseudoWaiting.delete(element);
-							this.changedAway(element);
-						}
-					}
-				}
-				for (const user of this.counterUsers.keys()) {
-					if (!user.isConnected) {
-						this.counterUsers.delete(user);
-					}
-				}
-				const gone = new Set<ShadowRoot>();
-				for (const root of this.shadowRoots) {
-					if (!root.host.isConnected) {
-						this.shadowRoots.delete(root);
-						gone.add(root);
-					}
-				}
-				forgetShadowRoots(this, gone);
-				releaseRemovedNodes(this.document);
-			}
+			releaseDeparted(this);
 			if (batch.sheetTextChanged) {
 				this.syncStylesheets();
 			} else if (batch.sheetsMoved) {
@@ -6884,7 +6849,6 @@ interface MutationBatch {
 	// joined or left a tree, which can be handled without parsing every sheet.
 	sheetTextChanged: boolean;
 	sheetsMoved: boolean;
-	removedElements: boolean;
 
 	// Each parent whose children were added or removed, with the first child
 	// that a forward sibling selector could now match differently. That is the
@@ -6930,7 +6894,6 @@ function createMutationBatch(): MutationBatch {
 		textChanged: null,
 		sheetTextChanged: false,
 		sheetsMoved: false,
-		removedElements: false,
 		changedParents: new Map(),
 		changedChildren: new Map(),
 		invalidated: new Map(),
@@ -7681,7 +7644,6 @@ function handleChildListMutation(
 			if (isStyleElement(element)) {
 				batch.sheetsMoved = true;
 			}
-			batch.removedElements = true;
 			noteDeparture(cascade, mutation, element);
 			if (cascade.countersCounted && !cascade.countersStale) {
 				const names = getDeclaredCounters(cascade, element);
@@ -8708,6 +8670,37 @@ function hasAnswersChanged(
 // the document together are handled in one pass. With one pass each, a feed
 // that drops posts of a hundred components walked the whole cascade a hundred
 // times.
+// Releases what left the document: elements with styles to settle or with
+// pseudo-elements, and shadow roots with their rules. A host that is connected
+// again registers its root then.
+function releaseDeparted(cascade: Cascade): void {
+	const gone = takeDeparted(cascade.document);
+	if (gone === null) {
+		return;
+	}
+	const roots = new Set<ShadowRoot>();
+	for (const node of gone) {
+		if (isShadowRoot(node)) {
+			if (cascade.shadowRoots.delete(node)) {
+				roots.add(node);
+			}
+		} else if (getNodeType(node) === ELEMENT_NODE) {
+			const element = node as unknown as Element;
+			if (cascade.unsettled.has(element)) {
+				settle(cascade, element);
+			}
+			cascade.pseudoHosts.delete(element);
+			if (cascade.pseudoWaiting?.delete(element)) {
+				cascade.changedAway(element);
+			}
+			cascade.counterUsers.delete(element);
+		}
+	}
+	forgetShadowRoots(cascade, roots);
+	releaseRemovedNodes(cascade.document, gone);
+	cascade.layout.nodesDeparted(gone);
+}
+
 function forgetShadowRoots(
 	cascade: Cascade,
 	roots: ReadonlySet<ShadowRoot>,
@@ -18131,6 +18124,8 @@ export function settleBeforeLayout(document: Document): void {
 	attachWaitingPseudoElements(cascade);
 	refreshCounters(cascade);
 	attachWaitingPseudoElements(cascade);
+	// Last, as a pseudo-element can go in the steps above.
+	releaseDeparted(cascade);
 }
 
 function attachEveryPseudoElement(cascade: Cascade): void {

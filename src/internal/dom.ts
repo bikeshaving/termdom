@@ -3241,16 +3241,58 @@ function linkChild(node: Node, parent: Node, before: Node | null): void {
 	}
 }
 
-// How many times any node has been removed from its parent. Lets the sweep
-// for disconnected nodes skip its work when the count hasn't changed.
-let unlinks = 0;
+// Notes a node leaving its document, for takeDeparted(). While one waits, a
+// node taken out of a detached tree is noted too, as it may have left with it.
+function noteDeparture(node: Node): void {
+	const {extra} = _(_(node).document);
+	if (extra.exchange === undefined) {
+		return;
+	}
+	if (extra.departed !== undefined) {
+		extra.departed.push(node);
+	} else if (isConnectedNode(node)) {
+		extra.departed = [node];
+	}
+}
 
-export function getUnlinkCount(): number {
-	return unlinks;
+/**
+ * The nodes that left the document since the last call and are still out of
+ * it: all they hold, their shadow trees and pseudo-elements included.
+ */
+export function takeDeparted(document: globalThis.Document): Set<Node> | null {
+	const {extra} = _(document as Document);
+	const {departed} = extra;
+	if (departed === undefined) {
+		return null;
+	}
+	extra.departed = undefined;
+	const gone = new Set<Node>();
+	for (let node = departed.pop(); node !== undefined; node = departed.pop()) {
+		const slots = getSlots(node);
+		if (slots.connected || gone.has(node)) {
+			continue;
+		}
+		gone.add(node);
+		for (
+			let child = slots.firstChild; child !== null; child = child.next
+		) {
+			departed.push(getObject(child));
+		}
+		if (slots.nodeType === ELEMENT_NODE) {
+			const {shadowRoot, pseudoElements} = _(node as Element);
+			if (shadowRoot !== null) {
+				departed.push(shadowRoot);
+			}
+			if (pseudoElements !== null) {
+				departed.push(...Object.values(pseudoElements));
+			}
+		}
+	}
+	return gone;
 }
 
 function unlinkChild(node: Node): void {
-	unlinks++;
+	noteDeparture(node);
 	const nodeSlots = getSlots(node);
 	const parentSlots = nodeSlots.parent!;
 	const previous = nodeSlots.previous;
@@ -21158,7 +21200,10 @@ export function dropPseudoElement(
 		delete slots![name];
 		// It leaves the document as a removed node does, and its box with it.
 		_(element as unknown as Element).pseudoHost = null;
-		unlinks++;
+		const {extra} = _(_(element as unknown as Element).document);
+		if (extra.exchange !== undefined) {
+			(extra.departed ??= []).push(element as unknown as Element);
+		}
 	}
 }
 
@@ -21834,6 +21879,8 @@ export interface DocumentExtra extends NodeExtra {
 	focusVisible?: boolean;
 	fullscreenStack?: Element[];
 	engineObserver?: MutationObserver;
+	// The nodes that left the document and are yet to be released.
+	departed?: Node[];
 	// Whether a live collection was ever registered in the document. It is
 	// never reset, because a collection stays registered for its owner's
 	// lifetime. While it is unset, changes skip the ancestor walk that updates
