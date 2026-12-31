@@ -1071,16 +1071,20 @@ function readStyleGroup<T extends object>(
 	element: Element,
 	group: StyleGroup<T>,
 ): T {
-	const host = getPseudoHost(element);
-	if (host !== null) {
-		return readPseudoGroup(host, element, group);
+	let style = getReadyStyle(element);
+	if (style === null) {
+		const host = getPseudoHost(element);
+		if (host !== null) {
+			return readPseudoGroup(host, element, group);
+		}
+		const document = getOwnerDocument(element);
+		const cascade = document ? documentCascades.get(document) : undefined;
+		if (cascade === undefined || cascade.getStyleKey(element) === null) {
+			return readUnsharedGroup(element, group);
+		}
+		style = computedSlotsFor(cascade, element);
 	}
-	const document = getOwnerDocument(element);
-	const cascade = document ? documentCascades.get(document) : undefined;
-	if (cascade === undefined || cascade.getStyleKey(element) === null) {
-		return readUnsharedGroup(element, group);
-	}
-	const values = computedSlotsFor(cascade, element).resolved;
+	const values = style.resolved;
 	let value = values.getGroup(group);
 	if (value === undefined) {
 		value = readSharedGroup(element, group);
@@ -1255,7 +1259,7 @@ export function getSharedValues(element: Element): ResolvedValues | null {
 	) {
 		return null;
 	}
-	const slots = readComputedSlots(cascade, element);
+	const slots = computedSlotsFor(cascade, element);
 	if (!isCurrent(slots)) {
 		slots.syncResolved();
 	}
@@ -2258,25 +2262,22 @@ export function readStyleAgain(element: Element, read: string): string {
 		: readComputedValue(element, read.slice(bar + 1), read.slice(0, bar));
 }
 
-// Layout reads many properties of one element in a row. The last element's
-// declaration is kept with the cache it came from, so those reads skip the
-// lookups. It is cleared when that element's declaration is dropped.
-const lastRead: {
-	element: Element | null;
-	cache: object | null;
-	slots: Slots<ComputedStyleDeclaration> | null;
-} = {element: null, cache: null, slots: null};
-
-function clearLastRead(): void {
-	lastRead.element = null;
-	lastRead.cache = null;
-	lastRead.slots = null;
-}
-
-function forgetLastRead(element: Element): void {
-	if (lastRead.element === element) {
-		clearLastRead();
+// The style an element holds, if it can be read as it is: nothing is waiting
+// to be matched again and no transition is running. Null otherwise, and for a
+// pseudo-element. Layout reads several hundred thousand values this way.
+function getReadyStyle(element: Element): ComputedStyleSlots | null {
+	const {computedStyle: style, document, pseudoHost} = _(element as DOMElement);
+	if (style === null || pseudoHost !== null) {
+		return null;
 	}
+	const {cascade} = style;
+	return cascade !== null &&
+			style.era === cascade.era &&
+			cascade.unsettled.size === 0 &&
+			cascade.activeTransitions.size === 0 &&
+			cascade.document === (document as unknown)
+		? style
+		: null;
 }
 
 function readComputedValue(
@@ -2284,20 +2285,9 @@ function readComputedValue(
 	property: string,
 	pseudoElement: string,
 ): string {
-	if (
-		pseudoElement === "" &&
-		lastRead.element === element &&
-		lastRead.cache === lastRead.slots!.cascade!.computedStyleCache &&
-		lastRead.slots!.cascade!.document === getOwnerDocument(element)
-	) {
-		if (import.meta.litest) {
-			if (lastRead.slots!.cascade!.unsettled.has(element)) {
-				throw createInvariantError(
-					`An unsettled style was read: <${getLocalName(element)}>`,
-				);
-			}
-		}
-		return lastRead.slots!.computedValue(property);
+	const ready = pseudoElement === "" ? getReadyStyle(element) : null;
+	if (ready !== null) {
+		return readBaseValue(ready, property);
 	}
 	// A pseudo-element node matches no selectors. Its style is its host's
 	// declaration for that pseudo-element.
@@ -2325,30 +2315,11 @@ function readComputedValue(
 			getPseudoDeclaration(cascade, element, pseudoElement),
 		).computedValue(property);
 	}
-	return readComputedSlots(cascade, element).computedValue(property);
-}
-
-// The slots of an element's style, remembered for the next read of it.
-function readComputedSlots(
-	cascade: Cascade,
-	element: Element,
-): Slots<ComputedStyleDeclaration> {
-	if (
-		lastRead.element === element &&
-		lastRead.cache === cascade.computedStyleCache
-	) {
-		return lastRead.slots!;
-	}
-	const slots = computedSlotsFor(cascade, element);
-	lastRead.element = element;
-	lastRead.cache = cascade.computedStyleCache;
-	lastRead.slots = slots;
-	return slots;
+	return computedSlotsFor(cascade, element).computedValue(property);
 }
 
 export const OUT_OF_FLOW = 1;
 export const FLOATING = 2;
-const FLAGS_READ = 4;
 const FLAG_PROPERTIES = {[OUT_OF_FLOW]: "position", [FLOATING]: "float"};
 
 /**
@@ -2359,26 +2330,9 @@ export function getBoxFlag(
 	element: Element,
 	flag: typeof OUT_OF_FLOW | typeof FLOATING,
 ): boolean {
-	const document = getOwnerDocument(element);
-	const cascade = document ? documentCascades.get(document) : undefined;
-	if (
-		readLog !== null ||
-		cascade === undefined ||
-		cascade.activeTransitions.size > 0 ||
-		getPseudoHost(element) !== null
-	) {
-		const value = getComputedValue(element, FLAG_PROPERTIES[flag]);
-		return (toBoxFlag(value) & flag) !== 0;
-	}
-	const slots = readComputedSlots(cascade, element);
-	const values = slots.resolved;
-	if (values.boxFlags === 0) {
-		values.boxFlags =
-			FLAGS_READ |
-			toBoxFlag(slots.computedValue("position")) |
-			toBoxFlag(slots.computedValue("float"));
-	}
-	return (values.boxFlags & flag) !== 0;
+	return (toBoxFlag(getComputedValue(element, FLAG_PROPERTIES[flag])) &
+		flag) !==
+		0;
 }
 
 function toBoxFlag(value: string): number {
@@ -2803,15 +2757,12 @@ class ResolvedValues {
 	declare under: PassedToken | ResolvedValues | null;
 	// What an element with these values passes down. Null until it is asked for.
 	declare passed: PassedToken | null;
-	// The flags getBoxFlag() reads, or 0 before it has.
-	declare boxFlags: number;
 
 	constructor() {
 		this.common = NO_BITS.slice();
 		this.others = null;
 		this.custom = null;
 		this.passed = null;
-		this.boxFlags = 0;
 		this.size = 0;
 		this.groups = null;
 		this.key = null;
@@ -4462,6 +4413,10 @@ export function getWhiteSpace(element: Element): string {
  * content as lines. Everything else reads the blockified computed display.
  */
 export function getDeclaredDisplay(element: Element): string {
+	const ready = getReadyStyle(element);
+	if (ready !== null) {
+		return readDeclaredDisplay(ready);
+	}
 	const host = getPseudoHost(element);
 	const document = getOwnerDocument(host ?? element);
 	const cascade = document ? documentCascades.get(document) : undefined;
@@ -4469,7 +4424,7 @@ export function getDeclaredDisplay(element: Element): string {
 		return getComputedValue(element, "display");
 	}
 	if (host === null) {
-		return readDeclaredDisplay(readComputedSlots(cascade, element));
+		return readDeclaredDisplay(computedSlotsFor(cascade, element));
 	}
 	const slots = _(
 		getPseudoDeclaration(cascade, host, getPseudoName(element) as string),
@@ -8248,6 +8203,13 @@ function buildComputedSlots(
 	cascade: Cascade,
 	element: Element,
 ): Slots<ComputedStyleDeclaration> {
+	if (import.meta.litest) {
+		if (getPseudoHost(element) !== null) {
+			throw createInvariantError(
+				`${getLocalName(element)} was styled apart from its host`,
+			);
+		}
+	}
 	parseStylesheetsIfStale(cascade);
 	// Parsing the sheets restyles what their rules reach, which can build this
 	// element's style or leave an ancestor to be matched again.
@@ -8349,11 +8311,6 @@ export function getMarkerContent(
 // Releases the cascade's state when its document is torn down.
 export function dispose(cascade: Cascade): void {
 	cascade.userAgentStyles.cascades.delete(cascade);
-	// lastRead holds an element and, through its declaration, the cascade and
-	// document, which would keep them alive.
-	if (lastRead.slots?.cascade === cascade) {
-		clearLastRead();
-	}
 	clearStyleCache(cascade);
 	cascade.unsettled.clear();
 	cascade.droppedStyles = [];
@@ -9850,7 +9807,6 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 	cascade.passedTokens = new Map();
 	// :has() answers given during the check must not be recorded as the page's.
 	cascade.asked = new AnswerStore();
-	clearLastRead();
 	const displaced = new Map<Element, ComputedStyleSlots | null>();
 	displacedStyles = displaced;
 	try {
@@ -9861,7 +9817,6 @@ function styleFromNothing(cascade: Cascade, read: () => void): void {
 			_(element as DOMElement).computedStyle = style;
 		}
 		Object.assign(cascade, kept);
-		clearLastRead();
 	}
 }
 
@@ -10586,20 +10541,10 @@ function noteCounterChange(cascade: Cascade, element: Element): void {
 	}
 }
 
-// Forgets the counts at an element and at its pseudo-elements.
+// Forgets the counts at an element, which hold its pseudo-elements'.
 function forgetElementCounts(cascade: Cascade, element: Element): void {
 	cascade.counterSets.delete(element);
 	cascade.counterEnds.delete(element);
-	if (pseudoElementCount(element) === 0) {
-		return;
-	}
-	for (const name of ["::marker", "::before", "::after"]) {
-		const pseudo = pseudoElement<Element>(element, name);
-		if (pseudo !== null) {
-			cascade.counterSets.delete(pseudo);
-			cascade.counterEnds.delete(pseudo);
-		}
-	}
 }
 
 function changesCounters(key: string | null): boolean {
@@ -10938,7 +10883,11 @@ function createFlatElementTree(): FlatElementTree {
 		if (list === undefined) {
 			list = [];
 			for (const child of flatChildren(parent)) {
-				if (getNodeType(child) === ELEMENT_NODE) {
+				// A pseudo-element is counted with its host.
+				if (
+					getNodeType(child) === ELEMENT_NODE &&
+					getPseudoHost(child as Element) === null
+				) {
 					indices.set(child as Element, list.length);
 					list.push(child as Element);
 				}
@@ -13077,7 +13026,6 @@ function computeChangedStyle(
 	const cache = cascade.computedStyleCache;
 	let same = true;
 	cache.set(element, fresh);
-	forgetLastRead(element);
 	try {
 		for (const property of OWN_LONGHANDS) {
 			const was = getOwnValue(before, property);
@@ -13087,7 +13035,6 @@ function computeChangedStyle(
 			}
 		}
 	} finally {
-		forgetLastRead(element);
 		if (cascade.computedStyleCache === cache) {
 			cache.set(element, before);
 		}
@@ -13251,7 +13198,6 @@ function restyleInherited(
 				cascade.trace.restyled.add(element);
 			}
 		}
-		clearLastRead();
 		return;
 	}
 	if (import.meta.litest) {
@@ -14496,7 +14442,6 @@ function markStaleAlone(
 		waiting.stale = true;
 		waiting.notified ||= notifyLayout;
 	}
-	forgetLastRead(element);
 	cascade.hasResults = null;
 	forgetElementCounts(cascade, element);
 	cascade.listNumberings.delete(element);
@@ -14559,7 +14504,6 @@ function dropStyle(
 		dropped.era = 0;
 		storeTransitionFallback(cascade, element, "", dropped, dropped.resolved);
 	}
-	forgetLastRead(element);
 	cascade.hasResults = null;
 	const appearance = cascade.usedAppearances.get(element);
 	if (appearance !== undefined) {
