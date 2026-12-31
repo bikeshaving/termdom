@@ -1905,3 +1905,85 @@ test("a grid with fixed rows keeps them under a larger min-height", async () => 
 		.toBe(6);
 	dom.dispose();
 });
+
+test("an item across a flexible track does not widen it", async () => {
+	// Columns are Chromium's.
+	const cases: Array<[columns: string, item: string, tracks: string]> = [
+		["repeat(4, 1fr)", "span 4", "88px 88px 88px 88px"],
+		["repeat(4, 1fr)", "span 2", "88px 88px 88px 88px"],
+		["repeat(4, 1fr)", "span 1", "600px 0px 0px 0px"],
+		["repeat(4, 1fr)", "span 4; width: 600px", "138px 138px 138px 138px"],
+		["1fr 1fr", "span 2; min-width: 600px", "292px 292px"],
+		["1fr 3fr", "span 2; min-width: 600px", "146px 438px"],
+		["1fr 1fr", "span 2; padding: 0 240px", "232px 232px"],
+		["1fr 1fr", "span 2; width: 100%", "192px 192px"],
+		["100px 1fr auto", "span 3", "100px 268px 0px"],
+		["minmax(min-content, 1fr) 1fr", "span 2", "584px 0px"],
+		["auto auto", "span 2", "292px 292px"],
+		["auto auto", "span 2; overflow: hidden", "192px 192px"],
+	];
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 24}).transport,
+		html: cases.map(([columns, item]) =>
+			"<div class=\"grid\" style=\"display: grid; width: 400px;" +
+			` column-gap: 16px; grid-template-columns: ${columns}">` +
+			`<div style="grid-column: ${item}">` +
+			"<div style=\"width: 600px\">wide</div></div></div>",
+		).join(""),
+	});
+	await nextFrame(dom);
+	const grids = dom.document.querySelectorAll(".grid");
+	for (const [index, [columns, item, tracks]] of cases.entries()) {
+		expect([
+			columns,
+			item,
+			dom.window.getComputedStyle(grids[index]).gridTemplateColumns,
+		]).toEqual([columns, item, tracks]);
+	}
+	dom.dispose();
+});
+
+test("a grid in a flexible track is as narrow as the track", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 24}).transport,
+		html:
+			"<div style=\"display: grid; width: 40ch;" +
+			" grid-template-columns: 1fr 1fr\"><div id=\"inner\"" +
+			" style=\"display: grid; grid-template-columns: repeat(12, 1fr)\">" +
+			"<div style=\"grid-column: span 12\"><div style=\"width: 60ch\">x" +
+			"</div></div></div></div>",
+	});
+	await nextFrame(dom);
+	const inner = dom.document.getElementById("inner")!;
+	expect(inner.getBoundingClientRect().width).toBe(20);
+	dom.dispose();
+});
+
+test("a row holds an item's stated height, and no percentage of itself", async () => {
+	// Rows are Chromium's.
+	const cases: Array<[grid: string, item: string, rows: string]> = [
+		["max-height: 20px", "height: 100px; overflow: hidden", "20px 100px"],
+		["max-height: 20px", "height: 40px; min-height: 0", "20px 40px"],
+		["", "height: 40px; min-height: 50%", "20px 40px"],
+		["height: 100px", "height: 40px; min-height: 50%", "40px 60px"],
+	];
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 24}).transport,
+		html: cases.map(([grid, item]) =>
+			"<div style=\"height: 300px\">" +
+			`<div class="grid" style="display: grid; ${grid}">` +
+			`<div style="height: 20px"></div><div style="${item}"></div>` +
+			"</div></div>",
+		).join(""),
+	});
+	await nextFrame(dom);
+	const grids = dom.document.querySelectorAll(".grid");
+	for (const [index, [grid, item, rows]] of cases.entries()) {
+		expect([
+			grid,
+			item,
+			dom.window.getComputedStyle(grids[index]).gridTemplateRows,
+		]).toEqual([grid, item, rows]);
+	}
+	dom.dispose();
+});

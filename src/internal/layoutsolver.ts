@@ -6076,12 +6076,13 @@ function getGridItemContribution(
 		);
 		return child.result.width + marginRow;
 	}
-	const height = isStatedSize(child, "column", ownerHeight)
+	// The row is not known, so a percentage of it does not count.
+	const height = isStatedSize(child, "column", NaN)
 		? boundAxisWithinMinMax(
 			child,
 			"column",
-			resolveValue(child.style.height, ownerHeight),
-			ownerHeight,
+			resolveValue(child.style.height, NaN),
+			NaN,
 		) + getAxisMargin(child, "column", ownerWidth)
 		: NaN;
 	const space = {value: width, mode: "definite" as AvailableSpace};
@@ -6096,7 +6097,7 @@ function getGridItemContribution(
 		space.mode,
 		Number.isNaN(height) ? "indefinite" : "definite",
 		ownerWidth,
-		ownerHeight,
+		NaN,
 		false,
 	);
 	sizing.measuredItem = item;
@@ -6164,6 +6165,19 @@ function measureBaselineShims(
 // css-grid-2 §6.6 and §12.4: an item's specified minimum size, or where
 // that is auto, its content-based minimum, which a fixed max on the one
 // track the item sits in caps.
+function spansFlexibleTrack(
+	sizing: TrackSizing,
+	start: number,
+	end: number,
+): boolean {
+	for (let index = start; index < end; index++) {
+		if (sizing.tracks[index].size.max.kind === "flex") {
+			return true;
+		}
+	}
+	return false;
+}
+
 function getMinimumContribution(
 	sizing: TrackSizing,
 	item: GridItem,
@@ -6172,14 +6186,24 @@ function getMinimumContribution(
 ): number {
 	const child = item.node;
 	const axis = sizing.columns ? "row" : "column";
+	if (isStatedSize(child, axis, NaN)) {
+		return getGridItemContribution(sizing, item, true);
+	}
 	const specified = resolveValue(
 		sizing.columns ? child.style.minWidth : child.style.minHeight,
-		sizing.columns ? NaN : sizing.ownerSize,
+		NaN,
 	);
-	if (!Number.isNaN(specified)) {
+	// The automatic minimum across a flexible track is 0 (css-grid-2 §6.6).
+	const minimum =
+		Number.isNaN(specified) &&
+			end - start > 1 &&
+			spansFlexibleTrack(sizing, start, end)
+			? 0
+			: specified;
+	if (!Number.isNaN(minimum)) {
 		return (
 			Math.max(
-				specified,
+				minimum,
 				getAxisPaddingAndBorder(child, axis, sizing.ownerWidth),
 			) + getAxisMargin(child, axis, sizing.ownerWidth)
 		);
@@ -6285,6 +6309,36 @@ function distributeExtraSpace(
 }
 
 // css-grid-2 §12.5.
+// Grows the flexible tracks `affected` names among those an item spans until
+// they hold its contribution.
+function growFlexibleTracks(
+	sizing: TrackSizing,
+	start: number,
+	end: number,
+	contribution: number,
+	affected: (track: GridTrack) => boolean,
+): void {
+	const {tracks} = sizing;
+	let space = contribution - sizing.gap * (end - start - 1);
+	let factors = 0;
+	for (let index = start; index < end; index++) {
+		const {base, size} = tracks[index];
+		space -= base;
+		if (size.max.kind === "flex" && affected(tracks[index])) {
+			factors += size.max.factor;
+		}
+	}
+	if (space <= EPSILON || factors <= 0) {
+		return;
+	}
+	for (let index = start; index < end; index++) {
+		const {max} = tracks[index].size;
+		if (max.kind === "flex" && affected(tracks[index])) {
+			tracks[index].base += (space * max.factor) / factors;
+		}
+	}
+}
+
 function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 	const {tracks, items, ownerSize} = sizing;
 
@@ -6292,7 +6346,10 @@ function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 		isIntrinsicBreadth(track.size.min, ownerSize);
 	const intrinsicMax = (track: GridTrack) =>
 		isIntrinsicBreadth(track.size.max, ownerSize);
-	const flexible = (track: GridTrack) => track.size.max.kind === "flex";
+	const contentMin = (track: GridTrack) =>
+		track.size.min.kind === "min-content";
+	const maxContentMin = (track: GridTrack) =>
+		track.size.min.kind === "max-content";
 
 	const limits = new Array<number>(tracks.length).fill(-Infinity);
 	for (let position = 0; position < items.length; position++) {
@@ -6341,15 +6398,7 @@ function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 	const spanning = items
 		.filter((item) => {
 			const [start, end] = getItemTrackRange(sizing, item);
-			if (end - start < 2) {
-				return false;
-			}
-			for (let i = start; i < end; i++) {
-				if (flexible(tracks[i])) {
-					return false;
-				}
-			}
-			return true;
+			return end - start > 1 && !spansFlexibleTrack(sizing, start, end);
 		})
 		.sort((a, b) => {
 			const [aStart, aEnd] = getItemTrackRange(sizing, a);
@@ -6400,8 +6449,7 @@ function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 			indices,
 			minContent - indices.reduce((sum, i) => sum + tracks[i].base, 0) - gaps,
 			false,
-			(track) =>
-				track.size.min.kind === "min-content" || track.size.min.kind === "auto",
+			contentMin,
 			intrinsicMax,
 		);
 		// 3. max-content minimums
@@ -6410,7 +6458,7 @@ function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 			indices,
 			maxContent - indices.reduce((sum, i) => sum + tracks[i].base, 0) - gaps,
 			false,
-			(track) => track.size.min.kind === "max-content",
+			maxContentMin,
 			intrinsicMax,
 		);
 		// 4. intrinsic maximums
@@ -6447,40 +6495,35 @@ function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 		}
 	}
 
-	// Across a flexible track the share goes by flex factor, not equally.
-	// §12.5.4 defers the rest to the fr resolution.
+	// Across a flexible track only the flexible ones grow, by flex factor
+	// (css-grid-2 §12.5 step 4).
 	for (let position = 0; position < items.length; position++) {
 		const item = items[position];
 		const [start, end] = getItemTrackRange(sizing, item);
-		if (end - start < 2) {
+		if (end - start < 2 || !spansFlexibleTrack(sizing, start, end)) {
 			continue;
 		}
-		let flexSum = 0;
-		for (let i = start; i < end; i++) {
-			if (flexible(tracks[i])) {
-				flexSum += (tracks[i].size.max as {factor: number}).factor;
-			}
-		}
-		if (flexSum <= 0) {
-			continue;
-		}
-		const gaps = sizing.gap * Math.max(0, end - start - 1);
-		let baseSum = 0;
-		for (let i = start; i < end; i++) {
-			baseSum += tracks[i].base;
-		}
-		const deficit =
-			getGridItemContribution(sizing, item, true) - baseSum - gaps;
-		if (deficit <= EPSILON) {
-			continue;
-		}
-		for (let i = start; i < end; i++) {
-			if (!flexible(tracks[i])) {
-				continue;
-			}
-			const factor = (tracks[i].size.max as {factor: number}).factor;
-			tracks[i].base += (deficit * factor) / flexSum;
-		}
+		growFlexibleTracks(
+			sizing,
+			start,
+			end,
+			getMinimumContribution(sizing, item, start, end),
+			intrinsicMin,
+		);
+		growFlexibleTracks(
+			sizing,
+			start,
+			end,
+			getGridItemContribution(sizing, item, true),
+			contentMin,
+		);
+		growFlexibleTracks(
+			sizing,
+			start,
+			end,
+			getGridItemContribution(sizing, item, false),
+			maxContentMin,
+		);
 	}
 
 	for (const track of tracks) {
