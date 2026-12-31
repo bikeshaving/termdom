@@ -4532,6 +4532,33 @@ export interface DeclarationBlock {
 	// the value.
 	declarations: Record<string, string>;
 	important: Record<string, boolean> | null;
+	// Every longhand an unparsed block could declare. Null once it is parsed.
+	names?: readonly string[] | null;
+	// Its declarations as written, until it is parsed.
+	written?: readonly CSSDeclaration[] | null;
+}
+
+/** The names a block declares, or could declare if it is not parsed yet. */
+export function getDeclaredNames(block: DeclarationBlock): readonly string[] {
+	return block.names ?? Object.keys(block.declarations);
+}
+
+/**
+ * Whether a custom property's value may use var(). An escape could spell it.
+ */
+export function mayUseVar(block: DeclarationBlock, name: string): boolean {
+	return block.names == null || block.written!.some((each) =>
+		each.name === name && /var\(|\\/i.test(each.value));
+}
+
+/** A longhand's declared value. Parses the block only if it could have one. */
+export function getDeclaredValue(
+	block: DeclarationBlock,
+	name: string,
+): string | undefined {
+	return block.names != null && !block.names.includes(name)
+		? undefined
+		: block.declarations[name];
 }
 
 const LINE_COMPONENTS = ["width", "style", "color"] as const;
@@ -5903,13 +5930,21 @@ export function getDeclarations(
 	nodes: readonly CSSTree.StyleSheetNode[],
 	source: string,
 ): CSSDeclaration[] {
-	const declarations: CSSDeclaration[] = [];
+	return serializeWritten(getWrittenDeclarations(nodes, source));
+}
+
+/** The declarations among some nodes, with their values as written. */
+export function getWrittenDeclarations(
+	nodes: readonly CSSTree.StyleSheetNode[],
+	source: string,
+): CSSDeclaration[] {
+	const written: CSSDeclaration[] = [];
 	for (const child of nodes) {
 		if (child.type !== "Declaration" || !child.value) {
 			continue;
 		}
 		const name = parsePropertyName(child.property ?? "");
-		const raw = child.value.type === "Raw"
+		const value = child.value.type === "Raw"
 			? (child.value.value ?? "")
 			: child.value.loc
 					? source.slice(
@@ -5917,15 +5952,66 @@ export function getDeclarations(
 						child.value.loc.end.offset,
 					)
 					: CSSTree.generate(child.value as never);
+		written.push({name, value, important: child.important === true});
+	}
+	return written;
+}
+
+export function serializeWritten(
+	written: readonly CSSDeclaration[],
+): CSSDeclaration[] {
+	const declarations: CSSDeclaration[] = [];
+	for (const {name, value: raw, important} of written) {
 		const value =
 			serializeCSSValue(raw, name) ||
 			(name.startsWith("--") ? EMPTY_CUSTOM_VALUE : "");
-		if (!value) {
-			continue;
+		if (value) {
+			declarations.push({name, value, important});
 		}
-		declarations.push({name, value, important: child.important === true});
 	}
 	return declarations;
+}
+
+/** The block the cascade reads for some declarations. */
+export function createDeclarationBlock(
+	list: readonly CSSDeclaration[],
+): DeclarationBlock {
+	const declarations: Record<string, string> = Object.create(null);
+	let important: Record<string, boolean> | null = null;
+	const importantValues: Record<string, string> = Object.create(null);
+	let undecomposed = false;
+	for (const entry of list) {
+		declarations[entry.name] = entry.value;
+		if (entry.important) {
+			important ??= Object.create(null) as Record<string, boolean>;
+			important[entry.name] = true;
+			importantValues[entry.name] = entry.value;
+		}
+		if (getLonghands(entry.name) !== undefined) {
+			undecomposed = true;
+		}
+	}
+
+	// A shorthand this engine doesn't decompose reaches the cascade as the
+	// longhands it can name, each with the shorthand's importance.
+	if (undecomposed) {
+		for (const property of Object.keys(expandShorthands(importantValues))) {
+			important ??= Object.create(null) as Record<string, boolean>;
+			important[property] = true;
+		}
+		// A name the shorthand sets again moves to the shorthand's place.
+		const expanded: Record<string, string> = Object.create(null);
+		for (const {name, value} of list) {
+			for (const [property, each] of Object.entries(
+				expandShorthands({[name]: value}),
+			)) {
+				delete expanded[property];
+				expanded[property] = each;
+			}
+		}
+		return {declarations: expanded, important};
+	}
+	return {declarations, important};
 }
 
 export function getPreludeText(node: CSSTree.StyleSheetNode): string {
