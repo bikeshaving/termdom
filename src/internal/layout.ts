@@ -8295,6 +8295,11 @@ export class Layout {
 
 		for (const node of this.invalidatedNodes) {
 			if (isConnectedNode(node) && isInFlatTree(node)) {
+				// It hangs from its containing block, whatever its parent is.
+				if (isOutOfFlow(node)) {
+					addNode(this, node);
+					continue;
+				}
 				// The flat-tree BOX parent. A shadow root's direct child has no
 				// parentElement, and attaching under a display:contents element
 				// strands the child in an orphan subtree.
