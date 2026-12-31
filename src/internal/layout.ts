@@ -2469,6 +2469,10 @@ function styleNode(
 		dropHiddenContent(layout, element);
 	}
 	if (isOutOfFlow(element)) {
+		// The parent closes up where the box was in flow.
+		if (!layoutNode.staticPosition) {
+			layoutNode.parent?.invalidate();
+		}
 		layoutNode.staticPosition = (containingBlock, width, height) =>
 			getStaticPosition(layout, element, containingBlock, width, height);
 		layoutNode.containingArea = (node) =>
