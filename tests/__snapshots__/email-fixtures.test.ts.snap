@@ -17,9 +17,9 @@ exports[`email fixture: calendar-rtl.html 1`] = `
   │                                                          xxxx xxxx xxx xxxx                  │
   │     xxxxx xxx xxxxxxxxxxxxxxxxxxxxx                      xxxx xxxxxxxxx                      │
   │                                                                                              │
-  │     ╭────────────────────────╮  ╭────────────────╮       xxxx xxxxx xxxxxxx                  │
+  │     ╭───────┬──────┬─────────╮  ╭────────────────╮       xxxx xxxxx xxxxxxx                  │
   │     │  xxx  │  xx  │  xxxxx  │  │  xxxx xxxxxxx  │                                           │
-  │     ╰────────────────────────╯  ╰────────────────╯                                           │
+  │     ╰───────┴──────┴─────────╯  ╰────────────────╯                                           │
   │                                                                                              │
   │                                                                                              │
   │                                                                                              │
@@ -2442,7 +2442,7 @@ exports[`email fixture: pill-button.html 1`] = `   ┌────────�
    │                                                                                            │
    │                                                                                            │
    │                                                                                            │
-   │────────────────────────────────────────────────────────────────────────────────────────────│
+   ├────────────────────────────────────────────────────────────────────────────────────────────┤
    │                                                                                            │
    │                                                                                            │
    │   xxx xxxxxxxxxxx xxxxxxx xxxx xxx xxxx xx xxxxxxxxx xx xxxxxxxxx                          │
@@ -3047,7 +3047,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │   xxx xxxxxxx xxxxxxxxxx                                       │
            │  └────────┘                                                                │
            │                   xxx xx    xxxxxxxxx                                      │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xxxx xxxxxxxxx xxxxxxxx xxxxxxxxx                            │
            │  │    x   │   xxxxxxxx xxxxxxxxxxxx                                        │
@@ -3056,7 +3056,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │                                                                │
            │  └────────┘       xxx xx    xxxxxxxxx                                      │
            │                                                                            │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xxxxxxxxxxx xxxxxxxxx xxxxxxxxxx xxxxxxxx x xxx xxxx         │
            │  │    x   │   xxxxxxxx x xxxxxxxxxxx xxxxxx x xxxxxxxxxxx xxxxxxx x        │
@@ -3066,7 +3066,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  └────────┘   xxx xxxxxxxx                                                 │
            │                                                                            │
            │                   xxx xx    xxxxxxxxx                                      │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xxxxxx xxxxxxxxx xxxxxxxxxx xxxxxxxxxxxxxxxx xxxx            │
            │  │    x   │   xxxxxxxx                                                     │
@@ -3075,7 +3075,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │   xxx xxxxx                                                    │
            │  └────────┘                                                                │
            │                   xxx xx    xxxxxxxxx                                      │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xxxxx xxx xxxx xxxx xxxx                                     │
            │  │        │   xxxx xxxxxxxxx xxxx                                          │
@@ -3084,7 +3084,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │                                                                │
            │  └────────┘       xxx xx    xxxxxxxxx                                      │
            │                                                                            │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xxxxxx xxxxx xxxxxxxx xxxxxxxx x xxxxxx x xx                 │
            │  │    x   │   xxxxxxx xxxxxxxxx xxxxxxx xxxx                               │
@@ -3093,7 +3093,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │                                                                │
            │  └────────┘       xxx xx    xxxxxxxxx                                      │
            │                                                                            │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xxxxxxxx xxxxxxxx x xxxxxxxxxxxxxxxxx                        │
            │  │        │   xxxxxxxx xxxx                                                │
@@ -3102,7 +3102,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │                                                                │
            │  └────────┘       xxx xx    xxxxxxxxx                                      │
            │                                                                            │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xx xxxxxxxx x xxxxxxxxxxxxxxxxx xxxxxx xx xxxxxxxxxx         │
            │  │    x   │   xxx                                                          │
@@ -3111,7 +3111,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │                                                                │
            │  └────────┘       xxx xx    xxxxxxxxx                                      │
            │                                                                            │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xxxxxxx xxxxxxxxx                                            │
            │  │        │   xxxx xxxxxxxxxxx xxxxxxxx                                    │
@@ -3120,7 +3120,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │                                                                │
            │  └────────┘       xxx xx    xxxxxxxxx                                      │
            │                                                                            │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├────────────────────────────────────────────────────────────────────────────┤
            │                                                                            │
            │  ┌────────┐   xxxxxx xxxxxxxx xxxxxxxxx xxx xx x xxx xxxxxxxxxxx           │
            │  │    x   │   xxxxx                                                        │
@@ -3129,7 +3129,7 @@ exports[`email fixture: relative-cards.html 1`] = `
            │  │        │                                                                │
            │  └────────┘       xxx xx    xxxxxxxxx                                      │
            │                                                                            │
-           │────────────────────────────────────────────────────────────────────────────│
+           ├┬──────────────────────────────────────────────────────────────────────────┬┤
            ││                                                                          ││
            ││     xxxxxxx xxxx                                                         ││
            ││                                                                          ││

@@ -172,3 +172,15 @@ test("a failing stdout closes the session instead of crashing", async () => {
 	await new Promise((resolve) => setImmediate(resolve));
 	expect(exited).toBe(0);
 });
+
+test("borders that touch join, where a band of rows ends too", async () => {
+	for (const above of [0, 998]) {
+		const output = await renderPiped(
+			`<div style="height: ${above}em"></div>` +
+				"<div style='border-bottom: 1px solid; width: 6ch'>" +
+				"<div style='border-right: 1px solid; width: 3ch'>a<br>b</div></div>",
+		);
+		const lines = output.replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+		expect(lines.slice(above, above + 3)).toEqual(["a │", "b │", "──┴───"]);
+	}
+});

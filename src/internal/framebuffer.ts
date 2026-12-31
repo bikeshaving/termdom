@@ -2780,11 +2780,18 @@ export class Framebuffer {
 		const cols = this.colCount;
 		const lines: string[] = [];
 		for (let top = 0; top < rows; top += STATIC_BAND_ROWS) {
-			const height = Math.min(STATIC_BAND_ROWS, rows - top);
+			// With the row on each side of it, which its borders can join.
+			const from = Math.max(0, top - 1);
+			const end = Math.min(rows, top + STATIC_BAND_ROWS);
+			const height = Math.min(rows, end + 1) - from;
 			const grid = new CellGrid(height, cols, this.clusterWidths);
-			paint(new CellContext(grid, height, cols, -top));
-			for (let row = 0; row < height; row++) {
-				lines.push(getGridLine(grid, row, this.writer));
+			const context = new CellContext(grid, height, cols, -from);
+			context.layers = new Uint32Array(height * cols);
+			paint(context);
+			settleGlyphs(grid);
+			joinTouchingBorders(grid, undefined, null, null, context.layers);
+			for (let row = top; row < end; row++) {
+				lines.push(getGridLine(grid, row - from, this.writer));
 			}
 		}
 		return lines.join(lineEnding) + lineEnding;
