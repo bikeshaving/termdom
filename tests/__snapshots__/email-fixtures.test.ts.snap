@@ -74,10 +74,12 @@ exports[`email fixture: calendar-rtl.html 1`] = `
 30: 0-100 #ffffff
 31: 0-100 #ffffff
 32: 0-100 #ffffff
-33: 0-100 #ffffff`;
+33: 0-100 #ffffff
+34: 0-100 #ffffff`;
 
 exports[`email fixture: card-percent-cell.html 1`] = `
            xxxxxxxxx xxxxxxx xx xxxx                     xxxxxxxx xx xxxx xxxxxx xxxxxxxx
+
 
 
 
@@ -194,7 +196,7 @@ exports[`email fixture: card-percent-cell.html 1`] = `
 4: 7-93 #303345
 4: 93-100 #f5f5f5
 5: 0-7 #f5f5f5
-5: 7-93 #ffffff
+5: 7-93 #303345
 5: 93-100 #f5f5f5
 6: 0-7 #f5f5f5
 6: 7-93 #ffffff
@@ -293,9 +295,7 @@ exports[`email fixture: card-percent-cell.html 1`] = `
 37: 7-93 #ffffff
 37: 93-100 #f5f5f5
 38: 0-7 #f5f5f5
-38: 7-12 #ffffff
-38: 12-88 #1b16b2
-38: 88-93 #ffffff
+38: 7-93 #ffffff
 38: 93-100 #f5f5f5
 39: 0-7 #f5f5f5
 39: 7-12 #ffffff
@@ -323,7 +323,9 @@ exports[`email fixture: card-percent-cell.html 1`] = `
 43: 88-93 #ffffff
 43: 93-100 #f5f5f5
 44: 0-7 #f5f5f5
-44: 7-93 #ffffff
+44: 7-12 #ffffff
+44: 12-88 #1b16b2
+44: 88-93 #ffffff
 44: 93-100 #f5f5f5
 45: 0-7 #f5f5f5
 45: 7-93 #ffffff
@@ -332,7 +334,7 @@ exports[`email fixture: card-percent-cell.html 1`] = `
 46: 7-93 #ffffff
 46: 93-100 #f5f5f5
 47: 0-7 #f5f5f5
-47: 7-93 #303345
+47: 7-93 #ffffff
 47: 93-100 #f5f5f5
 48: 0-7 #f5f5f5
 48: 7-93 #303345
@@ -511,7 +513,10 @@ exports[`email fixture: card-percent-cell.html 1`] = `
 106: 0-7 #f5f5f5
 106: 7-93 #303345
 106: 93-100 #f5f5f5
-107: 0-100 #ffffff`;
+107: 0-7 #f5f5f5
+107: 7-93 #303345
+107: 93-100 #f5f5f5
+108: 0-100 #ffffff`;
 
 exports[`email fixture: ghost-article.html 1`] = `
 
@@ -2024,6 +2029,9 @@ exports[`email fixture: mjml-columns.html 1`] = `
 
 
 
+
+
+
 xx xxxxx xxx
 
 xxxx xxxxxxxx xxxxxxx xxxx xxxxxxx xxxxxxxxxxx xxxxxxx xxxxxxx xx xxxxxxxxx xxxxxxx xxxxxxxx xxx
@@ -2040,6 +2048,7 @@ xxxxxxx xxxxxxxxxxx xxxxxxx xxxxxxx
 
 
    xxxx x xxxxxx
+
 
 
 
@@ -2099,15 +2108,15 @@ xxxxxxxx x xxxx xxxx xx xxxxxx xxxxx xxxxx xxxx xxxxxxxx xxxxx xx xxxxx xxx
 28: 0-100 #ffffff
 29: 0-100 #ffffff
 30: 0-100 #ffffff
-31: 0-19 #0056d2
-31: 19-100 #ffffff
-32: 0-19 #0056d2
-32: 19-100 #ffffff
-33: 0-19 #0056d2
-33: 19-100 #ffffff
-34: 0-100 #ffffff
-35: 0-100 #ffffff
-36: 0-100 #ffffff
+31: 0-100 #ffffff
+32: 0-100 #ffffff
+33: 0-100 #ffffff
+34: 0-19 #0056d2
+34: 19-100 #ffffff
+35: 0-19 #0056d2
+35: 19-100 #ffffff
+36: 0-19 #0056d2
+36: 19-100 #ffffff
 37: 0-100 #ffffff
 38: 0-100 #ffffff
 39: 0-100 #ffffff
@@ -2131,7 +2140,12 @@ xxxxxxxx x xxxx xxxx xx xxxxxx xxxxx xxxxx xxxx xxxxxxxx xxxxx xx xxxxx xxx
 57: 0-100 #ffffff
 58: 0-100 #ffffff
 59: 0-100 #ffffff
-60: 0-100 #ffffff`;
+60: 0-100 #ffffff
+61: 0-100 #ffffff
+62: 0-100 #ffffff
+63: 0-100 #ffffff
+64: 0-100 #ffffff
+65: 0-100 #ffffff`;
 
 exports[`email fixture: nested-tables.html 1`] = `
          ╭╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╮
@@ -2150,6 +2164,7 @@ exports[`email fixture: nested-tables.html 1`] = `
          ┆                                                                                ┆
          ┆                                                                                ┆
          ┆                                   xxxx xx xxx                                  ┆
+         ┆                                                                                ┆
          ┆                                                                                ┆
          ┆                                                                                ┆
          ╰╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╯
@@ -2231,16 +2246,20 @@ exports[`email fixture: nested-tables.html 1`] = `
 19: 0-9 #fdeaf1
 19: 9-91 #fff7f8
 19: 91-100 #fdeaf1
-20: 0-100 #fdeaf1
-21: 0-20 #ffffff
-21: 20-28 #dedede
-21: 28-100 #ffffff
-22: 0-20 #ffffff
-22: 20-28 #dedede
-22: 28-100 #ffffff
+20: 0-9 #fdeaf1
+20: 9-91 #fff7f8
+20: 91-100 #fdeaf1
+21: 0-100 #fdeaf1
+22: 0-100 #fdeaf1
 23: 0-20 #ffffff
 23: 20-28 #dedede
-23: 28-100 #ffffff`;
+23: 28-100 #ffffff
+24: 0-20 #ffffff
+24: 20-28 #dedede
+24: 28-100 #ffffff
+25: 0-20 #ffffff
+25: 20-28 #dedede
+25: 28-100 #ffffff`;
 
 exports[`email fixture: notes-digest-row.html 1`] = `
 
