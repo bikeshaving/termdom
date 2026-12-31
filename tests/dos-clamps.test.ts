@@ -253,3 +253,12 @@ test("a long selector list costs in proportion to its length", async () => {
 	expect(small).toBeGreaterThan(500);
 	expect(await countSteps(2000)).toBeLessThan(small * 5);
 });
+
+test("nested inline-blocks with percentage widths lay out quickly", async () => {
+	for (const property of ["max-width: 90%", "width: 90%", "min-width: 90%"]) {
+		await renderQuickly(
+			`<span style="display: inline-block; ${property}">a `.repeat(20) +
+				"<span style=\"display: inline-flex\">b</span>",
+		);
+	}
+});

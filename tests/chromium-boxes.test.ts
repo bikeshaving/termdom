@@ -306,3 +306,22 @@ test("text on either side of an out-of-flow box is two grid items", async () => 
 		),
 	).toEqual({a: "0 0 60 3", b: "0 2 60 1"});
 });
+
+test("a column counts left and right as its start", async () => {
+	for (const direction of ["column", "column-reverse"]) {
+		expect(
+			await readBoxes(
+				`<div style="display: flex; flex-direction: ${direction}; justify-content: right; height: 4lh"><i id="a">x</i></div>`,
+			),
+		).toEqual({a: "0 0 60 1"});
+	}
+});
+
+test("a percentage is of the width a minimum gives the inline-block", async () => {
+	expect(
+		await readBoxes(
+			"<span style=\"display: inline-block; min-width: 10ch\"><span id=\"a\" style=\"display: inline-block; width: 50%\">aaaaaaa</span></span><br>" +
+			"<span style=\"display: inline-block; min-width: 20ch\"><span id=\"b\" style=\"display: inline-block; width: 100%\">abc</span></span>",
+		),
+	).toEqual({a: "0 0 5 1", b: "0 1 20 1"});
+});

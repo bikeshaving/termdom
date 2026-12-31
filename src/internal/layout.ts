@@ -1365,8 +1365,16 @@ function applyFlexContainer(style: Style, element: Element): void {
 	style.flexWrap = parseFlexWrap(getComputedValue(element, "flex-wrap"));
 	const mainReversed = style.flexDirection.endsWith("-reverse");
 	const crossReversed = style.flexWrap === "wrap-reverse";
+	let justify = getComputedValue(element, "justify-content");
+	// Left and right are not along a column, and count as start there.
+	if (
+		style.flexDirection.startsWith("column") &&
+		/\b(?:left|right)$/i.test(justify.trim())
+	) {
+		justify = "start";
+	}
 	style.justifyContent = getJustifyContentConstant(
-		toFlexAlignment(getComputedValue(element, "justify-content"), mainReversed),
+		toFlexAlignment(justify, mainReversed),
 	);
 	style.alignItems = getAlignmentConstant(
 		toFlexAlignment(getComputedValue(element, "align-items"), crossReversed),
@@ -1813,7 +1821,8 @@ function addLineReaches(
 // that style.
 interface KeptLayoutStyle {
 	display: Display;
-	// The flex-direction of the parent, or "grid", or "" outside both.
+	// The flex-direction and flex-wrap of the parent, or "grid", or "" outside
+	// both.
 	parent: string;
 	flexBasis: string;
 	style: Style;
@@ -1864,7 +1873,9 @@ function getLayoutStyle(
 	const parent = !item
 		? ""
 		: isFlexContainer(boxParent)
-		? getComputedValue(boxParent, "flex-direction")
+		? `${getComputedValue(boxParent, "flex-direction")} ${
+			getComputedValue(boxParent, "flex-wrap")
+		}`
 		: "grid";
 	const flexBasis = item ? getComputedValue(element, "flex-basis") : "";
 	const kept = values.getGroup(LAYOUT_STYLES);
@@ -3727,6 +3738,8 @@ function dropRunContent(layout: Layout, element: Element): void {
 				continue;
 			}
 			if (layout.boxes.get(child)?.independentFormattingContext) {
+				// It keeps what it lays out, and not the node it had as an item.
+				dropLayoutNode(layout, node);
 				node = flowNext(node, element, true);
 				continue;
 			}
@@ -5060,6 +5073,26 @@ function measureAtomicInline(
 		}
 	}
 
+	// This leaf IS where an inline-block's box gets its size (the
+	// layout node only reports the whole run), so min/max apply here.
+	// Values are of the box box-sizing names. Convert to content-box.
+	let minWidthValue = toCellLength(
+		CSSValues.parseUnitValue(getComputedValue(element, "min-width")),
+		false,
+		element,
+	);
+	if (
+		minWidthValue !== null &&
+		typeof minWidthValue === "object" &&
+		"percentage" in minWidthValue &&
+		!inItem &&
+		!(availableWidth === 0 && availableWidthMode === "shrink-to-fit") &&
+		Number.isFinite(availableWidth) &&
+		availableWidth < Number.MAX_SAFE_INTEGER
+	) {
+		minWidthValue = CSSValues.resolvePercentage(minWidthValue, availableWidth);
+	}
+
 	const maxHeight = getUsedBlockSize(element, "max-height");
 	const minHeight = getCellBlockSize(element, "min-height");
 	const boundHeight = (height: number): number => {
@@ -5104,37 +5137,54 @@ function measureAtomicInline(
 		finalContentHeight = getComputedHeight(independentFormattingContext);
 	} else {
 		const contentStart = flatFirstRenderableChild(element);
+		const box = contentStart === null
+			? null
+			: getPrincipalBox(layout, contentStart);
 		const readsOuterWidth = readsLineWidth;
 		let widthFound = false;
+		let widths = box === null || contentWidthMode === "definite"
+			? undefined
+			: layout.contentWidths?.get(box);
 		readsLineWidth = false;
-		if (contentStart) {
+		if (box !== null && widths === undefined) {
 			inlineBlockResult = breakNodes(
 				layout,
-				getPrincipalBox(layout, contentStart),
+				box,
 				contentWidth,
 				contentWidthMode,
 			);
+			if (readsLineWidth && contentWidthMode !== "definite") {
+				widths = {
+					widest: breakNodes(
+						layout,
+						box,
+						Number.MAX_SAFE_INTEGER,
+						"indefinite",
+					).maxLineWidth,
+					narrowest: null,
+				};
+				if (layout.inPass) {
+					(layout.contentWidths ??= new Map()).set(box, widths);
+				}
+			}
 		}
 		// A percentage of a width its content sets counts as auto in finding
 		// that width, and is of the width found (css-sizing-3 §5.2.1).
-		if (readsLineWidth && contentWidthMode !== "definite" && contentStart) {
-			const box = getPrincipalBox(layout, contentStart);
-			const preferred = breakNodes(
-				layout,
-				box,
-				Number.MAX_SAFE_INTEGER,
-				"indefinite",
-			).maxLineWidth;
-			contentWidth = contentWidthMode === "indefinite"
-				? preferred
-				: Math.min(
-					preferred,
-					Math.max(
-						contentWidth,
-						breakNodes(layout, box, 0, "shrink-to-fit").maxLineWidth,
-					),
+		if (box !== null && widths !== undefined) {
+			if (contentWidthMode === "indefinite") {
+				contentWidth = widths.widest;
+			} else {
+				widths.narrowest ??=
+					breakNodes(layout, box, 0, "shrink-to-fit").maxLineWidth;
+				contentWidth = Math.min(
+					widths.widest,
+					Math.max(contentWidth, widths.narrowest),
 					Math.max(0, (maxWidthCap ?? Infinity) - horizontalInset),
 				);
+			}
+			if (typeof minWidthValue === "number") {
+				contentWidth = Math.max(contentWidth, minWidthValue - horizontalInset);
+			}
 			contentWidthMode = "definite";
 			inlineBlockResult = breakNodes(
 				layout,
@@ -5215,25 +5265,6 @@ function measureAtomicInline(
 		}
 	}
 
-	// This leaf IS where an inline-block's box gets its size (the
-	// layout node only reports the whole run), so min/max apply here.
-	// Values are of the box box-sizing names. Convert to content-box.
-	let minWidthValue = toCellLength(
-		CSSValues.parseUnitValue(getComputedValue(element, "min-width")),
-		false,
-		element,
-	);
-	if (
-		minWidthValue !== null &&
-		typeof minWidthValue === "object" &&
-		"percentage" in minWidthValue &&
-		!inItem &&
-		!(availableWidth === 0 && availableWidthMode === "shrink-to-fit") &&
-		Number.isFinite(availableWidth) &&
-		availableWidth < Number.MAX_SAFE_INTEGER
-	) {
-		minWidthValue = CSSValues.resolvePercentage(minWidthValue, availableWidth);
-	}
 	if (typeof minWidthValue === "number") {
 		finalContentWidth = Math.max(
 			finalContentWidth,
@@ -5546,6 +5577,13 @@ interface BrokenRun {
 	reads: Array<Element | string>;
 	readsFrom: number;
 	readsTo: number;
+}
+
+// The widths of a run's longest line with no room short, and with none to
+// spare. The second is null until it is asked for.
+interface ContentWidths {
+	widest: number;
+	narrowest: number | null;
 }
 
 // Breaks a run into lines. A pass asks for the same run at several widths,
@@ -7937,6 +7975,9 @@ export class Layout {
 	splitRuns: WeakMap<Box, SplitRun> | null;
 	// How each run last broke in the pass under way.
 	brokenRuns: Map<Box, BrokenRun> | null;
+	// For the content of an inline-block that reads the width it is in, what
+	// this pass found that width between.
+	contentWidths: Map<Box, ContentWidths> | null;
 	// Counts the passes that solved the tree, so a reader can tell whether
 	// geometry changed since it last looked.
 	solves: number;
@@ -7981,6 +8022,7 @@ export class Layout {
 		this.hiddenElements = null;
 		this.splitRuns = null;
 		this.brokenRuns = null;
+		this.contentWidths = null;
 		this.solves = 0;
 		this.damage = [];
 		this.wholeDamage = true;
@@ -8092,6 +8134,7 @@ export class Layout {
 			this.hiddenElements = null;
 			this.splitRuns = null;
 		this.brokenRuns = null;
+		this.contentWidths = null;
 		if (import.meta.litest) {
 			if (traced !== null) {
 				endTracedPass(this, traced);
@@ -11267,6 +11310,20 @@ function applyRestyles(layout: Layout): void {
 					continue;
 				}
 				restyleRowSharers(layout, element, layoutNode!.style, probe.style);
+				// An item's alignment and basis follow its container's axes.
+				if (
+					probe.style.flexWrap !== layoutNode!.style.flexWrap ||
+					probe.style.flexDirection !== layoutNode!.style.flexDirection
+				) {
+					for (const child of flowContent(element)) {
+						if (
+							getNodeType(child) === child.ELEMENT_NODE &&
+							layout.nodeMap.has(child)
+						) {
+							layout.restyled.add(child as Element);
+						}
+					}
+				}
 				// The same kind of box as before takes its parent's box list as
 				// it stands: the node reads its new style, and only a display
 				// or measurement change re-derives its own children.
