@@ -5866,6 +5866,8 @@ interface RuleSummary {
 	// those tested before a sibling combinator, which can restyle later
 	// siblings.
 	descendantPseudoClasses: Map<string, StateAnchor[]>;
+	// Those tested on a rule's subject, whose change can restyle the element.
+	ownPseudoClasses: Map<string, StateAnchor[]>;
 	// For each class tested above a rule's subject, the subjects that rule can
 	// style. Null if it can style any descendant, because its subject could be
 	// any element or it sets an inherited property.
@@ -5929,6 +5931,7 @@ function createRuleSummary(): RuleSummary {
 		authorPartRules: false,
 		hasAcrossTrees: [],
 		descendantPseudoClasses: new Map(),
+		ownPseudoClasses: new Map(),
 		classSubjects: new Map(),
 		siblingPseudoClasses: new Map(),
 		counterRulesExist: false,
@@ -9447,6 +9450,18 @@ function addFlatDescendants(element: Element, found: Element[]): Element[] {
 	return found;
 }
 
+// Whether the element, and what it is in, have the keys of a rule that tests
+// a state on it.
+function isStateAnchor(
+	cascade: Cascade,
+	element: Element,
+	anchor: StateAnchor,
+): boolean {
+	return couldAnchor(cascade, element, anchor) &&
+		(anchor.ancestorBits === undefined ||
+			hasFilterBits(getAncestorFilter(cascade, element), anchor.ancestorBits));
+}
+
 // Returns which descendants a change to these states on the element can
 // restyle: an empty list for none, the subjects that describe them, or null
 // for any.
@@ -9461,14 +9476,7 @@ function getStateSubjects(
 	for (const state of states) {
 		for (const anchor of cascade.summary.descendantPseudoClasses.get(state) ??
 			[]) {
-			if (
-				couldAnchor(cascade, element, anchor) &&
-				(anchor.ancestorBits === undefined ||
-					hasFilterBits(
-						getAncestorFilter(cascade, element),
-						anchor.ancestorBits,
-					))
-			) {
+			if (isStateAnchor(cascade, element, anchor)) {
 				if (anchor.passes) {
 					passes = true;
 				} else if (anchor.reach == null) {
@@ -9665,8 +9673,8 @@ function getChangeRevision(cascade: Cascade): number {
 		: ++cascade.revision;
 }
 
-// Handles a state change on the element, which restyles. Its subtree and
-// shadow tree restyle if a rule tests the state above its subject, as in
+// Handles a state change on the element, which restyles if a rule tests the
+// state on its subject and could match it. Its subtree and shadow tree restyle if a rule tests the state above its subject, as in
 // `:hover .x` or `:host(:focus)`, or sets an inherited property. Its later
 // siblings restyle if a rule tests the state before + or ~.
 function invalidateForState(
@@ -9690,10 +9698,6 @@ function invalidateForState(
 			restyleSubjectsUnder(cascade, element, reach.subjects);
 		}
 		restyleInherited(cascade, element);
-	} else if (subjects !== null && subjects.length > 0) {
-		markStale(cascade, element);
-		attachPseudoElementsToElement(cascade, element);
-		restyleSubjectsUnder(cascade, element, subjects);
 	} else if (subjects === null) {
 		invalidateSubtree(cascade, element);
 		const shadowRoot = getShadowRoot(element);
@@ -9703,8 +9707,18 @@ function invalidateForState(
 			}
 		}
 	} else {
-		markStale(cascade, element);
-		attachPseudoElementsToElement(cascade, element);
+		// The box of a fullscreen element comes from no rule.
+		if (
+			states.includes("fullscreen") || states.some((state) =>
+				cascade.summary.ownPseudoClasses.get(state)?.some((anchor) =>
+					isStateAnchor(cascade, element, anchor)))
+		) {
+			markStale(cascade, element);
+			attachPseudoElementsToElement(cascade, element);
+		}
+		if (subjects.length > 0) {
+			restyleSubjectsUnder(cascade, element, subjects);
+		}
 	}
 	const targets = getSiblingTargets(cascade, element, states);
 	if (targets === null || targets.length > 0) {
@@ -15941,6 +15955,12 @@ function indexReachingKeys(
 			// with the compound's keys.
 			const reachesAny = inner && read.away.includes(name);
 			const named = reachesAny ? anchor : ownAnchor;
+			if (i === count - 1) {
+				addStateAnchor(cascade.summary.ownPseudoClasses, name, {
+					...named,
+					ancestorBits: ancestorBits ?? undefined,
+				});
+			}
 			if (i < last || reachesAny) {
 				addStateAnchor(cascade.summary.descendantPseudoClasses, name, {
 					...named,
