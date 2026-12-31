@@ -348,16 +348,18 @@ content uses don't scroll, nor does Space on a button. Call
 `preventDefault()` to use these keys yourself.
 
 `scroll` fires on the box or document, then `scrollend` once it stops.
-`window.scrollY` is the document's position, and setting it past the
-end clamps immediately.
+`window.scrollX` and `window.scrollY` are the document's position, and
+scrolling past an end clamps immediately.
 
 `scrollIntoView()` aligns to the top. `{block: "nearest"}` scrolls only
 as far as needed, which suits moving a selection through a list.
 
 The wheel scrolls the innermost scrollable box under the pointer and
 passes what's left to the boxes around it. `preventDefault()` on
-`wheel` stops it. A sideways notch scrolls the innermost box that
-scrolls sideways; the document never does. The
+`wheel` stops it. A sideways notch, or Shift with the wheel, does the
+same across: a page wider than the terminal scrolls sideways, and so
+do the left and right arrow keys. `overflow-x: hidden` on `html` or
+`body` turns that off. The
 [rendering guide](/guides/rendering/#flow-mode) explains how the
 document and the terminal's scrollback share the wheel.
 

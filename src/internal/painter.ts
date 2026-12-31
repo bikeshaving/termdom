@@ -755,8 +755,9 @@ export function resolveScrollShift(
 
 	// The scroll port is the padding box.
 	const border = getCellBorderWidths(record.element);
-	const left = rect.left + border.left;
-	const right = rect.left + rect.width - border.right;
+	const across = getScreenLeft(painter, record.element, rect);
+	const left = across + border.left;
+	const right = across + rect.width - border.right;
 
 	// Layout rows are document rows. Buffer rows are the document
 	// scroll's. A fixed box is laid out in viewport rows and the paint
@@ -782,6 +783,17 @@ export function resolveScrollShift(
 	return {delta, top, end};
 }
 
+// The screen column a box starts at.
+function getScreenLeft(
+	painter: Painter,
+	element: Element,
+	rect: DOMRect,
+): number {
+	return painter.layout.isInFixedSpace(element)
+		? rect.left
+		: rect.left - painter.framebuffer.scrollLeft;
+}
+
 /**
  * Whether a frame can paint only the rows a box's scroll exposed, and
  * those that changed, the rest carried by the shift: the shift spans the
@@ -804,9 +816,10 @@ export function scrollShiftCarriesPaint(
 		return false;
 	}
 	const border = getCellBorderWidths(element);
+	const left = getScreenLeft(painter, element, rect);
 	if (
-		rect.left + border.left > 0 ||
-		rect.left + rect.width - border.right < framebuffer.cols
+		left + border.left > 0 ||
+		left + rect.width - border.right < framebuffer.cols
 	) {
 		return false;
 	}
@@ -967,7 +980,7 @@ export function paint(painter: Painter, ctx: CellContext): void {
 			ctx.clipRect = null;
 			drawRect(
 				ctx,
-				0,
+				-ctx.columnOffset,
 				top - ctx.viewportOffset,
 				ctx.cols,
 				fillBottom - top,
@@ -1019,6 +1032,7 @@ export function checkPartialFrame(
 		ctx.rows,
 		ctx.cols,
 		ctx.viewportOffset,
+		ctx.columnOffset,
 	);
 	whole.backdrop = ctx.backdrop;
 	whole.graphics = ctx.graphics;
@@ -1075,9 +1089,11 @@ function paintBand(
 	for (const element of rendered) {
 		const previousClip = ctx.clipRect;
 		const previousOffset = ctx.viewportOffset;
+		const previousColumns = ctx.columnOffset;
 		ctx.clipRect = null;
 		if (painter.layout.isInFixedSpace(element)) {
 			ctx.viewportOffset += painter.framebuffer.scrollTop;
+			ctx.columnOffset += painter.framebuffer.scrollLeft;
 		}
 		// Entered from outside its ancestor chain, so seed the culling
 		// shift.
@@ -1088,6 +1104,7 @@ function paintBand(
 		} finally {
 			ctx.clipRect = previousClip;
 			ctx.viewportOffset = previousOffset;
+			ctx.columnOffset = previousColumns;
 			painter.scrolledRows = 0;
 		}
 	}
@@ -1122,7 +1139,14 @@ function renderBackdrop(element: Element, ctx: CellContext): void {
 		return;
 	}
 	// The viewport in document coordinates.
-	drawRect(ctx, 0, -ctx.viewportOffset, ctx.cols, ctx.rows, fill);
+	drawRect(
+		ctx,
+		-ctx.columnOffset,
+		-ctx.viewportOffset,
+		ctx.cols,
+		ctx.rows,
+		fill,
+	);
 }
 
 // CSS layer order: the root's box, negative-z contexts, in-flow
@@ -1182,6 +1206,7 @@ function renderContextLayers(
 		const previousClip = ctx.clipRect;
 		const previousLayer = ctx.layer;
 		const previousOffset = ctx.viewportOffset;
+		const previousColumns = ctx.columnOffset;
 		const previousScrolled = painter.scrolledRows;
 		// Entered from its stacking context, not its ancestor chain.
 		painter.scrolledRows = scrolledAncestorRows(painter.layout, element);
@@ -1189,6 +1214,7 @@ function renderContextLayers(
 		// absolute box inside a fixed bar moves with it.
 		if (!fixedRoot && painter.layout.isInFixedSpace(element)) {
 			ctx.viewportOffset = previousOffset + painter.framebuffer.scrollTop;
+			ctx.columnOffset = previousColumns + painter.framebuffer.scrollLeft;
 		}
 		try {
 			// Most members lie outside the band, so the clip is found only for
@@ -1213,6 +1239,7 @@ function renderContextLayers(
 			ctx.layer = previousLayer;
 			ctx.clipRect = previousClip;
 			ctx.viewportOffset = previousOffset;
+			ctx.columnOffset = previousColumns;
 			painter.scrolledRows = previousScrolled;
 		}
 	};

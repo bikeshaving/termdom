@@ -1315,6 +1315,9 @@ export class CellContext {
 	rows: number;
 	cols: number;
 	viewportOffset: number;
+	// What turns a document column into a screen column, as viewportOffset
+	// does a row.
+	columnOffset: number;
 	// Where a focused text control wants the real cursor. IME composition anchors
 	// there, so an inverse-cell caret is not enough for text entry.
 	caret: Caret | null;
@@ -1347,6 +1350,7 @@ export class CellContext {
 		rows: number,
 		cols: number,
 		viewportOffset: number,
+		columnOffset = 0,
 	) {
 		this.caret = null;
 		this.clipRect = null;
@@ -1362,6 +1366,7 @@ export class CellContext {
 		this.rows = rows;
 		this.cols = cols;
 		this.viewportOffset = viewportOffset;
+		this.columnOffset = columnOffset;
 	}
 
 	measureText(text: string): TextMetrics {
@@ -1394,7 +1399,7 @@ export function keptCaret(
 }
 
 /**
- * Where the caret is, and how the terminal draws its cursor there: the
+ * Where the caret is, its column the screen's, and how the terminal draws its cursor there: the
  * DECSCUSR style (0 leaves the terminal's own) and a color as 0xRRGGBB
  * (null leaves the terminal's own).
  */
@@ -1412,7 +1417,7 @@ export function setCaret(
 	shape = 0,
 	color: number | null = null,
 ): void {
-	context.caret = {col: x, row: y, shape, color};
+	context.caret = {col: x + context.columnOffset, row: y, shape, color};
 }
 
 interface Edges {
@@ -1467,10 +1472,16 @@ export function drawRect(
 					context.bandBottom - offset,
 				),
 			) | 0;
-		const left = Math.ceil(Math.max(x, clip?.left ?? x, 0)) | 0;
+		const {columnOffset} = context;
+		const left = Math.ceil(Math.max(x, clip?.left ?? x, -columnOffset)) | 0;
 		const right =
-			Math.ceil(Math.min(x + width, clip?.right ?? x + width, context.cols)) |
-			0;
+			Math.ceil(
+				Math.min(
+					x + width,
+					clip?.right ?? x + width,
+					context.cols - columnOffset,
+				),
+			) | 0;
 		const cols = context.cols | 0;
 		const grid = context.grid;
 		const attrs = 1 << ATTR.WidthShift;
@@ -1481,7 +1492,7 @@ export function drawRect(
 		const keepLeft = strokes?.left ? x : -1;
 		const keepRight = strokes?.right ? x + width - 1 : -1;
 		for (let row = top; row < bottom; row++) {
-			const start = ((row + offset) | 0) * cols;
+			const start = ((row + offset) | 0) * cols + columnOffset;
 			const kept = row === keepTop || row === keepBottom;
 			for (let index = start + left; index < start + right; index++) {
 				grid.cluster[index] = 0x20;
@@ -1530,10 +1541,11 @@ export function drawText(
 		return;
 	}
 	let currentX = x;
+	const end = context.cols - context.columnOffset;
 
 	if (PRINTABLE_ASCII.test(text)) {
 		for (let i = 0; i < text.length; i++) {
-			if (currentX + 1 > context.cols) {
+			if (currentX + 1 > end) {
 				break;
 			}
 			setCell(context, y, currentX, text[i], style);
@@ -1561,7 +1573,7 @@ export function drawText(
 		if (width === 0) {
 			continue;
 		}
-		if (currentX + width > context.cols) {
+		if (currentX + width > end) {
 			break;
 		}
 
@@ -1737,9 +1749,9 @@ export function drawLine(
 		const b = Math.max(x1, x2) - 1;
 		const capA = x1 <= x2 ? line.startCap : line.endCap;
 		const capB = x1 <= x2 ? line.endCap : line.startCap;
-		for (
-			let col = Math.max(a, 0); col <= Math.min(b, context.cols - 1); col++
-		) {
+		const firstCol = Math.max(a, -context.columnOffset);
+		const lastCol = Math.min(b, context.cols - 1 - context.columnOffset);
+		for (let col = firstCol; col <= lastCol; col++) {
 			let toRight = col < b || capB === "square" ? bits : 0;
 			let toLeft = col > a || capA === "square" ? bits : 0;
 			if (col === a && capA === "round") {
@@ -1866,18 +1878,19 @@ function getGuardedWriteIndex(
 	col: number,
 ): number {
 	const terminalRow = row + context.viewportOffset;
+	const terminalCol = col + context.columnOffset;
 	if (
 		terminalRow < context.bandTop ||
 		terminalRow >= context.bandBottom ||
-		col < 0 ||
-		col >= context.cols
+		terminalCol < 0 ||
+		terminalCol >= context.cols
 	) {
 		return -1;
 	}
 	if (!inClip(context, row, col)) {
 		return -1;
 	}
-	return terminalRow * context.cols + col;
+	return terminalRow * context.cols + terminalCol;
 }
 
 function setCell(
@@ -2651,6 +2664,7 @@ export class Framebuffer {
 	rowCount: number;
 	colCount: number;
 	scrollRow: number;
+	scrollCol: number;
 	documentTopRow: number;
 	cellSize: {width: number; height: number};
 	// Device pixels a CSS pixel, from the width of the reported cell.
@@ -2696,6 +2710,7 @@ export class Framebuffer {
 		this.rowCount = rows;
 		this.colCount = cols;
 		this.scrollRow = 0;
+		this.scrollCol = 0;
 		this.documentTopRow = 0;
 		this.cellSize = {...GUESSED_CELL_PIXELS};
 		this.pixelRatio = null;
@@ -2721,6 +2736,10 @@ export class Framebuffer {
 
 	get scrollTop(): number {
 		return this.scrollRow;
+	}
+
+	get scrollLeft(): number {
+		return this.scrollCol;
 	}
 
 	/** Whether the last frame parked the real cursor on a caret. */
@@ -2815,6 +2834,15 @@ export function scrollTo(framebuffer: Framebuffer, row: number): void {
 	const next = Math.max(0, row);
 	framebuffer.frameScroll += next - framebuffer.scrollRow;
 	framebuffer.scrollRow = next;
+}
+
+/** Scrolls sideways. No terminal shifts columns, so every row is repainted. */
+export function scrollSideways(framebuffer: Framebuffer, col: number): void {
+	const next = Math.max(0, col);
+	if (next !== framebuffer.scrollCol) {
+		framebuffer.scrollCol = next;
+		invalidate(framebuffer);
+	}
 }
 
 // Terminals report no pixel ratio, and a cell's pixels cannot tell a
@@ -3048,7 +3076,13 @@ export function beginFrame(
 		!framebuffer.needsFullClear &&
 		!framebuffer.probesWaiting;
 
-	const context = new CellContext(next, frameRows, cols, offset);
+	const context = new CellContext(
+		next,
+		frameRows,
+		cols,
+		offset,
+		-framebuffer.scrollCol,
+	);
 	context.backdrop = framebuffer.exchange?.terminalBackground ?? null;
 	// Placeholders name their image in a 24-bit color, which a terminal
 	// drawing fewer colors would change.

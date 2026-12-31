@@ -2029,7 +2029,7 @@ function afterRender(termDOM: TermDOM): void {
 	) {
 		// The viewport in document coordinates, for IntersectionObserver.
 		const viewport = new termDOM.window.DOMRect(
-			0,
+			termDOMSlots.framebuffer.scrollLeft,
 			termDOMSlots.framebuffer.scrollTop,
 			termDOMSlots.framebuffer.cols,
 			termDOMSlots.framebuffer.rows,
@@ -2191,7 +2191,8 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	// close() sealed the previous document. Start a fresh one below it.
 	const termDOMSlots = _(termDOM);
 	if (termDOMSlots.exchange.sealed) {
-		scrollDocument(termDOMSlots, 0);
+		scrollDocument(termDOMSlots, "top", 0);
+		scrollDocument(termDOMSlots, "left", 0);
 		repaintAll(termDOMSlots.framebuffer);
 		// detectAnchor reads a reply, so the listener must be attached.
 		if (termDOMSlots.transport.interactive) {
@@ -2309,8 +2310,20 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		const maxScroll = Math.max(0, pageHeight - regionHeight);
 		scrollDocument(
 			termDOMSlots,
+			"top",
 			Math.min(termDOMSlots.framebuffer.scrollTop, maxScroll),
 		);
+		const {framebuffer, layout} = termDOMSlots;
+		if (framebuffer.scrollLeft > 0) {
+			scrollDocument(
+				termDOMSlots,
+				"left",
+				Math.min(
+					framebuffer.scrollLeft,
+					Math.max(0, layout.documentPaintWidth() - framebuffer.cols),
+				),
+			);
+		}
 	}
 
 	// The document scroll has nothing to move in fullscreen. A scroll box

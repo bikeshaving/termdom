@@ -174,6 +174,7 @@ import {
 	type Framebuffer,
 	invalidate,
 	requestFrame,
+	scrollSideways,
 	scrollTo,
 } from "./framebuffer.ts";
 import {isScriptedDocument, markScriptedDocument} from "./hints.ts";
@@ -517,9 +518,10 @@ export function getTextControlCaretOffset(
 	// Hit test against the last painted layout, since that is what the user
 	// pointed at.
 	const layout = _(attached).extra.layout;
-	const found = layout.readAsPainted(() =>
-		layout.caretPositionFromPoint(x, y, valueText, true),
-	);
+	const found = layout.readAsPainted(() => {
+		const point = layout.getPointInSpaceOf(element, x, y);
+		return layout.caretPositionFromPoint(point.x, point.y, valueText, true);
+	});
 	if (!found) {
 		return null;
 	}
@@ -5382,8 +5384,11 @@ export class Element extends Node implements globalThis.Element {
 	// the document itself, so their offset is the document scroll's. On a
 	// headless document a write is stored and read back but moves nothing.
 	get scrollLeft(): number {
-		if (isDocumentScroller(this)) {
-			return 0;
+		const attached = isDocumentScroller(this)
+			? getAttachedDocument(this)
+			: undefined;
+		if (attached) {
+			return pxFromCells(_(attached).extra.framebuffer.scrollLeft, false, this);
 		}
 		if (getAttachedDocument(this) === undefined) {
 			return _(this).scrollOffsets?.left ?? 0;
@@ -5899,7 +5904,20 @@ export class Element extends Node implements globalThis.Element {
 			),
 		);
 		if (delta !== 0) {
-			scrollDocumentTo(slots.document, top + delta);
+			scrollDocumentTo(slots.document, "top", top + delta);
+		}
+		const {scrollLeft: left, cols} = _(attached).extra.framebuffer;
+		const across = Math.round(
+			_(attached).extra.layout.alignmentDelta(
+				rect.left,
+				rect.right,
+				left,
+				left + cols,
+				inline,
+			),
+		);
+		if (across !== 0) {
+			scrollDocumentTo(slots.document, "left", left + across);
 		}
 	}
 
@@ -6289,15 +6307,13 @@ function toViewportRect(
 ): globalThis.DOMRect {
 	const attachedSlots = _(attached);
 	const {x, y, width, height} = _(rect as unknown as DOMRect).rectValues;
-	const scrolled =
-		element !== null &&
-		attachedSlots.extra.layout.isInFixedSpace(element)
-			? 0
-			: attachedSlots.extra.framebuffer.scrollTop;
+	const fixed =
+		element !== null && attachedSlots.extra.layout.isInFixedSpace(element);
+	const {scrollLeft, scrollTop} = attachedSlots.extra.framebuffer;
 	const cell = getCellSize(attached as unknown as globalThis.Node);
 	return new DOMRect(
-		x * cell.width,
-		(y - scrolled) * cell.height,
+		(fixed ? x : x - scrollLeft) * cell.width,
+		(fixed ? y : y - scrollTop) * cell.height,
 		width * cell.width,
 		height * cell.height,
 	);
@@ -8822,7 +8838,7 @@ export class ShadowRoot
 		const cell = getCellSize(slots.document as unknown as Node);
 		return elementAtDocumentPoint(
 			slots.document as unknown as globalThis.Document,
-			toDouble(x) / cell.width,
+			toDouble(x) / cell.width + _(attached).extra.framebuffer.scrollLeft,
 			toDouble(y) / cell.height + _(attached).extra.framebuffer.scrollTop,
 			this as unknown as globalThis.Node,
 		) as unknown as Element | null;
@@ -13106,10 +13122,11 @@ export function getDrawnFrameDocument(
 export interface FramePointLevel {
 	document: Document;
 	element: Element | null;
-	// The point is at x - left, y - top in the document, and at
-	// y - top - scrollTop in its viewport.
+	// The point is at x - left, y - top in the document, and those less its
+	// scroll in its viewport.
 	left: number;
 	top: number;
+	scrollLeft: number;
 	scrollTop: number;
 }
 
@@ -13141,6 +13158,7 @@ export function elementAtPointThroughFrames(
 			element,
 			left,
 			top,
+			scrollLeft: _(current).extra.framebuffer.scrollLeft,
 			scrollTop: _(current).extra.framebuffer.scrollTop,
 		},
 	];
@@ -13154,19 +13172,19 @@ export function elementAtPointThroughFrames(
 		if (box === null) {
 			break;
 		}
-		const boxTop = layout.isInFixedSpace(element!)
-			? box.top + framebuffer.scrollTop
-			: box.top;
+		const fixed = layout.isInFixedSpace(element!);
+		const boxLeft = fixed ? box.left + framebuffer.scrollLeft : box.left;
+		const boxTop = fixed ? box.top + framebuffer.scrollTop : box.top;
 		if (
-			x - left < box.left ||
-			x - left >= box.right ||
+			x - left < boxLeft ||
+			x - left >= boxLeft + box.width ||
 			y - top < boxTop ||
 			y - top >= boxTop + box.height
 		) {
 			break;
 		}
-		const scrollTop = _(inner).extra.framebuffer.scrollTop;
-		left += box.left;
+		const {scrollLeft, scrollTop} = _(inner).extra.framebuffer;
+		left += boxLeft - scrollLeft;
 		top += boxTop - scrollTop;
 		current = inner;
 		element = (elementAtDocumentPoint(
@@ -13175,7 +13193,7 @@ export function elementAtPointThroughFrames(
 			y - top,
 			null,
 		) ?? inner.body) as Element | null;
-		levels.push({document: current, element, left, top, scrollTop});
+		levels.push({document: current, element, left, top, scrollLeft, scrollTop});
 	}
 	return {element, document: current, left, top, levels};
 }
@@ -15390,8 +15408,9 @@ export function moveRangeThumb(
 	}
 	// The thumb takes up one cell, so it can move the track's width minus one.
 	const span = Math.round(rect.width) - 1;
+	const column = layout!.getPointInSpaceOf(element, x, 0).x;
 	const fraction = span > 0
-		? Math.min(1, Math.max(0, (x - Math.round(rect.left)) / span))
+		? Math.min(1, Math.max(0, (column - Math.round(rect.left)) / span))
 		: 0;
 	const {min, max} = getRangeBounds(element);
 	const next = snapRangeValue(element, min + fraction * (max - min));
@@ -17273,12 +17292,13 @@ function handleSelectMousedown(
 	}
 	// The event's point is CSS pixels, and the rows' rects are cells.
 	const cell = getCellSize(select);
-	const x = event.clientX / cell.width;
-	const attachedSlots = _(attached);
-	const y =
-		event.clientY / cell.height + attachedSlots.extra.framebuffer.scrollTop;
+	const {framebuffer, layout} = _(attached).extra;
 	const picker = slots.extra.picker!;
-	const layout = attachedSlots.extra.layout;
+	const {x, y} = layout.getPointInSpaceOf(
+		picker,
+		event.clientX / cell.width + framebuffer.scrollLeft,
+		event.clientY / cell.height + framebuffer.scrollTop,
+	);
 	const row = (Array.from(picker.childNodes) as globalThis.HTMLElement[]).find(
 		(node) => {
 			const rect = layout.readAsPainted(() => layout.getRect(node));
@@ -17302,7 +17322,7 @@ function handleSelectMousedown(
 	}
 	// The press isn't on a row. Inside the picker's padding it does nothing.
 	// Outside the picker (on the select itself) it closes the picker.
-	const pickerRect = attachedSlots.extra.layout.getRect(picker);
+	const pickerRect = _(attached).extra.layout.getRect(picker);
 	if (!(pickerRect && rectContains(pickerRect, x, y))) {
 		slots.extra.pickerHighlight = null;
 		syncUAShadowTree(select);
@@ -21778,6 +21798,7 @@ export interface DocumentExtra extends NodeExtra {
 	// determine whether the box moved and so whether scroll fires.
 	scrollRequests?: Map<Element, ScrollRequests>;
 	reportedScrollTop?: number;
+	reportedScrollLeft?: number;
 	scrollEnd?: {
 		targets: Set<Document | Element>;
 		timer: ReturnType<typeof setTimeout>;
@@ -23095,7 +23116,7 @@ export class Document extends Node implements globalThis.Document {
 		const cell = getCellSize(this);
 		return elementAtDocumentPoint(
 			this,
-			x / cell.width,
+			x / cell.width + _(attached).extra.framebuffer.scrollLeft,
 			y / cell.height + _(attached).extra.framebuffer.scrollTop,
 		);
 	}
@@ -23112,7 +23133,7 @@ export class Document extends Node implements globalThis.Document {
 			? null
 			: elementAtDocumentPoint(
 				this,
-				x / cell.width,
+				x / cell.width + _(attached).extra.framebuffer.scrollLeft,
 				y / cell.height + _(attached).extra.framebuffer.scrollTop,
 			);
 		while (hit !== null) {
@@ -23401,7 +23422,7 @@ export function elementAtDocumentPoint(
 		x,
 		y,
 		getTopLayer(document) as unknown as Set<globalThis.Element>,
-		_(attached).extra.framebuffer.scrollTop,
+		_(attached).extra.framebuffer,
 	);
 	// Script can't get a pseudo-element, so a hit on generated content is a hit
 	// on its originating element.
@@ -23486,9 +23507,9 @@ function getCaretAtPoint(
 	if (column > framebuffer.cols || row > framebuffer.rows) {
 		return null;
 	}
+	const left = column + framebuffer.scrollLeft;
 	const top = row + framebuffer.scrollTop;
-	const element =
-		elementAtDocumentPoint(document, column, top, null) as Element |
+	const element = elementAtDocumentPoint(document, left, top, null) as Element |
 		null;
 	if (element === null) {
 		return null;
@@ -23496,11 +23517,12 @@ function getCaretAtPoint(
 	if (takesTextCursor(element)) {
 		return {
 			node: (getTextControlValueText(element) as Text | null) ?? element,
-			offset: getTextControlCaretOffset(element, column, top) ?? 0,
+			offset: getTextControlCaretOffset(element, left, top) ?? 0,
 			control: element,
 		};
 	}
-	let found = layout.caretPositionFromPoint(column, top, element);
+	const point = layout.getPointInSpaceOf(element, left, top);
+	let found = layout.caretPositionFromPoint(point.x, point.y, element);
 	if (
 		found === null &&
 		(element as HTMLElement).isContentEditable &&
@@ -23513,7 +23535,7 @@ function getCaretAtPoint(
 		found === null && box !== null;
 		box = flatParentElement(box)
 	) {
-		found = layout.caretPositionFromPoint(column, top, box, true);
+		found = layout.caretPositionFromPoint(point.x, point.y, box, true);
 	}
 	return found === null
 		? null
@@ -24243,9 +24265,7 @@ function scrollBox(
 	const size = axis === "top" ? cell.height : cell.width;
 	const elementSlots = _(element);
 	if (isDocumentScroller(element)) {
-		if (axis === "top") {
-			scrollDocumentTo(elementSlots.document, Number(value) / size);
-		}
+		scrollDocumentTo(elementSlots.document, axis, Number(value) / size);
 		return;
 	}
 	const numeric = Number(value) / size;
@@ -24387,9 +24407,13 @@ export function runScrollSteps(document: globalThis.Document): void {
 		return;
 	}
 	const extra = _(attached).extra;
-	const top = extra.framebuffer.scrollTop;
-	if (top !== (extra.reportedScrollTop ?? 0)) {
-		extra.reportedScrollTop = top;
+	const {scrollLeft, scrollTop} = extra.framebuffer;
+	if (
+		scrollTop !== (extra.reportedScrollTop ?? 0) ||
+		scrollLeft !== (extra.reportedScrollLeft ?? 0)
+	) {
+		extra.reportedScrollTop = scrollTop;
+		extra.reportedScrollLeft = scrollLeft;
 		dispatchAsUserAgent(
 			attached,
 			constructInternal(() => new Event("scroll", {bubbles: true})),
@@ -28049,7 +28073,7 @@ interface SessionHistoryEntry {
 	id: string;
 	scrollRestoration: globalThis.ScrollRestoration;
 	// Where the document was scrolled to when the page left the entry.
-	scrollY: number | null;
+	scroll: {x: number; y: number} | null;
 }
 
 // A document's history entries and the index of the current one. A frame's
@@ -28103,7 +28127,7 @@ function createHistoryEntry(
 		key: createEntryKey(),
 		id: createEntryKey(),
 		scrollRestoration,
-		scrollY: null,
+		scroll: null,
 	};
 }
 
@@ -29612,29 +29636,34 @@ export function getFocusedElement(
 }
 
 /**
- * Scrolls the document, clamped immediately to its height as in a browser, so
+ * Scrolls the document, clamped immediately to its size as in a browser, so
  * a script that scrolls past the end reads back the end. In fullscreen the
  * document scroll is hidden and is not clamped.
  */
 export function scrollDocumentTo(
 	document: globalThis.Document,
-	row: number,
+	axis: "left" | "top",
+	cells: number,
 ): void {
 	const attached = getAttachedDocument(document as unknown as Node);
 	if (attached === undefined) {
 		return;
 	}
-	let next = Number.isFinite(row) ? Math.max(0, Math.round(row)) : 0;
+	const {framebuffer, layout} = _(attached).extra;
+	let next = Number.isFinite(cells) ? Math.max(0, Math.round(cells)) : 0;
 	if (isPageScrollable(attached)) {
 		flushLayout(document);
-		const height = _(attached).extra.layout.documentPaintHeight();
-		const region = Math.min(height, _(attached).extra.framebuffer.rows);
-		next = Math.min(next, Math.max(0, height - region));
+		const room = axis === "top"
+			? layout.documentPaintHeight() - framebuffer.rows
+			: layout.documentPaintWidth() - framebuffer.cols;
+		next = Math.min(next, Math.max(0, room));
 	}
-	if (next === _(attached).extra.framebuffer.scrollTop) {
+	if (
+		next === (axis === "top" ? framebuffer.scrollTop : framebuffer.scrollLeft)
+	) {
 		return;
 	}
-	scrollDocument(_(attached).extra, next);
+	scrollDocument(_(attached).extra, axis, next);
 	void _(attached).extra.render();
 }
 
@@ -29725,14 +29754,25 @@ export function revealPendingCaret(document: globalThis.Document): void {
 	if (implementsInterface(element, HTMLTextAreaElement)) {
 		revealCaretInTextArea(attached, element);
 	}
-	const rect = attachedSlots.extra.layout.getRect(element);
-	if (!rect) {
+	const {layout, framebuffer} = attachedSlots.extra;
+	const rect = layout.getRect(element);
+	if (!rect || layout.isInFixedSpace(element)) {
 		return;
 	}
 	let caretY = Math.round(rect.top);
 	const caret = getCaretRect(attached, element);
 	if (caret !== null) {
 		caretY = caret.y;
+		const across = layout.alignmentDelta(
+			caret.x,
+			caret.x + 1,
+			framebuffer.scrollLeft,
+			framebuffer.scrollLeft + framebuffer.cols,
+			"nearest",
+		);
+		if (across !== 0) {
+			scrollDocumentTo(document, "left", framebuffer.scrollLeft + across);
+		}
 	}
 	// Widened to the text control's edge when the caret is on its first or
 	// last row, so the border shows instead of a cropped box.
@@ -29748,14 +29788,14 @@ export function revealPendingCaret(document: globalThis.Document): void {
 		revealBottom = Math.round(rect.bottom);
 	}
 	const regionHeight = getScrollingRegionHeight(document);
-	const top = attachedSlots.extra.framebuffer.scrollTop;
+	const top = framebuffer.scrollTop;
 	const delta = revealTop < top
 		? revealTop - top
 		: revealBottom > top + regionHeight
 				? revealBottom - (top + regionHeight)
 				: 0;
 	if (delta) {
-		scrollDocument(attachedSlots.extra, top + delta);
+		scrollDocument(attachedSlots.extra, "top", top + delta);
 		// No mutation record describes a document scroll move.
 		void attachedSlots.extra.render();
 	}
@@ -29946,11 +29986,19 @@ function isHiddenFromFocus(element: globalThis.Element): boolean {
  */
 export function scrollDocument(
 	view: {framebuffer: Framebuffer; layout: Layout},
-	row: number,
+	axis: "left" | "top",
+	cells: number,
 ): void {
-	const before = view.framebuffer.scrollTop;
-	scrollTo(view.framebuffer, row);
-	if (view.framebuffer.scrollTop !== before) {
+	const {scrollLeft, scrollTop} = view.framebuffer;
+	if (axis === "top") {
+		scrollTo(view.framebuffer, cells);
+	} else {
+		scrollSideways(view.framebuffer, cells);
+	}
+	if (
+		view.framebuffer.scrollTop !== scrollTop ||
+		view.framebuffer.scrollLeft !== scrollLeft
+	) {
 		view.layout.scrolled = true;
 	}
 }
@@ -30926,12 +30974,19 @@ function scrollToFragment(document: Document, target: Element | null): void {
 	}
 	const fragment = getFragment(_(document).extra.documentURL);
 	if (fragment === "" || fragment?.toLowerCase() === "top") {
-		scrollWindowTo(document, 0);
+		scrollWindowTo(document, null);
 	}
 }
 
-function scrollWindowTo(document: Document, y: number): void {
-	(_(document).extra.defaultView as Window | null)?.scrollTo(0, y);
+// The window's top left corner for null.
+function scrollWindowTo(
+	document: Document,
+	to: {x: number; y: number} | null,
+): void {
+	(_(document).extra.defaultView as Window | null)?.scrollTo(
+		to?.x ?? 0,
+		to?.y ?? 0,
+	);
 }
 
 // HTML's URL and history update steps, used by pushState(), replaceState()
@@ -30978,7 +31033,7 @@ function commitEntry(
 		session.entries[session.index] = entry;
 		disposed = [active];
 	} else {
-		active.scrollY = getScrollY(document);
+		active.scroll = getWindowScroll(document);
 		disposed = session.entries.splice(session.index + 1);
 		session.entries.push(entry);
 		session.index++;
@@ -30991,8 +31046,9 @@ function commitEntry(
 	return disposed;
 }
 
-function getScrollY(document: Document): number | null {
-	return (_(document).extra.defaultView as Window | null)?.scrollY ?? null;
+function getWindowScroll(document: Document): {x: number; y: number} | null {
+	const window = _(document).extra.defaultView as Window | null;
+	return window === null ? null : {x: window.scrollX, y: window.scrollY};
 }
 
 function firePopState(document: Document): void {
@@ -31064,7 +31120,7 @@ function applyHistoryStep(
 ): void {
 	const session = getSessionHistory(document);
 	const from = session.entries[session.index];
-	from.scrollY = getScrollY(document);
+	from.scroll = getWindowScroll(document);
 	session.index = session.entries.indexOf(entry);
 	session.state = cloneStructured(entry.classicState, "restore the state");
 	const oldURL = _(document).extra.documentURL;
@@ -31083,10 +31139,10 @@ function applyHistoryStep(
 	) {
 		return;
 	}
-	if (entry.scrollY === null) {
+	if (entry.scroll === null) {
 		(target as HTMLElement | null)?.scrollIntoView();
 	} else {
-		scrollWindowTo(document, entry.scrollY);
+		scrollWindowTo(document, entry.scroll);
 	}
 }
 
@@ -31709,11 +31765,11 @@ function processScrollBehavior(event: NavigateEvent): void {
 	slots.interception = "scrolled";
 	const document = getNavigationDocument(slots.navigateNavigation!);
 	if (slots.navigationType === "traverse") {
-		scrollWindowTo(document, getActiveEntry(document).scrollY ?? 0);
+		scrollWindowTo(document, getActiveEntry(document).scroll);
 	} else {
 		const target = moveToURL(document, _(document).extra.documentURL);
 		if (target === null) {
-			scrollWindowTo(document, 0);
+			scrollWindowTo(document, null);
 		} else {
 			scrollToFragment(document, target);
 		}
@@ -33395,10 +33451,7 @@ export class Window extends EventTarget {
 			);
 	}
 
-	// Standard window scrolling, mapped onto the document scroll. scrollY is
-	// how far the document scroll has moved down the document, and scrollBy
-	// moves it. A terminal document never scrolls sideways, so the X pair reads
-	// 0.
+	// Standard window scrolling, mapped onto the document scroll.
 	get scrollY(): number {
 		const attached = getAttachedDocument(this.document);
 		return attached === undefined
@@ -33415,7 +33468,14 @@ export class Window extends EventTarget {
 	}
 
 	get scrollX(): number {
-		return 0;
+		const attached = getAttachedDocument(this.document);
+		return attached === undefined
+			? 0
+			: pxFromCells(
+				_(attached).extra.framebuffer.scrollLeft,
+				false,
+				this.document,
+			);
 	}
 
 	get pageXOffset(): number {
@@ -33675,10 +33735,13 @@ export class Window extends EventTarget {
 		if (attached === undefined) {
 			return;
 		}
-		const top = typeof xOrOptions === "object" && xOrOptions !== null
-			? (xOrOptions.top ?? this.scrollY)
-			: (y ?? 0);
-		scrollDocumentTo(this.document, top / getCellSize(this.document).height);
+		const {left = this.scrollX, top = this.scrollY} = getScrollTarget(
+			xOrOptions,
+			y,
+		);
+		const cell = getCellSize(this.document);
+		scrollDocumentTo(this.document, "left", left / cell.width);
+		scrollDocumentTo(this.document, "top", top / cell.height);
 	}
 
 	scroll(options?: globalThis.ScrollToOptions): void;
@@ -33698,14 +33761,8 @@ export class Window extends EventTarget {
 		if (attached === undefined) {
 			return;
 		}
-		const top = typeof xOrOptions === "object" && xOrOptions !== null
-			? (xOrOptions.top ?? 0)
-			: (y ?? 0);
-		scrollDocumentTo(
-			this.document,
-			_(attached).extra.framebuffer.scrollTop +
-			top / getCellSize(this.document).height,
-		);
+		const {left = 0, top = 0} = getScrollTarget(xOrOptions, y);
+		this.scrollTo(this.scrollX + left, this.scrollY + top);
 	}
 
 	// Runs the callback at the start of the next frame, before style, layout

@@ -646,8 +646,8 @@ function renderRadialGradient(
 		rect.rows,
 		ctx.bandBottom - ctx.viewportOffset - rect.top,
 	);
-	const firstCol = Math.max(0, -rect.left);
-	const lastCol = Math.min(rect.cols, ctx.cols - rect.left);
+	const firstCol = Math.max(0, -ctx.columnOffset - rect.left);
+	const lastCol = Math.min(rect.cols, ctx.cols - ctx.columnOffset - rect.left);
 	for (let row = firstRow; row < lastRow; row++) {
 		const y = ((row + 0.5) * aspect - center.y) / radiusY;
 		for (let col = firstCol; col < lastCol; col++) {
@@ -729,8 +729,8 @@ export function renderGradient(
 	// box runs past them.
 	const firstRow = Math.max(0, ctx.bandTop - ctx.viewportOffset - top);
 	const lastRow = Math.min(rows, ctx.bandBottom - ctx.viewportOffset - top);
-	const firstCol = Math.max(0, -left);
-	const lastCol = Math.min(cols, ctx.cols - left);
+	const firstCol = Math.max(0, -ctx.columnOffset - left);
+	const lastCol = Math.min(cols, ctx.cols - ctx.columnOffset - left);
 	// Along a row or a column every cell of the other axis is the same
 	// color, so it is one fill. Only a slanted line is cell by cell.
 	if (dy === 0) {
