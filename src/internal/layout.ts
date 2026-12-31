@@ -1846,7 +1846,6 @@ function getLayoutStyle(
 	const values =
 		getStyleReadLog() === null &&
 		KEPT_DISPLAYS.has(display) &&
-		!isDocumentElement(element) &&
 		!isReplacedBox(element) &&
 		getFloatType(element) === "none"
 			? getSharedValues(element)
@@ -1855,8 +1854,11 @@ function getLayoutStyle(
 		return makeLayoutStyle(element, positionedElements);
 	}
 	const boxParent = getBoxParentElement(element);
-	const item =
-		boxParent !== null && hasItemChildren(getLayoutDisplay(boxParent));
+	// The root's overflow decides whether the body's goes to the viewport.
+	if (boxParent === null || isDocumentElement(boxParent)) {
+		return makeLayoutStyle(element, positionedElements);
+	}
+	const item = hasItemChildren(getLayoutDisplay(boxParent));
 	const parent = !item
 		? ""
 		: isFlexContainer(boxParent)
@@ -4239,6 +4241,11 @@ function invalidateEnclosingMeasure(
 	// itself a member, and the climb below would walk straight past its
 	// box.
 	let entry = getBoxEntry(layout, node);
+	// An inline-block laid out as an item measures its own content.
+	if (entry === null && layout.nodeMap.get(node)?.measure) {
+		markRunMeasureDirty(layout, node, done);
+		return;
+	}
 	const parent = entry === null ? getBoxParentElement(node) : null;
 	if (done !== null) {
 		const shared = entry ?? parent;
@@ -11052,18 +11059,49 @@ function isBuiltWithParent(layout: Layout, element: Element): boolean {
 	return parent === null || !isInlineLevel(parent) || isInlineLevel(element);
 }
 
-// Whether a restyle may change which of a box's border rows its children's
-// padding shares.
-function sharesOtherRows(before: Style, after: Style): boolean {
-	return (before.border.top > 0 ||
-		before.border.bottom > 0 ||
-		after.border.top > 0 ||
-		after.border.bottom > 0) &&
-		(before.border.top !== after.border.top ||
-			before.border.bottom !== after.border.bottom ||
-			before.height !== after.height ||
-			before.padding.top !== after.padding.top ||
-			before.padding.bottom !== after.padding.bottom);
+// Restyles the boxes whose padding may share a border's row, or stop, once
+// `element` is styled: its own children, and those of its children, which it
+// may stretch to a set height.
+function restyleRowSharers(
+	layout: Layout,
+	element: Element,
+	before: Style,
+	after: Style,
+): void {
+	if (
+		before.border.top === after.border.top &&
+		before.border.bottom === after.border.bottom &&
+		before.displayType === after.displayType &&
+		before.flexDirection === after.flexDirection &&
+		before.alignItems === after.alignItems &&
+		before.alignSelf === after.alignSelf &&
+		isSameValue(before.height, after.height) &&
+		isSameValue(before.padding, after.padding)
+	) {
+		return;
+	}
+	const restyleChildren = (parent: Element): void => {
+		for (const child of flatChildren(parent)) {
+			if (
+				getNodeType(child) === child.ELEMENT_NODE && layout.nodeMap.has(child)
+			) {
+				layout.restyled.add(child as Element);
+			}
+		}
+	};
+	if (hasRowBorder(before) || hasRowBorder(after)) {
+		restyleChildren(element);
+	}
+	for (const child of flatChildren(element)) {
+		const childNode = layout.nodeMap.get(child);
+		if (childNode !== undefined && hasRowBorder(childNode.style)) {
+			restyleChildren(child as Element);
+		}
+	}
+}
+
+function hasRowBorder({border}: Style): boolean {
+	return border.top > 0 || border.bottom > 0;
 }
 
 function applyRestyles(layout: Layout): void {
@@ -11135,6 +11173,7 @@ function applyRestyles(layout: Layout): void {
 				) {
 					continue;
 				}
+				restyleRowSharers(layout, element, layoutNode!.style, probe.style);
 				// The same kind of box as before takes its parent's box list as
 				// it stands: the node reads its new style, and only a display
 				// or measurement change re-derives its own children.
@@ -11152,15 +11191,7 @@ function applyRestyles(layout: Layout): void {
 					const displayChanged =
 						probe.style.displayType !== layoutNode!.style.displayType;
 					const measureChanged = probe.measureKey !== measureKey;
-					const before = layoutNode!.style;
 					styleNode(layout, element, layoutNode!);
-					if (sharesOtherRows(before, layoutNode!.style)) {
-						for (const child of flatChildren(element)) {
-							if (layout.nodeMap.has(child)) {
-								layout.restyled.add(child as Element);
-							}
-						}
-					}
 					if (displayChanged || measureChanged) {
 						touchChildren(layout, element);
 						invalidateChildDerivation(layout, element);
@@ -11359,8 +11390,8 @@ function restyleBesideChange(layout: Layout, record: MutationRecord): void {
 	const holder = record.type === "characterData"
 		? record.target.parentNode
 		: record.target;
-	const border = holder && layout.nodeMap.get(holder)?.style.border;
-	if (!border || (border.top === 0 && border.bottom === 0)) {
+	const style = holder && layout.nodeMap.get(holder)?.style;
+	if (!style || !hasRowBorder(style)) {
 		return;
 	}
 	let before = record.type === "characterData"
