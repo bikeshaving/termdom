@@ -10098,7 +10098,8 @@ function attributeReachesDescendants(
 	name: string,
 	oldValue: string | null,
 ): boolean {
-	if (isHintAttribute(element, name)) {
+	// What is in an editable element is editable, which :read-write tests.
+	if (isHintAttribute(element, name) || name === "contenteditable") {
 		return true;
 	}
 	if (name === "style") {
@@ -16215,6 +16216,7 @@ function attributeOnlyPasses(
 	return name !== "class" &&
 		name !== "id" &&
 		name !== "style" &&
+		name !== "contenteditable" &&
 		!isHintAttribute(element, name) &&
 		!summary.reachingAttributes.has(name) &&
 		!(summary.reachingStates && CSSValues.isStateAttribute(name)) &&
