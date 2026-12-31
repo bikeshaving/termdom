@@ -534,3 +534,26 @@ test("a form made after a frame's window still finds its controls", async () => 
 	expect(made).toBeInstanceOf(dom.window.HTMLFormElement);
 	await dom.dispose();
 });
+
+test("a window's frames are its own indexed properties, and leave arrays fast", async () => {
+	const {dom, top, frame, iframe} = setup("<iframe></iframe>");
+	await nextFrame(dom);
+	expect(Object.hasOwn(top, "0")).toBe(true);
+	expect(top[0]).toBe(frame);
+	expect(1 in top).toBe(false);
+	expect(frame[0]).toBe(
+		iframe.contentDocument!.querySelector("iframe")!.contentWindow,
+	);
+	if (process.versions.bun !== undefined) {
+		// An indexed accessor on a prototype gives every array in its realm slow
+		// storage, for good.
+		const {describe} = await import("bun:jsc" as string);
+		expect(describe([1, {}])).not.toContain("SlowPut");
+		if (realms) {
+			expect(describe(frame.eval("[1, {}]"))).not.toContain("SlowPut");
+		}
+	}
+	iframe.remove();
+	expect(0 in top).toBe(false);
+	dom.dispose();
+});
