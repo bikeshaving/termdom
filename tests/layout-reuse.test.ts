@@ -106,3 +106,22 @@ test("a centered box at a half cell stays where it is as its text changes", asyn
 	expect([...places]).toEqual(["3 37"]);
 	dom.dispose();
 });
+
+test("absolute boxes in a grid follow it as what is beside them changes", async () => {
+	const grid = (style: string) =>
+		"<main style=\"display:grid;position:relative;" +
+		"grid-template-columns:auto auto;justify-content:start\">" +
+		`<p style="margin:0"><b id=t style="${style}">one</b></p><p>two</p>` +
+		"<i style=\"position:absolute;right:0;bottom:0\">a</i>" +
+		"<i style=\"position:absolute;grid-column:2;left:0\">b</i></main>";
+	// The first keeps the size of the tracks, and the second does not.
+	for (const style of ["color:red", "padding:0 3ch;display:block"]) {
+		const changed = await open(grid(""));
+		readBoxes(changed);
+		changed.document.getElementById("t")!.setAttribute("style", style);
+		const fresh = await open(grid(style));
+		expect(readBoxes(changed)).toEqual(readBoxes(fresh));
+		changed.dispose();
+		fresh.dispose();
+	}
+});
