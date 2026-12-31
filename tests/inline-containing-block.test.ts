@@ -353,3 +353,27 @@ test("a hidden element has no offsetParent and no scroll size", async () => {
 	expect([box.scrollWidth, box.scrollHeight]).toEqual([0, 0]);
 	dom.dispose();
 });
+
+test("a hidden box shown as a positioned grid keeps the absolute box in it", async () => {
+	const {dom, rect} = await render(
+		"word<div id=\"cb\" style=\"display:none\"><div><b id=\"abs\" style=\"" +
+		"position:absolute\">ab</b></div></div>",
+	);
+	dom.document.getElementById("cb")!.setAttribute(
+		"style",
+		"position:relative;display:grid",
+	);
+	await nextFrame(dom);
+	expect(rect("abs")).toBe("0,1 2x1");
+	dom.dispose();
+});
+
+test("text in a shrunk flex item breaks for where the item landed", async () => {
+	const {dom, rect} = await render(
+		"<section style=\"display:flex\">\u65e5\u672c \u65e5\u672c longer" +
+		"<section><b id=\"float\" style=\"float:left\">longer longer xxxxxx</b>" +
+		"</section>xx xx</section>",
+	);
+	expect(rect("float")).toBe("16,0 19x2");
+	dom.dispose();
+});
