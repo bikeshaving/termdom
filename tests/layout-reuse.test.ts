@@ -75,3 +75,16 @@ for (
 		).toEqual([...moved]);
 	});
 }
+
+test("a block in an inline-block has no box once it is display: contents", async () => {
+	const dom = await open(
+		"<span style=\"display:inline-block\"><b id=\"t\" style=\"" +
+		"display:block\">long words</b></span><p id=\"next\"></p>",
+	);
+	dom.document.getElementById("next")!.remove();
+	const block = dom.document.getElementById("t")!;
+	block.style.display = "contents";
+	await nextFrame(dom);
+	expect(block.getClientRects().length).toBe(0);
+	dom.dispose();
+});
