@@ -3657,6 +3657,9 @@ function syncIndependentFormattingContext(
 	if (!needsContextRoot(element)) {
 		if (box.independentFormattingContext) {
 			dropIndependentFormattingContext(box);
+			if (isMeasuredAsRun(element)) {
+				dropRunContent(layout, element);
+			}
 			hangOutOfFlowDescendants(layout, element);
 		}
 		return;
@@ -4993,8 +4996,10 @@ function measureAtomicInline(
 	const ownBox = getPrincipalBox(layout, element);
 	// An inline-block nested in another inline is a run member, and
 	// addElementNode is never called on one. This is the first
-	// moment its block content is known to need a root.
-	if (!ownBox.independentFormattingContext) {
+	// moment its block content is known to need a root, or to need none.
+	if (
+		needsContextRoot(element) !== Boolean(ownBox.independentFormattingContext)
+	) {
 		syncIndependentFormattingContext(layout, element);
 	}
 
@@ -11670,10 +11675,10 @@ function applyRestyles(layout: Layout): void {
 			measured.add(element);
 			touchChildren(layout, element);
 			invalidateChildDerivation(layout, element);
-			// A run member has no node of its own, so one with none was in a
-			// run before the restyle.
+			// Null for one with no node of its own, which was in a run before the
+			// restyle, whole or in pieces, or was hidden.
 			const wasKind = layoutNode === undefined
-				? "inline"
+				? null
 				: getPlacementKind(layoutNode.style);
 			const nowKind = getElementPlacementKind(element);
 			// A box that joins a run is measured by the run, which no node
@@ -13746,14 +13751,15 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 			currentBreakResult,
 			lineIndex,
 		);
-		const textTop = breakResult.getTextTop(lineIndex);
 
 		rectTexts.push({
 			rect: createLineRect(
 				containerX + minX + lineStart,
-				containerY + breakResult.getY(lineIndex) + textTop,
+				containerY +
+					breakResult.getY(lineIndex) +
+					breakResult.getTextTop(lineIndex),
 				maxX - minX,
-				breakResult.getLineHeight(lineIndex) - textTop,
+				1,
 			),
 			column: first.column,
 			startOffset: first.startOffset,
