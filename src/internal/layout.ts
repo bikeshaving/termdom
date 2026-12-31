@@ -2990,18 +2990,25 @@ function getOwnLayoutNode(layout: Layout, box: Box): LayoutNode | null {
 	return box.node === null ? null : (layout.nodeMap.get(box.node) ?? null);
 }
 
-function runLayoutNode(layout: Layout, node: Node): LayoutNode | undefined {
-	const box = getBox(layout, node);
-	if (box) {
-		return box.head === node ? (box.layoutNode ?? undefined) : undefined;
+// `entry` is the node's box entry, for a caller that has looked it up.
+function runLayoutNode(
+	layout: Layout,
+	node: Node,
+	entry: Box | null = getBoxEntry(layout, node),
+): LayoutNode | undefined {
+	if (entry?.kind === "anonymous") {
+		return entry.head === node ? (entry.layoutNode ?? undefined) : undefined;
 	}
 	return layout.nodeMap.get(node);
 }
 
-function runBreakResult(layout: Layout, node: Node): Lines | undefined {
-	const box = getBox(layout, node);
-	if (box) {
-		return box.head === node ? (box.fragments ?? undefined) : undefined;
+function runBreakResult(
+	layout: Layout,
+	node: Node,
+	entry: Box | null = getBoxEntry(layout, node),
+): Lines | undefined {
+	if (entry?.kind === "anonymous") {
+		return entry.head === node ? (entry.fragments ?? undefined) : undefined;
 	}
 	return layout.boxes.get(node)?.fragments ?? undefined;
 }
@@ -12827,36 +12834,33 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 	// inside it, which would return the coordinates of the very frame being
 	// resolved. A stale enumeration can name a head that has since moved in
 	// here, walking in a circle.
-	const outward = (node: Node): boolean => {
-		for (
-			let current: Node | null = node;
-			current;
-			current = flatParentElement(current)
-		) {
-			if (current === element) {
-				return false;
-			}
+	const isInside = (node: Node): boolean => {
+		let current: Node | null = node;
+		while (current !== null && current !== element) {
+			current = flatParentElement(current);
 		}
-		return true;
+		return current !== null;
 	};
-	const headOutside = (node: Node): Node | null => {
-		const head = getBoxEntry(layout, node)?.head ?? null;
-		return head && outward(head) ? head : null;
-	};
-	let runHead: Node | null = headOutside(element) ?? element;
-	let headLayoutNode = runLayoutNode(layout, runHead);
-	let breakResult = runBreakResult(layout, runHead);
-	while (runHead && !(headLayoutNode && breakResult)) {
+	let runHead: Node = element;
+	let headLayoutNode: LayoutNode | undefined;
+	let breakResult: Lines | undefined;
+	for (;;) {
+		let entry = getBoxEntry(layout, runHead);
+		const head = entry?.head ?? null;
+		if (head !== null && head !== runHead && !isInside(head)) {
+			runHead = head;
+			entry = getBoxEntry(layout, head);
+		}
+		headLayoutNode = runLayoutNode(layout, runHead, entry);
+		breakResult = runBreakResult(layout, runHead, entry);
+		if (headLayoutNode && breakResult) {
+			break;
+		}
 		const parent = getBoxParentElement(runHead);
 		if (!parent) {
 			return null;
 		}
-		runHead = headOutside(parent) ?? parent;
-		headLayoutNode = runLayoutNode(layout, runHead);
-		breakResult = runBreakResult(layout, runHead);
-	}
-	if (!runHead || !headLayoutNode || !breakResult) {
-		return null;
+		runHead = parent;
 	}
 
 	const runPosition = getRunOrigin(layout, runHead, headLayoutNode);
@@ -13663,6 +13667,7 @@ function hitTestContext(
 // consumers read getRects, getRangeRects or lineFragments, whose
 // fragments carry data offsets a consumer can render for itself.
 function getRectTexts(layout: Layout, node: Node): RectText[] {
+	let entry: Box | null | undefined;
 	if (getNodeType(node) === node.ELEMENT_NODE) {
 		const element = node as Element;
 		const display = getLayoutDisplay(element);
@@ -13697,26 +13702,31 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		// An atomic inline heading its own run has its box from
 		// getInlineBlockRect, which getRect asks first. When that finds no
 		// segment for the box, the run's lines hold none either.
-		if (
-			isAtomicInline(display) &&
-			getBoxEntry(layout, element)?.head === element &&
-			runBreakResult(layout, element)
-		) {
-			return [];
+		if (isAtomicInline(display)) {
+			entry = getBoxEntry(layout, element);
+			if (entry?.head === element && runBreakResult(layout, element, entry)) {
+				return [];
+			}
 		}
 	}
 
-	const runHead = getBoxEntry(layout, node)?.head ?? null;
+	if (entry === undefined) {
+		entry = getBoxEntry(layout, node);
+	}
+	const runHead = entry?.head ?? null;
 	if (!runHead) {
 		return [];
 	}
+	if (runHead !== node) {
+		entry = getBoxEntry(layout, runHead);
+	}
 
-	let breakResult = runBreakResult(layout, runHead);
+	let breakResult = runBreakResult(layout, runHead, entry);
 	if (!breakResult) {
 		return [];
 	}
 
-	const layoutNode = runLayoutNode(layout, runHead);
+	const layoutNode = runLayoutNode(layout, runHead, entry);
 	if (!layoutNode) {
 		return [];
 	}
