@@ -189,6 +189,7 @@ import {
 	MAX_IMAGE_PIXELS,
 	readImageResponse,
 	registerReplacedContent,
+	type ReplacedContent,
 	resolveImageURL,
 	sharedDecoder,
 	unregisterReplacedContent,
@@ -7828,7 +7829,15 @@ function buildElement(
 	_(element).prefix = prefix;
 	_(element).localName = localName;
 	_(element).isValue = is;
+	if (isSVGRoot(element)) {
+		registerReplacedContent(element, getSVGContent);
+	}
 	return element;
+}
+
+// Nothing draws an <svg> yet, so it is a box with no size of its own.
+function getSVGContent(): ReplacedContent {
+	return {kind: "blank", width: 0, height: 0};
 }
 
 // With the synchronous flag (createElement and its kin), the author's
@@ -10568,8 +10577,10 @@ export function relayoutReplacedElements(
 export function getCanvasTextRuns(
 	element: globalThis.Element,
 ): ReturnType<typeof getCanvasText> {
-	const context =
-		_((element as unknown as HTMLCanvasElement)).extra.canvasContext;
+	if (!implementsInterface(element, HTMLCanvasElement)) {
+		return [];
+	}
+	const context = _(element).extra.canvasContext;
 	return implementsInterface(context, CanvasRenderingContext2D)
 		? getCanvasText(context)
 		: [];

@@ -263,7 +263,7 @@ test("SVG elements answer Element's geometry: <svg> from its box, and a shape, w
 	expect(svg.clientHeight).toBe(rect.height);
 	expect(svg.scrollWidth).toBe(rect.width);
 	expect(svg.scrollHeight).toBe(rect.height);
-	expect(svg.checkVisibility()).toBe(rect.width > 0);
+	expect(svg.checkVisibility()).toBe(true);
 	for (const name of [
 		"scrollWidth",
 		"scrollHeight",
@@ -450,7 +450,7 @@ test("a relatively positioned box off its own line repaints with the page", asyn
 	dom.dispose();
 });
 
-test("what SVG never renders has no box, whatever a page's styles say", async () => {
+test("what SVG never renders is display: none, whatever a page's styles say", async () => {
 	const dom = new TermDOM({
 		transport: new MockProcess({cols: 40, rows: 4}).transport,
 	});
@@ -458,13 +458,48 @@ test("what SVG never renders has no box, whatever a page's styles say", async ()
 	document.body.innerHTML =
 		"<style>defs, symbol { display: block }</style>" +
 		"<svg><desc>a</desc><defs><text>b</text></defs>" +
-		"<symbol><text>c</text></symbol><clipPath><text>d</text></clipPath>" +
-		"<text>shown</text></svg>";
+		"<symbol><text>c</text></symbol><clipPath><text>d</text></clipPath></svg>";
 	await nextFrame(dom);
-	expect(document.body.innerText.trim()).toBe("shown");
+	expect(document.body.innerText.trim()).toBe("");
 	for (const name of ["desc", "defs", "symbol", "clipPath"]) {
-		expect(document.querySelector(name)!.getClientRects()).toHaveLength(0);
+		const element = document.querySelector(name)!;
+		expect(dom.window.getComputedStyle(element).display).toBe("none");
 	}
+	dom.dispose();
+});
+
+test("an <svg> takes the size its style gives it, and nothing in it is drawn", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<p>a<svg id=bare><text>one</text></svg>b" +
+		"<svg id=sized style='width: 3px; height: 1px'><path d='M0 0h1'/></svg>c</p>" +
+		"<svg id=block style='display: block; width: 4px; height: 1px;" +
+		" background: red'>" +
+		"<text>two</text></svg><p>d</p>";
+	await nextFrame(dom);
+	const size = (id: string): number[] => {
+		const {width, height} = document.getElementById(id)!
+			.getBoundingClientRect();
+		return [width, height];
+	};
+	expect(size("bare")).toEqual([0, 0]);
+	expect(size("sized")).toEqual([3, 1]);
+	expect(size("block")).toEqual([4, 1]);
+	expect(findText(terminal, "ab   c")).toBe("0,0");
+	expect(findText(terminal, "d")).toBe("0,2");
+	const row = (terminal as any).terminal.buffer.active.getLine(1);
+	expect([3, 4].map((column) => row.getCell(column).isBgDefault()))
+		.toEqual([false, true]);
+	expect(countText(terminal, "one")).toBe(0);
+	expect(countText(terminal, "two")).toBe(0);
+	const copy = document.getElementById("sized")!.cloneNode(true) as Element;
+	document.querySelector("p")!.append(copy);
+	copy.innerHTML = "<text>three</text>";
+	await nextFrame(dom);
+	expect(copy.getBoundingClientRect().width).toBe(3);
+	expect(countText(terminal, "three")).toBe(0);
 	dom.dispose();
 });
 
