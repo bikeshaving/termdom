@@ -26,6 +26,7 @@ import {
 	handleCloseRequest,
 	HTMLInputElement,
 	HTMLTextAreaElement,
+	isPageScrollable,
 	lightDismissPress,
 	lightDismissRelease,
 	lockDataTransfer,
@@ -1494,10 +1495,7 @@ function scrollByWheel(input: Input, target: Element, deltaY: number): boolean {
 		return true;
 	}
 	const before = input.framebuffer.scrollTop;
-	if (
-		input.document.fullscreenElement === null &&
-		!isViewportLocked(input.document)
-	) {
+	if (isPageScrollable(input.document) && !isViewportLocked(input.document)) {
 		scrollDocumentTo(input.document, before + deltaY);
 	}
 	return input.framebuffer.scrollTop !== before;
@@ -1582,7 +1580,7 @@ function scrollByKey(input: Input, target: Element, key: string): void {
 		requestRender(document);
 		return;
 	}
-	if (document.fullscreenElement !== null || isViewportLocked(document)) {
+	if (!isPageScrollable(document) || isViewportLocked(document)) {
 		return;
 	}
 	const top = framebuffer.scrollTop;

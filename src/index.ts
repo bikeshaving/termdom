@@ -34,6 +34,7 @@ import {
 	hasFrameCallbacks,
 	hasObservers,
 	hoverListenerCount,
+	isPageScrollable,
 	programsWantMotion,
 	relayoutReplacedElements,
 	requestRender,
@@ -2167,7 +2168,7 @@ function chooseBands(
 	}
 	if (journalled === null) {
 		return termDOMSlots.framebuffer.journal.frameScroll === 0 ||
-				isFullscreen(termDOM)
+				!isPageScrollable(termDOM.document)
 			? damage
 			: undefined;
 	}
@@ -2296,17 +2297,16 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	// Fullscreen owns the alternate screen from row zero. The document's
 	// scroll position survives underneath.
 	const fullscreen = isFullscreen(termDOM);
-	const contentHeight = fullscreen
-		? termDOMSlots.framebuffer.rows
-		: termDOMSlots.layout.documentPaintHeight();
+	const pageHeight = termDOMSlots.layout.documentPaintHeight();
+	const contentHeight = fullscreen ? termDOMSlots.framebuffer.rows : pageHeight;
 	const regionHeight = Math.min(contentHeight, termDOMSlots.framebuffer.rows);
 
 	const top = fullscreen ? 0 : reserveRows(termDOMSlots.exchange, regionHeight);
 
-	if (!fullscreen) {
+	if (isPageScrollable(termDOM.document)) {
 		// Through scrollDocument, so the journal's delta is what the screen is about
 		// to be shifted by.
-		const maxScroll = Math.max(0, contentHeight - regionHeight);
+		const maxScroll = Math.max(0, pageHeight - regionHeight);
 		scrollDocument(
 			termDOMSlots,
 			Math.min(termDOMSlots.framebuffer.scrollTop, maxScroll),
@@ -2340,26 +2340,29 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 			? 1 + Math.abs(journalled.delta)
 			: clamped.frameScroll === 0 ? 0 : 1,
 	);
+	// Drawn in the flow under what came before it, the page fills to the
+	// screen's bottom row and no further: a full screen of rows from its
+	// top would scroll the terminal under the rows it was given. A page
+	// with no rows fills none.
+	const {rows} = termDOMSlots.framebuffer;
+	const filledBefore = termDOMSlots.painter.canvasRows;
+	const canvasRows = termDOMSlots.painter.canvasRows = fullscreen
+		? null
+		: contentHeight === 0
+		? 0
+		: Math.max(contentHeight, termDOMSlots.framebuffer.scrollTop + rows - top);
+	const refilled =
+		Math.min(filledBefore ?? rows, rows) !== Math.min(canvasRows ?? rows, rows);
 	const context = beginFrame(termDOMSlots.framebuffer, {
 		offset: -termDOMSlots.framebuffer.scrollTop,
 		cursorRow: top,
 		regionRows: top + regionHeight,
 		delta: shift ? shift.delta : fullscreen ? 0 : clamped.frameScroll,
 		shift: shift ?? undefined,
-		bands: chooseBands(termDOM, damage, journalled, boxShift),
+		bands: refilled
+			? undefined
+			: chooseBands(termDOM, damage, journalled, boxShift),
 	});
-	// Drawn in the flow under what came before it, the page fills to the
-	// screen's bottom row and no further: a full screen of rows from its
-	// top would scroll the terminal under the rows it was given. A page
-	// with no rows fills none.
-	termDOMSlots.painter.canvasRows = fullscreen
-		? null
-		: contentHeight === 0
-		? 0
-		: Math.max(
-			contentHeight,
-			termDOMSlots.framebuffer.scrollTop + termDOMSlots.framebuffer.rows - top,
-		);
 	paint(termDOMSlots.painter, context);
 	if (import.meta.litest && context.partial) {
 		checkPartialFrame(

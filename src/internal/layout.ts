@@ -8624,7 +8624,11 @@ export class Layout {
 		const overflow =
 			getComputedValue(element, `overflow-${axis === "top" ? "y" : "x"}`) ||
 			getComputedValue(element, "overflow");
-		if (!isScrollingOverflow(overflow)) {
+		// Overflow does not apply to an inline box (css-overflow-3 §3.1).
+		if (
+			!isScrollingOverflow(overflow) ||
+			(getLayoutDisplay(element) === "inline" && !isBlockified(element))
+		) {
 			return 0;
 		}
 		const extent = this.getScrollExtent(element);
@@ -9130,7 +9134,13 @@ export class Layout {
 			? node as Element
 			: flatParentElement(node);
 		const {restyledForPaint} = this;
-		if (element === null || restyledForPaint.size >= MAX_RESTYLED) {
+		// The root's and body's backgrounds cover rows neither box has.
+		if (
+			element === null ||
+			element === this.rootElement ||
+			element === element.ownerDocument.body ||
+			restyledForPaint.size >= MAX_RESTYLED
+		) {
 			this.invalidateFrame();
 			return;
 		}

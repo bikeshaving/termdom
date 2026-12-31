@@ -557,3 +557,16 @@ test("a window's frames are its own indexed properties, and leave arrays fast", 
 	expect(0 in top).toBe(false);
 	dom.dispose();
 });
+
+test("an iframe goes in where the page fixed its index on the window", async () => {
+	const {dom, top} = setup("<p>x</p>");
+	await nextFrame(dom);
+	Object.defineProperty(top, 0, {value: "fixed"});
+	const iframe = dom.document.createElement("iframe");
+	dom.document.body.append(iframe);
+	expect(iframe.contentWindow).not.toBe(null);
+	expect(top[0]).toBe("fixed");
+	iframe.remove();
+	expect(top[0]).toBe("fixed");
+	dom.dispose();
+});

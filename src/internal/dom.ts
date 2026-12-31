@@ -12873,13 +12873,13 @@ function syncFrameIndexes(document: Document): void {
 		return;
 	}
 	const slots = _(window);
-	const indexed = window as unknown as Record<number, unknown>;
 	const count = getDocumentFrames(document).length;
+	// A page can have fixed an index in place, which stays as it is.
 	for (let index = count; index < slots.frameIndexes; index++) {
-		delete indexed[index];
+		Reflect.deleteProperty(window, index);
 	}
 	for (let index = slots.frameIndexes; index < count; index++) {
-		Object.defineProperty(window, index, {
+		Reflect.defineProperty(window, index, {
 			get: () => getDocumentFrames(document)[index]?.contentWindow ?? undefined,
 			enumerable: true,
 			configurable: true,
@@ -19625,6 +19625,13 @@ function getFullscreenStack(document: Document): Element[] {
 export function getFullscreenElement(document: Document): Element | null {
 	const stack = _(document).extra.fullscreenStack;
 	return stack?.length ? stack[stack.length - 1] : null;
+}
+
+// Whether the document scrolls: always, unless an element of it is
+// fullscreen and covers it.
+export function isPageScrollable(document: globalThis.Document): boolean {
+	const element = getFullscreenElement(document as Document);
+	return element === null || isDocumentElement(element);
 }
 
 // Removes elements that leave the document from the fullscreen stack, and
@@ -29618,7 +29625,7 @@ export function scrollDocumentTo(
 		return;
 	}
 	let next = Number.isFinite(row) ? Math.max(0, Math.round(row)) : 0;
-	if (getFullscreenElement(attached) === null) {
+	if (isPageScrollable(attached)) {
 		flushLayout(document);
 		const height = _(attached).extra.layout.documentPaintHeight();
 		const region = Math.min(height, _(attached).extra.framebuffer.rows);
@@ -29632,8 +29639,8 @@ export function scrollDocumentTo(
 }
 
 // Returns how many rows of the document are visible. In fullscreen it is the
-// whole screen, because the fullscreen element is out of flow and the
-// document's own height would be close to 0.
+// whole screen, because a fullscreen element can be out of flow and leave the
+// document's own height close to 0.
 function getScrollingRegionHeight(document: globalThis.Document): number {
 	const attached = getAttachedDocument(document as unknown as Node)!;
 	const attachedSlots = _(attached);
