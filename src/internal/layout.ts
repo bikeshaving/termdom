@@ -9101,8 +9101,8 @@ export class Layout {
 			const hit = hitTestContext(
 				this,
 				element,
-				fixed ? x - scroll.scrollLeft : x,
-				fixed ? y - scroll.scrollTop : y,
+				fixed ? x - scroll.scrollCol : x,
+				fixed ? y - scroll.scrollRow : y,
 				layers,
 				scroll,
 			);
@@ -13289,8 +13289,8 @@ export function getPositionedClip(
 }
 
 interface DocumentScroll {
-	scrollLeft: number;
-	scrollTop: number;
+	scrollCol: number;
+	scrollRow: number;
 }
 
 // The point is in the space `root` is laid out in, the viewport's for a root
@@ -13312,8 +13312,8 @@ function hitTestContext(
 		// property of the chain. An absolute box inside a fixed bar lives there
 		// too.
 		const fixed = !fixedRoot && layout.isInFixedSpace(element);
-		const probeX = fixed ? x - scroll.scrollLeft : x;
-		const probeY = fixed ? y - scroll.scrollTop : y;
+		const probeX = fixed ? x - scroll.scrollCol : x;
+		const probeY = fixed ? y - scroll.scrollRow : y;
 		// Most members are nowhere near the point, so the clip is found only
 		// for one that is, unless it has members of its own to pass it to.
 		const holdsMembers = layers.has(element);

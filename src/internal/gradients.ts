@@ -613,10 +613,10 @@ function renderRadialGradient(
 		ctx.backdrop,
 		opacity,
 	);
-	const firstRow = Math.max(0, ctx.bandTop - ctx.viewportOffset - rect.top);
+	const firstRow = Math.max(0, ctx.bandTop - ctx.rowOffset - rect.top);
 	const lastRow = Math.min(
 		rect.rows,
-		ctx.bandBottom - ctx.viewportOffset - rect.top,
+		ctx.bandBottom - ctx.rowOffset - rect.top,
 	);
 	const firstCol = Math.max(0, -ctx.columnOffset - rect.left);
 	const lastCol = Math.min(rect.cols, ctx.cols - ctx.columnOffset - rect.left);
@@ -699,8 +699,8 @@ export function renderGradient(
 		);
 	// Only the cells the band can show are worth a color, however far the
 	// box runs past them.
-	const firstRow = Math.max(0, ctx.bandTop - ctx.viewportOffset - top);
-	const lastRow = Math.min(rows, ctx.bandBottom - ctx.viewportOffset - top);
+	const firstRow = Math.max(0, ctx.bandTop - ctx.rowOffset - top);
+	const lastRow = Math.min(rows, ctx.bandBottom - ctx.rowOffset - top);
 	const firstCol = Math.max(0, -ctx.columnOffset - left);
 	const lastCol = Math.min(cols, ctx.cols - ctx.columnOffset - left);
 	// Along a row or a column every cell of the other axis is the same

@@ -1314,9 +1314,8 @@ export class CellContext {
 	grid: CellGrid;
 	rows: number;
 	cols: number;
-	viewportOffset: number;
-	// What turns a document column into a screen column, as viewportOffset
-	// does a row.
+	// What a document row and column are moved by to give the screen's.
+	rowOffset: number;
 	columnOffset: number;
 	// Where a focused text control wants the real cursor. IME composition anchors
 	// there, so an inverse-cell caret is not enough for text entry.
@@ -1349,7 +1348,7 @@ export class CellContext {
 		grid: CellGrid,
 		rows: number,
 		cols: number,
-		viewportOffset: number,
+		rowOffset: number,
 		columnOffset = 0,
 	) {
 		this.caret = null;
@@ -1365,7 +1364,7 @@ export class CellContext {
 		this.grid = grid;
 		this.rows = rows;
 		this.cols = cols;
-		this.viewportOffset = viewportOffset;
+		this.rowOffset = rowOffset;
 		this.columnOffset = columnOffset;
 	}
 
@@ -1392,7 +1391,7 @@ export function keptCaret(
 	if (!context.partial || context.caret !== null || previous === null) {
 		return context.caret;
 	}
-	const row = previous.row + context.viewportOffset;
+	const row = previous.row + context.rowOffset;
 	return context.bands.some(([top, end]) => row >= top && row < end)
 		? null
 		: previous;
@@ -1457,22 +1456,20 @@ export function drawRect(
 		Number.isInteger(y)
 	) {
 		const bg = background === "default" ? 0 : background & COLOR_MASK;
-		const clip = context.clipRect;
-		const offset = context.viewportOffset;
+		const {clipRect: clip, rowOffset, columnOffset} = context;
 		// The cells from each edge, rounded up, held as small integers: a
 		// cell's index is whole, and stepping a number held as a double
 		// makes a new one each step.
 		const top =
-			Math.ceil(Math.max(y, clip?.top ?? y, context.bandTop - offset)) | 0;
+			Math.ceil(Math.max(y, clip?.top ?? y, context.bandTop - rowOffset)) | 0;
 		const bottom =
 			Math.ceil(
 				Math.min(
 					y + height,
 					clip?.bottom ?? y + height,
-					context.bandBottom - offset,
+					context.bandBottom - rowOffset,
 				),
 			) | 0;
-		const {columnOffset} = context;
 		const left = Math.ceil(Math.max(x, clip?.left ?? x, -columnOffset)) | 0;
 		const right =
 			Math.ceil(
@@ -1492,7 +1489,7 @@ export function drawRect(
 		const keepLeft = strokes?.left ? x : -1;
 		const keepRight = strokes?.right ? x + width - 1 : -1;
 		for (let row = top; row < bottom; row++) {
-			const start = ((row + offset) | 0) * cols + columnOffset;
+			const start = ((row + rowOffset) | 0) * cols + columnOffset;
 			const kept = row === keepTop || row === keepBottom;
 			for (let index = start + left; index < start + right; index++) {
 				grid.cluster[index] = 0x20;
@@ -1775,11 +1772,8 @@ export function drawLine(
 		const capA = y1 <= y2 ? line.startCap : line.endCap;
 		const capB = y1 <= y2 ? line.endCap : line.startCap;
 		// Rows outside the band can't be written, so skip them up front.
-		const firstRow = Math.max(a, context.bandTop - context.viewportOffset);
-		const lastRow = Math.min(
-			b,
-			context.bandBottom - 1 - context.viewportOffset,
-		);
+		const firstRow = Math.max(a, context.bandTop - context.rowOffset);
+		const lastRow = Math.min(b, context.bandBottom - 1 - context.rowOffset);
 		for (let row = firstRow; row <= lastRow; row++) {
 			let down = row < b || capB === "square" ? bits : 0;
 			let up = row > a || capA === "square" ? bits : 0;
@@ -1877,7 +1871,7 @@ function getGuardedWriteIndex(
 	row: number,
 	col: number,
 ): number {
-	const terminalRow = row + context.viewportOffset;
+	const terminalRow = row + context.rowOffset;
 	const terminalCol = col + context.columnOffset;
 	if (
 		terminalRow < context.bandTop ||
@@ -2609,7 +2603,7 @@ function takePlain(output: string, plain: number): string {
 
 interface FrameJournal {
 	readonly dirty: boolean;
-	readonly frameScroll: number;
+	readonly frameScrollRows: number;
 	readonly needsRepaint: boolean;
 }
 
@@ -2671,7 +2665,7 @@ export class Framebuffer {
 	pixelRatio: number | null;
 	writer: FrameWriter;
 	clusterWidths: ClusterWidths;
-	frameScroll: number;
+	frameScrollRows: number;
 	dirty: boolean;
 	// Whether the next frame repaints every row, because something changed
 	// that names no rows of its own.
@@ -2714,7 +2708,7 @@ export class Framebuffer {
 		this.documentTopRow = 0;
 		this.cellSize = {...GUESSED_CELL_PIXELS};
 		this.pixelRatio = null;
-		this.frameScroll = 0;
+		this.frameScrollRows = 0;
 		this.dirty = true;
 		this.wholeDamage = true;
 		this.graphics = null;
@@ -2734,14 +2728,6 @@ export class Framebuffer {
 		return this.colCount;
 	}
 
-	get scrollTop(): number {
-		return this.scrollRow;
-	}
-
-	get scrollLeft(): number {
-		return this.scrollCol;
-	}
-
 	/** Whether the last frame parked the real cursor on a caret. */
 	get caretVisible(): boolean {
 		return this.lastCaretVisible;
@@ -2750,7 +2736,7 @@ export class Framebuffer {
 	get journal(): FrameJournal {
 		return {
 			dirty: this.dirty,
-			frameScroll: this.frameScroll,
+			frameScrollRows: this.frameScrollRows,
 			needsRepaint:
 				this.needsScreenReset || this.needsFullClear || this.probesWaiting,
 		};
@@ -2836,7 +2822,7 @@ export function scrollTo(
 	col: number,
 ): void {
 	const next = Math.max(0, row);
-	framebuffer.frameScroll += next - framebuffer.scrollRow;
+	framebuffer.frameScrollRows += next - framebuffer.scrollRow;
 	framebuffer.scrollRow = next;
 	// No terminal shifts columns, so every row is repainted.
 	if (col !== framebuffer.scrollCol) {
@@ -3036,7 +3022,7 @@ export function beginFrame(
 		regionRows ?? framebuffer.rowCount,
 		framebuffer.rowCount,
 	);
-	const viewportTop = Math.max(0, shift ? shift.top : 0);
+	const bandStart = Math.max(0, shift ? shift.top : 0);
 	const bandEnd = Math.min(
 		framebuffer.prev?.rows ?? 0,
 		shift ? shift.end : regionEnd - regionTop,
@@ -3045,7 +3031,7 @@ export function beginFrame(
 		delta !== 0 &&
 		// A shift of every row keeps none, and terminals refuse to scroll a
 		// region of one.
-		Math.abs(delta) < bandEnd - viewportTop &&
+		Math.abs(delta) < bandEnd - bandStart &&
 		framebuffer.prev !== null &&
 		// A rigid transform only makes sense between grids of one width.
 		framebuffer.prev.cols === cols &&
@@ -3054,7 +3040,7 @@ export function beginFrame(
 		!framebuffer.needsFullClear &&
 		cursorPosition !== undefined;
 	const scrollPrefix = scrolling
-		? shiftPrevious(framebuffer, delta, viewportTop, bandEnd, regionTop)
+		? shiftPrevious(framebuffer, delta, bandStart, bandEnd, regionTop)
 		: "";
 
 	const prevFrame = framebuffer.prevFrame;
@@ -3576,13 +3562,13 @@ function diffRows(
 function shiftPrevious(
 	framebuffer: Framebuffer,
 	delta: number,
-	viewportTop: number,
+	bandStart: number,
 	bandEnd: number,
 	regionTop: number,
 ): string {
 	const prev = framebuffer.prev!;
 	const cols = prev.cols;
-	const start = viewportTop * cols;
+	const start = bandStart * cols;
 	const stop = bandEnd * cols;
 	const shift = Math.abs(delta) * cols;
 	if (shift >= stop - start) {
@@ -3610,12 +3596,12 @@ function shiftPrevious(
 			borders.fill(0, start, start + shift);
 		}
 	}
-	framebuffer.renderedLines.shift(viewportTop, bandEnd, delta);
+	framebuffer.renderedLines.shift(bandStart, bandEnd, delta);
 
 	// DECSTBM homes the cursor. The standard prefix always CUPs for
 	// this caller afterward.
 	const count = Math.abs(delta);
-	const bandRow = regionTop + viewportTop + 1;
+	const bandRow = regionTop + bandStart + 1;
 	const writer = framebuffer.writer;
 	writer.setScrollRegion(bandRow, regionTop + bandEnd).cursorTo(bandRow, 1);
 	if (delta > 0) {
@@ -3633,7 +3619,7 @@ export function endFrame(framebuffer: Framebuffer): string {
 	}
 	framebuffer.pendingEnd = null;
 	const ansi = end();
-	framebuffer.frameScroll = 0;
+	framebuffer.frameScrollRows = 0;
 	framebuffer.dirty = false;
 	framebuffer.wholeDamage = false;
 	return ansi;

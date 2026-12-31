@@ -48,7 +48,7 @@ import {
 	setDocumentVisible,
 	syncFormControls,
 	syncMediaQueries,
-	takeScrollShift,
+	takeRowShift,
 	traverseHistory,
 	type Window,
 } from "./internal/dom.ts";
@@ -151,8 +151,8 @@ import {
 	Painter,
 	paintsAsBefore,
 	resolveDocumentScrollBand,
-	resolveScrollShift,
-	scrollShiftCarriesPaint,
+	resolveRowShift,
+	rowShiftCarriesPaint,
 } from "./internal/painter.ts";
 import {
 	findSpawner,
@@ -2029,8 +2029,8 @@ function afterRender(termDOM: TermDOM): void {
 	) {
 		// The viewport in document coordinates, for IntersectionObserver.
 		const viewport = new termDOM.window.DOMRect(
-			termDOMSlots.framebuffer.scrollLeft,
-			termDOMSlots.framebuffer.scrollTop,
+			termDOMSlots.framebuffer.scrollCol,
+			termDOMSlots.framebuffer.scrollRow,
 			termDOMSlots.framebuffer.cols,
 			termDOMSlots.framebuffer.rows,
 		);
@@ -2167,14 +2167,14 @@ function chooseBands(
 		return undefined;
 	}
 	if (journalled === null) {
-		return termDOMSlots.framebuffer.journal.frameScroll === 0 ||
+		return termDOMSlots.framebuffer.journal.frameScrollRows === 0 ||
 				!isPageScrollable(termDOM.document)
 			? damage
 			: undefined;
 	}
 	if (
 		boxShift === null ||
-		!scrollShiftCarriesPaint(termDOMSlots.painter, journalled.element, boxShift)
+		!rowShiftCarriesPaint(termDOMSlots.painter, journalled.element, boxShift)
 	) {
 		return undefined;
 	}
@@ -2276,7 +2276,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 
 	// Nothing this frame could paint differs from the screen, so skip the
 	// paint.
-	const journalled = takeScrollShift(termDOM.document) as {
+	const journalled = takeRowShift(termDOM.document) as {
 		element: Element;
 		delta: number;
 	} | null;
@@ -2284,7 +2284,7 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	if (
 		!journal.dirty &&
 		!termDOMSlots.layout.moved &&
-		journal.frameScroll === 0 &&
+		journal.frameScrollRows === 0 &&
 		journalled === null &&
 		!journal.needsRepaint
 	) {
@@ -2307,19 +2307,19 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	if (isPageScrollable(termDOM.document)) {
 		// Through scrollDocument, so the journal's delta is what the screen is about
 		// to be shifted by.
-		const maxScroll = Math.max(0, pageHeight - regionHeight);
+		const maxScrollRow = Math.max(0, pageHeight - regionHeight);
 		scrollDocument(
 			termDOMSlots,
 			"top",
-			Math.min(termDOMSlots.framebuffer.scrollTop, maxScroll),
+			Math.min(termDOMSlots.framebuffer.scrollRow, maxScrollRow),
 		);
 		const {framebuffer, layout} = termDOMSlots;
-		if (framebuffer.scrollLeft > 0) {
+		if (framebuffer.scrollCol > 0) {
 			scrollDocument(
 				termDOMSlots,
 				"left",
 				Math.min(
-					framebuffer.scrollLeft,
+					framebuffer.scrollCol,
 					Math.max(0, layout.documentPaintWidth() - framebuffer.cols),
 				),
 			);
@@ -2328,30 +2328,30 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 
 	// The document scroll has nothing to move in fullscreen. A scroll box
 	// inside it still does, under DECSTBM margins.
-	const boxShift = resolveScrollShift(
+	const boxShift = resolveRowShift(
 		termDOMSlots.painter,
 		regionHeight,
 		journalled,
 	);
 	const shift =
 		boxShift ??
-		(fullscreen || termDOMSlots.framebuffer.journal.frameScroll === 0
+		(fullscreen || termDOMSlots.framebuffer.journal.frameScrollRows === 0
 			? null
 			: resolveDocumentScrollBand(
 				termDOMSlots.painter,
 				regionHeight,
-				termDOMSlots.framebuffer.journal.frameScroll,
+				termDOMSlots.framebuffer.journal.frameScrollRows,
 			));
 	// Read after the clamp, which adds to the journal.
 	const clamped = termDOMSlots.framebuffer.journal;
 	const damage = takeDamageBands(
 		termDOMSlots.layout,
-		-termDOMSlots.framebuffer.scrollTop,
+		-termDOMSlots.framebuffer.scrollRow,
 		(element, key) => paintsAsBefore(termDOMSlots.painter, element, key),
 		// Layout noted a scrolled box's rows before the box scrolled.
 		journalled !== null
 			? 1 + Math.abs(journalled.delta)
-			: clamped.frameScroll === 0 ? 0 : 1,
+			: clamped.frameScrollRows === 0 ? 0 : 1,
 	);
 	// Drawn in the flow under what came before it, the page fills to the
 	// screen's bottom row and no further: a full screen of rows from its
@@ -2363,14 +2363,14 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		? null
 		: contentHeight === 0
 		? 0
-		: Math.max(contentHeight, termDOMSlots.framebuffer.scrollTop + rows - top);
+		: Math.max(contentHeight, termDOMSlots.framebuffer.scrollRow + rows - top);
 	const refilled =
 		Math.min(filledBefore ?? rows, rows) !== Math.min(canvasRows ?? rows, rows);
 	const context = beginFrame(termDOMSlots.framebuffer, {
-		offset: -termDOMSlots.framebuffer.scrollTop,
+		offset: -termDOMSlots.framebuffer.scrollRow,
 		cursorRow: top,
 		regionRows: top + regionHeight,
-		delta: shift ? shift.delta : fullscreen ? 0 : clamped.frameScroll,
+		delta: shift ? shift.delta : fullscreen ? 0 : clamped.frameScrollRows,
 		shift: shift ?? undefined,
 		bands: refilled
 			? undefined

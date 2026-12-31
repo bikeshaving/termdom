@@ -85,8 +85,8 @@ export function buildFrameRenderer(
 				document as unknown as globalThis.Document,
 				layout,
 				new window.DOMRect(
-					framebuffer.scrollLeft,
-					framebuffer.scrollTop,
+					framebuffer.scrollCol,
+					framebuffer.scrollRow,
 					framebuffer.cols,
 					framebuffer.rows,
 				),
@@ -216,8 +216,8 @@ export function buildFrameRenderer(
 			grid,
 			rows,
 			cols,
-			-framebuffer.scrollTop,
-			-framebuffer.scrollLeft,
+			-framebuffer.scrollRow,
+			-framebuffer.scrollCol,
 		);
 		context.layers = layers;
 		context.graphics = graphics;
@@ -230,7 +230,7 @@ export function buildFrameRenderer(
 		// the viewport's.
 		caret = context.caret === null
 			? null
-			: {...context.caret, row: context.caret.row + context.viewportOffset};
+			: {...context.caret, row: context.caret.row + context.rowOffset};
 		return grid;
 	}
 }
