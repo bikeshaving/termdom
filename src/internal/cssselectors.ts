@@ -43,7 +43,7 @@ import {
 } from "./dom.ts";
 import {createStaticNodeList} from "./dom/collections.ts";
 import {domError} from "./dom/errors.ts";
-import {splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";
+import {copyString, splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";
 import {
 	CDATA_SECTION_NODE,
 	DOCUMENT_NODE,
@@ -805,36 +805,50 @@ function parseSelectorAST(text: string): CSSTree.SelectorNode | null {
 }
 
 /**
+ * A style rule's selectors, checked for their shape and compiled. They match
+ * as they are where no namespace is declared and none has a `|` or a `&`.
+ */
+export interface SelectorList {
+	text: string;
+	selectors: readonly CompiledSelector[];
+}
+
+// By text, since a sheet repeats its selectors and a page may load a sheet
+// twice. Null for text that is not a selector list.
+const selectorLists = new Map<string, SelectorList | null>();
+
+/**
  * Returns null when the text does not parse, including when it uses a
  * pseudo this engine does not know, since an unknown pseudo makes the
  * whole selector invalid. Prefixes are checked for shape only. Whether
  * `svg|circle` names a declared namespace is for whoever knows the
  * declarations.
  */
-export function parseSelectorList(text: string): CSSTree.SelectorNode | null {
-	const list = parseSelectorAST(text);
-	return list !== null && isInGrammar(text, list) ? list : null;
-}
-
-// Whether a selector compiles, by its text, since a sheet repeats its
-// selectors and a page may load a sheet twice.
-const grammarChecks = new Map<string, boolean>();
-
-function isInGrammar(text: string, list: CSSTree.SelectorNode): boolean {
-	let valid = grammarChecks.get(text);
-	if (valid === undefined) {
-		try {
-			compileList(list, GRAMMAR_ONLY);
-			valid = true;
-		} catch (_err) {
-			valid = false;
+export function parseSelectorList(text: string): SelectorList | null {
+	let list = selectorLists.get(text);
+	if (list === undefined) {
+		const own = copyString(text);
+		list = null;
+		const tree = parseSelectorAST(own);
+		if (tree !== null) {
+			try {
+				list = {
+					text: own,
+					selectors: compileList(
+						tree,
+						GRAMMAR_ONLY,
+					).map((complex) => [complex]),
+				};
+			} catch (_err) {
+				// Outside the grammar.
+			}
 		}
-		if (grammarChecks.size > 16384) {
-			grammarChecks.clear();
+		if (selectorLists.size > 16384) {
+			selectorLists.clear();
 		}
-		grammarChecks.set(text, valid);
+		selectorLists.set(own, list);
 	}
-	return valid;
+	return list;
 }
 
 function compileList(
@@ -3019,13 +3033,24 @@ function fitPlaces(places: SiblingPlaces): SiblingPlaces {
 	};
 }
 
+// A compound with no pseudo keeps no places of its own, to save memory, and
+// is asked for them several times in a row as its rule is filed.
+let lastPlainCompound: CompiledCompound | null = null;
+let lastPlainPlaces: SiblingPlaces | null = null;
+
 // Shared by every caller, which copies it to add to it.
 export function getSiblingPlaces(compound: CompiledCompound): SiblingPlaces {
+	if (compound === lastPlainCompound) {
+		return lastPlainPlaces!;
+	}
 	let places = compound.siblingPlaces;
 	if (places === null) {
 		places = computeSiblingPlaces(compound);
 		if (compound.pseudoClasses.length > 0 || compound.pseudoElement !== null) {
 			places = compound.siblingPlaces = fitPlaces(places);
+		} else {
+			lastPlainCompound = compound;
+			lastPlainPlaces = places;
 		}
 		if (import.meta.litest) {
 			const freeze = (value: object): void => {
@@ -4130,7 +4155,14 @@ function serializeQualifiedName(
 	return `${serializeCSSIdentifier(decoded)}|${localText}`;
 }
 
-export function serializeSelectorList(
+export function serializeSelectorText(
+	list: SelectorList,
+	namespaces?: SelectorNamespaces,
+): string {
+	return serializeSelectorList(parseSelectorAST(list.text)!, namespaces);
+}
+
+function serializeSelectorList(
 	list: CSSTree.SelectorNode,
 	namespaces?: SelectorNamespaces,
 ): string {
@@ -4323,12 +4355,12 @@ export function parsePseudoElementArgument(text: string): string | null {
 	if (!double && !isLegacyPseudoElement(pseudoName(name))) {
 		return null;
 	}
-	const selectors = parseSelectorList(`*::${name}`);
-	if (!selectors) {
+	const selector = `*::${name}`;
+	if (parseSelectorList(selector) === null) {
 		return null;
 	}
 	// One pseudo-element, not a list of them.
-	const list = getChildren(selectors);
+	const list = getChildren(parseSelectorAST(selector)!);
 	if (list.length !== 1) {
 		return null;
 	}

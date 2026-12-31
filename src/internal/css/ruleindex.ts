@@ -968,13 +968,15 @@ export function getAncestorBits(
 	complex: CompiledComplex,
 	// Lowercase class names to leave out.
 	without?: ReadonlySet<string>,
+	// The compound whose ancestors are asked about.
+	subject = complex.compounds.length - 1,
 ): readonly number[] | undefined {
 	const bits: number[] = [];
 	const add = (key: string): void => {
 		const hash = hashFilterKey(key);
 		bits.push(getFirstBit(hash), getSecondBit(hash));
 	};
-	for (let i = 0; i < complex.compounds.length - 1; i++) {
+	for (let i = 0; i < subject; i++) {
 		if (isSiblingCombinator(complex.combinators[i])) {
 			continue;
 		}
