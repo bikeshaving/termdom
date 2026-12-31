@@ -5984,6 +5984,11 @@ interface TrackSizing {
 	// row's furthest baseline (§12.5 step 1). Without it the row is sized a
 	// cell short. Null on the column pass.
 	baselineShims: Map<LayoutNode, number> | null;
+
+	// The item whose row contribution was found last, and that. An auto row
+	// asks for it twice, and it has only one: the height at the item's width.
+	measuredItem: GridItem | null;
+	measuredHeight: number;
 }
 
 function getItemTrackRange(
@@ -6023,6 +6028,9 @@ function getGridItemContribution(
 	item: GridItem,
 	minContent: boolean,
 ): number {
+	if (!sizing.columns && sizing.measuredItem === item) {
+		return sizing.measuredHeight;
+	}
 	const child = item.node;
 	const {ownerHeight} = sizing;
 	// Percentages are of the grid area, known once the columns are.
@@ -6091,11 +6099,12 @@ function getGridItemContribution(
 		ownerHeight,
 		false,
 	);
-	return (
+	sizing.measuredItem = item;
+	sizing.measuredHeight =
 		child.result.height +
 		getAxisMargin(child, "column", sizing.ownerWidth) +
-		(sizing.baselineShims?.get(child) ?? 0)
-	);
+		(sizing.baselineShims?.get(child) ?? 0);
+	return sizing.measuredHeight;
 }
 
 /** The items of each row that align by baseline, where two or more do. */
@@ -7151,6 +7160,8 @@ function layoutGrid(
 			columnGap,
 			stretchesAutoTracks: inlineAlign === "stretch",
 			baselineShims: null,
+			measuredItem: null,
+			measuredHeight: 0,
 		});
 		return tracks;
 	};
@@ -7216,6 +7227,8 @@ function layoutGrid(
 			columnGap,
 			stretchesAutoTracks: blockAlign === "stretch",
 			baselineShims,
+			measuredItem: null,
+			measuredHeight: 0,
 		});
 		return tracks;
 	};
