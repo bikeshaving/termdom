@@ -11353,20 +11353,28 @@ function applyRecords(layout: Layout): void {
 	}
 	layout.records = null;
 	layout.slotted = null;
+	const arrived = new Set<Node>();
 	for (const record of records ?? []) {
 		if (record.type === "childList") {
 			for (const node of getAddedNodes(record)) {
-				if (!node.isConnected || layout.added?.has(node)) {
-					continue;
-				}
-				(layout.added ??= new Set()).add(node);
-				// A box that left the document may have changed while it was out,
-				// where no record follows it, so it is built again like a new one.
-				dropLayoutNode(layout, node);
-				if (getNodeType(node) === node.ELEMENT_NODE) {
-					dropHiddenContent(layout, node as Element);
+				if (node.isConnected && !layout.added?.has(node)) {
+					arrived.add(node);
 				}
 			}
+		}
+	}
+	for (const node of arrived) {
+		if (!isNew(layout, getParentOrHost(node), arrived)) {
+			(layout.added ??= new Set()).add(node);
+		}
+		if (isUnderAny(node, arrived)) {
+			continue;
+		}
+		// A box that left the document may have changed while it was out,
+		// where no record follows it, so it is built again like a new one.
+		dropLayoutNode(layout, node);
+		if (getNodeType(node) === node.ELEMENT_NODE) {
+			dropHiddenContent(layout, node as Element);
 		}
 	}
 	const measured = new Set<Node>();
@@ -11393,17 +11401,35 @@ function applyRecords(layout: Layout): void {
 	}
 }
 
-// Whether the node came into the document since the last pass.
-function isNew(layout: Layout, node: Node): boolean {
+// Whether the node came into the document since the last pass. `arrived` holds
+// more nodes that did.
+function isNew(
+	layout: Layout,
+	node: Node | null,
+	arrived: ReadonlySet<Node> | null = null,
+): boolean {
 	const {added} = layout;
-	if (added === null) {
+	if (added === null && arrived === null) {
 		return false;
 	}
-	for (let at: Node | null = node; at !== null;) {
-		if (added.has(at)) {
+	for (let at = node; at !== null; at = getParentOrHost(at)) {
+		if (added?.has(at) || arrived?.has(at)) {
 			return true;
 		}
-		at = getParentOrHost(at);
+	}
+	return false;
+}
+
+// Whether the node is under one of these in the flat tree.
+function isUnderAny(node: Node, tops: ReadonlySet<Node>): boolean {
+	for (
+		let at = flatParentElement(node);
+		at !== null;
+		at = flatParentElement(at)
+	) {
+		if (tops.has(at)) {
+			return true;
+		}
 	}
 	return false;
 }
