@@ -2856,7 +2856,12 @@ function getOutOfFlowDescendants(
 	viewport: boolean,
 ): LayoutNode[] {
 	const found: LayoutNode[] = [];
-	collectOutOfFlow(node, viewport, found);
+	if (
+		node.outOfFlowCount !== 0 &&
+		(node.parent === null || isContainingBlock(node.style))
+	) {
+		collectOutOfFlow(node, viewport, found);
+	}
 	return found;
 }
 
@@ -3908,6 +3913,8 @@ function layoutAbsoluteChild(
 	gridArea: PaddingArea | null = null,
 ): void {
 	const area = gridArea ?? child.containingArea?.(node) ?? null;
+	const leftBefore = child.result.left;
+	const topBefore = child.result.top;
 	const parentWidth = node.result.width;
 	const parentHeight = node.result.height;
 
@@ -4079,6 +4086,10 @@ function layoutAbsoluteChild(
 		}
 		child.result.left -= offsetLeft;
 		child.result.top -= offsetTop;
+	}
+	// A parent that kept its other children where they were rounds this one.
+	if (child.result.left !== leftBefore || child.result.top !== topBefore) {
+		child.childrenPlaced = false;
 	}
 }
 
@@ -9387,9 +9398,8 @@ function getAvailableSpace(code: number): AvailableSpace {
 // and the children answer from what was just found. A request follows
 // the child's own style too, so a child that changed itself sends the
 // block the whole way. So does a block sized to its content, whose width
-// follows what its children hold rather than where they land, and one
-// holding a positioned box, which its containing block's own pass
-// places.
+// follows what its children hold rather than where they land. A positioned
+// box is placed after, by its containing block.
 function relayOutStaleChildren(
 	node: LayoutNode,
 	availableWidth: number,
@@ -9403,7 +9413,6 @@ function relayOutStaleChildren(
 		widthCode !== DEFINITE ||
 		node.measure !== null ||
 		node.style.displayType !== "block" ||
-		node.outOfFlowCount !== 0 ||
 		(node.floats !== null && node.floats.count > 0) ||
 		!node.hasCachedLayout ||
 		!hasCache(node) ||
@@ -9429,17 +9438,21 @@ function relayOutStaleChildren(
 	}
 	siblingDepth++;
 	try {
-		return relayOutStaleChildrenAt(node, at);
+		if (!relayOutStaleChildrenAt(node, at)) {
+			return false;
+		}
 	} finally {
 		siblingDepth--;
 	}
+	placeOutOfFlow(node);
+	return true;
 }
 
 function relayOutStaleChildrenAt(node: LayoutNode, at: number): boolean {
 	const children = node.children;
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
-		if (!child.stale) {
+		if (!child.stale || isOutOfFlowType(child.style.positionType)) {
 			continue;
 		}
 		// Floats under a child that joins this context are placed here.
