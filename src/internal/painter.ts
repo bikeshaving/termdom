@@ -1188,10 +1188,9 @@ function renderContextLayers(
 			ctx.viewportOffset = previousOffset + painter.framebuffer.scrollTop;
 		}
 		try {
-			const context = isStackingContext(element);
 			// Most members lie outside the band, so the clip is found only for
-			// one that paints in it.
-			if (!context && isEntryCulled(painter, element, ctx)) {
+			// one that paints in it, or has members of its own that may.
+			if (!layers.has(element) && isEntryCulled(painter, element, ctx)) {
 				return;
 			}
 			ctx.clipRect = getPositionedClip(
@@ -1202,7 +1201,7 @@ function renderContextLayers(
 				false,
 				clips,
 			);
-			if (context) {
+			if (isStackingContext(element)) {
 				renderStackingContext(painter, element, ctx, layers);
 			} else {
 				paintEntry(painter, element, ctx);
