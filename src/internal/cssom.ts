@@ -69,6 +69,7 @@ import {
 	getCandidateReads,
 	getCandidateRules,
 	getComplex,
+	getFiledKeys,
 	getIdValue,
 	getRequiredKeys,
 	getRuleFiling,
@@ -5619,17 +5620,21 @@ function hasInsideMarker(cascade: Cascade, element: Element): boolean {
 // The pseudo-elements this engine creates nodes for.
 const PSEUDO_ELEMENT_NAMES = ["::before", "::after", "::marker"];
 
-// Whether an element could have pseudo-elements. Attaching costs a matches()
-// call per rule, so skip it if no pseudo-element rule names this element's
-// type and it has no existing pseudo-elements to update. Counters are built
-// when a content value first reads them.
+// Whether an element could have pseudo-elements. Attaching looks up the
+// element's rules, so skip it if no rule that could give it one names it and
+// it has no existing pseudo-elements to update. Counters are built when a
+// content value first reads them.
 function mayHavePseudoElements(cascade: Cascade, element: Element): boolean {
 	if (cascade.pseudoElementsPending) {
 		return false;
 	}
-	const tags = getPseudoSubjects(cascade);
-	return tags === null ||
-		tags.has(toASCIILowercase(getLocalName(element))) ||
+	const subjects = getPseudoSubjects(cascade);
+	return subjects === null ||
+		hasSiblingKey(subjects.keys, element) ||
+		(subjects.hosts && getShadowRoot(element) !== null) ||
+		(subjects.slotted &&
+			getSlotOf(element as unknown as DOMElement) !== null) ||
+		getNamespace(element) !== HTML_NAMESPACE ||
 		hasAttributeByName(element, "part") ||
 		pseudoElementCount(element) > 0 ||
 		isListItemBlock(readInlineBlock(element));
@@ -6223,10 +6228,9 @@ export class Cascade {
 	// The rank of an unlayered rule, which comes after every layer.
 	unlayeredRank: number;
 
-	// The element types that pseudo-element rules can apply to, lowercased.
-	// Null if any element could need a pseudo-element, as when any rule uses
-	// counters. Undefined until computed.
-	pseudoSubjectTags: Set<string> | null | undefined;
+	// Which elements could need a pseudo-element, or null if any could.
+	// Undefined until computed.
+	pseudoSubjects: PseudoSubjects | null | undefined;
 
 	userAgentStyles: UserAgentStyles;
 
@@ -9207,7 +9211,9 @@ function getTreeSheets(cascade: Cascade): Set<SheetRules> {
 
 function treesChanged(cascade: Cascade): void {
 	cascade.treePseudoRules = null;
-	cascade.pseudoSubjectTags = undefined;
+	if (cascade.pseudoSubjects) {
+		cascade.pseudoSubjects.current = false;
+	}
 	cascade.combinedDeclarations.clear();
 }
 
@@ -11984,7 +11990,7 @@ function dropDocumentSheets(
 		}
 	}
 	trimSharedTables(cascade);
-	cascade.pseudoSubjectTags = undefined;
+	cascade.pseudoSubjects = undefined;
 	cascade.hasResults = null;
 	// Recompute whether hover needs tracking. Other flags set by a dropped rule
 	// only cost a little until the next parse.
@@ -12170,7 +12176,7 @@ function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 	} else {
 		fileFreshRules(cascade, before, compare);
 	}
-	cascade.pseudoSubjectTags = undefined;
+	cascade.pseudoSubjects = undefined;
 	restyleForFreshRules(cascade, fresh);
 }
 
@@ -14728,7 +14734,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
 	cascade.pseudoRulesByType = new Map();
-	cascade.pseudoSubjectTags = undefined;
+	cascade.pseudoSubjects = undefined;
 	forgetHasAnswers(cascade);
 	cascade.stylesheetsDirty = false;
 	cascade.appendedRules = [];
@@ -18267,38 +18273,93 @@ function attachEveryPseudoElement(cascade: Cascade): void {
 	attachPseudoElementsToDocument(cascade);
 }
 
-function getPseudoSubjects(cascade: Cascade): Set<string> | null {
-	if (cascade.pseudoSubjectTags !== undefined) {
-		return cascade.pseudoSubjectTags;
+interface PseudoSubjects {
+	keys: KeySet;
+	// Whether a rule reaches shadow hosts, or slotted elements, which its keys
+	// don't describe.
+	hosts: boolean;
+	slotted: boolean;
+	// The shadow trees' sheets that are included. One no tree uses any more
+	// stays, since extra keys only cost a lookup.
+	sheets: Set<SheetRules>;
+	// Whether every tree's sheets are.
+	current: boolean;
+}
+
+function getPseudoSubjects(cascade: Cascade): PseudoSubjects | null {
+	const known = cascade.pseudoSubjects;
+	if (known === null || known?.current) {
+		return known;
 	}
-	if (cascade.summary.counterRulesExist || cascade.summary.listItemRulesExist) {
-		return (cascade.pseudoSubjectTags = null);
-	}
-	// Lists reset the implicit list-item counter, and their items have the
-	// markers it numbers. The UA sheet makes a details' summary a list item for
-	// its disclosure marker.
-	const tags = new Set(["OL", "UL", "LI", "SUMMARY"]);
-	// Only the pseudo-elements this function attaches. ::marker belongs to list
-	// items, handled above. ::placeholder, ::selection and ::part style nodes
-	// already in the UA shadow trees.
-	for (const type of ["::before", "::after"]) {
-		for (
-			const rule of [
-				...cascade.pseudoRulesByType.get(type) ?? [],
-				...getTreePseudoRules(cascade).get(type) ?? [],
-			]
-		) {
-			if (isOfPart(rule) || !mayGiveContent(rule)) {
-				continue;
-			}
-			const tag = getSubjectTag(rule);
-			if (tag === undefined) {
-				return (cascade.pseudoSubjectTags = null);
-			}
-			tags.add(toASCIILowercase(tag));
+	const quirks = cascade.document.compatMode === "BackCompat";
+	const subjects =
+		known ??
+		{
+			keys: copyKeySet(undefined),
+			hosts: false,
+			slotted: false,
+			sheets: new Set<SheetRules>(),
+			current: false,
+		};
+	if (known === undefined) {
+		// Lists reset the implicit list-item counter, and their items have the
+		// markers it numbers. The UA sheet makes a details' summary a list item
+		// for its disclosure marker.
+		for (const tag of ["ol", "ul", "li", "summary"]) {
+			addKey(subjects.keys, tag);
+		}
+		if (!addPseudoSubjects(subjects, cascade.parsedRules, quirks)) {
+			return (cascade.pseudoSubjects = null);
 		}
 	}
-	return (cascade.pseudoSubjectTags = tags);
+	for (const sheet of getTreeSheets(cascade)) {
+		if (!subjects.sheets.has(sheet)) {
+			subjects.sheets.add(sheet);
+			if (!addPseudoSubjects(subjects, sheet.rules, quirks)) {
+				return (cascade.pseudoSubjects = null);
+			}
+		}
+	}
+	subjects.current = true;
+	return (cascade.pseudoSubjects = subjects);
+}
+
+// Adds what the rules that could give an element a pseudo-element require of
+// it. Returns false if one could match any element.
+function addPseudoSubjects(
+	subjects: PseudoSubjects,
+	rules: readonly ParsedCSSRule[],
+	quirks: boolean,
+): boolean {
+	for (let index = 0; index < rules.length; index++) {
+		const rule = rules[index];
+		// Only the pseudo-elements that are attached. ::placeholder, ::selection
+		// and ::part style nodes already in the UA shadow trees.
+		const type = getPseudoElement(rule);
+		if (
+			type === undefined
+				? !isListItemRule(rule)
+				: (type !== "::before" && type !== "::after") ||
+					!mayGiveContent(rule) ||
+					isOfPart(rule)
+		) {
+			continue;
+		}
+		if (isOfSlotted(rule)) {
+			subjects.slotted = true;
+		} else if (rule.reach === "host") {
+			subjects.hosts = true;
+		} else {
+			const filed = quirks ? null : getFiledKeys(rule, quirks);
+			if (filed === null) {
+				return false;
+			}
+			for (const key of filed) {
+				addKey(subjects.keys, key === ":root" ? "html" : key);
+			}
+		}
+	}
+	return true;
 }
 
 // Whether a rule could give the pseudo-element content. This avoids building
