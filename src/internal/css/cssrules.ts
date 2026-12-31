@@ -1085,6 +1085,14 @@ function assignDeclarations(
 	block: CSSStyleDeclaration,
 	declarations: readonly CSSValues.CSSDeclaration[],
 ): void {
+	applyDeclarations(block, declarations);
+	flushStyleAttribute(block);
+}
+
+function applyDeclarations(
+	block: CSSStyleDeclaration,
+	declarations: readonly CSSValues.CSSDeclaration[],
+): void {
 	for (const declaration of declarations) {
 		if (!isSupportedDeclaration(block, declaration.name)) {
 			continue;
@@ -1092,7 +1100,71 @@ function assignDeclarations(
 		const {name, value, important} = declaration;
 		applyDeclaration(block, name, value, important, true);
 	}
-	flushStyleAttribute(block);
+}
+
+// A block is asked for its names several times in a row as its rule is filed,
+// and rarely after.
+let lastNamed: RuleBlock | null = null;
+let lastNames: readonly string[] = [];
+
+/**
+ * A style rule's declarations, kept as written until something reads one.
+ * Most rules on a page match nothing, and are never parsed.
+ */
+class RuleBlock implements CSSValues.DeclarationBlock {
+	// Null once parsed, unless it holds a shorthand that is not expanded,
+	// which the parsed block can't give back.
+	declare written: readonly CSSValues.CSSDeclaration[] | null;
+	declare parsed: CSSValues.DeclarationBlock | null;
+
+	constructor(written: readonly CSSValues.CSSDeclaration[]) {
+		this.written = written;
+		this.parsed = null;
+	}
+
+	get names(): readonly string[] | null {
+		if (this.parsed !== null) {
+			return null;
+		}
+		if (lastNamed !== this) {
+			lastNamed = this;
+			lastNames = this.written!.flatMap(({name}) =>
+				CSSValues.isSupportedProperty(name)
+					? CSSValues.getLonghands(name) ?? name
+					: []);
+		}
+		return lastNames;
+	}
+
+	get declarations(): Record<string, string> {
+		return (this.parsed ?? parseRuleBlock(this)).declarations;
+	}
+
+	get important(): Record<string, boolean> | null {
+		return (this.parsed ?? parseRuleBlock(this)).important;
+	}
+}
+
+function parseRuleBlock(block: RuleBlock): CSSValues.DeclarationBlock {
+	const style = new CSSStyleProperties({});
+	applyDeclarations(style, CSSValues.serializeWritten(block.written!));
+	const {declarations} = _(style);
+	const parsed = CSSValues.createDeclarationBlock(declarations);
+	if (import.meta.litest) {
+		for (const name of Object.keys(parsed.declarations)) {
+			for (const each of CSSValues.getLonghands(name) ?? [name]) {
+				if (!block.names!.includes(each)) {
+					throw new Error(`A rule declares ${each}, which it did not name`);
+				}
+			}
+		}
+	}
+	block.parsed = parsed;
+	if (declarations.every(({name}) =>
+		CSSValues.getLonghands(name) === undefined)) {
+		block.written = null;
+	}
+	return parsed;
 }
 
 defineSteps(CSSGroupingRule, {rules: null, ruleList: null});
@@ -1114,7 +1186,7 @@ export interface CSSStyleRule {
 export class CSSStyleRule extends CSSGroupingRule {
 	constructor(
 		selectors: SelectorList,
-		block: string | readonly CSSValues.CSSDeclaration[],
+		written: readonly CSSValues.CSSDeclaration[],
 		parentStyleSheet: CSSStyleSheet | null,
 		parentRule: CSSRule | null,
 		build?: (group: CSSGroupingRule) => CSSRule[],
@@ -1122,12 +1194,7 @@ export class CSSStyleRule extends CSSGroupingRule {
 		super(parentStyleSheet, parentRule, build);
 		const slots = _(this);
 		slots.selector = selectors;
-		slots.style = new CSSStyleProperties({parentRule: this});
-		if (typeof block === "string") {
-			slots.style.cssText = block;
-		} else {
-			assignDeclarations(slots.style, block);
-		}
+		slots.block = new RuleBlock(written);
 	}
 
 	get type(): number {
@@ -1206,13 +1273,18 @@ function getRuleStyle(rule: CSSStyleRule): CSSStyleDeclaration {
 	if (slots.style === null) {
 		const block = slots.block!;
 		slots.style = new CSSStyleProperties({parentRule: rule});
-		for (const [name, value] of Object.entries(block.declarations)) {
-			storeDeclaration(
-				slots.style,
-				name,
-				value,
-				block.important?.[name] === true,
-			);
+		const {written} = block;
+		if (written != null) {
+			applyDeclarations(slots.style, CSSValues.serializeWritten(written));
+		} else {
+			for (const [name, value] of Object.entries(block.declarations)) {
+				storeDeclaration(
+					slots.style,
+					name,
+					value,
+					block.important?.[name] === true,
+				);
+			}
 		}
 		invalidateDeclaration(slots.style);
 		_(slots.style).block = block;
@@ -2718,12 +2790,9 @@ function parseRules(
 	let ast = sharedSheetTrees?.get(text);
 	if (ast === undefined) {
 		try {
-			// Parses values in the same pass. A value that doesn't match its
-			// grammar becomes a Raw node instead of an error, so no text is lost.
-			// Positions are needed because values are serialized from the authored
-			// source text.
+			// Values are kept as text, and parsed when a rule's block is read.
 			ast = CSSTree.syntax.parse(text, {
-				parseValue: true,
+				parseValue: false,
 				parseAtrulePrelude: false,
 				parseRulePrelude: false,
 				parseCustomProperty: false,
@@ -2889,7 +2958,7 @@ function convertRule(
 		const nested = split === -1 ? [] : items.slice(split);
 		return new CSSStyleRule(
 			selectors,
-			CSSValues.getDeclarations(own, source),
+			CSSValues.getWrittenDeclarations(own, source),
 			sheet,
 			parentRule,
 			(rule) => convertRules(nested, source, sheet, rule, namespaces),

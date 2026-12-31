@@ -1615,7 +1615,8 @@ function getRuleBlock(rule: CSSStyleRule): CSSValues.DeclarationBlock {
 	const slots = _(rule);
 	const style = slots.style;
 	if (style === null) {
-		return slots.block!;
+		const block = slots.block!;
+		return block.names?.length === 0 ? EMPTY_DECLARATIONS : block;
 	}
 	const block = getDeclarationBlock(style);
 	if (
@@ -1640,45 +1641,7 @@ function getDeclarationBlock(
 		return styleSlots.block;
 	}
 
-	const declarations: Record<string, string> = Object.create(null);
-	let important: Record<string, boolean> | null = null;
-	const importantValues: Record<string, string> = Object.create(null);
-	let undecomposed = false;
-	for (const entry of styleSlots.declarations) {
-		declarations[entry.name] = entry.value;
-		if (entry.important) {
-			important ??= Object.create(null) as Record<string, boolean>;
-			important[entry.name] = true;
-			importantValues[entry.name] = entry.value;
-		}
-		if (CSSValues.getLonghands(entry.name) !== undefined) {
-			undecomposed = true;
-		}
-	}
-
-	// A shorthand this engine doesn't decompose reaches the cascade as the
-	// longhands it can name, each with the shorthand's importance.
-	if (undecomposed) {
-		for (const property of Object.keys(
-			CSSValues.expandShorthands(importantValues),
-		)) {
-			important ??= Object.create(null) as Record<string, boolean>;
-			important[property] = true;
-		}
-		// A name the shorthand sets again moves to the shorthand's place.
-		const expanded: Record<string, string> = Object.create(null);
-		for (const {name, value} of styleSlots.declarations) {
-			for (const [property, each] of Object.entries(
-				CSSValues.expandShorthands({[name]: value}),
-			)) {
-				delete expanded[property];
-				expanded[property] = each;
-			}
-		}
-		styleSlots.block = {declarations: expanded, important};
-	} else {
-		styleSlots.block = {declarations, important};
-	}
+	styleSlots.block = CSSValues.createDeclarationBlock(styleSlots.declarations);
 	// Inline transitions are detected here because both attribute writes and
 	// setProperty go through this function.
 	const document = styleSlots.element?.ownerDocument;
@@ -1693,8 +1656,8 @@ function getDeclarationBlock(
 // alone doesn't set transitionsExist.
 function startsTransitions(block: CSSValues.DeclarationBlock): boolean {
 	return Boolean(
-		block.declarations["transition-duration"] ||
-		block.declarations["transition-delay"],
+		CSSValues.getDeclaredValue(block, "transition-duration") ||
+		CSSValues.getDeclaredValue(block, "transition-delay"),
 	);
 }
 
@@ -2647,14 +2610,11 @@ const childTables = new WeakMap<object, Map<string, ResolvedValues>>();
 
 // Counters depend on document order, so a block that sets them, or calls
 // counter() or counters() in its content, gives each element its own values.
-function usesCounters(
-	block: {readonly declarations: Readonly<Record<string, string>>},
-): boolean {
-	const {declarations} = block;
-	return setsCounter(declarations["counter-reset"]) ||
-		setsCounter(declarations["counter-increment"]) ||
-		setsCounter(declarations["counter-set"]) ||
-		readsCounters(declarations.content ?? "");
+function usesCounters(block: CSSValues.DeclarationBlock): boolean {
+	return setsCounter(CSSValues.getDeclaredValue(block, "counter-reset")) ||
+		setsCounter(CSSValues.getDeclaredValue(block, "counter-increment")) ||
+		setsCounter(CSSValues.getDeclaredValue(block, "counter-set")) ||
+		readsCounters(CSSValues.getDeclaredValue(block, "content") ?? "");
 }
 
 // An `all: revert` gives the counter properties its keyword too, which names no
@@ -10256,8 +10216,7 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 	}
 	const ownUASheet = hasOwnUASheet(cascade);
 	const isListItemRule = (rule: ParsedCSSRule): boolean =>
-		rule.block.declarations["display"] === "list-item" &&
-		(rule.origin !== "ua" || !ownUASheet);
+		isListItemBlock(rule.block) && (rule.origin !== "ua" || !ownUASheet);
 	const listItemRules = findRules(cascade, isListItemRule);
 	for (const rule of listItemRules) {
 		addMatchingElements(cascade, rule, listItems);
@@ -11014,11 +10973,9 @@ function getPseudoCounterEffects(
 }
 
 function declaresCounterProperties(rule: ParsedCSSRule): boolean {
-	const {declarations} = rule.block;
-	return declarations["counter-reset"] !== undefined ||
-		declarations["counter-increment"] !== undefined ||
-		declarations["counter-set"] !== undefined ||
-		declarations.all !== undefined;
+	return ["counter-reset", "counter-increment", "counter-set", "all"].some(
+		(name) => CSSValues.getDeclaredValue(rule.block, name) !== undefined,
+	);
 }
 
 // Whether the pseudo-element has generated content. Content isn't inherited,
@@ -15649,14 +15606,14 @@ function indexReachingKeys(
 	cascade: Cascade,
 	complex: CompiledComplex,
 	reads: CompoundRead[],
-	declarations: Record<string, string>,
+	block: CSSValues.DeclarationBlock,
 	scope: Node | undefined,
 	scoped: boolean,
 ): void {
 	let inherits = false;
 	let blockifies = false;
 	let paintsOnly = true;
-	for (const property in declarations) {
+	for (const property of CSSValues.getDeclaredNames(block)) {
 		// `display` isn't inherited but still affects children, since a flex
 		// container blockifies them (css-display-3 §2.7).
 		if (property === "display") {
@@ -16015,12 +15972,12 @@ function indexPseudoContentKeys(
 	cascade: Cascade,
 	complex: CompiledComplex,
 	reads: CompoundRead[],
-	declarations: Record<string, string>,
+	block: CSSValues.DeclarationBlock,
 	scoped: boolean,
 ): void {
 	const summary = cascade.summary;
 	let keys: string[] | undefined;
-	for (const property in declarations) {
+	for (const property of CSSValues.getDeclaredNames(block)) {
 		const custom = property.startsWith("--");
 		const inputs = property === "all"
 			? ["quotes", "content"]
@@ -16031,8 +15988,8 @@ function indexPseudoContentKeys(
 			keys ??= reads.flatMap((read) => read.names);
 			addInputKeys(summary, input, scoped ? null : keys);
 		}
-		if (custom) {
-			const names = getVarNames(declarations[property]);
+		if (custom && CSSValues.mayUseVar(block, property)) {
+			const names = getVarNames(block.declarations[property] ?? "");
 			if (names === null) {
 				summary.pseudoContentKeys = null;
 			} else if (names.length > 0) {
@@ -16046,14 +16003,16 @@ function indexPseudoContentKeys(
 			}
 		}
 	}
-	if (
-		complex.pseudoElement === null ||
-		(declarations.content === undefined && declarations.all === undefined)
-	) {
+	if (complex.pseudoElement === null) {
 		return;
 	}
-	const content = declarations.content ?? "";
-	if (declarations.all !== undefined) {
+	const declared = CSSValues.getDeclaredValue(block, "content");
+	const all = CSSValues.getDeclaredValue(block, "all");
+	if (declared === undefined && all === undefined) {
+		return;
+	}
+	const content = declared ?? "";
+	if (all !== undefined) {
 		summary.pseudoContentInputs.add("quotes");
 		summary.pseudoContentInputs.add("content");
 	}
@@ -16288,7 +16247,7 @@ function parseSelector(
 		cascade,
 		complex,
 		reads,
-		block.declarations,
+		block,
 		scope,
 		context.scopes.length > 0,
 	);
@@ -16296,7 +16255,7 @@ function parseSelector(
 		cascade,
 		complex,
 		reads,
-		block.declarations,
+		block,
 		context.scopes.length > 0,
 	);
 	if (usesCounters(block)) {
@@ -18259,7 +18218,7 @@ function mayInheritInsideMarker(element: Element): boolean {
 }
 
 function isListItemBlock(block: CSSValues.DeclarationBlock): boolean {
-	return block.declarations.display === "list-item";
+	return CSSValues.getDeclaredValue(block, "display") === "list-item";
 }
 
 function isListItemRule(rule: ParsedCSSRule): boolean {
@@ -18269,9 +18228,9 @@ function isListItemRule(rule: ParsedCSSRule): boolean {
 // Whether the block may put its markers inside: it declares a
 // list-style-position other than outside, or `all`.
 function mayPlaceMarkerInside(block: CSSValues.DeclarationBlock): boolean {
-	const position = block.declarations["list-style-position"];
+	const position = CSSValues.getDeclaredValue(block, "list-style-position");
 	return (position !== undefined && position !== "outside") ||
-		block.declarations.all !== undefined;
+		CSSValues.getDeclaredValue(block, "all") !== undefined;
 }
 
 function setsMarkerPosition(rule: ParsedCSSRule): boolean {
@@ -18394,8 +18353,8 @@ function subjectCouldMatch(element: Element, rule: ParsedCSSRule): boolean {
 // reset `*, ::before, ::after { box-sizing: border-box }` matches everything
 // and creates none.
 function mayGiveContent(rule: ParsedCSSRule): boolean {
-	return rule.block.declarations.content !== undefined ||
-		rule.block.declarations.all !== undefined;
+	return CSSValues.getDeclaredValue(rule.block, "content") !== undefined ||
+		CSSValues.getDeclaredValue(rule.block, "all") !== undefined;
 }
 
 // `rules` are the element's candidates for the pseudo-element, from

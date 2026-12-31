@@ -854,3 +854,40 @@ test("a parenthesis or comma in a quoted url() does not split a background", () 
 	expect(style.backgroundColor).toBe("red");
 	dom.dispose();
 });
+
+test("a rule reads the same before and after an element matches it", () => {
+	const css = `.a {
+		font: menu; margin: 1px 2px; margin-top: 3px !important;
+		margin: 4px; color: notacolor; width: 5; --x: a  b; --y: ; colour: red;
+		border: 1px solid red; display: list-item
+	}`;
+	const read = (rule: CSSStyleRule): string[] => [
+		rule.cssText,
+		...rule.style,
+		rule.style.marginTop,
+		rule.style.getPropertyPriority("margin-top"),
+	];
+	const {dom} = makeDOM(`<style>${css}</style><p class="a">text</p>`);
+	const {document, window} = dom;
+	const unmatched = document.createElement("style");
+	unmatched.textContent = css.replace(".a", ".b");
+	document.head.append(unmatched);
+	const [before, matched] = [...document.querySelectorAll("style")]
+		.map((style) => style.sheet!.cssRules[0] as CSSStyleRule);
+	const p = document.querySelector("p")!;
+	expect(window.getComputedStyle(p).marginTop).toBe("3px");
+	const after = read(matched);
+	expect(read(before).map((text) => text.replace(".b", ".a"))).toEqual(after);
+	expect(after[0]).toContain("font: menu");
+	expect(after[0]).not.toContain("notacolor");
+	expect(after).not.toContain("width");
+
+	// A rule changed by the page before it ever matched.
+	before.style.color = "rgb(255, 0, 0)";
+	before.style.removeProperty("margin-top");
+	p.className = "b";
+	expect(window.getComputedStyle(p).color).toBe("rgb(255, 0, 0)");
+	expect(window.getComputedStyle(p).marginTop).toBe("0px");
+	expect(window.getComputedStyle(p).marginLeft).toBe("4px");
+	dom.dispose();
+});
