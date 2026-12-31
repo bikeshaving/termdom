@@ -6,8 +6,9 @@ import type {CSSStyleDeclarationSlots} from "../cssom.ts";
 import {
 	namespacePrefixesDeclared,
 	parseSelectorList,
+	type SelectorList,
 	type SelectorNamespaces,
-	serializeSelectorList,
+	serializeSelectorText,
 } from "../cssselectors.ts";
 import * as CSSTree from "../csstree.ts";
 import * as CSSValues from "../cssvalues.ts";
@@ -1097,8 +1098,8 @@ function assignDeclarations(
 defineSteps(CSSGroupingRule, {rules: null, ruleList: null});
 
 interface CSSStyleRuleSlots extends CSSGroupingRuleSlots {
-	// Text once it has been read as text, which is all that reads it.
-	selector: CSSTree.SelectorNode | string;
+	// Text once it has been read as text.
+	selector: SelectorList | string;
 	// Null once the cascade has its block, unless the page has read it. The
 	// block can make it again.
 	style: CSSStyleDeclaration | null;
@@ -1112,7 +1113,7 @@ export interface CSSStyleRule {
 
 export class CSSStyleRule extends CSSGroupingRule {
 	constructor(
-		selectors: CSSTree.SelectorNode,
+		selectors: SelectorList,
 		block: string | readonly CSSValues.CSSDeclaration[],
 		parentStyleSheet: CSSStyleSheet | null,
 		parentRule: CSSRule | null,
@@ -1139,7 +1140,7 @@ export class CSSStyleRule extends CSSGroupingRule {
 	get selectorText(): string {
 		const slots = _(this);
 		if (typeof slots.selector !== "string") {
-			slots.selector = serializeSelectorList(
+			slots.selector = serializeSelectorText(
 				slots.selector,
 				getSheetNamespaces(this.parentStyleSheet),
 			);
@@ -1179,6 +1180,12 @@ export class CSSStyleRule extends CSSGroupingRule {
 }
 
 defineSteps(CSSStyleRule, {styleRead: false});
+
+/** A rule's selectors, compiled, without making their text for a page. */
+export function getRuleSelectors(rule: CSSStyleRule): SelectorList {
+	const {selector} = _(rule);
+	return typeof selector === "string" ? parseSelectorList(selector)! : selector;
+}
 
 interface CSSStyleRuleRecord extends CSSStyleRuleSlots {}
 

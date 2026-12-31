@@ -37,6 +37,7 @@ import {
 	DESCRIPTOR_BLOCKS,
 	domException,
 	getChildRules,
+	getRuleSelectors,
 	getSheetNamespaces,
 	hasReadSinceBatch,
 	MediaList,
@@ -10165,6 +10166,7 @@ function generatesPseudoElement(
 		pseudoElement &&
 		pseudoElement !== "::placeholder" &&
 		pseudoElement !== "::selection" &&
+		pseudoElement !== "::slotted" &&
 		pseudoElement !== "::details-content" &&
 		!PART_PSEUDO_NAMES.has(pseudoElement) &&
 		!pseudoElement.startsWith("::part(") &&
@@ -15094,14 +15096,27 @@ function parseStyleRule(
 	// `#a::before, #b` is one pseudo rule and one ordinary rule.
 	const block = getRuleBlock(styleRule);
 	const namespaces = getSheetNamespaces(styleRule.parentStyleSheet);
-	const selectors = splitSelectorList(styleRule.selectorText)
-		.map((selector) =>
-			parent === undefined ? selector : resolveNestedSelector(selector, parent),
-		);
+	const written = getRuleSelectors(styleRule);
+	const compiled =
+		parent === undefined &&
+			!/[|&]/.test(written.text) &&
+			(namespaces === undefined ||
+				(namespaces.default === null && namespaces.prefixes.size === 0))
+			? written.selectors
+			: null;
+	const nested = getChildRules(styleRule);
+	const selectors: readonly string[] = compiled !== null && nested.length === 0
+		? [written.text]
+		: splitSelectorList(styleRule.selectorText)
+			.map((selector) =>
+				parent === undefined
+					? selector
+					: resolveNestedSelector(selector, parent),
+			);
 	// One selector a page may not write makes its whole list invalid.
 	const internal = uaOriginSheet || (scope != null && isUAShadowTree(scope));
 	const invalid = !internal && selectors.some(namesInternalPseudoClass);
-	for (const selector of invalid ? [] : selectors) {
+	for (const selector of invalid ? [] : compiled ?? selectors) {
 		parseSelector(
 			cascade,
 			selector,
@@ -15112,9 +15127,11 @@ function parseStyleRule(
 			context,
 		);
 	}
-	const list = selectors.join(", ");
-	for (const rule of getChildRules(styleRule)) {
-		parseRule(cascade, rule, scope, uaOriginSheet, context, list);
+	if (nested.length > 0) {
+		const list = selectors.join(", ");
+		for (const rule of nested) {
+			parseRule(cascade, rule, scope, uaOriginSheet, context, list);
+		}
 	}
 }
 
@@ -15499,11 +15516,7 @@ function fileAnchorReads(
 			(each.bits & COUNTS_MATCHING) !== 0);
 		const above = complex.host || (bits & COUNTS_IN_ARGUMENT) !== 0
 			? undefined
-			: getAncestorBits({
-				...complex,
-				compounds: complex.compounds.slice(0, first + 1),
-				combinators: complex.combinators.slice(0, first),
-			});
+			: getAncestorBits(complex, undefined, first);
 		if (above !== undefined) {
 			index.anchorsUnder.push(above);
 		} else {
@@ -15717,11 +15730,7 @@ function indexReachingKeys(
 		// An element whose ancestors can't match the compounds to the left can't
 		// match the rule, whatever its state.
 		const ancestorBits = complex.pseudoElement === null && !complex.host
-			? getAncestorBits({
-				...complex,
-				compounds: complex.compounds.slice(0, i + 1),
-				combinators: complex.combinators.slice(0, i),
-			})
+			? getAncestorBits(complex, undefined, i)
 			: undefined;
 		const anchor = {...getStateAnchor(complex, i, read), sheet};
 		const ownAnchor = inner
@@ -15871,9 +15880,8 @@ function getCompoundRead(
 	index: number,
 ): CompoundRead {
 	const compound = complex.compounds[index];
-	const {names, tested, outside, away, beyond, bits} = copySiblingPlaces(
-		getSiblingPlaces(compound),
-	);
+	const {names, tested, outside, away, beyond, bits} =
+		getSiblingPlaces(compound);
 	const read: CompoundRead = {
 		names,
 		tested,
@@ -15887,11 +15895,11 @@ function getCompoundRead(
 		? getAskedPlaces(complex.pseudoElement)
 		: null;
 	if (asked !== null) {
-		names.push(...asked.names);
-		tested.push(...asked.tested);
-		outside.push(...asked.outside);
-		away.push(...asked.away);
-		beyond.push(...asked.beyond);
+		read.names = [...names, ...asked.names];
+		read.tested = [...tested, ...asked.tested];
+		read.outside = [...outside, ...asked.outside];
+		read.away = [...away, ...asked.away];
+		read.beyond = [...beyond, ...asked.beyond];
 		read.bits |= asked.bits;
 	}
 	return read;
@@ -16183,7 +16191,7 @@ function attributeReachesPseudoContent(
 
 function parseSelector(
 	cascade: Cascade,
-	selector: string,
+	selector: string | CompiledSelector,
 	block: CSSValues.DeclarationBlock,
 	scope?: Node,
 	uaOriginSheet?: boolean,
@@ -16199,12 +16207,14 @@ function parseSelector(
 	const layer = context.layer;
 	let compiled: CompiledSelector;
 	try {
-		compiled = compileSelector(selector, {
-			namespaces,
-			relative: true,
-			pseudoElements: true,
-			internal: uaOriginSheet || (scope != null && isUAShadowTree(scope)),
-		});
+		compiled = typeof selector !== "string"
+			? selector
+			: compileSelector(selector, {
+				namespaces,
+				relative: true,
+				pseudoElements: true,
+				internal: uaOriginSheet || (scope != null && isUAShadowTree(scope)),
+			});
 	} catch (_err) {
 		// Only the shape of a sheet's selector was checked when the rule was
 		// parsed. A prefix no `@namespace` declared is rejected here.
@@ -18162,17 +18172,17 @@ function pseudoRuleCouldMatch(
 		return mayBeListItem(cascade, element) &&
 			markerMayBeInside(cascade, element);
 	}
-	if (!hasPseudoRules(cascade, pseudoType)) {
+	if (rules.length === 0 || !hasPseudoRules(cascade, pseudoType)) {
 		return false;
 	}
 	// Rules with the same selector share its matcher, so one that failed fails
 	// again.
-	const missed = new Set<CompiledSelector>();
+	let missed: Set<CompiledSelector> | null = null;
 	const candidates = narrowCandidates(rules, "content", mayGiveContent);
 	for (let index = 0; index < candidates.length; index++) {
 		const rule = candidates[index];
 		if (
-			(!reachesHost(rule) && missed.has(rule.selector)) ||
+			(missed !== null && !reachesHost(rule) && missed.has(rule.selector)) ||
 			!subjectCouldMatch(element, rule) ||
 			!hostAncestorsCouldMatch(cascade, element, rule)
 		) {
@@ -18182,7 +18192,7 @@ function pseudoRuleCouldMatch(
 			return true;
 		}
 		if (!reachesHost(rule)) {
-			missed.add(rule.selector);
+			(missed ??= new Set()).add(rule.selector);
 		}
 	}
 	return false;
