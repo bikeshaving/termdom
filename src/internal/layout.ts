@@ -2552,10 +2552,13 @@ function getContainerBox(layout: Layout, container: Element): Box {
 	}
 
 	// A box whose membership changed measures differently at the same
-	// width, and nothing about the space it is offered says so.
+	// width, and nothing about the space it is offered says so. So may one
+	// whose members left and came back.
 	for (const [reused, before] of opened) {
 		const now = reused.members;
-		if (!isSameNodeList(before, now)) {
+		if (
+			!isSameNodeList(before, now) || now.some((node) => isNew(layout, node))
+		) {
 			reused.layoutNode?.invalidate();
 		}
 	}
@@ -7764,7 +7767,6 @@ export class Layout {
 		// can be resolved against the current styles.
 		restyleOverlaps(this);
 		applyRestyles(this);
-		this.added = null;
 		flushStaleHosts(this);
 		if (import.meta.litest) {
 			markTracedPass(this);
@@ -7829,6 +7831,7 @@ export class Layout {
 		// context, whose box is measured again in the runs around it.
 		flushStaleHosts(this);
 		syncDirtyRuns(this);
+		this.added = null;
 
 		// A clean root means the previous layout is still exact. Recomputing
 		// would be a full-tree relayout per frame for an animation repainting

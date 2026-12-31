@@ -2157,9 +2157,7 @@ function layoutItemForContent(
 	}
 
 	// css-flexbox-1 §9.2.3: an item's content-based basis is its max-content
-	// size, which no size it is offered can shorten. One offered the
-	// container's size let items that may shrink inside it shrink to fit,
-	// before its own flex-shrink was asked.
+	// size, which no size it is offered can shorten.
 	if (Number.isNaN(childWidth.value) && !Number.isNaN(width) && !mainIsRow) {
 		childWidth.value = width;
 		childWidth.mode = "shrink-to-fit";
