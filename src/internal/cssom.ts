@@ -577,13 +577,23 @@ function hasThinEdge(element: Element, edge: Edge): boolean {
 			return false;
 		}
 		const children = flatChildren(box);
-		if (edge === "bottom" || edge === "right") {
-			children.reverse();
+		const step = edge === "bottom" || edge === "right" ? -1 : 1;
+		box = null;
+		for (
+			let index = step === 1 ? 0 : children.length - 1;
+			index >= 0 && index < children.length;
+			index += step
+		) {
+			const child = children[index];
+			if (child.nodeType === 1) {
+				if (isInFlow(child as Element)) {
+					box = child as Element;
+					break;
+				}
+			} else if (hasText(child)) {
+				break;
+			}
 		}
-		const end = children.find((child) =>
-			child.nodeType === 1 ? isInFlow(child as Element) : hasText(child),
-		);
-		box = end?.nodeType === 1 ? end as Element : null;
 	}
 	return false;
 }
@@ -7221,26 +7231,23 @@ function createHasAnchorWalk(
 	batch: MutationBatch,
 	touched: TouchedElements | null,
 ): HasAnchorWalk | null {
-	if (!someScopeRules(cascade, (rules) => rules.hasAnchors.size > 0)) {
+	let anchored = false;
+	let siblings = false;
+	let siblingsDescend = false;
+	let stylesSiblings = false;
+	let reachesAbove = false;
+	let countsSiblings = false;
+	for (const rules of cascade.summary.scopeRules.values()) {
+		anchored ||= rules.hasAnchors.size > 0;
+		siblings ||= rules.hasSiblings;
+		siblingsDescend ||= rules.hasSiblingsDescend;
+		stylesSiblings ||= rules.hasStylesSiblings;
+		reachesAbove ||= rules.hasReachesAbove;
+		countsSiblings ||= rules.hasCountsSiblings;
+	}
+	if (!anchored) {
 		return null;
 	}
-	const siblings = someScopeRules(cascade, (rules) => rules.hasSiblings);
-	const siblingsDescend = someScopeRules(
-		cascade,
-		(rules) => rules.hasSiblingsDescend,
-	);
-	const stylesSiblings = someScopeRules(
-		cascade,
-		(rules) => rules.hasStylesSiblings,
-	);
-	const reachesAbove = someScopeRules(
-		cascade,
-		(rules) => rules.hasReachesAbove,
-	);
-	const countsSiblings = someScopeRules(
-		cascade,
-		(rules) => rules.hasCountsSiblings,
-	);
 	const anchors = new Set<Element>();
 	const visit = (element: Element, above = false): void => {
 		if (anchors.has(element) || !couldAnchorHas(cascade, element, above)) {

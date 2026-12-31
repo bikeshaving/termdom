@@ -2454,6 +2454,9 @@ function styleNode(
 ): void {
 	const wasHidden = layoutNode.style.displayType === "none";
 	styleLayoutNode(element, layoutNode, layout.positionedElements, layout.pass);
+	if (layoutNode.style.positionType === "sticky") {
+		(layout.stickyElements ??= new Set()).add(element);
+	}
 	if (getBoxModel(element).overlapMargins) {
 		layout.overlapElements.set(element, null);
 	} else {
@@ -7977,6 +7980,9 @@ export class Layout {
 	// side's grouping is O(positioned), never O(document).
 	positionedElements: Set<Element>;
 
+	// Every element with a sticky box, and maybe some that no longer have one.
+	stickyElements: Set<Element> | null;
+
 	// The elements whose margins depend on the borders around them, each with
 	// the outermost box its margins read, or null where that is not known.
 	overlapElements: Map<Element, Overlap | null>;
@@ -8129,6 +8135,7 @@ export class Layout {
 		this.stickyRows = new Map();
 		this.selectionRows = null;
 		this.positionedElements = new Set<Element>();
+		this.stickyElements = null;
 		this.overlapElements = new Map<Element, Overlap | null>();
 		this.overlapChanges = null;
 		this.hungEarly = null;
@@ -9406,9 +9413,10 @@ function damageShiftedStickyBoxes(layout: Layout): void {
 	layout.scrolled = false;
 	const before = layout.stickyRows;
 	const after = new Map<LayoutNode, StickyRows>();
-	for (const element of layout.positionedElements) {
+	for (const element of layout.stickyElements ?? []) {
 		const node = layout.nodeMap.get(element);
 		if (node?.style.positionType !== "sticky") {
+			layout.stickyElements!.delete(element);
 			continue;
 		}
 		const rows = getStickyRows(layout, node);
