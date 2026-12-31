@@ -388,10 +388,9 @@ export function renderBackgroundImage(
 	);
 	const shown = ctx.clipRect;
 	const firstRow =
-		Math.max(ctx.bandTop - ctx.viewportOffset, shown?.top ?? -Infinity) -
-		area.top;
+		Math.max(ctx.bandTop - ctx.rowOffset, shown?.top ?? -Infinity) - area.top;
 	const lastRow =
-		Math.min(ctx.bandBottom - ctx.viewportOffset, shown?.bottom ?? Infinity) -
+		Math.min(ctx.bandBottom - ctx.rowOffset, shown?.bottom ?? Infinity) -
 		area.top;
 	const skipped = Math.max(0, Math.floor((firstRow - top) / pieceRows));
 	for (

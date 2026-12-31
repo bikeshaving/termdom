@@ -5391,7 +5391,7 @@ export class Element extends Node implements globalThis.Element {
 			? getAttachedDocument(this)
 			: undefined;
 		if (attached) {
-			return pxFromCells(_(attached).extra.framebuffer.scrollLeft, false, this);
+			return pxFromCells(_(attached).extra.framebuffer.scrollCol, false, this);
 		}
 		if (getAttachedDocument(this) === undefined) {
 			return _(this).scrollOffsets?.left ?? 0;
@@ -5409,7 +5409,7 @@ export class Element extends Node implements globalThis.Element {
 			? getAttachedDocument(this)
 			: undefined;
 		if (attached) {
-			return pxFromCells(_(attached).extra.framebuffer.scrollTop, true, this);
+			return pxFromCells(_(attached).extra.framebuffer.scrollRow, true, this);
 		}
 		if (getAttachedDocument(this) === undefined) {
 			return _(this).scrollOffsets?.top ?? 0;
@@ -5896,7 +5896,7 @@ export class Element extends Node implements globalThis.Element {
 		}
 		const slots = _(this);
 		const regionHeight = getScrollingRegionHeight(slots.document);
-		const top = _(attached).extra.framebuffer.scrollTop;
+		const top = _(attached).extra.framebuffer.scrollRow;
 		const delta = Math.round(
 			_(attached).extra.layout.alignmentDelta(
 				rect.top,
@@ -5909,7 +5909,7 @@ export class Element extends Node implements globalThis.Element {
 		if (delta !== 0) {
 			scrollDocumentTo(slots.document, "top", top + delta);
 		}
-		const {scrollLeft: left, cols} = _(attached).extra.framebuffer;
+		const {scrollCol: left, cols} = _(attached).extra.framebuffer;
 		const across = Math.round(
 			_(attached).extra.layout.alignmentDelta(
 				rect.left,
@@ -6312,11 +6312,11 @@ function toViewportRect(
 	const {x, y, width, height} = _(rect as unknown as DOMRect).rectValues;
 	const fixed =
 		element !== null && attachedSlots.extra.layout.isInFixedSpace(element);
-	const {scrollLeft, scrollTop} = attachedSlots.extra.framebuffer;
+	const {scrollCol, scrollRow} = attachedSlots.extra.framebuffer;
 	const cell = getCellSize(attached as unknown as globalThis.Node);
 	return new DOMRect(
-		(fixed ? x : x - scrollLeft) * cell.width,
-		(fixed ? y : y - scrollTop) * cell.height,
+		(fixed ? x : x - scrollCol) * cell.width,
+		(fixed ? y : y - scrollRow) * cell.height,
 		width * cell.width,
 		height * cell.height,
 	);
@@ -8841,8 +8841,8 @@ export class ShadowRoot
 		const cell = getCellSize(slots.document as unknown as Node);
 		return elementAtDocumentPoint(
 			slots.document as unknown as globalThis.Document,
-			toDouble(x) / cell.width + _(attached).extra.framebuffer.scrollLeft,
-			toDouble(y) / cell.height + _(attached).extra.framebuffer.scrollTop,
+			toDouble(x) / cell.width + _(attached).extra.framebuffer.scrollCol,
+			toDouble(y) / cell.height + _(attached).extra.framebuffer.scrollRow,
 			this as unknown as globalThis.Node,
 		) as unknown as Element | null;
 	}
@@ -13129,8 +13129,8 @@ export interface FramePointLevel {
 	// scroll in its viewport.
 	left: number;
 	top: number;
-	scrollLeft: number;
-	scrollTop: number;
+	scrollCol: number;
+	scrollRow: number;
 }
 
 /**
@@ -13161,8 +13161,8 @@ export function elementAtPointThroughFrames(
 			element,
 			left,
 			top,
-			scrollLeft: _(current).extra.framebuffer.scrollLeft,
-			scrollTop: _(current).extra.framebuffer.scrollTop,
+			scrollCol: _(current).extra.framebuffer.scrollCol,
+			scrollRow: _(current).extra.framebuffer.scrollRow,
 		},
 	];
 	for (
@@ -13176,8 +13176,8 @@ export function elementAtPointThroughFrames(
 			break;
 		}
 		const fixed = layout.isInFixedSpace(element!);
-		const boxLeft = fixed ? box.left + framebuffer.scrollLeft : box.left;
-		const boxTop = fixed ? box.top + framebuffer.scrollTop : box.top;
+		const boxLeft = fixed ? box.left + framebuffer.scrollCol : box.left;
+		const boxTop = fixed ? box.top + framebuffer.scrollRow : box.top;
 		if (
 			x - left < boxLeft ||
 			x - left >= boxLeft + box.width ||
@@ -13186,9 +13186,9 @@ export function elementAtPointThroughFrames(
 		) {
 			break;
 		}
-		const {scrollLeft, scrollTop} = _(inner).extra.framebuffer;
-		left += boxLeft - scrollLeft;
-		top += boxTop - scrollTop;
+		const {scrollCol, scrollRow} = _(inner).extra.framebuffer;
+		left += boxLeft - scrollCol;
+		top += boxTop - scrollRow;
 		current = inner;
 		element = (elementAtDocumentPoint(
 			inner as unknown as globalThis.Document,
@@ -13196,7 +13196,7 @@ export function elementAtPointThroughFrames(
 			y - top,
 			null,
 		) ?? inner.body) as Element | null;
-		levels.push({document: current, element, left, top, scrollLeft, scrollTop});
+		levels.push({document: current, element, left, top, scrollCol, scrollRow});
 	}
 	return {element, document: current, left, top, levels};
 }
@@ -17309,8 +17309,8 @@ function handleSelectMousedown(
 	const picker = slots.extra.picker!;
 	const {x, y} = layout.getPointInSpaceOf(
 		picker,
-		event.clientX / cell.width + framebuffer.scrollLeft,
-		event.clientY / cell.height + framebuffer.scrollTop,
+		event.clientX / cell.width + framebuffer.scrollCol,
+		event.clientY / cell.height + framebuffer.scrollRow,
 	);
 	const row = (Array.from(picker.childNodes) as globalThis.HTMLElement[]).find(
 		(node) => {
@@ -21810,8 +21810,8 @@ export interface DocumentExtra extends NodeExtra {
 	// axis keeps the last request and the lowest and highest ones, which
 	// determine whether the box moved and so whether scroll fires.
 	scrollRequests?: Map<Element, ScrollRequests>;
-	reportedScrollTop?: number;
-	reportedScrollLeft?: number;
+	reportedScrollRow?: number;
+	reportedScrollCol?: number;
 	scrollEnd?: {
 		targets: Set<Document | Element>;
 		timer: ReturnType<typeof setTimeout>;
@@ -21820,7 +21820,7 @@ export interface DocumentExtra extends NodeExtra {
 	// shifting rows instead of repainting. Repeated scrolls of the same box add
 	// up. If a second box scrolls, no single shift describes the frame, so this
 	// is cleared and the screen is marked dirty.
-	scrollShift?: {element: Element; delta: number};
+	rowShift?: {element: Element; delta: number};
 	// The layout pass after which the document's offsets were last clamped.
 	// Every write clamps its own offset, so they stay valid until the next
 	// layout pass.
@@ -23129,8 +23129,8 @@ export class Document extends Node implements globalThis.Document {
 		const cell = getCellSize(this);
 		return elementAtDocumentPoint(
 			this,
-			x / cell.width + _(attached).extra.framebuffer.scrollLeft,
-			y / cell.height + _(attached).extra.framebuffer.scrollTop,
+			x / cell.width + _(attached).extra.framebuffer.scrollCol,
+			y / cell.height + _(attached).extra.framebuffer.scrollRow,
 		);
 	}
 
@@ -23146,8 +23146,8 @@ export class Document extends Node implements globalThis.Document {
 			? null
 			: elementAtDocumentPoint(
 				this,
-				x / cell.width + _(attached).extra.framebuffer.scrollLeft,
-				y / cell.height + _(attached).extra.framebuffer.scrollTop,
+				x / cell.width + _(attached).extra.framebuffer.scrollCol,
+				y / cell.height + _(attached).extra.framebuffer.scrollRow,
 			);
 		while (hit !== null) {
 			stack.push(hit as globalThis.Element);
@@ -23520,8 +23520,8 @@ function getCaretAtPoint(
 	if (column > framebuffer.cols || row > framebuffer.rows) {
 		return null;
 	}
-	const left = column + framebuffer.scrollLeft;
-	const top = row + framebuffer.scrollTop;
+	const left = column + framebuffer.scrollCol;
+	const top = row + framebuffer.scrollRow;
 	const element = elementAtDocumentPoint(document, left, top, null) as Element |
 		null;
 	if (element === null) {
@@ -24313,7 +24313,7 @@ function moveScrollOffset(
 	// A vertical scroll is a run of rows the terminal may be able to shift for
 	// us. A horizontal one is not, and dirties the frame like anything else.
 	if (axis === "top") {
-		recordScrollShift(attached, document, element, next - previous);
+		recordRowShift(attached, document, element, next - previous);
 	} else {
 		invalidate(_(attached).extra.framebuffer);
 	}
@@ -24420,13 +24420,13 @@ export function runScrollSteps(document: globalThis.Document): void {
 		return;
 	}
 	const extra = _(attached).extra;
-	const {scrollLeft, scrollTop} = extra.framebuffer;
+	const {scrollCol, scrollRow} = extra.framebuffer;
 	if (
-		scrollTop !== (extra.reportedScrollTop ?? 0) ||
-		scrollLeft !== (extra.reportedScrollLeft ?? 0)
+		scrollRow !== (extra.reportedScrollRow ?? 0) ||
+		scrollCol !== (extra.reportedScrollCol ?? 0)
 	) {
-		extra.reportedScrollTop = scrollTop;
-		extra.reportedScrollLeft = scrollLeft;
+		extra.reportedScrollRow = scrollRow;
+		extra.reportedScrollCol = scrollCol;
 		dispatchAsUserAgent(
 			attached,
 			constructInternal(() => new Event("scroll", {bubbles: true})),
@@ -24492,8 +24492,8 @@ function awaitScrollEnd(document: Document, target: Document | Element): void {
  * Clamps every stored scroll offset to its box's scroll range against fresh
  * layout, because a mutation can shrink a box's content. Offsets are written
  * directly to the store, since the accessor's clamp would re-enter the
- * engine's flush. If anything changes, drops the pending scroll shift and
- * requests a repaint: a clamp can move several boxes at once, which a scroll
+ * engine's flush. If anything changes, drops the pending row shift and
+ * requests a repaint: a clamp can move several boxes at once, which a row
  * shift can't describe. Then applies the scrolls that script queued since the
  * last layout.
  */
@@ -24505,7 +24505,7 @@ export function clampScrollOffsets(document: globalThis.Document): void {
 	const changed = clampHeldOffsets(attached);
 	commitScrollRequests(attached);
 	if (changed) {
-		_(attached).extra.scrollShift = undefined;
+		_(attached).extra.rowShift = undefined;
 		invalidate(_(attached).extra.framebuffer);
 		void _(attached).extra.render();
 	}
@@ -24556,34 +24556,34 @@ function clampHeldOffsets(attached: AttachedDocument): boolean {
 	return changed;
 }
 
-function recordScrollShift(
+function recordRowShift(
 	attached: AttachedDocument,
 	document: Document,
 	element: Element,
 	delta: number,
 ): void {
 	const extra = _(document).extra;
-	const shift = extra.scrollShift;
+	const shift = extra.rowShift;
 	if (shift === undefined) {
-		extra.scrollShift = {element, delta};
+		extra.rowShift = {element, delta};
 	} else if (shift.element === element) {
 		shift.delta += delta;
 	} else {
-		extra.scrollShift = undefined;
+		extra.rowShift = undefined;
 		invalidate(_(attached).extra.framebuffer);
 	}
 }
 
-/** Take the frame's scroll shift, if one survived until paint. */
-export function takeScrollShift(
+/** Take the frame's row shift, if one survived until paint. */
+export function takeRowShift(
 	document: globalThis.Document,
 ): {element: globalThis.Element; delta: number} | null {
 	const extra = _(document as Document).extra;
-	const shift = extra.scrollShift;
+	const shift = extra.rowShift;
 	if (shift === undefined) {
 		return null;
 	}
-	extra.scrollShift = undefined;
+	extra.rowShift = undefined;
 	return shift as unknown as {element: globalThis.Element; delta: number};
 }
 
@@ -29672,7 +29672,7 @@ export function scrollDocumentTo(
 		next = Math.min(next, Math.max(0, room));
 	}
 	if (
-		next === (axis === "top" ? framebuffer.scrollTop : framebuffer.scrollLeft)
+		next === (axis === "top" ? framebuffer.scrollRow : framebuffer.scrollCol)
 	) {
 		return;
 	}
@@ -29779,12 +29779,12 @@ export function revealPendingCaret(document: globalThis.Document): void {
 		const across = layout.alignmentDelta(
 			caret.x,
 			caret.x + 1,
-			framebuffer.scrollLeft,
-			framebuffer.scrollLeft + framebuffer.cols,
+			framebuffer.scrollCol,
+			framebuffer.scrollCol + framebuffer.cols,
 			"nearest",
 		);
 		if (across !== 0) {
-			scrollDocumentTo(document, "left", framebuffer.scrollLeft + across);
+			scrollDocumentTo(document, "left", framebuffer.scrollCol + across);
 		}
 	}
 	// Widened to the text control's edge when the caret is on its first or
@@ -29801,7 +29801,7 @@ export function revealPendingCaret(document: globalThis.Document): void {
 		revealBottom = Math.round(rect.bottom);
 	}
 	const regionHeight = getScrollingRegionHeight(document);
-	const top = framebuffer.scrollTop;
+	const top = framebuffer.scrollRow;
 	const delta = revealTop < top
 		? revealTop - top
 		: revealBottom > top + regionHeight
@@ -30002,15 +30002,15 @@ export function scrollDocument(
 	axis: "left" | "top",
 	cells: number,
 ): void {
-	const {scrollLeft, scrollTop} = view.framebuffer;
+	const {scrollCol, scrollRow} = view.framebuffer;
 	scrollTo(
 		view.framebuffer,
-		axis === "top" ? cells : scrollTop,
-		axis === "left" ? cells : scrollLeft,
+		axis === "top" ? cells : scrollRow,
+		axis === "left" ? cells : scrollCol,
 	);
 	if (
-		view.framebuffer.scrollTop !== scrollTop ||
-		view.framebuffer.scrollLeft !== scrollLeft
+		view.framebuffer.scrollRow !== scrollRow ||
+		view.framebuffer.scrollCol !== scrollCol
 	) {
 		view.layout.scrolled = true;
 	}
@@ -33470,7 +33470,7 @@ export class Window extends EventTarget {
 		return attached === undefined
 			? 0
 			: pxFromCells(
-				_(attached).extra.framebuffer.scrollTop,
+				_(attached).extra.framebuffer.scrollRow,
 				true,
 				this.document,
 			);
@@ -33485,7 +33485,7 @@ export class Window extends EventTarget {
 		return attached === undefined
 			? 0
 			: pxFromCells(
-				_(attached).extra.framebuffer.scrollLeft,
+				_(attached).extra.framebuffer.scrollCol,
 				false,
 				this.document,
 			);

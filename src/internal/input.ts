@@ -643,8 +643,8 @@ function sendPendingProgramMotion(input: Input): void {
 		return;
 	}
 	const {code} = pending;
-	const x = pending.x + input.framebuffer.scrollLeft;
-	const y = pending.y + input.framebuffer.scrollTop;
+	const x = pending.x + input.framebuffer.scrollCol;
+	const y = pending.y + input.framebuffer.scrollRow;
 	const level =
 		elementAtPointThroughFrames(input.document, x, y).levels.at(-1)!;
 	sendMouseToProgram(level, x, y, {code, isRelease: false, ticks: 1}, "inside");
@@ -691,8 +691,8 @@ export function deliverPendingMouse(input: Input): void {
 	}
 	input.pendingHover = null;
 	const {shiftKey, altKey, ctrlKey} = pending;
-	const x = pending.x + input.framebuffer.scrollLeft;
-	const y = pending.y + input.framebuffer.scrollTop;
+	const x = pending.x + input.framebuffer.scrollCol;
+	const y = pending.y + input.framebuffer.scrollRow;
 	processPendingPointerCapture(input);
 	const buttons = getPointerState(input.document).buttons;
 	const active = getPointerState(input.document).active;
@@ -831,12 +831,12 @@ function getLevelClientPoint(
 		? getClientPoint(input, x, y)
 		: {
 			clientX: pxFromCells(
-				x - level.left - level.scrollLeft,
+				x - level.left - level.scrollCol,
 				false,
 				level.document,
 			),
 			clientY: pxFromCells(
-				y - level.top - level.scrollTop,
+				y - level.top - level.scrollRow,
 				true,
 				level.document,
 			),
@@ -980,8 +980,8 @@ function deliverMouseReport(input: Input, {
 	}
 
 	const {x, y, isInDocument} = getDocumentPoint(input, col, row);
-	const viewportX = x - input.framebuffer.scrollLeft;
-	const viewportY = y - input.framebuffer.scrollTop;
+	const viewportX = x - input.framebuffer.scrollCol;
+	const viewportY = y - input.framebuffer.scrollRow;
 
 	// A report arrives per cell crossed, so motion is coalesced to one
 	// hit-test per frame. A drag's motion also falls through. Its mousemove
@@ -1398,10 +1398,10 @@ function getDocumentPoint(input: Input, col: number, row: number): {
 	const top = input.document.fullscreenElement === null
 		? framebuffer.documentTop
 		: 0;
-	const documentRow = row - 1 - top + framebuffer.scrollTop;
+	const documentRow = row - 1 - top + framebuffer.scrollRow;
 	const isInDocument = documentRow >= 0;
 	return {
-		x: col - 1 + framebuffer.scrollLeft,
+		x: col - 1 + framebuffer.scrollCol,
 		y: isInDocument ? documentRow : 0,
 		isInDocument,
 	};
@@ -1416,11 +1416,11 @@ function getClientPoint(
 ): {clientX: number; clientY: number} {
 	return {
 		clientX: pxFromCells(
-			x - input.framebuffer.scrollLeft,
+			x - input.framebuffer.scrollCol,
 			false,
 			input.document,
 		),
-		clientY: pxFromCells(y - input.framebuffer.scrollTop, true, input.document),
+		clientY: pxFromCells(y - input.framebuffer.scrollRow, true, input.document),
 	};
 }
 
@@ -1434,12 +1434,12 @@ function getMovement(
 		? {movementX: 0, movementY: 0}
 		: {
 			movementX: pxFromCells(
-				x - input.framebuffer.scrollLeft - last.x,
+				x - input.framebuffer.scrollCol - last.x,
 				false,
 				input.document,
 			),
 			movementY: pxFromCells(
-				y - input.framebuffer.scrollTop - last.y,
+				y - input.framebuffer.scrollRow - last.y,
 				true,
 				input.document,
 			),
@@ -1458,10 +1458,13 @@ function getScreenPoint(
 		? framebuffer.documentTop
 		: 0;
 	return {
-		screenX: pxFromCells(x - framebuffer.scrollLeft, false, input.document),
-		screenY: pxFromCells(y - framebuffer.scrollTop + top, true, input.document),
+		screenX: pxFromCells(x - framebuffer.scrollCol, false, input.document),
+		screenY: pxFromCells(y - framebuffer.scrollRow + top, true, input.document),
 	};
 }
+
+// Where a page's framebuffer holds how far it is scrolled, in cells.
+const SCROLL_CELLS = {top: "scrollRow", left: "scrollCol"} as const;
 
 // The nearest scroller that can move takes the tick, else the document
 // scroll does. True when the tick escaped past both. A document taller
@@ -1499,9 +1502,9 @@ function scrollByWheel(
 			continue;
 		}
 		const framebuffer = _(getAttachedDocument(node)!).extra.framebuffer;
-		const before = framebuffer[offset];
+		const before = framebuffer[SCROLL_CELLS[axis]];
 		scrollDocumentTo(document, axis, before + delta);
-		if (framebuffer[offset] !== before) {
+		if (framebuffer[SCROLL_CELLS[axis]] !== before) {
 			return true;
 		}
 	}
@@ -1611,7 +1614,7 @@ function scrollByKey(input: Input, target: Element, key: string): void {
 		axis,
 		edge
 			? (direction < 0 ? 0 : Number.MAX_SAFE_INTEGER)
-			: framebuffer[offset] + direction * cells,
+			: framebuffer[SCROLL_CELLS[axis]] + direction * cells,
 	);
 }
 

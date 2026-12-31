@@ -726,13 +726,13 @@ export class Painter {
 
 /**
  * The buffer rows a journalled element scroll covers, or null when the
- * terminal cannot shift them. DECSTBM margins are horizontal, so a scroll
+ * terminal cannot shift them. DECSTBM margins are horizontal, so a row
  * shift is the region's full width or nothing. Content overlapping the
  * shift is dragged along and the diff repairs it. A box narrower than the
  * terminal shifts only when repairing what lies beside it costs less than
  * repainting the box.
  */
-export function resolveScrollShift(
+export function resolveRowShift(
 	painter: Painter,
 	regionHeight: number,
 	record: {element: Element; delta: number} | null,
@@ -742,9 +742,9 @@ export function resolveScrollShift(
 	if (
 		record === null ||
 		record.delta === 0 ||
-		// One scroll shift per frame. The document scroll's region already
+		// One row shift per frame. The document scroll's region already
 		// contains this box.
-		framebuffer.journal.frameScroll !== 0 ||
+		framebuffer.journal.frameScrollRows !== 0 ||
 		!record.element.isConnected
 	) {
 		return null;
@@ -765,7 +765,7 @@ export function resolveScrollShift(
 	// cancels the document scroll for it.
 	const lift = layout.isInFixedSpace(record.element)
 		? 0
-		: framebuffer.scrollTop;
+		: framebuffer.scrollRow;
 	const top = Math.max(0, Math.round(rect.top + border.top) - lift);
 	const end = Math.min(
 		regionHeight,
@@ -792,7 +792,7 @@ function getScreenLeft(
 ): number {
 	return painter.layout.isInFixedSpace(element)
 		? rect.left
-		: rect.left - painter.framebuffer.scrollLeft;
+		: rect.left - painter.framebuffer.scrollCol;
 }
 
 /**
@@ -802,7 +802,7 @@ function getScreenLeft(
  * content moves. A gradient or an image in the background stays put too,
  * and so does an outline around the box or one it is in.
  */
-export function scrollShiftCarriesPaint(
+export function rowShiftCarriesPaint(
 	painter: Painter,
 	element: Element,
 	shift: {top: number; end: number},
@@ -870,7 +870,7 @@ export function scrollShiftCarriesPaint(
 		if (box === null) {
 			continue;
 		}
-		const lift = layout.isInFixedSpace(positioned) ? 0 : framebuffer.scrollTop;
+		const lift = layout.isInFixedSpace(positioned) ? 0 : framebuffer.scrollRow;
 		const top = Math.round(box.top) - lift;
 		const bottom = Math.round(box.top + box.height) - lift;
 		if (bottom > shift.top && top < shift.end) {
@@ -879,7 +879,7 @@ export function scrollShiftCarriesPaint(
 	}
 	// Nor does a box beside one the scrolled box sits in, pulled over its
 	// rows by a negative margin or moved there by a transform.
-	const lift = framebuffer.scrollTop;
+	const lift = framebuffer.scrollRow;
 	for (
 		let node = getLayoutNode(layout, element);
 		node !== null && node.parent !== null;
@@ -982,7 +982,7 @@ export function paint(painter: Painter, ctx: CellContext): void {
 			drawRect(
 				ctx,
 				-ctx.columnOffset,
-				top - ctx.viewportOffset,
+				top - ctx.rowOffset,
 				ctx.cols,
 				fillBottom - top,
 				canvasFill,
@@ -1032,7 +1032,7 @@ export function checkPartialFrame(
 		new CellGrid(ctx.rows, ctx.cols, ctx.grid.clusterWidths),
 		ctx.rows,
 		ctx.cols,
-		ctx.viewportOffset,
+		ctx.rowOffset,
 		ctx.columnOffset,
 	);
 	whole.backdrop = ctx.backdrop;
@@ -1089,12 +1089,12 @@ function paintBand(
 	renderStackingContext(painter, root, ctx, layers);
 	for (const element of rendered) {
 		const previousClip = ctx.clipRect;
-		const previousOffset = ctx.viewportOffset;
-		const previousColumns = ctx.columnOffset;
+		const previousRowOffset = ctx.rowOffset;
+		const previousColumnOffset = ctx.columnOffset;
 		ctx.clipRect = null;
 		if (painter.layout.isInFixedSpace(element)) {
-			ctx.viewportOffset += painter.framebuffer.scrollTop;
-			ctx.columnOffset += painter.framebuffer.scrollLeft;
+			ctx.rowOffset += painter.framebuffer.scrollRow;
+			ctx.columnOffset += painter.framebuffer.scrollCol;
 		}
 		// Entered from outside its ancestor chain, so seed the culling
 		// shift.
@@ -1104,8 +1104,8 @@ function paintBand(
 			renderStackingContext(painter, element, ctx, layers);
 		} finally {
 			ctx.clipRect = previousClip;
-			ctx.viewportOffset = previousOffset;
-			ctx.columnOffset = previousColumns;
+			ctx.rowOffset = previousRowOffset;
+			ctx.columnOffset = previousColumnOffset;
 			painter.scrolledRows = 0;
 		}
 	}
@@ -1140,14 +1140,7 @@ function renderBackdrop(element: Element, ctx: CellContext): void {
 		return;
 	}
 	// The viewport in document coordinates.
-	drawRect(
-		ctx,
-		-ctx.columnOffset,
-		-ctx.viewportOffset,
-		ctx.cols,
-		ctx.rows,
-		fill,
-	);
+	drawRect(ctx, -ctx.columnOffset, -ctx.rowOffset, ctx.cols, ctx.rows, fill);
 }
 
 // CSS layer order: the root's box, negative-z contexts, in-flow
@@ -1206,16 +1199,16 @@ function renderContextLayers(
 		}
 		const previousClip = ctx.clipRect;
 		const previousLayer = ctx.layer;
-		const previousOffset = ctx.viewportOffset;
-		const previousColumns = ctx.columnOffset;
+		const previousRowOffset = ctx.rowOffset;
+		const previousColumnOffset = ctx.columnOffset;
 		const previousScrolled = painter.scrolledRows;
 		// Entered from its stacking context, not its ancestor chain.
 		painter.scrolledRows = scrolledAncestorRows(painter.layout, element);
 		// Fixed space cancels the document scroll for the whole subtree. An
 		// absolute box inside a fixed bar moves with it.
 		if (!fixedRoot && painter.layout.isInFixedSpace(element)) {
-			ctx.viewportOffset = previousOffset + painter.framebuffer.scrollTop;
-			ctx.columnOffset = previousColumns + painter.framebuffer.scrollLeft;
+			ctx.rowOffset = previousRowOffset + painter.framebuffer.scrollRow;
+			ctx.columnOffset = previousColumnOffset + painter.framebuffer.scrollCol;
 		}
 		try {
 			// Most members lie outside the band, so the clip is found only for
@@ -1239,8 +1232,8 @@ function renderContextLayers(
 		} finally {
 			ctx.layer = previousLayer;
 			ctx.clipRect = previousClip;
-			ctx.viewportOffset = previousOffset;
-			ctx.columnOffset = previousColumns;
+			ctx.rowOffset = previousRowOffset;
+			ctx.columnOffset = previousColumnOffset;
 			painter.scrolledRows = previousScrolled;
 		}
 	};
@@ -1392,7 +1385,7 @@ function isOutsideViewport(
 	if (extent === undefined) {
 		return false;
 	}
-	const top = -ctx.viewportOffset + painter.scrolledRows + ctx.bandTop;
+	const top = -ctx.rowOffset + painter.scrolledRows + ctx.bandTop;
 	const bottom = top + ctx.bandBottom - ctx.bandTop;
 	if (extent.bottom > top && extent.top < bottom) {
 		return false;
@@ -1743,7 +1736,7 @@ function visibleChildren(
 ): LayoutNode[] {
 	const layout = painter.layout;
 	const children = node.children;
-	const top = -ctx.viewportOffset + painter.scrolledRows + ctx.bandTop;
+	const top = -ctx.rowOffset + painter.scrolledRows + ctx.bandTop;
 	const bottom = top + ctx.bandBottom - ctx.bandTop;
 	const extent = paintExtent(node, painter.frame);
 	const owner = node.owner as Node | null;
@@ -2112,7 +2105,7 @@ function setCaretAt(
 	y: number,
 ): void {
 	const lift = painter.layout.isInFixedSpace(element)
-		? painter.framebuffer.scrollTop
+		? painter.framebuffer.scrollRow
 		: 0;
 	setCaret(ctx, x, y + lift, getCursorShape(element), getCursorColor(element));
 }
