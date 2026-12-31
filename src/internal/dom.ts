@@ -12850,20 +12850,24 @@ function getDocumentFrames(document: Document): HTMLIFrameElement[] {
 }
 
 // Keeps the indexed properties of `document`'s window (window[0] and so on)
-// in step with its frames.
+// in step with its frames. They are the window's own, as in browsers. An
+// indexed accessor on a prototype makes JavaScriptCore use slow storage for
+// every array from then on.
 function syncFrameIndexes(document: Document): void {
 	const window = _(document).extra.defaultView as Window | null;
 	if (window === null) {
 		return;
 	}
 	const slots = _(window);
+	const indexed = window as unknown as Record<number, unknown>;
 	const count = getDocumentFrames(document).length;
 	for (let index = count; index < slots.frameIndexes; index++) {
-		delete slots.namedProperties[String(index)];
+		delete indexed[index];
 	}
 	for (let index = slots.frameIndexes; index < count; index++) {
-		Object.defineProperty(slots.namedProperties, String(index), {
+		Object.defineProperty(window, index, {
 			get: () => getDocumentFrames(document)[index]?.contentWindow ?? undefined,
+			enumerable: true,
 			configurable: true,
 		});
 	}
@@ -33276,6 +33280,7 @@ export class Window extends EventTarget {
 		slots.realm = null;
 		slots.discarded = false;
 		slots.frameIndexes = 0;
+		syncFrameIndexes(document);
 		for (const name of new Set([
 			...documentSlots.extra.idMap.keys(),
 			...documentSlots.extra.nameMap.keys(),
