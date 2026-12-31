@@ -17,7 +17,7 @@
  * protocol's query place images at the cursor only, and would show the
  * placeholders as unknown characters.
  */
-import type {CellGrid} from "./framebuffer.ts";
+import type {CellGrid} from "./cells.ts";
 import {loadImageCodecs} from "./images.ts";
 
 /** The character a placeholder cell holds before its diacritics. */

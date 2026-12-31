@@ -10,7 +10,6 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {invalidate, repaintAll} from "../src/internal/framebuffer.ts";
 import {takeDamageBands} from "../src/internal/layout.ts";
 import {_} from "../src/internal/slots.ts";
 import {MockProcess, nextFrame, takePartialFrame} from "./test-utils.ts";
@@ -35,8 +34,8 @@ async function repaint(
 
 	const shown = terminal.getScreenContents();
 	const slots = _(dom as any) as any;
-	repaintAll(slots.framebuffer);
-	invalidate(slots.framebuffer);
+	slots.framebuffer.repaintAll();
+	slots.framebuffer.invalidate();
 	await nextFrame(dom);
 	expect(shown).toBe(terminal.getScreenContents());
 	return {partial, terminal, dom};

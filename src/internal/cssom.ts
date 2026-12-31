@@ -5,6 +5,7 @@ import {
 	CSS_PROPERTIES,
 	CSS_SHORTHANDS,
 } from "../generated/cssproperties.ts";
+import {LINE_STYLES, type LineStyle} from "./cells.ts";
 import {
 	constructedSheets,
 	countDeliveredBatch,
@@ -201,7 +202,6 @@ import {
 	getRemovedNodes,
 	releaseRemovedNodes,
 } from "./dom/observers.ts";
-import {LINE_STYLES, type LineStyle} from "./framebuffer.ts";
 import {
 	getPresentationalHints,
 	isHintAttribute,

@@ -21,6 +21,7 @@ import {
 	registerDrawable,
 	resetContextState,
 } from "./canvas.ts";
+import {type Caret, CellGrid, CellPainter} from "./cells.ts";
 import type {Cascade, ComputedStyleSlots} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {Attribute} from "./dom/attribute.ts";
@@ -166,16 +167,7 @@ import {
 	TreeWalker,
 } from "./dom/walkers.ts";
 import type {Exchange} from "./exchange.ts";
-import {
-	type Caret,
-	CellContext,
-	CellGrid,
-	drawGrid,
-	type Framebuffer,
-	invalidate,
-	requestFrame,
-	scrollTo,
-} from "./framebuffer.ts";
+import type {Framebuffer} from "./framebuffer.ts";
 import {
 	isScriptedDocument,
 	markScriptedDocument,
@@ -2053,7 +2045,7 @@ export function setSystemFocus(
 			_(levelAttached).extra.cascade.handleFocusChange(
 				_(level).extra.activeElement != null ? active : null,
 			);
-			invalidate(_(levelAttached).extra.framebuffer);
+			_(levelAttached).extra.framebuffer.invalidate();
 			void _(levelAttached).extra.render();
 		}
 		const realm = getDocumentRealm(level);
@@ -5501,7 +5493,7 @@ export class Element extends Node implements globalThis.Element {
 			// subtree and repaint.
 			if (this.isConnected) {
 				_(attached).extra.layout.invalidate(this);
-				invalidate(_(attached).extra.framebuffer);
+				_(attached).extra.framebuffer.invalidate();
 				void _(attached).extra.render();
 			} else {
 				_(attached).extra.cascade.changedAway(this);
@@ -7040,7 +7032,7 @@ export class HTMLElement extends Element {
 			return;
 		}
 		_(attached).extra.cascade.handleFocusChange(this, null);
-		invalidate(_(attached).extra.framebuffer);
+		_(attached).extra.framebuffer.invalidate();
 		void _(attached).extra.render();
 		reportProgramFocus(this as unknown as Element, false);
 		dispatchAsUserAgent(
@@ -7226,7 +7218,7 @@ function runFocusingSteps(element: HTMLElement): void {
 	// A focus move is not a mutation, so both elements must be restyled here
 	// for :focus, even if no listener changes anything.
 	_(attached).extra.cascade.handleFocusChange(held ? previous : null, element);
-	invalidate(_(attached).extra.framebuffer);
+	_(attached).extra.framebuffer.invalidate();
 	void _(attached).extra.render();
 	// An edit the user made in the control focus is leaving is committed
 	// first, so change fires before blur.
@@ -10166,7 +10158,7 @@ function invalidateReplaced(element: Element, reflow: boolean): void {
 		}
 	}
 	_(attached).extra.layout.repaint(element);
-	requestFrame(_(attached).extra.framebuffer);
+	_(attached).extra.framebuffer.requestFrame();
 	void _(attached).extra.render();
 }
 
@@ -10180,7 +10172,7 @@ function invalidateReplaced(element: Element, reflow: boolean): void {
  */
 interface HTMLCanvasElementExtra extends NodeExtra {
 	canvasBitmap: Bitmap | null;
-	canvasGrid: CellContext | null;
+	canvasGrid: CellPainter | null;
 	canvasContext: CanvasRenderingContext2D | CanvasCellGridContext | null;
 	canvasVersion: number;
 	canvasRepaint: boolean;
@@ -10426,7 +10418,7 @@ function getCanvasBitmap(canvas: HTMLCanvasElement): Bitmap {
 // Returns the grid of a cellgrid canvas, sized to its content box as last
 // painted. Before any layout, uses the natural size: `width` by `height` CSS
 // pixels divided by the page's cell size.
-function getCanvasGrid(canvas: HTMLCanvasElement): CellContext {
+function getCanvasGrid(canvas: HTMLCanvasElement): CellPainter {
 	const layout = _maybe(getAttachedDocument(canvas))?.extra.layout;
 	const rect = layout?.readAsPainted(() => layout.contentRect(canvas));
 	if (rect) {
@@ -10450,7 +10442,7 @@ function fitCanvasGrid(
 	canvas: HTMLCanvasElement,
 	cols: number,
 	rows: number,
-): CellContext {
+): CellPainter {
 	if (cols * rows > GRID_CELL_LIMIT) {
 		cols = 0;
 		rows = 0;
@@ -10466,14 +10458,9 @@ function fitCanvasGrid(
 	) {
 		return previous;
 	}
-	const cells = new CellContext(
-		new CellGrid(rows, cols, clusterWidths),
-		rows,
-		cols,
-		0,
-	);
+	const cells = new CellPainter(new CellGrid(rows, cols, clusterWidths));
 	if (previous !== null) {
-		drawGrid(cells, previous.grid, 0, 0);
+		cells.drawGrid(previous.grid, 0, 0);
 	}
 	canvasSlots.extra.canvasGrid = cells;
 	return cells;
@@ -10507,7 +10494,7 @@ export function relayoutReplacedElements(
 		}
 	};
 	visit(root);
-	invalidate(_(attached).extra.framebuffer);
+	_(attached).extra.framebuffer.invalidate();
 	void _(attached).extra.render();
 }
 
@@ -14086,7 +14073,7 @@ function startImageLoad(
 // Draws the page again after an image's pixels arrive.
 function repaintAll(extra: DocumentExtra): void {
 	if (!extra.loadSignal.aborted) {
-		invalidate(extra.framebuffer);
+		extra.framebuffer.invalidate();
 		void extra.render();
 	}
 }
@@ -18891,7 +18878,7 @@ function stateChanged(element: Element, states: readonly string[]): void {
 		return;
 	}
 	_(attached).extra.cascade.handleStateChange(element, states);
-	invalidate(_(attached).extra.framebuffer);
+	_(attached).extra.framebuffer.invalidate();
 	queueMicrotask(() => {
 		void _(attached).extra.render();
 	});
@@ -24315,7 +24302,7 @@ function moveScrollOffset(
 	if (axis === "top") {
 		recordRowShift(attached, document, element, next - previous);
 	} else {
-		invalidate(_(attached).extra.framebuffer);
+		_(attached).extra.framebuffer.invalidate();
 	}
 	(documentExtra.pendingScrollTargets ??= new Set()).add(element);
 	void _(attached).extra.render();
@@ -24506,7 +24493,7 @@ export function clampScrollOffsets(document: globalThis.Document): void {
 	commitScrollRequests(attached);
 	if (changed) {
 		_(attached).extra.rowShift = undefined;
-		invalidate(_(attached).extra.framebuffer);
+		_(attached).extra.framebuffer.invalidate();
 		void _(attached).extra.render();
 	}
 }
@@ -24570,7 +24557,7 @@ function recordRowShift(
 		shift.delta += delta;
 	} else {
 		extra.rowShift = undefined;
-		invalidate(_(attached).extra.framebuffer);
+		_(attached).extra.framebuffer.invalidate();
 	}
 }
 
@@ -26078,7 +26065,7 @@ function scheduleSelectionChange(document: Document): void {
 	const attached = getAttachedDocument(document);
 	if (attached !== undefined) {
 		_(attached).extra.layout.selectionMoved = true;
-		requestFrame(_(attached).extra.framebuffer);
+		_(attached).extra.framebuffer.requestFrame();
 		void _(attached).extra.render();
 	}
 	const documentSlots = _(document);
@@ -27714,7 +27701,7 @@ export function invalidateHighlights(document: Document): void {
 	if (attached === undefined) {
 		return;
 	}
-	invalidate(_(attached).extra.framebuffer);
+	_(attached).extra.framebuffer.invalidate();
 	void _(attached).extra.render();
 }
 
@@ -29584,7 +29571,7 @@ function onTextControlEditEvent(event: globalThis.Event): void {
 	_(attached).extra.pendingCaretReveal = target;
 	// A document scroll move and a caret move. No mutation record describes
 	// either.
-	invalidate(_(attached).extra.framebuffer);
+	_(attached).extra.framebuffer.invalidate();
 	void _(attached).extra.render();
 }
 
@@ -30003,8 +29990,7 @@ export function scrollDocument(
 	cells: number,
 ): void {
 	const {scrollCol, scrollRow} = view.framebuffer;
-	scrollTo(
-		view.framebuffer,
+	view.framebuffer.scrollTo(
 		axis === "top" ? cells : scrollRow,
 		axis === "left" ? cells : scrollCol,
 	);

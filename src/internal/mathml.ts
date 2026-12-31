@@ -5,10 +5,10 @@
  * the block and inline engines place, and what the painter blits.
  */
 
+import type {CellStyle} from "./cells.ts";
 import {isLengthUnit} from "./cssmath.ts";
 import {getComputedValue, resolveLength} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
-import type {CellStyle} from "./framebuffer.ts";
 import {
 	type ClusterWidths,
 	graphemeSegmenter,

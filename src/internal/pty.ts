@@ -4,22 +4,14 @@
  * embed's box.
  */
 
+import {type Caret, CellGrid, CellPainter, type CellStyle} from "./cells.ts";
 import {toCellColor} from "./cssvalues.ts";
 import type {
 	TerminalCloseInfo,
 	TerminalSize,
 	TerminalTransport,
 } from "./exchange.ts";
-import {
-	ANSI_PALETTE,
-	type Caret,
-	CellContext,
-	CellGrid,
-	type CellStyle,
-	clearGrid,
-	drawCharacter,
-	drawText,
-} from "./framebuffer.ts";
+import {ANSI_PALETTE} from "./framebuffer.ts";
 import type {GridImage} from "./images.ts";
 import {readPlaceholder} from "./kitty.ts";
 import {type ProgramImage, ProgramImages} from "./ptyimages.ts";
@@ -1188,9 +1180,9 @@ export class PTYSession {
 		this.resize(cols, rows);
 		if (this.drawn !== this.version) {
 			this.drawn = this.version;
-			clearGrid(this.grid);
+			this.grid.clear();
 			this.shown = drawScreen(
-				new CellContext(this.grid, this.rows, this.cols, 0),
+				new CellPainter(this.grid),
 				this.terminal,
 				this.scrolled,
 				this.images.images,
@@ -1233,7 +1225,7 @@ function getImageId(fg: number): number {
 // placeholder for an image the program has not placed draws nothing
 // but its background.
 function drawScreen(
-	cells: CellContext,
+	cells: CellPainter,
 	terminal: Terminal,
 	scrolled: number,
 	images: Map<number, ProgramImage>,
@@ -1281,14 +1273,13 @@ function drawScreen(
 					});
 				}
 				if (style.bg !== undefined) {
-					drawText(cells, " ", col, row, {bg: style.bg});
+					cells.drawText(" ", col, row, {bg: style.bg});
 				}
 				continue;
 			}
 			const chars = line.attrs[col] & INVISIBLE ? "" : line.chars[col];
 			if (!isBlank(chars, style)) {
-				drawCharacter(
-					cells,
+				cells.drawCharacter(
 					chars === "" ? " " : chars,
 					col,
 					row,
