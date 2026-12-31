@@ -467,3 +467,24 @@ test("what SVG never renders has no box, whatever a page's styles say", async ()
 	}
 	dom.dispose();
 });
+
+test("offsets start inside the offsetParent's border, and outside a body's margin", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 20});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html:
+			"<body style='margin: 2px; border: 1px solid'>" +
+			"<div id=a style='position: relative; border: 1px solid'>" +
+			"<i id=b style='position: absolute; top: 1px; left: 3px'>x</i></div>",
+	});
+	await nextFrame(dom);
+	const offsets = (id: string): number[] => {
+		const element = dom.document.getElementById(id)!;
+		return [element.offsetLeft, element.offsetTop];
+	};
+	expect(offsets("a")).toEqual([3, 3]);
+	expect(offsets("b")).toEqual([3, 1]);
+	dom.document.body.style.position = "relative";
+	expect(offsets("a")).toEqual([0, 0]);
+	dom.dispose();
+});
