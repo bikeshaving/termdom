@@ -278,3 +278,19 @@ test("an inline-block in an inline broken around a block paints where its box is
 	);
 	dom.dispose();
 });
+
+test("text added to a broken inline as it is wrapped is drawn", async () => {
+	const {dom, lines} = await render(
+		"<style>.pre::before { content: '<'; display: block }</style>" +
+		"<b class=\"pre\"><i></i></b>",
+	);
+	const {document} = dom;
+	const broken = document.querySelector("b")!;
+	const wrapper = document.createElement("b");
+	broken.replaceWith(wrapper);
+	wrapper.append(broken);
+	document.querySelector("i")!.append("text");
+	await nextFrame(dom);
+	expect(lines().slice(0, 2).map((line) => line.trim())).toEqual(["<", "text"]);
+	dom.dispose();
+});
