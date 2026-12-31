@@ -113,7 +113,7 @@ function readRepeat(value: string): [Repeat, Repeat] {
 	if (value === "repeat-y") {
 		return ["no-repeat", "repeat"];
 	}
-	const [x = "repeat", y = x] = value.split(/\s+/);
+	const [x = "repeat", y = x] = CSSValues.splitComponents(value);
 	return [x as Repeat, y as Repeat];
 }
 

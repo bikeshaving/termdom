@@ -31,13 +31,7 @@ import {toASCIILowercase} from "./text.ts";
 
 // A regular expression literal is a new object each time it runs, so the
 // ones that run for every value are made once.
-export const WHITESPACE_RUN = /\s+/;
 const HEX_DIGITS = /^[0-9a-f]+$/;
-const COLOR_FUNCTION = /^(rgba?|hsla?)\(\s*(.*?)\s*\)$/;
-const MODEL_FUNCTION =
-	/^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*(.*?)\s*\)$/s;
-const RELATIVE_ARGUMENTS = /^from\s/;
-const SUBSTITUTION_FUNCTION = /\b(?:var|env|attr)\(/i;
 
 type Unit = "undefined" | "cell" | "percent" | "auto";
 
@@ -64,8 +58,6 @@ const CSS_WIDE_KEYWORDS = new Set([
 export function isCSSWideKeyword(value: string): boolean {
 	return CSS_WIDE_KEYWORDS.has(value);
 }
-
-const WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f"]);
 
 const LINE_STYLES = new Set(CSS_LINE_STYLES);
 
@@ -110,71 +102,102 @@ function getSingleValueNode(value: string): CSSTree.ValueNode | undefined {
 	return nodes && nodes.length === 1 ? nodes[0] : undefined;
 }
 
+function getChildren(node: CSSTree.ValueNode): CSSTree.ValueNode[] {
+	return node.children?.toArray() ?? [];
+}
+
 function getFunctionArguments(node: CSSTree.ValueNode): CSSTree.ValueNode[] {
-	return (node.children?.toArray() ?? []).filter(
-		(child) => child.type !== "Operator",
-	);
+	return getChildren(node).filter((child) => child.type !== "Operator");
 }
 
 function getCSSTimeMs(token: string): number | null {
 	const node = getSingleValueNode(token.trim());
-	if (!node || node.type !== "Dimension") {
-		return null;
-	}
-	const unit = toASCIILowercase(node.unit ?? "");
-	if (unit !== "s" && unit !== "ms") {
-		return null;
-	}
-	const number = parseFloat(node.value ?? "");
-	if (!Number.isFinite(number)) {
-		return null;
-	}
-	return unit === "ms" ? number : number * 1000;
+	const read = node === undefined ? null : readMath(node);
+	return read?.type.unit === "s" && read.type.power === 1
+		? evaluateMath(reduceMath(read.expression, null), 0) * 1000
+		: null;
 }
 
 // Whitespace inside parentheses separates a function's own arguments,
 // not components.
 export function splitComponents(value: string): string[] {
-	return splitTopLevel(value, " \t\n\r\f");
+	return splitTopLevel(value, " ");
 }
 
 export function splitCommaList(value: string): string[] {
-	return splitTopLevel(value, ",");
+	return splitTopLevel(value, ",").filter(Boolean);
 }
 
-// The parts between separators outside parentheses and strings.
-function splitTopLevel(value: string, separators: string): string[] {
+// The groups on each side of a shorthand's slashes, one with nothing in it
+// included.
+function splitSlashGroups(value: string): string[] {
+	return splitTopLevel(value, "/");
+}
+
+// How a token changes the number of open brackets.
+function getNesting(type: number): number {
+	switch (type) {
+		case CSSTree.tokenTypes.Function:
+		case CSSTree.tokenTypes.LeftParenthesis:
+		case CSSTree.tokenTypes.LeftSquareBracket:
+		case CSSTree.tokenTypes.LeftCurlyBracket:
+			return 1;
+		case CSSTree.tokenTypes.RightParenthesis:
+		case CSSTree.tokenTypes.RightSquareBracket:
+		case CSSTree.tokenTypes.RightCurlyBracket:
+			return -1;
+		default:
+			return 0;
+	}
+}
+
+// The parts between separators outside brackets. White space separates words
+// however much there is of it, and any other separator can have nothing on
+// one side.
+function splitTopLevel(value: string, separator: " " | "," | "/"): string[] {
 	const parts: string[] = [];
 	let depth = 0;
 	let start = 0;
-	let quote = "";
-	for (let i = 0; i < value.length; i++) {
-		const char = value[i];
-		if (char === "\\") {
-			i++;
-		} else if (quote !== "") {
-			if (char === quote) {
-				quote = "";
-			}
-		} else if (char === '"' || char === "'") {
-			quote = char;
-		} else if (char === "(") {
-			depth++;
-		} else if (char === ")") {
-			depth--;
-		} else if (depth === 0 && separators.includes(char)) {
-			const part = value.slice(start, i).trim();
-			if (part) {
-				parts.push(part);
-			}
-			start = i + 1;
+	const push = (end: number): void => {
+		const part = value.slice(start, end).trim();
+		if (part !== "" || separator !== " ") {
+			parts.push(part);
 		}
-	}
-	const last = value.slice(start).trim();
-	if (depth === 0 && last) {
-		parts.push(last);
-	}
+	};
+	CSSTree.tokenize(value, (type, from, to) => {
+		// A bracket that closes nothing is a token like any other.
+		depth = Math.max(0, depth + getNesting(type));
+		if (
+			depth === 0 && (
+				separator === " "
+					? type === CSSTree.tokenTypes.WhiteSpace ||
+						type === CSSTree.tokenTypes.Comment
+					: value[from] === separator && to === from + 1
+			)
+		) {
+			push(from);
+			start = to;
+		}
+	});
+	push(value.length);
 	return parts;
+}
+
+// What a run of a value's nodes is written as.
+function getNodesText(
+	value: string,
+	nodes: ReadonlyArray<{loc?: CSSTree.Span | null}>,
+): string {
+	return nodes.length === 0
+		? ""
+		: value.slice(
+			nodes[0].loc!.start.offset,
+			nodes[nodes.length - 1].loc!.end.offset,
+		);
+}
+
+function getKeyword(node: CSSTree.ValueNode | undefined): string {
+	return node?.type === "Identifier" ? toASCIILowercase(node.name ?? "") : "";
 }
 
 /** The functions a value lists, each with its arguments as written. */
@@ -182,14 +205,13 @@ export function parseFunctionList(
 	value: string,
 ): Array<{name: string; args: string[]}> {
 	const functions: Array<{name: string; args: string[]}> = [];
-	for (const {type, name, loc} of getCSSValueChildren(value) ?? []) {
-		if (type === "Function" && name && loc) {
-			const text = value.slice(loc.start.offset, loc.end.offset);
+	for (const {type, name, children} of getCSSValueChildren(value) ?? []) {
+		if (type === "Function" && name) {
 			functions.push({
 				name: toASCIILowercase(name),
-				args: splitCommaList(
-					text.slice(name.length + 1, text.endsWith(")") ? -1 : undefined),
-				),
+				args: splitNodesAtCommas(children?.toArray() ?? [])
+					.filter((group) => group.length > 0)
+					.map((group) => getNodesText(value, group)),
 			});
 		}
 	}
@@ -287,8 +309,6 @@ const REPEAT_PAIRS: Record<string, string> = {
 	"no-repeat no-repeat": "no-repeat",
 };
 
-const COUNTER_CALL = /\b(counters?)\(([^()]*)\)/gi;
-
 function canonicalizeValue(property: string, value: string): string {
 	let out = value;
 	if (isColorProperty(property)) {
@@ -300,35 +320,38 @@ function canonicalizeValue(property: string, value: string): string {
 			.join(", ");
 	}
 	if (FAMILY_PROPERTIES.has(property)) {
-		out = out.replace(/"((?:[^"\\]|\\.)*)"/g, (quoted, body: string) => {
-			const name = unescapeCSSString(body);
+		out = rewriteNodes(out, (node) => {
+			if (node.type !== "String") {
+				return null;
+			}
+			const name = node.value ?? "";
 			const lower = toASCIILowercase(name);
 			return FAMILY_IDENTIFIERS.test(name) &&
 				!CSS_WIDE_KEYWORDS.has(lower) &&
 				!RESERVED_FAMILY_NAMES.has(lower)
 				? name
-				: quoted;
+				: null;
 		});
 	}
 	// `counter(name, decimal)` counts the same as `counter(name)`, and
 	// CSSOM writes the shorter form.
-	return /counter/i.test(out) ? out.replace(COUNTER_CALL, shortenCounter) : out;
+	return property === "content"
+		? rewriteNodes(out, (node) => shortenCounter(out, node))
+		: out;
 }
 
-function shortenCounter(whole: string, name: string, args: string): string {
-	const parts = args.split(",");
-	const wanted = toASCIILowercase(name) === "counters" ? 3 : 2;
-	if (parts.length !== wanted) {
-		return whole;
+function shortenCounter(value: string, node: CSSTree.ValueNode): string | null {
+	const name = getFunctionName(node);
+	if (name !== "counter" && name !== "counters") {
+		return null;
 	}
-	if (toASCIILowercase(parts[wanted - 1].trim()) !== DEFAULT_COUNTER_STYLE) {
-		return whole;
-	}
-	let kept = parts[0].trim();
-	for (let index = 1; index < wanted - 1; index++) {
-		kept += `, ${parts[index].trim()}`;
-	}
-	return `${name}(${kept})`;
+	const args = splitNodesAtCommas(getChildren(node));
+	const style = args.pop();
+	return args.length === (name === "counters" ? 2 : 1) &&
+		style !== undefined &&
+		getKeyword(style[0]) === DEFAULT_COUNTER_STYLE
+		? `${name}(${args.map((arg) => getNodesText(value, arg)).join(", ")})`
+		: null;
 }
 
 // css-syntax-3 §4.3.7: a backslash and up to six hex digits are that code
@@ -338,12 +361,8 @@ function shortenCounter(whole: string, name: string, args: string): string {
 // for it.
 /** The URL a url() names, as written. Null for another value. */
 export function parseURL(value: string): string | null {
-	const match = /^url\(\s*([\s\S]*?)\s*\)$/i.exec(value.trim());
-	if (match === null) {
-		return null;
-	}
-	const body = match[1];
-	return unescapeCSSString(/^["']/.test(body) ? body.slice(1, -1) : body);
+	const node = getSingleValueNode(value.trim());
+	return node?.type === "Url" ? node.value ?? "" : null;
 }
 
 function unescapeCSSString(text: string): string {
@@ -524,9 +543,7 @@ const SYSTEM_COLORS: Record<string, number> = {
 const MAX_COLOR_DEPTH = 32;
 let colorDepth = 0;
 
-export function parseColor(
-	text: string,
-): {color: number; alpha: number} | null {
+export function parseColor(text: string): ParsedColor | null {
 	if (colorDepth >= MAX_COLOR_DEPTH) {
 		return null;
 	}
@@ -538,7 +555,7 @@ export function parseColor(
 	}
 }
 
-function parseColorText(text: string): {color: number; alpha: number} | null {
+function parseColorText(text: string): ParsedColor | null {
 	const color = toASCIILowercase(text.trim());
 
 	if (color in CSS_NAMED_COLORS) {
@@ -564,21 +581,37 @@ function parseColorText(text: string): {color: number; alpha: number} | null {
 		return {color: packed, alpha};
 	}
 
-	const functionMatch = color.match(COLOR_FUNCTION);
-	if (functionMatch && !RELATIVE_ARGUMENTS.test(functionMatch[2])) {
-		return parseColorFunction(functionMatch[1], functionMatch[2]);
-	}
+	const node = getSingleValueNode(color);
+	return node?.type === "Function" ? readColorFunction(node) : null;
+}
 
-	const modelMatch = color.match(MODEL_FUNCTION);
-	if (modelMatch) {
-		return parseModelColor(modelMatch[1], modelMatch[2]);
-	}
+function readColorFunction(node: CSSTree.ValueNode): ParsedColor | null {
+	const name = getFunctionName(node);
+	const args = getChildren(node);
+	return name === "color-mix" ? mixColors(args) : readModelColor(name, args);
+}
 
-	if (color.startsWith("color-mix(") && color.endsWith(")")) {
-		return parseColorMix(color.slice(10, -1));
+// A color written among another color's arguments.
+function readNestedColor(
+	node: CSSTree.ValueNode | undefined,
+): ParsedColor | null {
+	switch (node?.type) {
+		case "Identifier":
+			return getKeyword(node) === "transparent"
+				? {color: 0, alpha: 0}
+				: parseColor(getKeyword(node));
+		case "Hash":
+			return parseColor(`#${node.value}`);
+		case "Function":
+			return readColorFunction(node);
+		default:
+			return null;
 	}
+}
 
-	return null;
+interface ParsedColor {
+	color: number;
+	alpha: number;
 }
 
 type Triple = [number, number, number];
@@ -1027,79 +1060,85 @@ const COLOR_SPACES: Record<string, ColorModel> = {
 	"xyz-d50": getXYZModel(D50),
 };
 
-const CHANNEL_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/;
+// The legacy functions, which also take their arguments between commas.
+const COMMA_COLOR_FUNCTIONS = new Set(["rgb", "rgba", "hsl", "hsla"]);
 
-function parseChannel(
-	raw: string,
+// `scale` is what 100% is, and NaN for a hue.
+function readChannel(
+	node: CSSTree.ValueNode | undefined,
 	scale: number,
 	origin: Record<string, number>,
 ): number | null {
-	if (raw === "none") {
+	const keyword = getKeyword(node);
+	if (keyword === "none") {
 		return 0;
 	}
-	if (raw in origin) {
-		return origin[raw];
+	if (keyword !== "") {
+		return Object.hasOwn(origin, keyword) ? origin[keyword] : null;
 	}
-	if (raw.endsWith(")")) {
-		const node = getSingleValueNode(raw);
-		const math = node === undefined ? null : readMath(node, origin);
-		return math === null || math.type.unit === "px"
-			? null
-			: evaluateMath(math.expression, scale);
-	}
-	if (Number.isNaN(scale)) {
-		return parseHue(raw);
-	}
-	const percent = raw.endsWith("%");
-	const text = percent ? raw.slice(0, -1) : raw;
-	if (!CHANNEL_NUMBER.test(text)) {
+	const read = node === undefined ? null : readMath(node, origin);
+	const isHue = Number.isNaN(scale);
+	if (
+		read === null ||
+		(read.type.power !== 0 &&
+			(read.type.power !== 1 || read.type.unit !== (isHue ? "deg" : "%")))
+	) {
 		return null;
 	}
-	return percent ? (Number(text) / 100) * scale : Number(text);
+	const value = evaluateMath(reduceMath(read.expression, null), scale);
+	return isHue ? ((value % 360) + 360) % 360 : value;
 }
 
-// The functions of css-color-4 that are not legacy rgb() or hsl(), and
-// css-color-5's relative colors: `from` a color, whose channels the
-// rest may name.
-function parseModelColor(
+// css-color-4's functions, and css-color-5's relative colors: `from` a color,
+// whose channels the rest may name.
+function readModelColor(
 	name: string,
-	args: string,
-): {color: number; alpha: number} | null {
-	let depth = 0;
-	let slash = -1;
-	for (let index = 0; index < args.length; index++) {
-		if (args[index] === "(") {
-			depth++;
-		} else if (args[index] === ")") {
-			depth--;
-		} else if (args[index] === "/" && depth === 0) {
-			if (slash !== -1) {
+	args: CSSTree.ValueNode[],
+): ParsedColor | null {
+	let nodes = args;
+	let alphaNode: CSSTree.ValueNode | null = null;
+	const groups = splitNodesAtCommas(args);
+	if (groups.length > 1) {
+		if (
+			!COMMA_COLOR_FUNCTIONS.has(name) ||
+			groups.length > 4 ||
+			groups.some((group) => group.length !== 1)
+		) {
+			return null;
+		}
+		nodes = groups.slice(0, 3).flat();
+		alphaNode = groups[3]?.[0] ?? null;
+	} else {
+		const slash = args.findIndex((node) =>
+			node.type === "Operator" && node.value === "/");
+		if (slash !== -1) {
+			if (slash !== args.length - 2) {
 				return null;
 			}
-			slash = index;
+			nodes = args.slice(0, slash);
+			alphaNode = args[slash + 1];
 		}
 	}
-	const components = splitComponents(
-		slash === -1 ? args : args.slice(0, slash),
-	);
-	const alphaText = slash === -1 ? null : args.slice(slash + 1).trim();
-	const origin: Record<string, number> = {};
-	let from: {color: number; alpha: number} | null = null;
-	if (components[0] === "from") {
-		from = components[1] === "transparent"
-			? {color: 0, alpha: 0}
-			: parseColor(components[1] ?? "");
+	let from: ParsedColor | null = null;
+	if (getKeyword(nodes[0]) === "from") {
+		from = readNestedColor(nodes[1]);
 		if (from === null) {
 			return null;
 		}
-		components.splice(0, 2);
+		nodes = nodes.slice(2);
 	}
-	const model = name === "color"
-		? COLOR_SPACES[components.shift() ?? ""]
-		: COLOR_MODELS[name];
-	if (!model || components.length !== 3 || alphaText === "") {
+	let models = COLOR_MODELS;
+	let modelName = name;
+	if (name === "color") {
+		models = COLOR_SPACES;
+		modelName = getKeyword(nodes[0]);
+		nodes = nodes.slice(1);
+	}
+	if (!Object.hasOwn(models, modelName) || nodes.length !== 3) {
 		return null;
 	}
+	const model = models[modelName];
+	const origin: Record<string, number> = {};
 	if (from !== null) {
 		const packed = from.color;
 		const channels = model.to(
@@ -1110,12 +1149,12 @@ function parseModelColor(
 		});
 		origin.alpha = from.alpha;
 	}
-	const channels = components.map((component, index) =>
-		parseChannel(component, model.scales[index], origin),
+	const channels = nodes.map((node, index) =>
+		readChannel(node, model.scales[index], origin),
 	);
-	const alpha = alphaText === null
+	const alpha = alphaNode === null
 		? from?.alpha ?? 1
-		: parseChannel(alphaText, 1, origin);
+		: readChannel(alphaNode, 1, origin);
 	if (alpha === null || channels.some((channel) => channel === null)) {
 		return null;
 	}
@@ -1131,35 +1170,38 @@ function parseModelColor(
 // css-color-5 §2: the percentages normalized to a sum of 100, a sum under
 // 100 scaling the result's alpha, and the colors interpolated with
 // premultiplied alpha. A hue is not premultiplied.
-function parseColorMix(args: string): {color: number; alpha: number} | null {
-	const parts = splitCommaList(args);
-	const method = parts[0]?.split(WHITESPACE_RUN) ?? [];
-	const space = MIX_SPACES[method[1]];
-	const polar = method[1] === "oklch";
-	const hueMethod = method.length === 4 && polar && method[3] === "hue"
-		? method[2]
-		: method.length === 2 ? "shorter" : "";
+function mixColors(args: CSSTree.ValueNode[]): ParsedColor | null {
+	const [method, ...parts] = splitNodesAtCommas(args);
+	const words = method.map(getKeyword);
+	const polar = words[1] === "oklch";
+	const hueMethod = words.length === 4 && polar && words[3] === "hue"
+		? words[2]
+		: words.length === 2 ? "shorter" : "";
 	if (
-		parts.length !== 3 ||
-		method[0] !== "in" ||
-		!space ||
+		parts.length !== 2 ||
+		words[0] !== "in" ||
+		!Object.hasOwn(MIX_SPACES, words[1]) ||
 		!HUE_METHODS.has(hueMethod)
 	) {
 		return null;
 	}
-	const sides = parts.slice(1).map((part) => {
-		const components = splitComponents(part);
-		const at = components.findIndex((c) => c.endsWith("%"));
-		const percent = at === -1 ? null : Number(components[at].slice(0, -1));
-		const text = components.filter((_, index) => index !== at).join(" ");
-		const color = text === "transparent"
-			? {color: 0, alpha: 0}
-			: parseColor(text);
-		return components.length > 2 ||
+	const space = MIX_SPACES[words[1]];
+	const sides = parts.map((nodes) => {
+		let percent: number | null = null;
+		const colors = nodes.filter((node) => {
+			const math = readMath(node);
+			if (math?.type.unit !== "%" || percent !== null) {
+				return true;
+			}
+			percent = evaluateMath(math.expression, 100);
+			return false;
+		});
+		const color = readNestedColor(colors[0]);
+		return colors.length !== 1 ||
 			(percent !== null && !(percent >= 0 && percent <= 100)) ||
 			color === null
 			? null
-			: {...color, percent};
+			: {...color, percent: percent as number | null};
 	});
 	const [first, second] = sides;
 	if (first === null || second === null) {
@@ -1197,134 +1239,6 @@ function parseColorMix(args: string): {color: number; alpha: number} | null {
 		color: (r << 16) | (g << 8) | bl,
 		alpha: alpha * Math.min(1, sum / 100),
 	};
-}
-
-// rgb() and hsl() take the legacy comma list and the modern
-// space-separated list with `/ alpha`, in either the rgba()/hsla()
-// spelling or the plain one.
-function parseColorFunction(
-	name: string,
-	args: string,
-): {color: number; alpha: number} | null {
-	let channels: string[];
-	let alpha: string | undefined;
-	if (args.includes(",")) {
-		const list = args.split(",").map((part) => part.trim());
-		if (list.length !== 3 && list.length !== 4) {
-			return null;
-		}
-		channels = list.slice(0, 3);
-		alpha = list[3];
-	} else {
-		const [head, tail, extra] = args.split("/").map((part) => part.trim());
-		if (extra !== undefined || head === "") {
-			return null;
-		}
-		channels = head.split(WHITESPACE_RUN);
-		alpha = tail;
-	}
-	if (channels.length !== 3 || (alpha !== undefined && alpha === "")) {
-		return null;
-	}
-	if (alpha === "none") {
-		alpha = "0";
-	}
-	const rgb = name.startsWith("rgb")
-		? channels.map(parseRGBChannel)
-		: parseHSLChannels(channels);
-	if (rgb === null || rgb.some((channel) => channel === null)) {
-		return null;
-	}
-	const [r, g, b] = rgb as [number, number, number];
-	return {color: (r << 16) | (g << 8) | b, alpha: parseAlpha(alpha)};
-}
-
-// A number or percentage, clamped to 0..255. `none` is a zero channel.
-function parseRGBChannel(raw: string): number | null {
-	if (raw === "none") {
-		return 0;
-	}
-	const percent = raw.endsWith("%");
-	const value = Number(percent ? raw.slice(0, -1) : raw);
-	if (!Number.isFinite(value)) {
-		return null;
-	}
-	const scaled = percent ? (value / 100) * 255 : value;
-	return Math.round(Math.min(255, Math.max(0, scaled)));
-}
-
-function parseHue(raw: string): number | null {
-	if (raw === "none") {
-		return 0;
-	}
-	const match = raw.match(/^(-?[\d.]+)(deg|grad|rad|turn)?$/);
-	if (match === null) {
-		return null;
-	}
-	const value = Number(match[1]);
-	if (!Number.isFinite(value)) {
-		return null;
-	}
-	const degrees = match[2] === "grad"
-		? value * 0.9
-		: match[2] === "rad"
-		? (value * 180) / Math.PI
-		: match[2] === "turn" ? value * 360 : value;
-	return ((degrees % 360) + 360) % 360;
-}
-
-// Saturation and lightness as percentages, or as bare numbers on the
-// same 0..100 scale, which the modern syntax also allows.
-function parseHSLPercent(raw: string): number | null {
-	if (raw === "none") {
-		return 0;
-	}
-	const value = Number(raw.endsWith("%") ? raw.slice(0, -1) : raw);
-	if (!Number.isFinite(value)) {
-		return null;
-	}
-	return Math.min(100, Math.max(0, value)) / 100;
-}
-
-function parseHSLChannels(channels: string[]): [number, number, number] | null {
-	const h = parseHue(channels[0]);
-	const s = parseHSLPercent(channels[1]);
-	const l = parseHSLPercent(channels[2]);
-	if (h === null || s === null || l === null) {
-		return null;
-	}
-	const c = (1 - Math.abs(2 * l - 1)) * s;
-	const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-	const m = l - c / 2;
-	let r1: number, g1: number, b1: number;
-	if (h < 60) {
-		[r1, g1, b1] = [c, x, 0];
-	} else if (h < 120) {
-		[r1, g1, b1] = [x, c, 0];
-	} else if (h < 180) {
-		[r1, g1, b1] = [0, c, x];
-	} else if (h < 240) {
-		[r1, g1, b1] = [0, x, c];
-	} else if (h < 300) {
-		[r1, g1, b1] = [x, 0, c];
-	} else {
-		[r1, g1, b1] = [c, 0, x];
-	}
-	return [
-		Math.round((r1 + m) * 255),
-		Math.round((g1 + m) * 255),
-		Math.round((b1 + m) * 255),
-	];
-}
-
-function parseAlpha(raw: string | undefined): number {
-	if (raw === undefined) {
-		return 1;
-	}
-	const value = raw.endsWith("%")
-		? Number(raw.slice(0, -1)) / 100
-		: Number(raw);
-	return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
 }
 
 /** Whether a color paints nothing: transparent, none, empty, or zero alpha. */
@@ -1939,7 +1853,7 @@ function expandBorderImage(value: string): Record<string, string> {
 		return out;
 	}
 	const out: Record<string, string> = Object.create(null);
-	const groups = value.split("/").map((group) => group.trim());
+	const groups = splitSlashGroups(value);
 	const slice: string[] = [];
 	const repeat: string[] = [];
 	for (const token of splitComponents(groups[0] ?? "")) {
@@ -1969,7 +1883,7 @@ function expandBorderImage(value: string): Record<string, string> {
 // A corner is elliptical. Its longhand holds both radii, and states one
 // value when the two are equal.
 function expandBorderRadius(value: string): Record<string, string> {
-	const [across, down] = value.split("/");
+	const [across, down] = splitSlashGroups(value);
 	const horizontal = splitComponents(across ?? "");
 	if (horizontal.length === 0) {
 		return {};
@@ -1988,72 +1902,11 @@ function expandBorderRadius(value: string): Record<string, string> {
 	return out;
 }
 
-// The grid shorthands are the only slash-separated ones whose
-// components can contain a slash inside a quoted string.
-function splitSlashGroups(value: string): string[] {
-	const groups: string[] = [];
-	let depth = 0;
-	let quote = "";
-	let start = 0;
-	for (let i = 0; i < value.length; i++) {
-		const char = value[i];
-		if (quote) {
-			if (char === quote) {
-				quote = "";
-			}
-			continue;
-		}
-		if (char === '"' || char === "'") {
-			quote = char;
-		} else if (char === "(" || char === "[") {
-			depth++;
-		} else if (char === ")" || char === "]") {
-			depth--;
-		} else if (char === "/" && depth === 0) {
-			groups.push(value.slice(start, i).trim());
-			start = i + 1;
-		}
-	}
-	groups.push(value.slice(start).trim());
-	return groups;
-}
-
-function splitGridComponents(value: string): string[] {
-	const components: string[] = [];
-	let depth = 0;
-	let quote = "";
-	let start = 0;
-	for (let i = 0; i <= value.length; i++) {
-		const char = value[i];
-		if (quote) {
-			if (char === quote) {
-				quote = "";
-			}
-			continue;
-		}
-		if (char === '"' || char === "'") {
-			quote = char;
-			continue;
-		}
-		if (char === "(" || char === "[") {
-			depth++;
-		} else if (char === ")" || char === "]") {
-			depth--;
-		} else if ((i === value.length || /\s/.test(char)) && depth === 0) {
-			const component = value.slice(start, i).trim();
-			if (component) {
-				components.push(component);
-			}
-			start = i + 1;
-		}
-	}
-	return components;
-}
-
 function isCustomIdent(value: string): boolean {
-	return (
-		/^-?[A-Za-z_][\w-]*$/.test(value) && value !== "auto" && value !== "span"
-	);
+	const node = getSingleValueNode(value);
+	return node?.type === "Identifier" &&
+		getKeyword(node) !== "auto" &&
+		getKeyword(node) !== "span";
 }
 
 // css-grid-2 §8.3.2: an omitted end repeats the start only when the
@@ -2136,11 +1989,9 @@ function expandGridTemplate(value: string): Record<string, string> {
 		names = [];
 		size = null;
 	};
-	for (const component of splitGridComponents(rowsText)) {
+	for (const component of splitComponents(rowsText)) {
 		if (component.startsWith("[")) {
-			names.push(
-				...component.slice(1, -1).split(WHITESPACE_RUN).filter(Boolean),
-			);
+			names.push(...splitComponents(component.slice(1, -1)));
 		} else if (component.startsWith('"') || component.startsWith("'")) {
 			endRow();
 			strings.push(component);
@@ -2167,21 +2018,19 @@ function expandGrid(value: string): Record<string, string> {
 		"grid-auto-rows": "auto",
 		"grid-auto-columns": "auto",
 	};
-	if (!/\bauto-flow\b/.test(text)) {
-		return {...expandGridTemplate(text), ...reset};
-	}
-
 	const groups = splitSlashGroups(text);
-	if (groups.length !== 2) {
+	const words = groups.map((group) =>
+		splitComponents(group).map((word) => toASCIILowercase(word)));
+	const flow = words.findIndex((group) => group.includes("auto-flow"));
+	if (flow === -1 || groups.length !== 2) {
 		return {...expandGridTemplate(text), ...reset};
 	}
 
-	const flowInSecond = /\bauto-flow\b/.test(groups[1]);
-	const flowGroup = flowInSecond ? groups[1] : groups[0];
-	const otherGroup = flowInSecond ? groups[0] : groups[1];
-	const dense = /\bdense\b/.test(flowGroup);
-	const sizes = splitGridComponents(flowGroup)
-		.filter((token) => token !== "auto-flow" && token !== "dense")
+	const flowInSecond = flow === 1;
+	const otherGroup = groups[1 - flow];
+	const dense = words[flow].includes("dense");
+	const sizes = splitComponents(groups[flow])
+		.filter((_, i) => !["auto-flow", "dense"].includes(words[flow][i]))
 		.join(" ");
 
 	// The axis the flow runs along takes the implicit sizes. The other axis
@@ -2368,6 +2217,12 @@ export function parseCanvasFont(value: string): CanvasFont | null {
 	return font;
 }
 
+function isAngle(token: string): boolean {
+	const node = getSingleValueNode(token);
+	const math = node === undefined ? null : readMath(node);
+	return math?.type.unit === "deg" && math.type.power === 1;
+}
+
 function expandFont(tokens: string[]): Record<string, string> | null {
 	if (tokens.length === 1 && SYSTEM_FONTS.has(toASCIILowercase(tokens[0]))) {
 		return null;
@@ -2387,7 +2242,7 @@ function expandFont(tokens: string[]): Record<string, string> | null {
 	for (; i < tokens.length; i++) {
 		const token = tokens[i];
 		const lower = toASCIILowercase(token);
-		const size = token.split("/")[0];
+		const size = splitSlashGroups(token)[0];
 		if (size !== "" && matchesProperty("font-size", size)) {
 			break;
 		}
@@ -2396,9 +2251,7 @@ function expandFont(tokens: string[]): Record<string, string> | null {
 		}
 		if (lower === "normal") {
 			set.add(`normal${set.size}`);
-		} else if (
-			lower === "oblique" && /deg|rad|turn/i.test(tokens[i + 1] ?? "")
-		) {
+		} else if (lower === "oblique" && isAngle(tokens[i + 1] ?? "")) {
 			out["font-style"] = `oblique ${tokens[++i]}`;
 			set.add("font-style");
 		} else if (!set.has("font-style") && matchesProperty("font-style", token)) {
@@ -2424,14 +2277,14 @@ function expandFont(tokens: string[]): Record<string, string> | null {
 	if (i >= tokens.length) {
 		return null;
 	}
-	// The size, and a line height after a slash, whether spaced or not.
-	const rest = tokens.slice(i).join(" ");
-	const match = /^([^\s/]+)\s*(?:\/\s*([^\s]+))?\s+(.+)$/.exec(rest);
-	if (match === null) {
-		return null;
-	}
-	const [, size, lineHeight, family] = match;
+	// The family follows the size, or a line height after a slash.
+	const groups = splitSlashGroups(tokens.slice(i).join(" "));
+	const words = splitComponents(groups[groups.length - 1]);
+	const size = groups.length === 1 ? words.shift() ?? "" : groups[0];
+	const lineHeight = groups.length === 1 ? undefined : words.shift();
+	const family = words.join(" ");
 	if (
+		groups.length > 2 ||
 		!matchesProperty("font-size", size) ||
 		(lineHeight !== undefined && !matchesProperty("line-height", lineHeight)) ||
 		!matchesProperty("font-family", family)
@@ -3017,9 +2870,7 @@ export function parseEdgeLengths(
  * `first baseline` name center and baseline.
  */
 export function parseAlignmentKeyword(value: string): string {
-	const tokens = toASCIILowercase(value.trim())
-		.split(WHITESPACE_RUN)
-		.filter(Boolean);
+	const tokens = splitComponents(toASCIILowercase(value));
 	while (tokens.length > 1 && ALIGNMENT_QUALIFIERS.has(tokens[0])) {
 		tokens.shift();
 	}
@@ -3030,7 +2881,7 @@ export function parseGridAutoFlow(value: string): {
 	column: boolean;
 	dense: boolean;
 } {
-	const tokens = toASCIILowercase(value).split(WHITESPACE_RUN);
+	const tokens = splitComponents(toASCIILowercase(value));
 	return {column: tokens.includes("column"), dense: tokens.includes("dense")};
 }
 
@@ -3060,7 +2911,7 @@ export function parseTextDecorationLine(value: string): {
 	overline: boolean;
 	lineThrough: boolean;
 } {
-	const tokens = new Set(toASCIILowercase(value).split(WHITESPACE_RUN));
+	const tokens = new Set(splitComponents(toASCIILowercase(value)));
 	return {
 		underline: tokens.has("underline"),
 		overline: tokens.has("overline"),
@@ -3104,14 +2955,19 @@ export function getFieldShade(
 	return toCellColor((red << 16) | (green << 8) | blue);
 }
 
+const HIGHLIGHT_COLORS = new Set([
+	"highlight",
+	"highlighttext",
+	"selecteditem",
+	"selecteditemtext",
+]);
+
 /**
  * Highlight, HighlightText, SelectedItem and SelectedItemText. On a
  * terminal the pair means SGR inverse.
  */
 export function isHighlightColor(value: string): boolean {
-	return /^(?:highlight|selecteditem)(?:text)?$/.test(
-		toASCIILowercase(value.trim()),
-	);
+	return HIGHLIGHT_COLORS.has(toASCIILowercase(value.trim()));
 }
 
 /** The edges a box has, in cells, and the sizes it declares. */
@@ -3152,6 +3008,14 @@ export function parseBorderWidthValue(
 // The longest generated content text, as var() substitution is held.
 const MAX_CONTENT_LENGTH = 64 * 1024;
 
+/** What text-overflow draws for each of its values. */
+export function getOverflowMarks(value: string): string[] {
+	return (getCSSValueChildren(value) ?? []).map((node) =>
+		node.type === "String"
+			? node.value ?? ""
+			: getKeyword(node) === "ellipsis" ? "…" : "");
+}
+
 /**
  * width / height, counting cells on both axes. `aspect-ratio: 1` on a box
  * 10 cells wide makes it 10 rows tall. Undefined leaves the box to size
@@ -3161,7 +3025,7 @@ export function parseAspectRatio(value: string): number | undefined {
 	if (!value || value.includes("auto")) {
 		return undefined;
 	}
-	const parts = value.split("/");
+	const parts = splitSlashGroups(value);
 	if (parts.length > 2) {
 		return undefined;
 	}
@@ -3286,9 +3150,7 @@ function rewriteNodes(
 			const from = node.loc!.start.offset;
 			const to = node.loc!.end.offset;
 			out += value.slice(at, from);
-			out +=
-				rewrite(node, write) ??
-				writeRange(node.children?.toArray() ?? [], from, to);
+			out += rewrite(node, write) ?? writeRange(getChildren(node), from, to);
 			at = to;
 		}
 		return out + value.slice(at, end);
@@ -3385,7 +3247,7 @@ function isValidByGrammar(
 	if (!text || CSS_WIDE_KEYWORDS.has(toASCIILowercase(text))) {
 		return true;
 	}
-	if (SUBSTITUTION_FUNCTION.test(text)) {
+	if (holdsVariables(text)) {
 		return true;
 	}
 	if (property === "appearance" && !atRule) {
@@ -3427,61 +3289,40 @@ export function withMarkerSeparator(marker: string): string {
 	return marker ? `${marker} ` : "";
 }
 
-// A content value is a SEQUENCE of components (strings and functions).
-// Stripping quotes only when the whole value was one quoted string left
-// `"` in the rendered marker.
-// A function's text goes through `evaluate`, which answers what it stands
-// for, or null to keep it as written.
-export function unquoteContent(
+/**
+ * The text of a content value: its strings, and what `evaluate` gives for
+ * each function, from the first node of each argument. A function it gives
+ * null for stays as written.
+ */
+export function getContentText(
 	content: string,
-	evaluate?: (name: string, args: string) => string | null,
+	evaluate?: (name: string, args: CSSTree.ValueNode[]) => string | null,
 ): string {
+	const nodes = getCSSValueChildren(content);
+	if (nodes === null) {
+		return content;
+	}
 	let out = "";
-	let index = 0;
-
-	while (index < content.length) {
-		const char = content[index];
-
-		if (char === '"' || char === "'") {
-			// A quote or backslash inside the string is preceded by a
-			// backslash, which is spelling, not content.
-			let close = index + 1;
-			for (; close < content.length && content[close] !== char; close++) {
-				if (content[close] === "\\") {
-					close++;
-				}
-			}
-			out += content.slice(index + 1, close).replace(/\\(.)/g, "$1");
-			index = close + 1;
-		} else if (/\s/.test(char)) {
-			// Whitespace between components is not rendered.
-			index++;
-		} else {
-			// A function or keyword: copy it verbatim, parens and all.
-			let depth = 0;
-			let end = index;
-			for (; end < content.length; end++) {
-				const c = content[end];
-				if (c === "(") {
-					depth++;
-				} else if (c === ")") {
-					depth--;
-				} else if (depth === 0 && /\s/.test(c)) {
-					break;
-				}
-			}
-			const token = content.slice(index, end);
-			const call = /^([\w-]+)\(([\s\S]*)\)$/.exec(token);
-			out += (call && evaluate?.(toASCIILowercase(call[1]), call[2])) ?? token;
-			index = end;
+	for (const node of nodes) {
+		// What follows a slash is read aloud and not drawn (css-content-3 §1.2).
+		if (node.type === "Operator" && node.value === "/") {
+			break;
 		}
+		out += node.type === "String"
+			? node.value
+			: (node.type === "Function"
+				? evaluate?.(
+					getFunctionName(node),
+					splitNodesAtCommas(getChildren(node))
+						.map((group) => group[0]),
+				)
+				: null) ?? getNodesText(content, [node]);
 		// attr() and counters() repeat what a page gives them, so the text
 		// stops where var() substitution does.
 		if (out.length > MAX_CONTENT_LENGTH) {
 			return out.slice(0, MAX_CONTENT_LENGTH);
 		}
 	}
-
 	return out;
 }
 
@@ -3523,16 +3364,26 @@ const VERBATIM_PROPERTIES = new Set([
 // One bare identifier computes case-folded.
 const IDENTIFIER_VALUE = /^[a-zA-Z][a-zA-Z0-9-]*$/;
 
-const SRGB_COLOR = /^(?:#|(?:rgba?|hsla?|hwb)\()/i;
+const SRGB_FUNCTIONS = new Set(["rgb", "rgba", "hsl", "hsla", "hwb"]);
 
-const OK_LIGHTNESS = /^(okl(?:ab|ch)\(\s*)([+-]?(?:\d+\.?\d*|\.\d+))%/i;
+function isSRGBColor(value: string): boolean {
+	const node = getSingleValueNode(value);
+	return node?.type === "Hash" ||
+		(node !== undefined && SRGB_FUNCTIONS.has(getFunctionName(node)));
+}
 
 // An oklab() or oklch() lightness as a number, as both values of a color
 // serialize it (css-color-4 §15.2).
 function serializeOkLightness(value: string): string {
-	return value.replace(OK_LIGHTNESS, (_whole, head: string, percent: string) =>
-		`${toASCIILowercase(head)}${serializeCSSNumber(String(Number(percent) / 100))}`,
-	);
+	return rewriteNodes(value, (node) => {
+		const [lightness] = getChildren(node);
+		return ["oklab", "oklch"].includes(getFunctionName(node)) &&
+			lightness?.type === "Percentage"
+			? `${getFunctionName(node)}(${
+				serializeCSSNumber(String(Number(lightness.value) / 100))
+			}${value.slice(lightness.loc!.end.offset, node.loc!.end.offset)}`
+			: null;
+	});
 }
 
 // css-color-4 §15.1: a declared sRGB color serializes as rgb() or rgba(),
@@ -3543,7 +3394,7 @@ function canonicalizeColor(value: string): string {
 	}
 	// Validity is judged on what this returns, so a color the grammar
 	// rejects as written, such as `rgb(0, 100%, 100%)`, stays as written.
-	if (SRGB_COLOR.test(value) && isValidDeclaration("color", value)) {
+	if (isSRGBColor(value) && isValidDeclaration("color", value)) {
 		return serializeCSSColor(value) ?? value;
 	}
 	return serializeOkLightness(value);
@@ -3583,7 +3434,7 @@ export function collapseRadius(property: string, value: string): string {
 	if (!RADIUS_LONGHANDS.has(property)) {
 		return value;
 	}
-	const parts = value.split(WHITESPACE_RUN).filter(Boolean);
+	const parts = splitComponents(value);
 	return parts.length === 2 && parts[0] === parts[1] ? parts[0] : value;
 }
 
@@ -3637,10 +3488,7 @@ function normalizeValue(property: string, declared: string): string {
 		return splitCommaList(value).map(computePositionOffset).join(", ");
 	}
 	if (LENGTH_PROPERTIES.has(property)) {
-		const lengths = value
-			.split(WHITESPACE_RUN)
-			.map(getComputedNumber)
-			.join(" ");
+		const lengths = splitComponents(value).map(getComputedNumber).join(" ");
 		return collapseRadius(property, lengths);
 	}
 	return IDENTIFIER_VALUE.test(value) ? toASCIILowercase(value) : value;
@@ -3720,7 +3568,7 @@ function resolveLightDarkOnce(value: string, dark: boolean): string {
 		if (getFunctionName(node) !== "light-dark") {
 			return null;
 		}
-		const args = splitNodesAtCommas(node.children?.toArray() ?? []);
+		const args = splitNodesAtCommas(getChildren(node));
 		return args.length === 2 ? write(args[dark ? 1 : 0]) : null;
 	});
 }
@@ -3836,7 +3684,7 @@ function getValueParts(value: string, percent: boolean): ValuePart[] {
 					end = node.loc!.end.offset;
 				}
 			} else if (node.type === "Function" || node.type === "Parentheses") {
-				visit(node.children?.toArray() ?? []);
+				visit(getChildren(node));
 			}
 		}
 	};
@@ -4133,7 +3981,73 @@ export function supportsDeclaration(name: string, value: string): boolean {
 
 /** Whether a value has var() or env() to replace before its grammar reads it. */
 export function holdsVariables(value: string): boolean {
-	return value.includes("var(") || value.includes("env(");
+	return getVariableReferences(value) !== null;
+}
+
+const VARIABLE_FUNCTION = /(?:var|env)\(/i;
+
+/** One var() or env() in a value, with the text it is written with. */
+export interface VariableReference {
+	start: number;
+	end: number;
+	environment: boolean;
+	name: string;
+	fallback: string | null;
+}
+
+/**
+ * The references of a value, but not the ones in another's fallback. Null
+ * when it has none.
+ */
+export function getVariableReferences(
+	value: string,
+): VariableReference[] | null {
+	// Most values have none, and are not worth reading token by token.
+	if (!value.includes("(") || !VARIABLE_FUNCTION.test(value)) {
+		return null;
+	}
+	const references: VariableReference[] = [];
+	let depth = 0;
+	let start = 0;
+	let from = 0;
+	let comma = -1;
+	const add = (to: number, end: number): void => {
+		references.push({
+			start,
+			end,
+			environment: toASCIILowercase(value.slice(start, from)) === "env(",
+			name: value.slice(from, comma === -1 ? to : comma).trim(),
+			fallback: comma === -1 ? null : value.slice(comma + 1, to).trim(),
+		});
+	};
+	const {Comma, Function, LeftParenthesis, RightParenthesis} =
+		CSSTree.tokenTypes;
+	CSSTree.tokenize(value, (type, tokenStart, tokenEnd) => {
+		if (depth === 0) {
+			const name = type === Function
+				? toASCIILowercase(value.slice(tokenStart, tokenEnd))
+				: "";
+			if (name === "var(" || name === "env(") {
+				depth = 1;
+				start = tokenStart;
+				from = tokenEnd;
+				comma = -1;
+			}
+		} else if (type === Function || type === LeftParenthesis) {
+			depth++;
+		} else if (type === RightParenthesis) {
+			depth--;
+			if (depth === 0) {
+				add(tokenStart, tokenEnd);
+			}
+		} else if (type === Comma && depth === 1 && comma === -1) {
+			comma = tokenStart;
+		}
+	});
+	if (depth > 0) {
+		add(value.length, value.length);
+	}
+	return references.length > 0 ? references : null;
 }
 
 // A shorthand whose value holds var() cannot be split until its variables
@@ -4227,9 +4141,7 @@ function readShorthandValue(
 }
 
 function getRadiusAxes(value: string): [string, string] {
-	const [horizontal, vertical = horizontal] = value
-		.split(WHITESPACE_RUN)
-		.filter(Boolean);
+	const [horizontal, vertical = horizontal] = splitComponents(value);
 	return [horizontal ?? "0px", vertical ?? "0px"];
 }
 
@@ -4583,70 +4495,79 @@ export interface CSSDeclaration {
 
 export function parseDeclarationText(text: string): CSSDeclaration[] {
 	const declarations: CSSDeclaration[] = [];
+	const {AtKeyword, Colon, Comment, Ident, RightCurlyBracket, WhiteSpace} =
+		CSSTree.tokenTypes;
 	let depth = 0;
 	let start = 0;
-	const push = (end: number): void => {
-		const source = text.slice(start, end);
-		start = end + 1;
-		const colon = source.indexOf(":");
-		if (colon === -1) {
-			return;
-		}
-		const name = parsePropertyName(source.slice(0, colon));
-		if (!name) {
-			return;
-		}
-		let value = serializeCSSValue(source.slice(colon + 1), name);
-		let important = false;
-		// `!` and `important` are two tokens, and whitespace or a comment may
-		// come between them.
-		const bang = /!\s*important\s*$/i.exec(value);
-		if (bang) {
-			important = true;
-			value = value.slice(0, bang.index).trim();
-		}
-		if (!value) {
+	let colon = -1;
+	// The declaration's first token, and where a trailing `!` and `important`
+	// are, which white space or a comment may come between.
+	let first = -1;
+	let bang = -1;
+	let important = false;
+	const push = (end: number, next: number): void => {
+		const name = colon === -1
+			? ""
+			: parsePropertyName(text.slice(start, colon));
+		if (name !== "") {
+			const value = serializeCSSValue(
+				text.slice(colon + 1, important ? bang : end),
+				name,
+			);
 			// A custom property may be empty (css-variables-1 §2), which is
 			// not the guaranteed-invalid value, so it is held as a space.
-			if (!name.startsWith("--")) {
-				return;
+			if (value !== "" || name.startsWith("--")) {
+				declarations.push({
+					name,
+					value: value || EMPTY_CUSTOM_VALUE,
+					important,
+				});
 			}
-			value = EMPTY_CUSTOM_VALUE;
 		}
-		declarations.push({name, value, important});
+		start = next;
+		colon = first = bang = -1;
+		important = false;
 	};
-	for (let i = 0; i < text.length; i++) {
-		const character = text[i];
-		if (character === "\\") {
-			i++;
-		} else if (character === "/" && text[i + 1] === "*") {
-			const end = text.indexOf("*/", i + 2);
-			i = end === -1 ? text.length : end + 1;
-		} else if (character === '"' || character === "'") {
-			for (i++; i < text.length && text[i] !== character; i++) {
-				if (text[i] === "\\") {
-					i++;
-				}
-			}
-		} else if (character === "(" || character === "[" || character === "{") {
-			depth++;
-		} else if (character === ")" || character === "]" || character === "}") {
-			depth--;
-			// An at-rule ends with its block, and what follows it starts a
-			// declaration of its own. A nested style rule is a bad
-			// declaration, which runs on to the next `;` (css-syntax-3 §5.4.4).
-			if (
-				character === "}" &&
-				depth === 0 &&
-				text.slice(start, i).trimStart().startsWith("@")
-			) {
-				start = i + 1;
-			}
-		} else if (character === ";" && depth <= 0) {
-			push(i);
+	CSSTree.tokenize(text, (type, from, to) => {
+		depth += getNesting(type);
+		if (type === WhiteSpace || type === Comment) {
+			return;
 		}
-	}
-	push(text.length);
+		if (depth <= 0 && text[from] === ";" && to === from + 1) {
+			push(from, to);
+			return;
+		}
+		// An at-rule ends with its block, and what follows it starts a
+		// declaration of its own. A nested style rule is a bad declaration,
+		// which runs on to the next `;` (css-syntax-3 §5.4.4).
+		if (type === RightCurlyBracket && depth === 0 && first === AtKeyword) {
+			colon = -1;
+			push(to, to);
+			return;
+		}
+		if (first === -1) {
+			first = type;
+			start = from;
+		}
+		if (type === Colon && colon === -1) {
+			colon = from;
+		}
+		if (text[from] === "!" && to === from + 1) {
+			bang = from;
+			important = false;
+		} else if (
+			type === Ident &&
+			bang !== -1 &&
+			!important &&
+			toASCIILowercase(text.slice(from, to)) === "important"
+		) {
+			important = true;
+		} else {
+			bang = -1;
+			important = false;
+		}
+	});
+	push(text.length, text.length);
 	return declarations;
 }
 
@@ -4691,133 +4612,7 @@ export function serializePropertyName(property: string): string {
 		: property;
 }
 
-// A comment can appear anywhere whitespace can, so it becomes a space.
-// Media text is sliced by hand here, and a comment left in would be
-// carried into a feature's parentheses and unbalance them.
-export function stripCSSComments(text: string): string {
-	if (!text.includes("/*")) {
-		return text;
-	}
-	let out = "";
-	let quote = "";
-	let start = 0;
-	for (let index = 0; index < text.length; index++) {
-		const character = text[index];
-		if (quote) {
-			if (character === quote) {
-				quote = "";
-			}
-			continue;
-		}
-		if (character === '"' || character === "'") {
-			quote = character;
-			continue;
-		}
-		if (character !== "/" || text[index + 1] !== "*") {
-			continue;
-		}
-		out += `${text.slice(start, index)} `;
-		const close = text.indexOf("*/", index + 2);
-		if (close === -1) {
-			return out;
-		}
-		index = close + 1;
-		start = index + 1;
-	}
-	return out + text.slice(start);
-}
-
-function splitMediaConditions(text: string): string[] {
-	const parts: string[] = [];
-	let depth = 0;
-	let start = 0;
-	for (let index = 0; index < text.length; index++) {
-		const character = text[index];
-		if (character === "(") {
-			depth++;
-		} else if (character === ")") {
-			depth--;
-		} else if (depth === 0 && WHITESPACE.has(character)) {
-			const joiner = /^\s+and\s+/i.exec(text.slice(index));
-			if (!joiner) {
-				continue;
-			}
-			parts.push(text.slice(start, index));
-			index += joiner[0].length - 1;
-			start = index + 1;
-		}
-	}
-	parts.push(text.slice(start));
-	return parts.map((part) => part.trim()).filter(Boolean);
-}
-
-const RATIO_FEATURE = /^(?:min-|max-)?(?:device-)?aspect-ratio$/;
-
-const RESOLUTION_FEATURE = /^(?:min-|max-)?resolution$/;
-
-// A custom feature name keeps its case. A ratio is written with spaces
-// around its slash, and a resolution's calc() as the dppx it sums to.
-function serializeMediaFeature(feature: string): string {
-	const body = feature.slice(1, -1).trim();
-	const colon = body.indexOf(":");
-	if (colon === -1) {
-		return `(${toASCIILowercase(body)})`;
-	}
-	const written = body.slice(0, colon).trim();
-	const name = written.startsWith("--") ? written : toASCIILowercase(written);
-	let value = serializeCSSValue(body.slice(colon + 1));
-	if (RATIO_FEATURE.test(name)) {
-		value = value.replace(/\s*\/\s*/, " / ");
-	} else if (RESOLUTION_FEATURE.test(name)) {
-		value = serializeResolutionCalc(value);
-	}
-	return `(${name}: ${value})`;
-}
-
-// A calc() of resolutions as one, in dppx.
-function serializeResolutionCalc(value: string): string {
-	const node = getSingleValueNode(value);
-	const math = node?.type === "Function" ? readMath(node) : null;
-	return math === null || math.type.unit !== "dppx"
-		? value
-		: `calc(${serializeMath(reduceMath(math.expression, null))})`;
-}
-
-// For text css-tree rejects. It passes through as authored, case-folded,
-// so a list keeps carrying queries this engine cannot evaluate.
-function serializeMediaQueryText(text: string): string {
-	const parts = splitMediaConditions(text);
-	if (parts.length === 0) {
-		return "";
-	}
-	let head = parts[0];
-	let modifier = "";
-	const prefixed = /^(not|only)\s+([^]*)$/i.exec(head);
-	if (prefixed) {
-		modifier = `${toASCIILowercase(prefixed[1])} `;
-		head = prefixed[2].trim();
-	}
-	const conditions = parts
-		.slice(1)
-		.map((part) =>
-			part.startsWith("(")
-				? serializeMediaFeature(part)
-				: toASCIILowercase(part),
-		);
-	if (head.startsWith("(")) {
-		return (
-			modifier + [serializeMediaFeature(head), ...conditions].join(" and ")
-		);
-	}
-	const type = toASCIILowercase(head);
-	if (type === "all" && !modifier && conditions.length > 0) {
-		return conditions.join(" and ");
-	}
-	return modifier + [type, ...conditions].join(" and ");
-}
-
-// One parse per spelling, with positions. Serialization slices the
-// authored text at them.
+// One parse per spelling.
 const mediaQueryNodes = new Map<string, CSSTree.MediaQueryNode[] | null>();
 
 export function parseMediaQueryList(
@@ -4842,210 +4637,144 @@ export function parseMediaQueryList(
 	return queries;
 }
 
+/** Whether the text is a media query with no media type. */
+export function isMediaCondition(text: string): boolean {
+	const queries = parseMediaQueryList(text);
+	return queries?.length === 1 && !queries[0].mediaType;
+}
+
 export function getMediaConditionParts(
 	condition: CSSTree.MediaConditionNode | null | undefined,
 ): CSSTree.MediaConditionNode[] {
 	return condition?.children ? condition.children.toArray() : [];
 }
 
-// The spelling CSSOM writes: names case-folded, and the media type
-// dropped where it says nothing (`all and (color)` is `(color)`).
-// Structure comes from the parsed nodes. Each condition's TEXT is still
-// sliced from the authored source, and text css-tree rejects uses the
-// splitter above.
-export function serializeMediaQuery(query: string): string {
-	const text = stripCSSComments(String(query ?? "")).trim();
-	if (!text) {
-		return "";
-	}
-	if (text.includes("\\")) {
-		return serializeMediaQueryText(text);
-	}
-	const queries = parseMediaQueryList(text);
-	if (!queries || queries.length !== 1) {
-		return serializeMediaQueryText(text);
-	}
-	const parsed = queries[0];
-	let modifier = parsed.modifier ? `${toASCIILowercase(parsed.modifier)} ` : "";
-	const type = parsed.mediaType ? toASCIILowercase(parsed.mediaType) : null;
-	// css-tree tolerates shapes the splitter treats as opaque text (a
-	// missing `and`, a dangling word), so the source is re-walked alongside
-	// the nodes, and a query whose parts are not separated by ` and ` keeps
-	// the splitter's result.
-	let cursor = 0;
-	if (parsed.modifier) {
-		const head = /^(?:not|only)\s+/i.exec(text);
-		if (!head) {
-			return serializeMediaQueryText(text);
-		}
-		cursor = head[0].length;
-	}
-	if (parsed.mediaType) {
-		if (!text.startsWith(parsed.mediaType, cursor)) {
-			return serializeMediaQueryText(text);
-		}
-		cursor += parsed.mediaType.length;
-	}
-	const conditions: string[] = [];
-	// What may appear at the cursor: the first part, the joiner a feature
-	// expects, or the feature a joiner or bare `not` requires.
-	let expected: "first" | "feature" | "joiner" = "first";
-	for (const part of getMediaConditionParts(parsed.condition)) {
-		if (!part.loc) {
-			return serializeMediaQueryText(text);
-		}
-		const gap = text.slice(cursor, part.loc.start.offset);
-		cursor = part.loc.end.offset;
-		if (part.type === "Identifier") {
-			const word = toASCIILowercase(part.name ?? "");
-			// A leading `not` is the query's modifier, as the splitter treated
-			// it. `and` joins. Any other bare word is a shape the splitter
-			// divides differently.
-			if (word === "not" && expected === "first" && !modifier && !type) {
-				if (gap !== "") {
-					return serializeMediaQueryText(text);
-				}
-				modifier = "not ";
-			} else if (word === "and" && expected === "joiner") {
-				if (!/^\s+$/.test(gap)) {
-					return serializeMediaQueryText(text);
-				}
-			} else {
-				return serializeMediaQueryText(text);
-			}
-			expected = "feature";
-			continue;
-		}
-		const wellGapped = expected === "joiner"
-			? false
-			: expected === "feature"
-					? /^\s+$/.test(gap)
-					: type !== null ? /^\s+and\s+$/i.test(gap) : gap === "";
-		if (!wellGapped) {
-			return serializeMediaQueryText(text);
-		}
-		if (
-			part.type !== "Feature" &&
-			part.type !== "FeatureRange" &&
-			part.type !== "GeneralEnclosed" &&
-			part.type !== "Condition"
-		) {
-			return serializeMediaQueryText(text);
-		}
-		const slice = text.slice(part.loc.start.offset, part.loc.end.offset);
-		// A part that opens with anything but a parenthesis (`not(color)`
-		// parses as an enclosed function) is one the splitter treated as text.
-		if (part.type !== "Condition" && !slice.startsWith("(")) {
-			return serializeMediaQueryText(text);
-		}
-		conditions.push(
-			serializeMediaFeature(part.type === "Condition" ? `(${slice})` : slice),
-		);
-		expected = "joiner";
-	}
-	if (expected === "feature" || cursor < text.length) {
-		return serializeMediaQueryText(text);
-	}
-	if (type === null) {
-		return modifier + conditions.join(" and ");
-	}
-	if (type === "all" && !modifier && conditions.length > 0) {
-		return conditions.join(" and ");
-	}
-	return modifier + [type, ...conditions].join(" and ");
-}
-
-export function splitMediaQueryList(text: string): string[] {
-	const queries: string[] = [];
-	let depth = 0;
-	let start = 0;
-	for (let index = 0; index < text.length; index++) {
-		const character = text[index];
-		if (character === "(") {
-			depth++;
-		} else if (character === ")") {
-			// A `)` that closes nothing is a token of its own (css-syntax-3
-			// §5.4.7), which leaves the commas after it at the top level.
-			depth = Math.max(0, depth - 1);
-		} else if (character === "," && depth === 0) {
-			queries.push(text.slice(start, index));
-			start = index + 1;
-		}
-	}
-	queries.push(text.slice(start));
-	return queries;
-}
-
 const RESERVED_MEDIA_TYPES = new Set(["only", "not", "and", "or", "layer"]);
 
-// A query as its own list parses it: its open blocks close at its end,
-// and one that is not a media query becomes `not all` (mediaqueries-4
-// §3.2).
-export function readMediaQuery(piece: string): string {
-	let depth = 0;
-	for (let index = 0; index < piece.length; index++) {
-		const character = piece[index];
-		if (character === "\\") {
-			index++;
-		} else if (character === "(") {
-			depth++;
-		} else if (character === ")") {
-			depth = Math.max(0, depth - 1);
-		}
+/**
+ * The queries of a list, each as CSSOM writes it. One that is not a media
+ * query is `not all` (mediaqueries-4 §3.2).
+ */
+export function readMediaQueries(text: string): string[] {
+	return serializeCSSValue(text) === ""
+		? []
+		: splitTopLevel(text, ",").map(serializeMediaQuery);
+}
+
+// Names are case-folded, and `all` is left out where it says nothing.
+function serializeMediaQuery(text: string): string {
+	const queries = parseMediaQueryList(closeBlocks(text));
+	if (queries?.length !== 1) {
+		return "not all";
 	}
-	const closed = piece.trim() + ")".repeat(depth);
-	// css-tree reads no escapes, so a query holding one keeps its text.
-	if (closed.includes("\\")) {
-		return serializeMediaQuery(closed) || "not all";
-	}
-	const queries = closed === "" ? null : parseMediaQueryList(closed);
-	const query = queries?.length === 1 ? queries[0] : null;
+	const {mediaType, modifier, condition} = queries[0];
+	const type = mediaType ? toASCIILowercase(mediaType) : "";
+	const written = condition ? serializeMediaCondition(text, condition) : "";
 	if (
-		query === null ||
-		RESERVED_MEDIA_TYPES.has(toASCIILowercase(query.mediaType ?? "")) ||
-		!isWellFormedCondition(query.condition ?? null)
+		written === null ||
+		RESERVED_MEDIA_TYPES.has(type) ||
+		(type === "" && written === "") ||
+		// A type is followed by a condition without `or`.
+		(type !== "" && getMediaConditionParts(condition).some((part) =>
+			getMediaKeyword(part) === "or"))
 	) {
 		return "not all";
 	}
-	return serializeMediaQuery(closed) || "not all";
+	if (type === "" || (type === "all" && !modifier && written !== "")) {
+		return written;
+	}
+	const head = `${modifier ? `${toASCIILowercase(modifier)} ` : ""}${type}`;
+	return written === "" ? head : `${head} and ${written}`;
 }
 
-// Joiners sit between conditions, and `not` before one.
-function isWellFormedCondition(
-	condition: CSSTree.MediaConditionNode | null,
-): boolean {
-	if (condition === null) {
-		return true;
-	}
-	const parts = getMediaConditionParts(condition);
-	let expectOperand = true;
-	for (const part of parts) {
-		if (part.type === "Identifier") {
-			const word = toASCIILowercase(part.name ?? "");
-			if (word === "not" && expectOperand) {
-				continue;
-			}
-			if ((word === "and" || word === "or") && !expectOperand) {
-				expectOperand = true;
-				continue;
-			}
-			return false;
-		}
-		if (part.type === "Condition" && !isWellFormedCondition(part)) {
-			return false;
-		}
-		expectOperand = false;
-	}
-	return !expectOperand;
+// A block left open closes at the end of its query.
+function closeBlocks(text: string): string {
+	let depth = 0;
+	CSSTree.tokenize(text, (type) => {
+		depth = Math.max(0, depth + getNesting(type));
+	});
+	return text + ")".repeat(depth);
 }
 
-/** A media query list as CSSOM serializes it: each query canonical. */
-export function serializeMediaQueryList(text: string): string {
-	const stripped = stripCSSComments(String(text ?? ""));
-	if (stripped.trim() === "") {
-		return "";
+function getMediaKeyword(part: CSSTree.MediaConditionNode): string {
+	return part.type === "Identifier" ? toASCIILowercase(part.name ?? "") : "";
+}
+
+// Null for a condition the grammar rejects: `not` stands before one operand,
+// and one kind of joiner between them (mediaqueries-4 §3).
+function serializeMediaCondition(
+	text: string,
+	condition: CSSTree.MediaConditionNode,
+): string | null {
+	const written: string[] = [];
+	let joiner = "";
+	let negated = false;
+	let expectsOperand = true;
+	for (const part of getMediaConditionParts(condition)) {
+		const keyword = getMediaKeyword(part);
+		if (keyword === "not") {
+			if (negated || !expectsOperand) {
+				return null;
+			}
+			negated = true;
+		} else if (keyword === "and" || keyword === "or") {
+			if (expectsOperand || (joiner !== "" && joiner !== keyword)) {
+				return null;
+			}
+			joiner = keyword;
+			expectsOperand = true;
+		} else {
+			const operand = expectsOperand ? serializeMediaOperand(text, part) : null;
+			if (operand === null) {
+				return null;
+			}
+			written.push(operand);
+			expectsOperand = false;
+			continue;
+		}
+		written.push(keyword);
 	}
-	return splitMediaQueryList(stripped).map(readMediaQuery).join(", ");
+	return expectsOperand ? null : written.join(" ");
+}
+
+function serializeMediaOperand(
+	text: string,
+	part: CSSTree.MediaConditionNode,
+): string | null {
+	const write = (node: CSSTree.ValueNode | null | undefined): string => {
+		if (!node) {
+			return "";
+		}
+		if (node.type === "Ratio") {
+			return `${write(node.left)} / ${node.right ? write(node.right) : "1"}`;
+		}
+		const math = node.type === "Function" ? readMath(node) : null;
+		return math?.type.unit === "dppx"
+			? `calc(${serializeMath(reduceMath(math.expression, null))})`
+			: serializeCSSValue(getNodesText(text, [node]));
+	};
+	switch (part.type) {
+		case "Condition": {
+			const inner = serializeMediaCondition(text, part);
+			return inner && `(${inner})`;
+		}
+		case "Feature": {
+			const name = part.name!.startsWith("--")
+				? part.name!
+				: toASCIILowercase(part.name!);
+			return part.value ? `(${name}: ${write(part.value)})` : `(${name})`;
+		}
+		case "FeatureRange": {
+			const {left, leftComparison, middle, rightComparison, right} = part;
+			return `(${
+				[write(left), leftComparison, write(middle), rightComparison, write(right)].filter(Boolean).join(" ")
+			})`;
+		}
+		case "GeneralEnclosed":
+			return serializeCSSValue(getNodesText(text, [part]));
+		default:
+			return null;
+	}
 }
 
 /** The page pseudo-classes a `@page` selector may name. */
@@ -5060,19 +4789,24 @@ export function serializePageSelector(selector: string): string {
 	if (!text) {
 		return "";
 	}
-	const match = /^([^\s:]*)((?::[^\s:]+)*)$/.exec(text);
-	if (!match) {
-		return "";
-	}
-	const pseudos = match[2] ? match[2].slice(1).split(":") : [];
-	for (const pseudo of pseudos) {
-		if (!PAGE_PSEUDO_CLASSES.has(toASCIILowercase(pseudo))) {
-			return "";
+	let written = "";
+	let last = -1;
+	let valid = true;
+	const {Colon, Ident} = CSSTree.tokenTypes;
+	CSSTree.tokenize(text, (type, from, to) => {
+		const word = text.slice(from, to);
+		if (type === Ident && last === -1) {
+			written = serializeCSSIdentifier(CSSTree.ident.decode(word));
+		} else if (type === Ident && last === Colon) {
+			valid &&= PAGE_PSEUDO_CLASSES.has(toASCIILowercase(word));
+			written += toASCIILowercase(word);
+		} else {
+			valid &&= type === Colon && last !== Colon;
+			written += ":";
 		}
-	}
-	const name = match[1] ? serializeCSSIdentifier(match[1]) : "";
-	return name +
-		pseudos.map((pseudo) => `:${toASCIILowercase(pseudo)}`).join("");
+		last = type;
+	});
+	return valid && last === Ident ? written : "";
 }
 
 // `from` is 0%, `to` is 100%.
@@ -5859,7 +5593,7 @@ function linearEasing(
 	node: CSSTree.ValueNode,
 ): ((input: number) => number) | null {
 	const stops: CSSTree.ValueNode[][] = [[]];
-	for (const child of node.children?.toArray() ?? []) {
+	for (const child of getChildren(node)) {
 		if (child.type === "Operator") {
 			if ((child.value ?? "").trim() !== ",") {
 				return null;
@@ -6231,7 +5965,7 @@ function parseTrackSize(node: CSSTree.ValueNode): TrackSize | null {
 }
 
 function getBracketNames(node: CSSTree.ValueNode): string[] {
-	return (node.children?.toArray() ?? [])
+	return (getChildren(node))
 		.filter((child) => child.type === "Identifier")
 		.map((child) => child.name ?? "");
 }
@@ -6317,9 +6051,7 @@ function parseTrackListValue(value: string): TrackList | null {
 }
 
 function parseTrackRepeat(node: CSSTree.ValueNode): TrackRepeat | null {
-	const args = (node.children?.toArray() ?? []).filter(
-		(child) => child.type !== "Operator",
-	);
+	const args = getChildren(node).filter((child) => child.type !== "Operator");
 	if (args.length < 2) {
 		return null;
 	}

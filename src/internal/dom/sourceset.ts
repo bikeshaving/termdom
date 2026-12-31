@@ -149,28 +149,11 @@ export function parseSourceSize(
 	sizes: string | null,
 	cascade: Cascade,
 ): number {
-	const entries = sizes === null ? [] : CSSValues.splitMediaQueryList(sizes);
+	const entries = sizes === null ? [] : CSSValues.splitCommaList(sizes);
 	for (const entry of entries.slice(0, MAX_SOURCE_SIZES)) {
-		const text = entry.trim();
-		let start = text.length;
-		if (text.endsWith(")")) {
-			for (let depth = 0; start > 0;) {
-				const char = text[--start];
-				depth += char === ")" ? 1 : char === "(" ? -1 : 0;
-				if (depth === 0) {
-					break;
-				}
-			}
-			while (start > 0 && /[\w-]/.test(text[start - 1])) {
-				start--;
-			}
-		} else {
-			while (start > 0 && !/\s/.test(text[start - 1])) {
-				start--;
-			}
-		}
-		const value = text.slice(start);
-		const condition = text.slice(0, start).trim();
+		const words = CSSValues.splitComponents(entry);
+		const value = words.pop() ?? "";
+		const condition = words.join(" ");
 		const length = value.toLowerCase() === "auto"
 			? cascade.mediaLength("100vw")
 			: cascade.mediaLength(value);
@@ -181,7 +164,7 @@ export function parseSourceSize(
 			return length;
 		}
 		if (
-			/^(?:\(|not[\s(])/i.test(condition) &&
+			CSSValues.isMediaCondition(condition) &&
 			cascade.mediaQueryMatches(condition)
 		) {
 			return length;

@@ -518,10 +518,8 @@ test("text the CSS parsers cannot judge passes through as authored", () => {
 	expect(mediaText("((min-width: 05px) or (color))")).toBe(
 		"((min-width: 5px) or (color))",
 	);
-	// Features that stand apart without `and` are opaque text, not a join.
-	expect(mediaText("(min-width: 05px) (color)")).toBe(
-		"(min-width: 5px) (color)",
-	);
+	// Features that stand apart without `and` are not a query.
+	expect(mediaText("(min-width: 05px) (color)")).toBe("not all");
 
 	// A value whose parentheses never close swallows the rest of the block.
 	sheet.replaceSync("a { color: red(; width: 10px }");

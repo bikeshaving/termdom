@@ -820,13 +820,11 @@ export class MediaList implements globalThis.MediaList {
 		if (arguments.length === 0) {
 			throw typeError("appendMedium requires a medium");
 		}
-		const text = CSSValues.stripCSSComments(String(medium));
-		if (
-			text.trim() === "" || CSSValues.splitMediaQueryList(text).length !== 1
-		) {
+		const queries = CSSValues.readMediaQueries(String(medium));
+		if (queries.length !== 1) {
 			return;
 		}
-		const query = CSSValues.readMediaQuery(text);
+		const [query] = queries;
 		const slots = _(this);
 		if (slots.media.includes(query)) {
 			return;
@@ -840,10 +838,8 @@ export class MediaList implements globalThis.MediaList {
 		if (arguments.length === 0) {
 			throw typeError("deleteMedium requires a medium");
 		}
-		const text = CSSValues.stripCSSComments(String(medium));
-		const query = CSSValues.splitMediaQueryList(text).length === 1
-			? CSSValues.readMediaQuery(text)
-			: "";
+		const queries = CSSValues.readMediaQueries(String(medium));
+		const query = queries.length === 1 ? queries[0] : "";
 		const slots = _(this);
 		const kept = slots.media.filter((entry) => entry !== query);
 		if (kept.length === slots.media.length) {
@@ -869,12 +865,7 @@ declareSealedRoot(MediaList);
 export function parseMediaText(list: MediaList, text: string): void {
 	const listSlots = _(list);
 	listSlots.media.length = 0;
-	const stripped = CSSValues.stripCSSComments(String(text ?? ""));
-	if (stripped.trim() !== "") {
-		for (const query of CSSValues.splitMediaQueryList(stripped)) {
-			listSlots.media.push(CSSValues.readMediaQuery(query));
-		}
-	}
+	listSlots.media.push(...CSSValues.readMediaQueries(String(text ?? "")));
 	syncIndexed(list);
 }
 

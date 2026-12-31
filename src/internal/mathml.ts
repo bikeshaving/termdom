@@ -1202,10 +1202,22 @@ function getTokenStyle(
 }
 
 // A length attribute's number and unit, the unit empty for a bare number.
-function matchMathLength(value: string | null): RegExpExecArray | null {
-	return value === null
+function readMathLength(
+	value: string | null,
+): {number: number; unit: string} | null {
+	const nodes = value === null
 		? null
-		: /^\s*([+-]?\d*\.?\d+)\s*([a-z%]*)\s*$/i.exec(value);
+		: CSSValues.getCSSValueChildren(value.trim());
+	if (nodes === null || nodes.length !== 1) {
+		return null;
+	}
+	const [{type, value: number, unit = ""}] = nodes;
+	return type === "Number" || type === "Dimension" || type === "Percentage"
+		? {
+			number: Number(number),
+			unit: type === "Percentage" ? "%" : toASCIILowercase(unit),
+		}
+		: null;
 }
 
 /**
@@ -1218,18 +1230,18 @@ function parseMathLength(
 	value: string | null,
 	vertical: boolean,
 ): number | null {
-	const match = matchMathLength(value);
+	const match = readMathLength(value);
 	if (!match) {
 		return null;
 	}
-	const number = Number(match[1]);
-	if (match[2] === "") {
+	const {number, unit} = match;
+	if (unit === "") {
 		return number;
 	}
-	if (!isLengthUnit(toASCIILowercase(match[2]))) {
+	if (!isLengthUnit(unit)) {
 		return null;
 	}
-	const px = resolveLength(element, number, match[2], vertical);
+	const px = resolveLength(element, number, unit, vertical);
 	const cell = getCellSize(element);
 	return px === null ? null : px / (vertical ? cell.height : cell.width);
 }
@@ -1257,16 +1269,16 @@ function getOperatorForm(
 
 // In ems, as the dictionary's eighteenths are.
 function readSpace(element: Element, name: string, fallback: number): number {
-	const match = matchMathLength(getAttributeValue(element, name));
+	const match = readMathLength(getAttributeValue(element, name));
 	if (match === null) {
 		return fallback / 18;
 	}
-	const number = Number(match[1]);
-	if (match[2] === "" || match[2].toLowerCase() === "em") {
+	const {number, unit} = match;
+	if (unit === "" || unit === "em") {
 		return number;
 	}
-	const px = isLengthUnit(toASCIILowercase(match[2]))
-		? resolveLength(element, number, match[2], false)
+	const px = isLengthUnit(unit)
+		? resolveLength(element, number, unit, false)
 		: null;
 	const font = CSSValues.getFontSize(
 		getComputedValue(element, "font-size"),
