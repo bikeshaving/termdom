@@ -9607,7 +9607,10 @@ function getURLAttribute(element: Element, attribute: string): string {
 // document's URL. Falls back to the document's URL when there is no such
 // element or its href does not parse.
 function getDocumentBaseURL(document: Document): string {
-	const fallback = _(document).extra.documentURL;
+	const {documentURL: fallback, hasBase} = _(document).extra;
+	if (!hasBase) {
+		return fallback;
+	}
 	for (const node of descendants(document)) {
 		if (getNodeType(node) !== ELEMENT_NODE) {
 			continue;
@@ -10025,6 +10028,13 @@ export class HTMLBaseElement extends HTMLElement {
 		setAttributeByName(this, "href", String(value));
 	}
 }
+
+defineSteps(HTMLBaseElement, {
+	insertionSteps(): void {
+		super.insertionSteps();
+		_(this.document).extra.hasBase = true;
+	},
+});
 
 export class HTMLBodyElement extends HTMLElement {
 	declare addEventListener: AddListener<
@@ -21810,6 +21820,8 @@ export interface DocumentExtra extends NodeExtra {
 	pendingEditingReveal: globalThis.Element | null;
 	implementation: DOMImplementation | null;
 	documentURL: string;
+	// Whether a base element was ever put in the document or in a tree of its.
+	hasBase: boolean;
 	// The fragment of documentURL that :target matches, as written and
 	// percent-decoded, or null if the URL has none. pushState() and
 	// replaceState() change documentURL but not this.
@@ -22066,6 +22078,7 @@ export class Document extends Node implements globalThis.Document {
 		const slots = _(this);
 		slots.connected = true;
 		slots.extra.documentURL = "about:blank";
+		slots.extra.hasBase = false;
 		slots.extra.mode = "no-quirks";
 		slots.extra.type = "xml";
 		slots.extra.contentType = "application/xml";

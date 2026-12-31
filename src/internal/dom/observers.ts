@@ -89,10 +89,6 @@ let mutationObserverMicrotaskQueued = false;
 
 const pendingMutationObservers = new Set<MutationObserver>();
 
-// Nodes with transient registrations, kept until their observers have been
-// notified.
-const transientNodes: Node[] = [];
-
 // slotchange is signalled here rather than fired. The spec fires it from
 // the same microtask that delivers mutation records, after them, so a
 // script observing both sees the records first.
@@ -123,32 +119,6 @@ function notifyMutationObservers(): void {
 	for (const observer of notifySet) {
 		notifyObserver(observer);
 	}
-	// The remaining nodes have transient registrations for observers that
-	// weren't notified this time. Those last until the observer is next
-	// notified. If the observer is already queued again, the node stays in this
-	// list. Otherwise it moves to the observer's own node list.
-	let write = 0;
-	for (const node of transientNodes) {
-		const list = _(node).registeredObservers;
-		if (list === null) {
-			continue;
-		}
-		let queued = false;
-		for (const registered of list) {
-			if (registered.source === null) {
-				continue;
-			}
-			if (pendingMutationObservers.has(registered.observer)) {
-				queued = true;
-			} else {
-				_(registered.observer).nodes.add(node);
-			}
-		}
-		if (queued) {
-			transientNodes[write++] = node;
-		}
-	}
-	transientNodes.length = write;
 	for (const slot of signalSet) {
 		const event = constructInternal(() =>
 			new Event("slotchange", {bubbles: true}),
@@ -161,19 +131,12 @@ function notifyObserver(observer: MutationObserver): void {
 	const observerSlots = _(observer);
 	const records = observerSlots.records;
 	observerSlots.records = [];
-	// Remove the observer's transient registrations, then forget nodes it has
-	// no other registration on.
-	const own = (entry: RegisteredObserver) => entry.observer === observer;
-	for (const node of [...observerSlots.nodes]) {
-		removeTransientObservers(node, own);
-		if (!(_(node).registeredObservers ?? []).some((registered) =>
-			registered.observer === observer,
-		)) {
-			observerSlots.nodes.delete(node);
+	const transients = observerSlots.transients;
+	if (transients !== null) {
+		observerSlots.transients = null;
+		for (const node of transients) {
+			removeTransientObservers(node, (entry) => entry.observer === observer);
 		}
-	}
-	for (const node of transientNodes) {
-		removeTransientObservers(node, own);
 	}
 	if (records.length === 0) {
 		return;
@@ -234,13 +197,7 @@ function appendTransientObserver(node: Node, source: RegisteredObserver): void {
 	}
 	list.push({observer: source.observer, options: source.options, source});
 	registeredObserverCount++;
-	// The ancestor walk adds every source of one node consecutively, so the
-	// node is already last here whenever it has more than one transient
-	// entry.
-	if (transientNodes[transientNodes.length - 1] !== node) {
-		transientNodes.push(node);
-	}
-	queueMutationObserverMicrotask();
+	(_(source.observer).transients ??= new Set()).add(node);
 }
 
 function removeTransientObservers(
@@ -361,6 +318,9 @@ export interface MutationObserverSlots {
 	// to this observer, and the cycle is collected once both sides are
 	// unreachable.
 	nodes: Set<Node>;
+	// The nodes with a transient registration, until the observer is next
+	// notified.
+	transients: Set<Node> | null;
 	records: MutationRecord[];
 }
 
@@ -373,6 +333,7 @@ export class MutationObserver implements globalThis.MutationObserver {
 		seal(this, new.target, MutationObserver);
 		const slots = _(this);
 		slots.nodes = new Set();
+		slots.transients = null;
 		slots.records = [];
 		slots.callback = callback;
 	}
@@ -385,7 +346,7 @@ export class MutationObserver implements globalThis.MutationObserver {
 			if (registered.observer !== this || registered.source !== null) {
 				continue;
 			}
-			for (const node of [...slots.nodes, ...transientNodes]) {
+			for (const node of slots.transients ?? []) {
 				removeTransientObservers(node, (entry) => entry.source === registered);
 			}
 			registered.options = normalized;
@@ -398,7 +359,7 @@ export class MutationObserver implements globalThis.MutationObserver {
 
 	disconnect(): void {
 		const slots = _(this);
-		for (const node of [...slots.nodes, ...transientNodes]) {
+		for (const node of [...slots.nodes, ...slots.transients ?? []]) {
 			const list = _(node).registeredObservers;
 			if (list === null) {
 				continue;
@@ -412,6 +373,7 @@ export class MutationObserver implements globalThis.MutationObserver {
 			}
 		}
 		slots.nodes.clear();
+		slots.transients = null;
 		slots.records.length = 0;
 	}
 
