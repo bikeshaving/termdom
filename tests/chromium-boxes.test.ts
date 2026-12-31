@@ -237,3 +237,72 @@ test("an inline's box leaves out the pieces with no area", async () => {
 		),
 	).toEqual({a: "0 1 1 1", b: "0 2 0 0"});
 });
+
+test("an absolute box takes percentages of the padding box", async () => {
+	expect(
+		await readBoxes(
+			"<div style=\"position: relative; border: solid; border-width: 0 1ch; width: 22ch; box-sizing: border-box; height: 4lh\"><div id=\"a\" style=\"position: absolute; left: 50%; width: 50%; height: 50%\">x</div></div>",
+		),
+	).toEqual({a: "11 0 10 2"});
+});
+
+test("an absolute box fits the room its one inset leaves", async () => {
+	expect(
+		await readBoxes(
+			"<div style=\"position: relative; width: 10ch; height: 2lh\"><div id=\"a\" style=\"position: absolute; left: 2ch\">abc def ghij</div></div>" +
+			"<div style=\"position: relative; width: 10ch; height: 2lh\"><div id=\"b\" style=\"position: absolute; right: 3ch\">abc def ghij</div></div>",
+		),
+	).toEqual({a: "2 0 8 2", b: "0 2 7 2"});
+});
+
+test("width keywords size an absolute box", async () => {
+	expect(
+		await readBoxes(
+			"<div style=\"position: relative; width: 10ch; height: 3lh\"><div id=\"a\" style=\"position: absolute; left: 0; right: 0; width: max-content\">abc</div><div id=\"b\" style=\"position: absolute; top: 1lh; width: min-content\">abc de</div></div>",
+		),
+	).toEqual({a: "0 0 3 1", b: "0 1 3 2"});
+});
+
+test("an out-of-flow box inside an inline-block is placed after the text before it", async () => {
+	expect(
+		await readBoxes(
+			"<div>q<span style=\"display: inline-block\">abc<span id=\"a\" style=\"position: absolute\">x</span></span></div>" +
+			"<div style=\"display: flex\">ab<div style=\"display: inline-flex; padding-left: 1ch\"><div id=\"b\" style=\"position: absolute\">x</div></div></div>" +
+			"<style>.quoted::before { content: \"zz\" }</style><div class=\"quoted\">ab<span id=\"c\" style=\"position: absolute\">x</span></div>" +
+			"<div><span style=\"padding: 0 1ch\">ab<span id=\"d\" style=\"position: absolute\">x</span></span></div>",
+		),
+	).toEqual({a: "4 0 1 1", b: "3 1 1 1", c: "4 2 1 1", d: "3 3 1 1"});
+});
+
+test("items wrap by their smallest size, not a zero basis", async () => {
+	expect(
+		await readBoxes(
+			"<div style=\"display: flex; flex-wrap: wrap; width: 20ch\"><div id=\"a\">a dozen cells</div><div id=\"b\" style=\"flex: 1\">unbreakable</div></div>",
+		),
+	).toEqual({a: "0 0 13 1", b: "0 1 20 1"});
+});
+
+test("overflowing items are justified with the gaps between them", async () => {
+	expect(
+		await readBoxes(
+			"<div style=\"margin-left: 20ch; width: 4ch\"><div style=\"display: flex; gap: 2ch; justify-content: center\"><div id=\"a\" style=\"flex: none\">abcd</div><div id=\"b\" style=\"flex: none\">abcd</div></div></div>",
+		),
+	).toEqual({a: "17 0 4 1", b: "23 0 4 1"});
+});
+
+test("percentages count as auto while a width is found", async () => {
+	expect(
+		await readBoxes(
+			"<div style=\"display: flex\"><div id=\"a\" style=\"display: grid\"><div id=\"b\" style=\"max-width: 50%\">two wordstwo</div></div></div>" +
+			"<div style=\"position: absolute\"><div id=\"c\" style=\"width: 10ch; min-width: 50%\">x</div></div>",
+		),
+	).toEqual({a: "0 0 12 2", b: "0 0 6 2", c: "0 2 10 1"});
+});
+
+test("text on either side of an out-of-flow box is two grid items", async () => {
+	expect(
+		await readBoxes(
+			"<div id=\"a\" style=\"display: grid\">two<div style=\"position: absolute\"></div>some<b id=\"b\">x</b></div>",
+		),
+	).toEqual({a: "0 0 60 3", b: "0 2 60 1"});
+});

@@ -47,6 +47,7 @@ import {
 	flowNext,
 	getDocumentRange,
 	getPseudoHost,
+	getPseudoName,
 	getScrollOffset,
 	getShadowRoot,
 	getUnlinkCount,
@@ -2536,6 +2537,7 @@ function getContainerBox(layout: Layout, container: Element): Box {
 	const opened = new Map<Box, Node[]>();
 	let run: Box | null = null;
 	box.holdsFragments = false;
+	const splitsText = hasItemChildren(getLayoutDisplay(container));
 	const flow = flowChildren(layout, container);
 	for (let index = 0; index < flow.length; index++) {
 		const child = flow[index];
@@ -2545,6 +2547,11 @@ function getContainerBox(layout: Layout, container: Element): Box {
 				// Named here so the one path that builds a box reaches them.
 				// Neither joins the run around it.
 				const own = getPrincipalBox(layout, child, box);
+				// Text on either side of one in a flex or grid container is two
+				// items.
+				if (splitsText && getLayoutDisplay(element) !== "none") {
+					run = null;
+				}
 				heads.push(child, run ?? own);
 				children.push(own);
 				continue;
@@ -4555,7 +4562,7 @@ function readRunFloatAnchor(
 			segment < end;
 			segment++
 		) {
-			if (followsFloat(element, lines, segment)) {
+			if (followsNode(element, lines, segment)) {
 				lastAnchor = {lines, float: element, line, segment};
 				return {
 					top: lines.getY(line),
@@ -4607,12 +4614,42 @@ function endsInForcedBreak(lines: Lines, line: number): boolean {
 		rest.includes("\n");
 }
 
-function followsFloat(float: Node, lines: Lines, segment: number): boolean {
-	const position = float.compareDocumentPosition(lines.getNode(segment));
-	if (position & float.DOCUMENT_POSITION_CONTAINS) {
+// Whether a piece of a line comes after a node taken out of the lines.
+function followsNode(node: Node, lines: Lines, segment: number): boolean {
+	const piece = lines.getNode(segment);
+	const position = node.compareDocumentPosition(piece);
+	if (position & node.DOCUMENT_POSITION_CONTAINS) {
 		return lines.getEdge(segment)?.side === "end";
 	}
-	return (position & float.DOCUMENT_POSITION_FOLLOWING) !== 0;
+	if (position & node.DOCUMENT_POSITION_DISCONNECTED) {
+		return followsInFlatTree(piece, node);
+	}
+	return (position & node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
+// Whether a node comes after another that shares no DOM tree with it, as
+// generated content and the content of a shadow tree do not.
+function followsInFlatTree(node: Node, other: Node): boolean {
+	const path = [other];
+	for (let up = flatParentElement(other); up; up = flatParentElement(up)) {
+		path.push(up);
+	}
+	for (let child = node; ;) {
+		const parent = flatParentElement(child);
+		if (parent === null) {
+			return false;
+		}
+		const at = path.indexOf(parent);
+		if (at > 0) {
+			const name = getPseudoName(child);
+			if (name !== null) {
+				return name === "::after";
+			}
+			const children = flatChildren(parent);
+			return children.indexOf(child) > children.indexOf(path[at - 1]);
+		}
+		child = parent;
+	}
 }
 
 setFloatAnchorReader(readRunFloatAnchor);
@@ -4985,6 +5022,7 @@ function measureAtomicInline(
 		maxWidthValue &&
 		"percentage" in maxWidthValue &&
 		!inItem &&
+		!(availableWidth === 0 && availableWidthMode === "shrink-to-fit") &&
 		Number.isFinite(availableWidth) &&
 		availableWidth < Number.MAX_SAFE_INTEGER
 	) {
@@ -5077,6 +5115,7 @@ function measureAtomicInline(
 						contentWidth,
 						breakNodes(layout, box, 0, "shrink-to-fit").maxLineWidth,
 					),
+					Math.max(0, (maxWidthCap ?? Infinity) - horizontalInset),
 				);
 			contentWidthMode = "definite";
 			inlineBlockResult = breakNodes(
@@ -5169,6 +5208,7 @@ function measureAtomicInline(
 		typeof minWidthValue === "object" &&
 		"percentage" in minWidthValue &&
 		!inItem &&
+		!(availableWidth === 0 && availableWidthMode === "shrink-to-fit") &&
 		Number.isFinite(availableWidth) &&
 		availableWidth < Number.MAX_SAFE_INTEGER
 	) {
@@ -5795,11 +5835,17 @@ function isNowrap(whiteSpace: string): boolean {
 	return whiteSpace === "nowrap" || whiteSpace === "pre";
 }
 
+// A box on a line is part of the text its parent styles.
+function getLeafWhiteSpace(leaf: Leaf): string {
+	return leaf.type === "text"
+		? getWhiteSpace(leaf.node)
+		: getTextStyle(flatParentElement(leaf.node)!).whiteSpace;
+}
+
 function hasNowrapLeaf(content: ProcessedContent): boolean {
 	const items = content.items;
 	for (let index = 0; index < items.length; index++) {
-		const leaf = items[index].leafNode;
-		if (leaf.type === "text" && isNowrap(getWhiteSpace(leaf.node))) {
+		if (isNowrap(getLeafWhiteSpace(items[index].leafNode))) {
 			return true;
 		}
 	}
@@ -5808,18 +5854,14 @@ function hasNowrapLeaf(content: ProcessedContent): boolean {
 
 // white-space applies to the text it styles, not to the line (css-text-3
 // §5.1). A nowrap span keeps its own text whole, and the text around it
-// still breaks, at the span's edges too. A box on the line is part of the
-// text its parent styles.
+// still breaks, at the span's edges too.
 function withoutBreaksInsideNowrap(
 	content: ProcessedContent,
 	breaks: BreakPoint[],
 ): BreakPoint[] {
 	const nowrapAt = new Uint8Array(content.text.length);
 	for (const {leafNode, start, end} of content.items) {
-		const whiteSpace = leafNode.type === "text"
-			? getWhiteSpace(leafNode.node)
-			: getTextStyle(flatParentElement(leafNode.node)!).whiteSpace;
-		if (isNowrap(whiteSpace)) {
+		if (isNowrap(getLeafWhiteSpace(leafNode))) {
 			nowrapAt.fill(1, start, end);
 		}
 	}
@@ -7028,8 +7070,34 @@ function getSolvingOrigin(
 		return origin;
 	}
 	const host = contextHosts.get(ownRoot);
-	const container = host === undefined ? null : getRunContainer(layout, host);
-	if (host === undefined || container === null) {
+	const hostNode = host === undefined ? undefined : layout.nodeMap.get(host);
+	if (host !== undefined && hostNode !== undefined) {
+		const hostOrigin = getSolvingOrigin(layout, hostNode, root);
+		const box = getBoxModel(host);
+		return hostOrigin === null
+			? null
+			: {
+				x: origin.x + hostOrigin.x + box.borderLeftWidth + box.paddingLeft,
+				y: origin.y + hostOrigin.y + box.borderTopWidth + box.paddingTop,
+			};
+	}
+	const content = host === undefined
+		? null
+		: getAtomicContent(layout, host, root);
+	return content === null
+		? null
+		: {x: origin.x + content.x, y: origin.y + content.y};
+}
+
+// Where the content of an atomic inline starts in the tree of `root`, and its
+// lines, where it has no tree of its own.
+function getAtomicContent(
+	layout: Layout,
+	host: Element,
+	root: LayoutNode,
+): {x: number; y: number; lines: Lines | null} | null {
+	const container = getRunContainer(layout, host);
+	if (container === null) {
 		return null;
 	}
 	const run = getEntryIn(getContainerBox(layout, container), container, host);
@@ -7038,8 +7106,8 @@ function getSolvingOrigin(
 	if (!run?.layoutNode || !lines || placed === null) {
 		return null;
 	}
-	const runOrigin = getSolvingOrigin(layout, run.layoutNode, root);
-	if (runOrigin === null) {
+	const origin = getSolvingOrigin(layout, run.layoutNode, root);
+	if (origin === null) {
 		return null;
 	}
 	const {line, segment, leaf} = placed;
@@ -7047,18 +7115,17 @@ function getSolvingOrigin(
 	return {
 		x:
 			origin.x +
-			runOrigin.x +
 			getLineStart(container, lines, line) +
 			lines.getX(segment) +
 			boxModel.borderLeftWidth +
 			boxModel.paddingLeft,
 		y:
 			origin.y +
-			runOrigin.y +
 			lines.getY(line) +
 			lines.getDY(segment) +
 			boxModel.borderTopWidth +
 			boxModel.paddingTop,
+		lines: leaf.breakResult ?? null,
 	};
 }
 
@@ -7077,6 +7144,24 @@ function getStaticPosition(
 	const container = getRunContainer(layout, element);
 	if (!container) {
 		return null;
+	}
+	const root = getLayoutRoot(containingBlock);
+	if (
+		isAtomicInline(getLayoutDisplay(container)) &&
+		!layout.nodeMap.has(container) &&
+		!layout.boxes.get(container)?.independentFormattingContext
+	) {
+		const content = getAtomicContent(layout, container, root);
+		if (content === null) {
+			return null;
+		}
+		const origin = getAbsolutePosition(layout, containingBlock, true);
+		const cursor = getCursorBefore(content.lines, container, element);
+		return {
+			left: content.x - origin.x + cursor.x,
+			top: content.y - origin.y + cursor.y,
+			across: "start",
+		};
 	}
 	const containerNode = getContainerLayoutNode(layout, container);
 	if (!containerNode) {
@@ -7121,10 +7206,7 @@ function getStaticPosition(
 	if (entry?.kind === "anonymous") {
 		const runNode = entry.layoutNode;
 		if (runNode) {
-			// A block would have started a line of its own.
-			const cursor = getDeclaredDisplay(element).startsWith("inline")
-				? getInlineCursorBefore(entry, element)
-				: {x: 0, y: getLinesBottomBefore(entry, element)};
+			const cursor = getCursorBefore(entry.fragments, container, element);
 			let left = offsetLeft + cursor.x;
 			let top = offsetTop + cursor.y;
 			for (
@@ -7292,7 +7374,7 @@ function getInlineContainingArea(
 		if (atomic) {
 			return null;
 		}
-		const cursor = getInlineCursorBefore(run!, block);
+		const cursor = getInlineCursorBefore(lines, container, block);
 		left = right = cursor.x;
 		top = cursor.y;
 		bottom = cursor.y + 1;
@@ -7377,15 +7459,14 @@ const ZERO_OFFSET = {x: 0, y: 0};
 // How far the run's line had advanced when it reached a node that
 // generates no box in it, relative to the run's box.
 function getInlineCursorBefore(
-	run: Box,
+	lines: Lines | null,
+	container: Element | null,
 	element: Element,
 ): {x: number; y: number} {
-	const lines = run.fragments;
 	if (!lines) {
 		return ZERO_OFFSET;
 	}
 	// Lines count from where floats, alignment and indent start them.
-	const container = run.parent !== null ? run.container : null;
 	let cursor = ZERO_OFFSET;
 	for (let line = 0; line < lines.count; line++) {
 		const start = getLineStart(container, lines, line);
@@ -7395,8 +7476,7 @@ function getInlineCursorBefore(
 		}
 		const end = lines.getEnd(line);
 		for (let segment = lines.getStart(line); segment < end; segment++) {
-			const position = element.compareDocumentPosition(lines.getNode(segment));
-			if (!(position & element.DOCUMENT_POSITION_PRECEDING)) {
+			if (followsNode(element, lines, segment)) {
 				return cursor;
 			}
 			cursor = {
@@ -7412,17 +7492,24 @@ function getInlineCursorBefore(
 	return cursor;
 }
 
-// Where the lines of a run that come before a node in it end.
-function getLinesBottomBefore(run: Box, element: Element): number {
-	const lines = run.fragments;
+// Where an out-of-flow box would have started among the lines that hold what
+// is before it. A block would have started a line of its own.
+function getCursorBefore(
+	lines: Lines | null,
+	container: Element,
+	element: Element,
+): {x: number; y: number} {
+	return getDeclaredDisplay(element).startsWith("inline")
+		? getInlineCursorBefore(lines, container, element)
+		: {x: 0, y: getLinesBottomBefore(lines, element)};
+}
+
+// Where the lines that come before a node end.
+function getLinesBottomBefore(lines: Lines | null, element: Element): number {
 	let bottom = 0;
 	for (let line = 0; lines !== null && line < lines.count; line++) {
 		const start = lines.getStart(line);
-		if (
-			start === lines.getEnd(line) ||
-			!(element.compareDocumentPosition(lines.getNode(start)) &
-				element.DOCUMENT_POSITION_PRECEDING)
-		) {
+		if (start === lines.getEnd(line) || followsNode(element, lines, start)) {
 			break;
 		}
 		bottom = lines.getY(line) + lines.getLineHeight(line);
@@ -8426,7 +8513,11 @@ export class Layout {
 
 			const rectTexts = getRectTexts(this, element);
 			if (rectTexts.length > 0) {
-				return unionRects(this, rectTexts.map((rectText) => rectText.rect));
+				const rects: LineRect[] = rectTexts.map((rectText) => rectText.rect);
+				if (display === "inline") {
+					rects.push(...getAtomicContentRects(this, element));
+				}
+				return unionRects(this, rects);
 			}
 			if (display === "inline") {
 				const atomic = getAtomicContentRects(this, element);
@@ -8451,7 +8542,11 @@ export class Layout {
 				const run = getBox(this, element);
 				if (run?.layoutNode) {
 					const origin = getAbsolutePosition(this, run.layoutNode);
-					const cursor = getInlineCursorBefore(run, element);
+					const cursor = getInlineCursorBefore(
+						run.fragments,
+						run.parent !== null ? run.container : null,
+						element,
+					);
 					return new this.domRect(
 						origin.x + cursor.x,
 						origin.y + cursor.y,

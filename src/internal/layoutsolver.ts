@@ -2188,11 +2188,7 @@ function layoutItemForContent(
 	const keyword =
 		!basisKeyword &&
 		Number.isNaN(childWidth.value) &&
-		applyWidthKeyword(
-			child.style.widthSizing,
-			childWidth,
-			mainIsRow ? NaN : width,
-		);
+		applyWidthKeyword(child.style.widthSizing, childWidth, width);
 	if (
 		!keyword &&
 		Number.isNaN(childWidth.value) &&
@@ -2275,11 +2271,12 @@ function collectFlexLines(
 		for (; index < inFlow.length; index++) {
 			const child = inFlow[index];
 			const childMarginMain = getAxisMargin(child, mainAxis, itemOwnerWidth);
-			const basis = boundAxisWithinMinMax(
+			const basis = clampFlexMain(
 				child,
 				mainAxis,
 				child.result.computedFlexBasis,
 				mainOwnerSize,
+				itemOwnerWidth,
 			);
 
 			const precedingGap = line.items.length > 0 ? mainGap : 0;
@@ -2403,9 +2400,13 @@ function getRowContribution(
 			);
 			width = child.result.width;
 		} else {
-			width = Number.isNaN(stated) && !minContent
-				? child.result.computedFlexBasis
-				: getMaxContentMainSize(child, "row", NaN, innerHeight);
+			width =
+				Number.isNaN(stated) &&
+				!minContent &&
+				child.style.basisSizing === "none" &&
+				child.style.widthSizing !== "fit-content"
+					? child.result.computedFlexBasis
+					: getMaxContentMainSize(child, "row", NaN, innerHeight);
 		}
 	}
 	if (!Number.isNaN(stated)) {
@@ -2590,7 +2591,7 @@ function layoutFlexbox(
 		const line = lines[lineIndex];
 		const lineGap = mainGap * Math.max(0, line.items.length - 1);
 		const mainForItems = !Number.isNaN(innerMain)
-			? Math.max(0, innerMain - lineGap)
+			? innerMain - lineGap
 			: innerMain;
 
 		resolveFlexibleLengths(
@@ -2800,7 +2801,7 @@ function layoutFlexbox(
 		}
 	}
 
-	placeOutOfFlow(node, ownerWidth, ownerHeight);
+	placeOutOfFlow(node);
 }
 
 // `position: relative` moves a box after flow placement, without moving
@@ -2816,21 +2817,17 @@ function offsetRelative(
 	}
 }
 
-function placeOutOfFlow(
-	node: LayoutNode,
-	ownerWidth: number,
-	ownerHeight: number,
-): void {
+function placeOutOfFlow(node: LayoutNode): void {
 	const absolute = getOutOfFlowDescendants(node, false);
 	for (let childIndex = 0; childIndex < absolute.length; childIndex++) {
 		const child = absolute[childIndex];
-		layoutAbsoluteChild(node, child, ownerWidth, ownerHeight);
+		layoutAbsoluteChild(node, child);
 	}
 	if (node.parent === null) {
 		const fixed = getOutOfFlowDescendants(node, true);
 		for (let childIndex = 0; childIndex < fixed.length; childIndex++) {
 			const child = fixed[childIndex];
-			layoutAbsoluteChild(node, child, ownerWidth, ownerHeight);
+			layoutAbsoluteChild(node, child);
 		}
 	}
 }
@@ -2969,14 +2966,19 @@ function clampFlexMain(
 	mainAxis: FlexDirection,
 	value: number,
 	mainOwnerSize: number,
+	ownerWidth: number,
 ): number {
 	const basis = child.result.computedFlexBasis;
 	const whole = !Number.isNaN(basis) && value < 1
 		? Math.max(value, Math.min(1, basis))
 		: value;
 	const bounded = boundAxisWithinMinMax(child, mainAxis, whole, mainOwnerSize);
-	const floor = child.result.automaticMinimumSize;
-	return !Number.isNaN(floor) ? Math.max(bounded, floor) : bounded;
+	const minimum = child.result.automaticMinimumSize;
+	return Math.max(
+		bounded,
+		getAxisPaddingAndBorder(child, mainAxis, ownerWidth),
+		Number.isNaN(minimum) ? 0 : minimum,
+	);
 }
 
 function commitFlexTargets(
@@ -3039,6 +3041,7 @@ function flexLine(
 			mainAxis,
 			flexBase,
 			mainOwnerSize,
+			ownerWidth,
 		);
 		scratch[frozen + i] = 0;
 	}
@@ -3071,6 +3074,7 @@ function flexLine(
 					mainAxis,
 					getMaxContentMainSize(items[i], mainAxis, ownerWidth, ownerHeight),
 					mainOwnerSize,
+					ownerWidth,
 				);
 				if (content > scratch[target + i]) {
 					scratch[base + i] = content;
@@ -3200,6 +3204,7 @@ function flexLine(
 				mainAxis,
 				unclamped,
 				mainOwnerSize,
+				ownerWidth,
 			);
 			scratch[target + i] = bounded;
 			violation += bounded - unclamped;
@@ -3885,8 +3890,6 @@ function getStaticRoom(
 function layoutAbsoluteChild(
 	node: LayoutNode,
 	child: LayoutNode,
-	ownerWidth: number,
-	ownerHeight: number,
 	gridArea: PaddingArea | null = null,
 ): void {
 	const area = gridArea ?? child.containingArea?.(node) ?? null;
@@ -3906,18 +3909,16 @@ function layoutAbsoluteChild(
 	const blockHeight = area
 		? area.height
 		: parentHeight - borderTop - borderBottom;
-	const basisWidth = area ? area.width : parentWidth;
-	const basisHeight = area ? area.height : parentHeight;
 
-	const left = resolveValue(child.style.position.left, basisWidth);
-	const top = resolveValue(child.style.position.top, basisHeight);
-	const right = resolveValue(child.style.position.right, basisWidth);
-	const bottom = resolveValue(child.style.position.bottom, basisHeight);
+	const left = resolveValue(child.style.position.left, blockWidth);
+	const top = resolveValue(child.style.position.top, blockHeight);
+	const right = resolveValue(child.style.position.right, blockWidth);
+	const bottom = resolveValue(child.style.position.bottom, blockHeight);
 
-	const marginLeft = resolveMargin(child.style.margin.left, basisWidth);
-	const marginTop = resolveMargin(child.style.margin.top, basisWidth);
-	const marginRight = resolveMargin(child.style.margin.right, basisWidth);
-	const marginBottom = resolveMargin(child.style.margin.bottom, basisWidth);
+	const marginLeft = resolveMargin(child.style.margin.left, blockWidth);
+	const marginTop = resolveMargin(child.style.margin.top, blockWidth);
+	const marginRight = resolveMargin(child.style.margin.right, blockWidth);
+	const marginBottom = resolveMargin(child.style.margin.bottom, blockWidth);
 
 	// Auto margins between two insets center the box in the space they
 	// leave rather than stretch it. That is what centers a modal dialog.
@@ -3933,14 +3934,23 @@ function layoutAbsoluteChild(
 	const childWidth = {value: NaN, mode: "indefinite" as AvailableSpace};
 	const childHeight = {value: NaN, mode: "indefinite" as AvailableSpace};
 
-	if (isStyleDimensionDefined(child, "row", basisWidth)) {
+	if (isStyleDimensionDefined(child, "row", blockWidth)) {
 		childWidth.value =
-			resolveValue(child.style.width, basisWidth) + marginLeft + marginRight;
+			resolveValue(child.style.width, blockWidth) + marginLeft + marginRight;
 		childWidth.mode = "definite";
+	} else if (
+		child.style.widthSizing === "min-content" ||
+		child.style.widthSizing === "max-content"
+	) {
+		applyWidthKeyword(child.style.widthSizing, childWidth, NaN);
 	} else if (shrinkAcross) {
 		childWidth.value = blockWidth - left - right;
 		childWidth.mode = "shrink-to-fit";
-	} else if (!Number.isNaN(left) && !Number.isNaN(right)) {
+	} else if (
+		!Number.isNaN(left) &&
+		!Number.isNaN(right) &&
+		child.style.widthSizing === "none"
+	) {
 		childWidth.value = blockWidth - left - right - marginLeft - marginRight;
 		childWidth.mode = "definite";
 	} else if (!Number.isNaN(blockWidth)) {
@@ -3951,13 +3961,17 @@ function layoutAbsoluteChild(
 				blockLeft,
 				blockWidth,
 			);
+		} else {
+			childWidth.value -=
+				(Number.isNaN(left) ? 0 : left) + (Number.isNaN(right) ? 0 : right);
+			childWidth.value = Math.max(0, childWidth.value);
 		}
 		childWidth.mode = "shrink-to-fit";
 	}
 
-	if (isStyleDimensionDefined(child, "column", basisHeight)) {
+	if (isStyleDimensionDefined(child, "column", blockHeight)) {
 		childHeight.value =
-			resolveValue(child.style.height, basisHeight) + marginTop + marginBottom;
+			resolveValue(child.style.height, blockHeight) + marginTop + marginBottom;
 		childHeight.mode = "definite";
 	} else if (shrinkDown) {
 		childHeight.value = blockHeight - top - bottom;
@@ -3967,14 +3981,12 @@ function layoutAbsoluteChild(
 		childHeight.mode = "definite";
 	}
 
-	layoutNode(
+	layoutWithinMax(
 		child,
-		childWidth.value,
-		childHeight.value,
-		childWidth.mode,
-		childHeight.mode,
-		ownerWidth,
-		ownerHeight,
+		childWidth,
+		childHeight,
+		blockWidth,
+		blockHeight,
 		true,
 	);
 
@@ -5226,7 +5238,7 @@ function layoutTable(
 			continue;
 		}
 		for (const child of getOutOfFlowDescendants(part, false)) {
-			layoutAbsoluteChild(part, child, ownerWidth, ownerHeight);
+			layoutAbsoluteChild(part, child);
 		}
 	}
 }
@@ -6003,7 +6015,16 @@ function getGridItemContribution(
 	minContent: boolean,
 ): number {
 	const child = item.node;
-	const {ownerWidth, ownerHeight} = sizing;
+	const {ownerHeight} = sizing;
+	// Percentages are of the grid area, known once the columns are.
+	const ownerWidth = sizing.columns
+		? NaN
+		: getTrackSpan(
+			sizing.columnSizes!,
+			sizing.columnGap,
+			item.columnStart,
+			item.columnEnd,
+		);
 	const marginRow = getAxisMargin(child, "row", ownerWidth);
 	// A width or height the item states is its contribution on that axis,
 	// as it is the size the item is laid out at (css-grid-2 §6.6). A
@@ -6048,12 +6069,7 @@ function getGridItemContribution(
 		: NaN;
 	const space = {value: width, mode: "definite" as AvailableSpace};
 	if (Number.isNaN(width)) {
-		space.value = getTrackSpan(
-			sizing.columnSizes!,
-			sizing.columnGap,
-			item.columnStart,
-			item.columnEnd,
-		);
+		space.value = ownerWidth;
 		applyWidthKeyword(child.style.widthSizing, space, space.value);
 	}
 	layoutNode(
@@ -6140,7 +6156,7 @@ function getMinimumContribution(
 	const axis = sizing.columns ? "row" : "column";
 	const specified = resolveValue(
 		sizing.columns ? child.style.minWidth : child.style.minHeight,
-		sizing.ownerSize,
+		sizing.columns ? NaN : sizing.ownerSize,
 	);
 	if (!Number.isNaN(specified)) {
 		return (
@@ -7285,8 +7301,6 @@ function layoutGrid(
 		layoutAbsoluteChild(
 			node,
 			child,
-			ownerWidth,
-			ownerHeight,
 			getAbsoluteGridArea(
 				node,
 				child,
@@ -7915,7 +7929,7 @@ function layoutBlockChild(
 				child,
 				"row",
 				resolveValue(child.style.width, ownerWidth),
-				contentWidth,
+				ownerWidth,
 			) + marginRow;
 		childWidth.mode = "definite";
 	} else if (
@@ -7928,8 +7942,7 @@ function layoutBlockChild(
 		const transferred =
 			resolveValue(child.style.height, ownerHeight) * child.style.aspectRatio;
 		childWidth.value =
-			boundAxisWithinMinMax(child, "row", transferred, contentWidth) +
-			marginRow;
+			boundAxisWithinMinMax(child, "row", transferred, ownerWidth) + marginRow;
 		childWidth.mode = "definite";
 	} else if (
 		!applyWidthKeyword(child.style.widthSizing, childWidth, contentWidth) &&
@@ -8810,7 +8823,7 @@ function layoutBlock(
 		offsetRelative(inFlow[childIndex], innerWidthFinal, innerHeightFinal);
 	}
 
-	placeOutOfFlow(node, ownerWidth, ownerHeight);
+	placeOutOfFlow(node);
 }
 
 // What a layout writes into its cache entry, filled just before the
