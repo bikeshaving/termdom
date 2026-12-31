@@ -88,3 +88,21 @@ test("a block in an inline-block has no box once it is display: contents", async
 	expect(block.getClientRects().length).toBe(0);
 	dom.dispose();
 });
+
+test("a centered box at a half cell stays where it is as its text changes", async () => {
+	const dom = await open(
+		"<div style=\"display:flex;flex-direction:column;align-items:center\">" +
+		"<button id=\"box\" style=\"margin-left:2.5px\"><div id=\"t\">0</div>" +
+		"word word word word word word word word word</button></div>",
+	);
+	const {document} = dom;
+	const places = new Set<string>();
+	for (let count = 1; count < 6; count++) {
+		document.getElementById("t")!.textContent = String(count);
+		await nextFrame(dom);
+		const {x, width} = document.getElementById("box")!.getBoundingClientRect();
+		places.add(`${x} ${width}`);
+	}
+	expect([...places]).toEqual(["3 37"]);
+	dom.dispose();
+});

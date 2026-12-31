@@ -3585,12 +3585,16 @@ function adoptNode(node: Node, document: Document): void {
 	if (oldDocument === document) {
 		return;
 	}
+	const {extra: oldExtra} = _(oldDocument);
 	const documentRegistry = getEffectiveGlobalRegistry(_(document).registry);
 	for (const descendant of shadowIncludingInclusiveDescendants(node)) {
 		const descendantSlots = _(descendant);
 		descendantSlots.document = document;
-		// The old document isn't told when it leaves the new one.
-		releaseLater(descendant, oldDocument);
+		// If it left the old document just now, that document still has to
+		// release it, wherever it goes in the new one.
+		if (oldExtra.departed !== undefined) {
+			releaseLater(descendant, oldDocument);
+		}
 		const registry = descendantSlots.registry;
 		if (implementsInterface(descendant, ShadowRoot)) {
 			// A shadow root takes the new document's registry, unless it has a

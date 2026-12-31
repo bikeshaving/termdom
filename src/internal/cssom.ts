@@ -6338,7 +6338,9 @@ export class Cascade {
 		}
 		this.shadowRoots.add(root);
 		if (!root.isConnected) {
+			// Nothing may change on the page to release it, if it stays outside.
 			releaseLater(root, this.document);
+			queueMicrotask(() => releaseDeparted(this));
 		}
 		noteShadowHost(this, root.host);
 		// Sync only this root. Rebuilding every sheet for each UA shadow tree
@@ -6639,7 +6641,10 @@ export class Cascade {
 				}
 			}
 			for (const root of batch.rootsToSync) {
-				syncShadowRoot(this, root);
+				// One released outside the document is read when it comes back.
+				if (root.isConnected || this.shadowRoots.has(root)) {
+					syncShadowRoot(this, root);
+				}
 			}
 			syncPendingRoots(this);
 
@@ -7113,10 +7118,11 @@ function getTouched(records: MutationRecord[]): TouchedElements {
 	return under;
 }
 
-// Whether a compound that contains a :has() names a class or an attribute, in
-// its arguments or beside them. The answers are kept for one batch.
+// What isNamedInHas() answered, for one batch.
 type HasNames = Map<string, boolean>;
 
+// Whether a compound that contains a :has() names a class or an attribute, in
+// its arguments or beside them.
 function isNamedInHas(
 	cascade: Cascade,
 	named: HasNames,
