@@ -2886,7 +2886,12 @@ function dropLayoutNode(layout: Layout, node: Node): void {
 	}
 	layoutNode.parent?.removeChild(layoutNode);
 	while (layoutNode.children.length > 0) {
-		layoutNode.removeChild(layoutNode.children[0]);
+		const child = layoutNode.children[0];
+		layoutNode.removeChild(child);
+		// Its containing block may get another node, to hang from.
+		if (child.owner !== null && isOutOfFlow(child.owner as Node)) {
+			(layout.hungEarly ??= []).push(child.owner as Element);
+		}
 	}
 	stopMeasuring(layoutNode);
 	untrackNode(layout, node);
@@ -4803,19 +4808,27 @@ function measureInlineRun(
 
 	// css2 §10.3.5: shrink-to-fit is the lesser of the preferred width and
 	// the space offered, so text that had to wrap takes all the space, not
-	// its longest line.
-	const fills =
-		widthSpace === "shrink-to-fit" && width > 0 && breakResult.wrapped;
+	// its longest line, and text that fits the columns drawn across the
+	// space takes no more than the space.
+	const columns = widthSpace !== "indefinite" && width > 0
+		? getDrawnColumns(left, width)
+		: undefined;
+	const lineColumns = Math.round(breakResult.maxLineWidth);
+	let used = breakResult.maxLineWidth;
+	if (widthSpace === "shrink-to-fit" && columns !== undefined) {
+		if (lineColumns <= columns) {
+			used = Math.min(used, width);
+		}
+		if (breakResult.wrapped) {
+			used = Math.max(used, width);
+		}
+	}
 	return {
-		width: fills
-			? Math.max(breakResult.maxLineWidth, width)
-			: breakResult.maxLineWidth,
+		width: used,
 		height: breakResult.totalHeight,
-		columns: widthSpace !== "indefinite" && width > 0
-			? getDrawnColumns(left, width)
-			: undefined,
+		columns,
 		wrapped: breakResult.wrapped,
-		lineColumns: Math.round(breakResult.maxLineWidth),
+		lineColumns,
 		floatLeft: lineFloats === null ? undefined : left,
 		widthDependent,
 	};
@@ -8319,7 +8332,7 @@ export class Layout {
 		if (early !== null) {
 			this.hungEarly = null;
 			for (const element of early) {
-				if (this.nodeMap.has(element)) {
+				if (this.nodeMap.has(element) && flatIsConnected(element)) {
 					addNode(this, element);
 				}
 			}
