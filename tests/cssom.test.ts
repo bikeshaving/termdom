@@ -891,3 +891,36 @@ test("a rule reads the same before and after an element matches it", () => {
 	expect(window.getComputedStyle(p).marginLeft).toBe("4px");
 	dom.dispose();
 });
+
+test("env() takes the safe area's zero, and a fallback for other names", () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = dom;
+	document.body.innerHTML = "<div>x</div>";
+	const div = document.querySelector("div")!;
+	for (const [value, computed] of [
+		["max(15px, calc(15px + env(safe-area-inset-left)))", "15px"],
+		["env(safe-area-inset-left, 7px)", "0px"],
+		["env(unknown, 9px)", "9px"],
+		["env(unknown)", "0px"],
+		["calc(var(--inset) + 4px)", "4px"],
+	]) {
+		div.style.cssText = `--inset: env(safe-area-inset-top); margin-left: ${value}`;
+		expect(window.getComputedStyle(div).marginLeft).toBe(computed);
+	}
+	div.style.cssText = "padding: env(safe-area-inset-top) 8px";
+	expect(div.style.padding).toBe("env(safe-area-inset-top) 8px");
+	expect(window.getComputedStyle(div).padding).toBe("0px 8px");
+	dom.dispose();
+});
+
+test("flex reads back all three of its values", () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = dom;
+	document.body.innerHTML = "<div>x</div>";
+	const div = document.querySelector("div")!;
+	expect(window.getComputedStyle(div).flex).toBe("0 1 auto");
+	div.style.flex = "auto";
+	expect(div.style.flex).toBe("1 1 auto");
+	expect(div.style.cssText).toBe("flex: 1 1 auto;");
+	dom.dispose();
+});
