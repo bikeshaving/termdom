@@ -45,6 +45,7 @@ import {
 	getTopLayer,
 	hasSystemFocus,
 	HTMLElement,
+	isBodyElement,
 	isDocumentElement,
 	renderedTopLayer,
 	takesTextCursor,
@@ -232,7 +233,7 @@ export function paintsAsBefore(
 	}
 	if (
 		before !== after &&
-		(isDocumentElement(element) || element === painter.document.body) &&
+		(isDocumentElement(element) || isBodyElement(element)) &&
 		(before.fill !== after.fill ||
 			before.gradient !== after.gradient ||
 			before.images !== after.images ||
@@ -1441,9 +1442,7 @@ function paintContent(
 	content: LayoutNode | InlineBlockLeaf,
 ): void {
 	const layout = painter.layout;
-	const isRoot =
-		isDocumentElement(element) ||
-		(getLocalName(element) === "body" && element === painter.document.body);
+	const isRoot = isDocumentElement(element) || isBodyElement(element);
 	const scrolledRows = isRoot ? 0 : getScrollOffset(element, "top");
 	const scrolledCols = isRoot ? 0 : getScrollOffset(element, "left");
 	const origin: Origin = {

@@ -162,6 +162,7 @@ import {
 	getClassTokens,
 	getEarliestRevision,
 	getFullscreenElement,
+	getParentShadowRoot,
 	getPseudoHost,
 	getPseudoName,
 	getShadowRoot,
@@ -170,6 +171,7 @@ import {
 	getTracedAt,
 	getValueTokens,
 	hasStyleTrees,
+	isBodyElement,
 	isButtonInput,
 	isConnectedNode,
 	isDocumentElement,
@@ -227,13 +229,20 @@ import {
 	getDefaultView,
 	getDirectionality,
 	getDocumentExchange,
+	getFirstChildNode,
 	getHTMLLocalName,
 	getLocalName,
 	getNamespace,
+	getNextSiblingNode,
 	getNodeType,
 	getOwnerDocument,
+	getParentElement,
+	getParentNode,
+	getParentOrHost,
+	getRoot,
 	hasAttributeByName,
 	HTML_NAMESPACE,
+	isElement,
 	isShadowRoot,
 	MATHML_NAMESPACE,
 	nextInTree,
@@ -1287,7 +1296,7 @@ function getDefaultMarkerContent(hostElement: Element): string | null {
 }
 
 function getDefaultMarker(hostElement: Element): string | null {
-	const listParent = hostElement.parentElement;
+	const listParent = getParentElement(hostElement);
 	if (!listParent) {
 		return null;
 	}
@@ -1349,7 +1358,9 @@ function getListItems(listParent: Element): Element[] {
 function getListNestingDepth(element: Element): number {
 	let depth = 0;
 	for (
-		let parent = element.parentElement; parent; parent = parent.parentElement
+		let parent = getParentElement(element);
+		parent;
+		parent = getParentElement(parent)
 	) {
 		if (isListElement(parent)) {
 			depth++;
@@ -1905,7 +1916,7 @@ function getSheet(element: Element): CSSStyleSheet {
 			}
 			// A change to a shadow tree's sheet only syncs its root. A change to a
 			// document sheet rebuilds the document cascade.
-			const root = element.getRootNode();
+			const root = getRoot(element);
 			if (isShadowRoot(root)) {
 				syncShadowRoot(cascade, root);
 			} else if (added === undefined || !cascade.ruleAdded(sheet!, added)) {
@@ -2479,15 +2490,9 @@ export function getViewportOverflow(
 // Whether this is the root or one of its children. Their used overflow
 // depends on the root's and body's styles as well as their own.
 export function mayGiveViewportOverflow(element: Element): boolean {
-	const parent = element.parentNode;
-	if (parent === null) {
-		return false;
-	}
-	const document = getOwnerDocument(element);
-	return (
-		document !== null &&
-		(parent === document || parent === document.documentElement)
-	);
+	const parent = getParentNode(element as DOMElement);
+	return parent !== null &&
+		(isDocumentElement(element) || isDocumentElement(parent));
 }
 
 export function givesViewportOverflow(element: Element): boolean {
@@ -4888,7 +4893,7 @@ function resolvePropertyValueRaw(
 		}
 		const inner =
 			rule.reach !== null &&
-			isFromInnerTree(rule, declarationSlots.element.getRootNode());
+			isFromInnerTree(rule, getRoot(declarationSlots.element));
 		if (
 			importantRuleValue === "" ||
 			((rule.origin === "ua") === importantOrigin &&
@@ -5556,7 +5561,7 @@ function isInScope(
 	condition: CSSValues.ScopeCondition,
 ): boolean {
 	let node: Element | null = element;
-	for (; node && node !== root; node = node.parentElement) {
+	for (; node && node !== root; node = getParentElement(node)) {
 		if (condition.limits.some((limit) => isSelectedBy(node!, limit, root))) {
 			return false;
 		}
@@ -6349,7 +6354,7 @@ export class Cascade {
 	 */
 	changedUnrecorded(node: Node): void {
 		if (node.isConnected) {
-			const root = node.getRootNode() as Node;
+			const root = getRoot(node) as Node;
 			if (
 				!isShadowRoot(root) ||
 				isUAShadowTree(root) ||
@@ -6594,7 +6599,7 @@ export class Cascade {
 				} else if (mutation.type === "attributes") {
 					handleAttributeMutation(this, batch, mutation);
 				} else if (mutation.type === "characterData") {
-					const owner = mutation.target.parentElement;
+					const owner = getParentElement(mutation.target);
 					if (owner !== null && getHTMLLocalName(owner) === "style") {
 						noteStyleText(batch, owner);
 					}
@@ -7014,7 +7019,7 @@ function noteStyleText(batch: MutationBatch, style: Element): void {
 	) {
 		reparseOwnerText(sheet);
 	}
-	const root = style.getRootNode();
+	const root = getRoot(style);
 	if (isShadowRoot(root)) {
 		batch.rootsToSync.add(root);
 	} else {
@@ -7069,7 +7074,7 @@ function invalidateHasAnchors(
 	for (const mutation of mutations) {
 		const start = getNodeType(mutation.target) === ELEMENT_NODE
 			? (mutation.target as Element)
-			: mutation.target.parentElement;
+			: getParentElement(mutation.target);
 		// The anchors under the change are not checked one by one, so drop their
 		// stored answers along with their styles.
 		if (
@@ -7363,21 +7368,21 @@ function noteAutoDirection(
 	let node: Element | null;
 	if (type === "attributes") {
 		node = attributeName === "dir"
-			? target.parentElement
+			? getParentElement(target)
 			: attributeName === "value" || attributeName === "type"
 				? target as Element
 				: null;
 	} else {
 		node = getNodeType(target) === ELEMENT_NODE
 			? target as Element
-			: target.parentElement;
+			: getParentElement(target);
 	}
 	while (node !== null && !batch.textChanged?.has(node)) {
 		(batch.textChanged ??= new Set()).add(node);
 		if (getDeclaredDirection(node) !== null) {
 			return;
 		}
-		node = node.parentElement;
+		node = getParentElement(node);
 	}
 }
 
@@ -7434,7 +7439,7 @@ function noteSlotsMoved(
 	if (cascade.shadowRoots.size === 0) {
 		return;
 	}
-	const root = mutation.target.getRootNode();
+	const root = getRoot(mutation.target);
 	if (isShadowRoot(root)) {
 		batch.rootsChanged.add(root);
 	}
@@ -7723,7 +7728,7 @@ function handleAttributeMutation(
 	if (
 		mutation.attributeName === "name" && getHTMLLocalName(element) === "slot"
 	) {
-		const root = element.getRootNode();
+		const root = getRoot(element);
 		if (isShadowRoot(root)) {
 			invalidateAssigned(cascade, root.host as Element);
 		}
@@ -7731,9 +7736,7 @@ function handleAttributeMutation(
 	// A host's child whose slot attribute changed now inherits from another
 	// slot.
 	if (
-		mutation.attributeName === "slot" &&
-		element.parentElement !== null &&
-		getShadowRoot(element.parentElement) !== null
+		mutation.attributeName === "slot" && getParentShadowRoot(element) !== null
 	) {
 		restyleSlotted(cascade, element);
 	}
@@ -7744,7 +7747,7 @@ function handleAttributeMutation(
 	) {
 		const sheet = getSheet(element);
 		parseMediaText(_(sheet).media, getAttributeValue(element, "media") ?? "");
-		const root = element.getRootNode();
+		const root = getRoot(element);
 		if (isShadowRoot(root)) {
 			batch.rootsToSync.add(root);
 		} else {
@@ -7911,14 +7914,13 @@ function handleAttributeMutation(
 		}
 	}
 	invalidateSlotted(cascade, element);
-	if (element.parentElement !== null) {
-		restyleAcrossTrees(cascade, element.parentElement, {batch});
+	const parent = getParentElement(element);
+	if (parent !== null) {
+		restyleAcrossTrees(cascade, parent, {batch});
 	}
 	// The element's own tree doesn't see ::part() rules, so restyle the part
 	// here, along with what it passes down.
-	if (
-		mutation.attributeName === "part" && isShadowRoot(element.getRootNode())
-	) {
+	if (mutation.attributeName === "part" && isShadowRoot(getRoot(element))) {
 		restyleInherited(cascade, element, {notifyLayout: true});
 	}
 }
@@ -7990,7 +7992,7 @@ function restyleAcrossTrees(
 				for (
 					let node: Element | null = parent;
 					node !== null && !covered;
-					node = node.parentElement
+					node = getParentElement(node)
 				) {
 					covered = contextScans.has(node);
 				}
@@ -8005,7 +8007,7 @@ function restyleAcrossTrees(
 	if (readsAt(parent, false)) {
 		invalidateSubtree(cascade, parent);
 	}
-	if (readsAt(parent.parentElement, true)) {
+	if (readsAt(getParentElement(parent), true)) {
 		restyleInherited(cascade, parent, {soft: true});
 	}
 	const slotted = readsAt(parent, true);
@@ -8552,9 +8554,9 @@ function getReachingScopeRules(
 	for (
 		const tree of [
 			cascade.document,
-			element.getRootNode(),
+			getRoot(element),
 			getShadowRoot(element),
-			element.parentElement && getShadowRoot(element.parentElement),
+			getParentShadowRoot(element),
 		]
 	) {
 		const rules = tree ? scopeRules.get(tree as Node) : undefined;
@@ -9092,9 +9094,7 @@ function isUnderTrees(
 	trees: ReadonlySet<ShadowRoot>,
 ): boolean {
 	for (
-		let root = element.getRootNode();
-		isShadowRoot(root);
-		root = root.host.getRootNode()
+		let root = getRoot(element); isShadowRoot(root); root = getRoot(root.host)
 	) {
 		if (trees.has(root)) {
 			return true;
@@ -9528,7 +9528,7 @@ function getCascadeRules(cascade: Cascade, element: Element): CascadedRule[] {
 	}
 	// Author level, zero specificity, ahead of the author rules and layers
 	// of the element's own tree (HTML §15.1).
-	const root = element.getRootNode() as unknown as Node;
+	const root = getRoot(element) as unknown as Node;
 	let at = 0;
 	while (
 		at < rules.length &&
@@ -9597,8 +9597,9 @@ function invalidateForState(
 		invalidateLaterSiblings(cascade, element, targets);
 	}
 	invalidateSlotted(cascade, element);
-	if (element.parentElement !== null) {
-		restyleAcrossTrees(cascade, element.parentElement, {states, contextScans});
+	const parent = getParentElement(element);
+	if (parent !== null) {
+		restyleAcrossTrees(cascade, parent, {states, contextScans});
 	}
 }
 
@@ -10955,7 +10956,7 @@ function getElementCounterEffects(
 		effects.resets.push(["list-item", getListStart(element)]);
 	}
 	if (tag === "li") {
-		const list = element.parentElement;
+		const list = getParentElement(element);
 		if (!names(effects.increments).includes("list-item")) {
 			effects.increments.push([
 				"list-item",
@@ -10991,7 +10992,7 @@ function getPseudoCounterEffects(
 		"counters",
 		declaresCounterProperties,
 	);
-	const root = element.getRootNode() as unknown as Node;
+	const root = getRoot(element) as unknown as Node;
 	if (
 		!counting.some(
 			(rule) =>
@@ -11157,7 +11158,7 @@ function isBeingRendered(element: Element): boolean {
 	// that ends in a bare fragment is not.
 	let node: Node = element;
 	for (let depth = 0; depth < 32; depth++) {
-		const root = node.getRootNode();
+		const root = getRoot(node);
 		if (root === element.ownerDocument) {
 			break;
 		}
@@ -11171,9 +11172,9 @@ function isBeingRendered(element: Element): boolean {
 	// the flat tree. Closed roots are skipped, since they include the engine's
 	// own UA shadow trees, which read styles for their own parts.
 	for (
-		let child: Element | null = element; child; child = child.parentElement
+		let child: Element | null = element; child; child = getParentElement(child)
 	) {
-		const parent = child.parentElement;
+		const parent = getParentElement(child);
 		if (
 			parent?.shadowRoot &&
 			parent.shadowRoot.mode === "open" &&
@@ -12342,7 +12343,7 @@ function restyleWhereRulesMatch(
 	// its compounds select. Outside it, the rule is tested on the element
 	// itself, so slotted content it doesn't match is not restyled.
 	const isUnderSlottedRule = (element: Element, rule: ParsedCSSRule): boolean =>
-		rule.scope !== undefined && element.getRootNode() === rule.scope;
+		rule.scope !== undefined && getRoot(element) === rule.scope;
 	// A rule through a host's part or :host is assumed to
 	// match, since the cascade decides the rest, and the properties that
 	// matching rules declare are added to `changed`.
@@ -12722,7 +12723,7 @@ function restyleForClassChanges(
 		if (isInvalidatedUnder(batch.invalidated, element, true)) {
 			continue;
 		}
-		const root = element.getRootNode();
+		const root = getRoot(element);
 		noteRestyledUnder(cascade, element);
 		restyleWhereRulesMatch(
 			cascade,
@@ -12751,7 +12752,7 @@ function restyleForClassChanges(
 		if (changed.length === 0) {
 			continue;
 		}
-		const root = element.getRootNode();
+		const root = getRoot(element);
 		const answers = new Map<CompiledCompound, boolean>();
 		const answersOtherwise = (compound: CompiledCompound): boolean => {
 			let otherwise = answers.get(compound);
@@ -12818,7 +12819,7 @@ function isInvalidatedUnder(
 		const parent: Node | null = at.parentNode;
 		at = parent !== null && isShadowRoot(parent)
 			? parent.host as Element
-			: at.parentElement as Element | null;
+			: getParentElement(at) as Element | null;
 	}
 	return false;
 }
@@ -12965,21 +12966,23 @@ function forEachInheritor(
 	visit: (child: Element) => void,
 ): void {
 	for (
-		let child = element.firstElementChild;
+		let child = getFirstChildNode(element as DOMElement);
 		child !== null;
-		child = child.nextElementSibling
+		child = getNextSiblingNode(child)
 	) {
-		if (flatParentElement(child) === element) {
-			visit(child as Element);
+		if (isElement(child) && flatParentElement(child) === element) {
+			visit(child);
 		}
 	}
 	const root = getShadowRoot(element);
 	for (
-		let child = root?.firstElementChild ?? null;
+		let child = root === null ? null : getFirstChildNode(root as DOMShadowRoot);
 		child !== null;
-		child = child.nextElementSibling
+		child = getNextSiblingNode(child)
 	) {
-		visit(child as Element);
+		if (isElement(child)) {
+			visit(child);
+		}
 	}
 	if (getHTMLLocalName(element) === "slot") {
 		for (const child of flatChildren(element)) {
@@ -13283,7 +13286,7 @@ function nextElementUnder(node: Element, root: Element): Element | null {
 		if (next !== null) {
 			return next as Element;
 		}
-		at = at.parentElement as Element | null;
+		at = getParentElement(at) as Element | null;
 	}
 	return null;
 }
@@ -13339,28 +13342,20 @@ function recordRestyle(
 		cascade.layout.invalidateFrame();
 		return;
 	}
-	const document = getOwnerDocument(element);
-	const body = document?.body as Element | null | undefined;
+	const isRoot = isDocumentElement(element);
 	if (!cascade.layout.restyledForPaint.has(element)) {
 		const key = dropped && !hadPseudoStyles ? dropped : null;
 		cascade.layout.restyledForPaint.set(element, key);
 		// The root's or body's background covers the whole canvas, beyond its own
 		// box. With no style to compare, assume it changed.
-		if (
-			key === null &&
-			dropped &&
-			(element === body || element === document!.documentElement)
-		) {
+		if (key === null && dropped && (isRoot || isBodyElement(element))) {
 			cascade.layout.invalidateFrame();
 		}
 	}
 	// The body's used overflow depends on the root's, even if its own style is
 	// unchanged.
-	if (
-		body &&
-		element === document!.documentElement &&
-		!cascade.layout.restyledForPaint.has(body)
-	) {
+	const body = isRoot ? (element.ownerDocument.body as Element | null) : null;
+	if (body !== null && !cascade.layout.restyledForPaint.has(body)) {
 		cascade.layout.restyledForPaint.set(body, cascade.getStyleKey(body));
 	}
 }
@@ -13652,7 +13647,7 @@ function getSiblingRuleIndex(
 	cascade: Cascade,
 	element: Element | ShadowRoot,
 ): SiblingRuleIndex | undefined {
-	const root = element.getRootNode();
+	const root = getRoot(element);
 	return cascade.summary.siblingRuleIndexes.get(
 		isShadowRoot(root) ? root : cascade.document,
 	) ?? cascade.summary.uaSiblingRuleIndex;
@@ -13833,7 +13828,7 @@ function getElementAbove(element: Element): Element | null {
 	const parent = element.parentNode as Node | null;
 	return parent !== null && isShadowRoot(parent)
 		? parent.host as Element
-		: element.parentElement;
+		: getParentElement(element);
 }
 
 // Whether the keys could name a child of `parent` through the parent or
@@ -14186,7 +14181,7 @@ export function hasPageFocusStyle(element: Element): boolean {
 		return false;
 	}
 	parseStylesheetsIfStale(cascade);
-	const root = element.getRootNode();
+	const root = getRoot(element);
 	const host = isShadowRoot(root) ? root.host : null;
 	checkingFocusStyle.add(element);
 	try {
@@ -14313,7 +14308,7 @@ function markStale(
 	cascade.counterSets.delete(element);
 	cascade.counterEnds.delete(element);
 	cascade.listNumberings.delete(element);
-	const parent = element.parentElement;
+	const parent = getParentElement(element);
 	if (parent) {
 		cascade.listNumberings.delete(parent);
 	}
@@ -14385,7 +14380,7 @@ function dropStyle(
 	cascade.counterSets.delete(element);
 	cascade.counterEnds.delete(element);
 	cascade.listNumberings.delete(element);
-	const parent = element.parentElement;
+	const parent = getParentElement(element);
 	if (parent) {
 		cascade.listNumberings.delete(parent);
 		// A list's gutter is as wide as its items' markers, which a restyle
@@ -14542,9 +14537,9 @@ function invalidateEnclosingList(
 		getNodeType(target) ===
 		cascade.window.Node.ELEMENT_NODE
 			? (target as Element)
-			: target.parentElement;
+			: getParentElement(target);
 
-	for (; element; element = element.parentElement) {
+	for (; element; element = getParentElement(element)) {
 		if (!isListElement(element)) {
 			continue;
 		}
@@ -15081,7 +15076,7 @@ function readScopeCondition(rule: CSSScopeRule): CSSValues.ScopeCondition {
 		limits: rule.end
 			? compileSelectors(rule.end, {namespaces, relative: true})
 			: [],
-		owner: owner ? owner.parentElement : null,
+		owner: owner ? getParentElement(owner) : null,
 	};
 }
 
@@ -15321,7 +15316,7 @@ function couldAnchor(cascade: Cascade, element: Element, {
 		if (hasRequiredKeys(element, ways[index])) {
 			return sheet === undefined ||
 				holdsSheet(cascade, getShadowRoot(element), sheet) ||
-				holdsSheet(cascade, element.getRootNode() as unknown as Node, sheet);
+				holdsSheet(cascade, getRoot(element) as unknown as Node, sheet);
 		}
 	}
 	return false;
@@ -16591,11 +16586,6 @@ function fileMatchReads(
 	}
 }
 
-function getParentOrHost(node: Node): Node | null {
-	const parent = node.parentNode as Node | null;
-	return parent ?? (isShadowRoot(node) ? node.host as unknown as Node : null);
-}
-
 // Records the reads of a rule that the ancestor filter rejected. The filter
 // reads only the classes and ids above the element, so the rule is matched
 // anyway to find their names.
@@ -17265,7 +17255,7 @@ function marksReader(
 		(node === parent ||
 			(getNodeType(node) === ELEMENT_NODE &&
 				getHTMLLocalName(node as unknown as Element) === "slot" &&
-				node.getRootNode() === (host as unknown as Node))) &&
+				getRoot(node) === (host as unknown as Node))) &&
 		namesChange([reads.slot], change)
 	) {
 		return true;
@@ -17558,7 +17548,7 @@ function matchesSlotted(element: Element, rule: ParsedCSSRule): boolean {
 	const slot = getSlotOf(element as unknown as DOMElement) as Element | null;
 	return slot !== null &&
 		pseudo.after === null &&
-		(rule.scope === undefined || slot.getRootNode() === rule.scope) &&
+		(rule.scope === undefined || getRoot(slot) === rule.scope) &&
 		isSelectedBy(element, pseudo.selects!, element) &&
 		isRuleMatch(slot, rule);
 }
@@ -17570,7 +17560,7 @@ function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	// The host's part pseudo-elements style the part elements of a UA shadow
 	// tree directly. For example, ::placeholder rules apply to the
 	// [part="placeholder"] span.
-	const root = element.getRootNode();
+	const root = getRoot(element);
 	const partPseudos = getPartPseudos(element, root as unknown as Node);
 	const rootNode = root as unknown as Node;
 	const shadowHost = isShadowRoot(root) ? root.host : null;
@@ -17771,7 +17761,7 @@ function getRuleShadow(element: Element, rule: ParsedCSSRule): Node | null {
 	return rule.scope ??
 		(rule.reach === "host"
 			? getShadowRoot(element)
-			: element.getRootNode()) as Node |
+			: getRoot(element)) as Node |
 			null;
 }
 
@@ -17793,7 +17783,7 @@ function getScopeProximity(element: Element, rule: ParsedCSSRule): number {
 	for (
 		let node: Element | null = element;
 		node && node !== root;
-		node = node.parentElement
+		node = getParentElement(node)
 	) {
 		generations++;
 	}
@@ -17814,7 +17804,7 @@ function getScopingRoot(element: Element, rule: ParsedCSSRule): Element | null {
 		for (
 			let candidate: Element | null = element;
 			candidate;
-			candidate = candidate.parentElement
+			candidate = getParentElement(candidate)
 		) {
 			if (outer && candidate !== outer && !nodeContains(outer, candidate)) {
 				break;
@@ -17872,7 +17862,7 @@ function isRuleMatch(
 ): boolean {
 	// The cheapest rejections come first. One identity check rejects a
 	// UA shadow tree's whole sheet for every element outside it.
-	const root = elementRoot ?? element.getRootNode();
+	const root = elementRoot ?? getRoot(element);
 	if (rule.scope !== undefined && rule.scope !== root) {
 		// A :host rule's subject is outside the tree it was written in.
 		if (!reachesHost(rule) || element !== (rule.scope as ShadowRoot).host) {
@@ -17944,7 +17934,7 @@ function matchPseudoRules(
 	if (match !== undefined) {
 		return match;
 	}
-	const root = element.getRootNode() as unknown as Node;
+	const root = getRoot(element) as unknown as Node;
 	const candidates =
 		rules ??
 		getPseudoCandidates(cascade, element).get(pseudoElement) ??

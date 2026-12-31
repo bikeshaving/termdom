@@ -50,17 +50,18 @@ export const DOCUMENT_TYPE_NODE = 10;
 export const DOCUMENT_FRAGMENT_NODE = 11;
 export const NOTATION_NODE = 12;
 
-export function getRoot(node: Node): Node {
-	return _(node).treeRoot;
+export function getRoot(node: Node): Node;
+export function getRoot(node: globalThis.Node): globalThis.Node;
+export function getRoot(node: Node | globalThis.Node): globalThis.Node {
+	return _(node as Node).treeRoot as unknown as globalThis.Node;
 }
 
 export function isInclusiveAncestor(ancestor: Node, node: Node): boolean {
-	let current: Node | null = node;
-	while (current !== null) {
-		if (current === ancestor) {
+	const slots = _(ancestor);
+	for (let at: Slots<Node> | null = _(node); at !== null; at = at.parent) {
+		if (at === slots) {
 			return true;
 		}
-		current = getObject(_(current).parent);
 	}
 	return false;
 }
@@ -80,11 +81,14 @@ export function isNode(value: unknown): value is Node {
  * no shadowMode.
  */
 export function isShadowRoot(value: unknown): value is ShadowRoot {
-	return (
-		isNode(value) &&
-		_(value).nodeType === DOCUMENT_FRAGMENT_NODE &&
-		_(value as ShadowRoot).extra.shadowMode !== undefined
-	);
+	return (isNode(value) && isShadowRootSlots(_(value)));
+}
+
+export function isShadowRootSlots(
+	slots: Slots<Node>,
+): slots is Slots<ShadowRoot> {
+	return slots.nodeType === DOCUMENT_FRAGMENT_NODE &&
+		(slots as Slots<ShadowRoot>).extra.shadowMode !== undefined;
 }
 
 export function isShadowIncludingInclusiveAncestor(
@@ -149,6 +153,24 @@ export function nextSlotsInTree(
 
 export function getParentNode(node: Node): Node | null {
 	return getObject(_(node).parent);
+}
+
+export function getParentElement(
+	node: globalThis.Node,
+): globalThis.Element | null {
+	const {parent} = _(node as Node);
+	return parent !== null && parent.nodeType === ELEMENT_NODE
+		? rememberObject(parent) as unknown as globalThis.Element
+		: null;
+}
+
+/** The node's parent, or a shadow root's host. */
+export function getParentOrHost(node: globalThis.Node): globalThis.Node | null {
+	const slots = _(node as Node);
+	return (slots.parent !== null
+		? rememberObject(slots.parent)
+		: isShadowRootSlots(slots) ? slots.extra.host : null) as globalThis.Node |
+			null;
 }
 
 export function getFirstChildNode(node: Node): Node | null {

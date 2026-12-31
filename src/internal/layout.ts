@@ -51,6 +51,7 @@ import {
 	getScrollOffset,
 	getShadowRoot,
 	getUnlinkCount,
+	isBodyElement,
 	isConnectedNode,
 	isDocumentElement,
 	isEarlierFlatSibling,
@@ -139,6 +140,7 @@ import {
 	getLocalName,
 	getNodeType,
 	getOwnerDocument,
+	getParentOrHost,
 	isMathRoot,
 	isShadowRoot,
 } from "./tree.ts";
@@ -6667,17 +6669,17 @@ export function getLineStart(
 
 // The element whose scroll offsets a box carries as its own: any but html
 // and body, whose scroll is the document's and is applied once at paint.
-function getScrollOwner(layout: Layout, node: LayoutNode): Element | null {
+function getScrollOwner(node: LayoutNode): Element | null {
 	const owner = node.owner as Node | undefined;
 	if (!owner || getNodeType(owner) !== owner.ELEMENT_NODE) {
 		return null;
 	}
 	const element = owner as Element;
-	return isRootBox(layout, element) ? null : element;
+	return isRootBox(element) ? null : element;
 }
 
-function scrollsContent(layout: Layout, node: LayoutNode): boolean {
-	const element = getScrollOwner(layout, node);
+function scrollsContent(node: LayoutNode): boolean {
+	const element = getScrollOwner(node);
 	return element !== null && isScrollContainer(element);
 }
 
@@ -6706,7 +6708,7 @@ function getStickyShift(
 			x += shift.x;
 			y += shift.y;
 		}
-		if (scrollsContent(layout, current.parent)) {
+		if (scrollsContent(current.parent)) {
 			scroller = current.parent;
 			break;
 		}
@@ -6731,7 +6733,7 @@ function getStickyShift(
 			outer !== null;
 			outer = flatParentElement(outer)
 		) {
-			if (isScrollContainer(outer) && !isRootBox(layout, outer)) {
+			if (isScrollContainer(outer) && !isRootBox(outer)) {
 				crossedRect = layout.getRect(outer);
 				crossedScroller = crossedRect === null ? null : outer;
 				break;
@@ -6898,7 +6900,7 @@ function getScrollShift(
 		if (owner && getNodeType(owner) === owner.ELEMENT_NODE) {
 			const left = getScrollOffset(owner as Element, "left");
 			const top = getScrollOffset(owner as Element, "top");
-			if ((left !== 0 || top !== 0) && !isRootBox(layout, owner as Element)) {
+			if ((left !== 0 || top !== 0) && !isRootBox(owner as Element)) {
 				x -= left;
 				y -= top;
 			}
@@ -8469,7 +8471,7 @@ export class Layout {
 		const box = getContentBoxSize(this, element);
 		return {
 			width: Math.round(box?.width ?? 0),
-			height: isRootBox(this, element)
+			height: isRootBox(element)
 				? this.initialBlock.style.height.value
 				: Math.round(box?.height ?? 0),
 		};
@@ -8482,7 +8484,7 @@ export class Layout {
 		const box = getContentBoxSize(this, element);
 		return {
 			width: extent?.width ?? Math.round(box?.width ?? 0),
-			height: isRootBox(this, element)
+			height: isRootBox(element)
 				? getDocumentContentHeight(this)
 				: (extent?.height ?? Math.round(box?.height ?? 0)),
 		};
@@ -10602,7 +10604,7 @@ function getZIndexValue(element: Element): number | "auto" {
 // opacity/transform/filter have no terminal meaning. The root context belongs to <body>, the paint
 // root.
 export function isStackingContext(element: Element): boolean {
-	if (element === element.ownerDocument.body) {
+	if (isBodyElement(element)) {
 		return true;
 	}
 	if (isIsolated(element)) {
@@ -10628,7 +10630,7 @@ function isIsolated(element: Element): boolean {
 // it. Its z-index applies only if it is positioned.
 function isLayerMember(element: Element): boolean {
 	return isPositioned(element) ||
-		(element !== element.ownerDocument.body && isIsolated(element));
+		(!isBodyElement(element) && isIsolated(element));
 }
 
 // The one place that legitimately holds the computed and used display
@@ -11135,7 +11137,7 @@ function isNew(layout: Layout, node: Node): boolean {
 		if (added.has(at)) {
 			return true;
 		}
-		at = at.parentNode ?? (at as ShadowRoot).host ?? null;
+		at = getParentOrHost(at);
 	}
 	return false;
 }
@@ -12137,8 +12139,7 @@ function getRunOrigin(
 		return position;
 	}
 	// html and body report the document scroll, which is applied elsewhere.
-	const document = head.ownerDocument;
-	if (head === document.documentElement || head === document.body) {
+	if (isRootBox(head)) {
 		return position;
 	}
 	position.x -= getScrollOffset(head, "left");
@@ -13489,9 +13490,8 @@ function getContentBoxSize(
 
 // html and body scroll the document itself: one viewport, however
 // reached.
-function isRootBox(engine: Layout, element: Element): boolean {
-	const document = engine.window.document;
-	return element === document.documentElement || element === document.body;
+function isRootBox(element: Element): boolean {
+	return isDocumentElement(element) || isBodyElement(element);
 }
 
 // Document-relative rects on both sides: the element wherever its
@@ -13542,7 +13542,7 @@ function revealRectInScrollPorts(
 ): void {
 	for (
 		let ancestor = flatParentElement(element);
-		ancestor && !isRootBox(engine, ancestor);
+		ancestor && !isRootBox(ancestor);
 		ancestor = flatParentElement(ancestor)
 	) {
 		if (isScrollContainer(ancestor)) {

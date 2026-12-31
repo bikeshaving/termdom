@@ -265,6 +265,7 @@ import {
 	isInclusiveAncestor,
 	isShadowIncludingInclusiveAncestor,
 	isShadowRoot,
+	isShadowRootSlots,
 	isSlottable,
 	MATHML_NAMESPACE,
 	nextInTree,
@@ -358,7 +359,7 @@ function ensureUAShadowTrees(root: globalThis.Node): void {
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.next) {
 			const node = getObject(nodeSlots);
-			if (getNodeType(node) === ELEMENT_NODE) {
+			if (nodeSlots.nodeType === ELEMENT_NODE) {
 				stack.push(node as Element);
 			}
 		}
@@ -2796,8 +2797,7 @@ function countChildren(parent: Node, type: number): number {
 	for (let nodeSlots = _(parent).firstChild;
 		nodeSlots !== null;
 		nodeSlots = nodeSlots.next) {
-		const node = getObject(nodeSlots);
-		if (getNodeType(node) === type) {
+		if (nodeSlots.nodeType === type) {
 			count++;
 		}
 	}
@@ -2808,8 +2808,7 @@ function hasFollowing(child: Node | null, type: number): boolean {
 	for (let nodeSlots = child === null ? null : getSlots(child);
 		nodeSlots !== null;
 		nodeSlots = nodeSlots.next) {
-		const node = getObject(nodeSlots);
-		if (getNodeType(node) === type) {
+		if (nodeSlots.nodeType === type) {
 			return true;
 		}
 	}
@@ -2823,8 +2822,7 @@ function hasPreceding(child: Node | null, type: number): boolean {
 	for (let nodeSlots = _(child).previous;
 		nodeSlots !== null;
 		nodeSlots = nodeSlots.previous) {
-		const node = getObject(nodeSlots);
-		if (getNodeType(node) === type) {
+		if (nodeSlots.nodeType === type) {
 			return true;
 		}
 	}
@@ -3200,7 +3198,7 @@ export function insertNode(
 				continue;
 			}
 			const descendant = getObject(descendantSlots);
-			if (getNodeType(descendant) !== ELEMENT_NODE) {
+			if (descendantSlots.nodeType !== ELEMENT_NODE) {
 				continue;
 			}
 			const element = descendant as Element;
@@ -7357,7 +7355,7 @@ function isInertTree(element: Element): boolean {
 			node = parent;
 			continue;
 		}
-		const root = getRoot(node);
+		const root: Node = getRoot(node);
 		node = isShadowRoot(root)
 			? (_((root as ShadowRoot)).extra.host as Element)
 			: null;
@@ -7405,7 +7403,7 @@ function getFirstChildElement(parent: Node, localName: string): Element | null {
 		nodeSlots !== null;
 		nodeSlots = nodeSlots.next) {
 		const node = getObject(nodeSlots);
-		if (getNodeType(node) !== ELEMENT_NODE) {
+		if (nodeSlots.nodeType !== ELEMENT_NODE) {
 			continue;
 		}
 		const element = node as Element;
@@ -17767,7 +17765,7 @@ export class HTMLTableElement extends HTMLElement {
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.next) {
 			const node = getObject(nodeSlots);
-			if (getNodeType(node) !== ELEMENT_NODE) {
+			if (nodeSlots.nodeType !== ELEMENT_NODE) {
 				continue;
 			}
 			const name = (nodeSlots as Slots<Element>).localName;
@@ -18021,7 +18019,7 @@ function getTableRows(table: Element): Element[] {
 		nodeSlots !== null;
 		nodeSlots = nodeSlots.next) {
 		const node = getObject(nodeSlots);
-		if (getNodeType(node) !== ELEMENT_NODE) {
+		if (nodeSlots.nodeType !== ELEMENT_NODE) {
 			continue;
 		}
 		const element = node as Element;
@@ -18708,7 +18706,7 @@ function getChildText(element: Element): string {
 		nodeSlots !== null;
 		nodeSlots = nodeSlots.next) {
 		const node = getObject(nodeSlots);
-		if (getNodeType(node) === TEXT_NODE) {
+		if (nodeSlots.nodeType === TEXT_NODE) {
 			text += (node as Text).data;
 		}
 	}
@@ -21133,9 +21131,9 @@ export function dropPseudoElement(
 
 // Returns the stored assignment, including slots in closed trees.
 function getAssignedSlot(node: Node): HTMLSlotElement | null {
-	const type = getNodeType(node);
-	return type === ELEMENT_NODE || type === TEXT_NODE
-		? _((node as Slottable)).assignedSlot
+	const slots = _(node);
+	return slots.nodeType === ELEMENT_NODE || slots.nodeType === TEXT_NODE
+		? (slots as Slots<Slottable>).assignedSlot
 		: null;
 }
 
@@ -21165,13 +21163,10 @@ export function getFlatTreeParent(node: Node): Element | null {
 	}
 	const parentSlots = slots.parent;
 	if (parentSlots !== null) {
-		const parent = rememberObject(parentSlots);
-		if (isElement(parent)) {
-			return parent;
+		if (parentSlots.nodeType === ELEMENT_NODE) {
+			return rememberObject(parentSlots) as Element;
 		}
-		return isShadowRoot(parent)
-			? (parentSlots as Slots<ShadowRoot>).extra.host
-			: null;
+		return isShadowRootSlots(parentSlots) ? parentSlots.extra.host : null;
 	}
 	return (slots as Slots<Element>).pseudoHost ?? null;
 }
@@ -21197,24 +21192,26 @@ export function flatIsConnected(target: globalThis.Node): boolean {
  * only through a slot, so an unslotted child is connected but has no box.
  */
 export function isInFlatTree(target: globalThis.Node): boolean {
-	for (let node = target as Node; ;) {
-		const parent = getObject(_(node).parent);
+	for (let slots: Slots<Node> = _(target as Node); ;) {
+		const parent: Slots<Node> | null = slots.parent;
 		if (parent === null) {
-			if (isShadowRoot(node)) {
-				node = _(node).extra.host as unknown as Node;
+			if (isShadowRootSlots(slots)) {
+				slots = _(slots.extra.host as Node);
 				continue;
 			}
-			return getNodeType(node) === DOCUMENT_NODE;
+			return slots.nodeType === DOCUMENT_NODE;
 		}
-		const slot = getAssignedSlot(node);
+		const slot = slots.nodeType === ELEMENT_NODE || slots.nodeType === TEXT_NODE
+			? (slots as Slots<Slottable>).assignedSlot
+			: null;
 		if (
 			slot === null &&
-			getNodeType(parent) === ELEMENT_NODE &&
-			_((parent as Element)).shadowRoot !== null
+			parent.nodeType === ELEMENT_NODE &&
+			(parent as Slots<Element>).shadowRoot !== null
 		) {
 			return false;
 		}
-		node = slot ?? parent;
+		slots = slot === null ? parent : _(slot as Node);
 	}
 }
 
@@ -21256,7 +21253,8 @@ export function isEarlierFlatSibling(
 // through the functions exported below. The DOM's TreeWalker doesn't use it.
 
 function isElementOrText(node: Node): boolean {
-	return getNodeType(node) === ELEMENT_NODE || getNodeType(node) === TEXT_NODE;
+	const type = getNodeType(node);
+	return type === ELEMENT_NODE || type === TEXT_NODE;
 }
 
 /** The flat children that are elements or text. */
@@ -21428,9 +21426,10 @@ function flatContentFirstChild(element: Element): Node | null {
 }
 
 function flatNextSibling(node: Node): Node | null {
-	const host = _((node as Element)).pseudoHost;
+	const slots = _(node as Element);
+	const host = slots.pseudoHost;
 	if (host != null) {
-		const name = _((node as Element)).pseudoName;
+		const name = slots.pseudoName;
 		if (name === "::marker") {
 			const before = getPseudoSlot(host, "::before");
 			if (before !== null) {
@@ -21447,7 +21446,9 @@ function flatNextSibling(node: Node): Node | null {
 	// A slotted node's flat tree siblings are its neighbors in the slot's
 	// assigned nodes. Its light tree nextSibling may be assigned to a different
 	// slot, or to none.
-	const slot = getAssignedSlot(node);
+	const slot = slots.nodeType === ELEMENT_NODE || slots.nodeType === TEXT_NODE
+		? slots.assignedSlot
+		: null;
 	if (slot !== null) {
 		const assigned = _(slot).extra.assignedNodes;
 		const index = assigned.indexOf(node as Slottable);
@@ -21461,7 +21462,7 @@ function flatNextSibling(node: Node): Node | null {
 			: getPseudoSlot(slot, "::after");
 	}
 
-	const next = getObject(_(node).next);
+	const next = getObject(slots.next);
 	if (next !== null) {
 		return next;
 	}
@@ -21620,6 +21621,24 @@ export function isDocumentElement(node: globalThis.Node): boolean {
 	return parent !== null &&
 		parent.nodeType === DOCUMENT_NODE &&
 		slots.nodeType === ELEMENT_NODE;
+}
+
+/** Returns the shadow root the element is a light child of the host of. */
+export function getParentShadowRoot(
+	element: globalThis.Element,
+): globalThis.ShadowRoot | null {
+	const parent = _(element as Element).parent;
+	return parent !== null && parent.nodeType === ELEMENT_NODE
+		? (parent as Slots<Element>).shadowRoot as unknown as
+			globalThis.ShadowRoot | null
+		: null;
+}
+
+/** Whether the node is its document's `body`. */
+export function isBodyElement(node: globalThis.Node): boolean {
+	const slots = _(node as Element);
+	return (slots.localName === "body" || slots.localName === "frameset") &&
+		slots.document.body === (node as unknown);
 }
 
 function checkEditingCommands(document: Document): void {
@@ -22015,7 +22034,7 @@ export class Document extends Node implements globalThis.Document {
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.next) {
 			const node = getObject(nodeSlots);
-			if (getNodeType(node) === DOCUMENT_TYPE_NODE) {
+			if (nodeSlots.nodeType === DOCUMENT_TYPE_NODE) {
 				return node as unknown as globalThis.DocumentType;
 			}
 		}
@@ -22088,7 +22107,7 @@ export class Document extends Node implements globalThis.Document {
 			nodeSlots = nodeSlots.next) {
 			const node = getObject(nodeSlots);
 			if (
-				getNodeType(node) === ELEMENT_NODE &&
+				nodeSlots.nodeType === ELEMENT_NODE &&
 				(nodeSlots as Slots<Element>).namespace === HTML_NAMESPACE &&
 				(nodeSlots as Slots<Element>).localName === "head"
 			) {
@@ -22108,7 +22127,7 @@ export class Document extends Node implements globalThis.Document {
 			nodeSlots = nodeSlots.next) {
 			const node = getObject(nodeSlots);
 			if (
-				getNodeType(node) === ELEMENT_NODE &&
+				nodeSlots.nodeType === ELEMENT_NODE &&
 				(nodeSlots as Slots<Element>).namespace === HTML_NAMESPACE &&
 				((nodeSlots as Slots<Element>).localName === "body" ||
 					(nodeSlots as Slots<Element>).localName === "frameset")
@@ -22192,7 +22211,7 @@ export class Document extends Node implements globalThis.Document {
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.next) {
 			const node = getObject(nodeSlots);
-			if (getNodeType(node) === ELEMENT_NODE) {
+			if (nodeSlots.nodeType === ELEMENT_NODE) {
 				return node as unknown as globalThis.HTMLElement;
 			}
 		}
@@ -23921,7 +23940,7 @@ class ParentNodeMembers extends Node {
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.next) {
 			const node = getObject(nodeSlots);
-			if (getNodeType(node) === ELEMENT_NODE) {
+			if (nodeSlots.nodeType === ELEMENT_NODE) {
 				return node as Element;
 			}
 		}
@@ -23933,7 +23952,7 @@ class ParentNodeMembers extends Node {
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.previous) {
 			const node = getObject(nodeSlots);
-			if (getNodeType(node) === ELEMENT_NODE) {
+			if (nodeSlots.nodeType === ELEMENT_NODE) {
 				return node as Element;
 			}
 		}
@@ -24044,7 +24063,7 @@ class SiblingElementMembers extends Node {
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.previous) {
 			const node = getObject(nodeSlots);
-			if (getNodeType(node) === ELEMENT_NODE) {
+			if (nodeSlots.nodeType === ELEMENT_NODE) {
 				return node as Element;
 			}
 		}
@@ -24056,7 +24075,7 @@ class SiblingElementMembers extends Node {
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.next) {
 			const node = getObject(nodeSlots);
-			if (getNodeType(node) === ELEMENT_NODE) {
+			if (nodeSlots.nodeType === ELEMENT_NODE) {
 				return node as Element;
 			}
 		}
