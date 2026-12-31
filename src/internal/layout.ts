@@ -11356,8 +11356,23 @@ function applyRecords(layout: Layout): void {
 	}
 	layout.records = null;
 	layout.slotted = null;
+	// The tree and its styles stand still while the records are read.
+	const outer = passAnswers;
+	passAnswers = {kinds: new Map(), boxParents: new Map()};
+	try {
+		readRecords(layout, records ?? [], slotted);
+	} finally {
+		passAnswers = outer;
+	}
+}
+
+function readRecords(
+	layout: Layout,
+	records: readonly MutationRecord[],
+	slotted: Layout["slotted"],
+): void {
 	const arrived = new Set<Node>();
-	for (const record of records ?? []) {
+	for (const record of records) {
 		if (record.type === "childList") {
 			for (const node of getAddedNodes(record)) {
 				if (node.isConnected && !layout.added?.has(node)) {
@@ -11381,7 +11396,7 @@ function applyRecords(layout: Layout): void {
 		}
 	}
 	const measured = new Set<Node>();
-	for (const record of records ?? []) {
+	for (const record of records) {
 		// What changed in a new subtree is read when its boxes are built.
 		if (!isNew(layout, record.target)) {
 			invalidateForRecord(layout, record, measured);
@@ -12623,7 +12638,7 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 		for (
 			let current: Node | null = node;
 			current;
-			current = getBoxParentElement(current)
+			current = flatParentElement(current)
 		) {
 			if (current === element) {
 				return false;
