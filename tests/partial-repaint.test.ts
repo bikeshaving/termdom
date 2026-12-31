@@ -742,3 +742,23 @@ test("a page scroll repaints what a fixed box leaves behind", async () => {
 	expect(shown()[2]).toBe("row 6");
 	dom.dispose();
 });
+
+test("generated content that loses its border clears the rows it had", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>div::after { content: ''; position: absolute; top: 0; right: 0 }" +
+		".on::after { border: 1px solid }</style>";
+	document.body.innerHTML = "<div class=on>a</div><p>b</p>";
+	const shown = (): string =>
+		terminal.terminal.buffer.active.getLine(0)!.translateToString(true);
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(shown()).toContain("┌┐");
+	document.querySelector("div")!.className = "";
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(shown().trim()).toBe("a");
+	dom.dispose();
+});

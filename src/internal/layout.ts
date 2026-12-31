@@ -1572,6 +1572,13 @@ function damageLostRows(
 	return true;
 }
 
+// A pseudo-element is restyled with its host.
+function isRestyledForPaint(layout: Layout, node: LayoutNode): boolean {
+	const element = node.owner as Element | null;
+	return element !== null &&
+		layout.restyledForPaint.has(getPseudoHost(element) ?? element);
+}
+
 function computePaintExtents(
 	layout: Layout,
 	node: LayoutNode,
@@ -1636,8 +1643,7 @@ function computePaintExtents(
 				extent !== undefined &&
 				!damageLostRows(layout, node, frame)) ||
 			((shifted || resized) &&
-				(layout.restyledForPaint.has(node.owner as Element) ||
-					paintsOwnBox(layout, node))) ||
+				(isRestyledForPaint(layout, node) || paintsOwnBox(layout, node))) ||
 			(node.measure !== null &&
 				(shifted ||
 					(extent !== undefined && extent.shifts !== shifts) ||
@@ -1657,7 +1663,7 @@ function computePaintExtents(
 			extent.left === left &&
 			extent.width === getComputedWidth(node) &&
 			node.measure === null &&
-			!layout.restyledForPaint.has(node.owner as Element) &&
+			!isRestyledForPaint(layout, node) &&
 			isPlainBox(layout, node)
 		) {
 			changedFrom =
@@ -10382,7 +10388,7 @@ export function takeDamageBands(
 	if (layout.wholeDamage || scrolled === undefined) {
 		return undefined;
 	}
-	const rows = scrolled;
+	const rows: Array<[number, number]> = [];
 	const damage = layout.damage;
 	for (let index = 0; index < damage.length; index++) {
 		const [top, bottom, fixed] = damage[index];
@@ -10422,17 +10428,19 @@ export function takeDamageBands(
 	// A scrolled frame shifts rows its damage does not name, and a row
 	// beside a change there can change too, so the bands take the rows
 	// beside each. The rows become the bands in place.
+	for (let index = 0; index < rows.length; index++) {
+		rows[index][0] -= beside;
+		rows[index][1] += beside;
+	}
+	rows.push(...scrolled);
 	rows.sort(byTop);
 	let bands = 0;
 	for (let index = 0; index < rows.length; index++) {
-		const from = rows[index][0] - beside;
-		const to = rows[index][1] + beside;
+		const [from, to] = rows[index];
 		if (bands > 0 && from <= rows[bands - 1][1]) {
 			rows[bands - 1][1] = Math.max(rows[bands - 1][1], to);
 		} else {
 			rows[bands] = rows[index];
-			rows[bands][0] = from;
-			rows[bands][1] = to;
 			bands++;
 		}
 	}
