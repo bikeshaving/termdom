@@ -5103,6 +5103,7 @@ function measureAtomicInline(
 	} else {
 		const contentStart = flatFirstRenderableChild(element);
 		const readsOuterWidth = readsLineWidth;
+		let widthFound = false;
 		readsLineWidth = false;
 		if (contentStart) {
 			inlineBlockResult = breakNodes(
@@ -5139,10 +5140,12 @@ function measureAtomicInline(
 				contentWidth,
 				contentWidthMode,
 			);
-			inlineBlockResult.maxLineWidth = contentWidth;
+			widthFound = true;
 		}
 		readsLineWidth = readsOuterWidth;
-		finalContentWidth = inlineBlockResult?.maxLineWidth ?? 0;
+		finalContentWidth = widthFound
+			? contentWidth
+			: inlineBlockResult?.maxLineWidth ?? 0;
 		finalContentHeight = inlineBlockResult?.totalHeight ?? 0;
 		// Shrink-to-fit is the lesser of the preferred width and the
 		// space offered, so content that had to wrap takes all the
@@ -5283,9 +5286,21 @@ function measureAtomicInline(
 			contextLayouts++;
 		}
 	}
+	const lineWidth =
+		finalContentWidth + horizontalBoxSpace + marginLeft + marginRight;
+	// A width of its own, or content with room to spare, leaves a wider line
+	// nothing to change.
+	const fits =
+		contentWidthMode === "indefinite" ||
+		finalContentWidth < contentWidth ||
+		(inlineBlockResult !== undefined &&
+			inlineBlockResult.sameFrom <= finalContentWidth);
 	return {
 		type: "inline-block",
 		node: element,
+		sameFrom: inItem || readsLineWidth
+			? Infinity
+			: boxModel.width !== undefined ? -Infinity : fits ? lineWidth : Infinity,
 		breakResult: inlineBlockResult,
 		boxModel,
 		marginLeft,
@@ -5363,6 +5378,7 @@ function collectLeaves(
 					marginRight: margins.marginRight,
 					contentWidth: box.width,
 					contentHeight: box.height,
+					sameFrom: -Infinity,
 				});
 				skipChildren = true;
 			} else if (isAtomicInline(display)) {
@@ -5517,6 +5533,23 @@ function getLineBlock(source: Box): Element | null {
 		(source.parent ? source.container : flatParentElement(source.head));
 }
 
+// A run's lines, the request they answered, and the part of the measure's
+// log that holds the reads they were made from.
+interface BrokenRun {
+	lines: Lines;
+	width: number;
+	widthSpace: AvailableSpace;
+	maxWidth: number;
+	readsLineWidth: boolean;
+	reads: Array<Element | string>;
+	readsFrom: number;
+	readsTo: number;
+}
+
+// Breaks a run into lines. A pass asks for the same run at several widths,
+// and one that has room for every line as it last broke breaks it the same.
+// Only the last answer is kept, as an inline-block's own content is left laid
+// out the way it was last measured.
 function breakNodes(
 	layout: Layout,
 	source: Box,
@@ -5524,6 +5557,70 @@ function breakNodes(
 	widthSpace: AvailableSpace,
 	left = NaN,
 	lineFloats: LineFloats | null = null,
+): Lines {
+	// A width of 0 is a real constraint, the min-content probe. Treated as
+	// unlimited it returned max-content, making min-content zero
+	// everywhere. A line fits the whole columns its box is drawn across,
+	// since its pieces are drawn at whole columns too: a fraction of a
+	// margin does not wrap the word after it, and a box 30.5 cells wide
+	// drawn across 30 columns does not take a line of 31.
+	const maxWidth = widthSpace === "indefinite"
+		? Number.MAX_SAFE_INTEGER
+		: width > 0 ? getDrawnColumns(left, width) + 0.4999 : width;
+	const log = getStyleReadLog();
+	if (!layout.inPass || log === null || lineFloats !== null) {
+		layout.brokenRuns?.delete(source);
+		return breakRun(layout, source, width, widthSpace, maxWidth, lineFloats);
+	}
+	const known = layout.brokenRuns?.get(source);
+	if (
+		known !== undefined &&
+		((known.widthSpace === widthSpace &&
+			Object.is(known.width, width) &&
+			known.maxWidth === maxWidth) ||
+			(known.lines.sameFrom <= maxWidth &&
+				(widthSpace === "indefinite" || known.lines.sameFrom <= width)))
+	) {
+		replayStyleReads(known.reads, known.readsFrom, known.readsTo);
+		readsLineWidth ||= known.readsLineWidth;
+		return known.lines.copy();
+	}
+	const readsFrom = log.runStart;
+	const outerReadsWidth = readsLineWidth;
+	readsLineWidth = false;
+	const lines = breakRun(layout, source, width, widthSpace, maxWidth, null);
+	if (!lines.wrapped && !readsLineWidth && !outerReadsWidth) {
+		let sameFrom = lines.maxLineWidth;
+		for (const leaf of lines.leaves) {
+			if ("type" in leaf && leaf.type === "inline-block") {
+				sameFrom = Math.max(sameFrom, leaf.sameFrom);
+			}
+		}
+		lines.sameFrom = sameFrom;
+	}
+	if (log.reads !== null) {
+		(layout.brokenRuns ??= new Map()).set(source, {
+			lines,
+			width,
+			widthSpace,
+			maxWidth,
+			readsLineWidth,
+			reads: log.reads,
+			readsFrom,
+			readsTo: log.reads.length,
+		});
+	}
+	readsLineWidth ||= outerReadsWidth;
+	return lines;
+}
+
+function breakRun(
+	layout: Layout,
+	source: Box,
+	width: number,
+	widthSpace: AvailableSpace,
+	maxWidth: number,
+	lineFloats: LineFloats | null,
 ): Lines {
 	const split = splitRun(layout, source, width, widthSpace);
 	if (split === null) {
@@ -5537,16 +5634,6 @@ function breakNodes(
 		wordBreak,
 		overflowWrap,
 	} = split;
-
-	// A width of 0 is a real constraint, the min-content probe. Treated as
-	// unlimited it returned max-content, making min-content zero
-	// everywhere. A line fits the whole columns its box is drawn across,
-	// since its pieces are drawn at whole columns too: a fraction of a
-	// margin does not wrap the word after it, and a box 30.5 cells wide
-	// drawn across 30 columns does not take a line of 31.
-	const maxWidth = widthSpace === "indefinite"
-		? Number.MAX_SAFE_INTEGER
-		: width > 0 ? getDrawnColumns(left, width) + 0.4999 : width;
 
 	// overflow-wrap: break-word does NOT shrink min-content (the word still
 	// measures whole at the `shrink-to-fit` 0 probe), while anywhere and
@@ -7846,6 +7933,8 @@ export class Layout {
 	hiddenElements: Map<Element, boolean> | null;
 	// The runs split in the pass under way, by the box they lay out.
 	splitRuns: WeakMap<Box, SplitRun> | null;
+	// How each run last broke in the pass under way.
+	brokenRuns: Map<Box, BrokenRun> | null;
 	// Counts the passes that solved the tree, so a reader can tell whether
 	// geometry changed since it last looked.
 	solves: number;
@@ -7889,6 +7978,7 @@ export class Layout {
 		this.inPass = false;
 		this.hiddenElements = null;
 		this.splitRuns = null;
+		this.brokenRuns = null;
 		this.solves = 0;
 		this.damage = [];
 		this.wholeDamage = true;
@@ -7999,11 +8089,12 @@ export class Layout {
 			this.added = null;
 			this.hiddenElements = null;
 			this.splitRuns = null;
-			if (import.meta.litest) {
-				if (traced !== null) {
-					endTracedPass(this, traced);
-				}
+		this.brokenRuns = null;
+		if (import.meta.litest) {
+			if (traced !== null) {
+				endTracedPass(this, traced);
 			}
+		}
 		}
 		if (import.meta.litest) {
 			// Each node's result, which costs a walk of the tree, under the

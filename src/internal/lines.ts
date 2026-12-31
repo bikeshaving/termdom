@@ -9,6 +9,9 @@ export interface InlineBlockLeaf {
 	marginRight: number;
 	contentWidth: number;
 	contentHeight: number;
+	// The narrowest line it measures the same on, or Infinity where any
+	// other width may change it.
+	sameFrom: number;
 }
 
 // Where an inline box opens or closes on its line (css2 §10.3.1): its
@@ -114,6 +117,9 @@ export class Lines {
 	// The width lines broke against, for text-align to offset within. Undefined
 	// when the constraint was not finite (nothing to center within).
 	containerWidth: number | undefined;
+	// The narrowest width the run breaks the same at, or Infinity where any
+	// other width may change it.
+	sameFrom: number;
 
 	constructor(
 		lines: readonly Line[] = [],
@@ -126,6 +132,7 @@ export class Lines {
 		this.totalHeight = totalHeight;
 		this.wrapped = wrapped;
 		this.containerWidth = undefined;
+		this.sameFrom = Infinity;
 		this.maxLineWidth = 0;
 		let segmentCount = 0;
 		for (let index = 0; index < lines.length; index++) {
@@ -165,6 +172,22 @@ export class Lines {
 		}
 		this.numbers = numbers;
 		this.leaves = leaves;
+	}
+
+	/** The same lines, to lay out in a container of another width. */
+	copy(): Lines {
+		const lines = new Lines(
+			undefined,
+			this.text,
+			this.totalHeight,
+			this.wrapped,
+		);
+		lines.count = this.count;
+		lines.numbers = this.numbers;
+		lines.leaves = this.leaves;
+		lines.maxLineWidth = this.maxLineWidth;
+		lines.sameFrom = this.sameFrom;
+		return lines;
 	}
 
 	/** The line's first segment. */
