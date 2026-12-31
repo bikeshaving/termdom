@@ -68,7 +68,8 @@ export function isReplacedBox(element: Element): boolean {
 	return (
 		(content.loading || element.ownerDocument.compatMode === "BackCompat") &&
 		getComputedValue(element, "width") !== "auto" &&
-		getComputedValue(element, "height") !== "auto"
+		(content.expected !== null ||
+			getComputedValue(element, "height") !== "auto")
 	);
 }
 
@@ -121,15 +122,16 @@ export function getNaturalRatio(
 	element: Element,
 	content: ReplacedContent = getReplacedContent(element),
 ): number {
-	if (
-		content === null || content.kind === "text" || element.localName === "embed"
-	) {
+	if (content === null || element.localName === "embed") {
 		return NaN;
 	}
-	const {width, height} = getNaturalPixels(content);
-	if (width === 0 || height === 0) {
+	const pixels = content.kind === "text"
+		? content.expected
+		: getNaturalPixels(content);
+	if (pixels === null || pixels.width === 0 || pixels.height === 0) {
 		return NaN;
 	}
+	const {width, height} = pixels;
 	const cell = getPixelCellSize(element);
 	return (width / cell.width) / (height / cell.height);
 }

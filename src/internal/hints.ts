@@ -67,7 +67,10 @@ function toRGB(r: number, g: number, b: number): string {
 
 // The rules for parsing dimension values (HTML §2.3.4.4): a length in
 // pixels, or a percentage.
-function parseDimension(value: string | null, nonzero = false): string | null {
+export function parseDimension(
+	value: string | null,
+	nonzero = false,
+): string | null {
 	if (value === null) {
 		return null;
 	}

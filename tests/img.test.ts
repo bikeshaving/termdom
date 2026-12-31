@@ -776,6 +776,46 @@ test("a lazy image loads once it is within a screen of the viewport", async () =
 	dom.dispose();
 });
 
+test("an image keeps the shape its attributes give it until it loads", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 12}).transport,
+		cellSize: {width: 8, height: 16},
+	});
+	const {document} = dom;
+	let answer = (): void => {};
+	const body = await (await fetch(png(160, 320, () => RED))).arrayBuffer();
+	dom.addEventListener("fetch", (event: any) => {
+		event.respondWith(
+			new Promise<Response>((resolve) => {
+				answer = () => resolve(new Response(body));
+			}),
+		);
+	});
+	document.body.innerHTML =
+		"<style>img { display: block; height: auto; max-width: 100% }</style>" +
+		["", 'alt=""', 'alt="a cat"']
+			.map((alt) =>
+				`<img src="https://example.test/a.png" ${alt} width=160 height=320>`,
+			)
+			.join("") +
+		'<div style="width: 80px"><img src="https://example.test/a.png" ' +
+		"width=160 height=320></div>";
+	const sizes = (): number[][] =>
+		[...document.querySelectorAll("img")].map((image) => {
+			const {width, height} = image.getBoundingClientRect();
+			return [width, height];
+		});
+	const expected = [[160, 320], [160, 320], [160, 320], [80, 160]];
+	await nextFrame(dom);
+	expect(document.querySelector("img")!.complete).toBe(false);
+	expect(sizes()).toEqual(expected);
+	const loads = [...document.querySelectorAll("img")].map(loaded);
+	answer();
+	await Promise.all(loads);
+	expect(sizes()).toEqual(expected);
+	dom.dispose();
+});
+
 test("a lazy image loads at once without scripting", async () => {
 	const {dom, asked} = await mountLazy(
 		`<div style="height: 100px"></div>${lazy("far")}`,

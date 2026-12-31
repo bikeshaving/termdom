@@ -178,6 +178,7 @@ import {
 	scrollTo,
 } from "./framebuffer.ts";
 import {isScriptedDocument, markScriptedDocument} from "./hints.ts";
+import {parseDimension} from "./hints.ts";
 import {
 	getInterface,
 	getReflections,
@@ -13500,14 +13501,12 @@ export class HTMLImageElement extends HTMLElement {
 			// An empty alt marks a decorative image, which shows nothing. An image
 			// with no source and no alt also shows nothing.
 			const alt = getAttributeValue(this, "alt");
+			const loading = state.status === "loading";
+			const expected = loading ? getExpectedSize(this) : null;
 			if (alt === "" || (alt === null && state.status === "unavailable")) {
-				return null;
+				return expected === null ? null : {kind: "blank", ...expected};
 			}
-			return {
-				kind: "text",
-				text: alt ?? "",
-				loading: state.status === "loading",
-			};
+			return {kind: "text", text: alt ?? "", loading, expected};
 		});
 		registerDrawable(this, () => {
 			const state = slots.extra.imageState;
@@ -13781,6 +13780,18 @@ function isLazyImage(image: HTMLImageElement): boolean {
 		getAttributeValue(image, "loading")?.toLowerCase() === "lazy" &&
 		isScriptingEnabled(attached) &&
 		_(attached).extra.exchange.interactive;
+}
+
+// The width and height attributes, which give an image its ratio until it
+// loads (HTML §15.4.3), so the page doesn't move when it does.
+function getExpectedSize(
+	image: HTMLImageElement,
+): {width: number; height: number} | null {
+	const width = parseDimension(getAttributeValue(image, "width"), true);
+	const height = parseDimension(getAttributeValue(image, "height"), true);
+	return width?.endsWith("px") && height?.endsWith("px")
+		? {width: parseFloat(width), height: parseFloat(height)}
+		: null;
 }
 
 function startLazyImage(image: HTMLImageElement): void {

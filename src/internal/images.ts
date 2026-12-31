@@ -716,7 +716,13 @@ export type ReplacedContent =
 		// The images the grid's cells show, read once the grid is fitted.
 		images?: () => GridImage[];
 	} |
-	{kind: "text"; text: string; loading: boolean} |
+	{
+		kind: "text";
+		text: string;
+		loading: boolean;
+		// The size an image's attributes give it before it loads.
+		expected: {width: number; height: number} | null;
+	} |
 	null;
 
 const replacedSources = new WeakMap<object, () => ReplacedContent>();
