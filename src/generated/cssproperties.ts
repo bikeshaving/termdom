@@ -1267,10 +1267,6 @@ export const CSS_SHORTHANDS: Readonly<Record<string, readonly string[]>> = {
 		"grid-auto-rows",
 		"grid-auto-columns",
 		"grid-auto-flow",
-		"grid-column-gap",
-		"grid-row-gap",
-		"column-gap",
-		"row-gap",
 	],
 	"grid-area": [
 		"grid-row-start",
