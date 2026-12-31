@@ -4050,6 +4050,12 @@ function isTouched(layout: Layout, node: Node): boolean {
 function touchChildren(layout: Layout, element: Element): void {
 	for (const child of flatChildren(element)) {
 		touch(layout, child);
+		if (
+			getNodeType(child) === child.ELEMENT_NODE &&
+			isDisplayContents(child as Element)
+		) {
+			touchChildren(layout, child as Element);
+		}
 	}
 }
 
@@ -4713,6 +4719,7 @@ function measureInlineRun(
 			: undefined,
 		wrapped: breakResult.wrapped,
 		lineColumns: Math.round(breakResult.maxLineWidth),
+		floatLeft: lineFloats === null ? undefined : left,
 		widthDependent,
 	};
 }
@@ -4865,6 +4872,7 @@ function measureAtomicInline(
 		syncIndependentFormattingContext(layout, element);
 	}
 
+	noteLineOverlap(layout, element);
 	const boxModel = {...getBoxModel(element)};
 	// A flex or grid item's margins are its layout node's, around the run.
 	const {marginLeft, marginRight} = getMaskedEdges(element).length > 0
@@ -5339,6 +5347,7 @@ function collectLeaves(
 					? getReplacedSize(element, availableWidth)
 					: measureMath(layout, element);
 				const margins = getLineMargins(element);
+				noteLineOverlap(layout, element);
 				leafNodes.push({
 					type: "inline-block",
 					node: element,
@@ -5362,6 +5371,7 @@ function collectLeaves(
 				skipChildren = true;
 			} else if (display === "inline") {
 				if (hasInlineEdges(element)) {
+					noteLineOverlap(layout, element);
 					pushEdge(leafNodes, element, "start");
 				}
 			} else {
@@ -7741,7 +7751,7 @@ export class Layout {
 
 	// The elements whose margins depend on the borders around them, each with
 	// the outermost box its margins read, or null where that is not known.
-	overlapElements: Map<Element, Element | null>;
+	overlapElements: Map<Element, Overlap | null>;
 	// What changed since those were last read.
 	overlapChanges: Set<Node> | null;
 
@@ -7883,7 +7893,7 @@ export class Layout {
 		this.stickyRows = new Map();
 		this.selectionRows = null;
 		this.positionedElements = new Set<Element>();
-		this.overlapElements = new Map<Element, Element | null>();
+		this.overlapElements = new Map<Element, Overlap | null>();
 		this.overlapChanges = null;
 		this.hungEarly = null;
 		this.terminalReordersText = false;
@@ -10882,6 +10892,36 @@ function invalidateMeasureReaders(elements: Iterable<Element>): void {
 	}
 }
 
+// A box on a line has no node to style, so the run that reads its margins
+// notes that they depend on the boxes around it.
+function noteLineOverlap(layout: Layout, element: Element): void {
+	if (
+		getBoxModel(element).overlapMargins && !layout.overlapElements.has(element)
+	) {
+		layout.overlapElements.set(element, null);
+	}
+}
+
+// What an element with no layout node of its own, an inline in its
+// container's lines, was last restyled to, as a node's styling records
+// it, its style shared as a node's is. A restyle that leaves everything
+// layout reads as it was, an inherited color, keeps the lines it is in.
+// The first restyle has no record to compare and rebuilds them. Only an
+// inline is recorded: an element waiting for its first box has none.
+const inlineStylings = new WeakMap<
+	Element,
+	{style: Style; measureKey: TextStyle; display: string}
+>();
+
+type CellMargins = ReturnType<typeof getCellMargins>;
+
+// The margins a box laid over another's border was last given, and the
+// outermost element they were read from.
+interface Overlap {
+	outermost: Element;
+	margins: CellMargins;
+}
+
 // A box laid over another's border moves when that border comes or goes,
 // though its own style is as it was. Its margins read nothing outside one box
 // around it, so they stand where nothing in that box changed.
@@ -10901,12 +10941,15 @@ function restyleOverlaps(layout: Layout): void {
 			holders.add(node);
 		}
 	}
-	for (const [element, outermost] of layout.overlapElements) {
-		if (outermost !== null && !holders.has(outermost)) {
+	for (const [element, known] of layout.overlapElements) {
+		if (known !== null && !holders.has(known.outermost)) {
 			continue;
 		}
 		const layoutNode = layout.nodeMap.get(element);
-		if (layoutNode === undefined || !flatIsConnected(element)) {
+		if (!flatIsConnected(element)) {
+			if (layoutNode === undefined) {
+				layout.overlapElements.delete(element);
+			}
 			continue;
 		}
 		// A border shared with the parent also reads the box around that.
@@ -10916,11 +10959,19 @@ function restyleOverlaps(layout: Layout): void {
 		for (; read.levels > 0; read.levels--) {
 			box = flatParentElement(box) ?? box;
 		}
-		layout.overlapElements.set(element, box);
-		if (EDGES.some((edge) =>
-			typeof margins[edge] === "number" &&
+		layout.overlapElements.set(element, {outermost: box, margins});
+		// A box on a line has no node to hold its margins.
+		const moved = layoutNode === undefined
+			? known === null || EDGES.some((edge) =>
+				typeof margins[edge] === "number" &&
+				margins[edge] !== known.margins[edge],
+			)
+			: EDGES.some((edge) =>
+				typeof margins[edge] === "number" &&
 				margins[edge] !== layoutNode.style.margin[edge].value,
-		)) {
+			);
+		if (moved) {
+			inlineStylings.delete(element);
 			layout.restyled.add(element);
 		}
 	}
@@ -10999,6 +11050,20 @@ function isBuiltWithParent(layout: Layout, element: Element): boolean {
 	}
 	const parent = getBoxParentElement(element);
 	return parent === null || !isInlineLevel(parent) || isInlineLevel(element);
+}
+
+// Whether a restyle may change which of a box's border rows its children's
+// padding shares.
+function sharesOtherRows(before: Style, after: Style): boolean {
+	return (before.border.top > 0 ||
+		before.border.bottom > 0 ||
+		after.border.top > 0 ||
+		after.border.bottom > 0) &&
+		(before.border.top !== after.border.top ||
+			before.border.bottom !== after.border.bottom ||
+			before.height !== after.height ||
+			before.padding.top !== after.padding.top ||
+			before.padding.bottom !== after.padding.bottom);
 }
 
 function applyRestyles(layout: Layout): void {
@@ -11087,7 +11152,15 @@ function applyRestyles(layout: Layout): void {
 					const displayChanged =
 						probe.style.displayType !== layoutNode!.style.displayType;
 					const measureChanged = probe.measureKey !== measureKey;
+					const before = layoutNode!.style;
 					styleNode(layout, element, layoutNode!);
+					if (sharesOtherRows(before, layoutNode!.style)) {
+						for (const child of flatChildren(element)) {
+							if (layout.nodeMap.has(child)) {
+								layout.restyled.add(child as Element);
+							}
+						}
+					}
 					if (displayChanged || measureChanged) {
 						touchChildren(layout, element);
 						invalidateChildDerivation(layout, element);
@@ -11217,17 +11290,6 @@ function invalidateOutOfFlowDescendants(
 	}
 }
 
-// What an element with no layout node of its own, an inline in its
-// container's lines, was last restyled to, as a node's styling records
-// it, its style shared as a node's is. A restyle that leaves everything
-// layout reads as it was, an inherited color, keeps the lines it is in.
-// The first restyle has no record to compare and rebuilds them. Only an
-// inline is recorded: an element waiting for its first box has none.
-const inlineStylings = new WeakMap<
-	Element,
-	{style: Style; measureKey: TextStyle; display: string}
->();
-
 function keepsInlineStyling(element: Element): boolean {
 	if (pseudoElementCount(element) !== 0) {
 		inlineStylings.delete(element);
@@ -11291,6 +11353,35 @@ function isSameValue(a: unknown, b: unknown): boolean {
 // Nothing here builds a box. A mutation says only which containers no
 // longer hold the boxes their enumeration names, and which nodes' measures
 // to drop once every record has said so.
+// The first and last boxes in a bordered one may share its border's rows, so
+// those that become the first or last, or stop being it, are restyled.
+function restyleBesideChange(layout: Layout, record: MutationRecord): void {
+	const holder = record.type === "characterData"
+		? record.target.parentNode
+		: record.target;
+	const border = holder && layout.nodeMap.get(holder)?.style.border;
+	if (!border || (border.top === 0 && border.bottom === 0)) {
+		return;
+	}
+	let before = record.type === "characterData"
+		? record.target.previousSibling
+		: record.previousSibling;
+	let after = record.type === "characterData"
+		? record.target.nextSibling
+		: record.nextSibling;
+	while (before && getNodeType(before) !== before.ELEMENT_NODE) {
+		before = before.previousSibling;
+	}
+	while (after && getNodeType(after) !== after.ELEMENT_NODE) {
+		after = after.nextSibling;
+	}
+	for (const beside of [before, after]) {
+		if (beside && layout.nodeMap.has(beside)) {
+			layout.restyled.add(beside as Element);
+		}
+	}
+}
+
 function invalidateForRecord(
 	layout: Layout,
 	record: MutationRecord,
@@ -11312,6 +11403,7 @@ function invalidateForRecord(
 		}
 		return;
 	}
+	restyleBesideChange(layout, record);
 	if (record.type === "characterData") {
 		invalidateBoxDerivation(layout, target);
 		measured.add(target);

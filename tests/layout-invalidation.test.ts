@@ -1055,3 +1055,100 @@ test("a fixed box in a grid item that stops being fixed floats in the item", asy
 	expect(`${rect.width}x${rect.height}`).toBe("40x2");
 	dom.dispose();
 });
+
+// The boxes of a changed page beside those of a fresh page with its markup,
+// where a cell is 8 by 16 pixels.
+async function expectFreshBoxes(
+	styles: string,
+	html: string,
+	...changes: Array<(document: Document) => void>
+): Promise<void> {
+	const open = async (body: string): Promise<TermDOM> => {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 60, rows: 20}).transport,
+			cellSize: {width: 8, height: 16},
+		});
+		dom.document.head.innerHTML = `<style>${styles}</style>`;
+		dom.document.body.setHTMLUnsafe(body);
+		await nextFrame(dom);
+		return dom;
+	};
+	const read = (dom: TermDOM): string[] =>
+		[...dom.document.body.querySelectorAll("*")].map((element) => {
+			const {x, y, width, height} = element.getBoundingClientRect();
+			return `${element.localName} ${x} ${y} ${width} ${height}`;
+		});
+	const kept = await open(html);
+	for (const change of changes) {
+		change(kept.document);
+		await nextFrame(kept);
+	}
+	const fresh = await open(
+		kept.document.body.getHTML({serializableShadowRoots: true}),
+	);
+	expect(read(kept)).toEqual(read(fresh));
+	kept.dispose();
+	fresh.dispose();
+}
+
+test("text beside a float breaks again where a fraction of a cell moved it", async () => {
+	await expectFreshBoxes(
+		".row { display: flex; flex-direction: row-reverse; margin: -1px }" +
+		".left { float: left; margin: -1px }",
+		"<div class=\"row\"><div><div class=\"left\">" +
+		"<div id=\"x\" style=\"margin-left: -1px\">t</div></div>t</div></div>",
+		(document) => {
+			document.getElementById("x")!.removeAttribute("style");
+		},
+	);
+});
+
+test("an inline laid over a neighbor's border follows it", async () => {
+	await expectFreshBoxes(
+		".row { display: flex } .edge { border: 1px solid }",
+		"t<div class=\"row\"><div>" +
+		"<b class=\"edge\" style=\"margin: -1px\"></b></div></div>",
+		(document) => {
+			(document.body.firstChild as Text).data = " ";
+		},
+		(document) => {
+			const box = document.createElement("div");
+			box.className = "edge";
+			document.querySelector(".row")!.append(box);
+		},
+	);
+});
+
+test("a padded box shares its parent's border row while it is at the edge", async () => {
+	const styles = ".box { height: 48px; border: 1px solid }";
+	const padded = "<div style=\"padding-top: 16px\">t</div>";
+	await expectFreshBoxes(styles, `<div id="x">${padded}</div>`, (document) => {
+		document.getElementById("x")!.className = "box";
+	});
+	await expectFreshBoxes(
+		styles,
+		`<div class="box">${padded}</div>`,
+		(document) => {
+			document.querySelector(".box")!.prepend(document.createElement("p"));
+		},
+	);
+	await expectFreshBoxes(
+		styles,
+		`<div class="box"><p></p>${padded}</div>`,
+		(document) => {
+			document.querySelector("p")!.remove();
+		},
+	);
+});
+
+test("a slotted float floats once its host is no longer a flex box", async () => {
+	await expectFreshBoxes(
+		".row { display: flex }",
+		"<div id=\"x\" class=\"row\"><template shadowrootmode=\"open\" " +
+		"shadowrootserializable><div style=\"display: contents\"><slot></slot></div>" +
+		"</template><i style=\"float: left; padding-top: 16px\"></i></div>",
+		(document) => {
+			document.getElementById("x")!.className = "";
+		},
+	);
+});
