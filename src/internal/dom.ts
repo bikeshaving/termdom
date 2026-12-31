@@ -17322,7 +17322,7 @@ function handleSelectMousedown(
 	}
 	// The press isn't on a row. Inside the picker's padding it does nothing.
 	// Outside the picker (on the select itself) it closes the picker.
-	const pickerRect = _(attached).extra.layout.getRect(picker);
+	const pickerRect = layout.getRect(picker);
 	if (!(pickerRect && rectContains(pickerRect, x, y))) {
 		slots.extra.pickerHighlight = null;
 		syncUAShadowTree(select);
@@ -29999,6 +29999,26 @@ export function scrollDocument(
 		view.framebuffer.scrollCol !== scrollCol
 	) {
 		view.layout.scrolled = true;
+	}
+}
+
+/**
+ * Scrolls the document back to where it still reaches, `rows` of it showing,
+ * because a change can shrink it.
+ */
+export function clampDocumentScroll(
+	view: {framebuffer: Framebuffer; layout: Layout},
+	rows: number,
+): void {
+	const {framebuffer, layout} = view;
+	const {scrollCol, scrollRow, cols} = framebuffer;
+	if (scrollRow > 0) {
+		const last = Math.max(0, layout.documentPaintHeight() - rows);
+		scrollDocument(view, "top", Math.min(scrollRow, last));
+	}
+	if (scrollCol > 0) {
+		const last = Math.max(0, layout.documentPaintWidth() - cols);
+		scrollDocument(view, "left", Math.min(scrollCol, last));
 	}
 }
 

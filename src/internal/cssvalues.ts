@@ -124,6 +124,29 @@ export function splitComponents(value: string): string[] {
 	return splitTopLevel(value, " ");
 }
 
+/** A value's last component, and what comes before it. */
+export function splitLastComponent(value: string): [string, string] {
+	let depth = 0;
+	let last = 0;
+	let before = 0;
+	let end = 0;
+	CSSTree.tokenize(value, (type, from, to) => {
+		if (
+			type === CSSTree.tokenTypes.WhiteSpace ||
+			type === CSSTree.tokenTypes.Comment
+		) {
+			return;
+		}
+		if (depth === 0) {
+			before = end;
+			last = from;
+		}
+		depth = Math.max(0, depth + getNesting(type));
+		end = to;
+	});
+	return [value.slice(0, before).trim(), value.slice(last, end)];
+}
+
 export function splitCommaList(value: string): string[] {
 	return splitTopLevel(value, ",").filter(Boolean);
 }
@@ -196,7 +219,9 @@ function getNodesText(
 		);
 }
 
-function getKeyword(node: CSSTree.ValueNode | undefined): string {
+function getKeyword(
+	node: CSSTree.ValueNode | CSSTree.MediaConditionNode | undefined,
+): string {
 	return node?.type === "Identifier" ? toASCIILowercase(node.name ?? "") : "";
 }
 
@@ -354,17 +379,17 @@ function shortenCounter(value: string, node: CSSTree.ValueNode): string | null {
 		: null;
 }
 
-// css-syntax-3 §4.3.7: a backslash and up to six hex digits are that code
-// point, one white space after them ends the escape and is dropped, and
-// zero, a surrogate or past the last code point is U+FFFD. A backslash
-// before a newline continues the line, and before anything else stands
-// for it.
 /** The URL a url() names, as written. Null for another value. */
 export function parseURL(value: string): string | null {
 	const node = getSingleValueNode(value.trim());
 	return node?.type === "Url" ? node.value ?? "" : null;
 }
 
+// css-syntax-3 §4.3.7: a backslash and up to six hex digits are that code
+// point, one white space after them ends the escape and is dropped, and
+// zero, a surrogate or past the last code point is U+FFFD. A backslash
+// before a newline continues the line, and before anything else stands
+// for it.
 function unescapeCSSString(text: string): string {
 	return text.replace(
 		/\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(\r\n|[\n\r\f])|([\s\S])|$)/g,
@@ -1989,14 +2014,14 @@ function expandGridTemplate(value: string): Record<string, string> {
 		names = [];
 		size = null;
 	};
-	for (const component of splitComponents(rowsText)) {
-		if (component.startsWith("[")) {
-			names.push(...splitComponents(component.slice(1, -1)));
-		} else if (component.startsWith('"') || component.startsWith("'")) {
+	for (const node of getCSSValueChildren(rowsText) ?? []) {
+		if (node.type === "Brackets") {
+			names.push(...getBracketNames(node));
+		} else if (node.type === "String") {
 			endRow();
-			strings.push(component);
+			strings.push(getNodesText(rowsText, [node]));
 		} else {
-			size = component;
+			size = getNodesText(rowsText, [node]);
 		}
 	}
 	endRow();
@@ -3126,9 +3151,6 @@ export function isSupportedProperty(property: string): boolean {
 // the same handful of values recur across a whole document.
 const grammarMatches = new Map<string, boolean>();
 
-// A value that does not match its grammar is not a declaration at all.
-// `color: notacolor` is a no-op, not a value. A value with a
-// substitution is not checked.
 // The value with some of its nodes written another way. `rewrite` gives a
 // node's new text, or null to keep the node and look inside it. Its second
 // argument writes the nodes it keeps.
@@ -3176,10 +3198,7 @@ function getFunctionName(node: CSSTree.ValueNode): string {
 /** The value with its currentcolor keywords as a color. */
 export function replaceCurrentColor(value: string, color: string): string {
 	return rewriteNodes(value, (node) =>
-		node.type === "Identifier" &&
-			toASCIILowercase(node.name ?? "") === "currentcolor"
-			? color
-			: null);
+		getKeyword(node) === "currentcolor" ? color : null);
 }
 
 // The grammars predate relative colors and take any calc() for any number. So
@@ -3232,6 +3251,9 @@ const APPEARANCE_KEYWORDS = new Set([
 	"menulist-button",
 ]);
 
+// A value that does not match its grammar is not a declaration at all.
+// `color: notacolor` is a no-op, not a value. A value with a
+// substitution is not checked.
 function isValidByGrammar(
 	property: string,
 	value: string,
@@ -3596,7 +3618,7 @@ function computeMath(property: string, value: string): string {
 			part.type === "value" &&
 			part.unit === ""
 		) {
-			out += String(Math.floor(part.value + 0.5));
+			out += String(Math.floor(evaluateMath(part, 0) + 0.5));
 		} else {
 			out += serializeMath(part);
 		}
@@ -4662,8 +4684,9 @@ export function readMediaQueries(text: string): string[] {
 }
 
 // Names are case-folded, and `all` is left out where it says nothing.
-function serializeMediaQuery(text: string): string {
-	const queries = parseMediaQueryList(closeBlocks(text));
+function serializeMediaQuery(source: string): string {
+	const text = closeBlocks(source);
+	const queries = parseMediaQueryList(text);
 	if (queries?.length !== 1) {
 		return "not all";
 	}
@@ -4676,7 +4699,7 @@ function serializeMediaQuery(text: string): string {
 		(type === "" && written === "") ||
 		// A type is followed by a condition without `or`.
 		(type !== "" && getMediaConditionParts(condition).some((part) =>
-			getMediaKeyword(part) === "or"))
+			getKeyword(part) === "or"))
 	) {
 		return "not all";
 	}
@@ -4687,17 +4710,17 @@ function serializeMediaQuery(text: string): string {
 	return written === "" ? head : `${head} and ${written}`;
 }
 
-// A block left open closes at the end of its query.
+// A query without its comments, a block left open closed at its end.
 function closeBlocks(text: string): string {
+	let closed = "";
 	let depth = 0;
-	CSSTree.tokenize(text, (type) => {
+	CSSTree.tokenize(text, (type, start, end) => {
 		depth = Math.max(0, depth + getNesting(type));
+		closed += type === CSSTree.tokenTypes.Comment
+			? " "
+			: text.slice(start, end);
 	});
-	return text + ")".repeat(depth);
-}
-
-function getMediaKeyword(part: CSSTree.MediaConditionNode): string {
-	return part.type === "Identifier" ? toASCIILowercase(part.name ?? "") : "";
+	return closed.trim() + ")".repeat(depth);
 }
 
 // Null for a condition the grammar rejects: `not` stands before one operand,
@@ -4711,7 +4734,7 @@ function serializeMediaCondition(
 	let negated = false;
 	let expectsOperand = true;
 	for (const part of getMediaConditionParts(condition)) {
-		const keyword = getMediaKeyword(part);
+		const keyword = getKeyword(part);
 		if (keyword === "not") {
 			if (negated || !expectsOperand) {
 				return null;
@@ -6051,7 +6074,7 @@ function parseTrackListValue(value: string): TrackList | null {
 }
 
 function parseTrackRepeat(node: CSSTree.ValueNode): TrackRepeat | null {
-	const args = getChildren(node).filter((child) => child.type !== "Operator");
+	const args = getFunctionArguments(node);
 	if (args.length < 2) {
 		return null;
 	}

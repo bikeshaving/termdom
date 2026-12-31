@@ -151,9 +151,7 @@ export function parseSourceSize(
 ): number {
 	const entries = sizes === null ? [] : CSSValues.splitCommaList(sizes);
 	for (const entry of entries.slice(0, MAX_SOURCE_SIZES)) {
-		const words = CSSValues.splitComponents(entry);
-		const value = words.pop() ?? "";
-		const condition = words.join(" ");
+		const [condition, value] = CSSValues.splitLastComponent(entry);
 		const length = value.toLowerCase() === "auto"
 			? cascade.mediaLength("100vw")
 			: cascade.mediaLength(value);

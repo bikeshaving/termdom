@@ -16,6 +16,7 @@ import {
 	applyMutations,
 	attachDocument,
 	checkFormControls,
+	clampDocumentScroll,
 	clampScrollOffsets,
 	clearHighlights,
 	clearWindowTimers,
@@ -2133,15 +2134,33 @@ function renderStatic(
 	graphics: KittyImages | null = null,
 ): string {
 	flushLayout(termDOM.document);
-	const termDOMSlots = _(termDOM);
-	return termDOMSlots.framebuffer.renderStatic(
-		termDOMSlots.layout.documentPaintHeight(),
-		lineEnding,
-		(context) => {
-			context.graphics = graphics;
-			paint(termDOMSlots.painter, context);
-		},
-	);
+	const {framebuffer, layout, painter} = _(termDOM);
+	// The whole page, so its fixed and sticky boxes are where they are before
+	// it scrolls.
+	const {scrollCol, scrollRow} = framebuffer;
+	const scrolled = scrollCol !== 0 || scrollRow !== 0;
+	if (scrolled) {
+		framebuffer.scrollCol = 0;
+		framebuffer.scrollRow = 0;
+		layout.scrolled = true;
+		layout.performLayout();
+	}
+	try {
+		return framebuffer.renderStatic(
+			layout.documentPaintHeight(),
+			lineEnding,
+			(context) => {
+				context.graphics = graphics;
+				paint(painter, context);
+			},
+		);
+	} finally {
+		if (scrolled) {
+			framebuffer.scrollCol = scrollCol;
+			framebuffer.scrollRow = scrollRow;
+			layout.scrolled = true;
+		}
+	}
 }
 
 // The rows a frame paints over the last one, or undefined for all of them.
@@ -2297,25 +2316,8 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	const top = fullscreen ? 0 : reserveRows(termDOMSlots.exchange, regionHeight);
 
 	if (isPageScrollable(termDOM.document)) {
-		// Through scrollDocument, so the journal's delta is what the screen is about
-		// to be shifted by.
-		const maxScrollRow = Math.max(0, pageHeight - regionHeight);
-		scrollDocument(
-			termDOMSlots,
-			"top",
-			Math.min(termDOMSlots.framebuffer.scrollRow, maxScrollRow),
-		);
-		const {framebuffer, layout} = termDOMSlots;
-		if (framebuffer.scrollCol > 0) {
-			scrollDocument(
-				termDOMSlots,
-				"left",
-				Math.min(
-					framebuffer.scrollCol,
-					Math.max(0, layout.documentPaintWidth() - framebuffer.cols),
-				),
-			);
-		}
+		// It adds to the journal's delta, which is what the screen is shifted by.
+		clampDocumentScroll(termDOMSlots, regionHeight);
 	}
 
 	// The document scroll has nothing to move in fullscreen. A scroll box

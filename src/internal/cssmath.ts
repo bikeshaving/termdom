@@ -8,7 +8,7 @@ import type * as CSSTree from "./csstree.ts";
  */
 export type MathExpression =
 	{type: "value"; value: number; unit: string} | {
-		type: "sum" | "product" | "invert" | FunctionName;
+		type: "sum" | "product" | "invert" | "radians" | FunctionName;
 		terms: MathExpression[];
 		// What the result is in, where nothing it holds waits.
 		unit: string;
@@ -205,8 +205,13 @@ export interface TypedExpression {
 const NUMBER: MathType = {unit: "", power: 0, percent: false};
 const ANGLE: MathType = {unit: "deg", power: 1, percent: false};
 
-function toUnit({unit, power}: MathType): string {
+function toUnit({unit, power}: Pick<MathType, "unit" | "power">): string {
 	return power === 0 ? "" : power === 1 ? unit : `${unit}^${power}`;
+}
+
+function readUnit(unit: string): [base: string, power: number] {
+	const [base, power = "1"] = unit.split("^");
+	return [base, base === "" ? 0 : Number(power)];
 }
 
 // The type two terms of a sum share, or null. A percentage is a length beside
@@ -432,12 +437,7 @@ export function readMath(
 			shared!.unit === "deg" &&
 			shared!.power === 1
 		) {
-			// A number is in radians.
-			terms[0] = {
-				type: "product",
-				terms: [terms[0], {type: "value", value: Math.PI / 180, unit: ""}],
-				unit: "",
-			};
+			terms[0] = {type: "radians", terms: [terms[0]], unit: ""};
 		} else if (signature.takes !== "same" && !isNumber) {
 			return null;
 		}
@@ -488,6 +488,8 @@ function applyFunction(
 			return terms.reduce((total, term) => total * term, 1);
 		case "invert":
 			return 1 / a;
+		case "radians":
+			return a * Math.PI / 180;
 		case "min":
 			return terms.reduce((least, term) => Math.min(least, term), Infinity);
 		case "max":
@@ -505,6 +507,9 @@ function applyFunction(
 		case "round-to-zero":
 			return roundTo(a, b, Math.trunc);
 		case "mod":
+			if (Math.abs(b) === Infinity && Number.isFinite(a)) {
+				return a * b < 0 ? NaN : a;
+			}
 			return a - b * Math.floor(a / b);
 		case "rem":
 			return a % b;
@@ -527,7 +532,23 @@ function roundTo(
 	round: (steps: number) => number,
 ): number {
 	const size = Math.abs(step);
+	// An infinite step has only zero and the infinities to round to.
+	if (size === Infinity && Number.isFinite(value)) {
+		const steps = round(Math.sign(value) / 4);
+		return steps === 0 ? 0 : steps * size;
+	}
 	return round(value / size) * size;
+}
+
+type MathValue = Extract<MathExpression, {type: "value"}>;
+
+// Whether a term is a value that waits for no element and no basis.
+function isSettled(term: MathExpression): term is MathValue {
+	return (
+		term.type === "value" &&
+		term.unit !== "%" &&
+		!RELATIVE_LENGTHS.has(term.unit)
+	);
 }
 
 /**
@@ -558,20 +579,10 @@ export function reduceMath(
 			: math;
 	}
 	const terms = math.terms.map((term) => reduceMath(term, context));
-	if (
-		terms.every(
-			(term) =>
-				term.type === "value" &&
-			term.unit !== "%" &&
-			!RELATIVE_LENGTHS.has(term.unit),
-		)
-	) {
+	if (terms.every(isSettled)) {
 		return {
 			type: "value",
-			value: applyFunction(
-				math.type,
-				terms.map((term) => (term as {value: number}).value),
-			),
+			value: applyFunction(math.type, terms.map((term) => term.value)),
 			unit: math.unit,
 		};
 	}
@@ -589,56 +600,81 @@ function reduceSum(terms: MathExpression[], unit: string): MathExpression {
 	const totals = new Map<string, number>();
 	const rest: MathExpression[] = [];
 	const waiting = [...terms];
-	for (let term = waiting.shift(); term; term = waiting.shift()) {
+	// It grows as sums in it are taken apart.
+	for (const term of waiting) {
 		if (term.type === "value") {
 			totals.set(term.unit, (totals.get(term.unit) ?? 0) + term.value);
 		} else if (term.type === "sum") {
-			waiting.push(...term.terms);
+			for (const inner of term.terms) {
+				waiting.push(inner);
+			}
 		} else {
 			rest.push(term);
 		}
 	}
-	const values = [...totals].map(([unit, value]): MathExpression =>
-		({type: "value", value, unit}));
+	const values = [...totals].map(([unit, value]) =>
+		({type: "value" as const, value, unit}));
 	// As css-values-4 §10.13 orders them: percentages, then lengths.
 	values.sort((a, b) => Number(b.unit === "%") - Number(a.unit === "%"));
-	const kept = [
-		...values.filter(
-			(term) =>
-				(term as {value: number}).value !== 0 ||
-			(rest.length === 0 && term.unit === "%"),
-		),
-		...rest,
-	];
-	return kept.length === 1 ? kept[0] : {type: "sum", terms: kept, unit};
+	const kept = [...values.filter((term) => term.value !== 0), ...rest];
+	return kept.length === 0
+		? values[0]
+		: kept.length === 1 ? kept[0] : {type: "sum", terms: kept, unit};
 }
 
-// Multiplies the numbers into the one other term, where there is just one.
+// Multiplies what is known together, and into the one other term where there
+// is just one.
 function reduceProduct(terms: MathExpression[], unit: string): MathExpression {
 	let factor = 1;
+	let base = "";
+	let power = 0;
 	const rest: MathExpression[] = [];
-	for (const term of terms) {
-		if (term.type === "value" && term.unit === "") {
+	const waiting = [...terms];
+	// A ratio of lengths in an angle is kept whole, since only one unit at a
+	// time is multiplied.
+	const [result] = readUnit(unit);
+	const flat = result === "" || result === "px" || result === "%";
+	for (const term of waiting) {
+		if (term.type === "product" && flat) {
+			for (const inner of term.terms) {
+				waiting.push(inner);
+			}
+		} else if (isSettled(term)) {
+			const [termBase, termPower] = readUnit(term.unit);
 			factor *= term.value;
+			base ||= termBase;
+			power += termPower;
 		} else {
 			rest.push(term);
 		}
 	}
-	const number: MathExpression = {type: "value", value: factor, unit: ""};
-	if (rest.length !== 1) {
-		return {type: "product", terms: [number, ...rest], unit};
+	const known: MathExpression = {
+		type: "value",
+		value: factor,
+		unit: toUnit({unit: base, power}),
+	};
+	if (rest.length === 0) {
+		return known;
 	}
 	const [only] = rest;
-	if (only.type === "value") {
-		return {...only, value: only.value * factor};
+	if (rest.length === 1 && power === 0) {
+		if (only.type === "value") {
+			return {...only, value: only.value * factor};
+		}
+		if (only.type === "sum") {
+			return reduceSum(
+				only.terms.map((term) => reduceProduct([known, term], term.unit)),
+				unit,
+			);
+		}
 	}
-	if (only.type === "sum") {
-		return reduceSum(
-			only.terms.map((term) => reduceProduct([number, term], term.unit)),
-			unit,
-		);
+	// Written, what divides comes after something it divides.
+	rest.sort((a, b) =>
+		Number(a.type === "invert") - Number(b.type === "invert"));
+	if (factor !== 1 || power !== 0 || only.type === "invert") {
+		rest.unshift(known);
 	}
-	return factor === 1 ? only : {type: "product", terms: [number, only], unit};
+	return rest.length === 1 ? rest[0] : {type: "product", terms: rest, unit};
 }
 
 /** Whether a reduced expression waits for a percentage's basis. */
@@ -685,9 +721,14 @@ export function scaleLengths(
 	math: MathExpression,
 	factor: number,
 ): MathExpression {
-	return math.type === "value"
-		? math.unit === "px" ? {...math, value: math.value * factor} : math
-		: {...math, terms: math.terms.map((term) => scaleLengths(term, factor))};
+	if (math.type !== "value") {
+		return {
+			...math,
+			terms: math.terms.map((term) => scaleLengths(term, factor)),
+		};
+	}
+	const [base, power] = readUnit(math.unit);
+	return base === "px" ? {...math, value: math.value * factor ** power} : math;
 }
 
 /**
@@ -743,14 +784,26 @@ function expandExponential(text: string): string {
 /** A reduced expression as css-values-4 §10.13 writes it. */
 export function serializeMath(math: MathExpression): string {
 	const written = serializeTerm(math);
-	return math.type === "sum" || math.type === "product"
+	return math.type === "sum" ||
+		math.type === "product" ||
+			math.type === "invert"
 		? `calc(${written})`
 		: written;
 }
 
 function serializeTerm(math: MathExpression): string {
 	if (math.type === "value") {
-		return serializeResult(math.value) + math.unit;
+		const [base, power] = readUnit(math.unit);
+		if (power !== 0 && power !== 1) {
+			return serializePower(math.value, base, power);
+		}
+		// What is measured later keeps its digits until then.
+		return RELATIVE_LENGTHS.has(base)
+			? serializeExactly(math.value) + base
+			: serializeResult(math.value) + base;
+	}
+	if (math.type === "radians") {
+		return serializeTerm(math.terms[0]);
 	}
 	if (math.type === "sum") {
 		return math.terms.map((term, index) => {
@@ -770,10 +823,35 @@ function serializeTerm(math: MathExpression): string {
 			)
 			.join("");
 	}
+	if (math.type === "invert") {
+		return `1 / ${serializeFactor(math.terms[0])}`;
+	}
 	const [name, ...strategy] = math.type.startsWith("round-")
 		? ["round", math.type.slice("round-".length)]
 		: [math.type];
-	return `${name}(${[...strategy, ...math.terms.map(serializeTerm)].join(", ")})`;
+	const args = math.terms.map((term) =>
+		name === "clamp" &&
+		isSettled(term) &&
+		term.unit === "" &&
+			Math.abs(term.value) === Infinity
+			? "none"
+			: serializeTerm(term));
+	return `${name}(${[...strategy, ...args].join(", ")})`;
+}
+
+// px^2 is written as 3px * 1px, and px^-1 as 3 / 1px.
+function serializePower(value: number, base: string, power: number): string {
+	const first = serializeExactly(value) + (power > 0 ? base : "");
+	const operator = power > 0 ? " * " : " / ";
+	return first +
+		`${operator}1${base}`.repeat(Math.abs(power) - Number(power > 0));
+}
+
+// A factor keeps the digits that a large term would show.
+function serializeExactly(value: number): string {
+	return Number.isFinite(value)
+		? serializeCSSNumber(String(Number(value.toPrecision(12))))
+		: serializeResult(value);
 }
 
 // Six places are more than a cell can show, and hide what a float adds.
@@ -783,8 +861,13 @@ function serializeResult(value: number): string {
 }
 
 function serializeFactor(term: MathExpression): string {
+	if (term.type === "value" && term.unit === "") {
+		return serializeExactly(term.value);
+	}
 	const written = serializeTerm(term);
-	return term.type === "sum" || term.type === "product"
+	return term.type === "sum" ||
+		term.type === "product" ||
+			term.type === "invert"
 		? `(${written})`
 		: written;
 }
