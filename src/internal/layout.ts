@@ -3917,6 +3917,9 @@ function isHiddenByAncestor(layout: Layout, node: Node): boolean {
 		for (const element of unknown) {
 			memo.set(element, hidden);
 		}
+		if (hidden && getNodeType(node) === node.ELEMENT_NODE) {
+			memo.set(node as Element, true);
+		}
 	}
 	return hidden;
 }
@@ -11434,11 +11437,16 @@ function isUnderAny(node: Node, tops: ReadonlySet<Node>): boolean {
 	return false;
 }
 
-// Whether the build of the parent's boxes makes the element's. A block in an
-// inline splits the line around them, which that build doesn't see.
+// Whether the build of the parent's boxes makes the element's, or the element
+// is hidden and has none. A block in an inline splits the line around them,
+// which that build doesn't see.
 function isBuiltWithParent(layout: Layout, element: Element): boolean {
 	if (layout.added?.has(element) || !isNew(layout, element)) {
 		return false;
+	}
+	// Asked first, since a hidden element needs no style.
+	if (isHiddenByAncestor(layout, element)) {
+		return true;
 	}
 	const parent = getBoxParentElement(element);
 	return parent === null || !isInlineLevel(parent) || isInlineLevel(element);
