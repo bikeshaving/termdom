@@ -528,6 +528,60 @@ test("nothing inside a replaced element gets a box, even with display: contents"
 	dom.dispose();
 });
 
+test("text beside a tall box is one row, in its rect and its background", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<i style='display: inline-block; height: 3px'>ab</i>" +
+		"<span style='background: red'>c</span>";
+	await nextFrame(dom);
+	const span = dom.document.querySelector("span")!;
+	expect(span.getBoundingClientRect().height).toBe(1);
+	const buffer = (terminal as any).terminal.buffer.active;
+	expect([0, 1, 2].map((row) => buffer.getLine(row).getCell(2).isBgDefault()))
+		.toEqual([false, true, true]);
+	dom.dispose();
+});
+
+for (const [name, wrapper, inside, before, after] of [
+	["a float in an inline-block that stops floating", "", "", "float: left", ""],
+	[
+		"a positioned box in an inline that is shown again",
+		"display: flex",
+		"<i style='position: absolute'>q</i>",
+		"display: none",
+		"",
+	],
+	[
+		"a block in an inline-block that turns inline",
+		"display: flex",
+		"<p>p</p>",
+		"display: inline-block",
+		"",
+	],
+]) {
+	test(`${name} is laid out as on a fresh page`, () => {
+		const boxes = (dom: TermDOM): string[] =>
+			[...dom.document.body.querySelectorAll("*")].map((element) => {
+				const {x, y, width, height} = element.getBoundingClientRect();
+				return [element.getClientRects().length, x, y, width, height].join();
+			});
+		const open = (): TermDOM =>
+			new TermDOM({transport: new MockProcess({cols: 20, rows: 12}).transport});
+		const dom = open();
+		dom.document.body.innerHTML =
+			`<div style="${wrapper}">ab<span><u style="display: inline-block">` +
+			`<em style="${before}">${inside}</em><b></b></u></span></div>`;
+		boxes(dom);
+		dom.document.querySelector("em")!.setAttribute("style", after);
+		const fresh = open();
+		fresh.document.body.innerHTML = dom.document.body.innerHTML;
+		expect(boxes(dom)).toEqual(boxes(fresh));
+		dom.dispose();
+		fresh.dispose();
+	});
+}
+
 test("offsets start inside the offsetParent's border, and outside a body's margin", async () => {
 	const terminal = new MockProcess({cols: 40, rows: 20});
 	const dom = new TermDOM({

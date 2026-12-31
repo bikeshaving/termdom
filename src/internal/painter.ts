@@ -2380,7 +2380,6 @@ function resolveRun(
 		const lineX = origin.x + getLineStart(alignContainer, lines, line);
 		const lineY = origin.y + lines.getY(line);
 		const textTop = lines.getTextTop(line);
-		const textHeight = lines.getLineHeight(line) - textTop;
 		let spanCount = 0;
 		const segmentEnd = lines.getEnd(line);
 		for (let segment = lines.getStart(line); segment < segmentEnd; segment++) {
@@ -2443,7 +2442,7 @@ function resolveRun(
 				rect.left = lineX + x + shift.x;
 				rect.top = lineY + textTop + shift.y;
 				rect.width = width;
-				rect.height = textHeight;
+				rect.height = 1;
 				coverAncestors(painter, run, node, container, lineY, rect);
 				const margin = Math.max(0, edge.margin);
 				const inside = INSIDE_EDGE_RECT;
@@ -2464,7 +2463,7 @@ function resolveRun(
 			rect.left = span.left + shift.x;
 			rect.top = lineY + textTop + shift.y;
 			rect.width = span.right - span.left;
-			rect.height = textHeight;
+			rect.height = 1;
 			fragment.column = span.column;
 			fragment.startOffset = span.start;
 			fragment.endOffset = span.end;
