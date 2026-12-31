@@ -272,14 +272,15 @@ export function getElementDefaults(
 	if (document !== null && getFullscreenElement(document) === element) {
 		const window = getDefaultView(document);
 		if (window) {
-			return {
-				position: "fixed",
-				top: "0px",
-				left: "0px",
+			const box = {
 				width: `${window.innerWidth}px`,
 				height: `${window.innerHeight}px`,
 				"background-color": "Canvas",
 			};
+			// The root stays in the flow, where the page still scrolls.
+			return isDocumentElement(element)
+				? box
+				: {...box, position: "fixed", top: "0px", left: "0px"};
 		}
 	}
 	if (name === "select") {
@@ -13281,6 +13282,10 @@ function dropPseudoStyles(cascade: Cascade, element: Element): boolean {
 	return true;
 }
 
+// Past this many restyled elements a frame repaints whole instead of comparing
+// them. It bounds what a document never painted keeps too.
+export const MAX_RESTYLED = 256;
+
 // Records the style an element was painted with, to compare with the new one
 // at the next frame. An element with pseudo-element styles is recorded
 // without one, since those aren't compared.
@@ -13295,9 +13300,16 @@ function recordRestyle(
 	if (cascade.layout.built) {
 		cascade.layout.restyledSinceLayout.add(element);
 	}
-	// Past this many, the next frame repaints everything instead of comparing.
-	// This also bounds the map for a document that never paints.
-	if (cascade.layout.restyledForPaint.size >= 256) {
+	// An element with no style has not been painted, and is as a new box.
+	if (
+		dropped === undefined &&
+		!hadPseudoStyles &&
+		!isDocumentElement(element) &&
+		!isBodyElement(element)
+	) {
+		return;
+	}
+	if (cascade.layout.restyledForPaint.size >= MAX_RESTYLED) {
 		cascade.layout.restyledForPaint.clear();
 		cascade.layout.invalidateFrame();
 		return;

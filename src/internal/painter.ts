@@ -72,6 +72,7 @@ import {
 	keptCaret,
 	type LineStyle,
 	setCaret,
+	settleGlyphs,
 } from "./framebuffer.ts";
 import type {Gradient} from "./gradients.ts";
 import {
@@ -1025,6 +1026,8 @@ export function checkPartialFrame(
 		? null
 		: new Uint32Array(ctx.layers.length);
 	paint(painter, whole);
+	settleGlyphs(ctx.grid);
+	settleGlyphs(whole.grid);
 	const differences: string[] = [];
 	const a = ctx.grid;
 	const b = whole.grid;

@@ -263,15 +263,25 @@ test("nested inline-blocks with percentage widths lay out quickly", async () => 
 	}
 });
 
-test("a frame reads a form's validity once, not once per control", async () => {
-	const dom = new TermDOM({
-		transport: new MockProcess({cols: 80, rows: 24}).transport,
-		html: `<p>a</p><form>${"<input>".repeat(1500)}</form>`,
-	});
-	await nextFrame(dom);
-	const start = Date.now();
-	dom.document.querySelector("p")!.textContent = "b";
-	await nextFrame(dom);
-	expect(Date.now() - start).toBeLessThan(3000);
-	dom.dispose();
+test("a frame's time grows no faster than the controls in a form", async () => {
+	const timeFrame = async (inputs: number): Promise<number> => {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 80, rows: 24}).transport,
+			html: `<p>a</p><form>${"<input>".repeat(inputs)}</form>`,
+		});
+		await nextFrame(dom);
+		let least = Infinity;
+		for (let round = 0; round < 3; round++) {
+			const start = performance.now();
+			dom.document.querySelector("p")!.textContent = `b${round}`;
+			await nextFrame(dom);
+			least = Math.min(least, performance.now() - start);
+		}
+		dom.dispose();
+		return least;
+	};
+	await timeFrame(50);
+	const small = await timeFrame(200);
+	// Six times the controls takes 36 times as long where each reads them all.
+	expect(await timeFrame(1200)).toBeLessThan(small * 18 + 50);
 });

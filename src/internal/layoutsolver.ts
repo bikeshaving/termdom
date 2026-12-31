@@ -995,6 +995,8 @@ export class LayoutNode {
 	// Whether a child left since the last paint extents, whose rows then
 	// show nothing it painted.
 	declare lostChild: boolean;
+	// Those children, some of which can be back.
+	declare lostChildren: LayoutNode[] | null;
 	// The rows the box paints and where its overflow reaches, as the last
 	// paint extents found them. Layout's to read and write.
 	declare extent: object | undefined;
@@ -1033,6 +1035,7 @@ export class LayoutNode {
 		this.rawAbsoluteLeft = NaN;
 		this.rawAbsoluteTop = NaN;
 		this.extent = undefined;
+		this.lostChildren = null;
 		this.styling = null;
 		this.currentStyle = getDefaultStyle();
 		this.result = new LayoutResult();
@@ -1099,6 +1102,9 @@ export class LayoutNode {
 			this.children.splice(index, 1);
 			child.parent = null;
 			this.lostChild = true;
+			if (child.extent !== undefined) {
+				(this.lostChildren ??= []).push(child);
+			}
 			this.selfStale = true;
 			if (child.outOfFlowCount !== 0) {
 				countOutOfFlow(this, -child.outOfFlowCount);

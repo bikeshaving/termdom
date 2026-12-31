@@ -922,6 +922,39 @@ function settleWide(grid: CellGrid, index: number, width: number): void {
 	}
 }
 
+/**
+ * Settles each wide glyph something was painted into after it, in the given
+ * rows. A character or border there blanks the glyph, as half of one cannot
+ * be drawn. A fill does not, and is dropped from the glyph's cells.
+ */
+export function settleGlyphs(
+	grid: CellGrid,
+	ranges: Array<[number, number]> = [[0, grid.rows]],
+): void {
+	const {cols, cluster, attrs, border} = grid;
+	for (let at = 0; at < ranges.length; at++) {
+		const end = ranges[at][1] * cols;
+		for (let index = ranges[at][0] * cols; index < end; index++) {
+			if (cluster[index] <= 0x7e || border[index] !== 0) {
+				continue;
+			}
+			const width = widthAt(grid, index);
+			const last = Math.min(index + width, index - (index % cols) + cols);
+			for (let covered = index + 1; covered < last; covered++) {
+				if (cluster[covered] > 0x20 || border[covered] !== 0) {
+					cluster[index] = 0x20;
+					attrs[index] =
+						(attrs[index] & ~ATTR.WidthMask) | (1 << ATTR.WidthShift);
+					break;
+				}
+			}
+			if (cluster[index] !== 0x20) {
+				settleWide(grid, index, width);
+			}
+		}
+	}
+}
+
 function setBlank(grid: CellGrid, index: number): void {
 	grid.cluster[index] = 0x20;
 	grid.fg[index] = 0;
@@ -3055,6 +3088,7 @@ export function beginFrame(
 				Math.min(frameRows, band[1] + 1),
 			])
 			: undefined;
+		settleGlyphs(next, changedRows);
 		const painted = joinTouchingBorders(
 			next,
 			changedRows,
@@ -3450,9 +3484,16 @@ function diffRows(
 			}
 		}
 
+		// Where the last wide glyph of each grid ends. A terminal keeps the old
+		// colors in the second column of one it overwrites.
+		let prevEnd = 0;
+		let nextEnd = 0;
 		for (; col < cols; col++) {
 			const n = nextRow + col;
 			const nextChar = next.cluster[n];
+			if (nextChar > 0x7e) {
+				nextEnd = col + widthAt(next, n);
+			}
 
 			if (!rowInPrev || col >= prevCols) {
 				if (nextChar !== 0) {
@@ -3464,9 +3505,14 @@ function diffRows(
 			const p = prevRow + col;
 			const prevChar = prev.cluster[p];
 
+			if (prevChar > 0x7e) {
+				prevEnd = col + widthAt(prev, p);
+			}
 			if (prevChar === 0) {
 				if (nextChar !== 0) {
 					setFrom(diff, n, next, n);
+				} else if (col < prevEnd && col >= nextEnd) {
+					setBlank(diff, n);
 				}
 			} else if (nextChar === 0) {
 				// A cell the frame no longer paints has to be
