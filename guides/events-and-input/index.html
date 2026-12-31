@@ -128,12 +128,14 @@ element<span class="token punctuation">.</span><span class="token function">scro
 scroll that way, or the document. Keys a field, <code>&lt;select&gt;</code>, or editable
 content uses don&#039;t scroll, nor does Space on a button. Call
 <code>preventDefault()</code> to use these keys yourself.</p><p><code>scroll</code> fires on the box or document, then <code>scrollend</code> once it stops.
-<code>window.scrollY</code> is the document&#039;s position, and setting it past the
-end clamps immediately.</p><p><code>scrollIntoView()</code> aligns to the top. <code>{block: &quot;nearest&quot;}</code> scrolls only
+<code>window.scrollX</code> and <code>window.scrollY</code> are the document&#039;s position, and
+scrolling past an end clamps immediately.</p><p><code>scrollIntoView()</code> aligns to the top. <code>{block: &quot;nearest&quot;}</code> scrolls only
 as far as needed, which suits moving a selection through a list.</p><p>The wheel scrolls the innermost scrollable box under the pointer and
 passes what&#039;s left to the boxes around it. <code>preventDefault()</code> on
-<code>wheel</code> stops it. A sideways notch scrolls the innermost box that
-scrolls sideways; the document never does. The
+<code>wheel</code> stops it. A sideways notch, or Shift with the wheel, does the
+same across: a page wider than the terminal scrolls sideways, and so
+do the left and right arrow keys. <code>overflow-x: hidden</code> on <code>html</code> or
+<code>body</code> turns that off. The
 <a href="/guides/rendering/#flow-mode">rendering guide</a> explains how the
 document and the terminal&#039;s scrollback share the wheel.</p><h2 id="fullscreen">Fullscreen <a class="heading-anchor" href="#fullscreen">#</a></h2><pre class="language-typescript"><code class="language-typescript"><span class="token keyword">await</span> element<span class="token punctuation">.</span><span class="token function">requestFullscreen</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span></code></pre><p><code>requestFullscreen()</code> switches to the alternate screen, and
 <code>document.exitFullscreen()</code> switches back. Escape doesn&#039;t exit; it
