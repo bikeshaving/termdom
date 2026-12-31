@@ -33,6 +33,7 @@ import {
 	getSlotOf,
 	isDocumentElement,
 	isInQuirksMode,
+	isUAShadowTree,
 } from "../dom.ts";
 import {toASCIILowercase} from "../text.ts";
 import {
@@ -414,12 +415,17 @@ export function getRuleFiling(complex: CompiledComplex): RuleFiling {
 
 // The keys the rule is indexed under, or null if any element may match it. A
 // ::slotted() rule is tested against the slotted element, but its names, ids
-// and classes describe the slot. A :host rule matches through the tree's host.
+// and classes describe the slot. A :host rule can match the tree's host, unless
+// what follows the :host names an element in the tree.
 export function getFiledKeys(
 	rule: ParsedCSSRule,
 	quirks: boolean,
 ): readonly string[] | null {
-	if (isOfSlotted(rule) || reachesHost(rule) || isOfPart(rule)) {
+	if (
+		isOfSlotted(rule) ||
+		(reachesHost(rule) && rule.reach !== "own") ||
+		isOfPart(rule)
+	) {
 		return null;
 	}
 	const {subjectKey, subjectTags} = getRuleFiling(getComplex(rule));
@@ -662,8 +668,11 @@ export function getCandidateRules(
 		add(host?.getRootNode(), null, "own");
 	}
 	treesNamed ||= nested;
-	const inTree = element !== null && isShadowRoot(getRoot(element));
-	let key = inTree ? "^" : "";
+	const root = element === null ? null : getRoot(element);
+	const inTree = !isShadowRoot(root)
+		? "none"
+		: isUAShadowTree(root) ? "ua" : "author";
+	let key = inTree === "none" ? "" : `${inTree}^`;
 	for (const {
 		filing,
 		buckets,
@@ -720,7 +729,7 @@ function findCandidates(
 	host: Element | null,
 	quirks: boolean,
 	treesNamed: boolean,
-	inTree: boolean,
+	inTree: "none" | "ua" | "author",
 ): CandidateRules {
 	const found: Array<{
 		rule: ParsedCSSRule;
@@ -801,14 +810,21 @@ function judgeCandidate(
 	element: Element,
 	rule: ParsedCSSRule,
 	quirks: boolean,
-	inTree: boolean,
+	inTree: "none" | "ua" | "author",
 ): boolean | null {
 	const {compounds, heads, pseudoElement} = getComplex(rule);
-	if (pseudoElement !== null || isOfPart(rule)) {
+	if (pseudoElement !== null) {
+		// A pseudo-element of the host is an element only in a built-in control.
+		const {name} = pseudoElement;
+		return name === "part" || name === "slotted" || inTree === "ua"
+			? null
+			: false;
+	}
+	if (isOfPart(rule)) {
 		return null;
 	}
 	// The document's own rules stay outside shadow trees.
-	if (inTree && rule.reach === null && rule.origin === "author") {
+	if (inTree !== "none" && rule.reach === null && rule.origin === "author") {
 		return false;
 	}
 	if ((rule.reach !== null && rule.reach !== "own") || reachesHost(rule)) {
