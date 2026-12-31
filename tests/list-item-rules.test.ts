@@ -56,6 +56,63 @@ test("a rule that puts markers inside reaches only the items it styles", async (
 	).toEqual(["  • one", "    • two", "    • three", "    • four"]);
 });
 
+test("a part and a slotted element that rules make list items get markers", async () => {
+	const terminal = new MockProcess({cols: 24, rows: 8});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>x-part::part(item) { display: list-item; list-style: square inside }</style>";
+	const add = (name: string, tree: string, content: string): void => {
+		const host = document.createElement(name);
+		host.attachShadow({mode: "open"}).innerHTML = tree;
+		host.innerHTML = content;
+		document.body.append(host);
+	};
+	const slotted =
+		"<style>::slotted(b) { display: list-item; list-style: square inside }</style><slot></slot>";
+	add("x-part", "<b part=\"item\">one</b>", "");
+	add("x-slot", slotted, "<b>two</b>");
+	await nextFrame(dom);
+	add("x-part", "<b part=\"item\">three</b>", "");
+	add("x-slot", slotted, "<b>four</b>");
+	await nextFrame(dom);
+	expect(
+		terminal.getPlainText().trimEnd().split("\n").map((line) => line.trimEnd()),
+	)
+		.toEqual(["▪ one", "▪ two", "▪ three", "▪ four"]);
+	await dom.dispose();
+});
+
+for (const name of ["ol", "div", "shadow tree"]) {
+	test(`inside markers in a ${name} are numbered again when an item is added or removed`, async () => {
+		const terminal = new MockProcess({cols: 24, rows: 8});
+		const dom = new TermDOM({transport: terminal.transport});
+		const host = dom.document.createElement(name === "ol" ? "ol" : "div");
+		host.style.padding = "0";
+		const root = name === "shadow tree"
+			? host.attachShadow({mode: "open"})
+			: host;
+		root.innerHTML =
+			"<style>li { list-style: decimal inside }</style><li>one</li><li>two</li>";
+		dom.document.body.append(host);
+		const read = async (): Promise<string[]> => {
+			await nextFrame(dom);
+			return terminal.getPlainText().trimEnd().split("\n")
+				.map((line) => line.trimEnd());
+		};
+		expect(await read()).toEqual(["1. one", "2. two"]);
+		const added = dom.document.createElement("li");
+		added.textContent = "zero";
+		root.insertBefore(added, root.querySelector("li"));
+		expect(await read()).toEqual(["1. zero", "2. one", "3. two"]);
+		added.value = 5;
+		expect(await read()).toEqual(["5. zero", "6. one", "7. two"]);
+		added.remove();
+		expect(await read()).toEqual(["1. one", "2. two"]);
+		await dom.dispose();
+	});
+}
+
 test("a shadow host its own sheet makes a list item gets a marker", async () => {
 	const terminal = new MockProcess({cols: 24, rows: 8});
 	const dom = new TermDOM({transport: terminal.transport});

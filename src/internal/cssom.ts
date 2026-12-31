@@ -1337,11 +1337,14 @@ function getDefaultMarkerContent(hostElement: Element): string | null {
 }
 
 function getDefaultMarker(hostElement: Element): string | null {
-	const listParent = getParentElement(hostElement);
-	if (!listParent) {
+	const listParent = getParentNode(hostElement as unknown as DOMNode);
+	if (listParent === null) {
 		return null;
 	}
-	const marker = getListMarker(hostElement, listParent);
+	const marker = getListMarker(
+		hostElement,
+		listParent as unknown as ListParent,
+	);
 	return marker ? CSSValues.withMarkerSeparator(marker) : null;
 }
 
@@ -1356,6 +1359,9 @@ function isListItem(element: Element): boolean {
 	);
 }
 
+// The items at the top of a shadow tree have no parent element.
+type ListParent = Element | ShadowRoot;
+
 interface ListNumbering {
 	items: Element[];
 	ordinals: Map<Element, number>;
@@ -1365,7 +1371,7 @@ interface ListNumbering {
 // list changes because every item reads them. `<ol start>` sets the first
 // number, `<ol reversed>` counts down, and `<li value>` resets the count from
 // that item on.
-function getListNumbering(listParent: Element): ListNumbering {
+function getListNumbering(listParent: ListParent): ListNumbering {
 	const cascade = documentCascades.get(listParent.ownerDocument);
 	if (cascade !== undefined) {
 		settleAll(cascade);
@@ -1375,8 +1381,9 @@ function getListNumbering(listParent: Element): ListNumbering {
 		return kept;
 	}
 	const items = Array.from(listParent.children).filter(isListItem);
-	const reversed = hasAttributeByName(listParent, "reversed");
-	const start = parseInt(getAttributeValue(listParent, "start") ?? "", 10);
+	const list = isShadowRoot(listParent) ? null : listParent as Element;
+	const reversed = list !== null && hasAttributeByName(list, "reversed");
+	const start = parseInt((list && getAttributeValue(list, "start")) ?? "", 10);
 	let counter = Number.isFinite(start) ? start : reversed ? items.length : 1;
 	const ordinals = new Map<Element, number>();
 	for (const item of items) {
@@ -5367,7 +5374,7 @@ function getRoundedCorner(
 
 // Uses the COMPUTED list-style-type instead of the parent's tag name. A ul
 // can be decimal, an ol disc, and either can be none.
-function getListMarker(listItem: Element, listParent: Element): string {
+function getListMarker(listItem: Element, listParent: ListParent): string {
 	const listStyleType = getComputedValue(listItem, "list-style-type");
 
 	if (!listStyleType || listStyleType === "none") {
@@ -5638,16 +5645,33 @@ function mayHavePseudoElements(cascade: Cascade, element: Element): boolean {
 	if (cascade.pseudoElementsPending) {
 		return false;
 	}
-	const subjects = getPseudoSubjects(cascade);
-	return subjects === null ||
-		hasSiblingKey(subjects.keys, element) ||
-		(subjects.hosts && getShadowRoot(element) !== null) ||
-		(subjects.slotted &&
-			getSlotOf(element as unknown as DOMElement) !== null) ||
-		getNamespace(element) !== HTML_NAMESPACE ||
-		hasAttributeByName(element, "part") ||
+	const {generating, listItems} = getPseudoSubjects(cascade);
+	return couldBeSubject(cascade, generating, element) ||
+		couldBeSubject(cascade, listItems, element) ||
 		pseudoElementCount(element) > 0 ||
 		isListItemBlock(readInlineBlock(element));
+}
+
+// Whether one of the rules may match the element, going by its names.
+function couldBeSubject(
+	cascade: Cascade,
+	subjects: RuleSubjects,
+	element: Element,
+): boolean {
+	if (
+		subjects.any ||
+		hasSiblingKey(subjects.keys, element) ||
+		(subjects.slotted &&
+			getSlotOf(element as unknown as DOMElement) !== null) ||
+		(hasAttributeByName(element, "part") &&
+			(subjects.parts || isUAShadowTree(getRoot(element) as Node)))
+	) {
+		return true;
+	}
+	const shadow = subjects.hostSheets === null ? null : getShadowRoot(element);
+	const tree = shadow === null ? undefined : cascade.trees.get(shadow);
+	return tree !== undefined &&
+		tree.kept.sheets.some((sheet) => subjects.hostSheets!.has(sheet));
 }
 
 // Marks an element whose ::before, ::after and ::marker may have to be
@@ -5694,20 +5718,23 @@ function attachWaitingPseudoElements(cascade: Cascade): void {
 		) {
 			continue;
 		}
-		if (!all) {
-			attachPseudoElementToElementForType(cascade, element, "::marker");
-			continue;
+		// Only a rule gives an element a ::before or ::after.
+		if (
+			all &&
+			(pseudoElementCount(element) > 0 ||
+				couldBeSubject(cascade, getPseudoSubjects(cascade).generating, element))
+		) {
+			const candidates = getPseudoCandidates(cascade, element);
+			for (const type of ["::before", "::after"]) {
+				attachPseudoElementToElementForType(
+					cascade,
+					element,
+					type,
+					candidates.get(type) ?? NO_RULES,
+				);
+			}
 		}
-		const candidates = getPseudoCandidates(cascade, element);
-		for (let index = 0; index < PSEUDO_ELEMENT_NAMES.length; index++) {
-			const pseudoType = PSEUDO_ELEMENT_NAMES[index];
-			attachPseudoElementToElementForType(
-				cascade,
-				element,
-				pseudoType,
-				candidates.get(pseudoType) ?? NO_RULES,
-			);
-		}
+		attachPseudoElementToElementForType(cascade, element, "::marker");
 	}
 	cascade.pseudoWaiting = null;
 }
@@ -6113,7 +6140,7 @@ export class Cascade {
 	flatTree: FlatElementTree | null;
 	// Each list's items and their numbers, dropped when its items, their
 	// display or its numbering attributes change.
-	listNumberings: WeakMap<Element, ListNumbering>;
+	listNumberings: WeakMap<ListParent, ListNumbering>;
 
 	// The subtrees that left the document with their styles, by their top, and
 	// what each needs to be the same to have them back. Null until one leaves.
@@ -6240,7 +6267,7 @@ export class Cascade {
 
 	// Which elements could need a pseudo-element, or null if any could.
 	// Undefined until computed.
-	pseudoSubjects: PseudoSubjects | null | undefined;
+	pseudoSubjects: PseudoSubjects | null;
 
 	userAgentStyles: UserAgentStyles;
 
@@ -6324,6 +6351,7 @@ export class Cascade {
 		this.filteredSiblingsForMatching = null;
 		this.usedStale = true;
 		this.usedAppearances = new WeakMap();
+		this.pseudoSubjects = null;
 		this.autoDirections = null;
 		this.resolvingAppearances = new Set();
 		this.staleAppearances = new Map();
@@ -6674,6 +6702,7 @@ export class Cascade {
 			syncPendingRoots(this);
 
 			for (const [parent, from] of batch.changedParents) {
+				renumberMarkers(this, parent);
 				invalidateChildren(
 					this,
 					parent,
@@ -7783,6 +7812,12 @@ function handleAttributeMutation(
 	) {
 		noteRestyledCounters(cascade, element);
 		cascade.layout.invalidateFrame();
+		renumberMarkers(
+			cascade,
+			getLocalName(element) === "ol"
+				? element
+				: getParentNode(element as unknown as DOMNode) as ListParent | null,
+		);
 	}
 	// If the rules testing the changed keys declare only paint properties, no
 	// box moves. The styles are dropped so the next read resolves them, and
@@ -9218,7 +9253,7 @@ function getTreeSheets(cascade: Cascade): Set<SheetRules> {
 
 function treesChanged(cascade: Cascade): void {
 	cascade.treePseudoRules = null;
-	if (cascade.pseudoSubjects) {
+	if (cascade.pseudoSubjects !== null) {
 		cascade.pseudoSubjects.current = false;
 	}
 	cascade.combinedDeclarations.clear();
@@ -10313,8 +10348,13 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 	// the display.
 	const likely = '[style*="list-item"], li, summary';
 	const listItems = new Set<Element>(cascade.document.querySelectorAll(likely));
+	const {parts, slotted} = getPseudoSubjects(cascade).listItems;
+	const likelyInTree = parts ? `${likely}, [part]` : likely;
 	for (const root of cascade.shadowRoots) {
-		for (const element of root.querySelectorAll(likely)) {
+		for (const element of root.querySelectorAll(likelyInTree)) {
+			listItems.add(element);
+		}
+		for (const element of slotted ? root.host.children : []) {
 			listItems.add(element);
 		}
 	}
@@ -11997,7 +12037,7 @@ function dropDocumentSheets(
 		}
 	}
 	trimSharedTables(cascade);
-	cascade.pseudoSubjects = undefined;
+	cascade.pseudoSubjects = null;
 	cascade.hasResults = null;
 	// Recompute whether hover needs tracking. Other flags set by a dropped rule
 	// only cost a little until the next parse.
@@ -12183,7 +12223,7 @@ function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 	} else {
 		fileFreshRules(cascade, before, compare);
 	}
-	cascade.pseudoSubjects = undefined;
+	cascade.pseudoSubjects = null;
 	restyleForFreshRules(cascade, fresh);
 }
 
@@ -13966,7 +14006,9 @@ function hasSiblingKey(keys: KeySet, element: Element): boolean {
 	if (keys.size === 0) {
 		return false;
 	}
-	if (keys.tags?.[getLocalName(element)]) {
+	// A foreign element's names keep their case, and the keys are lowercase.
+	const tag = getLocalName(element);
+	if (keys.tags?.[tag] || keys.tags?.[toASCIILowercase(tag)]) {
 		return true;
 	}
 	if (keys.classes !== null) {
@@ -13985,8 +14027,7 @@ function hasSiblingKey(keys: KeySet, element: Element): boolean {
 	if (keys.attributes !== null) {
 		const attributes = getAttributeList(element);
 		for (let index = 0; index < attributes.length; index++) {
-			const name = attributes[index].qualifiedName;
-			if (keys.attributes[name.slice(name.indexOf(":") + 1)]) {
+			if (keys.attributes[toASCIILowercase(attributes[index].localName)]) {
 				return true;
 			}
 		}
@@ -14430,9 +14471,9 @@ function markStaleAlone(
 	cascade.hasResults = null;
 	forgetElementCounts(cascade, element);
 	cascade.listNumberings.delete(element);
-	const parent = getParentElement(element);
-	if (parent) {
-		cascade.listNumberings.delete(parent);
+	const parent = getParentNode(element as unknown as DOMNode);
+	if (parent !== null) {
+		cascade.listNumberings.delete(parent as unknown as ListParent);
 	}
 	noteRestyledCounters(cascade, element);
 }
@@ -14501,9 +14542,12 @@ function dropStyle(
 	dropPseudoStyles(cascade, element);
 	forgetElementCounts(cascade, element);
 	cascade.listNumberings.delete(element);
+	const list = getParentNode(element as unknown as DOMNode);
+	if (list !== null) {
+		cascade.listNumberings.delete(list as unknown as ListParent);
+	}
 	const parent = getParentElement(element);
 	if (parent) {
-		cascade.listNumberings.delete(parent);
 		// A list's gutter is as wide as its items' markers, which a restyle
 		// of an item can change where a rule styles them.
 		if (
@@ -14677,6 +14721,16 @@ function invalidateEnclosingList(
 	}
 }
 
+// Updates the numbers of the items whose markers are inside, which are text.
+// Outside markers are read when they are painted.
+function renumberMarkers(cascade: Cascade, parent: ListParent | null): void {
+	for (const item of parent?.children ?? []) {
+		if (pseudoElement(item, "::marker") !== null) {
+			attachMarkerToElement(cascade, item);
+		}
+	}
+}
+
 // Whether the change can affect a list's markers, and so its gutter: an item
 // has a marker, or an added or removed node has or could have one. A list of
 // results styled as blocks has none to renumber, and restyling all of it for
@@ -14741,7 +14795,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 	cascade.sharedRoot = new Map();
 	cascade.passedTokens = new Map();
 	cascade.pseudoRulesByType = new Map();
-	cascade.pseudoSubjects = undefined;
+	cascade.pseudoSubjects = null;
 	forgetHasAnswers(cascade);
 	cascade.stylesheetsDirty = false;
 	cascade.appendedRules = [];
@@ -18293,12 +18347,24 @@ function attachEveryPseudoElement(cascade: Cascade): void {
 	attachPseudoElementsToDocument(cascade);
 }
 
-interface PseudoSubjects {
+// What a set of rules require of the elements they match.
+interface RuleSubjects {
+	// Whether one could match any element.
+	any: boolean;
 	keys: KeySet;
-	// Whether a rule reaches shadow hosts, or slotted elements, which its keys
-	// don't describe.
-	hosts: boolean;
+	// The shadow trees' sheets with a rule for their host, which no key
+	// describes.
+	hostSheets: Set<SheetRules> | null;
+	// Whether a rule matches slotted elements, or the parts of a page's trees.
 	slotted: boolean;
+	parts: boolean;
+}
+
+interface PseudoSubjects {
+	// The rules that give an element a ::before or ::after.
+	generating: RuleSubjects;
+	// The rules that make it a list item, which has a ::marker.
+	listItems: RuleSubjects;
 	// The shadow trees' sheets that are included. One no tree uses any more
 	// stays, since extra keys only cost a lookup.
 	sheets: Set<SheetRules>;
@@ -18306,80 +18372,90 @@ interface PseudoSubjects {
 	current: boolean;
 }
 
-function getPseudoSubjects(cascade: Cascade): PseudoSubjects | null {
-	const known = cascade.pseudoSubjects;
-	if (known === null || known?.current) {
-		return known;
+function createRuleSubjects(): RuleSubjects {
+	return {
+		any: false,
+		keys: copyKeySet(undefined),
+		hostSheets: null,
+		slotted: false,
+		parts: false,
+	};
+}
+
+function getPseudoSubjects(cascade: Cascade): PseudoSubjects {
+	let subjects = cascade.pseudoSubjects;
+	if (subjects?.current) {
+		return subjects;
 	}
 	const quirks = cascade.document.compatMode === "BackCompat";
-	const subjects =
-		known ??
-		{
-			keys: copyKeySet(undefined),
-			hosts: false,
-			slotted: false,
-			sheets: new Set<SheetRules>(),
-			current: false,
-		};
-	if (known === undefined) {
+	if (subjects === null) {
+		subjects =
+			cascade.pseudoSubjects =
+			{
+				generating: createRuleSubjects(),
+				listItems: createRuleSubjects(),
+				sheets: new Set(),
+				current: false,
+			};
 		// Lists reset the implicit list-item counter, and their items have the
 		// markers it numbers. The UA sheet makes a details' summary a list item
 		// for its disclosure marker.
 		for (const tag of ["ol", "ul", "li", "summary"]) {
-			addKey(subjects.keys, tag);
+			addKey(subjects.listItems.keys, tag);
 		}
-		if (!addPseudoSubjects(subjects, cascade.parsedRules, quirks)) {
-			return (cascade.pseudoSubjects = null);
-		}
+		addPseudoSubjects(subjects, cascade.parsedRules, null, quirks);
 	}
 	for (const sheet of getTreeSheets(cascade)) {
 		if (!subjects.sheets.has(sheet)) {
 			subjects.sheets.add(sheet);
-			if (!addPseudoSubjects(subjects, sheet.rules, quirks)) {
-				return (cascade.pseudoSubjects = null);
-			}
+			addPseudoSubjects(subjects, sheet.rules, sheet, quirks);
 		}
 	}
 	subjects.current = true;
-	return (cascade.pseudoSubjects = subjects);
+	return subjects;
 }
 
 // Adds what the rules that could give an element a pseudo-element require of
-// it. Returns false if one could match any element.
+// it.
 function addPseudoSubjects(
 	subjects: PseudoSubjects,
 	rules: readonly ParsedCSSRule[],
+	sheet: SheetRules | null,
 	quirks: boolean,
-): boolean {
+): void {
 	for (let index = 0; index < rules.length; index++) {
 		const rule = rules[index];
 		// Only the pseudo-elements that are attached. ::placeholder, ::selection
 		// and ::part style nodes already in the UA shadow trees.
-		const type = getPseudoElement(rule);
+		const type = getComplex(rule).pseudoElement?.name;
+		const generates = type === "before" || type === "after";
 		if (
-			type === undefined
-				? !isListItemRule(rule)
-				: (type !== "::before" && type !== "::after") ||
-					!mayGiveContent(rule) ||
-					isOfPart(rule)
+			generates
+				? !mayGiveContent(rule)
+				: (type !== undefined && type !== "part" && type !== "slotted") ||
+					!isListItemRule(rule)
 		) {
 			continue;
 		}
-		if (isOfSlotted(rule)) {
-			subjects.slotted = true;
-		} else if (rule.reach === "host") {
-			subjects.hosts = true;
+		const kind = generates ? subjects.generating : subjects.listItems;
+		if (type === "part" || isOfPart(rule)) {
+			// The UA sheet's are for the parts of built-in controls.
+			kind.parts ||= rule.origin === "author";
+		} else if (isOfSlotted(rule)) {
+			kind.slotted = true;
+		} else if (rule.reach === "host" && sheet !== null) {
+			(kind.hostSheets ??= new Set()).add(sheet);
 		} else {
 			const filed = quirks ? null : getFiledKeys(rule, quirks);
 			if (filed === null) {
-				return false;
+				kind.any = true;
+				continue;
 			}
 			for (const key of filed) {
-				addKey(subjects.keys, key === ":root" ? "html" : key);
+				addKey(kind.keys, key === ":root" ? "html" : key);
 			}
 		}
 	}
-	return true;
 }
 
 // Whether a rule could give the pseudo-element content. This avoids building
@@ -18433,38 +18509,36 @@ function mayBeListItem(cascade: Cascade, element: Element): boolean {
 	const slots = cascade.unsettled.size > 0
 		? undefined
 		: cascade.computedStyleCache.get(element);
-	return slots !== undefined
-		? slots.computedValue("display") === "list-item"
-		: isListItemBlock(readInlineBlock(element)) ||
-			(cascade.summary.listItemRulesExist &&
-				anyRuleMatches(cascade, element, "list-item", isListItemRule));
+	if (slots === undefined) {
+		if (isListItemBlock(readInlineBlock(element))) {
+			return true;
+		}
+		if (!cascade.summary.listItemRulesExist) {
+			return false;
+		}
+		const {listItems} = getPseudoSubjects(cascade);
+		if (!couldBeSubject(cascade, listItems, element)) {
+			return false;
+		}
+		// A rule for a part or a slotted element selects it from another tree.
+		if (
+			!(listItems.parts && hasAttributeByName(element, "part")) &&
+			!(listItems.slotted &&
+				getSlotOf(element as unknown as DOMElement) !== null)
+		) {
+			return anyRuleMatches(cascade, element, "list-item", isListItemRule);
+		}
+	}
+	return (slots ?? computedSlotsFor(cascade, element))
+		.computedValue("display") === "list-item";
 }
 
-// Whether a list item's marker may be inside. That is so if its style
-// attribute or one of its rules may set it, or if its parent's marker is
-// inside, since list-style-position is inherited. Page rules seldom set it,
-// so the parent's style is only computed when one does.
+// Whether a list item's marker may be inside, which its style then tells for
+// certain. Page rules seldom put one there, and without one only a style
+// attribute or the UA sheet's summary rule does.
 function markerMayBeInside(cascade: Cascade, element: Element): boolean {
-	if (
-		getHTMLLocalName(element) === "summary" ||
-		mayPlaceMarkerInside(readInlineBlock(element)) ||
-		(cascade.summary.insideMarkerRulesExist &&
-			anyRuleMatches(cascade, element, "marker-position", setsMarkerPosition))
-	) {
-		return true;
-	}
-	const parent = flatParentElement(element);
-	if (parent === null) {
-		return false;
-	}
-	if (!cascade.summary.insideMarkerRulesExist) {
-		return mayInheritInsideMarker(parent);
-	}
-	return computedSlotsFor(
-		cascade,
-		parent,
-	).computedValue("list-style-position") !==
-		"outside";
+	return cascade.summary.insideMarkerRulesExist ||
+		mayInheritInsideMarker(element);
 }
 
 // Whether an inside marker position may be inherited when no author rule sets
@@ -18498,10 +18572,6 @@ function mayPlaceMarkerInside(block: CSSValues.DeclarationBlock): boolean {
 	const position = CSSValues.getDeclaredValue(block, "list-style-position");
 	return (position !== undefined && position !== "outside") ||
 		CSSValues.getDeclaredValue(block, "all") !== undefined;
-}
-
-function setsMarkerPosition(rule: ParsedCSSRule): boolean {
-	return mayPlaceMarkerInside(rule.block);
 }
 
 // Caches the rules in a candidate list that pass the test called `name`. A
