@@ -22,7 +22,6 @@ import {
 	runFocusFixup,
 	runFrameCallbacks,
 	runScrollSteps,
-	syncFormControls,
 	syncMediaQueries,
 	type Window,
 } from "./dom.ts";
@@ -196,7 +195,6 @@ export function buildFrameRenderer(
 		}
 		stale = false;
 		const page = document as unknown as globalThis.Document;
-		syncFormControls(page);
 		applyMutations(page);
 		runFocusFixup(page);
 		layout.performLayout();

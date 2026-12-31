@@ -18755,7 +18755,7 @@ function attachPseudoElementToElementForType(
 		const text = existing.firstChild as Text;
 		if (text.data !== content) {
 			text.data = content;
-			cascade.layout.invalidate(element);
+			cascade.layout.invalidate(text);
 		}
 		return;
 	}

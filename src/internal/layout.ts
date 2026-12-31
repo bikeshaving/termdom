@@ -7160,6 +7160,9 @@ function hitTestInFlow(
 	x: number,
 	y: number,
 	layerRoot = false,
+	// Paint extents are unscrolled document rows, so only an unscrolled
+	// element culls by them. A box in flow scrolls with its parent.
+	unscrolledAbove = scrolledAncestorRows(layout, element) === 0,
 ): Element | null {
 	if (getNodeType(element) !== 1) {
 		return null;
@@ -7171,9 +7174,6 @@ function hitTestInFlow(
 	// broken inline covers only its fragments, so neither gates the
 	// descent.
 	const boxless = isDisplayContents(element);
-	// Paint extents are unscrolled document rows, so only an unscrolled
-	// element culls by them.
-	const unscrolledAbove = scrolledAncestorRows(layout, element) === 0;
 	let contained = false;
 	if (!boxless) {
 		// The paint extent says whether any row of the subtree is at the point,
@@ -7210,7 +7210,9 @@ function hitTestInFlow(
 			return null;
 		}
 	}
-	const unscrolled = unscrolledAbove && getScrollOffset(element, "top") === 0;
+	const unscrolled =
+		unscrolledAbove &&
+		(getScrollOffset(element, "top") === 0 || isRootBox(element));
 	// Floats paint over the blocks of their formatting context, or of the
 	// layer they paint in, so they take the point first.
 	const context = boxless ? undefined : getContainerLayoutNode(layout, element);
@@ -7240,7 +7242,7 @@ function hitTestInFlow(
 		children.push(child as Element);
 	}
 	for (let i = children.length - 1; i >= 0; i--) {
-		const hit = hitTestInFlow(layout, children[i], x, y);
+		const hit = hitTestInFlow(layout, children[i], x, y, false, unscrolled);
 		if (hit) {
 			return hit;
 		}
@@ -7275,7 +7277,7 @@ function hitTestFloats(
 		}
 		const childElement = child as Element;
 		if (getFloatType(childElement) !== "none") {
-			const hit = hitTestInFlow(layout, childElement, x, y);
+			const hit = hitTestInFlow(layout, childElement, x, y, false, unscrolled);
 			if (hit) {
 				return hit;
 			}
@@ -8088,6 +8090,8 @@ export class Layout {
 
 	// Geometry moved since the last painted frame.
 	geometryMoved: boolean;
+	// Null once anything changes that could reorder them.
+	stackingLayers: StackingLayers | null;
 	// Counts layout passes, so a node styled in this pass is not styled
 	// again when a container re-adds it.
 	pass: number;
@@ -8144,6 +8148,7 @@ export class Layout {
 		this.scrolled = false;
 		this.measuredAdvances = clusterWidths.advances.size;
 		this.geometryMoved = false;
+		this.stackingLayers = null;
 		this.pass = 0;
 		this.inPass = false;
 		this.hiddenElements = null;
@@ -8258,6 +8263,9 @@ export class Layout {
 			}
 		} finally {
 			this.inPass = false;
+			if (this.geometryMoved) {
+				this.stackingLayers = null;
+			}
 			this.added = null;
 			this.hiddenElements = null;
 			this.splitRuns = null;
@@ -9211,6 +9219,7 @@ export class Layout {
 		}
 		usedValuesChanged(document);
 		this.geometryMoved = true;
+		this.stackingLayers = null;
 		if (whole) {
 			this.wholeDamage = true;
 		}
@@ -10381,7 +10390,10 @@ export function takeDamageBands(
 			continue;
 		}
 		stuck ??= collectStuckBoxes(layout);
-		for (const drawn of [element, ...(stuck.get(element) ?? [])]) {
+		for (const drawn of [
+			...withPseudoElements([element]),
+			...(stuck.get(element) ?? []),
+		]) {
 			if (!addElementRows(layout, rows, offset, drawn)) {
 				return undefined;
 			}
@@ -10710,6 +10722,12 @@ export function snapToClusters(
 	range.to = end;
 }
 
+/** What each stacking context paints in its layers. */
+export type StackingLayers = Map<
+	Element,
+	{neg: Element[]; zero: Element[]; pos: Element[]}
+>;
+
 // Positioned elements under their nearest stacking-context ancestor,
 // bucketed into the CSS paint layers: negative-z, z:auto/0, positive-z.
 // Walks only the positioned registry, so O(positioned x depth) per
@@ -10718,11 +10736,16 @@ export function snapToClusters(
 export function collectStackingLayers(
 	layout: Layout,
 	topLayer: Set<Element>,
-): Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}> {
-	const layers = new Map<
-		Element,
-		{neg: Element[]; zero: Element[]; pos: Element[]}
-	>();
+): StackingLayers {
+	const known = layout.stackingLayers;
+	if (known !== null) {
+		if (import.meta.litest) {
+			layout.stackingLayers = null;
+			checkStackingLayers(known, collectStackingLayers(layout, topLayer));
+		}
+		return known;
+	}
+	const layers: StackingLayers = new Map();
 	// A stray frame can fire after the window is torn down.
 	const body = layout.window.document?.body;
 	if (!body) {
@@ -10827,7 +10850,29 @@ export function collectStackingLayers(
 		bucket.zero.sort(treeOrder);
 		bucket.pos.sort(byZ);
 	}
+	layout.stackingLayers = layers;
 	return layers;
+}
+
+// For tests: throws if layers kept from before are not what the page has now.
+function checkStackingLayers(kept: StackingLayers, now: StackingLayers): void {
+	const isSame = (a: Element[], b: Element[]): boolean =>
+		a.length === b.length && a.every((element, index) => element === b[index]);
+	for (const root of new Set([...kept.keys(), ...now.keys()])) {
+		const was = kept.get(root);
+		const is = now.get(root);
+		if (
+			was === undefined ||
+			is === undefined ||
+			!isSame(was.neg, is.neg) ||
+			!isSame(was.zero, is.zero) ||
+			!isSame(was.pos, is.pos)
+		) {
+			throw createInvariantError(
+				`The layers kept for ${root.localName} are out of date`,
+			);
+		}
+	}
 }
 
 /**
@@ -11554,28 +11599,32 @@ function hasRowBorder({border}: Style): boolean {
 	return border.top > 0 || border.bottom > 0;
 }
 
+// The elements and their pseudo-elements, which restyle with them.
+function withPseudoElements(elements: Iterable<Element>): Element[] {
+	const all: Element[] = [];
+	for (const element of elements) {
+		all.push(element);
+		const {pseudoElements} = _(element as DOMElement);
+		if (pseudoElements !== null) {
+			all.push(...Object.values(pseudoElements));
+		}
+	}
+	return all;
+}
+
 function applyRestyles(layout: Layout): void {
 	if (layout.restyledSinceLayout.size === 0 && layout.restyled.size === 0) {
 		return;
 	}
 	// What a measure read is checked first, whatever the restyle changed,
 	// a property the cascade calls paint-only included.
-	const connected: Element[] = [];
-	for (const element of layout.restyledSinceLayout) {
-		if (flatIsConnected(element)) {
-			connected.push(element);
-			// Its pseudo-elements inherit from it, and restyle with it.
-			const {pseudoElements} = _(element as DOMElement);
-			if (pseudoElements !== null) {
-				connected.push(...Object.values(pseudoElements));
-			}
-		}
-	}
-	invalidateMeasureReaders(connected);
+	invalidateMeasureReaders(
+		withPseudoElements(layout.restyledSinceLayout).filter(flatIsConnected),
+	);
 	layout.restyledSinceLayout.clear();
 	const measured = new Set<Element>();
 	while (layout.restyled.size > 0) {
-		const restyled = [...layout.restyled];
+		const restyled = withPseudoElements(layout.restyled);
 		layout.restyled.clear();
 		for (let index = 0; index < restyled.length; index++) {
 			const element = restyled[index];
@@ -11603,13 +11652,7 @@ function applyRestyles(layout: Layout): void {
 			) {
 				invalidateOutOfFlowDescendants(layout, element);
 			}
-			// A pseudo-element's style is the host's to change, and its box is
-			// the host's child, so a host with any takes the full path.
-			const probe =
-				layoutNode !== undefined &&
-				pseudoElementCount(element) === 0
-					? probeLayoutStyle(element)
-					: null;
+			const probe = layoutNode === undefined ? null : probeLayoutStyle(element);
 			if (probe !== null) {
 				// A restyle that left every property layout reads as it was (a
 				// color, a decoration) changes no box and no measurement, and
@@ -11795,10 +11838,6 @@ function invalidateOutOfFlowDescendants(
 }
 
 function keepsInlineStyling(element: Element): boolean {
-	if (pseudoElementCount(element) !== 0) {
-		inlineStylings.delete(element);
-		return false;
-	}
 	const display = getLayoutDisplay(element);
 	// A float or a positioned box is no inline, whatever its display.
 	if (display !== "inline" || !isInlineLevel(element)) {
@@ -13449,7 +13488,7 @@ function hitTestContext(
 	root: Element,
 	x: number,
 	y: number,
-	layers: Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}>,
+	layers: StackingLayers,
 	scroll: DocumentScroll,
 	contextClip: ClipRect | null = null,
 ): Element | null {

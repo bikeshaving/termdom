@@ -729,7 +729,7 @@ function setUserValidity(element: Element, value: boolean): void {
 		return;
 	}
 	slots.userValidity = value;
-	stateChanged(element, ["user-valid", "user-invalid"]);
+	reportControlStates(element);
 }
 
 /** Sets user validity and fires change after a user changes a control. */
@@ -30149,43 +30149,6 @@ export function applyMutations(document: globalThis.Document): boolean {
 }
 
 /**
- * Updates the shadow tree of every connected form control to match its state.
- * Each state change already does this, so this is a fallback for a change
- * that missed it.
- */
-export function syncFormControls(document: globalThis.Document): void {
-	const attached = getAttachedDocument(document);
-	if (attached === undefined) {
-		return;
-	}
-	const controls: Element[] = [];
-	for (const root of _(attached).extra.cascade.shadowRoots) {
-		if (isUAShadowTree(root) && root.host.isConnected) {
-			const control = root.host as unknown as Element;
-			_(control).syncUAShadowTree?.();
-			controls.push(control);
-		}
-	}
-	if (controls.length === 0) {
-		return;
-	}
-	reportAsOneChange(attached, () => {
-		// A form's state is read from all its controls, so it is read once,
-		// after them.
-		const owners = new Set<Element>();
-		for (const control of controls) {
-			reportControlStates(control);
-			for (const owner of getValidityOwners(control)) {
-				owners.add(owner);
-			}
-		}
-		for (const owner of owners) {
-			reportControlStates(owner);
-		}
-	});
-}
-
-/**
  * For tests: throws if any form control's shadow tree does not match its
  * state at the start of a frame, which means a state change did not update
  * it. The error names the controls.
@@ -30195,16 +30158,26 @@ export function checkFormControls(document: globalThis.Document): void {
 	if (attached === undefined) {
 		return;
 	}
+	const describe = (element: Element): string =>
+		`${element.localName}${element.id ? `#${element.id}` : ""}`;
 	const stale: string[] = [];
 	for (const root of _(attached).extra.cascade.shadowRoots) {
 		if (!isUAShadowTree(root) || !root.host.isConnected) {
 			continue;
 		}
 		const before = root.innerHTML;
-		_(root.host as unknown as Element).syncUAShadowTree?.();
+		const control = root.host as unknown as Element;
+		_(control).syncUAShadowTree?.();
 		if (root.innerHTML !== before) {
-			const host = root.host;
-			stale.push(`${host.localName}${host.id ? `#${host.id}` : ""}`);
+			stale.push(describe(control));
+		}
+		for (const element of [control, ...getValidityOwners(control)]) {
+			const reported = _(element).reportedControlStates;
+			if (reported !== getControlStateBits(element)) {
+				stale.push(
+					`${describe(element)} ${reported}/${getControlStateBits(element)}`,
+				);
+			}
 		}
 	}
 	if (stale.length > 0) {

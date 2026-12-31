@@ -95,6 +95,7 @@ import {
 	renderTextFragment,
 	scrolledAncestorRows,
 	snapToClusters,
+	type StackingLayers,
 } from "./layout.ts";
 import {
 	getComputedHeight,
@@ -1070,7 +1071,7 @@ function paintBand(
 	ctx: CellPainter,
 	root: Element,
 	rendered: Element[],
-	layers: Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}>,
+	layers: StackingLayers,
 ): void {
 	painter.renderedOutsideMarkers = new WeakSet<Element>();
 	painter.frame = painter.layout.initialBlock;
@@ -1140,7 +1141,7 @@ function renderStackingContext(
 	painter: Painter,
 	root: Element,
 	ctx: CellPainter,
-	layers: Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}>,
+	layers: StackingLayers,
 ): void {
 	const outer = ctx.layer;
 	ctx.layer = getLayerNumber(root);
@@ -1168,7 +1169,7 @@ function renderContextLayers(
 	painter: Painter,
 	root: Element,
 	ctx: CellPainter,
-	layers: Map<Element, {neg: Element[]; zero: Element[]; pos: Element[]}>,
+	layers: StackingLayers,
 ): void {
 	const bucket = layers.get(root);
 	if (!bucket) {
