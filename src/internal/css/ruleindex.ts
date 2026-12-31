@@ -704,7 +704,7 @@ function findCandidates(
 	}> = [];
 	for (const source of sources) {
 		const {rules, buckets, tree, element: reach, host: hostReach} = source;
-		const at = new Set<number>();
+		const at: number[] = [];
 		if (element !== null && reach !== null) {
 			addCandidatePositions(
 				at,
@@ -730,7 +730,13 @@ function findCandidates(
 				buckets.pseudoKeyed,
 			);
 		}
-		for (const position of Int32Array.from(at).sort()) {
+		const positions = new Int32Array(at).sort();
+		for (let index = 0; index < positions.length; index++) {
+			const position = positions[index];
+			// Filed under two of the element's keys.
+			if (index > 0 && position === positions[index - 1]) {
+				continue;
+			}
 			const rule = rules[position];
 			found.push({
 				rule:
@@ -814,7 +820,7 @@ export function getAttributeKey(localName: string): string {
 }
 
 function addCandidatePositions(
-	positions: Set<number>,
+	positions: number[],
 	element: Element,
 	quirks: boolean,
 	reach: RuleReach,
@@ -832,7 +838,7 @@ function addCandidatePositions(
 			reached === reach ||
 			(slotted && reached === "slotted")
 		) {
-			positions.add(position);
+			positions.push(position);
 		}
 	}
 	// Only a rule for the tree's own elements has a key.
@@ -845,32 +851,32 @@ function addCandidatePositions(
 	const lower = toASCIILowercase(tag);
 	for (const name of lower === tag ? [tag] : [tag, lower]) {
 		for (const position of tagged[name] ?? []) {
-			positions.add(position);
+			positions.push(position);
 		}
 	}
 	const ownId = getIdValue(element);
 	if (ownId !== null) {
 		const id = quirks ? toASCIILowercase(ownId) : ownId;
 		for (const position of keyed[`#${id}`] ?? []) {
-			positions.add(position);
+			positions.push(position);
 		}
 	}
 	for (const name of getClassTokens(element)) {
 		const token = quirks ? toASCIILowercase(name) : name;
 		for (const position of keyed[`.${token}`] ?? []) {
-			positions.add(position);
+			positions.push(position);
 		}
 	}
 	for (const attribute of getAttributeList(element)) {
 		for (
 			const position of keyed[getAttributeKey(attribute.localName)] ?? []
 		) {
-			positions.add(position);
+			positions.push(position);
 		}
 	}
 	if (isDocumentElement(element)) {
 		for (const position of keyed[":root"] ?? []) {
-			positions.add(position);
+			positions.push(position);
 		}
 	}
 }

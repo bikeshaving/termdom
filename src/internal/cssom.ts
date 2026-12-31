@@ -3021,13 +3021,12 @@ function getDeclaredInheritedNames(
 	slots: Slots<ComputedStyleDeclaration>,
 ): string[] {
 	const names = new Set<string>();
-	const blocks = [
-		...slots.cssRules.map((rule) => rule.block),
-		getInlineDeclarations(slots),
-	];
-	for (let index = 0; index < blocks.length; index++) {
-		const block = blocks[index];
-		for (const name of Object.keys(block.declarations)) {
+	const rules = slots.cssRules;
+	for (let index = 0; index <= rules.length; index++) {
+		const {declarations} = index < rules.length
+			? rules[index].block
+			: getInlineDeclarations(slots);
+		for (const name in declarations) {
 			if (CSSValues.isInheritedProperty(name)) {
 				names.add(name);
 			}
@@ -13291,6 +13290,8 @@ function recordRestyle(
 	dropped: Slots<ComputedStyleDeclaration> | undefined,
 	hadPseudoStyles: boolean,
 ): void {
+	// The new style can move or hide other elements' boxes too.
+	cascade.usedStale = true;
 	if (cascade.layout.built) {
 		cascade.layout.restyledSinceLayout.add(element);
 	}

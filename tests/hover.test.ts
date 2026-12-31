@@ -735,3 +735,16 @@ test("hover passed to a parent by a removal ends when the pointer moves off it",
 	expect([red(div), red(bold)]).toEqual([true, true]);
 	termdom.dispose();
 });
+
+test("a measured height is dropped when hover hides an ancestor", async () => {
+	const {proc, termdom, document} =
+		makeApp({html: "<style>html:hover { display: none; }</style><p>text</p>"});
+	termdom.attach();
+	await nextFrame(termdom);
+	const style = termdom.window.getComputedStyle(document.querySelector("p")!);
+	expect(style.height).toBe("1px");
+	await send(proc, motion(1, 8));
+	await nextFrame(termdom);
+	expect(style.height).toBe("auto");
+	termdom.dispose();
+});
