@@ -357,8 +357,9 @@ test("a hidden element has no offsetParent and no scroll size", async () => {
 test("a hidden box shown as a positioned grid keeps the absolute box in it", async () => {
 	const {dom, rect} = await render(
 		"word<div id=\"cb\" style=\"display:none\"><div><b id=\"abs\" style=\"" +
-		"position:absolute\">ab</b></div></div>",
+		"position:absolute\">ab</b><p id=\"p\"></p></div></div>",
 	);
+	dom.document.getElementById("p")!.style.marginTop = "-1px";
 	dom.document.getElementById("cb")!.setAttribute(
 		"style",
 		"position:relative;display:grid",
