@@ -6042,7 +6042,7 @@ defineSteps(Element, {
 			slots.registry = rootSlots.registry;
 			tryToUpgrade(getOwner(this));
 		}
-		noteListedChange(getOwner(this));
+		noteListedChange(getOwner(this), getObject(this.parent));
 		resetTheFormOwner(getOwner(this));
 		syncFormDisabled(getOwner(this));
 		// A form that joins a tree becomes the owner of the controls already
@@ -6062,7 +6062,7 @@ defineSteps(Element, {
 		}
 		// These steps run for every element of a removed tree, so each one only
 		// resets itself.
-		noteListedChange(getOwner(this));
+		noteListedChange(getOwner(this), oldParent);
 		resetTheFormOwner(getOwner(this));
 		syncFormDisabled(getOwner(this));
 		if (
@@ -6086,13 +6086,18 @@ defineSteps(Element, {
 		// A control's form attribute can name any id, and an image input isn't
 		// one of its form's listed controls. So changes to id, form and type can
 		// all change a form's list.
+		if (namespace === null && localName === "id") {
+			countListedChange();
+		}
 		if (
 			namespace === null &&
-			(localName === "id" ||
-				((localName === "form" || localName === "type") &&
-					isListed(getOwner(this))))
+			(localName === "id" || localName === "form" || localName === "type")
 		) {
-			countListedChange();
+			noteListedChange(
+				getOwner(this),
+				getObject(slots.parent),
+				localName === "form" || undefined,
+			);
 		}
 		if (
 			namespace === null &&
@@ -8637,7 +8642,7 @@ function upgradeElement(
 	}
 	definition.constructionStack.pop();
 	elementSlots.customState = "custom";
-	countListedChange();
+	noteListedChange(element, getObject(elementSlots.parent));
 	stateChanged(element, ["defined"]);
 	// A form-associated element gets its form owner and disabled state when it
 	// is upgraded, since it has no internals to notify before that.
@@ -11762,9 +11767,40 @@ function countListedChange(): void {
 	listedVersion++;
 }
 
-function noteListedChange(element: Element): void {
-	if (isListed(element) || implementsInterface(element, HTMLFormElement)) {
-		countListedChange();
+// Handles an element joining or leaving `parent`, which changes the lists of
+// form controls and may change which forms and fieldsets are valid. `named`
+// is whether it can have joined or left a form elsewhere, by id.
+function noteListedChange(
+	element: Element,
+	parent: Node | null,
+	named = hasAttributeByName(element, "form"),
+): void {
+	const isForm = implementsInterface(element, HTMLFormElement);
+	if (!isForm && !isListed(element)) {
+		return;
+	}
+	countListedChange();
+	const {extra} = _(_(element).document);
+	const owners = extra.validityOwners;
+	if (owners === undefined || owners.size === 0) {
+		return;
+	}
+	const stale = extra.staleValidityOwners ??= new Set();
+	if (isForm || named) {
+		for (const owner of owners) {
+			stale.add(owner);
+		}
+		return;
+	}
+	for (
+		let above = parent === null ? null : _(parent);
+		above !== null;
+		above = above.parent
+	) {
+		const owner = getObject(above) as Element;
+		if (owners.has(owner)) {
+			stale.add(owner);
+		}
 	}
 }
 
@@ -21919,10 +21955,10 @@ export interface DocumentExtra extends NodeExtra {
 	focusVisible?: boolean;
 	fullscreenStack?: Element[];
 	engineObserver?: MutationObserver;
-	// The forms and fieldsets whose validity was reported, and the version of
-	// the lists of form controls it was last read from.
+	// The forms and fieldsets whose validity was reported, and those of them
+	// that a control has joined or left since.
 	validityOwners?: Set<Element>;
-	validityVersion?: number;
+	staleValidityOwners?: Set<Element>;
 	// The nodes that left the document and are yet to be released.
 	departed?: Node[];
 	// Whether a live collection was ever registered in the document. It is
@@ -29972,20 +30008,17 @@ function handleMutationRecords(
 // again after one joins or leaves it.
 function reportValidityOwners(document: Document): void {
 	const {extra} = _(document);
-	if (
-		extra.validityOwners === undefined ||
-		extra.validityVersion === listedVersion
-	) {
+	const stale = extra.staleValidityOwners;
+	if (stale === undefined || stale.size === 0) {
 		return;
 	}
-	extra.validityVersion = listedVersion;
-	const owners = extra.validityOwners;
+	extra.staleValidityOwners = undefined;
 	reportAsOneChange(document, () => {
-		for (const owner of owners) {
+		for (const owner of stale) {
 			if (owner.isConnected) {
 				reportControlStates(owner);
 			} else {
-				owners.delete(owner);
+				extra.validityOwners!.delete(owner);
 			}
 		}
 	});
