@@ -4,7 +4,6 @@ import {
 	CSS_GENERIC_FAMILIES,
 	CSS_INHERITED_PROPERTIES,
 	CSS_INITIAL_VALUES,
-	CSS_LINE_STYLES,
 	CSS_NAMED_COLORS,
 	CSS_PROPERTIES,
 	CSS_RESET_ONLY_LONGHANDS,
@@ -28,10 +27,6 @@ import {
 import type {CompiledSelector} from "./cssselectors.ts";
 import * as CSSTree from "./csstree.ts";
 import {toASCIILowercase} from "./text.ts";
-
-// A regular expression literal is a new object each time it runs, so the
-// ones that run for every value are made once.
-const HEX_DIGITS = /^[0-9a-f]+$/;
 
 type Unit = "undefined" | "cell" | "percent" | "auto";
 
@@ -58,8 +53,6 @@ const CSS_WIDE_KEYWORDS = new Set([
 export function isCSSWideKeyword(value: string): boolean {
 	return CSS_WIDE_KEYWORDS.has(value);
 }
-
-const LINE_STYLES = new Set(CSS_LINE_STYLES);
 
 const EASING_KEYWORDS = new Set(CSS_EASING_KEYWORDS);
 
@@ -245,7 +238,8 @@ function getNodesText(
 		);
 }
 
-function getKeyword(
+/** An identifier in lowercase, or "" for another node. */
+export function getKeyword(
 	node: CSSTree.ValueNode | CSSTree.MediaConditionNode | undefined,
 ): string {
 	return node?.type === "Identifier" ? toASCIILowercase(node.name ?? "") : "";
@@ -360,6 +354,7 @@ const REPEAT_PAIRS: Record<string, string> = {
 	"round round": "round",
 	"no-repeat no-repeat": "no-repeat",
 };
+Object.setPrototypeOf(REPEAT_PAIRS, null);
 
 function canonicalizeValue(property: string, value: string): string {
 	let out = value;
@@ -566,6 +561,7 @@ const SYSTEM_COLORS: Record<string, number> = {
 	window: 0, // deprecated -> Canvas
 	windowtext: 0, // deprecated -> CanvasText
 };
+Object.setPrototypeOf(SYSTEM_COLORS, null);
 
 // A relative color's origin, or a color-mix() argument, is a color in
 // turn, read again from its own text: nested n deep, n readings of up to
@@ -585,31 +581,35 @@ export function parseColor(text: string): ParsedColor | null {
 	}
 }
 
+const HEX_COLOR_LENGTHS = new Set([3, 4, 6, 8]);
+
 function parseColorText(text: string): ParsedColor | null {
 	const color = toASCIILowercase(text.trim());
 
-	if (color in CSS_NAMED_COLORS) {
-		return {color: CSS_NAMED_COLORS[color], alpha: 1};
+	const named = CSS_NAMED_COLORS[color];
+	if (named !== undefined) {
+		return {color: named, alpha: 1};
 	}
 
 	const node = getSingleValueNode(color);
 	if (node?.type === "Hash") {
-		const hex = node.value ?? "";
-		if (!HEX_DIGITS.test(hex)) {
+		const digits = node.value ?? "";
+		const packed = Number(`0x${digits}`);
+		if (!HEX_COLOR_LENGTHS.has(digits.length) || Number.isNaN(packed)) {
 			return null;
 		}
-		const short = hex.length === 3 || hex.length === 4;
-		if (!short && hex.length !== 6 && hex.length !== 8) {
-			return null;
-		}
-		const size = short ? 1 : 2;
-		const channel = (index: number): number => {
-			const part = hex.slice(index * size, (index + 1) * size);
-			return parseInt(short ? part + part : part, 16);
+		const isShort = digits.length < 6;
+		const hasAlpha = digits.length === 4 || digits.length === 8;
+		const size = isShort ? 4 : 8;
+		// A digit written once stands for two of it, which is 17 times it.
+		const channel = (index: number): number =>
+			((packed >>> (index * size)) & (2 ** size - 1)) * (isShort ? 17 : 1);
+		const blue = hasAlpha ? 1 : 0;
+		return {
+			color:
+				(channel(blue + 2) << 16) | (channel(blue + 1) << 8) | channel(blue),
+			alpha: hasAlpha ? channel(0) / 255 : 1,
 		};
-		const packed = (channel(0) << 16) | (channel(1) << 8) | channel(2);
-		const alpha = hex.length === 4 || hex.length === 8 ? channel(3) / 255 : 1;
-		return {color: packed, alpha};
 	}
 
 	return node?.type === "Function" ? readColorFunction(node) : null;
@@ -621,8 +621,8 @@ function readColorFunction(node: CSSTree.ValueNode): ParsedColor | null {
 	return name === "color-mix" ? mixColors(args) : readModelColor(name, args);
 }
 
-// A color written among another color's arguments.
-function readNestedColor(
+/** A color written among another function's arguments. */
+export function readNestedColor(
 	node: CSSTree.ValueNode | undefined,
 ): ParsedColor | null {
 	switch (node?.type) {
@@ -653,11 +653,14 @@ function toLinearLight(channel: number): number {
 		: ((channel + 0.055) / 1.055) ** 2.4;
 }
 
+function encodeLight(light: number): number {
+	return light <= 0.0031308
+		? light * 12.92
+		: 1.055 * light ** (1 / 2.4) - 0.055;
+}
+
 function fromLinearLight(light: number): number {
-	const channel = Math.min(1, Math.max(0, light));
-	return channel <= 0.0031308
-		? channel * 12.92
-		: 1.055 * channel ** (1 / 2.4) - 0.055;
+	return encodeLight(Math.min(1, Math.max(0, light)));
 }
 
 function multiplyMatrix(matrix: number[], [x, y, z]: Triple): Triple {
@@ -722,35 +725,6 @@ function fromOKLab(lab: Triple): Triple {
 	const lms = multiplyMatrix(OKLAB_TO_LMS, lab).map((c) => c ** 3) as Triple;
 	return multiplyMatrix(LMS_TO_LINEAR, lms).map(fromLinearLight) as Triple;
 }
-
-// An achromatic color's hue is powerless, and is NaN here: a missing
-// component, which takes the other color's hue when mixed.
-function toOKLCh(rgb: Triple): Triple {
-	const [l, a, b] = toOKLab(rgb);
-	const chroma = Math.hypot(a, b);
-	const hue = (Math.atan2(b, a) * 180) / Math.PI;
-	return [l, chroma, chroma < 4e-6 ? NaN : (hue + 360) % 360];
-}
-
-function fromOKLCh([l, chroma, hue]: Triple): Triple {
-	const radians = ((Number.isNaN(hue) ? 0 : hue) * Math.PI) / 180;
-	return fromOKLab([l, chroma * Math.cos(radians), chroma * Math.sin(radians)]);
-}
-
-// The color spaces color-mix() interpolates in, each with its conversion
-// from and back to sRGB's 0..1 channels.
-const MIX_SPACES: Record<
-	string,
-	[(rgb: Triple) => Triple, (c: Triple) => Triple]
-> = {
-	srgb: [(rgb) => rgb, (rgb) => rgb],
-	"srgb-linear": [
-		(rgb) => rgb.map(toLinearLight) as Triple,
-		(light) => light.map(fromLinearLight) as Triple,
-	],
-	oklab: [toOKLab, fromOKLab],
-	oklch: [toOKLCh, fromOKLCh],
-};
 
 // css-color-4 §12.4: the hues are moved a turn apart so that the
 // interpolation goes the way the method names.
@@ -836,7 +810,8 @@ const D50_TO_D65 = [
 ];
 const D65_TO_D50 = invertMatrix(D50_TO_D65);
 
-const SRGB_TO_XYZ = getRGBToXYZ([0.64, 0.33, 0.3, 0.6, 0.15, 0.06], D65);
+const SRGB_PRIMARIES = [0.64, 0.33, 0.3, 0.6, 0.15, 0.06];
+const SRGB_TO_XYZ = getRGBToXYZ(SRGB_PRIMARIES, D65);
 const XYZ_TO_SRGB = invertMatrix(SRGB_TO_XYZ);
 
 function toXYZ(rgb: Triple): Triple {
@@ -978,7 +953,6 @@ function fromHWB([h, w, b]: Triple): Triple {
 }
 
 const identity = (channel: number): number => channel;
-const SRGB_PRIMARIES = [0.64, 0.33, 0.3, 0.6, 0.15, 0.06];
 
 // rec2020's transfer function, at the precision css-color-4 gives it.
 const REC2020_ALPHA = 1.09929682680944;
@@ -1025,7 +999,7 @@ const COLOR_MODELS: Record<string, ColorModel> = {
 		names: ["l", "c", "h"],
 		scales: [1, 0.4, NaN],
 		to: (rgb) => toPolar(toOKLab(rgb)),
-		from: fromOKLCh,
+		from: (channels) => fromOKLab(fromPolar(channels)),
 	},
 };
 COLOR_MODELS.rgba = COLOR_MODELS.rgb;
@@ -1051,13 +1025,14 @@ const COLOR_SPACES: Record<string, ColorModel> = {
 		from: (rgb) => rgb,
 	},
 	"srgb-linear": getRGBModel(SRGB_PRIMARIES, D65, identity, identity),
-	"display-p3": getRGBModel(
-		[0.68, 0.32, 0.265, 0.69, 0.15, 0.06],
-		D65,
-		toLinearLight,
-		(light) =>
-			light <= 0.0031308 ? light * 12.92 : 1.055 * light ** (1 / 2.4) - 0.055,
-	),
+	"display-p3": getRGBModel([
+		0.68,
+		0.32,
+		0.265,
+		0.69,
+		0.15,
+		0.06,
+	], D65, toLinearLight, encodeLight),
 	"a98-rgb": getRGBModel([
 		0.64,
 		0.33,
@@ -1090,6 +1065,17 @@ const COLOR_SPACES: Record<string, ColorModel> = {
 	"xyz-d50": getXYZModel(D50),
 };
 
+// The color spaces color-mix() interpolates in.
+const MIX_SPACES: Record<string, ColorModel> = {
+	...COLOR_SPACES,
+	hsl: COLOR_MODELS.hsl,
+	hwb: COLOR_MODELS.hwb,
+	lab: COLOR_MODELS.lab,
+	lch: COLOR_MODELS.lch,
+	oklab: COLOR_MODELS.oklab,
+	oklch: COLOR_MODELS.oklch,
+};
+
 // The legacy functions, which also take their arguments between commas.
 const COMMA_COLOR_FUNCTIONS = new Set(["rgb", "rgba", "hsl", "hsla"]);
 
@@ -1117,6 +1103,21 @@ function readChannel(
 	}
 	const value = evaluateMath(reduceMath(read.expression, null), scale);
 	return isHue ? ((value % 360) + 360) % 360 : value;
+}
+
+/** A packed color's sRGB channels, from 0 to 1. */
+function getChannels(color: number): Triple {
+	return [
+		((color >> 16) & 0xff) / 255,
+		((color >> 8) & 0xff) / 255,
+		(color & 0xff) / 255,
+	];
+}
+
+function packChannels(rgb: Triple): number {
+	const [r, g, b] = rgb.map((channel) =>
+		Math.round(Math.min(1, Math.max(0, channel)) * 255));
+	return (r << 16) | (g << 8) | b;
 }
 
 // css-color-4's functions, and css-color-5's relative colors: `from` a color,
@@ -1170,10 +1171,7 @@ function readModelColor(
 	const model = models[modelName];
 	const origin: Record<string, number> = {};
 	if (from !== null) {
-		const packed = from.color;
-		const channels = model.to(
-			[16, 8, 0].map((shift) => ((packed >> shift) & 0xff) / 255) as Triple,
-		);
+		const channels = model.to(getChannels(from.color));
 		model.names.forEach((channel, index) => {
 			origin[channel] = channels[index];
 		});
@@ -1188,11 +1186,8 @@ function readModelColor(
 	if (alpha === null || channels.some((channel) => channel === null)) {
 		return null;
 	}
-	const [r, g, b] = model
-		.from(channels as Triple)
-		.map((channel) => Math.round(Math.min(1, Math.max(0, channel)) * 255));
 	return {
-		color: (r << 16) | (g << 8) | b,
+		color: packChannels(model.from(channels as Triple)),
 		alpha: Math.min(1, Math.max(0, alpha)),
 	};
 }
@@ -1203,19 +1198,22 @@ function readModelColor(
 function mixColors(args: CSSTree.ValueNode[]): ParsedColor | null {
 	const [method, ...parts] = splitNodesAtCommas(args);
 	const words = method.map(getKeyword);
-	const polar = words[1] === "oklch";
-	const hueMethod = words.length === 4 && polar && words[3] === "hue"
+	const space = Object.hasOwn(MIX_SPACES, words[1])
+		? MIX_SPACES[words[1]]
+		: null;
+	// A hue has no amount that 100% of it is.
+	const hueAt = space === null ? -1 : space.scales.findIndex(Number.isNaN);
+	const hueMethod = words.length === 4 && hueAt !== -1 && words[3] === "hue"
 		? words[2]
 		: words.length === 2 ? "shorter" : "";
 	if (
 		parts.length !== 2 ||
 		words[0] !== "in" ||
-		!Object.hasOwn(MIX_SPACES, words[1]) ||
+		space === null ||
 		!HUE_METHODS.has(hueMethod)
 	) {
 		return null;
 	}
-	const space = MIX_SPACES[words[1]];
 	const sides = parts.map((nodes) => {
 		let percent: number | null = null;
 		const colors = nodes.filter((node) => {
@@ -1243,32 +1241,30 @@ function mixColors(args: CSSTree.ValueNode[]): ParsedColor | null {
 	if (sum === 0) {
 		return null;
 	}
-	const [toSpace, fromSpace] = space;
-	const unpack = (packed: number) =>
-		toSpace([16, 8, 0].map((s) => ((packed >> s) & 0xff) / 255) as Triple);
-	const a = unpack(first.color);
-	const b = unpack(second.color);
+	const a = space.to(getChannels(first.color));
+	const b = space.to(getChannels(second.color));
 	const w1 = (p1 / sum) * first.alpha;
 	const w2 = (p2 / sum) * second.alpha;
 	const alpha = w1 + w2;
-	if (polar) {
-		const [h1, h2] = [a[2], b[2]].map((h, i, hues) =>
-			Number.isNaN(h) ? hues[1 - i] : h,
-		);
-		[a[2], b[2]] = fixHues(hueMethod, h1, h2);
+	if (hueAt !== -1) {
+		// A gray has no hue, and takes the other color's.
+		const h1 = isGray(first.color) ? b[hueAt] : a[hueAt];
+		const h2 = isGray(second.color) ? h1 : b[hueAt];
+		[a[hueAt], b[hueAt]] = fixHues(hueMethod, h1, h2);
 	}
 	const mixed = [0, 1, 2].map((i) =>
-		polar && i === 2
+		i === hueAt
 			? a[i] + ((b[i] - a[i]) * p2) / sum
 			: alpha === 0 ? 0 : (a[i] * w1 + b[i] * w2) / alpha,
 	) as Triple;
-	const [r, g, bl] = fromSpace(mixed).map((c) =>
-		Math.round(Math.min(1, Math.max(0, c)) * 255),
-	);
 	return {
-		color: (r << 16) | (g << 8) | bl,
+		color: packChannels(space.from(mixed)),
 		alpha: alpha * Math.min(1, sum / 100),
 	};
+}
+
+function isGray(color: number): boolean {
+	return (color & 0xff) * 0x010101 === color;
 }
 
 /** Whether a color paints nothing: transparent, none, empty, or zero alpha. */
@@ -1409,14 +1405,10 @@ export function numberFromCSSColor(cssColor: string): number {
 	return transparency * TRANSPARENCY_UNIT + toCellColor(parsed.color);
 }
 
-const LINE_WIDTH_KEYWORDS = new Set(["thin", "medium", "thick"]);
-
 const EDGES = ["top", "right", "bottom", "left"] as const;
 
 const CORNERS =
 	["top-left", "top-right", "bottom-right", "bottom-left"] as const;
-
-const LIST_STYLE_POSITIONS = new Set(["inside", "outside"]);
 
 // CSS 1-4 expansion: [all], [v h], [t h b], [t r b l]. Corners expand
 // the same way.
@@ -1436,44 +1428,29 @@ interface ValueTerm {
 }
 
 // Each component paired with the grammar terms it matched, outermost
-// first. Null when the grammar rejects the value (a substitution, or a
-// spelling the index does not describe), in which case callers fall back
-// to reading by shape. The text is the component as the declaration
-// spells it.
+// first. Null when the grammar rejects the value. The text is the component
+// as the declaration spells it.
 function getGrammarTerms(property: string, value: string): ValueTerm[] | null {
-	const parsed = getParsedValue(value);
-	if (parsed === null) {
+	const nodes = getCSSValueChildren(value);
+	// Each component stands before the grammar as one of its own.
+	const parsed = getParsedValue(
+		holdsFunctions(value) ? simplifyForGrammar(value, false) : value,
+	);
+	if (nodes === null || parsed === null) {
 		return null;
 	}
 	// getTrace returns one step of the match per term the node matched.
-	let match: {
-		matched: unknown;
-		getTrace(node: unknown): Array<{type: string; name: string}> | null;
-	};
-	try {
-		match = CSSTree.syntax.lexer.matchProperty(property, parsed.root) as never;
-	} catch (_err) {
-		return null;
-	}
-	if (!match.matched) {
-		return null;
-	}
-	const out: ValueTerm[] = [];
-	for (const node of parsed.nodes) {
-		const source = node as unknown as {loc?: {
-			start: {offset: number};
-			end: {offset: number};
-		};};
-		const trace = match.getTrace(node);
-		if (!trace || !source.loc) {
-			return null;
-		}
-		out.push({
-			text: value.slice(source.loc.start.offset, source.loc.end.offset),
-			terms: trace.map((step) => step.name),
-		});
-	}
-	return out;
+	const match = CSSTree.lexer.matchProperty(property, parsed.root) as unknown as
+		{
+			matched: unknown;
+			getTrace(node: unknown): Array<{type: string; name: string}> | null;
+		};
+	return match.matched === null
+		? null
+		: parsed.nodes.map((node, at) => ({
+			text: getNodesText(value, [nodes[at]]),
+			terms: match.getTrace(node)!.map((step) => step.name),
+		}));
 }
 
 interface LineValue {
@@ -1489,36 +1466,18 @@ const LINE_VALUE_TERMS = new Map<string, keyof LineValue>([
 	["color", "color"],
 ]);
 
-const NUMERIC_NODES = new Set(["Number", "Dimension", "Percentage"]);
-
 // border/outline's <line-width> || <line-style> || <color>: the
 // components come in any order, so which term each fills is read from
-// the grammar match. A rejected value is read by shape instead.
+// the grammar match.
 function splitLineValue(property: string, value: string): LineValue {
 	const out: LineValue = {width: null, lineStyle: null, color: null};
-	const traced = getGrammarTerms(property, value);
-	if (traced) {
-		for (const component of traced) {
-			for (const term of component.terms) {
-				const slot = LINE_VALUE_TERMS.get(term);
-				if (slot) {
-					out[slot] = component.text;
-					break;
-				}
+	for (const component of getGrammarTerms(property, value) ?? []) {
+		for (const term of component.terms) {
+			const slot = LINE_VALUE_TERMS.get(term);
+			if (slot) {
+				out[slot] = component.text;
+				break;
 			}
-		}
-		return out;
-	}
-	for (const token of splitComponents(value)) {
-		const type = getSingleValueNode(token)?.type;
-		if (LINE_STYLES.has(token)) {
-			out.lineStyle = token;
-		} else if (
-			LINE_WIDTH_KEYWORDS.has(token) || NUMERIC_NODES.has(type ?? "")
-		) {
-			out.width = token;
-		} else if (token) {
-			out.color = token;
 		}
 	}
 	return out;
@@ -1580,55 +1539,30 @@ function expandPlace(
 // css-flexbox-1 §7.1.1. The one-value numeric form (`flex: 1`) sets the
 // basis to 0%, which is what makes it the everyday grow-to-fill
 // declaration.
-function expandFlex(value: string): Record<string, string> | null {
-	const v = value.trim();
-	if (v === "none") {
+function expandFlex(value: string): Record<string, string> {
+	const keyword = toASCIILowercase(value);
+	if (keyword === "none") {
 		return {"flex-grow": "0", "flex-shrink": "0", "flex-basis": "auto"};
 	}
-	if (v === "auto") {
+	if (keyword === "auto") {
 		return {"flex-grow": "1", "flex-shrink": "1", "flex-basis": "auto"};
-	}
-	if (v === "initial") {
-		return {"flex-grow": "0", "flex-shrink": "1", "flex-basis": "auto"};
 	}
 	let grow: string | undefined;
 	let shrink: string | undefined;
 	let basis: string | undefined;
-	const traced = getGrammarTerms("flex", v);
-	if (traced) {
-		for (const component of traced) {
-			if (component.terms.includes("flex-grow")) {
-				grow = component.text;
-			} else if (component.terms.includes("flex-shrink")) {
-				shrink = component.text;
-			} else if (component.terms.includes("flex-basis")) {
-				basis = component.text;
-			}
+	for (const {text, terms} of getGrammarTerms("flex", value) ?? []) {
+		if (terms.includes("flex-grow")) {
+			grow = text;
+		} else if (terms.includes("flex-shrink")) {
+			shrink = text;
+		} else if (terms.includes("flex-basis")) {
+			basis = text;
 		}
-	} else {
-		for (const token of splitComponents(v)) {
-			if (getSingleValueNode(token)?.type === "Number") {
-				if (grow === undefined) {
-					grow = token;
-				} else if (shrink === undefined) {
-					shrink = token;
-				} else {
-					return null;
-				}
-			} else if (basis === undefined) {
-				basis = token;
-			} else {
-				return null;
-			}
-		}
-	}
-	if (grow === undefined && basis === undefined) {
-		return null;
 	}
 	return {
 		"flex-grow": grow ?? "1",
 		"flex-shrink": shrink ?? "1",
-		"flex-basis": basis ?? (grow !== undefined ? "0%" : "auto"),
+		"flex-basis": basis ?? "0%",
 	};
 }
 
@@ -1642,25 +1576,12 @@ const LIST_STYLE_LONGHANDS = [
 // images, so it always means "no marker".
 function expandListStyle(value: string): Record<string, string> {
 	const parts: Record<string, string> = Object.create(null);
-	const traced = getGrammarTerms("list-style", value);
-	if (traced) {
-		for (const component of traced) {
-			for (const longhand of LIST_STYLE_LONGHANDS) {
-				if (component.terms.includes(longhand)) {
-					parts[longhand] = component.text;
-					break;
-				}
+	for (const component of getGrammarTerms("list-style", value) ?? []) {
+		for (const longhand of LIST_STYLE_LONGHANDS) {
+			if (component.terms.includes(longhand)) {
+				parts[longhand] = component.text;
+				break;
 			}
-		}
-		return parts;
-	}
-	for (const token of splitComponents(value)) {
-		if (LIST_STYLE_POSITIONS.has(token)) {
-			parts["list-style-position"] = token;
-		} else if (mentions(token, "url(")) {
-			parts["list-style-image"] = token;
-		} else {
-			parts["list-style-type"] = token;
 		}
 	}
 	return parts;
@@ -1722,6 +1643,7 @@ const POSITION_PERCENTS: Record<string, number> = {
 	right: 100,
 	bottom: 100,
 };
+Object.setPrototypeOf(POSITION_PERCENTS, null);
 
 // One axis of a position as the offset from the top left it computes to:
 // a keyword as a percentage, and an offset from the right or bottom
@@ -1798,62 +1720,27 @@ function readBackgroundLayer(layer: string): BackgroundLayer | null {
 }
 
 function expandBackground(value: string): Record<string, string> {
-	const layers = splitCommaList(value).map(readBackgroundLayer);
-	if (layers.length > 0 && layers.every((layer) => layer !== null)) {
-		const list = (part: Exclude<keyof BackgroundLayer, "color">): string =>
-			layers.map((layer) => layer[part]).join(", ");
-		return {
-			"background-image": list("image"),
-			"background-position-x": list("x"),
-			"background-position-y": list("y"),
-			"background-size": list("size"),
-			"background-repeat": list("repeat"),
-			"background-origin": list("origin"),
-			"background-clip": list("clip"),
-			"background-attachment": list("attachment"),
-			"background-color": layers[layers.length - 1].color,
-		};
+	const layers: BackgroundLayer[] = [];
+	for (const text of splitCommaList(value)) {
+		const layer = readBackgroundLayer(text);
+		if (layer === null) {
+			return {};
+		}
+		layers.push(layer);
 	}
-	const tokens = splitComponents(value);
-	if (mentions(value, "url(")) {
-		return {"background-image": value.trim()};
-	}
-	const color = tokens
-		.filter((token) => toASCIILowercase(token) !== "none")
-		.join(" ");
+	const list = (part: Exclude<keyof BackgroundLayer, "color">): string =>
+		layers.map((layer) => layer[part]).join(", ");
 	return {
-		"background-image": "none",
-		"background-color": color || "transparent",
+		"background-image": list("image"),
+		"background-position-x": list("x"),
+		"background-position-y": list("y"),
+		"background-size": list("size"),
+		"background-repeat": list("repeat"),
+		"background-origin": list("origin"),
+		"background-clip": list("clip"),
+		"background-attachment": list("attachment"),
+		"background-color": layers[layers.length - 1].color,
 	};
-}
-
-const BORDER_IMAGE_REPEATS = new Set(["stretch", "repeat", "round", "space"]);
-
-const IMAGE_FUNCTIONS = new Set([
-	"url",
-	"image",
-	"image-set",
-	"element",
-	"cross-fade",
-	"paint",
-]);
-
-function isImageValue(token: string): boolean {
-	const node = getSingleValueNode(token);
-	if (!node) {
-		return false;
-	}
-	if (node.type === "Url") {
-		return true;
-	}
-	if (node.type === "Identifier") {
-		return toASCIILowercase(node.name ?? "") === "none";
-	}
-	const name = toASCIILowercase(node.name ?? "");
-	return (
-		node.type === "Function" &&
-		(IMAGE_FUNCTIONS.has(name) || name.endsWith("-gradient"))
-	);
 }
 
 const BORDER_IMAGE_LONGHANDS = [
@@ -1868,45 +1755,16 @@ const BORDER_IMAGE_LONGHANDS = [
 // five longhands and serializes only while they are initial, so a block
 // has to know their values.
 function expandBorderImage(value: string): Record<string, string> {
-	const traced = getGrammarTerms("border-image", value);
-	if (traced) {
-		const out: Record<string, string> = Object.create(null);
-		for (const component of traced) {
-			for (const longhand of BORDER_IMAGE_LONGHANDS) {
-				if (component.terms.includes(longhand)) {
-					out[longhand] = out[longhand] === undefined
-						? component.text
-						: `${out[longhand]} ${component.text}`;
-					break;
-				}
+	const out: Record<string, string> = Object.create(null);
+	for (const component of getGrammarTerms("border-image", value) ?? []) {
+		for (const longhand of BORDER_IMAGE_LONGHANDS) {
+			if (component.terms.includes(longhand)) {
+				out[longhand] = out[longhand] === undefined
+					? component.text
+					: `${out[longhand]} ${component.text}`;
+				break;
 			}
 		}
-		return out;
-	}
-	const out: Record<string, string> = Object.create(null);
-	const groups = splitSlashGroups(value);
-	const slice: string[] = [];
-	const repeat: string[] = [];
-	for (const token of splitComponents(groups[0] ?? "")) {
-		if (BORDER_IMAGE_REPEATS.has(toASCIILowercase(token))) {
-			repeat.push(token);
-		} else if (isImageValue(token)) {
-			out["border-image-source"] = token;
-		} else {
-			slice.push(token);
-		}
-	}
-	if (slice.length > 0) {
-		out["border-image-slice"] = slice.join(" ");
-	}
-	if (repeat.length > 0) {
-		out["border-image-repeat"] = repeat.join(" ");
-	}
-	if (groups[1]) {
-		out["border-image-width"] = groups[1];
-	}
-	if (groups[2]) {
-		out["border-image-outset"] = groups[2];
 	}
 	return out;
 }
@@ -1979,17 +1837,10 @@ function expandGridArea(value: string): Record<string, string> {
 // css-grid-2 §7.4: rows / columns, or the visual form with area-name
 // strings.
 function expandGridTemplate(value: string): Record<string, string> {
-	const text = value.trim();
-	if (!text || text === "none") {
-		return {
-			"grid-template-rows": "none",
-			"grid-template-columns": "none",
-			"grid-template-areas": "none",
-		};
-	}
-
-	if (getCSSValueChildren(text)?.some(({type}) => type === "String") !== true) {
-		const groups = splitSlashGroups(text);
+	const groups = splitSlashGroups(value);
+	if (
+		getCSSValueChildren(value)?.some(({type}) => type === "String") !== true
+	) {
 		return {
 			"grid-template-rows": groups[0] || "none",
 			"grid-template-columns": groups[1] || "none",
@@ -1999,7 +1850,6 @@ function expandGridTemplate(value: string): Record<string, string> {
 
 	// The visual form: everything up to the last top-level slash states the
 	// rows, and the slash group after it, if any, states the columns.
-	const groups = splitSlashGroups(text);
 	const rowsText = groups[0];
 	const columns = groups.length > 1 ? groups.slice(1).join(" / ") : "none";
 
@@ -2145,28 +1995,6 @@ function expandTransition(value: string): Record<string, string> {
 	};
 }
 
-// For a value whose grammar the index rejects (a substitution) but
-// which still declares the lines it spells out.
-const DECORATION_STYLE_KEYWORDS = new Set([
-	"solid",
-	"double",
-	"dotted",
-	"dashed",
-	"wavy",
-]);
-
-const DECORATION_LINE_KEYWORDS = new Set([
-	"none",
-	"underline",
-	"overline",
-	"line-through",
-	"blink",
-	"spelling-error",
-	"grammar-error",
-]);
-
-// In grammar order. The property index lists a box's sides
-// alphabetically, but the grammar runs top, right, bottom, left.
 // Each white-space keyword as the white-space-collapse and text-wrap-mode
 // it stands for (css-text-4 §3).
 const WHITE_SPACE_KEYWORDS: Record<string, readonly [string, string]> = {
@@ -2177,6 +2005,7 @@ const WHITE_SPACE_KEYWORDS: Record<string, readonly [string, string]> = {
 	"break-spaces": ["break-spaces", "wrap"],
 	"pre-line": ["preserve-breaks", "wrap"],
 };
+Object.setPrototypeOf(WHITE_SPACE_KEYWORDS, null);
 
 // The names of the UA's own fonts, which `font` can name alone. A terminal
 // has one font, so they are left whole rather than decomposed.
@@ -2199,16 +2028,9 @@ const FONT_VARIANT_LONGHANDS = [
 ];
 
 function matchesProperty(property: string, text: string): boolean {
-	return CSSTree.syntax.lexer.matchProperty(property, text).matched !== null;
+	return CSSTree.lexer.matchProperty(property, text).matched !== null;
 }
 
-/**
- * css-fonts-4 §2.8: `[ <'font-style'> || <font-variant-css2> ||
- * <'font-weight'> || <font-width-css3> ]? <'font-size'> [ / <'line-height'> ]?
- * <'font-family'>#`. Each longhand the value leaves out is reset to its
- * initial value, the font-variant ones among them. Null for a system font
- * or a value that does not parse.
- */
 /**
  * A CSS font shorthand as a canvas keeps it: the value serialized without
  * its line height, as HTML's canvas font attribute reads back, and the
@@ -2250,10 +2072,14 @@ export function parseCanvasFont(value: string): CanvasFont | null {
 
 function isAngle(token: string): boolean {
 	const node = getSingleValueNode(token);
-	const math = node === undefined ? null : readMath(node);
-	return math?.type.unit === "deg" && math.type.power === 1;
+	return node !== undefined && readAngle(node) !== null;
 }
 
+// css-fonts-4 §2.8: `[ <'font-style'> || <font-variant-css2> ||
+// <'font-weight'> || <font-width-css3> ]? <'font-size'> [ / <'line-height'> ]?
+// <'font-family'>#`. Each longhand the value leaves out is reset to its
+// initial value, the font-variant ones among them. Null for a system font
+// or a value that does not parse.
 function expandFont(tokens: string[]): Record<string, string> | null {
 	if (tokens.length === 1 && SYSTEM_FONTS.has(toASCIILowercase(tokens[0]))) {
 		return null;
@@ -2464,13 +2290,8 @@ export function expandShorthands(
 				const assigned = new Map<string, string[]>();
 				let valid = true;
 				for (const component of values) {
-					const longhand = longhands.find(
-						(candidate) =>
-							CSSTree.syntax.lexer.matchProperty(
-								candidate,
-								component,
-							).matched !==
-							null,
+					const longhand = longhands.find((candidate) =>
+						matchesProperty(candidate, component),
 					);
 					if (longhand === undefined) {
 						valid = false;
@@ -2566,7 +2387,7 @@ export function expandShorthands(
 				Object.assign(out, expandGrid(value));
 				break;
 			case "flex": {
-				Object.assign(out, expandFlex(value) ?? {});
+				Object.assign(out, expandFlex(value));
 				break;
 			}
 			case "flex-flow": {
@@ -2601,41 +2422,20 @@ export function expandShorthands(
 				// `<line> || <style> || <color> || <thickness>`. The line and
 				// the style have a terminal rendering, and they are what the
 				// painter reads. A style left out is reset to solid.
-				const traced = getGrammarTerms(property, value);
-				const line = (
-					traced
-						? traced
-							.filter((component) =>
-								component.terms.includes("text-decoration-line"),
-							)
-							.map((component) => component.text)
-						: values.filter((token) =>
-							DECORATION_LINE_KEYWORDS.has(toASCIILowercase(token)),
-						)
-				).join(" ");
+				const components = getGrammarTerms(property, value) ?? [];
+				const take = (longhand: string): string =>
+					components
+						.filter(({terms}) => terms.includes(longhand))
+						.map(({text}) => text)
+						.join(" ");
+				const line = take("text-decoration-line");
 				if (line) {
 					out["text-decoration-line"] = line;
 				}
-				const style = traced
-					? traced.find((component) =>
-						component.terms.includes("text-decoration-style"),
-					)?.text
-					: values.find((token) =>
-						DECORATION_STYLE_KEYWORDS.has(toASCIILowercase(token)),
-					);
-				out["text-decoration-style"] = style ?? "solid";
+				out["text-decoration-style"] = take("text-decoration-style") || "solid";
 				// A color left out is reset to currentcolor.
 				out["text-decoration-color"] =
-					(
-						traced
-							? traced.find((component) =>
-								component.terms.includes("text-decoration-color"),
-							)?.text
-							: values.find((token) =>
-								parseColor(token) !== null ||
-							toASCIILowercase(token) === "currentcolor",
-							)
-					) ?? "currentcolor";
+					take("text-decoration-color") || "currentcolor";
 				break;
 			}
 		}
@@ -2785,6 +2585,7 @@ const LEGACY_ALIGNMENTS: Readonly<Record<
 	"-moz-center": "center",
 	"-moz-right": "right",
 };
+Object.setPrototypeOf(LEGACY_ALIGNMENTS, null);
 
 // The legacy alignments `<center>` and `align` give, which every browser
 // keeps: they align lines as their plain names do, and also line up the
@@ -2855,24 +2656,13 @@ export function parseSignedUnitValue(
 	return getLeadingUnitValue(value ?? "");
 }
 
-const ANGLE_DEGREES: Record<string, number> = {
-	deg: 1,
-	grad: 360 / 400,
-	rad: 180 / Math.PI,
-	turn: 360,
-};
-
-/**
- * A Dimension node's `<angle>` in degrees, the canonical unit CSS
- * serializes every angle in, normalized to [0, 360). Null when not one.
- */
+/** A node's `<angle>` in degrees, from 0 to 360. Null when not one. */
 export function readAngle(node: CSSTree.ValueNode): number | null {
-	const factor = ANGLE_DEGREES[toASCIILowercase(node.unit ?? "")];
-	const number = parseFloat(node.value ?? "");
-	if (factor === undefined || !Number.isFinite(number)) {
+	const math = readMath(node);
+	if (math?.type.unit !== "deg" || math.type.power !== 1) {
 		return null;
 	}
-	const degrees = number * factor;
+	const degrees = evaluateMath(reduceMath(math.expression, null), 0);
 	return ((degrees % 360) + 360) % 360;
 }
 
@@ -3092,80 +2882,6 @@ export function parseAspectRatio(value: string): number | undefined {
 	return width / height;
 }
 
-// CSS accepts a bare 0 for any length, and bare numbers for the
-// properties typed as numbers (line-height, z-index, opacity, ...).
-// Those are NOT listed here.
-const LENGTH_PROPERTIES = new Set([
-	"border-bottom-left-radius",
-	"border-bottom-right-radius",
-	"border-bottom-width",
-	"border-left-width",
-	"border-radius",
-	"border-right-width",
-	"border-top-left-radius",
-	"border-top-right-radius",
-	"border-top-width",
-	"border-width",
-	"bottom",
-	"column-gap",
-	"flex-basis",
-	"font-size",
-	"gap",
-	"height",
-	"inset",
-	"left",
-	"letter-spacing",
-	"margin",
-	"margin-bottom",
-	"margin-left",
-	"margin-right",
-	"margin-top",
-	"max-height",
-	"max-width",
-	"min-height",
-	"min-width",
-	"outline-offset",
-	"outline-width",
-	"padding",
-	"padding-bottom",
-	"padding-left",
-	"padding-right",
-	"padding-top",
-	"right",
-	"row-gap",
-	"text-indent",
-	"top",
-	"width",
-	"word-spacing",
-]);
-
-// A nonzero length without a unit is invalid CSS, rejected at parse
-// time so a lower-priority rule still wins. Terminal authoring makes it
-// an easy slip: `padding-top: 1` means nothing, `padding-top: 1px` means
-// one cell.
-export function isValidDeclaration(
-	property: string,
-	value: string,
-	atRule = "",
-): boolean {
-	if (!isValidByGrammar(property, value, atRule)) {
-		return false;
-	}
-	if (!LENGTH_PROPERTIES.has(property)) {
-		return true;
-	}
-	// A shorthand is invalid as a WHOLE if one component is, so one bare
-	// nonzero Number node rejects the declaration. Only top-level nodes
-	// count. A number nested in a calc() is the grammar's business.
-	const nodes = getCSSValueChildren(value.trim());
-	if (!nodes) {
-		return true;
-	}
-	return !nodes.some(
-		(node) => node.type === "Number" && parseFloat(node.value ?? "") !== 0,
-	);
-}
-
 const SUPPORTED_PROPERTIES = new Set(CSS_PROPERTIES);
 
 export function isSupportedProperty(property: string): boolean {
@@ -3216,7 +2932,8 @@ function rewriteNodes(
 	return writeRange(getCSSValueChildren(value) ?? [], 0, value.length);
 }
 
-function getFunctionName(node: CSSTree.ValueNode): string {
+/** A function's name in lowercase, or "" for another node. */
+export function getFunctionName(node: CSSTree.ValueNode): string {
 	return node.type === "Function" ? toASCIILowercase(node.name ?? "") : "";
 }
 
@@ -3277,9 +2994,9 @@ const APPEARANCE_KEYWORDS = new Set([
 ]);
 
 // A value that does not match its grammar is not a declaration at all.
-// `color: notacolor` is a no-op, not a value. A value with a
-// substitution is not checked.
-function isValidByGrammar(
+// `color: notacolor` is a no-op, not a value, so a lower-priority rule still
+// wins. A value with a substitution is not checked.
+export function isValidDeclaration(
 	property: string,
 	value: string,
 	atRule = "",
@@ -3307,20 +3024,19 @@ function isValidByGrammar(
 	}
 	let valid: boolean;
 	try {
-		valid = [false, true].every((asPercent) => {
-			const known = simplifyForGrammar(text, asPercent);
-			const match = atRule
-				? CSSTree.syntax.lexer.matchAtruleDescriptor(
-					atRule.slice(1),
-					property,
-					known,
-				)
-				: CSSTree.syntax.lexer.matchProperty(property, known);
-			// A descriptor or property the grammars do not describe cannot be
-			// checked.
-			return match.matched !== null ||
-				/Unknown (?:property|at-rule)/i.test(match.error?.message ?? "");
-		});
+		// A descriptor or property the grammars do not describe cannot be
+		// checked.
+		const unknown = atRule
+			? CSSTree.lexer.checkAtruleDescriptorName(atRule.slice(1), property)
+			: CSSTree.lexer.checkPropertyName(property);
+		valid =
+			unknown !== undefined || [false, true].every((asPercent) => {
+				const known = simplifyForGrammar(text, asPercent);
+				const match = atRule
+					? CSSTree.lexer.matchAtruleDescriptor(atRule.slice(1), property, known)
+					: CSSTree.lexer.matchProperty(property, known);
+				return match.matched !== null;
+			});
 	} catch (_err) {
 		valid = true;
 	}
@@ -3430,9 +3146,23 @@ function serializeOkLightness(value: string): string {
 	});
 }
 
+const canonicalColors = new Map<string, string>();
+
 // css-color-4 §15.1: a declared sRGB color serializes as rgb() or rgba(),
 // and a keyword in lowercase.
 function canonicalizeColor(value: string): string {
+	let color = canonicalColors.get(value);
+	if (color === undefined) {
+		color = readCanonicalColor(value);
+		if (canonicalColors.size >= 1024) {
+			canonicalColors.clear();
+		}
+		canonicalColors.set(value, color);
+	}
+	return color;
+}
+
+function readCanonicalColor(value: string): string {
 	const keyword = getKeyword(getSingleValueNode(value));
 	if (keyword !== "") {
 		return keyword;
@@ -3527,6 +3257,51 @@ function normalizeGridAreas(value: string): string {
 		)
 		.join(" ");
 }
+
+// The properties whose values are lengths and percentages.
+const LENGTH_PROPERTIES = new Set([
+	"border-bottom-left-radius",
+	"border-bottom-right-radius",
+	"border-bottom-width",
+	"border-left-width",
+	"border-radius",
+	"border-right-width",
+	"border-top-left-radius",
+	"border-top-right-radius",
+	"border-top-width",
+	"border-width",
+	"bottom",
+	"column-gap",
+	"flex-basis",
+	"font-size",
+	"gap",
+	"height",
+	"inset",
+	"left",
+	"letter-spacing",
+	"margin",
+	"margin-bottom",
+	"margin-left",
+	"margin-right",
+	"margin-top",
+	"max-height",
+	"max-width",
+	"min-height",
+	"min-width",
+	"outline-offset",
+	"outline-width",
+	"padding",
+	"padding-bottom",
+	"padding-left",
+	"padding-right",
+	"padding-top",
+	"right",
+	"row-gap",
+	"text-indent",
+	"top",
+	"width",
+	"word-spacing",
+]);
 
 // The one place a declared value becomes its computed spelling.
 function normalizeValue(property: string, declared: string): string {
@@ -4151,13 +3926,14 @@ export function readPendingValue(
 	return {shorthand: value.slice(1, end), value: value.slice(end + 1)};
 }
 
-// Longhands the grammar leaves out reset to their initial value, as a
-// browser's shorthand write does. Null for a grammar this engine does
-// not decompose, which stays a declaration of its own.
 // A shorthand's longhands follow from its name and value alone, and
 // sheets write the same few shorthands over and over.
 const expandedShorthands = new Map<string, Record<string, string> | null>();
 
+// Longhands the grammar leaves out reset to their initial value, as a
+// browser's shorthand write does. Null for a grammar this engine does
+// not decompose, which stays a declaration of its own, and for an invalid
+// value, which only a substitution can leave here.
 export function expandShorthandValue(
 	property: string,
 	value: string,
@@ -4192,6 +3968,9 @@ function readShorthandValue(
 	if (holdsVariables(value)) {
 		const pending = `${PENDING_MARK}${property}${PENDING_MARK}${value}`;
 		return Object.fromEntries(longhands.map((longhand) => [longhand, pending]));
+	}
+	if (!isValidDeclaration(property, value)) {
+		return null;
 	}
 	const expanded = expandShorthands({[property]: value});
 	const out: Record<string, string> = Object.create(null);
@@ -4489,8 +4268,6 @@ export function serializeShorthandValue(
 	}
 }
 
-// This is what makes `border-top: 1px solid` serialize without its
-// color.
 // Each layer's parts that are not at their initial values, the color in
 // the last. Empty when the longhands list different numbers of layers.
 function serializeBackground(valueOf: (longhand: string) => string): string {
@@ -4579,81 +4356,16 @@ export interface CSSDeclaration {
 }
 
 export function parseDeclarationText(text: string): CSSDeclaration[] {
-	const declarations: CSSDeclaration[] = [];
-	const {AtKeyword, Colon, Comment, Ident, RightCurlyBracket, WhiteSpace} =
-		CSSTree.tokenTypes;
-	let depth = 0;
-	let start = 0;
-	let colon = -1;
-	// The declaration's first token, and where a trailing `!` and `important`
-	// are, which white space or a comment may come between.
-	let first = -1;
-	let bang = -1;
-	let important = false;
-	const push = (end: number, next: number): void => {
-		const name = colon === -1
-			? ""
-			: parsePropertyName(text.slice(start, colon));
-		if (name !== "") {
-			const value = serializeCSSValue(
-				text.slice(colon + 1, important ? bang : end),
-				name,
-			);
-			// A custom property may be empty (css-variables-1 §2), which is
-			// not the guaranteed-invalid value, so it is held as a space.
-			if (value !== "" || name.startsWith("--")) {
-				declarations.push({
-					name,
-					value: value || EMPTY_CUSTOM_VALUE,
-					important,
-				});
-			}
-		}
-		start = next;
-		colon = first = bang = -1;
-		important = false;
-	};
-	CSSTree.tokenize(text, (type, from, to) => {
-		depth += CSSTree.getNesting(type);
-		if (type === WhiteSpace || type === Comment) {
-			return;
-		}
-		if (depth <= 0 && text[from] === ";" && to === from + 1) {
-			push(from, to);
-			return;
-		}
-		// An at-rule ends with its block, and what follows it starts a
-		// declaration of its own. A nested style rule is a bad declaration,
-		// which runs on to the next `;` (css-syntax-3 §5.4.4).
-		if (type === RightCurlyBracket && depth === 0 && first === AtKeyword) {
-			colon = -1;
-			push(to, to);
-			return;
-		}
-		if (first === -1) {
-			first = type;
-			start = from;
-		}
-		if (type === Colon && colon === -1) {
-			colon = from;
-		}
-		if (text[from] === "!" && to === from + 1) {
-			bang = from;
-			important = false;
-		} else if (
-			type === Ident &&
-			bang !== -1 &&
-			!important &&
-			toASCIILowercase(text.slice(from, to)) === "important"
-		) {
-			important = true;
-		} else {
-			bang = -1;
-			important = false;
-		}
-	});
-	push(text.length, text.length);
-	return declarations;
+	return getDeclarations(
+		getNodes(
+			CSSTree.parse(text, {
+				context: "declarationList",
+				parseValue: false,
+				parseAtrulePrelude: false,
+				parseRulePrelude: false,
+			}) as never,
+		),
+	);
 }
 
 // A legacy name that is the same property under its standard name, so a
@@ -4677,14 +4389,12 @@ export function normalizePropertyName(property: string): string {
 	return LEGACY_PROPERTY_ALIASES.get(lower) ?? lower;
 }
 
-// Escapes in a custom property's name spell characters that could not
-// otherwise appear. The source `--a\;b` names the property `--a;b`.
+// The source `--a\;b` names the property `--a;b`.
 function parsePropertyName(source: string): string {
-	const name = String(source).trim();
-	if (!name.startsWith("--")) {
-		return normalizePropertyName(name);
-	}
-	return `--${CSSTree.ident.decode(name.slice(2))}`;
+	const name = normalizePropertyName(source);
+	return SUPPORTED_PROPERTIES.has(name)
+		? name
+		: normalizePropertyName(CSSTree.ident.decode(name));
 }
 
 // A custom property's name is escaped so reparsing names the same
@@ -5042,43 +4752,36 @@ export function getNodes(
 	return container.children ? container.children.toArray() : [];
 }
 
-// The value TEXT always serializes from the source, which the parsed
-// spelling cannot replace.
 export function getBlockDeclarations(
 	node: CSSTree.StyleSheetNode,
-	source: string,
 ): CSSDeclaration[] {
-	return node.block ? getDeclarations(getNodes(node.block), source) : [];
+	return node.block ? getDeclarations(getNodes(node.block)) : [];
 }
 
 /** The declarations among a block's items, in order. */
 export function getDeclarations(
 	nodes: readonly CSSTree.StyleSheetNode[],
-	source: string,
 ): CSSDeclaration[] {
-	return serializeWritten(getWrittenDeclarations(nodes, source));
+	return serializeWritten(getWrittenDeclarations(nodes));
 }
 
 /** The declarations among some nodes, with their values as written. */
 export function getWrittenDeclarations(
 	nodes: readonly CSSTree.StyleSheetNode[],
-	source: string,
 ): CSSDeclaration[] {
 	const written: CSSDeclaration[] = [];
-	for (const child of nodes) {
-		if (child.type !== "Declaration" || !child.value) {
-			continue;
+	for (const {type, property, value, important} of nodes) {
+		// Anything else after a `!` makes the declaration invalid.
+		const isImportant = typeof important === "string"
+			? toASCIILowercase(important) === "important"
+			: important === true;
+		if (type === "Declaration" && (isImportant || !important)) {
+			written.push({
+				name: parsePropertyName(property ?? ""),
+				value: value?.value ?? "",
+				important: isImportant,
+			});
 		}
-		const name = parsePropertyName(child.property ?? "");
-		const value = child.value.type === "Raw"
-			? (child.value.value ?? "")
-			: child.value.loc
-					? source.slice(
-						child.value.loc.start.offset,
-						child.value.loc.end.offset,
-					)
-					: CSSTree.generate(child.value as never);
-		written.push({name, value, important: child.important === true});
 	}
 	return written;
 }
@@ -5090,6 +4793,8 @@ export function serializeWritten(
 	for (const {name, value: raw, important} of written) {
 		const value =
 			serializeCSSValue(raw, name) ||
+			// A custom property may be empty (css-variables-1 §2), which is not
+			// the guaranteed-invalid value.
 			(name.startsWith("--") ? EMPTY_CUSTOM_VALUE : "");
 		if (value) {
 			declarations.push({name, value, important});
@@ -5140,6 +4845,20 @@ export function createDeclarationBlock(
 	return {declarations, important};
 }
 
+/**
+ * The name an at-rule's prelude gives, without its quotes or escapes. Null for
+ * a prelude outside the grammar.
+ */
+export function readRuleName(grammar: string, prelude: string): string | null {
+	if (CSSTree.lexer.match(grammar, prelude).matched === null) {
+		return null;
+	}
+	const node = getSingleValueNode(prelude)!;
+	return node.type === "String"
+		? node.value!
+		: CSSTree.ident.decode(node.name!);
+}
+
 export function getPreludeText(node: CSSTree.StyleSheetNode): string {
 	return (node.prelude?.value ?? "").trim();
 }
@@ -5173,6 +4892,7 @@ const BLOCKIFIED_DISPLAYS: Record<string, string> = {
 	"inline-table": "table",
 	"inline math": "block math",
 };
+Object.setPrototypeOf(BLOCKIFIED_DISPLAYS, null);
 
 /**
  * The computed white-space, serialized from its longhands: the keyword that
@@ -5294,6 +5014,7 @@ const BULLET_MARKERS: Record<string, string> = {
 	"disclosure-closed": "\u25b8",
 	"disclosure-open": "\u25be",
 };
+Object.setPrototypeOf(BULLET_MARKERS, null);
 
 /** The list-style-types that count, and so draw a marker ending in a dot. */
 const COUNTER_STYLES = new Set([
@@ -5564,9 +5285,6 @@ export function getCurrentTransitionValue(
 	transition: RunningTransition,
 	now: number,
 ): string {
-	if (transition.delay > 0 && now < transition.start + transition.delay) {
-		return transition.from;
-	}
 	return interpolateValue(
 		transition.from,
 		transition.to,
@@ -5593,11 +5311,17 @@ function interpolateValue(from: string, to: string, progress: number): string {
 	const fromColor = parseCSSColorComponents(from);
 	const toColor = parseCSSColorComponents(to);
 	if (fromColor && toColor) {
+		// Each channel counts for as much as its color shows, so a fade from
+		// transparent does not pass through black (css-color-4 §12.3).
+		const before = fromColor[3] * (1 - progress);
+		const after = toColor[3] * progress;
+		const alpha = before + after;
 		const channel = (index: number): number =>
-			Math.round(
-				fromColor[index] + (toColor[index] - fromColor[index]) * progress,
-			);
-		const alpha = fromColor[3] + (toColor[3] - fromColor[3]) * progress;
+			alpha === 0
+				? 0
+				: Math.round(
+					(fromColor[index] * before + toColor[index] * after) / alpha,
+				);
 		if (alpha < 1) {
 			return `rgba(${channel(0)}, ${channel(1)}, ${channel(2)}, ${Math.round(alpha * 1000) / 1000})`;
 		}
@@ -5699,20 +5423,9 @@ function buildEasing(key: string): (input: number) => number {
 function linearEasing(
 	node: CSSTree.ValueNode,
 ): ((input: number) => number) | null {
-	const stops: CSSTree.ValueNode[][] = [[]];
-	for (const child of getChildren(node)) {
-		if (child.type === "Operator") {
-			if ((child.value ?? "").trim() !== ",") {
-				return null;
-			}
-			stops.push([]);
-		} else {
-			stops[stops.length - 1].push(child);
-		}
-	}
 	const points: Array<{input: number | null; output: number}> = [];
 	let largest = -Infinity;
-	for (const stop of stops) {
+	for (const stop of splitNodesAtCommas(getChildren(node))) {
 		let output: number | null = null;
 		const given: number[] = [];
 		for (const item of stop) {
@@ -5960,13 +5673,6 @@ export interface GridPlacement {
 	name: string | null;
 }
 
-// Rejected rather than approximated. `subgrid` takes its tracks from an
-// ancestor grid, so a grid's sizing cannot be decided from its
-// own box, and `masonry` is not a grid in its second axis. A track list
-// naming either falls back to `none`, which is what a browser that does
-// not implement them does.
-const REFUSED_GRID_VALUES = new Set(["subgrid", "masonry"]);
-
 // px and ch both measure one cell, and nothing else does.
 function trackCells(node: CSSTree.ValueNode): number | null {
 	if (node.type !== "Dimension") {
@@ -5984,6 +5690,10 @@ function getCellBreadth(cells: number): TrackBreadth {
 	return {kind: "length", value: {unit: "cell", value: cells}};
 }
 
+// Null for `subgrid`, whose tracks come from an ancestor grid, so a grid's
+// sizing cannot be decided from its own box, and for `masonry`, which is not a
+// grid in its second axis. A track list naming either falls back to `none`, as
+// in a browser without them.
 function parseTrackBreadth(node: CSSTree.ValueNode): TrackBreadth | null {
 	if (node.type === "Dimension" && toASCIILowercase(node.unit ?? "") === "fr") {
 		const factor = parseFloat(node.value ?? "");
@@ -6109,9 +5819,6 @@ function parseTrackListValue(value: string): TrackList | null {
 	if (!text || text === "none") {
 		return null;
 	}
-	if (REFUSED_GRID_VALUES.has(toASCIILowercase(text))) {
-		return null;
-	}
 	const children = getCSSValueChildren(text);
 	if (!children) {
 		return null;
@@ -6136,12 +5843,6 @@ function parseTrackListValue(value: string): TrackList | null {
 			names = [];
 			parts.push({type: "repeat", repeat});
 			continue;
-		}
-		if (
-			node.type === "Identifier" &&
-			REFUSED_GRID_VALUES.has(toASCIILowercase(node.name ?? ""))
-		) {
-			return null;
 		}
 		const size = parseTrackSize(node);
 		if (!size) {

@@ -18,17 +18,9 @@ import {writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 
-const UNICODE_VERSION = "17.0.0";
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BASE = `https://www.unicode.org/Public/${UNICODE_VERSION}/ucd`;
+import {fetchUCD, UNICODE_VERSION} from "./ucd.ts";
 
-async function fetchUCD(path: string): Promise<string> {
-	const response = await fetch(`${BASE}/${path}`);
-	if (!response.ok) {
-		throw new Error(`${BASE}/${path}: ${response.status}`);
-	}
-	return response.text();
-}
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 type Range = [number, number];
 

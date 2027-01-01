@@ -19,20 +19,11 @@ import {fileURLToPath} from "node:url";
 
 import * as Bidi from "../src/internal/bidi.ts";
 import {runCharacterTest, runClassTest} from "../tests/bidi-conformance.ts";
+import {fetchUCD, UNICODE_VERSION} from "./ucd.ts";
 
-const UNICODE_VERSION = "17.0.0";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BASE = `https://www.unicode.org/Public/${UNICODE_VERSION}/ucd`;
 const CHARACTER_STRIDE = 40;
 const CLASS_STRIDE = 100;
-
-async function fetchUCD(path: string): Promise<string> {
-	const response = await fetch(`${BASE}/${path}`);
-	if (!response.ok) {
-		throw new Error(`${BASE}/${path}: ${response.status}`);
-	}
-	return response.text();
-}
 
 const characterTest = await fetchUCD("BidiCharacterTest.txt");
 const classTest = await fetchUCD("BidiTest.txt");

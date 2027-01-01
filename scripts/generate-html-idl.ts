@@ -291,7 +291,7 @@ ${record(tagInterfaces)}
  * Each interface's reflected attributes, from the IDL's Reflect
  * annotations. An attribute with its own setter algorithm, an enumerated
  * attribute, and one reflecting an element or a number with a unit are
- * not here: their rules are prose, and reflection.ts writes them out.
+ * not here: their rules are prose, and htmlreflection.ts writes them out.
  */
 export const HTML_REFLECTIONS: Readonly<
 	Record<string, readonly ReflectSpec[]>

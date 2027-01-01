@@ -800,3 +800,8 @@ test("a glow fades into the background the terminal reports", async () => {
 	expect(readRow(terminal, 0, 9)[0].bg).toBe(-1);
 	dom.dispose();
 });
+
+test("a gradient's angle can be math", () => {
+	expect(parseGradient("linear-gradient(calc(30deg + 15deg), red, blue)"))
+		.toEqual(parseGradient("linear-gradient(45deg, red, blue)"));
+});

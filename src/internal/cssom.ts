@@ -4584,6 +4584,9 @@ function resolveCascadedValue(
 			value = substituted === null
 				? ""
 				: CSSValues.serializeCSSValue(substituted, property);
+			if (!CSSValues.isValidDeclaration(property, value)) {
+				value = "";
+			}
 		}
 	}
 	// `currentcolor` resolves to the element's own color, alone or inside a
@@ -4621,12 +4624,9 @@ function resolvePendingValue(
 	property: string,
 	pending: {shorthand: string; value: string},
 ): string {
-	const substituted = substituteVar(declarationSlots, pending.value);
-	if (
-		substituted === null ||
-		substituted.trim() === "" ||
-		CSSValues.holdsVariables(substituted)
-	) {
+	const substituted =
+		substituteVar(declarationSlots, pending.value)?.trim() ?? "";
+	if (substituted === "" || CSSValues.holdsVariables(substituted)) {
 		return "";
 	}
 	const parts =

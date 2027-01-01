@@ -170,6 +170,13 @@ export const string: {decode(token: string): string} = Runtime.string;
 export const url: {decode(token: string): string} = Runtime.url;
 
 export interface Lexer {
+
+	/** An error for a name the grammars do not describe. */
+	checkPropertyName(property: string): Error | undefined;
+	checkAtruleDescriptorName(
+		atRule: string,
+		descriptor: string,
+	): Error | undefined;
 	match(syntax: string, value: CSSTreeNode | string): MatchResult;
 	matchProperty(property: string, value: CSSTreeNode | string): MatchResult;
 	matchAtruleDescriptor(
@@ -210,6 +217,7 @@ const {
 	AtKeyword,
 	Comma,
 	Comment,
+	EOF,
 	LeftCurlyBracket,
 	RightCurlyBracket,
 	Semicolon,
@@ -226,6 +234,7 @@ interface BlockParser {
 	next(): void;
 	skip(count: number): void;
 	getTokenType(index: number): number;
+	lookupType(offset: number): number;
 	getLocation(start: number, end: number): unknown;
 	parseWithFallback(consumer: unknown, fallback: unknown): unknown;
 	consumeUntilSemicolonIncluded: unknown;
@@ -245,7 +254,21 @@ function holdsToken(parser: BlockParser, start: number, type: number): boolean {
 	return false;
 }
 
-function consumeBlockItem(this: BlockParser): unknown {
+// Whether a {} block comes before the item ends.
+function startsRule(parser: BlockParser): boolean {
+	for (let offset = 0; ; offset++) {
+		switch (parser.lookupType(offset)) {
+			case LeftCurlyBracket:
+				return true;
+			case EOF:
+			case RightCurlyBracket:
+			case Semicolon:
+				return false;
+		}
+	}
+}
+
+function consumeBlockItem(this: BlockParser, nests: boolean): unknown {
 	if (this.tokenType === Semicolon) {
 		return this.Raw(this.consumeUntilSemicolonIncluded, true);
 	}
@@ -267,19 +290,25 @@ function consumeBlockItem(this: BlockParser): unknown {
 		return declaration;
 	}
 	this.skip(start - this.tokenIndex);
-	return this.parseWithFallback(this.Rule, function (this: BlockParser) {
+	const consumeRaw = function (this: BlockParser): unknown {
 		return this.Raw(this.consumeUntilSemicolonIncluded, true);
-	});
+	};
+	return nests && startsRule(this)
+		? this.parseWithFallback(this.Rule, consumeRaw)
+		: consumeRaw.call(this);
 }
 
-function parseBlock(this: BlockParser, isStyleBlock: boolean): unknown {
-	const start = this.tokenStart;
-	const children = this.createList();
-	this.eat(LeftCurlyBracket);
-	scan: while (!this.eof) {
+// Reads items up to the end of the text or a closing bracket.
+function readBlockItems(
+	this: BlockParser,
+	children: {push(node: unknown): void},
+	isStyleBlock: boolean,
+	nests: boolean,
+): void {
+	while (!this.eof) {
 		switch (this.tokenType) {
 			case RightCurlyBracket:
-				break scan;
+				return;
 			case WhiteSpace:
 			case Comment:
 				this.next();
@@ -297,13 +326,20 @@ function parseBlock(this: BlockParser, isStyleBlock: boolean): unknown {
 			default:
 				children.push(
 					isStyleBlock
-						? consumeBlockItem.call(this)
+						? consumeBlockItem.call(this, nests)
 						: this.parseWithFallback(this.Rule, function (this: BlockParser) {
 							return this.Raw(null, true);
 						}),
 				);
 		}
 	}
+}
+
+function parseBlock(this: BlockParser, isStyleBlock: boolean): unknown {
+	const start = this.tokenStart;
+	const children = this.createList();
+	this.eat(LeftCurlyBracket);
+	readBlockItems.call(this, children, isStyleBlock, true);
 	if (!this.eof) {
 		this.eat(RightCurlyBracket);
 	}
@@ -312,6 +348,19 @@ function parseBlock(this: BlockParser, isStyleBlock: boolean): unknown {
 		loc: this.getLocation(start, this.tokenStart),
 		children,
 	};
+}
+
+// A style attribute's text, which reads as what stands inside a style block,
+// except that a nested rule is a bad declaration, and runs on to the next `;`.
+function parseDeclarationList(this: BlockParser): unknown {
+	const children = this.createList();
+	readBlockItems.call(this, children, true, false);
+	while (!this.eof) {
+		// A bracket that closes nothing starts a bad declaration.
+		children.push(this.Raw(this.consumeUntilSemicolonIncluded, true));
+		readBlockItems.call(this, children, true, false);
+	}
+	return {type: "DeclarationList", loc: null, children};
 }
 
 interface SelectorListParser {
@@ -379,19 +428,20 @@ const TYPE_GRAMMARS: Record<string, string> = {
 // fork builds a second lexer of over a thousand grammar entries. The
 // default lexer takes the amended grammars, and the fork holds the parser
 // that reads nested rules, with an empty dictionary.
-const lexer = Runtime.lexer as GrammarLexer;
+const grammarLexer = Runtime.lexer as GrammarLexer;
+export const lexer: Lexer = grammarLexer;
 const generateGrammar: (ast: unknown) => string =
 	Runtime.definitionSyntax.generate;
 for (const [name, extension] of Object.entries(PROPERTY_GRAMMARS)) {
-	lexer.addProperty_(
+	grammarLexer.addProperty_(
 		name,
-		generateGrammar(lexer.properties[name].syntax) + " " + extension,
+		generateGrammar(grammarLexer.properties[name].syntax) + " " + extension,
 	);
 }
 for (const [name, extension] of Object.entries(TYPE_GRAMMARS)) {
-	lexer.addType_(
+	grammarLexer.addType_(
 		name,
-		generateGrammar(lexer.types[name].syntax) + " " + extension,
+		generateGrammar(grammarLexer.types[name].syntax) + " " + extension,
 	);
 }
 
@@ -424,16 +474,20 @@ const parser = (
 	node: {
 		...base.node,
 		Block: {...base.node.Block, parse: parseBlock},
+		DeclarationList: {
+			...base.node.DeclarationList,
+			parse: parseDeclarationList,
+		},
 		SelectorList: {...base.node.SelectorList, parse: parseSelectorList},
 	},
 }));
 
-// The parser keeps its token buffers from one parse to the next, sized to
-// the longest text it has read, and clears the balance buffer whole before
-// each parse (css-tree issue #379). After a large sheet, a selector would
-// pay to clear megabytes. A buffer past css-tree's 16K-entry minimum is let
-// go, and the next parse allocates one its own size.
-const MIN_TOKEN_BUFFER = 16 * 1024;
+// The parser clears its whole balance buffer before each parse (css-tree issue
+// #379), and css-tree never makes one under 16K entries. So each parse gets
+// only as much of this one as its text can fill. A longer text gets buffers of
+// its own, let go after it.
+const MAX_KEPT_TEXT = 16 * 1024 - 1;
+const balanceBuffer = new Uint32Array(MAX_KEPT_TEXT + 1);
 const tokenBuffers = (
 	parser.parse as unknown as (
 		text: string,
@@ -468,18 +522,16 @@ tokenBuffers.getLocationFromList = function (
  */
 export function parse(text: string, options?: ParseOptions): CSSTreeNode {
 	recordsOffsets = options?.positions === true;
+	const fits = text.length <= MAX_KEPT_TEXT;
+	tokenBuffers.balance = fits
+		? balanceBuffer.subarray(0, text.length + 1)
+		: null;
 	try {
 		return parser.parse(text, options);
 	} finally {
-		if ((tokenBuffers.balance?.length ?? 0) > MIN_TOKEN_BUFFER) {
+		if (!fits) {
 			tokenBuffers.offsetAndType = null;
 			tokenBuffers.balance = null;
 		}
 	}
 }
-
-/**
- * The engine's syntax: style blocks read nested rules, and the value
- * matcher reads the amended grammar dictionary.
- */
-export const syntax: {parse: Parse; lexer: Lexer} = {parse, lexer};

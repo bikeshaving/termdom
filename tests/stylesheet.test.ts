@@ -785,7 +785,7 @@ test("a large sheet leaves the parser's token buffers small", () => {
 	termdom.dispose();
 	// css-tree hands onToken the balance buffer it clears before each parse.
 	let bytes = 0;
-	CSSTree.syntax.parse(
+	CSSTree.parse(
 		"a",
 		{
 			context: "value",
