@@ -9,6 +9,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {createWindow} from "../src/internal/window.ts";
 import {
 	captureRawOutput,
 	inputDispatched,
@@ -533,6 +534,33 @@ test("write() outside a gesture is refused", async () => {
 	);
 	expect(error.name).toBe("NotAllowedError");
 	expect(raw()).not.toContain("\x1b]52;c;");
+	dom.dispose();
+});
+
+test("a refusal names the condition that failed", async () => {
+	const write = async (dom: TermDOM): Promise<string> =>
+		(await rejection(dom.window.navigator.clipboard.writeText("x"))).message;
+
+	const {dom} = await mount();
+	expect(await write(dom)).toContain("user gesture");
+
+	const unattached = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 12}).transport,
+	});
+	expect(await write(unattached)).toContain("visibilityState is hidden");
+	unattached.dispose();
+
+	const {transport} = new MockProcess({cols: 40, rows: 12});
+	const piped = new TermDOM({
+		transport: Object.create(transport, {interactive: {value: false}}),
+	});
+	piped.attach();
+	expect(await write(piped)).toContain("not interactive");
+	piped.dispose();
+
+	const {clipboard} = createWindow("<p>x</p>").navigator;
+	expect((await rejection(clipboard.writeText("x"))).message)
+		.toContain("not attached");
 	dom.dispose();
 });
 
