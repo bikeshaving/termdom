@@ -593,3 +593,27 @@ test("a change in a counter's scope recounts what is in it, and after it", async
 		),
 	).toEqual(["1 a", "2 c", "2 beside", "7 outside"]);
 });
+
+test("nothing in a hidden element counts until it shows", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 12});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML = `<style>${NUMBERED}</style>`;
+	document.body.innerHTML =
+		"<div id=\"menu\" style=\"display: none\"><p class=\"n\">a</p>" +
+		"<section style=\"display: none\"><p class=\"n\">b</p></section></div>" +
+		"<p class=\"n\">c</p>";
+	const numbers = async () => {
+		await nextFrame(dom);
+		return terminal.getScreenContents().match(/\d\. \w/g);
+	};
+	const menu = document.getElementById("menu")!;
+	expect(await numbers()).toEqual(["1. c"]);
+	menu.style.display = "";
+	expect(await numbers()).toEqual(["1. a", "2. c"]);
+	menu.querySelector("section")!.style.display = "";
+	expect(await numbers()).toEqual(["1. a", "2. b", "3. c"]);
+	menu.style.display = "none";
+	expect(await numbers()).toEqual(["1. c"]);
+	dom.dispose();
+});
