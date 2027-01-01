@@ -21,6 +21,7 @@ import {
 	composePlaces,
 	getRequiredStates,
 	getSiblingPlaces,
+	isSettledByNames,
 	isSiblingCombinator,
 	type PlacedRead,
 	placeSelectorReads,
@@ -44,6 +45,7 @@ import {
 	getRoot,
 	isShadowRoot,
 } from "../tree.ts";
+import {createKindTable, type KindTable} from "./kinds.ts";
 
 export function getComplex(rule: ParsedCSSRule): CompiledComplex {
 	return rule.selector[0];
@@ -233,6 +235,8 @@ export interface RuleIndex extends RuleBuckets {
 	// Candidates keyed by the element's name, id and classes. Similar elements,
 	// such as an editor's lines, share a list.
 	candidates: Map<string, CandidateRules>;
+	// Null until asked for.
+	kinds: KindTable | null;
 }
 
 // A list of rules that can reach an element, and which of them do: those that
@@ -395,6 +399,9 @@ export interface RuleFiling {
 	// The element names the subject can match, or null if it can match any
 	// name.
 	subjectTags: string[] | null;
+	// The attributes of the element whose values it goes by, if it goes by
+	// names for the rest, and otherwise null.
+	valued: string[] | null;
 }
 
 export function getRuleFiling(complex: CompiledComplex): RuleFiling {
@@ -406,7 +413,9 @@ export function getRuleFiling(complex: CompiledComplex): RuleFiling {
 	const subjectTag = subject.pseudoElement === null
 		? (required.tag ?? undefined)
 		: undefined;
+	const valued: string[] = [];
 	return complex.filing = {
+		valued: isSettledByNames(complex, valued) ? valued : null,
 		ancestorBits: getAncestorBits(complex),
 		requiredStates:
 			subject.pseudoElement === null &&
@@ -526,6 +535,7 @@ export function dropFromRuleIndex(
 		moved[position] !== -1);
 	index.rules = kept;
 	index.length = kept.length;
+	index.kinds = null;
 	for (const [key, {rules}] of index.candidates) {
 		if (rules.some((rule) => dropped.has(rule))) {
 			index.candidates.delete(key);
@@ -560,11 +570,17 @@ export function shiftRuleIndex(
 	index.pseudoClassKeys = new WeakMap();
 	index.rules = merged;
 	index.length = merged.length;
+	index.kinds = null;
 	index.ancestorBits = bits;
 	for (let order = 0; order < fresh.length; order++) {
 		const position = at[order] + order;
 		bits[position] = fileRule(index, index.quirks, position, fresh[order]);
 	}
+}
+
+export function getKindTable(cascade: Cascade): KindTable {
+	const index = getRuleIndex(cascade, false);
+	return index.kinds ??= createKindTable(index.rules);
 }
 
 function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
@@ -585,6 +601,7 @@ function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 		quirks,
 		ancestorBits: [],
 		candidates: new Map(),
+		kinds: null,
 	};
 	for (let position = 0; position < rules.length; position++) {
 		index.ancestorBits.push(fileRule(index, quirks, position, rules[position]));
@@ -874,10 +891,10 @@ function judgeCandidate(
 // Returns the element's name plus only the ids, classes and attributes that
 // some rule is indexed under, so table rows with unique ids still share a
 // candidate list.
-function getCandidateKey(
+export function getCandidateKey(
 	element: Element,
 	quirks: boolean,
-	keyed: Record<string, number[] | undefined>,
+	keyed: Record<string, unknown>,
 	classKeys: WeakMap<ReadonlySet<string>, string>,
 ): string {
 	let key = getLocalName(element);
