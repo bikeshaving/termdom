@@ -86,7 +86,7 @@ export function parseDimension(
 }
 
 // The rules for parsing non-negative integers (HTML §2.3.4.2), as pixels.
-function parsePixels(value: string | null): string | null {
+function parsePixelAttribute(value: string | null): string | null {
 	if (value === null) {
 		return null;
 	}
@@ -262,7 +262,7 @@ function gatherHints(element: Element, hints: Hints): Hints | null {
 			["leftmargin", ["left"]],
 			["rightmargin", ["right"]],
 		] as const) {
-			const length = parsePixels(element.getAttribute(attribute));
+			const length = parsePixelAttribute(element.getAttribute(attribute));
 			if (length !== null) {
 				for (const edge of edges) {
 					hints[`margin-${edge}`] = length;
@@ -306,7 +306,7 @@ function gatherHints(element: Element, hints: Hints): Hints | null {
 	if (name === "table") {
 		setDimension(hints, "width", element.getAttribute("width"), true);
 		setDimension(hints, "height", element.getAttribute("height"));
-		const border = parsePixels(element.getAttribute("border"));
+		const border = parsePixelAttribute(element.getAttribute("border"));
 		if (border !== null) {
 			setEdges(hints, "border-*-width", border);
 			if (border !== "0px") {
@@ -317,7 +317,7 @@ function gatherHints(element: Element, hints: Hints): Hints | null {
 		if (hints["border-top-color"] !== undefined) {
 			setEdges(hints, "border-*-color", hints["border-top-color"]);
 		}
-		const spacing = parsePixels(element.getAttribute("cellspacing"));
+		const spacing = parsePixelAttribute(element.getAttribute("cellspacing"));
 		if (spacing !== null) {
 			hints["border-spacing"] = `${spacing} ${spacing}`;
 		}
@@ -337,14 +337,16 @@ function gatherHints(element: Element, hints: Hints): Hints | null {
 			hints["text-wrap-mode"] = "nowrap";
 		}
 		const table = getCellTable(element);
-		const padding = parsePixels(table?.getAttribute("cellpadding") ?? null);
+		const padding = parsePixelAttribute(
+			table?.getAttribute("cellpadding") ?? null,
+		);
 		if (padding !== null) {
 			setEdges(hints, "padding-*", padding);
 		}
 		// The UA sheet borders every cell, which suits a table written for a
 		// terminal. A table that asks for no border, as layout tables do,
 		// takes it off its own cells too.
-		if (parsePixels(table?.getAttribute("border") ?? null) === "0px") {
+		if (parsePixelAttribute(table?.getAttribute("border") ?? null) === "0px") {
 			setEdges(hints, "border-*-style", "none");
 		}
 	}
@@ -391,7 +393,7 @@ function gatherHints(element: Element, hints: Hints): Hints | null {
 			hints["margin-bottom"] = vspace;
 		}
 		if (name === "img" || name === "object" || name === "input") {
-			const border = parsePixels(element.getAttribute("border"));
+			const border = parsePixelAttribute(element.getAttribute("border"));
 			if (border !== null) {
 				setEdges(hints, "border-*-width", border);
 				setEdges(hints, "border-*-style", "solid");

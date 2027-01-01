@@ -255,3 +255,66 @@ test("an element that becomes a list item renumbers those after it", async () =>
 		dom.dispose();
 	}
 });
+
+test("computed names keep their case and keywords lose theirs", async () => {
+	const {dom, get, read} = await open("<div id=a></div>");
+	const cases: Array<[string, string, string]> = [
+		["animation-name", "my_Anim", "my_Anim"],
+		["animation-name", "myAnim", "myAnim"],
+		["animation-name", "NONE", "none"],
+		["list-style-type", "DECIMAL", "decimal"],
+		["display", "Block", "block"],
+		["color", "r\\65 d", "rgb(255, 0, 0)"],
+		["float", "L\\45 ft", "left"],
+	];
+	for (const [property, value, computed] of cases) {
+		get("a").style.cssText = `${property}:${value}`;
+		expect(read("a", property)).toBe(computed);
+	}
+	dom.dispose();
+});
+
+test("border-image keeps the slashes between its sizes", async () => {
+	const {dom, get} = await open("<div id=a></div>");
+	const {style} = get("a");
+	for (
+		const value of [
+			'url("a.png") 30 / 10px / 2 round',
+			'url("a.png") 30 / 10px',
+			'url("a.png") 30 / 1 / 2',
+			'url("a.png") 30',
+			"none",
+		]
+	) {
+		style.borderImage = value;
+		expect(style.borderImage).toBe(value);
+	}
+	dom.dispose();
+});
+
+test("keyframes and counter styles refuse the names kept for CSS", async () => {
+	const {dom, document} = await open(
+		"<style>@keyframes none {} @keyframes 'none' {} @keyframes '' {}" +
+			"@counter-style none {} @counter-style Decimal {} @counter-style a {}" +
+			"</style>",
+	);
+	const {cssRules} = document.querySelector("style")!.sheet!;
+	expect(Array.from(cssRules, (rule) => (rule as CSSKeyframesRule).name))
+		.toEqual(["none", "", "a"]);
+	expect(cssRules[1].cssText).toContain('@keyframes "" {');
+	dom.dispose();
+});
+
+test("a list's gutter follows the attributes that number it", async () => {
+	for (const [id, name] of [["item", "value"], ["list", "start"]]) {
+		const {dom, get, read} =
+			await open("<ol id=list><li id=item>a</li><li id=b>b</li></ol>");
+		const before = get("b").getBoundingClientRect().x;
+		get(id).setAttribute(name, "99999");
+		await nextFrame(dom);
+		const after = get("b").getBoundingClientRect().x;
+		expect(after).toBeGreaterThan(before);
+		expect(read("list", "padding-left")).toBe(`${after}px`);
+		dom.dispose();
+	}
+});

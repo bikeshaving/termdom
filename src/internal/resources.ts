@@ -188,6 +188,10 @@ export async function answerRequest(
 			throw error;
 		}
 	}
+	if (!isRedirect(response)) {
+		// Nothing sends the body again, so it need not be held.
+		await unsent?.body!.cancel().catch(() => {});
+	}
 	let current = new URL(response.url || request.url);
 	const headers = new Headers(request.headers);
 	let {method} = request;

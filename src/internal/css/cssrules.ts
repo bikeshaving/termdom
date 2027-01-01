@@ -29,6 +29,17 @@ import {toASCIILowercase} from "../text.ts";
 import {getAttributeValue, getHTMLLocalName} from "../tree.ts";
 import {getActiveRealm, seal} from "../webidl.ts";
 
+// The names no @counter-style can take (css-counter-styles-3 §2).
+const FIXED_COUNTER_STYLES = [
+	"none",
+	"decimal",
+	"disc",
+	"square",
+	"circle",
+	"disclosure-open",
+	"disclosure-closed",
+];
+
 const NO_DECLARATIONS: CSSValues.CSSDeclaration[] =
 	Object.freeze([]) as unknown as CSSValues.CSSDeclaration[];
 
@@ -1562,7 +1573,11 @@ export class CSSCounterStyleRule extends CSSRule {
 	}
 
 	set name(name: string) {
-		const read = CSSValues.readRuleName("<custom-ident>", String(name));
+		const read = CSSValues.readRuleName(
+			"<custom-ident>",
+			String(name),
+			FIXED_COUNTER_STYLES,
+		);
 		if (read === null) {
 			return;
 		}
@@ -2933,7 +2948,11 @@ function convertRule(
 		case "container":
 			return new CSSContainerRule(prelude, sheet, parentRule, convertBlock);
 		case "counter-style":
-			name = CSSValues.readRuleName("<custom-ident>", prelude);
+			name = CSSValues.readRuleName(
+				"<custom-ident>",
+				prelude,
+				FIXED_COUNTER_STYLES,
+			);
 			return name === null
 				? null
 				: new CSSCounterStyleRule(
@@ -2962,7 +2981,7 @@ function convertRule(
 			return convertImportRule(prelude, sheet);
 		case "keyframes":
 		case "-webkit-keyframes":
-			name = CSSValues.readRuleName("<keyframes-name>", prelude);
+			name = CSSValues.readRuleName("<keyframes-name>", prelude, ["none"]);
 			return name === null
 				? null
 				: new CSSKeyframesRule(name, sheet, (rule) =>

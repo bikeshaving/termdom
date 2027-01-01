@@ -2,7 +2,8 @@
  * Runs the web-platform-tests for box layout that this engine passes, and
  * fails when one that passed no longer does.
  *
- * wpt-layout.json lists the files, each with the subtests known to fail. A
+ * wpt-layout.json lists the files, each with how many subtests it has and
+ * those known to fail. One that reports fewer has stopped checking something. A
  * file that tests parsing is listed for what it passes. A file that tests
  * layout is listed only when all of it passes: where most of a file fails, the
  * rest can pass by luck, and a correct change would break it. The exceptions
@@ -31,7 +32,7 @@ const FOLDERS = [
 	"css/css-tables",
 ];
 
-type KnownFailures = Record<string, string[]>;
+type TestList = Record<string, {subtests: number; failures: string[]}>;
 
 function run(path: string, timeout?: number): Promise<Outcome> {
 	return runFile(
@@ -73,8 +74,8 @@ async function findTests(): Promise<string[]> {
 }
 
 async function update(): Promise<void> {
-	const before: KnownFailures = JSON.parse(readFileSync(LIST, "utf8"));
-	const list: KnownFailures = {};
+	const before: TestList = JSON.parse(readFileSync(LIST, "utf8"));
+	const list: TestList = {};
 	for (const path of await findTests()) {
 		// A file that waits for what never comes is not listed anyway.
 		const outcome = await run(path, 2000);
@@ -85,19 +86,19 @@ async function update(): Promise<void> {
 			passed > 0 &&
 			(failures.length === 0 ||
 				path.includes("/parsing/") ||
-				before[path]?.length > 0)
+				before[path]?.failures.length > 0)
 		) {
-			list[path] = failures;
+			list[path] = {subtests: outcome.subtests.length, failures};
 		}
 	}
 	writeFileSync(LIST, `${JSON.stringify(list, null, "\t")}\n`);
 }
 
 async function check(filter = ""): Promise<boolean> {
-	const list: KnownFailures = JSON.parse(readFileSync(LIST, "utf8"));
+	const list: TestList = JSON.parse(readFileSync(LIST, "utf8"));
 	let passed = 0;
 	let broken = 0;
-	for (const [path, known] of Object.entries(list)) {
+	for (const [path, listed] of Object.entries(list)) {
 		if (!path.includes(filter)) {
 			continue;
 		}
@@ -106,13 +107,19 @@ async function check(filter = ""): Promise<boolean> {
 			broken++;
 			console.error(`${path}: ${outcome.harness} ${outcome.error ?? ""}`);
 		}
+		if (outcome.subtests.length < listed.subtests) {
+			broken++;
+			console.error(
+				`${path}: ${outcome.subtests.length} subtests of ${listed.subtests}`,
+			);
+		}
 		for (const test of outcome.subtests) {
 			if (test.status === 0) {
 				passed++;
-				if (known.includes(test.name)) {
+				if (listed.failures.includes(test.name)) {
 					console.info(`${path} now passes: ${test.name}`);
 				}
-			} else if (!known.includes(test.name)) {
+			} else if (!listed.failures.includes(test.name)) {
 				broken++;
 				console.error(`${path} :: ${test.name}: ${test.message ?? ""}`);
 			}

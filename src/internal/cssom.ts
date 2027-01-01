@@ -6684,6 +6684,14 @@ export class Cascade {
 			}
 			syncPendingRoots(this);
 
+			for (const list of batch.renumbered ?? []) {
+				renumberMarkers(this, list);
+				// Its gutter is as wide as its widest marker.
+				if (!isShadowRoot(list) && isListElement(list as Element)) {
+					markStale(this, list as Element);
+					this.layout.invalidate(list as Element);
+				}
+			}
 			for (const [parent, from] of batch.changedParents) {
 				renumberMarkers(this, parent);
 				invalidateChildren(
@@ -6877,6 +6885,8 @@ const LIST_NUMBERING_ATTRIBUTES = new Set([
 // State collected while handling one batch of mutation records, for work done
 // once the batch ends.
 interface MutationBatch {
+	// Lists that an attribute renumbers. Null until there is one.
+	renumbered: Set<ListParent> | null;
 
 	// Roots whose sheets are synced once, after the batch's records. Each sync
 	// restyles the whole tree, and a page that fills its sheets a rule at a
@@ -6942,6 +6952,7 @@ function createMutationBatch(): MutationBatch {
 		sheetTextChanged: false,
 		sheetsMoved: false,
 		changedParents: new Map(),
+		renumbered: null,
 		changedChildren: new Map(),
 		invalidated: new Map(),
 		reattached: new Map(),
@@ -7805,12 +7816,12 @@ function handleAttributeMutation(
 	) {
 		noteRestyledCounters(cascade, element);
 		cascade.layout.invalidateFrame();
-		renumberMarkers(
-			cascade,
-			getLocalName(element) === "ol"
-				? element
-				: getParentNode(element as unknown as DOMNode) as ListParent | null,
-		);
+		const list = getLocalName(element) === "ol"
+			? element
+			: getParentNode(element as unknown as DOMNode) as ListParent | null;
+		if (list !== null) {
+			(batch.renumbered ??= new Set()).add(list);
+		}
 	}
 	// If the rules testing the changed keys declare only paint properties, no
 	// box moves. The styles are dropped so the next read resolves them, and
@@ -10624,8 +10635,8 @@ const MAX_FORGOTTEN = 1 << 16;
  * depend on it. A counter an ancestor resets is seen by that ancestor's later
  * siblings and no further out, so once every counter in `names` is one of
  * those, the rest keeps its counts. A reversed list numbers from its item
- * count, so a change in one starts at the list. Content is read again if it reads a counter in
- * `names`, or any counter if null.
+ * count, so a change in one starts at the list. Content is read again if it
+ * reads a counter in `names`, or any counter if null.
  */
 function forgetCountsFrom(
 	cascade: Cascade,
@@ -18814,8 +18825,10 @@ function getInlineStyle(element: Element): globalThis.CSSStyleDeclaration {
 	return style as unknown as globalThis.CSSStyleDeclaration;
 }
 
-/** The sheets a tree declares, as document.styleSheets lists them. */
-// A disconnected shadow root has no sheets, since its <style>s have none.
+/**
+ * The sheets a tree declares, as document.styleSheets lists them. A
+ * disconnected shadow root has none, since its <style>s have none.
+ */
 function getStyleSheets(
 	tree: Document | ShadowRoot,
 ): globalThis.StyleSheetList {

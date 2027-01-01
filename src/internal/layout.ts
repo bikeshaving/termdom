@@ -8305,11 +8305,12 @@ export class Layout {
 			checkResultsKept(this);
 			traced = beginTracedPass(this);
 		}
+		let finished = false;
 		this.clean = true;
 		this.movers = null;
-		applyRecords(this);
-		this.inPass = true;
 		try {
+			applyRecords(this);
+			this.inPass = true;
 			const outer = passAnswers;
 			passAnswers = null;
 			try {
@@ -8317,21 +8318,26 @@ export class Layout {
 			} finally {
 				passAnswers = outer;
 			}
+			finished = true;
 		} finally {
 			this.inPass = false;
+			// One that threw may have left work undone.
+			if (!finished) {
+				this.clean = false;
+			}
 			if (this.geometryMoved) {
 				this.stackingLayers = null;
 			}
 			this.added = null;
 			this.hiddenElements = null;
 			this.splitRuns = null;
-		this.brokenRuns = null;
-		this.contentWidths = null;
-		if (import.meta.litest) {
-			if (traced !== null) {
-				endTracedPass(this, traced);
+			this.brokenRuns = null;
+			this.contentWidths = null;
+			if (import.meta.litest) {
+				if (traced !== null) {
+					endTracedPass(this, traced);
+				}
 			}
-		}
 		}
 		if (import.meta.litest) {
 			if (clean && !this.clean) {

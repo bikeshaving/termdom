@@ -2207,7 +2207,6 @@ function readAnPlusB(node: CSSTree.SelectorNode | null): AnPlusB {
 	return {a, b};
 }
 
-// `n`, `+n` and `-n` all mean a step of one.
 function matchesAnPlusB(step: AnPlusB, position: number): boolean {
 	if (step.a === 0) {
 		return position === step.b;

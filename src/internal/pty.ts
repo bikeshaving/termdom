@@ -715,7 +715,6 @@ function modifierField(
 	return `${modifiers + 1}${event === 1 ? "" : `:${event}`}`;
 }
 
-// xterm's modifier parameter: 1 plus shift 1, alt 2, ctrl 4.
 /**
  * The bytes a terminal sends for a key, as xterm sends them, or null for
  * a key it sends nothing for.
