@@ -10292,7 +10292,14 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 		for (const root of cascade.shadowRoots) {
 			elements.push(...root.querySelectorAll("*"));
 		}
+		const {generating: subjects} = getPseudoSubjects(cascade);
 		for (const element of elements) {
+			if (
+				pseudoElementCount(element) === 0 &&
+				!couldBeSubject(cascade, subjects, element)
+			) {
+				continue;
+			}
 			const candidates = getPseudoCandidates(cascade, element);
 			for (const pseudoType of types) {
 				attachPseudoElementToElementForType(
@@ -10429,9 +10436,11 @@ interface CounterKey {
 }
 
 function readCounterInputs(cascade: Cascade, element: Element): CounterInputs {
-	const candidates = cascade.summary.counterRulesExist
-		? getPseudoCandidates(cascade, element)
-		: null;
+	const candidates =
+		cascade.summary.counterRulesExist &&
+			couldBeSubject(cascade, getPseudoSubjects(cascade).generating, element)
+			? getPseudoCandidates(cascade, element)
+			: null;
 	return {
 		hidden:
 			computedSlotsFor(cascade, element).computedValue("display") === "none",

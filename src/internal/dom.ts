@@ -9045,7 +9045,9 @@ function attachUAShadowTree<T>(target: Element): T {
  * regardless of specificity.
  */
 export function isUAShadowTree(node: globalThis.Node): boolean {
-	return implementsInterface(node, ShadowRoot) && _(node).extra.uaShadowTree;
+	return getNodeType(node) === DOCUMENT_FRAGMENT_NODE &&
+		implementsInterface(node, ShadowRoot) &&
+		_(node).extra.uaShadowTree;
 }
 
 /**
@@ -21178,17 +21180,19 @@ function flatFirstChild(node: Node): Node | null {
 // light children render only through slots. For a slot it is the first
 // assigned node, or the fallback content if there is none.
 function flatContentFirstChild(element: Element): Node | null {
-	const shadow = _(element).shadowRoot;
-	if (shadow !== null) {
-		return getObject(_(shadow).firstChild);
+	const slots = _(element);
+	if (slots.shadowRoot !== null) {
+		return getObject(_(slots.shadowRoot).firstChild);
 	}
-	if (implementsInterface(element, HTMLSlotElement)) {
+	if (
+		slots.localName === "slot" && implementsInterface(element, HTMLSlotElement)
+	) {
 		const assigned = _(element).extra.assignedNodes;
 		if (assigned.length > 0) {
 			return assigned[0];
 		}
 	}
-	return getObject(_(element).firstChild);
+	return getObject(slots.firstChild);
 }
 
 function flatNextSibling(node: Node): Node | null {
@@ -28194,13 +28198,16 @@ const MAX_PARSE_DEPTH = 512;
 // can't restart the count.
 function capParseDepth(parentNode: Node): Node {
 	let depth = 0;
-	let probe: Node | null = parentNode;
+	let probe: Slots<Node> | null = _(parentNode);
 	while (probe !== null && depth < MAX_PARSE_DEPTH) {
-		probe =
-			getObject(_(probe).parent) ??
-			(getNodeType(probe) === DOCUMENT_FRAGMENT_NODE
-				? _((probe as DocumentFragment)).extra.host
-				: null);
+		if (probe.parent !== null) {
+			probe = probe.parent;
+		} else {
+			const host = probe.nodeType === DOCUMENT_FRAGMENT_NODE
+				? (probe as Slots<DocumentFragment>).extra.host
+				: null;
+			probe = host === null ? null : _(host as Node);
+		}
 		depth++;
 	}
 	if (probe === null) {
@@ -33768,17 +33775,25 @@ export function clearWindowTimers(window: Window): void {
 export function startPendingImages(
 	root: globalThis.Document | globalThis.ShadowRoot,
 ): void {
-	for (const element of root.querySelectorAll("*")) {
-		if (
-			implementsInterface(element, HTMLImageElement) &&
-			_(element).extra.imageState.pending
-		) {
-			updateImageData(element);
+	const top = _(root as unknown as Node);
+	const pending: HTMLImageElement[] = [];
+	for (
+		let slots: Slots<Node> | null = top;
+		slots !== null;
+		slots = nextShadowIncluding(slots, top)
+	) {
+		if ((slots as Slots<Element>).localName === "img") {
+			const element = getObject(slots);
+			if (
+				implementsInterface(element, HTMLImageElement) &&
+				_(element).extra.imageState.pending
+			) {
+				pending.push(element);
+			}
 		}
-		const shadow = getShadowRoot(element);
-		if (shadow !== null) {
-			startPendingImages(shadow);
-		}
+	}
+	for (const element of pending) {
+		updateImageData(element);
 	}
 }
 
