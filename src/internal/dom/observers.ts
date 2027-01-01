@@ -32,7 +32,7 @@ import {
 	pxFromCells,
 	UNIT_CELL,
 } from "../units.ts";
-import {seal} from "../webidl.ts";
+import {getFunctionRealm, moveToRealm, seal} from "../webidl.ts";
 import {createStaticNodeList, type NodeList} from "./collections.ts";
 import {
 	callInRealm,
@@ -146,7 +146,12 @@ function notifyObserver(observer: MutationObserver): void {
 		return;
 	}
 	try {
-		callInRealm(observerSlots.callback, observer, records, observer);
+		callInRealm(
+			observerSlots.callback,
+			observer,
+			moveToRealm(getFunctionRealm(observerSlots.callback), records),
+			observer,
+		);
 	} catch (error) {
 		reportError(error, _((records[0].target as Node)).document);
 	}

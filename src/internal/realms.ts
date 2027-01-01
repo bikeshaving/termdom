@@ -109,6 +109,13 @@ export function createRealm(): Realm | null {
 		interfaces: new Map(),
 		prototypes: new Map(),
 		instanceMembers: new Map(),
+		intrinsicPrototypes: new Map(
+			INTRINSICS.map((name) => [
+				(globalThis as unknown as Record<string, Constructor>)[name].prototype,
+				intrinsics[name].prototype,
+			]),
+		),
+		copies: null,
 		document: null,
 	};
 	installRealmInterfaces(realm);

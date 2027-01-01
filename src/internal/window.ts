@@ -16,7 +16,6 @@ import {CSSOM_INTERFACES} from "./cssom.ts";
 import {
 	cloneStructured,
 	createWindowRegistry,
-	type CustomElementRegistry,
 	type Document,
 	HTMLAudioElement,
 	type HTMLIFrameElement,
@@ -162,13 +161,8 @@ function buildWindow(
 			Record<string, unknown>;
 	}
 	_(window as unknown as Window).realm = realm;
-	_(window as unknown as Window).buildFrameWindow = (
-		source,
-		url,
-		registry,
-		frame,
-	) =>
-		buildFrameWindow(window as unknown as Window, source, url, registry, frame);
+	_(window as unknown as Window).buildFrameWindow = (source, url, frame) =>
+		buildFrameWindow(window as unknown as Window, source, url, frame);
 	// HTML reports an exception a timer or a microtask lets escape, as it
 	// does a listener's, and the page goes on. The runtime's own would end
 	// the process.
@@ -364,12 +358,16 @@ function buildFrameWindow(
 	parent: Window,
 	source: string,
 	url: string,
-	registry: CustomElementRegistry,
 	frame: HTMLIFrameElement,
 ): {document: Document; window: Window} {
 	const realm = createRealm();
 	return runInRealm(realm, () => {
-		const document = parseHTMLDocument(source, url, true, registry);
+		const document = parseHTMLDocument(
+			source,
+			url,
+			true,
+			createWindowRegistry(),
+		);
 		if (realm !== null) {
 			realm.document = document;
 		}

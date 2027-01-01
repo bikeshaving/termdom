@@ -12909,7 +12909,6 @@ interface FrameWindowLike {
 type FrameWindowBuilder = (
 	source: string,
 	url: string,
-	registry: CustomElementRegistry,
 	frame: HTMLIFrameElement,
 ) => {document: Document; window: Window} | null;
 
@@ -13372,15 +13371,14 @@ function ensureFrameDocument(frame: HTMLIFrameElement): void {
 	}
 	const srcdoc = getAttributeValue(frame, "srcdoc");
 	const url = srcdoc === null ? "about:blank" : "about:srcdoc";
-	const registry = createWindowRegistry();
-	const built =
-		_(parent).buildFrameWindow?.(srcdoc ?? "", url, registry, frame) ?? null;
+	const built = _(parent).buildFrameWindow?.(srcdoc ?? "", url, frame) ?? null;
 	if (built !== null) {
 		frameSlots.extra.contentDocument = built.document;
 		frameSlots.extra.contentWindow = built.window;
 		ensureFrameRenderer(frame);
 		return;
 	}
+	const registry = createWindowRegistry();
 	const contentDocument = parseHTMLDocument(srcdoc ?? "", url, true, registry);
 	frameSlots.extra.contentDocument = contentDocument;
 	frameSlots.extra.contentWindow = {

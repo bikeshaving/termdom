@@ -640,3 +640,66 @@ test("a connected callback sees the iframes inserted with it", () => {
 	document.body.append(fragment);
 	expect(seen).toEqual([1, 2]);
 });
+
+withRealms(
+	"what the engine makes for a frame is of the frame's realm",
+	async () => {
+		const {dom, top, frame, document} = setup("<p class='a b'>hi</p>");
+		const own = await frame.eval(
+			`(async () => {
+		const p = document.querySelector("p");
+		const caught = (run) => {
+			try {
+				run();
+			} catch (error) {
+				return error;
+			}
+		};
+		const write = navigator.clipboard.writeText("x");
+		const defined = customElements.whenDefined("x-a");
+		const loading = fetch("nowhere:x");
+		const records = await new Promise((resolve) => {
+			new MutationObserver(resolve).observe(p, {attributes: true});
+			p.id = "changed";
+		});
+		return {
+			names: p.getAttributeNames() instanceof Array,
+			path: new Event("x").composedPath() instanceof Array,
+			sheets: document.adoptedStyleSheets instanceof Array,
+			records: records instanceof Array,
+			json: p.getBoundingClientRect().toJSON() instanceof Object,
+			arity: caught(() => p.appendChild()) instanceof TypeError,
+			type: caught(() => p.appendChild({})) instanceof TypeError,
+			dom: caught(() => p.querySelector("<")) instanceof DOMException,
+			write: write instanceof Promise,
+			denied: (await write.catch((error) => error)) instanceof DOMException,
+			defined: defined instanceof Promise,
+			same: defined === customElements.whenDefined("x-a"),
+			loading: loading instanceof Promise,
+			refused: (await loading.catch((error) => error)) instanceof TypeError,
+		};
+	})()`,
+		);
+		for (const [name, value] of Object.entries(own)) {
+			expect(`${name} ${value}`).toBe(`${name} true`);
+		}
+
+		// A frame's live list of sheets is still the one its page changes.
+		frame.eval(
+			`{
+		const sheet = new CSSStyleSheet();
+		document.adoptedStyleSheets.push(sheet);
+	}`,
+		);
+		expect(document.adoptedStyleSheets.length).toBe(1);
+
+		// The page's own objects are left as they are on their way through.
+		const detail = [1];
+		const event = new frame.CustomEvent("x", {detail});
+		expect(event.detail).toBe(detail);
+		expect(detail instanceof Array).toBe(true);
+		expect(dom.document.body.getAttributeNames() instanceof Array).toBe(true);
+		expect(top.customElements.whenDefined("x-b") instanceof Promise).toBe(true);
+		dom.dispose();
+	},
+);
