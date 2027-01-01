@@ -231,6 +231,7 @@ import {
 	getOwner,
 	implementsInterface,
 	type internals,
+	MAX_RESTYLED,
 	type Slots,
 } from "./slots.ts";
 import {copyString, splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";
@@ -13418,10 +13419,6 @@ function dropPseudoStyles(cascade: Cascade, element: Element): boolean {
 	cascade.pseudoElementStyleCache.delete(element);
 	return true;
 }
-
-// Past this many restyled elements a frame repaints whole instead of comparing
-// them. It bounds what a document never painted keeps too.
-export const MAX_RESTYLED = 256;
 
 // Records the style an element was painted with, to compare with the new one
 // at the next frame. An element with pseudo-element styles is recorded

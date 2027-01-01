@@ -1,7 +1,6 @@
 /**
  * The CSS custom highlight API.
  */
-import {MAX_RESTYLED} from "../cssom.ts";
 import {
 	AbstractRange,
 	type Document,
@@ -19,6 +18,7 @@ import {
 	declareSealedRoot,
 	implementsInterface,
 	type internals,
+	MAX_RESTYLED,
 } from "../slots.ts";
 import {
 	type AttachedDocument,

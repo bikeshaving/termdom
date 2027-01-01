@@ -538,6 +538,15 @@ function toReducedMotion(option: TermDOMOptions["reducedMotion"]): boolean {
 	throw new TypeError('reducedMotion must be "no-preference" or "reduce"');
 }
 
+function holdUntilSettled(
+	lifetimes: Set<Promise<void>>,
+	promise: Promise<unknown>,
+): void {
+	const lifetime = promise.then(() => {}, () => {});
+	lifetimes.add(lifetime);
+	void lifetime.then(() => lifetimes.delete(lifetime));
+}
+
 // The ptyembed event for an embed's program: null when no listener took
 // it, or a promise that settles once the ones that did have started it.
 function offerProgram(
@@ -550,9 +559,7 @@ function offerProgram(
 	const event = runInRealm(null, () =>
 		createPTYEmbedEvent(src, transport, (promise) => {
 			waits.push(promise);
-			const lifetime = promise.then(() => {}, () => {});
-			lifetimes.add(lifetime);
-			void lifetime.then(() => lifetimes.delete(lifetime));
+			holdUntilSettled(lifetimes, promise);
 		}),
 	);
 	term.dispatchEvent(event);
@@ -866,18 +873,18 @@ export class TermDOM extends EventTarget {
 		slots.loads = new AbortController();
 		slots.transport = options.transport ?? transportFromProcess();
 
+		const policies = parseContentSecurityPolicies(options.csp ?? "");
 		const window = slots.window = createWindow(
 			options.html ?? "<!DOCTYPE html><html><head></head><body></body></html>",
 			url,
 			"text/html",
-			toScripting(options.scripting) &&
-				!forbidsScripts(parseContentSecurityPolicies(options.csp ?? "")),
+			toScripting(options.scripting) && !forbidsScripts(policies),
 		);
 		this.window = window as unknown as globalThis.Window & typeof globalThis;
 
 		const document = this.document = this.window.document;
 		setReducedMotion(document, toReducedMotion(options.reducedMotion));
-		const requestPolicy = createRequestPolicy(this);
+		const requestPolicy = createRequestPolicy(this, policies);
 
 		// The page's fetch is held to the policy and offered to the fetch
 		// listeners as the markup's loads are, and so are a frame's, which
@@ -1303,16 +1310,16 @@ export class TermDOM extends EventTarget {
 	}
 }
 
-function createRequestPolicy(term: TermDOM): RequestPolicy {
+function createRequestPolicy(
+	term: TermDOM,
+	policies: RequestPolicy["policies"],
+): RequestPolicy {
 	const slots = _(term);
 	return {
-		policies: parseContentSecurityPolicies(slots.staticOptions.csp ?? ""),
+		policies,
 		signal: slots.loads.signal,
 		extend: (promise) => {
-			const lifetime = promise.then(() => {}, () => {});
-			const lifetimes = _(slots.fetchTarget).lifetimes;
-			lifetimes.add(lifetime);
-			void lifetime.then(() => lifetimes.delete(lifetime));
+			holdUntilSettled(_(slots.fetchTarget).lifetimes, promise);
 		},
 		violate: (at, init) => {
 			const window = term.window as unknown as typeof globalThis;
@@ -1612,16 +1619,7 @@ function failTermDOM(termDOM: TermDOM): void {
 	if (termDOMSlots.lifecycle === "disposed") {
 		return;
 	}
-	const live = !termDOMSlots.exchange.transportClosed;
-	void (async () => {
-		if (isAttached(termDOM)) {
-			await termDOMSlots.attachReady.catch(() => {});
-		}
-		await termDOM.dispose();
-		if (live) {
-			termDOMSlots.transport.close({status: getExitStatus(termDOM)});
-		}
-	})();
+	void endSession(termDOM, !termDOMSlots.exchange.transportClosed);
 }
 
 let exitHookInstalled = false;
@@ -1714,19 +1712,24 @@ function isAttached(termDOM: TermDOM): boolean {
 function closeTermDOM(termDOM: TermDOM): void {
 	// A terminal that went away has nothing to drain or close.
 	const termDOMSlots = _(termDOM);
-	const live = isAttached(termDOM) && !termDOMSlots.exchange.transportClosed;
-	// Wait for attach to finish so the final output lands where the frame
-	// was, and let everything dispose queued reach the wire before the
-	// transport acts on the close (a process transport exits).
-	void (async () => {
-		if (live) {
-			await termDOMSlots.attachReady;
-		}
-		await termDOM.dispose();
-		if (live) {
-			termDOMSlots.transport.close({status: getExitStatus(termDOM)});
-		}
-	})();
+	void endSession(
+		termDOM,
+		isAttached(termDOM) && !termDOMSlots.exchange.transportClosed,
+	);
+}
+
+// Waits for attach to finish so the final output lands where the frame
+// was, and lets everything dispose queued reach the wire before the
+// transport acts on the close (a process transport exits).
+async function endSession(termDOM: TermDOM, live: boolean): Promise<void> {
+	const termDOMSlots = _(termDOM);
+	if (live && isAttached(termDOM)) {
+		await termDOMSlots.attachReady.catch(() => {});
+	}
+	await termDOM.dispose();
+	if (live) {
+		termDOMSlots.transport.close({status: getExitStatus(termDOM)});
+	}
 }
 
 /**
@@ -2208,27 +2211,23 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 		scrollDocument(termDOMSlots, "top", 0);
 		scrollDocument(termDOMSlots, "left", 0);
 		termDOMSlots.framebuffer.repaintAll();
-		// detectAnchor reads a reply, so the listener must be attached.
-		if (termDOMSlots.transport.interactive) {
-			termDOM.attach();
-			// A block written in the wait moved the cursor past the row asked
-			// for.
-			let seals: number;
-			do {
-				seals = termDOMSlots.seals;
-				// A terminal that does not answer leaves the anchor where it
-				// was, as at attach, and dispose() gives the question up.
-				await detectAnchor(termDOMSlots.exchange, NaN);
-				if (termDOMSlots.lifecycle === "disposed") {
-					return;
-				}
-				// The rows moved since. The resize asks for a frame once it
-				// settles, which finds the anchor again.
-				if (termDOMSlots.exchange.resizing) {
-					return;
-				}
-			} while (seals !== termDOMSlots.seals);
-		}
+		// A block written in the wait moved the cursor past the row asked
+		// for.
+		let seals: number;
+		do {
+			seals = termDOMSlots.seals;
+			// A terminal that does not answer leaves the anchor where it
+			// was, as at attach, and dispose() gives the question up.
+			await detectAnchor(termDOMSlots.exchange, NaN);
+			if (termDOMSlots.lifecycle === "disposed") {
+				return;
+			}
+			// The rows moved since. The resize asks for a frame once it
+			// settles, which finds the anchor again.
+			if (termDOMSlots.exchange.resizing) {
+				return;
+			}
+		} while (seals !== termDOMSlots.seals);
 		termDOMSlots.exchange.sealed = false;
 		termDOMSlots.covered = false;
 	}
@@ -2243,13 +2242,14 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	}
 
 	// The screen switch is written at the start of a frame so no frame
-	// straddles it. Entry is switch, hide, clear.
-	const wantAlt = isFullscreen(termDOM);
-	if (wantAlt !== termDOMSlots.onAlternateScreen) {
-		termDOMSlots.onAlternateScreen = wantAlt;
+	// straddles it. A listener run below can change it again, which the next
+	// frame shows. Entry is switch, hide, clear.
+	const fullscreen = isFullscreen(termDOM);
+	if (fullscreen !== termDOMSlots.onAlternateScreen) {
+		termDOMSlots.onAlternateScreen = fullscreen;
 		forgetGraphics(termDOM);
-		setDisplayType(termDOMSlots.exchange, "altScreen", wantAlt);
-		if (wantAlt) {
+		setDisplayType(termDOMSlots.exchange, "altScreen", fullscreen);
+		if (fullscreen) {
 			setDisplayType(termDOMSlots.exchange, "cursorHidden", true);
 			void clearScreen(termDOMSlots.exchange);
 		}
@@ -2308,7 +2308,6 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 
 	// Fullscreen owns the alternate screen from row zero. The document's
 	// scroll position survives underneath.
-	const fullscreen = isFullscreen(termDOM);
 	const pageHeight = termDOMSlots.layout.documentPaintHeight();
 	const contentHeight = fullscreen ? termDOMSlots.framebuffer.rows : pageHeight;
 	const regionHeight = Math.min(contentHeight, termDOMSlots.framebuffer.rows);

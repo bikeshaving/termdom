@@ -137,8 +137,7 @@ const TRANSPARENT = new Set([
  * Each letter in the form its neighbors call for: joined to the letter
  * before when that one has an initial or medial form, and to the letter
  * after when that one has a medial or final form. A lam and the alef
- * after it become their ligature, and the code unit after the lam is
- * dropped.
+ * after it become their ligature, with the marks between them after it.
  */
 export function convertArabic(text: string): string {
 	let shaped = "";
@@ -174,7 +173,8 @@ export function convertArabic(text: string): string {
 			: undefined;
 		if (ligature !== undefined) {
 			shaped += String.fromCharCode(joinsPrev ? ligature[1] : ligature[0]);
-			i++;
+			shaped += text.slice(i + 1, nextAt);
+			i = nextAt;
 		} else if (joinsPrev && joinsNext && forms[2] !== 0) {
 			shaped += String.fromCharCode(forms[2]);
 		} else if (joinsPrev && forms[3] !== 0) {

@@ -11,9 +11,10 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM, type TermDOMOptions} from "../src/index.ts";
+import {toBase64} from "../src/internal/base64.ts";
 import {CellGrid} from "../src/internal/cells.ts";
 import {toCellColor} from "../src/internal/cssvalues.ts";
-import {encodePNG, toBase64} from "../src/internal/imagecodecs.ts";
+import {encodePNG} from "../src/internal/imagecodecs.ts";
 import {
 	getPlaceholder,
 	isPlaceholderChar,

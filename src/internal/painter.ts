@@ -162,7 +162,6 @@ interface PaintStyle {
 	// backgrounds, and their text and lines draw whole.
 	opacity: number;
 	fg: number | undefined;
-	bg: number | undefined;
 	fill: number | "default" | "inverse" | null;
 	// Whether the fill is Field, which shades from what the box stands on,
 	// so it is taken where the box is painted rather than kept with the
@@ -307,25 +306,10 @@ function readPaintStyle(element: Element): PaintStyle {
 	const text = readTextCell(element);
 	const fg = text.fg as number | undefined;
 	const backgroundColor = getComputedValue(element, "background-color");
-	// Canvas clears the box to the terminal's default background, opaque in
-	// every theme. Highlight fills it with inverse.
-	const isCanvasBg =
-		Boolean(backgroundColor) && CSSValues.isCanvasColor(backgroundColor);
-	const isHighlightBox =
-		Boolean(backgroundColor) && CSSValues.isHighlightColor(backgroundColor);
-	const field = CSSValues.isFieldColor(backgroundColor ?? "");
-	const bg = field
+	const field = CSSValues.isFieldColor(backgroundColor);
+	const fill = field
 		? getFieldBackground(element)
-		: backgroundColor &&
-		!isCanvasBg &&
-		backgroundColor !== "initial" &&
-		!CSSValues.isTransparentColor(backgroundColor) &&
-		!CSSValues.isHighlightColor(backgroundColor)
-			? CSSValues.numberFromCSSColor(backgroundColor)
-			: undefined;
-	const fill = bg != null || isCanvasBg || isHighlightBox
-		? isCanvasBg ? "default" : isHighlightBox ? "inverse" : bg!
-		: null;
+		: getBackgroundFill(backgroundColor);
 	const sides = resolveBorderSides(element);
 	// Unauthored, a border is the terminal's default foreground, because
 	// no theme-safe color exists. A transparent side keeps its space and
@@ -407,7 +391,6 @@ function readPaintStyle(element: Element): PaintStyle {
 		visible: getComputedValue(element, "visibility") === "visible",
 		opacity: parseOpacity(getComputedValue(element, "opacity")),
 		fg,
-		bg,
 		fill,
 		field,
 		gradient,
@@ -432,12 +415,13 @@ function readPaintStyle(element: Element): PaintStyle {
 			bg:
 				gradient === null &&
 				images === null &&
-				(bg === undefined || bg < CSSValues.TRANSPARENCY_UNIT)
-					? bg
+				typeof fill === "number" &&
+				fill < CSSValues.TRANSPARENCY_UNIT
+					? fill
 					: undefined,
 			// The background alone carries inverse. color: HighlightText alone
 			// resolves to nothing, so an author color does not defeat it.
-			inverse: isHighlightBox || undefined,
+			inverse: fill === "inverse" || undefined,
 		},
 	};
 }
@@ -1021,7 +1005,7 @@ export function paint(painter: Painter, ctx: CellPainter): void {
 	const canvas = painter.canvasElement = findCanvasElement(painter);
 	const canvasFill = canvas === null
 		? null
-		: getPaintStyle(painter, canvas).fill;
+		: getFill(canvas, getPaintStyle(painter, canvas));
 	for (const [top, bottom] of ctx.bands) {
 		ctx.bandTop = top;
 		ctx.bandBottom = bottom;
@@ -1044,6 +1028,17 @@ export function paint(painter: Painter, ctx: CellPainter): void {
 	}
 }
 
+// The fill a box is painted with now. Field shades from what it stands on.
+function getFill(element: Element, style: PaintStyle): PaintStyle["fill"] {
+	return style.field ? getFieldBackground(element) : style.fill;
+}
+
+function hasBackground(style: PaintStyle): boolean {
+	return style.fill !== null ||
+		style.gradient !== null ||
+		style.images !== null;
+}
+
 // The root's background is the canvas's. A root <html> with none takes
 // its body's, as CSS Backgrounds says.
 function findCanvasElement(painter: Painter): Element | null {
@@ -1056,7 +1051,7 @@ function findCanvasElement(painter: Painter): Element | null {
 	if (htmlStyle.display === "none") {
 		return null;
 	}
-	if (htmlStyle.fill !== null || htmlStyle.gradient !== null) {
+	if (hasBackground(htmlStyle)) {
 		return html;
 	}
 	const body = document.body as Element | null;
@@ -1064,10 +1059,7 @@ function findCanvasElement(painter: Painter): Element | null {
 		return null;
 	}
 	const bodyStyle = getPaintStyle(painter, body);
-	return bodyStyle.display !== "none" &&
-			(bodyStyle.fill !== null || bodyStyle.gradient !== null)
-		? body
-		: null;
+	return bodyStyle.display !== "none" && hasBackground(bodyStyle) ? body : null;
 }
 
 /**
@@ -1575,21 +1567,10 @@ function paintContent(
 			// The box lays its content out from 0, so what the viewport shows
 			// of it is counted from where it paints, not from the document.
 			const top = origin.y + style.contentInsetY;
-			const outerFrame = painter.frame;
-			const outerScrolled = painter.scrolledRows;
-			painter.frame = context;
-			painter.scrolledRows = -top;
-			try {
-				paintNodes(
-					painter,
-					context,
-					{x: origin.x + style.contentInsetX, y: top},
-					ctx,
-				);
-			} finally {
-				painter.frame = outerFrame;
-				painter.scrolledRows = outerScrolled;
-			}
+			const inside = {x: origin.x + style.contentInsetX, y: top};
+			paintInFrame(painter, context, -top, () =>
+				paintNodes(painter, context, inside, ctx),
+			);
 		} else if (!("type" in content)) {
 			paintNodes(painter, content, origin, ctx);
 		} else if (content.breakResult) {
@@ -1698,7 +1679,7 @@ function paintOverflowMarkers(
 			span.right > clip.right &&
 			Number.isFinite(clip.right)
 		) {
-			const width = ctx.measureText(markers.right).width;
+			const width = ctx.grid.clusterWidths.measure(markers.right);
 			ctx.drawText(markers.right, clip.right - width, row, cell);
 		}
 	}
@@ -1887,7 +1868,7 @@ function paintBox(
 		const joined = fragments.length === 1 && style.border !== null
 			? getJoinedSides(element, style.border)
 			: null;
-		const fill = style.field ? getFieldBackground(element) : style.fill;
+		const fill = getFill(element, style);
 		for (const fragment of fragments) {
 			ctx.drawRect(
 				Math.round(fragment.left),
@@ -2357,12 +2338,13 @@ function paintReplaced(
 	if (!style.visible) {
 		return;
 	}
+	const fill = getFill(element, style);
 	renderReplaced(
 		element,
 		rect,
 		ctx,
 		style.cell,
-		style.bg === undefined ? null : style.bg,
+		typeof fill === "number" ? fill : null,
 		getCanvasTextRuns(element),
 	);
 }
@@ -2707,7 +2689,7 @@ function renderOutsideMarker(
 	}
 
 	// Cells, not code units. "日本 " is 3 characters and 5 cells.
-	const markerWidth = ctx.measureText(markerContent).width;
+	const markerWidth = ctx.grid.clusterWidths.measure(markerContent);
 
 	const markerTextStyle = getMarkerTextStyle(painter, element);
 
@@ -2887,9 +2869,6 @@ function getGlyphText(element: Element): Text | null {
 	return (glyph?.firstChild as Text | null) ?? null;
 }
 
-// A focused control's own selection when the node renders its value
-// (the document selection cannot see inside a control), else the
-// document's, narrowed to this node's offsets.
 function getSelectedRange(window: Window): Range | null {
 	const selection = window.getSelection();
 	return !selection || selection.isCollapsed
@@ -2897,6 +2876,9 @@ function getSelectedRange(window: Window): Range | null {
 		: getDocumentRange(selection);
 }
 
+// A focused control's own selection when the node renders its value
+// (the document selection cannot see inside a control), else the
+// document's, narrowed to this node's offsets.
 function getPaintSelectionRange(
 	painter: Painter,
 	textNode: Text,
@@ -3014,16 +2996,14 @@ function readHighlightDeclaration(
 			: undefined;
 	}
 	if ("background-color" in declared) {
-		const background = getComputedValue(element, "background-color", pseudo);
+		const fill = getBackgroundFill(
+			getComputedValue(element, "background-color", pseudo),
+		);
 		result.background = true;
-		if (CSSValues.isHighlightColor(background)) {
+		if (fill === "inverse") {
 			result.inverse = true;
-		} else if (
-			background &&
-			!CSSValues.isTransparentColor(background) &&
-			!CSSValues.isCanvasColor(background)
-		) {
-			result.bg = CSSValues.numberFromCSSColor(background);
+		} else if (typeof fill === "number") {
+			result.bg = fill;
 		}
 	}
 	if ("font-weight" in declared) {
@@ -3175,35 +3155,6 @@ interface HighlightLayer {
 	paint: HighlightPaint;
 }
 
-// The offsets where the covering layers change, so each run of cells
-// every layer agrees on is drawn once rather than once per layer.
-function getHighlightSegments(
-	layers: HighlightLayer[],
-): Array<[number, number]> {
-	const edges: number[] = [];
-	for (const layer of layers) {
-		edges.push(layer.from, layer.to);
-	}
-	edges.sort((a, b) => a - b);
-	let unique = 0;
-	for (let i = 0; i < edges.length; i++) {
-		if (i === 0 || edges[i] !== edges[unique - 1]) {
-			edges[unique++] = edges[i];
-		}
-	}
-	edges.length = unique;
-	const segments: Array<[number, number]> = [];
-	for (let i = 0; i + 1 < edges.length; i++) {
-		const covered = layers.some(
-			(layer) => layer.from <= edges[i] && layer.to >= edges[i + 1],
-		);
-		if (covered) {
-			segments.push([edges[i], edges[i + 1]]);
-		}
-	}
-	return segments;
-}
-
 // Every text node a registered highlight covers, in the order the
 // painter folds the styles in. Built once a frame: a text node with no
 // entry here has no highlight over it.
@@ -3234,10 +3185,6 @@ function getHighlightLayer(
 	snapToClusters(prepared, layer);
 	return layer;
 }
-
-// Past this many layers on one text node, the scan in
-// renderTextHighlights costs more than sorting the edges.
-const SWEPT_HIGHLIGHT_LAYERS = 32;
 
 // Redraws the highlighted runs over the base pass, one draw per run of
 // cells the same layers cover, the selection included.
@@ -3280,24 +3227,6 @@ function renderTextHighlights(
 	if (layers.length === 0) {
 		return;
 	}
-	if (layers.length > SWEPT_HIGHLIGHT_LAYERS) {
-		const segments = getHighlightSegments(layers);
-		for (let i = 0; i < segments.length; i++) {
-			const [from, to] = segments[i];
-			drawHighlightSegment(
-				layers,
-				from,
-				to,
-				textStyle,
-				textTransform,
-				prepared!,
-				ctx,
-			);
-		}
-		return;
-	}
-	// Few layers: the next edge past each one is found by a scan of the
-	// layers, which builds and sorts no list of edges.
 	let from = layers[0].from;
 	for (let i = 1; i < layers.length; i++) {
 		from = Math.min(from, layers[i].from);

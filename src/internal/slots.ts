@@ -836,3 +836,7 @@ function hiddenPrototype(type: Constructor, root: Constructor): object {
 
 	return hidden;
 }
+
+// Past this many restyled elements a frame repaints whole instead of comparing
+// them. It bounds what a document never painted keeps too.
+export const MAX_RESTYLED = 256;

@@ -15,10 +15,16 @@
  */
 import type {CanvasTextRun} from "./canvas.ts";
 import {CellGrid, CellPainter, type CellStyle} from "./cells.ts";
-import {getBoxModel, getComputedValue, toCellLength} from "./cssom.ts";
+import {
+	getBoxModel,
+	getComputedValue,
+	readCellLength,
+	toCellLength,
+} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {
 	type Bitmap,
+	drawBitmap,
 	getNaturalHeight,
 	getNaturalWidth,
 	getReplacedContent,
@@ -26,9 +32,7 @@ import {
 	type GridImage,
 	isReplacedElement,
 	MAX_IMAGE_PIXELS,
-	noteDrawn,
 	type ReplacedContent,
-	sampleBitmap,
 } from "./images.ts";
 import {
 	type KittyImages,
@@ -36,7 +40,7 @@ import {
 	MAX_PLACEHOLDER_CELLS,
 	placeKittyImage,
 } from "./kitty.ts";
-import type {ClusterWidths} from "./text.ts";
+import {type ClusterWidths, getGraphemes} from "./text.ts";
 import {getClusterWidths} from "./tree.ts";
 import {getCellSize, getImageCellSize} from "./units.ts";
 
@@ -78,7 +82,7 @@ export function getNaturalSize(
 			width:
 				Math.max(
 					1,
-					textWidth(content.text, getClusterWidths(element as unknown as Node)),
+					getClusterWidths(element as unknown as Node).measure(content.text),
 				) + 2,
 			height: 3,
 		};
@@ -133,14 +137,6 @@ function getPixelCellSize(element: Element): {width: number; height: number} {
 	return element.localName === "canvas" || element.localName === "embed"
 		? getCellSize(element as unknown as Node)
 		: getImageCellSize(element as unknown as Node);
-}
-
-function textWidth(text: string, clusterWidths: ClusterWidths): number {
-	let width = 0;
-	for (const char of text) {
-		width += Math.max(0, clusterWidths.measure(char));
-	}
-	return width;
 }
 
 // A length or a percentage of `base`, in cells, or undefined for auto,
@@ -322,48 +318,18 @@ interface Placement {
 	height: number;
 }
 
-// object-position: two keywords, lengths or percentages, center by default.
-function readObjectPosition(element: Element): [string, string] {
-	const value = getComputedValue(element, "object-position").toLowerCase();
-	const parts = CSSValues.splitComponents(value || "50% 50%");
-	let x = "50%";
-	let y = "50%";
-	const vertical = new Set(["top", "bottom"]);
-	const horizontal = new Set(["left", "right"]);
-	if (parts.length === 1) {
-		if (vertical.has(parts[0])) {
-			y = parts[0];
-		} else {
-			x = parts[0];
-		}
-	} else if (vertical.has(parts[0]) || horizontal.has(parts[1])) {
-		y = parts[0];
-		x = parts[1];
-	} else {
-		x = parts[0];
-		y = parts[1];
-	}
-	return [x, y];
-}
-
-function positionOffset(value: string, free: number, unit: number): number {
-	switch (value) {
-		case "left":
-		case "top":
-			return 0;
-		case "right":
-		case "bottom":
-			return free;
-		case "center":
-			return free / 2;
-	}
-	const parsed = CSSValues.parseSignedUnitValue(value);
-	if (parsed === null) {
-		return free / 2;
-	}
-	return typeof parsed === "number"
-		? parsed * unit
-		: CSSValues.resolvePercentage(parsed, free);
+// One axis of an object-position as an offset in cells, `free` cells
+// being left over beside the image.
+function placeAlong(
+	element: Element,
+	offset: string,
+	vertical: boolean,
+	free: number,
+): number {
+	const length = readCellLength(element, offset, vertical) ?? {percentage: 50};
+	return typeof length === "number"
+		? length
+		: CSSValues.resolvePercentage(length, free);
 }
 
 // Where object-fit and object-position put an image of `natural` cells
@@ -392,10 +358,14 @@ function placeImage(
 			: fit === "scale-down" ? Math.min(1, contain) : 1;
 	const width = imageWidth * scale;
 	const height = imageHeight * scale;
-	const [px, py] = readObjectPosition(element);
+	const [x, y] =
+		CSSValues.getPositionOffsets(
+			getComputedValue(element, "object-position"),
+		) ??
+		["50%", "50%"];
 	return {
-		x: positionOffset(px, boxWidth - width, 1),
-		y: positionOffset(py, boxHeight - height, 2),
+		x: placeAlong(element, x, false, boxWidth - width),
+		y: 2 * placeAlong(element, y, true, (boxHeight - height) / 2),
 		width,
 		height,
 	};
@@ -421,7 +391,7 @@ function getPlacement(
 	rows: number,
 ): {place: Placement; smooth: boolean} {
 	const {bitmap, density = 1} = content;
-	const cell = getImageCellSize(element as unknown as Node);
+	const cell = getPixelCellSize(element);
 	const place = placeImage(
 		element,
 		cols,
@@ -503,28 +473,14 @@ function drawPlaced(
 	if (right <= left || bottom <= top || placedWidth <= 0 || placedHeight <= 0) {
 		return pixels;
 	}
-	noteDrawn(bitmap, placedWidth, placedHeight);
-	const scaleX = getNaturalWidth(bitmap) / placedWidth;
-	const scaleY = getNaturalHeight(bitmap) / placedHeight;
-	const sampled = sampleBitmap(
+	drawBitmap(
+		pixels,
+		width,
 		bitmap,
-		right - left,
-		bottom - top,
-		{
-			x: (left - x) * scaleX,
-			y: (top - y) * scaleY,
-			width: (right - left) * scaleX,
-			height: (bottom - top) * scaleY,
-		},
+		{x, y, width: placedWidth, height: placedHeight},
+		{left, top, right, bottom},
 		smooth,
 	);
-	const rowBytes = (right - left) * 4;
-	for (let row = top; row < bottom; row++) {
-		pixels.set(
-			sampled.subarray((row - top) * rowBytes, (row - top + 1) * rowBytes),
-			(row * width + left) * 4,
-		);
-	}
 	return pixels;
 }
 
@@ -918,7 +874,7 @@ function fitText(
 	width: number,
 	clusterWidths: ClusterWidths,
 ): string {
-	if (textWidth(text, clusterWidths) <= width) {
+	if (clusterWidths.measure(text) <= width) {
 		return text;
 	}
 	if (width <= 0) {
@@ -926,12 +882,12 @@ function fitText(
 	}
 	let out = "";
 	let used = 0;
-	for (const char of text) {
-		const columns = Math.max(0, clusterWidths.measure(char));
+	for (const grapheme of getGraphemes(text)) {
+		const columns = clusterWidths.measure(grapheme);
 		if (used + columns > width - 1) {
 			break;
 		}
-		out += char;
+		out += grapheme;
 		used += columns;
 	}
 	return out + "…";
@@ -949,7 +905,7 @@ function paintTextRuns(
 	rows: number,
 	ctx: CellPainter,
 ): void {
-	const cell = getImageCellSize(element as unknown as Node);
+	const cell = getPixelCellSize(element);
 	const place = placeImage(
 		element,
 		cols,
@@ -963,7 +919,7 @@ function paintTextRuns(
 		if (run.color.a < 0.5) {
 			continue;
 		}
-		const width = textWidth(run.text, ctx.grid.clusterWidths);
+		const width = ctx.grid.clusterWidths.measure(run.text);
 		const anchorCol = place.x + run.x * perCol;
 		// Text sits above an alphabetic, ideographic or bottom baseline, so
 		// a baseline on a row's top edge puts the text in the row above.

@@ -40,10 +40,6 @@ export interface CellStyle {
 	invisible?: boolean;
 }
 
-interface TextMetrics {
-	width: number;
-}
-
 // The channels and COLOR_SET, which tells black from no color.
 const COLOR_MASK = 0x1ffffff;
 
@@ -376,9 +372,6 @@ function getBorderChar(borderEncoding: number): string {
 	if (hasLeft) {
 		dominantStyle = Math.max(dominantStyle, getEdgeStyle(leftEdge));
 	}
-	if (dominantStyle <= 0) {
-		dominantStyle = -Infinity;
-	}
 	const hasRounded =
 		(hasTop && getEdgeRounded(topEdge)) ||
 		(hasRight && getEdgeRounded(rightEdge)) ||
@@ -444,14 +437,9 @@ function getBorderChar(borderEncoding: number): string {
 		return hasRounded ? (ROUNDED_CORNERS[corner] ?? corner) : corner;
 	}
 
-	if (hasLeft || hasRight) {
-		return charSet.horizontal; // ─
-	}
-	if (hasTop || hasBottom) {
-		return charSet.vertical; // │
-	}
-
-	return " ";
+	return hasLeft || hasRight
+		? charSet.horizontal // ─
+		: charSet.vertical; // │
 }
 
 // Which neighbour to look at for each edge of a cell, rows and columns
@@ -1009,17 +997,6 @@ export class CellPainter {
 		this.cols = grid.cols;
 		this.rowOffset = rowOffset;
 		this.columnOffset = columnOffset;
-	}
-
-	measureText(text: string): TextMetrics {
-		if (PRINTABLE_ASCII.test(text)) {
-			return {width: text.length};
-		}
-		let width = 0;
-		for (const grapheme of getGraphemes(text)) {
-			width += this.grid.clusterWidths.measure(grapheme);
-		}
-		return {width};
 	}
 
 	/**

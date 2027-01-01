@@ -12,11 +12,10 @@ import {getComputedValue, readCellLength} from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {
 	type Bitmap,
+	drawBitmap,
 	getNaturalHeight,
 	getNaturalWidth,
 	getSampleSource,
-	noteDrawn,
-	sampleBitmap,
 } from "./images.ts";
 import {MAX_KITTY_PIXELS, placeKittyImage} from "./kitty.ts";
 import {getBitmapToken} from "./replaced.ts";
@@ -233,8 +232,6 @@ function drawCopies(
 	height: number,
 ): Uint8ClampedArray {
 	const pixels = new Uint8ClampedArray(width * height * 4);
-	const naturalWidth = getNaturalWidth(bitmap);
-	const naturalHeight = getNaturalHeight(bitmap);
 	// A copy cut the same way as one before it has the same pixels.
 	const sampled = new Map<string, Uint8ClampedArray>();
 	for (const [y, yEnd] of down) {
@@ -246,27 +243,15 @@ function drawCopies(
 			if (right <= left || bottom <= top) {
 				continue;
 			}
-			const scaleX = naturalWidth / (xEnd - x);
-			const scaleY = naturalHeight / (yEnd - y);
-			const key = `${left - x},${top - y},${right - left},${bottom - top}`;
-			let copy = sampled.get(key);
-			if (copy === undefined) {
-				noteDrawn(bitmap, xEnd - x, yEnd - y);
-				copy = sampleBitmap(bitmap, right - left, bottom - top, {
-					x: (left - x) * scaleX,
-					y: (top - y) * scaleY,
-					width: (right - left) * scaleX,
-					height: (bottom - top) * scaleY,
-				});
-				sampled.set(key, copy);
-			}
-			const rowBytes = (right - left) * 4;
-			for (let row = top; row < bottom; row++) {
-				pixels.set(
-					copy.subarray((row - top) * rowBytes, (row - top + 1) * rowBytes),
-					(row * width + left) * 4,
-				);
-			}
+			drawBitmap(
+				pixels,
+				width,
+				bitmap,
+				{x, y, width: xEnd - x, height: yEnd - y},
+				{left, top, right, bottom},
+				true,
+				sampled,
+			);
 		}
 	}
 	return pixels;

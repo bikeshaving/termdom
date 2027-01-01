@@ -4,6 +4,7 @@
  * a page encodes one.
  */
 
+import {fromBase64} from "./base64.ts";
 import {
 	type Bitmap,
 	checkImageSize,
@@ -384,27 +385,6 @@ function crc32(bytes: Uint8Array, start: number, end: number): number {
 		crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
 	}
 	return (crc ^ 0xffffffff) >>> 0;
-}
-
-/** `bytes` in base64. */
-export function toBase64(bytes: Uint8Array | Uint8ClampedArray): string {
-	const view = new Uint8Array(
-		bytes.buffer,
-		bytes.byteOffset,
-		bytes.byteLength,
-	) as Uint8Array &
-		{toBase64?: () => string};
-	if (typeof view.toBase64 === "function") {
-		return view.toBase64();
-	}
-	let out = "";
-	// btoa takes a binary string, built a slice at a time so no call
-	// spreads more arguments than a stack holds. A slice a multiple of
-	// three bytes long encodes with no padding, so the pieces join.
-	for (let at = 0; at < bytes.length; at += 0x6000) {
-		out += btoa(String.fromCharCode(...bytes.subarray(at, at + 0x6000)));
-	}
-	return out;
 }
 
 /**
@@ -1947,10 +1927,6 @@ function readUint24LE(data: Uint8Array, at: number): number {
 
 function readUint32LE(data: Uint8Array, at: number): number {
 	return (readUint24LE(data, at) | (data[at + 3] << 24)) >>> 0;
-}
-
-function fromBase64(text: string): Uint8Array {
-	return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 }
 
 function numbers(text: string): number[] {

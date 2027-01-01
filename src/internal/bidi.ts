@@ -207,6 +207,23 @@ interface IsolatingRunSequence {
 	eos: number;
 }
 
+// The type of the nearest character before or after `at` in a sequence that
+// isn't a boundary neutral, or 0 for none.
+function findType(
+	types: Uint32Array,
+	indices: number[],
+	at: number,
+	step: -1 | 1,
+): number {
+	for (let i = at + step; i >= 0 && i < indices.length; i += step) {
+		const type = types[indices[i]];
+		if (!(type & BN_LIKE)) {
+			return type;
+		}
+	}
+	return 0;
+}
+
 /**
  * Resolve embedding levels for a string. `direction` forces the paragraph
  * direction; omitted or "auto", P2 and P3 infer it from the first strong
@@ -504,13 +521,7 @@ export function getEmbeddingLevels(
 				for (let si = 0; si < indices.length; si++) {
 					const i = indices[si];
 					if (types[i] & NSM) {
-						let previous = sos;
-						for (let sj = si - 1; sj >= 0; sj--) {
-							if (!(types[indices[sj]] & BN_LIKE)) {
-								previous = types[indices[sj]];
-								break;
-							}
-						}
+						const previous = findType(types, indices, si, -1) || sos;
 						changeType(i, previous & (ISOLATE_INIT | PDI) ? ON : previous);
 					}
 				}
@@ -548,20 +559,8 @@ export function getEmbeddingLevels(
 				for (let si = 1; si < indices.length - 1; si++) {
 					const i = indices[si];
 					if (types[i] & (ES | CS)) {
-						let previous = 0;
-						let next = 0;
-						for (let sj = si - 1; sj >= 0; sj--) {
-							previous = types[indices[sj]];
-							if (!(previous & BN_LIKE)) {
-								break;
-							}
-						}
-						for (let sj = si + 1; sj < indices.length; sj++) {
-							next = types[indices[sj]];
-							if (!(next & BN_LIKE)) {
-								break;
-							}
-						}
+						const previous = findType(types, indices, si, -1);
+						const next = findType(types, indices, si, 1);
 						if (
 							previous === next &&
 							(types[i] === ES ? previous === EN : previous & (EN | AN))

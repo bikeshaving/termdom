@@ -8,6 +8,7 @@ import {
 	HTML_TAG_INTERFACES,
 	WINDOW_EVENT_HANDLERS,
 } from "../generated/htmlidl.ts";
+import {toBase64} from "./base64.ts";
 import {
 	CanvasCellGridContext,
 	CanvasRenderingContext2D,
@@ -7356,9 +7357,10 @@ function getFocusDelegate(element: Element): Element | null {
 
 // A tabindex attribute makes any element focusable, whatever its value. A
 // negative value only removes the element from sequential navigation. Without
-// the attribute, contenteditable elements and those with a default tabindex
-// of 0 are focusable. A disabled control never is.
-function isFocusableArea(element: Element): boolean {
+// the attribute, links, contenteditable elements and controls are focusable. A
+// disabled control never is.
+export function isFocusableArea(node: globalThis.Element): boolean {
+	const element = node as Element;
 	if (isActuallyDisabled(element)) {
 		return false;
 	}
@@ -7368,7 +7370,19 @@ function isFocusableArea(element: Element): boolean {
 	if (hasAttributeByName(element, "tabindex")) {
 		return true;
 	}
-	return isEditingHost(element) || getDefaultTabIndex(element) >= 0;
+	if (isEditingHost(element)) {
+		return true;
+	}
+	switch (getHTMLLocalName(element)) {
+		// Their default tabIndex is 0 whether or not they can take the focus.
+		case "a":
+		case "area":
+			return hasAttributeByName(element, "href");
+		case "object":
+			return false;
+		default:
+			return getDefaultTabIndex(element) >= 0;
+	}
 }
 
 // Whether an element's own contenteditable makes it editable.
@@ -10363,7 +10377,7 @@ export class HTMLCanvasElement extends HTMLElement {
 		if (bitmap.width === 0 || bitmap.height === 0) {
 			return "data:,";
 		}
-		return `data:image/png;base64,${loadImageCodecs().toBase64(loadImageCodecs().encodePNG(bitmap))}`;
+		return `data:image/png;base64,${toBase64(loadImageCodecs().encodePNG(bitmap))}`;
 	}
 
 	transferControlToOffscreen(): globalThis.OffscreenCanvas {
@@ -30059,7 +30073,7 @@ function dropUnfocusableFocus(document: Document): void {
 }
 
 // Whether the element or a flat-tree ancestor is inert or display: none.
-function isHiddenFromFocus(element: globalThis.Element): boolean {
+export function isHiddenFromFocus(element: globalThis.Element): boolean {
 	for (
 		let node: globalThis.Element | null = element;
 		node !== null;
