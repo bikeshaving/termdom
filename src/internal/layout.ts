@@ -4250,8 +4250,10 @@ function invalidateNode(
 
 	if (isInlineLevel(node)) {
 		invalidateInlineRun(layout, node, dirtied);
-		// The blocks that split it have boxes of their own.
-		if (layout.boxes.get(node)?.broken) {
+		// The blocks that split it, or that an inline-block lays out, have boxes
+		// of their own.
+		const box = layout.boxes.get(node);
+		if (box?.broken || box?.independentFormattingContext) {
 			invalidateNodeChildren(layout, node as Element, dirtied);
 		}
 	} else if (getNodeType(node) === node.ELEMENT_NODE) {
