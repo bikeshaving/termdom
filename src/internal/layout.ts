@@ -11747,7 +11747,7 @@ function applyRestyles(layout: Layout): void {
 		layout.restyled.clear();
 		for (let index = 0; index < restyled.length; index++) {
 			const element = restyled[index];
-			if (!isRendered(layout, element) || isBuiltWithParent(layout, element)) {
+			if (isBuiltWithParent(layout, element) || !isRendered(layout, element)) {
 				continue;
 			}
 			// The body's used overflow follows the root's, which decides
