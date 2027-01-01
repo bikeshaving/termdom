@@ -930,3 +930,20 @@ for (const [name, box, inner] of [
 		dom.dispose();
 	});
 }
+
+test("a fixed box in a transformed one passes a positioned box between", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 10});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html:
+			"<div style='transform: translateX(2ch); padding: 1lh 2ch'>" +
+			"<section style='position: relative; padding-top: 2lh'>row" +
+			"<i style='position: fixed; top: 1lh; left: 0'>@</i></section></div>",
+	});
+	await dom.attach();
+	await nextFrame(dom);
+	const outer = dom.document.querySelector("div")!.getBoundingClientRect();
+	const {x, y} = dom.document.querySelector("i")!.getBoundingClientRect();
+	expect([x, y]).toEqual([outer.x, outer.y + 1]);
+	dom.dispose();
+});
