@@ -97,3 +97,15 @@ test("a <br> takes no padding of its own", () => {
 	expect(span.getBoundingClientRect().width).toBe(0);
 	dom.dispose();
 });
+
+test("a tab stops after the whole box before it", () => {
+	const pre = (box: string): string =>
+		`<pre style="margin: 0; tab-size: 8">${box}&#9;X</pre>`;
+	expect(
+		render(
+			pre("<i style=\"display: inline-block; width: 5ch\">a</i>") +
+				pre("<i style=\"display: inline-block; width: 9ch\">a</i>") +
+				pre("<span style=\"padding-left: 5ch\">a</span>"),
+		),
+	).toEqual(["a       X", "a               X", "     a  X"]);
+});
