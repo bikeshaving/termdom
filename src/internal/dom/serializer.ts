@@ -10,6 +10,7 @@ import type {
 	ProcessingInstruction,
 	ShadowRoot,
 } from "../dom.ts";
+import {isScriptedDocument} from "../hints.ts";
 import {_, getObject} from "../slots.ts";
 import {
 	CDATA_SECTION_NODE,
@@ -59,7 +60,6 @@ const RAW_TEXT_PARENTS = new Set([
 	"noembed",
 	"noframes",
 	"plaintext",
-	"noscript",
 ]);
 
 function escapeText(value: string): string {
@@ -165,6 +165,21 @@ function serializeShadowRoot(
 	return html;
 }
 
+// A <noscript> parses as raw text only in a document with scripting, so
+// anywhere else its text has to be escaped.
+function holdsRawText(node: Node): boolean {
+	if (
+		getNodeType(node) !== ELEMENT_NODE ||
+		_((node as Element)).namespace !== HTML_NAMESPACE
+	) {
+		return false;
+	}
+	const {localName, document} = _((node as Element));
+	return RAW_TEXT_PARENTS.has(localName) ||
+		(localName === "noscript" &&
+			isScriptedDocument(document as unknown as globalThis.Document));
+}
+
 export function serializeNode(
 	node: Node,
 	serializableShadowRoots: boolean,
@@ -210,12 +225,7 @@ export function serializeNode(
 		}
 		case TEXT_NODE: {
 			const parent = getObject(nodeSlots.parent);
-			if (
-				parent !== null &&
-				getNodeType(parent) === ELEMENT_NODE &&
-				_((parent as Element)).namespace === HTML_NAMESPACE &&
-				RAW_TEXT_PARENTS.has(_((parent as Element)).localName)
-			) {
+			if (parent !== null && holdsRawText(parent)) {
 				return _((node as CharacterData)).data;
 			}
 			return escapeText(_((node as CharacterData)).data);

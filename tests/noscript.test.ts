@@ -77,3 +77,22 @@ test("without scripting, a page's display shows a noscript", () => {
 	});
 	expect(render(dom)).toContain("please enable scripts");
 });
+
+test("a noscript's text is escaped where it would parse as markup", () => {
+	const markup = "<noscript>&lt;img src=x onerror=alert(1)&gt;</noscript>";
+	const off = new TermDOM({html: PAGE});
+	off.document.body.innerHTML = markup;
+	expect(off.document.body.innerHTML).toBe(markup);
+
+	// A scripted page's own noscript is raw text, and its DOMParser documents
+	// have no scripting.
+	const on = new TermDOM({html: PAGE, scripting: "enabled"});
+	on.document.body.innerHTML = "<noscript><b>a</b></noscript>";
+	expect(on.document.body.innerHTML).toBe("<noscript><b>a</b></noscript>");
+	const window = on.window as unknown as typeof globalThis;
+	const parsed = new window.DOMParser().parseFromString(
+		`<body>${markup}`,
+		"text/html",
+	);
+	expect(parsed.body.innerHTML).toBe(markup);
+});
