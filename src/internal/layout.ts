@@ -4385,6 +4385,11 @@ function invalidateEnclosingMeasure(
 		ancestor = getBoxParentElement(ancestor)
 	) {
 		entry = getBoxEntry(layout, ancestor);
+		// A block lays its own content out, though an inline further up may
+		// hold the block.
+		if (entry === null && layout.nodeMap.has(ancestor)) {
+			break;
+		}
 	}
 	if (entry?.kind === "anonymous") {
 		if (entry.layoutNode) {
