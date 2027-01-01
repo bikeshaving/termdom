@@ -1369,27 +1369,15 @@ function matchNames(compound: CompiledCompound, element: Element): boolean {
 		const value = before === undefined
 			? getAttributeValue(element, "id")
 			: before;
-		if (
-			value !== ids[index] &&
-			(value === null ||
-				!isInQuirksMode(element) ||
-				toASCIILowercase(value) !== toASCIILowercase(ids[index]))
-		) {
+		if (!isSameId(element, value, ids[index])) {
 			return false;
 		}
 	}
-	if (classes.length === 0) {
-		return true;
-	}
-	const tokens = getClassTokens(element);
 	for (let index = 0; index < classes.length; index++) {
 		if (import.meta.litest) {
 			noteTestRead(element, `.${classes[index]}`);
 		}
-		if (
-			!tokens.has(classes[index]) &&
-			!(isInQuirksMode(element) && hasFoldedToken(tokens, classes[index]))
-		) {
+		if (!hasClass(element, classes[index])) {
 			return false;
 		}
 	}
@@ -1407,6 +1395,26 @@ function matchType(compound: CompiledCompound, element: Element): boolean {
 			getNamespace(element) === HTML_NAMESPACE &&
 			isHTMLNode(element) &&
 			toASCIILowercase(elementLocal) === compound.tag);
+}
+
+/** Whether the element has the class, in any case on a quirks-mode page. */
+export function hasClass(element: Element, name: string): boolean {
+	const tokens = getClassTokens(element);
+	return tokens.has(name) ||
+		(isInQuirksMode(element) && hasFoldedToken(tokens, name));
+}
+
+/** Whether the element has the id, in any case on a quirks-mode page. */
+export function hasId(element: Element, id: string): boolean {
+	return isSameId(element, getAttributeValue(element, "id"), id);
+}
+
+function isSameId(element: Element, value: string | null, id: string): boolean {
+	return value === id || (
+		value !== null &&
+		isInQuirksMode(element) &&
+		toASCIILowercase(value) === toASCIILowercase(id)
+	);
 }
 
 function hasFoldedToken(tokens: Iterable<string>, name: string): boolean {

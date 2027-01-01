@@ -263,3 +263,22 @@ test("a class that gives an item a wider marker widens the list's gutter", async
 	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("  • A");
 	dom.dispose();
 });
+
+test("the root element and what a fragment holds are list items without a list", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 5});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html:
+			"<!doctype html><style>html { display: list-item; " +
+			"list-style: decimal inside; }</style><p>hello</p>",
+	});
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("hello");
+	const {document, window} = dom;
+	const fragment = document.createDocumentFragment();
+	const item = document.createElement("li");
+	item.style.listStyleType = "decimal";
+	fragment.append(item);
+	expect(window.getComputedStyle(item, "::marker").content).toBe("");
+	dom.dispose();
+});

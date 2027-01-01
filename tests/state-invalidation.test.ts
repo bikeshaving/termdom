@@ -660,3 +660,46 @@ test("a form that leaves and returns still follows its controls", async () => {
 	expect(window.getComputedStyle(form).order).toBe("0");
 	dom.dispose();
 });
+
+const STATE_RULES: Array<[string, string, string]> = [
+	[
+		"a class in another case on a quirks-mode page",
+		"",
+		".FOO:checked { order: 7; }",
+	],
+	[
+		"an id in another case on a quirks-mode page",
+		"",
+		"#T:checked { order: 7; }",
+	],
+	[
+		"the root of an @scope",
+		"<!doctype html>",
+		"@scope (.foo:checked) { :scope { order: 7; } }",
+	],
+	[
+		"the limit of an @scope",
+		"<!doctype html>",
+		"@scope (body) to (.foo:not(:checked)) { .foo { order: 7; } }",
+	],
+];
+for (const [name, doctype, css] of STATE_RULES) {
+	test(`a state restyles what it is tested on with ${name}`, async () => {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 40, rows: 8}).transport,
+			html:
+				`${doctype}<style>${css}</style>` +
+				"<input type=checkbox id=t class=foo>",
+		});
+		await nextFrame(dom);
+		const {document, window} = dom;
+		const box = document.getElementById("t") as HTMLInputElement;
+		const order = (): string => window.getComputedStyle(box).order;
+		expect(order()).toBe("0");
+		box.checked = true;
+		expect(order()).toBe("7");
+		box.checked = false;
+		expect(order()).toBe("0");
+		dom.dispose();
+	});
+}

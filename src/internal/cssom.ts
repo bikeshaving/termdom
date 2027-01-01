@@ -117,6 +117,8 @@ import {
 	getSiblingPlaces,
 	HAS_COMBINATOR,
 	HAS_SIBLING,
+	hasClass,
+	hasId,
 	isBlankButton,
 	isSiblingCombinator,
 	matchesCompiled,
@@ -1346,7 +1348,10 @@ function getDefaultMarkerContent(hostElement: Element): string | null {
 
 function getDefaultMarker(hostElement: Element): string | null {
 	const listParent = getParentNode(hostElement as unknown as DOMNode);
-	if (listParent === null) {
+	if (
+		listParent === null ||
+		(getNodeType(listParent) !== ELEMENT_NODE && !isShadowRoot(listParent))
+	) {
 		return null;
 	}
 	const marker = getListMarker(
@@ -6107,6 +6112,9 @@ export class Cascade {
 	// After a few such changes it sets countersStale instead, and everything is
 	// counted again. Only elements whose text then differs are restyled.
 	counterUsers: Map<Element, Map<string, CounterRead>>;
+
+	// The parents of elements with an inside marker, now or before.
+	markerParents: WeakSet<object> | null;
 	staleCounterUsers: Set<Element>;
 	// The counter names a full recount can change, or null for every name.
 	staleCounterNames: Set<string> | null;
@@ -6315,6 +6323,7 @@ export class Cascade {
 		this.pseudoRulesByType = new Map<string, ParsedCSSRule[]>();
 		this.treePseudoRules = null;
 		this.counterUsers = new Map();
+		this.markerParents = null;
 		this.staleCounterUsers = new Set();
 		this.staleCounterNames = new Set();
 		this.countsForgotten = 0;
@@ -14725,8 +14734,11 @@ function invalidateEnclosingList(
 // Updates the numbers of the items whose markers are inside, which are text.
 // Outside markers are read when they are painted.
 function renumberMarkers(cascade: Cascade, parent: ListParent | null): void {
+	if (parent === null || !cascade.markerParents?.has(parent)) {
+		return;
+	}
 	for (
-		let item = parent?.firstElementChild ?? null;
+		let item = parent.firstElementChild;
 		item !== null;
 		item = item.nextElementSibling
 	) {
@@ -15522,8 +15534,8 @@ function hasRequiredKeys(element: Element, keys: ElementKeys): boolean {
 	return (
 		(keys.host !== true || getShadowRoot(element) !== null) &&
 		(keys.tag === null || keys.tag === getLocalName(element)) &&
-		keys.classes.every((name) => getClassTokens(element).has(name)) &&
-		keys.ids.every((id) => element.id === id) &&
+		keys.classes.every((name) => hasClass(element as DOMElement, name)) &&
+		keys.ids.every((id) => hasId(element as DOMElement, id)) &&
 		keys.attributes.every((name) => hasAttributeByName(element, name))
 	);
 }
@@ -15643,6 +15655,24 @@ function fileSiblingReads(
 	}
 }
 
+// Records the states a selector of @scope tests, any of which can restyle the
+// element, what is under it and what follows it.
+function fileScopeStates(cascade: Cascade, complex: CompiledComplex): void {
+	const {ownPseudoClasses, descendantPseudoClasses, siblingPseudoClasses} =
+		cascade.summary;
+	const besideOthers = complex.combinators.some(isSiblingCombinator);
+	const anchor: StateAnchor = {anyElement: true, ways: []};
+	for (let at = 0; at < complex.compounds.length; at++) {
+		for (const name of getCompoundRead(complex, at).tested) {
+			addStateAnchor(ownPseudoClasses, name, anchor);
+			addStateAnchor(descendantPseudoClasses, name, anchor);
+			if (besideOthers) {
+				addStateAnchor(siblingPseudoClasses, name, anchor);
+			}
+		}
+	}
+}
+
 // Records what the selectors of @scope depend on. When an element starts or
 // stops being a scoping root or limit, what the rule matches under it
 // changes.
@@ -15656,6 +15686,7 @@ function fileScopeReads(
 			for (const complex of selector) {
 				fileHasRules(getScopeRules(cascade, scope), complex);
 				fileReachingSelector(cascade, complex);
+				fileScopeStates(cascade, complex);
 				if (complex.compounds.some((_compound, at) =>
 					readsSiblings(complex, at, getCompoundRead(complex, at)))) {
 					const index = getOrCreateSiblingRuleIndex(cascade, scope);
@@ -18777,6 +18808,11 @@ function attachPseudoElementToElementForType(
 			removePseudoElement(cascade, element, pseudoType);
 		}
 		return;
+	}
+	if (pseudoType === "::marker") {
+		(cascade.markerParents ??= new WeakSet()).add(
+			getParentNode(element as unknown as DOMNode)!,
+		);
 	}
 	if (existing) {
 		const text = existing.firstChild as Text;
