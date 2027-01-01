@@ -30,17 +30,15 @@ import {writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 
-const UNICODE_VERSION = "17.0.0";
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BASE = `https://www.unicode.org/Public/${UNICODE_VERSION}/ucd`;
+import {
+	fetchUCD,
+	getRows,
+	parseCodeRange,
+	splitString,
+	UNICODE_VERSION,
+} from "./ucd.ts";
 
-async function fetchUCD(path: string): Promise<string> {
-	const response = await fetch(`${BASE}/${path}`);
-	if (!response.ok) {
-		throw new Error(`${BASE}/${path}: ${response.status}`);
-	}
-	return response.text();
-}
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const CLASSES = [
 	"L",
@@ -76,22 +74,6 @@ const LONG_NAMES: Record<string, string> = {
 	Boundary_Neutral: "BN",
 };
 
-function lines(text: string): string[][] {
-	const out: string[][] = [];
-	for (const line of text.split("\n")) {
-		const body = line.split("#")[0].trim();
-		if (body) {
-			out.push(body.split(";").map((part) => part.trim()));
-		}
-	}
-	return out;
-}
-
-function codeRange(codes: string): [number, number] {
-	const [start, end] = codes.split("..");
-	return [parseInt(start, 16), parseInt(end ?? start, 16)];
-}
-
 const derived = await fetchUCD("extracted/DerivedBidiClass.txt");
 const mirroring = await fetchUCD("BidiMirroring.txt");
 const brackets = await fetchUCD("BidiBrackets.txt");
@@ -103,15 +85,15 @@ for (const match of derived.matchAll(/^# @missing: ([0-9A-F.]+); (\w+)$/gm)) {
 	if (name === undefined) {
 		throw new Error(`unknown default ${match[2]}`);
 	}
-	const [start, end] = codeRange(match[1]);
+	const [start, end] = parseCodeRange(match[1]);
 	classes.fill(CLASSES.indexOf(name), start, end + 1);
 }
-for (const [codes, name] of lines(derived)) {
+for (const [codes, name] of getRows(derived)) {
 	const index = CLASSES.indexOf(name);
 	if (index === -1) {
 		throw new Error(`unknown class ${name}`);
 	}
-	const [start, end] = codeRange(codes);
+	const [start, end] = parseCodeRange(codes);
 	classes.fill(index, start, end + 1);
 }
 
@@ -129,7 +111,7 @@ for (let start = 0; start < classes.length;) {
 
 const mirrors: string[] = [];
 let previous = 0;
-for (const [code, mirror] of lines(mirroring)) {
+for (const [code, mirror] of getRows(mirroring)) {
 	const from = parseInt(code, 16);
 	const to = parseInt(mirror, 16);
 	mirrors.push(`${(from - previous).toString(36)}:${(to - from).toString(36)}`);
@@ -137,14 +119,14 @@ for (const [code, mirror] of lines(mirroring)) {
 }
 
 const decomposition = new Map<number, number>();
-for (const fields of lines(unicodeData)) {
+for (const fields of getRows(unicodeData)) {
 	if (/^[0-9A-F]+$/.test(fields[5])) {
 		decomposition.set(parseInt(fields[0], 16), parseInt(fields[5], 16));
 	}
 }
 const canonical = (code: number) => decomposition.get(code) ?? code;
 
-const bracketRows = lines(brackets).map(([code, pair, type]) => ({
+const bracketRows = getRows(brackets).map(([code, pair, type]) => ({
 	code: parseInt(code, 16),
 	pair: parseInt(pair, 16),
 	open: type === "o",
@@ -157,14 +139,6 @@ for (const {code, pair, open} of bracketRows) {
 		`${(code - previous).toString(36)}${open ? ">" : "<"}${(id - code).toString(36)}`,
 	);
 	previous = code;
-}
-
-function chunk(text: string, width = 72): string {
-	const parts: string[] = [];
-	for (let i = 0; i < text.length; i += width) {
-		parts.push(JSON.stringify(text.slice(i, i + width)));
-	}
-	return parts.join(" +\n\t");
 }
 
 const target = join(ROOT, "src/generated/biditables.ts");
@@ -180,15 +154,15 @@ export const BIDI_CLASSES = ${JSON.stringify(CLASSES.join(" "))};
 
 /** Bidi_Class of U+0000 through U+10FFFF, as runs. */
 export const BIDI_CLASS_RUNS =
-	${chunk(runs.join(""))};
+	${splitString(runs.join(""))};
 
 /** Bidi_Mirroring_Glyph. */
 export const BIDI_MIRRORS =
-	${chunk(mirrors.join(","))};
+	${splitString(mirrors.join(","))};
 
 /** Bidi_Paired_Bracket and Bidi_Paired_Bracket_Type. */
 export const BIDI_BRACKETS =
-	${chunk(bracketEntries.join(","))};
+	${splitString(bracketEntries.join(","))};
 `;
 writeFileSync(target, output);
 execFileSync("npx", ["eslint", "--fix", target], {stdio: "inherit"});

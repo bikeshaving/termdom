@@ -2279,20 +2279,7 @@ export const CSS_NAMED_COLORS: Readonly<Record<string, number>> = {
 	yellow: 0xffff00,
 	yellowgreen: 0x9acd32,
 };
-
-/** The `<line-style>` keywords. */
-export const CSS_LINE_STYLES: readonly string[] = [
-	"none",
-	"hidden",
-	"dotted",
-	"dashed",
-	"solid",
-	"double",
-	"groove",
-	"ridge",
-	"inset",
-	"outset",
-];
+Object.setPrototypeOf(CSS_NAMED_COLORS, null);
 
 /** The easing function keywords, which name a function without arguments. */
 export const CSS_EASING_KEYWORDS: readonly string[] = [

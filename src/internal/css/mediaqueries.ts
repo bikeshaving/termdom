@@ -2,6 +2,12 @@
  * Evaluates media queries against the terminal's size, colors and
  * preferences.
  */
+import {
+	evaluateMath,
+	type LengthContext,
+	readMath,
+	reduceMath,
+} from "../cssmath.ts";
 import type {Cascade} from "../cssom.ts";
 import * as CSSTree from "../csstree.ts";
 import * as CSSValues from "../cssvalues.ts";
@@ -254,34 +260,15 @@ const MEDIA_DISCRETE_FEATURES: Record<
 };
 Object.setPrototypeOf(MEDIA_DISCRETE_FEATURES, null);
 
-// `em` and `rem` in a media query are the initial font size, one cell
-// tall.
-function getMediaLength(
+// What a media query's lengths are measured from. `em` and `rem` are the
+// initial font size, one cell tall.
+function getMediaLengthContext(
 	cascade: Cascade,
-	node: CSSTree.ValueNode,
 	vertical: boolean,
-): number | null {
-	if (node.type === "Number") {
-		return parseFloat(node.value ?? "") === 0 ? 0 : null;
-	}
-	if (node.type !== "Dimension" && node.type !== "Function") {
-		return null;
-	}
-	return resolveMediaLength(
-		cascade,
-		CSSTree.generate(node as unknown as CSSTree.CSSTreeNode),
-		vertical,
-	);
-}
-
-export function resolveMediaLength(
-	cascade: Cascade,
-	value: string,
-	vertical: boolean,
-): number | null {
+): LengthContext {
 	const window = cascade.window;
 	const cell = getCellSize(cascade.document);
-	return CSSValues.measureLength(value, {
+	return {
 		font: cell.height,
 		root: cell.height,
 		cellWidth: cell.width,
@@ -291,7 +278,44 @@ export function resolveMediaLength(
 		viewportWidth: window.innerWidth,
 		viewportHeight: window.innerHeight,
 		percent: null,
-	});
+	};
+}
+
+export function resolveMediaLength(
+	cascade: Cascade,
+	value: string,
+	vertical: boolean,
+): number | null {
+	return CSSValues.measureLength(
+		value,
+		getMediaLengthContext(cascade, vertical),
+	);
+}
+
+// A number, length or resolution, as math or plain, in the unit, which is ""
+// for a number. Null for a value of another type.
+function readMediaNumber(
+	cascade: Cascade,
+	node: CSSTree.ValueNode | null | undefined,
+	unit: "" | "px" | "dppx",
+	vertical = false,
+): number | null {
+	const math = node ? readMath(node) : null;
+	if (math === null || math.type.percent) {
+		return null;
+	}
+	const number = evaluateMath(
+		reduceMath(math.expression, getMediaLengthContext(cascade, vertical)),
+		0,
+	);
+	if (math.type.power === 0) {
+		// A length of 0 needs no unit.
+		return unit === "" ||
+			(unit === "px" && node!.type === "Number" && number === 0)
+			? number
+			: null;
+	}
+	return math.type.power === 1 && math.type.unit === unit ? number : null;
 }
 
 function getMediaValue(
@@ -304,49 +328,31 @@ function getMediaValue(
 	}
 	switch (kind) {
 		case "length":
-			return getMediaLength(cascade, node, false);
+			return readMediaNumber(cascade, node, "px");
 		case "height":
-			return getMediaLength(cascade, node, true);
-		case "integer":
-			return node.type === "Number" && /^[+-]?\d+$/.test(node.value ?? "")
-				? parseInt(node.value ?? "", 10)
-				: null;
+			return readMediaNumber(cascade, node, "px", true);
+		case "integer": {
+			const number = readMediaNumber(cascade, node, "");
+			return number === null ||
+				CSSTree.lexer.match("<integer>", node as never).matched === null
+				? null
+				: Math.round(number);
+		}
 		case "ratio": {
-			if (node.type === "Number") {
-				const value = parseFloat(node.value ?? "");
-				return value >= 0 ? value : null;
-			}
-			if (
-				node.type !== "Ratio" ||
-				node.left?.type !== "Number" ||
-				(node.right && node.right.type !== "Number")
-			) {
-				return null;
-			}
-			const left = parseFloat(node.left.value ?? "");
-			const right = node.right ? parseFloat(node.right.value ?? "") : 1;
-			if (!(left >= 0 && right >= 0)) {
+			const isRatio = node.type === "Ratio";
+			const left = readMediaNumber(cascade, isRatio ? node.left : node, "");
+			const right = isRatio && node.right
+				? readMediaNumber(cascade, node.right, "")
+				: 1;
+			if (left === null || right === null || left < 0 || right < 0) {
 				return null;
 			}
 			// A degenerate ratio, 0/0, equals nothing.
 			return left === 0 && right === 0 ? NaN : left / right;
 		}
 		case "resolution": {
-			const value = parseFloat(node.value ?? "");
-			if (node.type !== "Dimension" || !(value >= 0)) {
-				return null;
-			}
-			switch (toASCIILowercase(node.unit ?? "")) {
-				case "dppx":
-				case "x":
-					return value;
-				case "dpi":
-					return value / 96;
-				case "dpcm":
-					return (value * 2.54) / 96;
-				default:
-					return null;
-			}
+			const number = readMediaNumber(cascade, node, "dppx");
+			return number === null || number < 0 ? null : number;
 		}
 	}
 }
@@ -394,9 +400,8 @@ function mediaFeatureMatches(
 		if (value === null) {
 			return false;
 		}
-		return value.type === "Number" && /^[01]$/.test(value.value ?? "")
-			? value.value === "0"
-			: null;
+		const wanted = getMediaValue(cascade, "integer", value);
+		return wanted === 0 || wanted === 1 ? wanted === 0 : null;
 	}
 	const bound = name.startsWith("min-")
 		? ">="

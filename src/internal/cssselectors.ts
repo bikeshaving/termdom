@@ -1037,8 +1037,7 @@ function getSelectorSpecificity(selector: CSSTree.SelectorNode): Specificity {
 				break;
 			// The universal selector weighs nothing, in any namespace.
 			case "TypeSelector": {
-				const name = String(part.name ?? "");
-				if (!name.endsWith("*")) {
+				if (splitQualifiedName(String(part.name ?? ""))[1] !== "*") {
 					total[2]++;
 				}
 				break;
@@ -1776,7 +1775,7 @@ function compilePseudoClass(
 	const args = getChildren(part);
 	const pseudoClass: CompiledPseudoClass = {name, args: null};
 	compound.pseudoClasses.push(pseudoClass);
-	if (LEGACY_PSEUDO_ELEMENTS.has(name) && !PSEUDO_CLASSES.has(name)) {
+	if (LEGACY_PSEUDO_ELEMENTS.has(name)) {
 		compilePseudoElement(part, compound, compiling);
 		return;
 	}
@@ -1965,7 +1964,7 @@ function getIntegerArguments(
 	name: string,
 ): number[] {
 	const text = getArgumentText(args);
-	if (CSSTree.syntax.lexer.match("<integer [0,∞]>#", text).error !== null) {
+	if (CSSTree.lexer.match("<integer [0,∞]>#", text).error !== null) {
 		throw new SelectorError(`:${name} takes a list of integers`);
 	}
 	return splitCommaList(text).map(Number);
@@ -2200,7 +2199,7 @@ function readAnPlusB(node: CSSTree.SelectorNode | null): AnPlusB {
 	if (node.type !== "AnPlusB") {
 		throw new SelectorError("An+B is a step and an offset");
 	}
-	const a = node.a == null ? 0 : readStep(node.a);
+	const a = node.a == null ? 0 : Number(node.a);
 	const b = node.b == null ? 0 : Number(node.b);
 	if (!Number.isFinite(a) || !Number.isFinite(b)) {
 		throw new SelectorError("An+B counts in whole numbers");
@@ -2209,17 +2208,6 @@ function readAnPlusB(node: CSSTree.SelectorNode | null): AnPlusB {
 }
 
 // `n`, `+n` and `-n` all mean a step of one.
-function readStep(text: string): number {
-	const trimmed = text.trim();
-	if (trimmed === "" || trimmed === "+") {
-		return 1;
-	}
-	if (trimmed === "-") {
-		return -1;
-	}
-	return Number(trimmed);
-}
-
 function matchesAnPlusB(step: AnPlusB, position: number): boolean {
 	if (step.a === 0) {
 		return position === step.b;
@@ -2228,10 +2216,9 @@ function matchesAnPlusB(step: AnPlusB, position: number): boolean {
 	return Number.isInteger(times) && times >= 0;
 }
 
-// What `:link` and `:any-link` match: an `a` or `area` with an href. A
-// `link` element points somewhere too, but HTML leaves it out.
-// HTML's a and area with an href, and SVG's a with an href or the older
-// xlink:href.
+// What `:link` and `:any-link` match: HTML's a and area with an href, and
+// SVG's a with an href or the older xlink:href. A `link` element points
+// somewhere too, but HTML leaves it out.
 function isHyperlink(element: Element): boolean {
 	const name = getLocalName(element);
 	if (getNamespace(element) === HTML_NAMESPACE) {
@@ -4209,6 +4196,7 @@ function serializeSimpleSelector(
 				return `${colons}${name}`;
 			}
 			const text = args
+				.filter((argument) => argument.type !== "Operator")
 				.map((argument) => serializeSelectorArgument(argument, namespaces))
 				.join(", ");
 			return `${colons}${name}(${text})`;
@@ -4250,7 +4238,7 @@ function serializeSelectorArgument(
 			return serializeIdentifierSource((node.name as string) ?? "");
 		}
 		case "String":
-			return serializeCSSString(node.value?.value ?? "");
+			return serializeCSSString(String(node.value ?? ""));
 		case "Raw": {
 			const text = String((node as {value?: string}).value ?? "").trim();
 			// An argument that is one identifier (`::highlight(name)`,

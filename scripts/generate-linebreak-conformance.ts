@@ -17,17 +17,12 @@ import {fileURLToPath} from "node:url";
 
 import {forEachLineBreak} from "../src/internal/linebreak.ts";
 import {runLineBreakTest} from "../tests/linebreak-conformance.ts";
+import {fetchUCD, UNICODE_VERSION} from "./ucd.ts";
 
-const UNICODE_VERSION = "17.0.0";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BASE = `https://www.unicode.org/Public/${UNICODE_VERSION}/ucd`;
 const PAIR_STRIDE = 8;
 
-const response = await fetch(`${BASE}/auxiliary/LineBreakTest.txt`);
-if (!response.ok) {
-	throw new Error(`LineBreakTest.txt: ${response.status}`);
-}
-const file = await response.text();
+const file = await fetchUCD("auxiliary/LineBreakTest.txt");
 
 function breaks(text: string): number[] {
 	const out: number[] = [];

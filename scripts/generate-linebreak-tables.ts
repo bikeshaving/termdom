@@ -27,19 +27,17 @@ import {writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 
-const UNICODE_VERSION = "17.0.0";
+import {
+	fetchUCD,
+	getRows,
+	parseCodeRange,
+	splitString,
+	UNICODE_VERSION,
+} from "./ucd.ts";
+
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BASE = `https://www.unicode.org/Public/${UNICODE_VERSION}/ucd`;
 const KIND_LETTERS =
 	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
-async function fetchUCD(path: string): Promise<string> {
-	const response = await fetch(`${BASE}/${path}`);
-	if (!response.ok) {
-		throw new Error(`${BASE}/${path}: ${response.status}`);
-	}
-	return response.text();
-}
 
 const CLASSES = [
 	"BK",
@@ -90,25 +88,9 @@ const CLASSES = [
 	"VI",
 ];
 
-function lines(text: string): string[][] {
-	const out: string[][] = [];
-	for (const line of text.split("\n")) {
-		const body = line.split("#")[0].trim();
-		if (body) {
-			out.push(body.split(";").map((part) => part.trim()));
-		}
-	}
-	return out;
-}
-
-function codeRange(codes: string): [number, number] {
-	const [start, end] = codes.split("..");
-	return [parseInt(start, 16), parseInt(end ?? start, 16)];
-}
-
 function missing(text: string): Array<[number, number, string]> {
 	return [...text.matchAll(/^# @missing: ([0-9A-F.]+); (\w+)$/gm)].map(
-		(match) => [...codeRange(match[1]), match[2]],
+		(match) => [...parseCodeRange(match[1]), match[2]],
 	);
 }
 
@@ -124,23 +106,23 @@ const fillLB = (start: number, end: number, value: string) =>
 for (const [start, end, value] of missing(lineBreak)) {
 	fillLB(start, end, value);
 }
-for (const [codes, value] of lines(lineBreak)) {
-	fillLB(...codeRange(codes), value);
+for (const [codes, value] of getRows(lineBreak)) {
+	fillLB(...parseCodeRange(codes), value);
 }
 
 const gc: string[] = new Array<string>(SIZE).fill("Cn");
 const fillGC = (start: number, end: number, value: string) =>
 	gc.fill(value, start, end + 1);
-for (const [codes, value] of lines(generalCategory)) {
-	fillGC(...codeRange(codes), value);
+for (const [codes, value] of getRows(generalCategory)) {
+	fillGC(...parseCodeRange(codes), value);
 }
 
 const wide = new Uint8Array(SIZE);
 if (missing(eastAsianWidth).some(([, , value]) => value !== "N")) {
 	throw new Error("unexpected East_Asian_Width default");
 }
-for (const [codes, value] of lines(eastAsianWidth)) {
-	const [start, end] = codeRange(codes);
+for (const [codes, value] of getRows(eastAsianWidth)) {
+	const [start, end] = parseCodeRange(codes);
 	wide.fill(
 		value === "F" || value === "W" || value === "H" ? 1 : 0,
 		start,
@@ -149,9 +131,9 @@ for (const [codes, value] of lines(eastAsianWidth)) {
 }
 
 const pictographic = new Uint8Array(SIZE);
-for (const [codes, value] of lines(emoji)) {
+for (const [codes, value] of getRows(emoji)) {
 	if (value === "Extended_Pictographic") {
-		const [start, end] = codeRange(codes);
+		const [start, end] = parseCodeRange(codes);
 		pictographic.fill(1, start, end + 1);
 	}
 }
@@ -202,14 +184,6 @@ for (let start = 0; start < SIZE;) {
 	start = end + 1;
 }
 
-function chunk(text: string, width = 72): string {
-	const parts: string[] = [];
-	for (let i = 0; i < text.length; i += width) {
-		parts.push(JSON.stringify(text.slice(i, i + width)));
-	}
-	return parts.join(" +\n\t");
-}
-
 const target = join(ROOT, "src/generated/linebreaktables.ts");
 const output = `/**
  * Line breaking classes, generated from the Unicode Character Database at
@@ -226,11 +200,11 @@ export const LINEBREAK_KINDS = ${JSON.stringify(kinds.join(" "))};
 
 /** The kind of each run, as a letter of ${JSON.stringify(KIND_LETTERS)}. */
 export const LINEBREAK_RUN_KINDS =
-	${chunk(runKinds.join(""))};
+	${splitString(runKinds.join(""))};
 
 /** The length of each run, base 36. */
 export const LINEBREAK_RUN_LENGTHS =
-	${chunk(runLengths.join(","))};
+	${splitString(runLengths.join(","))};
 `;
 writeFileSync(target, output);
 execFileSync("npx", ["eslint", "--fix", target], {stdio: "inherit"});

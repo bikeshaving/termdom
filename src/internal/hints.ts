@@ -129,6 +129,7 @@ const ALIGNMENTS: Record<string, string> = {
 	middle: "-webkit-center",
 	justify: "justify",
 };
+Object.setPrototypeOf(ALIGNMENTS, null);
 
 const ALIGNED_BLOCKS = new Set([
 	"div",
@@ -155,6 +156,7 @@ const VERTICAL_ALIGNMENTS: Record<string, string> = {
 	bottom: "bottom",
 	baseline: "baseline",
 };
+Object.setPrototypeOf(VERTICAL_ALIGNMENTS, null);
 
 const LIST_TYPES: Record<string, string> = {
 	1: "decimal",
@@ -167,6 +169,7 @@ const LIST_TYPES: Record<string, string> = {
 	square: "square",
 	none: "none",
 };
+Object.setPrototypeOf(LIST_TYPES, null);
 
 const TABLE_PARTS = new Set([
 	"table",
@@ -202,7 +205,6 @@ function isLink(element: Element): boolean {
 	);
 }
 
-/** The declarations an element's attributes give it, or null for none. */
 // The documents scripting is enabled in. Their <noscript> parsed as text
 // and shows nothing, as in a browser running scripts. Elsewhere it parsed
 // as markup and shows it.
@@ -224,6 +226,7 @@ export function isScriptedDocument(document: Document): boolean {
 const scratchHints: Hints = Object.create(null);
 let gathering = false;
 
+/** The declarations an element's attributes give it, or null for none. */
 export function getPresentationalHints(element: Element): Hints | null {
 	if (element.namespaceURI !== HTML_NAMESPACE) {
 		return null;
@@ -441,6 +444,7 @@ const HINT_ATTRIBUTES: Record<string, ReadonlySet<string> | "*"> = {
 	leftmargin: new Set(["body"]),
 	rightmargin: new Set(["body"]),
 };
+Object.setPrototypeOf(HINT_ATTRIBUTES, null);
 
 // The hints that change nothing but paint.
 const PAINT_HINT_ATTRIBUTES = new Set([

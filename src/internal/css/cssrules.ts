@@ -1,7 +1,10 @@
 /**
  * CSSOM style sheets, rules and declaration blocks, and the CSS parser.
  */
-import {CSS_AT_RULE_DESCRIPTORS} from "../../generated/cssproperties.ts";
+import {
+	CSS_AT_RULE_DESCRIPTORS,
+	CSS_PROPERTIES,
+} from "../../generated/cssproperties.ts";
 import type {CSSStyleDeclarationSlots} from "../cssom.ts";
 import {
 	namespacePrefixesDeclared,
@@ -105,18 +108,7 @@ export class CSSStyleDeclaration {
 		slots.sync!();
 		slots.declarations = NO_DECLARATIONS;
 		slots.byName = null;
-		for (const declaration of CSSValues.parseDeclarationText(text ?? "")) {
-			if (!isSupportedDeclaration(this, declaration.name)) {
-				continue;
-			}
-			applyDeclaration(
-				this,
-				declaration.name,
-				declaration.value,
-				declaration.important,
-				true,
-			);
-		}
+		applyDeclarations(this, CSSValues.parseDeclarationText(String(text ?? "")));
 		flushStyleAttribute(this);
 	}
 
@@ -266,15 +258,7 @@ defineSteps(CSSStyleDeclaration, {
 				indexDeclarations(this);
 			}
 		} else {
-			for (const declaration of CSSValues.parseDeclarationText(text)) {
-				applyDeclaration(
-					getOwner(this),
-					declaration.name,
-					declaration.value,
-					declaration.important,
-					true,
-				);
-			}
+			applyDeclarations(getOwner(this), CSSValues.parseDeclarationText(text));
 			if (parsedStyleTexts.size >= PARSED_STYLE_TEXTS) {
 				parsedStyleTexts.clear();
 			}
@@ -473,7 +457,13 @@ function indexDeclarations(slots: CSSStyleDeclarationSlots): void {
 	}
 }
 
-const KEYFRAME_EXCLUDED = /^animation(?:-|$)/;
+// A keyframe can't set the properties that describe the whole animation, which
+// are all but these two (css-animations-2 §3).
+const KEYFRAME_EXCLUDED = new Set(
+	CSS_PROPERTIES.filter((name) => name.startsWith("animation")),
+);
+KEYFRAME_EXCLUDED.delete("animation-timing-function");
+KEYFRAME_EXCLUDED.delete("animation-composition");
 
 const DESCRIPTOR_NAMES = new Map(
 	Object.entries(CSS_AT_RULE_DESCRIPTORS)
@@ -484,10 +474,8 @@ function isSupportedDeclaration(
 	declaration: CSSStyleDeclaration,
 	name: string,
 ): boolean {
-	// A keyframe can't set animation properties, which describe the whole
-	// animation.
 	const declarationSlots = _(declaration);
-	if (declarationSlots.keyframe && KEYFRAME_EXCLUDED.test(name)) {
+	if (declarationSlots.keyframe && KEYFRAME_EXCLUDED.has(name)) {
 		return false;
 	}
 	if (declarationSlots.descriptors) {
@@ -1305,6 +1293,17 @@ function getPreludeStage(rule: CSSRule): number {
 	return PRELUDE_OVER;
 }
 
+// The stage after a rule, or null if it can't stand there.
+function getNextStage(stage: number, rule: CSSRule): number | null {
+	const own = getPreludeStage(rule);
+	if (own === PRELUDE_IMPORTS || own === PRELUDE_NAMESPACES) {
+		return own < stage ? null : own;
+	}
+	return own === PRELUDE_LAYERS && stage === PRELUDE_LAYERS
+		? PRELUDE_LAYERS
+		: PRELUDE_OVER;
+}
+
 function addNamespace(
 	namespaces: SelectorNamespaces,
 	rule: CSSNamespaceRule,
@@ -1536,7 +1535,7 @@ function initNamedRule(
 	block: string | readonly CSSValues.CSSDeclaration[],
 ): void {
 	initDeclarationBlock(rule, atRule, block);
-	_(rule).name = name.trim();
+	_(rule).name = name;
 }
 
 export interface CSSCounterStyleRule {
@@ -1563,17 +1562,20 @@ export class CSSCounterStyleRule extends CSSRule {
 	}
 
 	set name(name: string) {
-		const text = String(name).trim();
-		if (!text) {
+		const read = CSSValues.readRuleName("<custom-ident>", String(name));
+		if (read === null) {
 			return;
 		}
-		_(this).name = text;
+		_(this).name = read;
 		notifyRule(this);
 	}
 
 	get cssText(): string {
 		const slots = _(this);
-		return declarationBlockText(`@counter-style ${slots.name}`, slots.style);
+		return declarationBlockText(
+			`@counter-style ${CSSValues.serializeCSSIdentifier(slots.name)}`,
+			slots.style,
+		);
 	}
 }
 
@@ -1614,7 +1616,10 @@ export class CSSPropertyRule extends CSSRule {
 
 	get cssText(): string {
 		const slots = _(this);
-		return declarationBlockText(`@property ${slots.name}`, slots.style);
+		return declarationBlockText(
+			`@property ${CSSValues.serializeCSSIdentifier(slots.name)}`,
+			slots.style,
+		);
 	}
 }
 
@@ -1656,7 +1661,7 @@ export class CSSFontPaletteValuesRule extends CSSRule {
 	get cssText(): string {
 		const slots = _(this);
 		return declarationBlockText(
-			`@font-palette-values ${slots.name}`,
+			`@font-palette-values ${CSSValues.serializeCSSIdentifier(slots.name)}`,
 			slots.style,
 		);
 	}
@@ -1680,7 +1685,7 @@ export class CSSKeyframeRule extends CSSRule {
 	) {
 		super(parentStyleSheet, parentRule);
 		initDeclarationBlock(this, "", block);
-		_(this).keyText = CSSValues.serializeKeyText(keyText);
+		_(this).keyText = keyText;
 	}
 
 	get type(): number {
@@ -2116,7 +2121,6 @@ export class CSSFontFeatureValuesRule extends CSSRule {
 	constructor(
 		fontFamily: string,
 		node: CSSTree.StyleSheetNode,
-		source: string,
 		parentStyleSheet: CSSStyleSheet | null,
 	) {
 		super(parentStyleSheet, null);
@@ -2131,7 +2135,7 @@ export class CSSFontFeatureValuesRule extends CSSRule {
 				parentRule: this,
 				descriptors: "@font-feature-values",
 			});
-			assignDeclarations(block, CSSValues.getBlockDeclarations(child, source));
+			assignDeclarations(block, CSSValues.getBlockDeclarations(child));
 			slots.blocks.set(toASCIILowercase(child.name), block);
 		}
 	}
@@ -2222,7 +2226,7 @@ export class CSSKeyframesRule extends CSSRule {
 		super(parentStyleSheet, null);
 		const slots = _(this);
 		slots.rules = [];
-		slots.name = name.trim();
+		slots.name = name;
 		slots.ruleList = createRuleList(slots.rules);
 		if (build) {
 			slots.rules.push(...build(this));
@@ -2261,23 +2265,14 @@ export class CSSKeyframesRule extends CSSRule {
 
 	// Ignores text that isn't exactly one keyframe.
 	appendRule(text: string): void {
-		let rule: CSSRule;
-		try {
-			rule = parseRuleText(
-				`@keyframes k { ${text} }`,
-				this.parentStyleSheet,
-				this,
-			);
-		} catch (_err) {
-			return;
-		}
-		const slots = _(this);
-		if (
-			implementsInterface(rule, CSSKeyframesRule) &&
-			rule.cssRules.length === 1 &&
-			parseOnlyRule(String(text))?.type === "Rule"
-		) {
-			slots.rules.push(...Array.from(rule.cssRules));
+		const node = parseOnlyRule(String(text));
+		const sheet = this.parentStyleSheet;
+		const frame =
+			node && buildRules(sheet, () =>
+				convertKeyframe(node, sheet, this));
+		if (frame) {
+			const slots = _(this);
+			slots.rules.push(frame);
 			syncIndexed(slots.ruleList);
 			syncIndexed(this, slots.rules);
 			notifyRule(this);
@@ -2588,11 +2583,7 @@ export class CSSStyleSheet {
 		// rule keeps it.
 		if (
 			implementsInterface(removed, CSSNamespaceRule) &&
-			slots.rules.some((other) =>
-				!(
-					implementsInterface(other, CSSImportRule) ||
-					implementsInterface(other, CSSNamespaceRule)
-				))
+			!slots.rules.every(isImportOrNamespace)
 		) {
 			throw domException(
 				"A @namespace rule cannot be removed from a sheet that holds other rules",
@@ -2615,14 +2606,6 @@ export class CSSStyleSheet {
 	}
 
 	removeRule(index = 0): void {
-		_(this).sync!();
-		if (index >= this.cssRules.length) {
-			throw domException(
-				`Cannot delete at index ${index}`,
-				"IndexSizeError",
-				this,
-			);
-		}
 		this.deleteRule(index);
 	}
 
@@ -2643,7 +2626,7 @@ export class CSSStyleSheet {
 		slots.rules.length = 0;
 		slots.pendingText = null;
 		slots.rules.push(
-			...parseRules(String(text ?? ""), this, null).filter(
+			...parseRules(String(text ?? ""), this).filter(
 				(rule) => !(implementsInterface(rule, CSSImportRule)),
 			),
 		);
@@ -2669,7 +2652,7 @@ defineSteps(CSSStyleSheet, {
 			const text = slots.pendingText;
 			slots.pendingText = null;
 			slots.rules.push(
-				...parseRules(text, getOwner(this), null).filter(
+				...parseRules(text, getOwner(this)).filter(
 					(rule) => !(implementsInterface(rule, CSSImportRule)),
 				),
 			);
@@ -2688,7 +2671,7 @@ defineSteps(CSSStyleSheet, {
 		slots.text = text;
 		slots.textReadAfter = deliveredBatches;
 		slots.rules.length = 0;
-		slots.rules.push(...parseRules(text, getOwner(this), null));
+		slots.rules.push(...parseRules(text, getOwner(this)));
 		syncIndexed(slots.ruleList);
 	},
 });
@@ -2704,55 +2687,44 @@ function checkRuleOrder(
 	rule: CSSRule,
 	index: number,
 ): void {
-	const hierarchy = (): never => {
+	const {rules} = _(sheet);
+	let stage: number | null = PRELUDE_LAYERS;
+	for (let at = 0; at < index && stage !== PRELUDE_OVER; at++) {
+		stage = getNextStage(stage!, rules[at]);
+	}
+	stage = getNextStage(stage!, rule);
+	// No @import or @namespace rule stands after any rule but a @layer
+	// statement or another of them, so the scan stops there. Going to the end
+	// would make inserting near the start of a sheet with thousands of rules
+	// linear in its length.
+	for (let at = index; stage !== null && at < rules.length; at++) {
+		if (getPreludeStage(rules[at]) === PRELUDE_OVER) {
+			break;
+		}
+		stage = getNextStage(stage, rules[at]);
+	}
+	if (stage === null) {
 		throw domException(
 			"That rule cannot stand at that index",
 			"HierarchyRequestError",
 			sheet,
 		);
-	};
-	const prelude = (other: CSSRule): boolean =>
-		implementsInterface(other, CSSImportRule) ||
-		implementsInterface(other, CSSNamespaceRule);
-	const sheetSlots = _(sheet);
-	const {rules} = sheetSlots;
-	if (implementsInterface(rule, CSSImportRule)) {
-		const before = rules.slice(0, index);
-		if (before.some((other) => !(implementsInterface(other, CSSImportRule)))) {
-			hierarchy();
-		}
-		return;
 	}
-	if (implementsInterface(rule, CSSNamespaceRule)) {
-		const before = rules.slice(0, index);
-		const after = rules.slice(index);
-		if (before.some((other) => !prelude(other))) {
-			hierarchy();
-		}
-		if (after.some((other) => implementsInterface(other, CSSImportRule))) {
-			hierarchy();
-		}
-		if (sheetSlots.rules.some((other) => !prelude(other))) {
-			throw domException(
-				"A @namespace rule needs a sheet of nothing but @import and @namespace rules",
-				"InvalidStateError",
-				sheet,
-			);
-		}
-		return;
+	if (
+		implementsInterface(rule, CSSNamespaceRule) &&
+		!rules.every(isImportOrNamespace)
+	) {
+		throw domException(
+			"A @namespace rule needs a sheet of nothing but @import and @namespace rules",
+			"InvalidStateError",
+			sheet,
+		);
 	}
-	// Only @layer statements can come before or between @import and @namespace
-	// rules, so stop at the first other rule. Scanning to the end would make
-	// inserting near the start of a sheet with thousands of rules linear in its
-	// length.
-	for (let at = index; at < rules.length; at++) {
-		if (prelude(rules[at])) {
-			hierarchy();
-		}
-		if (!implementsInterface(rules[at], CSSLayerStatementRule)) {
-			return;
-		}
-	}
+}
+
+function isImportOrNamespace(rule: CSSRule): boolean {
+	return implementsInterface(rule, CSSImportRule) ||
+		implementsInterface(rule, CSSNamespaceRule);
 }
 
 // Syntax trees by sheet text, kept only while the cascade parses every sheet,
@@ -2773,21 +2745,16 @@ export function shareSheetTrees(parse: () => void): void {
 	}
 }
 
-function parseRules(
-	text: string,
-	sheet: CSSStyleSheet | null,
-	parentRule: CSSRule | null,
-): CSSRule[] {
+function parseRules(text: string, sheet: CSSStyleSheet | null): CSSRule[] {
 	let ast = sharedSheetTrees?.get(text);
 	if (ast === undefined) {
 		try {
 			// Values are kept as text, and parsed when a rule's block is read.
-			ast = CSSTree.syntax.parse(text, {
+			ast = CSSTree.parse(text, {
 				parseValue: false,
 				parseAtrulePrelude: false,
 				parseRulePrelude: false,
 				parseCustomProperty: false,
-				positions: true,
 			}) as never;
 		} catch (_err) {
 			return [];
@@ -2795,14 +2762,14 @@ function parseRules(
 		sharedSheetTrees?.set(text, ast!);
 	}
 	return buildRules(sheet, () =>
-		convertRules(ast.children.toArray(), text, sheet, parentRule),
+		convertRules(ast.children.toArray(), sheet, null),
 	);
 }
 
 // Parses text that contains exactly one rule. Returns null for anything else.
 function parseOnlyRule(text: string): CSSTree.StyleSheetNode | null {
 	try {
-		const ast = CSSTree.syntax.parse(text, {
+		const ast = CSSTree.parse(text, {
 			parseValue: false,
 			parseAtrulePrelude: false,
 			parseRulePrelude: false,
@@ -2828,7 +2795,7 @@ function parseRuleText(
 	const rule =
 		node &&
 		buildRules(sheet, () =>
-			convertRule(node, source, sheet, parentRule, getSheetNamespaces(sheet)),
+			convertRule(node, sheet, parentRule, getSheetNamespaces(sheet)),
 		);
 	if (!rule) {
 		throw domException(`Cannot parse rule: ${source}`, "SyntaxError", sheet);
@@ -2841,7 +2808,6 @@ function parseRuleText(
 // still being built.
 function convertRules(
 	nodes: readonly CSSTree.StyleSheetNode[],
-	source: string,
 	sheet: CSSStyleSheet | null,
 	parentRule: CSSRule | null,
 	namespaces: SelectorNamespaces = {default: null, prefixes: new Map()},
@@ -2855,7 +2821,7 @@ function convertRules(
 		if (run.length > 0) {
 			rules.push(
 				new CSSNestedDeclarations(
-					CSSValues.getDeclarations(run, source),
+					CSSValues.getDeclarations(run),
 					sheet,
 					parentRule,
 				),
@@ -2872,19 +2838,15 @@ function convertRules(
 			continue;
 		}
 		closeRun();
-		const rule = convertRule(node, source, sheet, parentRule, namespaces);
+		const rule = convertRule(node, sheet, parentRule, namespaces);
 		if (!rule) {
 			continue;
 		}
-		const ruleStage = getPreludeStage(rule);
-		if (ruleStage !== PRELUDE_LAYERS && ruleStage !== PRELUDE_OVER) {
-			if (parentRule !== null || ruleStage < stage) {
-				continue;
-			}
-			stage = ruleStage;
-		} else if (stage !== PRELUDE_LAYERS || ruleStage === PRELUDE_OVER) {
-			stage = PRELUDE_OVER;
+		const next = getNextStage(stage, rule);
+		if (next === null || (parentRule !== null && isImportOrNamespace(rule))) {
+			continue;
 		}
+		stage = next;
 		if (implementsInterface(rule, CSSNamespaceRule)) {
 			addNamespace(namespaces, rule);
 		}
@@ -2918,7 +2880,6 @@ function isInStyleRule(rule: CSSRule | null): boolean {
 
 function convertRule(
 	node: CSSTree.StyleSheetNode,
-	source: string,
 	sheet: CSSStyleSheet | null,
 	parentRule: CSSRule | null,
 	namespaces?: SelectorNamespaces,
@@ -2947,10 +2908,10 @@ function convertRule(
 		const nested = split === -1 ? [] : items.slice(split);
 		return new CSSStyleRule(
 			selectors,
-			CSSValues.getWrittenDeclarations(own, source),
+			CSSValues.getWrittenDeclarations(own),
 			sheet,
 			parentRule,
-			(rule) => convertRules(nested, source, sheet, rule, namespaces),
+			(rule) => convertRules(nested, sheet, rule, namespaces),
 		);
 	}
 	if (node.type !== "Atrule") {
@@ -2960,11 +2921,11 @@ function convertRule(
 	const convertBlock = (group: CSSRule): CSSRule[] =>
 		convertRules(
 			CSSValues.getNodes(node.block ?? {}),
-			source,
 			sheet,
 			group,
 			namespaces,
 		);
+	let name: string | null;
 	switch (toASCIILowercase(node.name ?? "")) {
 		// A charset rule is not exposed in a sheet's rule list, per CSSOM.
 		case "charset":
@@ -2972,46 +2933,41 @@ function convertRule(
 		case "container":
 			return new CSSContainerRule(prelude, sheet, parentRule, convertBlock);
 		case "counter-style":
-			return new CSSCounterStyleRule(
-				prelude,
-				CSSValues.getBlockDeclarations(node, source),
-				sheet,
-			);
+			name = CSSValues.readRuleName("<custom-ident>", prelude);
+			return name === null
+				? null
+				: new CSSCounterStyleRule(
+					name,
+					CSSValues.getBlockDeclarations(node),
+					sheet,
+				);
 		case "font-face":
 			return new CSSFontFaceRule(
-				CSSValues.getBlockDeclarations(node, source),
+				CSSValues.getBlockDeclarations(node),
 				sheet,
 				parentRule,
 			);
 		case "font-feature-values":
-			return new CSSFontFeatureValuesRule(prelude, node, source, sheet);
+			return new CSSFontFeatureValuesRule(prelude, node, sheet);
 		case "font-palette-values":
-			return new CSSFontPaletteValuesRule(
-				prelude,
-				CSSValues.getBlockDeclarations(node, source),
-				sheet,
-			);
+			name = CSSValues.readRuleName("<dashed-ident>", prelude);
+			return name === null
+				? null
+				: new CSSFontPaletteValuesRule(
+					name,
+					CSSValues.getBlockDeclarations(node),
+					sheet,
+				);
 		case "import":
 			return convertImportRule(prelude, sheet);
 		case "keyframes":
 		case "-webkit-keyframes":
-			return new CSSKeyframesRule(prelude, sheet, (rule) =>
-				CSSValues.getNodes(node.block ?? {})
-					.filter(
-						(frame) =>
-							frame.type === "Rule" &&
-							CSSValues.serializeKeyText(CSSValues.getPreludeText(frame)) !==
-								"",
-					)
-					.map((frame) =>
-						new CSSKeyframeRule(
-							CSSValues.getPreludeText(frame),
-							CSSValues.getBlockDeclarations(frame, source),
-							sheet,
-							rule,
-						),
-					),
-			);
+			name = CSSValues.readRuleName("<keyframes-name>", prelude);
+			return name === null
+				? null
+				: new CSSKeyframesRule(name, sheet, (rule) =>
+					CSSValues.getNodes(node.block ?? {}).flatMap((frame) =>
+						convertKeyframe(frame, sheet, rule) ?? []));
 		case "layer": {
 			const names = CSSValues.getLayerNames(prelude);
 			if (!names) {
@@ -3042,16 +2998,19 @@ function convertRule(
 		case "page":
 			return new CSSPageRule(
 				prelude,
-				CSSValues.getBlockDeclarations(node, source),
+				CSSValues.getBlockDeclarations(node),
 				sheet,
 				parentRule,
 			);
 		case "property":
-			return new CSSPropertyRule(
-				prelude,
-				CSSValues.getBlockDeclarations(node, source),
-				sheet,
-			);
+			name = CSSValues.readRuleName("<dashed-ident>", prelude);
+			return name === null
+				? null
+				: new CSSPropertyRule(
+					name,
+					CSSValues.getBlockDeclarations(node),
+					sheet,
+				);
 		case "scope":
 			return new CSSScopeRule(prelude, sheet, parentRule, convertBlock);
 		case "starting-style":
@@ -3061,6 +3020,24 @@ function convertRule(
 		default:
 			return null;
 	}
+}
+
+function convertKeyframe(
+	node: CSSTree.StyleSheetNode,
+	sheet: CSSStyleSheet | null,
+	parentRule: CSSKeyframesRule,
+): CSSKeyframeRule | null {
+	const keyText = node.type === "Rule"
+		? CSSValues.serializeKeyText(CSSValues.getPreludeText(node))
+		: "";
+	return keyText === ""
+		? null
+		: new CSSKeyframeRule(
+			keyText,
+			CSSValues.getBlockDeclarations(node),
+			sheet,
+			parentRule,
+		);
 }
 
 // Returns null for an invalid prelude. The prefix is kept as authored, for

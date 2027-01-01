@@ -520,11 +520,7 @@ ${list(colors)}
 export const CSS_NAMED_COLORS: Readonly<Record<string, number>> = {
 ${hexRecord(namedColors)}
 };
-
-/** The \`<line-style>\` keywords. */
-export const CSS_LINE_STYLES: readonly string[] = [
-${list(getKeywords("line-style"))}
-];
+Object.setPrototypeOf(CSS_NAMED_COLORS, null);
 
 /** The easing function keywords, which name a function without arguments. */
 export const CSS_EASING_KEYWORDS: readonly string[] = [

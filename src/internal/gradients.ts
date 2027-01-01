@@ -12,13 +12,16 @@ import {
 	readMath,
 	reduceMath,
 	scaleLengths,
+	splitArguments,
 } from "./cssmath.ts";
-import * as CSSTree from "./csstree.ts";
+import type * as CSSTree from "./csstree.ts";
 import {
 	getCSSValueChildren,
+	getFunctionName,
+	getKeyword,
 	getSystemColor,
-	parseColor,
 	readAngle,
+	readNestedColor,
 	toCellColor,
 	TRANSPARENCY_UNIT,
 } from "./cssvalues.ts";
@@ -74,28 +77,20 @@ const DIRECTION_ANGLES: Record<string, number> = {
 	"bottom-right": 135,
 	"bottom-left": 225,
 };
+Object.setPrototypeOf(DIRECTION_ANGLES, null);
 
 const VERTICAL_SIDES = new Set(["top", "bottom"]);
 
 // Null when the group is not a direction, in which case it is the first
 // color stop instead.
 function readGradientDirection(nodes: CSSTree.ValueNode[]): number | null {
-	if (nodes.length === 1 && nodes[0].type === "Dimension") {
+	if (nodes.length === 1) {
 		return readAngle(nodes[0]);
 	}
-	if (
-		nodes.length < 2 ||
-		nodes.length > 3 ||
-		nodes[0].type !== "Identifier" ||
-		(nodes[0].name ?? "").toLowerCase() !== "to"
-	) {
+	if (nodes.length < 2 || nodes.length > 3 || getKeyword(nodes[0]) !== "to") {
 		return null;
 	}
-	const sides = nodes
-		.slice(1)
-		.map((node) =>
-			node.type === "Identifier" ? (node.name ?? "").toLowerCase() : "",
-		);
+	const sides = nodes.slice(1).map(getKeyword);
 	// `to left top` and `to top left` name the same corner.
 	const corner = sides.length === 1
 		? sides[0]
@@ -105,26 +100,10 @@ function readGradientDirection(nodes: CSSTree.ValueNode[]): number | null {
 	return DIRECTION_ANGLES[corner] ?? null;
 }
 
-// generate() closes up the spaces between a function's arguments, which
-// are what separates a negative number from the one before it.
-function spellColor(node: CSSTree.ValueNode): string {
-	if (node.type !== "Function" && node.type !== "Parentheses") {
-		return CSSTree.generate(node as never).trim();
-	}
-	const inner = (node.children?.toArray() ?? []).map(spellColor).join(" ");
-	return `${node.type === "Function" ? node.name : ""}(${inner})`;
-}
-
 function readGradientColor(
 	node: CSSTree.ValueNode,
 ): {color: number; alpha: number; canvas?: boolean} | null {
-	const text = spellColor(node).toLowerCase();
-	// A transparent stop still names a place on the line; the painter
-	// borrows its neighbour's channels so the fade does not run to black.
-	if (text === "transparent") {
-		return {color: 0, alpha: 0};
-	}
-	const system = getSystemColor(text);
+	const system = getSystemColor(getKeyword(node));
 	if (system !== null) {
 		if (system.cell !== 0) {
 			return {color: system.cell & 0xffffff, alpha: 1};
@@ -132,7 +111,9 @@ function readGradientColor(
 		// The terminal's background, which the painter fills in.
 		return system.background ? {color: 0, alpha: 0, canvas: true} : null;
 	}
-	return parseColor(text);
+	// A transparent stop still names a place on the line; the painter
+	// borrows its neighbour's channels so the fade does not run to black.
+	return readNestedColor(node);
 }
 
 function toPercentage(value: number): MathExpression {
@@ -167,6 +148,7 @@ const POSITION_KEYWORDS: Record<string, {x?: number; y?: number}> = {
 	bottom: {y: 100},
 	center: {},
 };
+Object.setPrototypeOf(POSITION_KEYWORDS, null);
 
 // css-values-4 §9.1, in its one- and two-value forms.
 function readPosition(
@@ -180,7 +162,7 @@ function readPosition(
 	for (let i = 0; i < nodes.length; i++) {
 		const node = nodes[i];
 		if (node.type === "Identifier") {
-			const keyword = POSITION_KEYWORDS[(node.name ?? "").toLowerCase()];
+			const keyword = POSITION_KEYWORDS[getKeyword(node)];
 			if (keyword === undefined) {
 				return null;
 			}
@@ -227,9 +209,7 @@ function readRadialShape(
 	let at: [MathExpression, MathExpression] | null = null;
 	for (let i = 0; i < nodes.length; i++) {
 		const node = nodes[i];
-		const name = node.type === "Identifier"
-			? (node.name ?? "").toLowerCase()
-			: "";
+		const name = getKeyword(node);
 		if (name === "at") {
 			at = readPosition(nodes.slice(i + 1));
 			if (at === null) {
@@ -273,33 +253,23 @@ function readRadialShape(
 	};
 }
 
-const GRADIENT_FUNCTIONS = new Set([
-	"linear-gradient",
-	"repeating-linear-gradient",
-	"radial-gradient",
-	"repeating-radial-gradient",
+const GRADIENT_FUNCTIONS = new Map([
+	["linear-gradient", {isRadial: false, repeating: false}],
+	["repeating-linear-gradient", {isRadial: false, repeating: true}],
+	["radial-gradient", {isRadial: true, repeating: false}],
+	["repeating-radial-gradient", {isRadial: true, repeating: true}],
 ]);
 
 function readGradient(value: string): Gradient | null {
 	// Only the first layer of a `background-image` list is read: a cell
 	// holds one background, so nothing under the topmost image shows.
 	const node = getCSSValueChildren(value.trim())?.[0];
-	if (!node || node.type !== "Function") {
+	const kind = node && GRADIENT_FUNCTIONS.get(getFunctionName(node));
+	if (kind === undefined) {
 		return null;
 	}
-	const name = (node.name ?? "").toLowerCase();
-	if (!GRADIENT_FUNCTIONS.has(name)) {
-		return null;
-	}
-	const args: CSSTree.ValueNode[][] = [[]];
-	for (const child of node.children?.toArray() ?? []) {
-		if (child.type === "Operator" && child.value === ",") {
-			args.push([]);
-		} else {
-			args[args.length - 1].push(child);
-		}
-	}
-	const isRadial = name.endsWith("radial-gradient");
+	const {isRadial, repeating} = kind;
+	const args = splitArguments(node!.children?.toArray() ?? []);
 	const direction = isRadial ? null : readGradientDirection(args[0]);
 	const shape = isRadial ? readRadialShape(args[0]) : undefined;
 	if (shape === null) {
@@ -342,16 +312,9 @@ function readGradient(value: string): Gradient | null {
 		return null;
 	}
 	return {
-		repeating: name.startsWith("repeating-"),
+		repeating,
 		angle: direction ?? 180,
-		radial: isRadial
-			? shape ??
-				{
-					circle: false,
-					size: "farthest-corner",
-					at: [toPercentage(50), toPercentage(50)],
-				}
-			: null,
+		radial: isRadial ? shape ?? readRadialShape([])! : null,
 		stops,
 	};
 }

@@ -11,6 +11,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {getCurrentTransitionValue} from "../src/internal/cssvalues.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
 function attached(html: string): {
@@ -509,4 +510,20 @@ test("a custom property in a transition ends at its own value", async () => {
 	}
 	expect([read(box), read(child)]).toEqual(["20px", "20px"]);
 	dom.dispose();
+});
+
+test("a fade from transparent keeps the other color's channels", () => {
+	expect(
+		getCurrentTransitionValue(
+			{
+				from: "rgba(0, 0, 0, 0)",
+				to: "rgb(255, 0, 0)",
+				start: 0,
+				delay: 0,
+				duration: 100,
+				easing: (input: number) => input,
+			} as never,
+			50,
+		),
+	).toBe("rgba(255, 0, 0, 0.5)");
 });
