@@ -74,14 +74,12 @@ import {
 	createStyle,
 	type Edge,
 	type FlexDirection,
-	type FloatAnchor,
 	type FloatType,
 	getComputedGridTracks,
 	getComputedHeight,
 	getComputedWidth,
 	getDrawnColumns,
 	getItemStaticPosition,
-	getLineFloats,
 	insertChild,
 	isContainingBlock,
 	isReverse,
@@ -95,7 +93,6 @@ import {
 	type PositionType,
 	releaseCache,
 	resolveValue,
-	setFloatAnchorReader,
 	shareStyle,
 	type Size,
 	type Sizing,
@@ -2646,11 +2643,15 @@ function getContainerBox(layout: Layout, container: Element): Box {
 				continue;
 			}
 			// A float is a box of its own that the run around it flows past,
-			// so the run goes on after it.
+			// so the run goes on after it, and says where it was met.
 			if (getFloatType(element) !== "none") {
 				const own = getPrincipalBox(layout, child, box);
 				heads.push(child, own);
-				children.push(own);
+				if (run === null) {
+					children.push(own);
+				} else {
+					run.members.push(child);
+				}
 				continue;
 			}
 			// Blockification is included in this check. A flex or grid item is
@@ -3099,9 +3100,8 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 			placeChild(containerFlex, layoutNode, index);
 			index++;
 			syncRunMembers(layout, entry);
-			// A float an inline box holds is the container's box, after the
-			// run it came from.
-			const floats = getNestedFloats(entry);
+			// A float met in a run is the container's box, after the run.
+			const floats = getRunFloats(layout, entry);
 			for (let at = 0; at < floats.length; at++) {
 				addNode(layout, floats[at], containerFlex, null);
 				const floatNode = layout.nodeMap.get(floats[at]);
@@ -3174,37 +3174,29 @@ function dropUnplacedParts(wrapper: LayoutNode, count: number): void {
 
 const NO_FLOATS: Element[] = Object.freeze([]) as unknown as Element[];
 
-// The floats inside a run's inline boxes, in order. One inside an atomic
-// inline belongs to that box's own formatting context.
-function getNestedFloats(run: Box): Element[] {
+// The floats met in a run, in order. One inside an atomic inline belongs to
+// that box's own formatting context.
+function getRunFloats(layout: Layout, run: Box): Element[] {
 	let found: Element[] | null = null;
-	const visit = (element: Element): void => {
-		for (const child of flowContent(element)) {
-			if (getNodeType(child) !== child.ELEMENT_NODE) {
+	const visit = (nodes: readonly Node[]): void => {
+		for (let index = 0; index < nodes.length; index++) {
+			const element = nodes[index] as Element;
+			if (
+				getNodeType(element) !== element.ELEMENT_NODE ||
+				isOutOfFlow(element) ||
+				// What a broken inline holds is among the members on its own.
+				layout.boxes.get(element)?.broken
+			) {
 				continue;
 			}
-			const childElement = child as Element;
-			if (isOutOfFlow(childElement)) {
-				continue;
-			}
-			if (getFloatType(childElement) !== "none") {
-				(found ??= []).push(childElement);
-				continue;
-			}
-			if (getLayoutDisplay(childElement) === "inline") {
-				visit(childElement);
+			if (getFloatType(element) !== "none") {
+				(found ??= []).push(element);
+			} else if (getLayoutDisplay(element) === "inline") {
+				visit(flowContent(element));
 			}
 		}
 	};
-	for (const member of run.members) {
-		if (
-			getNodeType(member) === member.ELEMENT_NODE &&
-			getLayoutDisplay(member as Element) === "inline" &&
-			!isOutOfFlow(member)
-		) {
-			visit(member as Element);
-		}
-	}
+	visit(run.members);
 	return found ?? NO_FLOATS;
 }
 
@@ -3219,6 +3211,9 @@ function syncRunMembers(layout: Layout, run: Box): void {
 		const element = member as Element;
 		if (isOutOfFlow(element)) {
 			addNode(layout, element, null);
+			continue;
+		}
+		if (getFloatType(element) !== "none") {
 			continue;
 		}
 		// Whether it lays its content out under a root of its own follows
@@ -4631,104 +4626,6 @@ function measureInlineBlocks(
 	sumAdvances(advances, content.prefixWidths);
 }
 
-// The lines a run that holds floats last broke into, placing or not.
-// Its floats are placed from them.
-const floatHolderLines = new WeakMap<Box, Lines>();
-// Where the last float was met, on which lines, for the next float of the
-// same run to search on from.
-let lastAnchor: {lines: Lines; float: Node; line: number; segment: number} |
-	null = null;
-let lastRunBreak: Lines | null = null;
-
-function readRunFloatAnchor(
-	run: LayoutNode,
-	float: LayoutNode,
-): FloatAnchor | null {
-	const subject = run.measureSubject as MeasureSubject | null;
-	const element = float.owner as Node | null;
-	if (subject === null || subject.kind !== "run" || element === null) {
-		return null;
-	}
-	const lines = floatHolderLines.get(subject.box) ?? subject.box.fragments;
-	if (lines === null) {
-		return null;
-	}
-	if (lines.count === 0) {
-		return {top: 0, height: 0, used: 0};
-	}
-	// A run's floats are asked for in document order, and a later float is
-	// met no earlier than one before it, so the search starts where the
-	// last one on these same lines ended.
-	let fromLine = 0;
-	let fromSegment = 0;
-	if (
-		lastAnchor !== null &&
-		lastAnchor.lines === lines &&
-		(lastAnchor.float.compareDocumentPosition(element) &
-			element.DOCUMENT_POSITION_FOLLOWING) !== 0
-	) {
-		fromLine = lastAnchor.line;
-		fromSegment = lastAnchor.segment;
-	}
-	for (let line = fromLine; line < lines.count; line++) {
-		const end = lines.getEnd(line);
-		for (
-			let segment = Math.max(fromSegment, lines.getStart(line));
-			segment < end;
-			segment++
-		) {
-			if (followsNode(element, lines, segment)) {
-				lastAnchor = {lines, float: element, line, segment};
-				return {
-					top: lines.getY(line),
-					height: lines.getLineHeight(line),
-					used: lines.getX(segment),
-				};
-			}
-		}
-	}
-	lastAnchor = {
-		lines,
-		float: element,
-		line: lines.count,
-		segment: lines.leaves.length,
-	};
-	// After everything: on the last line, or on the one a break ending it
-	// opens.
-	const last = lines.count - 1;
-	const top = lines.getY(last);
-	const height = lines.getLineHeight(last);
-	return endsInForcedBreak(lines, last)
-		? {top: top + height, height, used: 0}
-		: {top, height, used: lines.getLineWidth(last)};
-}
-
-function endsInForcedBreak(lines: Lines, line: number): boolean {
-	const segment = lines.getEnd(line) - 1;
-	if (segment < lines.getStart(line)) {
-		return false;
-	}
-	const type = lines.getType(segment);
-	if (type === "br") {
-		return true;
-	}
-	if (type !== "text") {
-		return false;
-	}
-	const text = lines.getNode(segment) as Text;
-	const parent = text.parentElement;
-	if (parent === null) {
-		return false;
-	}
-	const {whiteSpace} = getTextStyle(parent);
-	const rest = text.data.slice(lines.getDataEnd(segment));
-	if (SEPARATOR.test(rest)) {
-		return true;
-	}
-	return (isSpacePreserving(whiteSpace) || whiteSpace === "pre-line") &&
-		rest.includes("\n");
-}
-
 // Whether a piece of a line comes after a node taken out of the lines.
 function followsNode(node: Node, lines: Lines, segment: number): boolean {
 	const piece = lines.getNode(segment);
@@ -4767,8 +4664,6 @@ function followsInFlatTree(node: Node, other: Node): boolean {
 	}
 }
 
-setFloatAnchorReader(readRunFloatAnchor);
-
 // Set while a run is measured when its content's size depends on the
 // width the run is given other than through where its lines break.
 let readsLineWidth = false;
@@ -4783,6 +4678,7 @@ function measureInlineRun(
 	widthSpace: AvailableSpace,
 	placing: boolean,
 	left: number,
+	lineFloats: LineFloats | null,
 ): Size {
 	const outer = readsLineWidth;
 	// The block the lines are indented in: the run's container, or for a
@@ -4794,7 +4690,6 @@ function measureInlineRun(
 		: box.node === null ? null : flatParentElement(box.node);
 	readsLineWidth =
 		block !== null && CSSValues.mentions(getTextStyle(block).textIndent, "%");
-	const lineFloats = getLineFloats();
 	const breakResult = breakNodes(
 		layout,
 		box,
@@ -4804,7 +4699,6 @@ function measureInlineRun(
 		lineFloats,
 	);
 	const widthDependent = readsLineWidth;
-	lastRunBreak = breakResult;
 	readsLineWidth = outer || widthDependent;
 	if (Number.isFinite(width)) {
 		breakResult.containerWidth = width;
@@ -5531,11 +5425,10 @@ function collectLeaves(
 		} else if (getNodeType(node) === node.ELEMENT_NODE) {
 			const element = node as Element;
 			const display = getLayoutDisplay(element);
-			if (
-				display === "none" ||
-				isOutOfFlow(element) ||
-				getFloatType(element) !== "none"
-			) {
+			if (getFloatType(element) !== "none" && !isOutOfFlow(element)) {
+				leafNodes.push({type: "float", node: element, style});
+				skipChildren = true;
+			} else if (display === "none" || isOutOfFlow(element)) {
 				// Neither occupies run space nor interrupts the run. Before the
 				// display branches, or an absolute inline span measures into
 				// the run it left.
@@ -5980,11 +5873,12 @@ function processWhitespace(
 				processed.length > 0 &&
 				!isSpacePreserving(leafWhiteSpace)
 			) {
-				// An inline box's edges do not separate its spaces from the
-				// ones around it (css-text-3 §4.1.1).
+				// Neither an inline box's edges nor what has no text separates its
+				// spaces from the ones around it (css-text-3 §4.1.1).
 				let prevItem: (typeof items)[number] | undefined;
 				for (let i = items.length - 1; i >= 0 && prevItem === undefined; i--) {
-					if (items[i].leafNode.type !== "edge") {
+					const {leafNode, start, end} = items[i];
+					if (leafNode.type !== "edge" && end > start) {
 						prevItem = items[i];
 					}
 				}
@@ -5992,9 +5886,8 @@ function processWhitespace(
 					// A space after a forced break opens its line, like one
 					// after a space.
 					const prevEndsWithSpace =
-						prevItem.end > prevItem.start &&
-						(text[prevItem.end - 1] === " " ||
-							SEPARATOR.test(text[prevItem.end - 1]));
+						text[prevItem.end - 1] === " " ||
+						SEPARATOR.test(text[prevItem.end - 1]);
 					const thisStartsWithSpace = processed[0] === " ";
 
 					if (prevEndsWithSpace && thisStartsWithSpace) {
@@ -6023,7 +5916,11 @@ function processWhitespace(
 			});
 		} else if (leaf.type === "br") {
 			// Nor does the line it ends close on one.
-			const prevItem = items.at(-1);
+			let last = items.length - 1;
+			while (last >= 0 && items[last].leafNode.type === "float") {
+				last--;
+			}
+			const prevItem = last < 0 ? undefined : items[last];
 			const prevText = prevItem === undefined
 				? undefined
 				: prevItem.processedContent;
@@ -6043,6 +5940,9 @@ function processWhitespace(
 				);
 				prevItem.end--;
 				text = text.slice(0, -1);
+				for (let index = last + 1; index < items.length; index++) {
+					items[index].start = items[index].end = text.length;
+				}
 			}
 			const at = text.length;
 			text += "\n";
@@ -6050,6 +5950,8 @@ function processWhitespace(
 		} else if (leaf.type === "inline-block" || leaf.type === "edge") {
 			text += "\uFFFC";
 			items.push({leafNode: leaf, start, end: text.length});
+		} else if (leaf.type === "float") {
+			items.push({leafNode: leaf, start, end: start, processedContent: ""});
 		}
 	}
 
@@ -6140,7 +6042,8 @@ function isNowrap(whiteSpace: string): boolean {
 function hasNowrapLeaf(content: ProcessedContent): boolean {
 	const items = content.items;
 	for (let index = 0; index < items.length; index++) {
-		if (isNowrap(items[index].leafNode.style.whiteSpace)) {
+		const {type, style} = items[index].leafNode;
+		if (type !== "float" && isNowrap(style.whiteSpace)) {
 			return true;
 		}
 	}
@@ -6276,6 +6179,12 @@ function buildLines(
 		nextRequired[i] = breaks[i].required ? i : nextRequired[i + 1];
 	}
 
+	// The floats the run meets, and how many of them it has met.
+	const floats = lineFloats === null || lineFloats.held === null
+		? []
+		: content.items.filter((item) => item.leafNode.type === "float");
+	let met = 0;
+
 	while (lineStart < content.text.length) {
 		while (cursor < breaks.length && breaks[cursor].position <= lineStart) {
 			cursor++;
@@ -6293,7 +6202,11 @@ function buildLines(
 		let lineLeft: number;
 		let available: number;
 		let bestBreakWidth: number;
-		for (let attempt = 0; ; attempt++) {
+		let isTall = false;
+		// The first of the floats that go below the line, in which case those
+		// after it do too.
+		let below = -1;
+		for (;;) {
 			bestBreak = lineStart;
 
 			// css2 §9.5: floats beside the line shorten it, and a line too short
@@ -6397,6 +6310,29 @@ function buildLines(
 				bestBreak = Math.min(pos, content.text.length);
 			}
 
+			// A float met on the line takes its room, and the line breaks again
+			// beside it.
+			if (
+				met < floats.length &&
+				(floats[met].start < bestBreak ||
+					(bestBreak === content.text.length &&
+						!FORCED_BREAK.test(content.text[bestBreak - 1])))
+			) {
+				const {leafNode, start} = floats[met];
+				if (
+					below === -1 &&
+					!lineFloats!.place(
+						leafNode.node,
+						currentY,
+						measureText(content, lineStart, start),
+					)
+				) {
+					below = met;
+				}
+				met++;
+				continue;
+			}
+
 			const hang = getHangingSpaces(content, lineStart, bestBreak);
 			bestBreakWidth = measureText(content, lineStart, bestBreak - hang);
 			lineNodes = getNodesInRange(
@@ -6428,7 +6364,7 @@ function buildLines(
 			}
 			if (
 				lineFloats === null ||
-				attempt > 0 ||
+				isTall ||
 				lineNodes.length === 0 ||
 				lineHeight + leading <= queryRows ||
 				!lineFloats.room(
@@ -6442,6 +6378,7 @@ function buildLines(
 				break;
 			}
 			queryRows = lineHeight + leading;
+			isTall = true;
 		}
 
 		if (lineNodes.length > 0) {
@@ -6462,6 +6399,9 @@ function buildLines(
 
 			currentY += lineHeight + leading;
 		}
+		for (let index = below; index !== -1 && index < met; index++) {
+			lineFloats!.place(floats[index].leafNode.node, currentY, 0);
+		}
 
 		if (
 			bestBreak < content.text.length &&
@@ -6470,6 +6410,9 @@ function buildLines(
 			wrapped = true;
 		}
 		lineStart = bestBreak;
+	}
+	for (; met < floats.length; met++) {
+		lineFloats!.place(floats[met].leafNode.node, currentY, 0);
 	}
 
 	// A control of one line taller than the line holds it in the middle,
@@ -11355,6 +11298,7 @@ function measureByKind(
 	widthSpace: AvailableSpace,
 	placing: boolean,
 	left: number,
+	lineFloats: LineFloats | null,
 ): Size {
 	switch (subject.kind) {
 		case "run":
@@ -11365,6 +11309,7 @@ function measureByKind(
 				widthSpace,
 				placing,
 				left,
+				lineFloats,
 			);
 		case "replaced":
 			return measureReplaced(subject.element, width, widthSpace);
@@ -11385,6 +11330,7 @@ function measureRecordingReads(
 	widthSpace: AvailableSpace,
 	placing: boolean,
 	left: number,
+	lineFloats: LineFloats | null,
 ): Size {
 	const node = this;
 	const subject = node.measureSubject as MeasureSubject;
@@ -11392,20 +11338,11 @@ function measureRecordingReads(
 	const log = createStyleReadLog();
 	const outer = beginStyleReads(log);
 	let size: Size;
-	lastRunBreak = null;
 	try {
-		size = measureByKind(subject, width, widthSpace, placing, left);
+		size = measureByKind(subject, width, widthSpace, placing, left, lineFloats);
 	} finally {
 		endStyleReads(outer);
 	}
-	if (subject.kind === "run" && lastRunBreak !== null) {
-		if (node.holdsFloats) {
-			floatHolderLines.set(subject.box, lastRunBreak);
-		} else {
-			floatHolderLines.delete(subject.box);
-		}
-	}
-	lastRunBreak = null;
 	const reads = log.reads!;
 	if (!placing && contextLayouts !== contextLayoutsBefore) {
 		node.hasCachedLayout = false;
