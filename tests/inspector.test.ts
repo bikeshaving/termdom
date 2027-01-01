@@ -167,3 +167,18 @@ test("inspect formats: shows the page's control bytes as codes", () => {
 	expect(output).toContain("\\x1b]0;title\\x07hi");
 	expect(output).toContain("<!--\\x1b[2J-->");
 });
+
+test("inspect formats: shows control bytes in names as codes", () => {
+	const dom = documentWindow(
+		"<!DOCTYPE h\x1b]0;a\x07><body><x\x1b]0;b\x07>hi</x\x1b]0;b\x07>",
+	);
+	const document = dom.window.document;
+	for (const depth of [0, 3]) {
+		const output = inspected(document.body.childNodes, depth);
+		expect(output).not.toContain("\x1b");
+		expect(output).toContain("<x\\x1b]0;b\\x07>");
+	}
+	const output = inspected(document, 0);
+	expect(output).not.toContain("\x1b");
+	expect(output).toContain("<!DOCTYPE h\\x1b]0;a\\x07>");
+});

@@ -58,7 +58,7 @@ function inspectDocument(
 	let output = `${c.comment}#document${c.reset}`;
 
 	if (doc.doctype) {
-		output += `\n${c.comment}<!DOCTYPE ${doc.doctype.name}>${c.reset}`;
+		output += `\n${c.comment}<!DOCTYPE ${showControlBytes(doc.doctype.name)}>${c.reset}`;
 	}
 
 	if (doc.documentElement) {
@@ -86,7 +86,7 @@ function inspectNode(node: Node, options: InspectorOptions = {}): string {
 		case 11:
 			return inspectFragment(node as DocumentFragment, options);
 		default:
-			return node.nodeName;
+			return showControlBytes(node.nodeName);
 	}
 }
 
@@ -97,7 +97,7 @@ function inspectElement(
 	const {maxDepth = 2, colorize = true, currentDepth = 0} = options;
 	const c = getPalette(colorize);
 
-	const tagName = element.tagName.toLowerCase();
+	const tagName = showControlBytes(element.tagName.toLowerCase());
 	let output = `${c.tag}<${tagName}${c.reset}`;
 
 	const attrs = formatAttributes(element, {colorize});
@@ -301,7 +301,7 @@ function inspectNodeList(
 				}
 				return node.tagName ? `<${node.tagName.toLowerCase()}>` : node.nodeName;
 			});
-		const previewStr = preview.join(", ");
+		const previewStr = showControlBytes(preview.join(", "));
 		const more = length > 3 ? `, ...${length - 3} more` : "";
 		return `${c.comment}${typeName}(${length})${c.reset} [${previewStr}${more}]`;
 	}
