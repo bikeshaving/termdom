@@ -4794,15 +4794,21 @@ const COPIED_ATTRIBUTES = 8;
 
 export function appendAttribute(element: Element, attribute: Attribute): void {
 	queueAttributeMutationRecord(element, attribute, null);
+	setAttributeOwner(attribute, element);
+	listAttribute(element, attribute);
+	notifyAttributeChange(element, attribute.localName);
+}
+
+// All there is to adding an attribute to an element that is in no tree and
+// that no script has seen.
+function listAttribute(element: Element, attribute: Attribute): void {
 	const slots = _(element);
 	if (slots.attributeList.length < COPIED_ATTRIBUTES) {
 		slots.attributeList = [...slots.attributeList, attribute];
 	} else {
 		slots.attributeList.push(attribute);
 	}
-	setAttributeOwner(attribute, element);
 	runAttributeSteps(element, attribute, null, attribute.value);
-	notifyAttributeChange(element, attribute.localName);
 }
 
 function setAttributeOwner(
@@ -12963,9 +12969,17 @@ function getDocumentFrames(document: Document): readonly HTMLIFrameElement[] {
 		return known;
 	}
 	const frames: HTMLIFrameElement[] = [];
-	for (const node of descendants(document)) {
-		if (implementsInterface(node, HTMLIFrameElement)) {
-			frames.push(node);
+	const top = getSlots(document);
+	for (
+		let slots: Slots<Node> | null = top;
+		slots !== null;
+		slots = nextSlotsInTree(slots, top)
+	) {
+		if ((slots as Slots<Element>).localName === "iframe") {
+			const element = getObject(slots);
+			if (implementsInterface(element, HTMLIFrameElement)) {
+				frames.push(element);
+			}
 		}
 	}
 	extra.frames = frames;
@@ -28288,7 +28302,18 @@ function createTreeAdapter(document: Document | null, source: string) {
 	// The text nodes the parse appended to, resolved when it finishes rather
 	// than after every piece, which would copy the text again each time.
 	const extended = new Set<CharacterData>();
+	// parse5 gives a plain `xmlns` an empty prefix.
+	const createAttribute = (parsed: ParseAttribute): Attribute =>
+		new Attribute(
+			parsed.namespace ?? null,
+			parsed.prefix || null,
+			shareName(parsed.name),
+			keep(parsed.value),
+		);
 	const adapter = {
+		// Not part of parse5's interface. Whether the page has a template, the
+		// only element that can declare a shadow root.
+		madeTemplate: false,
 		createDocument(): Document {
 			const created = new Document();
 			const createdSlots = _(created);
@@ -28317,7 +28342,11 @@ function createTreeAdapter(document: Document | null, source: string) {
 				false,
 				parseRegistry,
 			);
-			adapter.adoptAttributes(element, attrs);
+			// The parser has already dropped repeated names.
+			for (let index = 0; index < attrs.length; index++) {
+				listAttribute(element, createAttribute(attrs[index]));
+			}
+			adapter.madeTemplate ||= tagName === "template";
 			return element;
 		},
 		createCommentNode(data: string): Comment {
@@ -28407,16 +28436,11 @@ function createTreeAdapter(document: Document | null, source: string) {
 		adoptAttributes(recipient: Element, attrs: ParseAttribute[]): void {
 			for (const attribute of attrs) {
 				const namespace = attribute.namespace ?? null;
-				// parse5 gives a plain `xmlns` an empty prefix.
-				const prefix = attribute.prefix || null;
-				const localName = shareName(attribute.name);
-				if (getAttributeByNamespace(recipient, namespace, localName) !== null) {
-					continue;
+				if (
+					getAttributeByNamespace(recipient, namespace, attribute.name) === null
+				) {
+					appendAttribute(recipient, createAttribute(attribute));
 				}
-				appendAttribute(
-					recipient,
-					new Attribute(namespace, prefix, localName, keep(attribute.value)),
-				);
 			}
 		},
 		// Not part of parse5's interface. Called after parse5 returns.
@@ -28634,7 +28658,7 @@ export function parseHTMLDocument(
 	}
 	_(document).registry = registry;
 	setDocumentURL(document, url);
-	if (allowDeclarativeShadowRoots) {
+	if (allowDeclarativeShadowRoots && adapter.madeTemplate) {
 		attachDeclarativeShadowRoots(document);
 	}
 	return document;
@@ -28664,7 +28688,7 @@ function parseHTMLFragment(
 	} finally {
 		parseRegistry = outerRegistry;
 	}
-	if (allowDeclarativeShadowRoots) {
+	if (allowDeclarativeShadowRoots && adapter.madeTemplate) {
 		attachDeclarativeShadowRoots(parsed);
 	}
 	return parsed;
@@ -29585,7 +29609,22 @@ function focusFirst(
  * has it.
  */
 export function focusInitialAutofocus(document: globalThis.Document): void {
-	focusFirst(document, document.querySelectorAll("[autofocus]"));
+	const candidates: Node[] = [];
+	const top = getSlots(document as unknown as Node);
+	for (
+		let slots: Slots<Node> | null = top;
+		slots !== null;
+		slots = nextSlotsInTree(slots, top)
+	) {
+		if (
+			slots.nodeType === ELEMENT_NODE &&
+			(slots as Slots<Element>).attributeList.some(({localName}) =>
+				localName === "autofocus")
+		) {
+			candidates.push(getObject(slots));
+		}
+	}
+	focusFirst(document, candidates);
 }
 
 /**
