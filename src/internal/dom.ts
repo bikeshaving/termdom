@@ -392,6 +392,21 @@ const CONTROL_STATE_BITS: ReadonlyArray<[string, number]> = [
 
 const VALIDITY_BITS = 16 | 32;
 
+const CONTROL_STATE_TAGS = new Set([
+	"button",
+	"details",
+	"dialog",
+	"fieldset",
+	"form",
+	"input",
+	"object",
+	"option",
+	"output",
+	"progress",
+	"select",
+	"textarea",
+]);
+
 function getControlStateBits(element: Element): number {
 	let bits = 0;
 	if (isCheckedControl(element)) {
@@ -443,6 +458,16 @@ function reportControlStates(element: Element): void {
 // changed, since no mutation record reports this.
 function syncUAShadowTree(element: Element): void {
 	_(element).syncUAShadowTree?.();
+	if (
+		!isHTMLTag(element, CONTROL_STATE_TAGS) && !isFormAssociatedCustom(element)
+	) {
+		if (import.meta.litest) {
+			if (getControlStateBits(element) !== 0 || isListed(element)) {
+				throw new Error(`A <${getLocalName(element)}> has control states`);
+			}
+		}
+		return;
+	}
 	// The validity of a form or fieldset depends on the controls in it, so
 	// their states are reported too.
 	reportAsOneChange(element, () => {
@@ -8073,6 +8098,9 @@ function isValidCustomElementName(name: string): boolean {
 
 type CustomElementConstructor = globalThis.CustomElementConstructor;
 
+// Whether any page has defined a form-associated custom element.
+let formAssociatedDefined = false;
+
 interface CustomElementDefinition {
 	registry: CustomElementRegistry;
 	name: string;
@@ -8384,6 +8412,7 @@ export class CustomElementRegistry {
 			}
 			formAssociated = Boolean(source.formAssociated);
 			if (formAssociated) {
+				formAssociatedDefined = true;
 				for (const callbackName of FORM_CALLBACK_NAMES) {
 					lifecycleCallbacks[callbackName] = toCallback(
 						proto[callbackName],
@@ -20292,6 +20321,9 @@ function resetTheFormOwner(element: Element): void {
 }
 
 function resetFormOwners(node: Node): void {
+	if (!formAssociatedDefined) {
+		return;
+	}
 	for (const candidate of shadowIncludingInclusiveDescendants(node)) {
 		if (getNodeType(candidate) !== ELEMENT_NODE) {
 			continue;
