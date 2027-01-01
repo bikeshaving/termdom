@@ -72,8 +72,7 @@ export function getInputValueNumber(
 	switch (type) {
 		case "number":
 		case "range":
-			number = Number(value);
-			break;
+			return parseFloatingPoint(value.trim());
 		case "date":
 			number = Date.parse(`${value}T00:00:00Z`);
 			break;

@@ -1154,3 +1154,18 @@ test("scrollingElement is the root outside quirks mode, and the body inside it",
 		quirks.window.document.body,
 	);
 });
+
+test("a quirks body with clipped overflow still scrolls the viewport", async () => {
+	for (const [overflow, scrolls] of [["clip", true], ["hidden", false]]) {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 40, rows: 8}).transport,
+			html:
+				`<html style="overflow: ${overflow}">` +
+				`<body style="overflow: ${overflow}"><p>x</p></body></html>`,
+		});
+		await nextFrame(dom);
+		const {document} = dom;
+		expect(document.scrollingElement).toBe(scrolls ? document.body : null);
+		dom.dispose();
+	}
+});

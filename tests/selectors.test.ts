@@ -765,3 +765,49 @@ test("a selector's escapes and comments are not its punctuation", () => {
 	expect(window.getComputedStyle(document.querySelector("b")!).textTransform)
 		.toBe("uppercase");
 });
+
+test(":placeholder-shown reads an unknown input type as text", () => {
+	expect(
+		ids(
+			"<input id=a type=foo placeholder=x><input id=b type=date placeholder=x>",
+			":placeholder-shown",
+		),
+	).toEqual(["a"]);
+});
+
+test(":default is the submit button Enter clicks", () => {
+	expect(
+		ids(
+			"<button id=a form=f>a</button><form id=f><button id=b>b</button></form>",
+			":default",
+		),
+	).toEqual(["a"]);
+	expect(ids("<form><button id=a type=foo>a</button></form>", ":default"))
+		.toEqual(["a"]);
+	expect(
+		ids(
+			"<form><input id=a type=image><button id=b>b</button></form>",
+			":default",
+		),
+	).toEqual(["a"]);
+});
+
+test("Enter clicks an image button that comes first in its form", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 8});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html: "<form><input id=i><input id=a type=image><button id=b>b</button></form>",
+	});
+	await nextFrame(dom);
+	const {document} = dom;
+	const clicked: string[] = [];
+	document.addEventListener("click", (event) => {
+		clicked.push((event.target as HTMLElement).id);
+		event.preventDefault();
+	});
+	document.getElementById("i")!.focus();
+	(terminal.stdin as any).emit("data", Buffer.from("\r"));
+	await nextFrame(dom);
+	expect(clicked).toEqual(["a"]);
+	dom.dispose();
+});

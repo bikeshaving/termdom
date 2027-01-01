@@ -587,6 +587,40 @@ const DEPENDENT_STATES: Array<[
 		(byId, made) => byId("other").append(made.createElement("button")),
 	],
 	[
+		"an image button is put before the default one",
+		":default",
+		"<form><div id=other></div><button id=t>t</button></form>",
+		(byId, made) => {
+			const image = made.createElement("input");
+			image.type = "image";
+			byId("other").append(image);
+		},
+	],
+	[
+		"the image button that was the default one is removed",
+		":default",
+		"<form><input type=image id=other><button id=t>t</button></form>",
+		(byId) => byId("other").remove(),
+	],
+	[
+		"a button before an image button goes",
+		":default",
+		"<form><button id=other></button><input type=image id=t></form>",
+		(byId) => byId("other").remove(),
+	],
+	[
+		"a write to dataset adds the attribute",
+		"[data-state=open]",
+		"<p id=t>x</p>",
+		(byId) => byId("t").dataset.state = "open",
+	],
+	[
+		"a delete from dataset removes the attribute",
+		"[data-state=open]",
+		"<p id=t data-state=open>x</p>",
+		(byId) => delete byId("t").dataset.state,
+	],
+	[
 		"the default submit button is removed",
 		":default",
 		"<form><button id=other></button><button id=t>t</button></form>",

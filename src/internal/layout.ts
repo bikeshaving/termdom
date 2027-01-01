@@ -57,7 +57,6 @@ import {
 	isEarlierFlatSibling,
 	isInFlatTree,
 	isModalDialog,
-	isShadowIncludingAncestor,
 	isUAShadowTree,
 	pseudoElementCount,
 	renderedTopLayer,
@@ -141,6 +140,7 @@ import {
 	getOwnerDocument,
 	getParentOrHost,
 	isMathRoot,
+	isShadowIncludingInclusiveAncestor,
 	isShadowRoot,
 } from "./tree.ts";
 import {getCellSize, pxFromCells, UNIT_CELL} from "./units.ts";
@@ -8729,7 +8729,12 @@ export class Layout {
 			ancestor = flatParentElement(ancestor)
 		) {
 			const position = getComputedValue(ancestor, "position");
-			if (!isShadowIncludingAncestor(ancestor, element)) {
+			if (
+				!isShadowIncludingInclusiveAncestor(
+					ancestor as DOMElement,
+					element as DOMElement,
+				)
+			) {
 				if (position === "fixed") {
 					return null;
 				}
