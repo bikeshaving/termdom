@@ -1019,7 +1019,14 @@ export class Exchange extends EventTarget {
 	// What the terminal has said of kitty graphics, after the wait too:
 	// whether it draws them through placeholders, whether it is tmux, and
 	// whether the terminal tmux runs in draws them.
-	kittyGraphics: {drawn: boolean; tmux: boolean; drawnInTmux: boolean};
+	kittyGraphics: {
+		drawn: boolean;
+		tmux: boolean;
+		drawnInTmux: boolean;
+		// The terminal tmux runs in was asked and didn't answer.
+		silentInTmux: boolean;
+	};
+
 	reportedColorScheme: "light" | "dark" | null;
 	interrupted: boolean;
 	statedColorScheme: "light" | "dark" | undefined;
@@ -1069,7 +1076,12 @@ export class Exchange extends EventTarget {
 		this.pendingReplies = [];
 		this.lateReplies = [];
 		this.askedCount = 0;
-		this.kittyGraphics = {drawn: false, tmux: false, drawnInTmux: false};
+		this.kittyGraphics = {
+			drawn: false,
+			tmux: false,
+			drawnInTmux: false,
+			silentInTmux: false,
+		};
 		this.reportedColorScheme = null;
 		this.interrupted = false;
 		this.terminalBackground = null;
@@ -1829,6 +1841,8 @@ export async function negotiateKittyGraphics(
  * Whether the terminal tmux runs in draws kitty graphics through
  * placeholders, asked through tmux. A tmux whose allow-passthrough is
  * off drops the questions, and the answer is no once the wait runs out.
+ * tmux gives the terminal's answers to the pane in front, whichever pane
+ * asked, so what went unanswered is asked again when this one gets focus.
  */
 export async function negotiateKittyGraphicsInTmux(
 	exchange: Exchange,
@@ -1836,8 +1850,12 @@ export async function negotiateKittyGraphicsInTmux(
 	if (!exchange.interactive || exchange.disposed) {
 		return false;
 	}
-	await askKittyGraphics(exchange, true);
-	return exchange.kittyGraphics.drawnInTmux;
+	const known = exchange.kittyGraphics;
+	known.silentInTmux = false;
+	const name = await askKittyGraphics(exchange, true);
+	known.silentInTmux =
+		!known.drawnInTmux && (name === "" || asksGraphics(name, true));
+	return known.drawnInTmux;
 }
 
 // XTVERSION, and then the graphics query when asksGraphics allows it for
@@ -1846,7 +1864,7 @@ export async function negotiateKittyGraphicsInTmux(
 async function askKittyGraphics(
 	exchange: Exchange,
 	throughTmux: boolean,
-): Promise<void> {
+): Promise<string> {
 	const name = await askBeforeMarker(exchange, "terminal-version", {
 		ask: throughTmux ? wrapForTmux(VERSION_QUERY) : VERSION_QUERY,
 		timeoutMs: QUERY_TIMEOUT_MS,
@@ -1859,6 +1877,7 @@ async function askKittyGraphics(
 	if (asksGraphics(name, throughTmux) && !exchange.disposed) {
 		await askGraphicsQuery(exchange, throughTmux, name);
 	}
+	return name;
 }
 
 // A terminal that gives no name is sent no APC, which one that does not
@@ -2844,6 +2863,13 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 				dispatchInput(input, item);
 				if (item.kind === "focus" && item.focused) {
 					void negotiateColorScheme(session);
+					if (session.kittyGraphics.silentInTmux) {
+						void negotiateKittyGraphicsInTmux(session).then((drawn) => {
+							if (drawn) {
+								announceGraphics(session);
+							}
+						});
+					}
 				}
 				break;
 			case "color-scheme":

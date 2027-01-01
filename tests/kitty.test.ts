@@ -959,6 +959,52 @@ test("\"auto\" in tmux draws in kitty graphics when the terminal it runs in answ
 	dom.dispose();
 });
 
+test("\"auto\" in a tmux pane behind another asks again when it comes to the front", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	scriptReplies(terminal, [
+		{ask: "\x1b[16t", reply: "\x1b[6;16;8t"},
+		{ask: wrapForTmux(KITTY_QUERY), reply: KITTY_OK},
+		{ask: wrapForTmux(VERSION_QUERY), reply: "\x1bP>|ghostty 1.4.0\x1b\\"},
+		{ask: wrapForTmux("\x1b[>c"), reply: "\x1b[>1;10;0c"},
+		{ask: VERSION_QUERY, reply: TMUX_VERSION},
+	]);
+	const stdin =
+		terminal.stdin as unknown as {simulateResponse(data: string): void};
+	const respond = stdin.simulateResponse.bind(stdin);
+	// tmux gives what the terminal answers to the pane in front.
+	let inFront = false;
+	stdin.simulateResponse = (data) => {
+		if (inFront || !(data.startsWith("\x1bP>|ghostty") || data === KITTY_OK)) {
+			respond(data);
+		}
+	};
+	const output = captureRawOutput(terminal);
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		csp: "img-src data:",
+		colorDepth: "rgb",
+		images: "auto",
+	});
+	dom.document.body.innerHTML = `<img src="${BANDS}">`;
+	await nextFrame(dom);
+	await loaded(dom);
+	const asked = () => output().split(wrapForTmux(VERSION_QUERY)).length - 1;
+	await until(() => asked() === 1);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(readUploads(unwrapTmux(output()))).toEqual([]);
+	expect(cell(terminal, 0, 0).char).toBe("▄");
+
+	inFront = true;
+	respond("\x1b[I");
+	await until(() => readUploads(unwrapTmux(output())).length > 0);
+	expect(asked()).toBe(2);
+	await until(() => cell(terminal, 0, 0).char === getPlaceholder(0, 0));
+	respond("\x1b[I");
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(asked()).toBe(2);
+	dom.dispose();
+});
+
 test("tmux is not sent the graphics query unwrapped", async () => {
 	const {dom, output} = await mount(`<img src="${BANDS}">`, {
 		images: "auto",
