@@ -390,6 +390,8 @@ const CONTROL_STATE_BITS: ReadonlyArray<[string, number]> = [
 	["open", 1024],
 ];
 
+const VALIDITY_BITS = 16 | 32;
+
 function getControlStateBits(element: Element): number {
 	let bits = 0;
 	if (isCheckedControl(element)) {
@@ -423,9 +425,15 @@ function reportControlStates(element: Element): void {
 		return;
 	}
 	_(element).reportedControlStates = after;
+	let changed = before ^ after;
+	// A control without a shadow tree, such as a button, may not have been
+	// reported before. Invalid now, it may have been valid, and the reverse.
+	if (before === 0 && (after & VALIDITY_BITS) !== 0) {
+		changed |= VALIDITY_BITS;
+	}
 	stateChanged(
 		element,
-		CONTROL_STATE_BITS.filter(([, bit]) => ((before ^ after) & bit) !== 0)
+		CONTROL_STATE_BITS.filter(([, bit]) => (changed & bit) !== 0)
 			.map(([state]) => state),
 	);
 }
