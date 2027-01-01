@@ -118,7 +118,7 @@ interface NodePTY {
  * trimmed, and the embed as the program's terminal: null when it is not
  * taken, or a promise that settles once the program has started.
  */
-export type PTYEmbedOffer = (
+type PTYEmbedOffer = (
 	src: string,
 	transport: TerminalTransport,
 ) => Promise<void> | null;
@@ -555,10 +555,10 @@ export const SS3_KEYS: Record<string, string> = {
 };
 
 // The one named spelling that carries a modifier.
-export const SHIFT_TAB = "\x1b[Z";
+const SHIFT_TAB = "\x1b[Z";
 
 // The fences around a bracketed paste, mode 2004.
-export const PASTE_START = "\x1b[200~";
+const PASTE_START = "\x1b[200~";
 export const PASTE_END = "\x1b[201~";
 
 interface KeyLike {
@@ -579,7 +579,7 @@ export function getChordKey(key: {key: string; baseKey?: string}): string {
 }
 
 /** A key's press, its repeat while held, or its release. */
-export type KeyAction = "press" | "repeat" | "release";
+type KeyAction = "press" | "repeat" | "release";
 
 // The kitty keyboard protocol's flags. The first, disambiguate, is
 // what any of them asks for, as in Ghostty.
@@ -773,7 +773,7 @@ export function encodeKey(
 }
 
 /** What a session tells its embed about the program. */
-export interface PTYSessionListeners {
+interface PTYSessionListeners {
 	change(): void;
 	exit(code: number, signal: string | null): void;
 	titlechange(title: string): void;

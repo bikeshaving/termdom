@@ -260,7 +260,7 @@ function traverseIterator(
 	return node;
 }
 
-export interface TreeWalkerSlots {
+interface TreeWalkerSlots {
 	root: Node;
 	current: Node;
 	whatToShow: number;

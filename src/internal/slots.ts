@@ -418,7 +418,7 @@ export function declareSealedParent(
  * The class `type` takes its slots and steps from: the one it extends,
  * or the one declareSealedParent() named.
  */
-export function getParentClass(type: Constructor): Constructor {
+function getParentClass(type: Constructor): Constructor {
 	const parent =
 		sealedParents.get(type) ?? (Object.getPrototypeOf(type) as Constructor);
 	return interfaceObjects.get(parent) ?? parent;

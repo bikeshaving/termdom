@@ -48,7 +48,7 @@ interface CellRect {
 }
 
 // How far each box edge is inside the border box.
-export type BackgroundBoxes = Record<
+type BackgroundBoxes = Record<
 	BoxEdge,
 	{left: number; top: number; right: number; bottom: number}
 >;

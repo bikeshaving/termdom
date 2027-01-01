@@ -973,7 +973,7 @@ let nextGroupId = 0;
  * come in runs on one element, so a repeated read within a run updates its
  * value in place.
  */
-export interface StyleReadLog {
+interface StyleReadLog {
 	// Null if the log records nothing.
 	reads: Array<Element | string> | null;
 	runStart: number;
@@ -13978,7 +13978,7 @@ function hasKey(keys: KeySet, element: Element): boolean {
  * control that the page gave its own border or background. Functions return
  * null for an element that isn't a control.
  */
-export type UsedAppearance = "native" | "devolved" | "primitive";
+type UsedAppearance = "native" | "devolved" | "primitive";
 
 // Returns whether a control that can have a native appearance (HTML §15.5.1)
 // loses it when the page sets a border or background, or null for other

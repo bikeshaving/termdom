@@ -415,7 +415,7 @@ export function ensureList(list: LiveList): Node[] {
 	return listSlots.items;
 }
 
-export interface NodeListSlots extends LiveListSlots {
+interface NodeListSlots extends LiveListSlots {
 	compute: () => Node[];
 	listMembers(): Node[];
 	changedMembers(changed: readonly Node[]): Node[] | null;

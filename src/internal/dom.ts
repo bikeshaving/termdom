@@ -2269,7 +2269,7 @@ function getSerial(node: Node): number {
 // The slots a class below Node, Element or CharacterData declares of its
 // own, kept apart so that every record of the family has one shape.
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface NodeExtra {}
+interface NodeExtra {}
 
 // The nodeType each class of node reports, learned from its first node.
 const nodeTypes = new WeakMap<object, number>();
@@ -2279,7 +2279,7 @@ const nodeTypes = new WeakMap<object, number>();
 let lastNodeClass: object | null = null;
 let lastNodeType: number | undefined;
 
-export interface NodeSlots extends EventTargetSlots {
+interface NodeSlots extends EventTargetSlots {
 	// The fields in RARE_FIELDS. Undefined until one of them is set to a
 	// non-default value, which most nodes never do.
 	rare: Record<string, unknown> | undefined;
@@ -4265,7 +4265,7 @@ function queueCharacterDataMutationRecord(
 	);
 }
 
-export interface TextSlots extends CharacterDataSlots {
+interface TextSlots extends CharacterDataSlots {
 }
 
 export interface Text {
@@ -4375,7 +4375,7 @@ defineSteps(CDATASection, {
 	},
 });
 
-export interface CommentSlots extends CharacterDataSlots {
+interface CommentSlots extends CharacterDataSlots {
 }
 
 export interface Comment {
@@ -4519,11 +4519,11 @@ defineSteps(DocumentType, {
 
 declareExtraSlots(DocumentType);
 
-export interface DocumentFragmentExtra extends NodeExtra {
+interface DocumentFragmentExtra extends NodeExtra {
 	host: Element | null;
 }
 
-export interface DocumentFragmentSlots extends NodeSlots {
+interface DocumentFragmentSlots extends NodeSlots {
 	extra: DocumentFragmentExtra;
 }
 
@@ -5023,7 +5023,7 @@ type CustomElementState =
 // Maps the names that have their own class here, such as slot and template,
 // to that class. Every other name uses one of the four namespace interfaces.
 // Author definitions live in a CustomElementRegistry.
-export class ElementRegistry {
+class ElementRegistry {
 	byName: Map<string, new () => Element>;
 
 	constructor() {
@@ -5148,7 +5148,7 @@ class FinishedAnimation extends EventTarget {
 }
 
 /** The internal state of an element. */
-export interface ElementSlots extends NodeSlots {
+interface ElementSlots extends NodeSlots {
 	namespace: string | null;
 	prefix: string | null;
 	localName: string;
@@ -6593,7 +6593,7 @@ function replaceAllWithText(element: Element, value: string): void {
 	replaceAll(createTextFragment(document, text), element);
 }
 
-export interface HTMLElementSlots extends ElementSlots {
+interface HTMLElementSlots extends ElementSlots {
 }
 
 export interface HTMLElement {
@@ -8692,7 +8692,7 @@ interface ShadowRootInit {
 	serializable?: boolean;
 }
 
-export interface ShadowRootExtra extends DocumentFragmentExtra {
+interface ShadowRootExtra extends DocumentFragmentExtra {
 	shadowMode: "open" | "closed";
 	uaShadowTree: boolean;
 	delegatesFocus: boolean;
@@ -8713,7 +8713,7 @@ export interface ShadowRootExtra extends DocumentFragmentExtra {
 	availableToInternals: boolean;
 }
 
-export interface ShadowRootSlots extends DocumentFragmentSlots {
+interface ShadowRootSlots extends DocumentFragmentSlots {
 	extra: ShadowRootExtra;
 }
 
@@ -12894,7 +12894,7 @@ interface FrameWindowLike {
 // Builds a frame's document and window in their own realm. Returns null if
 // the runtime can't create a realm. A window holds the builder for the frames
 // in its document.
-export type FrameWindowBuilder = (
+type FrameWindowBuilder = (
 	source: string,
 	url: string,
 	registry: CustomElementRegistry,
@@ -14074,7 +14074,7 @@ function updateImageData(image: HTMLImageElement): void {
 }
 
 /** A load in progress, for every image waiting on its URL. */
-export interface ImageLoad {
+interface ImageLoad {
 	bitmap: Promise<Bitmap>;
 	waiting: number;
 	abort: AbortController;
@@ -14344,7 +14344,7 @@ function requireTextSelection(control: Element): void {
 // input, or a single glyph part for a checkbox or radio. The tree is derived
 // from the value and holds no state of its own. The editing keys are the
 // control's default action, implemented as a keydown listener.
-export interface HTMLInputElementExtra extends TextControlExtra {
+interface HTMLInputElementExtra extends TextControlExtra {
 	files: FileList | null;
 	checked: boolean;
 	dirtyChecked: boolean;
@@ -14372,7 +14372,7 @@ export interface HTMLInputElementExtra extends TextControlExtra {
 	onKeydown: (input: HTMLInputElement, event: KeyboardEvent) => void;
 }
 
-export interface HTMLInputElementSlots extends TextControlSlots {
+interface HTMLInputElementSlots extends TextControlSlots {
 	extra: HTMLInputElementExtra;
 }
 
@@ -16792,7 +16792,7 @@ export class HTMLScriptElement extends HTMLElement {
 // selected option's label, a down triangle indicator, and a picker popover of
 // option rows. The tree is derived from the selectedness and the highlight
 // below. The keyboard and mouse behavior is the control's default action.
-export interface HTMLSelectElementExtra extends NodeExtra {
+interface HTMLSelectElementExtra extends NodeExtra {
 	options: HTMLOptionsCollection | null;
 	selectedOptions: HTMLCollectionOf<HTMLOptionElement> | null;
 	valueText: globalThis.Text | null;
@@ -16813,7 +16813,7 @@ export interface HTMLSelectElementExtra extends NodeExtra {
 	onBlur: () => void;
 }
 
-export interface HTMLSelectElementSlots extends HTMLElementSlots {
+interface HTMLSelectElementSlots extends HTMLElementSlots {
 	extra: HTMLSelectElementExtra;
 	resetControl(): void;
 	ensureUAShadowTree(): void;
@@ -17548,7 +17548,7 @@ defineSteps(HTMLSourceElement, {
 
 export class HTMLSpanElement extends HTMLElement {}
 
-export interface HTMLStyleElementSlots extends HTMLElementSlots {
+interface HTMLStyleElementSlots extends HTMLElementSlots {
 }
 
 export interface HTMLStyleElement {
@@ -18160,7 +18160,7 @@ declareExtraSlots(HTMLTableSectionElement);
 // like any document text, a placeholder part, and a trailing line break. The
 // tree is derived from the value, and the editing keys are the control's
 // default action.
-export interface HTMLTextAreaElementExtra extends TextControlExtra {
+interface HTMLTextAreaElementExtra extends TextControlExtra {
 	placeholderSpan: globalThis.HTMLElement | null;
 	goalColumn: number | null;
 	// A typed character arrives as insertText. A paste keeps its newlines.
@@ -18172,7 +18172,7 @@ export interface HTMLTextAreaElementExtra extends TextControlExtra {
 	onKeydown: (textarea: HTMLTextAreaElement, event: KeyboardEvent) => void;
 }
 
-export interface HTMLTextAreaElementSlots extends TextControlSlots {
+interface HTMLTextAreaElementSlots extends TextControlSlots {
 	extra: HTMLTextAreaElementExtra;
 }
 
@@ -21397,7 +21397,7 @@ function checkEditingCommands(document: Document): void {
 	}
 }
 
-export interface DocumentExtra extends NodeExtra {
+interface DocumentExtra extends NodeExtra {
 	radios?: ListedElements<HTMLInputElement>;
 	// The document's iframes, until one joins or leaves.
 	frames?: HTMLIFrameElement[];
@@ -21573,7 +21573,7 @@ export interface DocumentExtra extends NodeExtra {
 	metaPolicyTexts?: string[];
 }
 
-export interface DocumentSlots extends NodeSlots {
+interface DocumentSlots extends NodeSlots {
 	extra: DocumentExtra;
 }
 
@@ -27505,7 +27505,7 @@ export function isActive(element: Element): boolean {
  * element passed to setPointerCapture, and `active` is the current target of
  * pointer events.
  */
-export interface PointerState {
+interface PointerState {
 	buttons: number;
 	pending: Element | null;
 	active: Element | null;
@@ -28964,7 +28964,7 @@ export function syncMediaQueries(document: globalThis.Document): void {
 export type GraphicsSetting = "cells" | "none";
 
 /** What a TermDOM passes to the document it draws. */
-export interface DocumentEngine {
+interface DocumentEngine {
 	layout: Layout;
 	cascade: Cascade;
 	exchange: Exchange;
@@ -32264,7 +32264,7 @@ export function findRuntimeFetchClasses(): void {
 	}
 }
 
-export interface PerformanceEntrySlots {
+interface PerformanceEntrySlots {
 	entryName: string;
 	entryType: string;
 	startTime: number;
@@ -32345,7 +32345,7 @@ const NAVIGATION_TIMES = new Map<string, number | null>([
 	].map((name): [string, null] => [name, null]),
 ]);
 
-export interface PerformanceMarkSlots extends PerformanceEntrySlots {
+interface PerformanceMarkSlots extends PerformanceEntrySlots {
 	detail: unknown;
 }
 
@@ -32383,7 +32383,7 @@ export class PerformanceMark extends PerformanceEntry {
 	}
 }
 
-export interface PerformanceMeasureSlots extends PerformanceEntrySlots {
+interface PerformanceMeasureSlots extends PerformanceEntrySlots {
 	detail: unknown;
 }
 
@@ -32405,7 +32405,7 @@ export class PerformanceMeasure extends PerformanceEntry {
 	}
 }
 
-export interface PerformanceSlots extends EventTargetSlots {
+interface PerformanceSlots extends EventTargetSlots {
 	entries: PerformanceEntry[];
 }
 
@@ -32643,7 +32643,7 @@ export class Crypto {
 
 declareSealedRoot(Crypto);
 
-export interface WindowSlots extends EventTargetSlots {
+interface WindowSlots extends EventTargetSlots {
 	document: Document;
 	navigator: Navigator | undefined;
 	performance: Performance | undefined;

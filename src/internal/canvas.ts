@@ -163,7 +163,7 @@ export class ImageData {
 
 declareSealedRoot(ImageData);
 
-export interface ImageBitmapSlots {
+interface ImageBitmapSlots {
 	bitmapData: Bitmap | null;
 }
 
@@ -757,7 +757,7 @@ interface DOMPointInit {
 
 /** Path2D: a path built once and filled, stroked or clipped later. */
 
-export interface Path2DSlots {
+interface Path2DSlots {
 	builder: PathBuilder;
 }
 
@@ -1423,7 +1423,7 @@ function pathPolygons(subpaths: Subpath[]): number[][] {
 // ---------------------------------------------------------------------------
 // Paint sources.
 
-export interface CanvasGradientSlots {
+interface CanvasGradientSlots {
 	stops: Array<{offset: number; color: RGBA}>;
 	position: (x: number, y: number) => number;
 }
@@ -1501,7 +1501,7 @@ function getGradientColor(
 
 declareSealedRoot(CanvasGradient);
 
-export interface CanvasPatternSlots {
+interface CanvasPatternSlots {
 	patternBitmap: Bitmap;
 	repeatX: boolean;
 	repeatY: boolean;
@@ -1783,7 +1783,7 @@ export function createCellGridContext(host: GridHost): CanvasCellGridContext {
 	return new CanvasCellGridContext();
 }
 
-export interface CanvasRenderingContext2DSlots {
+interface CanvasRenderingContext2DSlots {
 	host: CanvasHost;
 	text: CanvasTextRun[];
 	state: State;
@@ -3088,7 +3088,7 @@ function defaultGridState(): GridState {
 	};
 }
 
-export interface CanvasCellGridContextSlots {
+interface CanvasCellGridContextSlots {
 	gridHost: GridHost;
 	gridState: GridState;
 	gridStack: GridState[];

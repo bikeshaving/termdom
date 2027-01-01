@@ -194,7 +194,7 @@ const CHUNK_SIZE = 4096;
 export const MAX_KITTY_PIXELS = 1 << 24;
 
 /** An image the terminal holds, or is about to be sent. */
-export interface KittyImage {
+interface KittyImage {
 	id: number;
 	width: number;
 	height: number;

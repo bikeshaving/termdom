@@ -263,7 +263,7 @@ export interface ParserHandlers {
  * with a non-ASCII character is ignored. A string ends only at BEL or ST,
  * and neither a parameter's value nor a DCS's length has a limit.
  */
-export type ParseMode = "output" | "input";
+type ParseMode = "output" | "input";
 
 /**
  * The DEC state machine. It reads text one code point at a time, or a
