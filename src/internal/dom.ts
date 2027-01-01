@@ -21358,7 +21358,8 @@ export function flatIsConnected(target: globalThis.Node): boolean {
 
 /**
  * Whether the node is in the flat tree. A shadow host's light child renders
- * only through a slot, so an unslotted child is connected but has no box.
+ * only through a slot, and a slot's own children only while nothing is
+ * assigned to it, so the others are connected but have no box.
  */
 export function isInFlatTree(target: globalThis.Node): boolean {
 	for (let slots: Slots<Node> = _(target as Node); ;) {
@@ -21377,6 +21378,14 @@ export function isInFlatTree(target: globalThis.Node): boolean {
 			slot === null &&
 			parent.nodeType === ELEMENT_NODE &&
 			(parent as Slots<Element>).shadowRoot !== null
+		) {
+			return false;
+		}
+		const holder = getObject(parent);
+		if (
+			slot === null &&
+			implementsInterface(holder, HTMLSlotElement) &&
+			_(holder).extra.assignedNodes.length > 0
 		) {
 			return false;
 		}
