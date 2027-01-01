@@ -52,17 +52,25 @@ export interface EdgeLeaf {
 	padding: number;
 }
 
+// Where a float was met. It takes no cells, and is on no line.
+interface FloatLeaf {
+	type: "float";
+	node: Element;
+	style: TextStyle;
+}
+
 export type Leaf =
 	InlineBlockLeaf |
 	EdgeLeaf |
+	FloatLeaf |
 	{type: "text"; node: Text; style: TextStyle; content: string} |
 	{type: "br"; node: HTMLBRElement; style: TextStyle};
 
-type LeafType = Leaf["type"];
+type LeafType = Segment["leaf"]["type"];
 
 /** A piece of a line as it is laid out, before it is packed. */
 export interface Segment {
-	leaf: Leaf;
+	leaf: Exclude<Leaf, FloatLeaf>;
 	x: number;
 	width: number;
 	processedText: string;

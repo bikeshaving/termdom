@@ -1847,3 +1847,32 @@ test("a block beside a float follows it as it moves, grows and leaves", async ()
 		expect(shown(page)).toEqual(trimEnds(await page.fresh()));
 	}
 });
+
+test("floats beside and inside an inline box are placed in order", async () => {
+	const float = "style='float:left;width:3ch;height:16px'";
+	const page = await render(
+		`one <i id=a ${float}>A</i> two ` +
+			`<span id=s><i id=b ${float}>B</i> three</span>` +
+			` <i id=c ${float}>C</i>`,
+	);
+	expect(page.rect("a")).toEqual([0, 0, 24, 16]);
+	expect(page.rect("b")).toEqual([24, 0, 24, 16]);
+	expect(page.rect("c")).toEqual([48, 0, 24, 16]);
+	expect(page.rows()).toEqual(["A  B  C  one two three"]);
+
+	page.el("s").prepend(page.el("c"));
+	await page.frame();
+	expect(page.rect("c")).toEqual([24, 0, 24, 16]);
+	expect(shown(page)).toEqual(trimEnds(await page.fresh()));
+});
+
+test("a float after a line break starts on the line it opens", async () => {
+	const page = await render(
+		"one<br> <i id=a style='float:right;width:3ch;height:16px'>A</i>" +
+			" <i id=b style='float:left;width:3ch;height:16px'>B</i> two",
+		20,
+	);
+	expect(page.rect("a")).toEqual([136, 16, 24, 16]);
+	expect(page.rect("b")).toEqual([0, 16, 24, 16]);
+	expect(page.rows()).toEqual(["one", "B  two           A"]);
+});
