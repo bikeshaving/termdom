@@ -327,6 +327,16 @@ export interface TermDOMOptions {
 	scripting?: "none" | "enabled";
 
 	/**
+	 * Whether the page is a secure context, as `isSecureContext` reports.
+	 * True by default. With `false`, as a browser treats a page loaded over
+	 * plain http, it and its frames get no `crypto.subtle`,
+	 * `crypto.randomUUID()` or `navigator.clipboard`. TermDOM doesn't look at
+	 * the URL, so a program that shows pages from the web says which are not
+	 * secure. Anything but a boolean throws a TypeError.
+	 */
+	secureContext?: boolean;
+
+	/**
 	 * Whether the page is told its reader prefers reduced motion, with
 	 * the values of `@media (prefers-reduced-motion)`. With
 	 * `"no-preference"`, the default, its transitions run as written.
@@ -531,6 +541,13 @@ function toScripting(option: TermDOMOptions["scripting"]): boolean {
 		return true;
 	}
 	throw new TypeError('scripting must be "none" or "enabled"');
+}
+
+function toSecureContext(option: unknown = true): boolean {
+	if (typeof option !== "boolean") {
+		throw new TypeError("secureContext must be true or false");
+	}
+	return option;
 }
 
 function toReducedMotion(option: TermDOMOptions["reducedMotion"]): boolean {
@@ -884,6 +901,7 @@ export class TermDOM extends EventTarget {
 			url,
 			"text/html",
 			toScripting(options.scripting) && !forbidsScripts(policies),
+			toSecureContext(options.secureContext),
 		);
 		this.window = window as unknown as globalThis.Window & typeof globalThis;
 

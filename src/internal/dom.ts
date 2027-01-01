@@ -29959,6 +29959,19 @@ export class Clipboard extends EventTarget {
 	}
 }
 
+// The terminal whose clipboard the document may use, or null.
+function getClipboardTerminal(document: Document): Exchange | null {
+	const attached = getAttachedDocument(document);
+	const window = _(document).extra.defaultView as Window | null;
+	return attached !== undefined &&
+		_(attached).extra.visible &&
+		_(attached).extra.exchange.interactive &&
+		window !== null &&
+		_(window).secure
+		? _(attached).extra.exchange
+		: null;
+}
+
 // Clipboard access is only allowed while a trusted activation-triggering
 // event is being dispatched: a keystroke, a mouse press or release, a click
 // or a paste. This is deliberately stricter than a browser, where transient
@@ -29967,20 +29980,16 @@ export class Clipboard extends EventTarget {
 // dispatched by the application are all refused. Every caller is async, so
 // the throw becomes the rejection the Clipboard API specifies.
 function reachClipboard(document: Document, what: string): Exchange {
-	const attached = getAttachedDocument(document);
-	if (
-		attached === undefined ||
-		!_(attached).extra.visible ||
-		!_(attached).extra.exchange.interactive
-	) {
+	const terminal = getClipboardTerminal(document);
+	if (terminal === null) {
 		throw clipboardDenied(
-			"clipboard requires an attached interactive terminal",
+			"clipboard requires an attached interactive terminal and a secure page",
 		);
 	}
 	if (!isUserActive(document)) {
 		throw clipboardDenied(`clipboard ${what} need a user gesture`);
 	}
-	return _(attached).extra.exchange;
+	return terminal;
 }
 
 // The permission names the clipboard uses. The other names in the Permissions
@@ -30059,12 +30068,7 @@ export class PermissionStatus extends EventTarget {
 		if (document === null || !CLIPBOARD_PERMISSIONS.has(slots.permissionName)) {
 			return "denied";
 		}
-		const attached = getAttachedDocument(document);
-		if (
-			!attached ||
-			!_(attached).extra.visible ||
-			!_(attached).extra.exchange.interactive
-		) {
+		if (getClipboardTerminal(document) === null) {
 			return "denied";
 		}
 		return isUserActive(document) ? "granted" : "prompt";
@@ -32613,21 +32617,42 @@ const RANDOM_VALUE_ARRAYS = [
 	BigUint64Array,
 ];
 
+interface CryptoSlots {
+	secure: boolean;
+}
+
+export interface Crypto {
+	readonly [internals]: CryptoSlots;
+}
+
 /**
  * WebCrypto's Crypto, from the runtime's random source and the runtime's
  * SubtleCrypto.
  */
 export class Crypto {
-	constructor() {
+	constructor(secure = true) {
 		seal(this, new.target, Crypto);
 		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
+		_(this).secure = secure;
+		if (!secure) {
+			// Writable, for the page's own fallbacks.
+			for (const name of ["subtle", "randomUUID"]) {
+				Object.defineProperty(this, name, {
+					value: undefined,
+					writable: true,
+					configurable: true,
+				});
+			}
+		}
 	}
 
 	get subtle(): globalThis.SubtleCrypto {
-		_(this);
-		return getRuntimeCrypto().subtle;
+		// Undefined on a page that is not secure.
+		return (_(this).secure
+			? getRuntimeCrypto().subtle
+			: undefined) as globalThis.SubtleCrypto;
 	}
 
 	getRandomValues<T extends ArrayBufferView | null>(array: T): T {
@@ -32684,6 +32709,8 @@ interface WindowSlots extends EventTargetSlots {
 	// iframe, and the realm the window is the global of. A top window has
 	// none of them.
 	parentWindow: Window | null;
+	// Whether the page is a secure context. A frame's is as the window's above.
+	secure: boolean;
 	frameOwner: HTMLIFrameElement | null;
 	buildFrameWindow: FrameWindowBuilder | null;
 	realm: Realm | null;
@@ -32969,7 +32996,7 @@ export class Window extends EventTarget {
 	// is defined on the object, and node:vm makes a field defined on a
 	// realm's global read-only, which a frame's window is.
 	declare readonly document: Document;
-	constructor(document: Document, framed = false) {
+	constructor(document: Document, framed = false, secure = true) {
 		super();
 		this.document = document;
 		_(this).document = document;
@@ -32998,6 +33025,7 @@ export class Window extends EventTarget {
 		) as Record<string, unknown>;
 		Object.setPrototypeOf(this, slots.namedProperties);
 		slots.parentWindow = null;
+		slots.secure = secure;
 		slots.frameOwner = null;
 		slots.buildFrameWindow = null;
 		slots.realm = null;
@@ -33129,7 +33157,8 @@ export class Window extends EventTarget {
 				webdriver: false,
 				doNotTrack: null,
 				javaEnabled: () => false,
-				clipboard: constructInternal(() => new Clipboard(document)),
+				...(slots.secure &&
+					{clipboard: constructInternal(() => new Clipboard(document))}),
 				permissions: constructInternal(() => new Permissions(document)),
 				userActivation: {
 					get hasBeenActive(): boolean {
@@ -33300,7 +33329,7 @@ export class Window extends EventTarget {
 	}
 
 	get isSecureContext(): boolean {
-		return true;
+		return _(this).secure;
 	}
 
 	// A frame showing srcdoc or about:blank has the origin of the window it
@@ -33336,7 +33365,7 @@ export class Window extends EventTarget {
 
 	get crypto(): globalThis.Crypto {
 		const slots = _(this);
-		slots.crypto ??= constructInternal(() => new Crypto());
+		slots.crypto ??= constructInternal(() => new Crypto(slots.secure));
 		return slots.crypto as unknown as globalThis.Crypto;
 	}
 

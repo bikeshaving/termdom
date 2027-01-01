@@ -69,6 +69,12 @@ Options:
   your program's full access, so enable it only for trusted markup. A
   `csp` whose `script-src-attr` (or `script-src`, or `default-src`) is
   `'none'` turns it off.
+- `secureContext?: boolean`: what `isSecureContext` reports. Defaults to
+  `true`. With `false`, as browsers treat pages loaded over plain
+  `http:`, the page and its frames get no `crypto.subtle`,
+  `crypto.randomUUID()` or `navigator.clipboard`. TermDOM doesn't look at
+  the URL, so if you show pages from the web, pass `false` for the ones
+  that aren't secure.
 - `reducedMotion?: "no-preference" | "reduce"`: what
   `@media (prefers-reduced-motion)` reports. Defaults to
   `"no-preference"`.
