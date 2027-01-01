@@ -703,3 +703,19 @@ for (const [name, doctype, css] of STATE_RULES) {
 		dom.dispose();
 	});
 }
+
+test("a button that turns invalid loses what :valid gave it", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 2});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html:
+			"<style>button:valid::before { content: \"ok \"; }</style>" +
+				"<button>b</button>",
+	});
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("ok b");
+	dom.document.querySelector("button")!.setCustomValidity("no");
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).not.toContain("ok");
+	dom.dispose();
+});
