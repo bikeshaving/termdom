@@ -3962,37 +3962,43 @@ function getLayoutRoot(node: LayoutNode): LayoutNode {
 // instead.
 function getDocumentPosition(
 	layout: Layout,
-	node: Node,
 	layoutNode: LayoutNode,
 ): {x: number; y: number} {
 	const position = getAbsolutePosition(layout, layoutNode);
-	let root = layoutNode;
-	for (let parent = root.parent; parent; parent = root.parent) {
-		root = parent;
+	const origin = getContextOrigin(layout, getLayoutRoot(layoutNode));
+	return origin === null
+		? position
+		: {x: position.x + origin.x, y: position.y + origin.y};
+}
+
+// Where the content of the box that owns a formatting context starts, or null
+// for the document's own. Kept until something moves, since a page reads the
+// rects of everything in a row one after another.
+function getContextOrigin(
+	layout: Layout,
+	root: LayoutNode,
+): {x: number; y: number} | null {
+	const host = contextHosts.get(root);
+	if (host === undefined) {
+		return null;
 	}
-	if (root === layout.initialBlock) {
-		return position;
+	const known = layout.inPass ? undefined : layout.contextOrigins?.get(root);
+	if (known !== undefined) {
+		return known;
 	}
-	let host: Element | null = null;
-	for (
-		let current = getBoxParentElement(node);
-		current && !host;
-		current = getBoxParentElement(current)
-	) {
-		if (layout.boxes.get(current)?.independentFormattingContext === root) {
-			host = current;
-		}
+	const rect = layout.getRect(host);
+	if (rect === null) {
+		return null;
 	}
-	const hostRect = host && layout.getRect(host);
-	if (!host || !hostRect) {
-		return position;
-	}
-	const boxModel = getBoxModel(host);
-	return {
-		x:
-			position.x + hostRect.x + boxModel.borderLeftWidth + boxModel.paddingLeft,
-		y: position.y + hostRect.y + boxModel.borderTopWidth + boxModel.paddingTop,
+	const box = getBoxModel(host);
+	const origin = {
+		x: rect.x + box.borderLeftWidth + box.paddingLeft,
+		y: rect.y + box.borderTopWidth + box.paddingTop,
 	};
+	if (!layout.inPass) {
+		(layout.contextOrigins ??= new Map()).set(root, origin);
+	}
+	return origin;
 }
 
 // A node already under this parent is MOVED. A build that reaches the
@@ -8148,6 +8154,9 @@ export class Layout {
 	geometryMoved: boolean;
 	// Null once anything changes that could reorder them.
 	stackingLayers: StackingLayers | null;
+	// Where the content of each box that owns a formatting context starts, as
+	// read since anything moved.
+	contextOrigins: Map<LayoutNode, {x: number; y: number}> | null;
 	// Counts layout passes, so a node styled in this pass is not styled
 	// again when a container re-adds it.
 	pass: number;
@@ -8205,6 +8214,7 @@ export class Layout {
 		this.measuredAdvances = clusterWidths.advances.size;
 		this.geometryMoved = false;
 		this.stackingLayers = null;
+		this.contextOrigins = null;
 		this.pass = 0;
 		this.inPass = false;
 		this.hiddenElements = null;
@@ -8502,6 +8512,13 @@ export class Layout {
 		damageShiftedStickyBoxes(this);
 		this.collecting = false;
 		this.solves++;
+		this.contextOrigins = null;
+	}
+
+	// A scroll moved what it holds, with no layout.
+	noteScroll(): void {
+		this.scrolled = true;
+		this.contextOrigins = null;
 	}
 
 	// Reads the frame the terminal shows, which a pointer was aimed at, as
@@ -8964,7 +8981,7 @@ export class Layout {
 			return null;
 		}
 
-		const {x, y} = getDocumentPosition(this, element, layoutNode);
+		const {x, y} = getDocumentPosition(this, layoutNode);
 
 		return new this.domRect(
 			x,
@@ -9271,6 +9288,7 @@ export class Layout {
 		usedValuesChanged(document);
 		this.geometryMoved = true;
 		this.stackingLayers = null;
+		this.contextOrigins = null;
 		if (whole) {
 			this.wholeDamage = true;
 		}
@@ -11562,8 +11580,9 @@ function restyleOverlaps(layout: Layout): void {
 			}
 			continue;
 		}
-		// A border shared with the parent also reads the box around that.
-		const read = {levels: 2};
+		// A border shared with the parent also reads the box around that. A box
+		// out of flow reads only itself and what it holds.
+		const read = {levels: isOutOfFlow(element) ? 0 : 2};
 		const margins = getCellMargins(element, read);
 		let box = element;
 		for (; read.levels > 0; read.levels--) {
@@ -12703,7 +12722,7 @@ function getRunOrigin(
 	runHead: Node,
 	headLayoutNode: LayoutNode,
 ): {x: number; y: number} {
-	const position = getDocumentPosition(layout, runHead, headLayoutNode);
+	const position = getDocumentPosition(layout, headLayoutNode);
 	if (getNodeType(runHead) !== runHead.ELEMENT_NODE) {
 		return position;
 	}
@@ -13053,7 +13072,7 @@ function findInlineBlock(
 	const width = breakResult.getWidth(target.segment);
 	const height = breakResult.getHeight(target.segment);
 	if (ownLayoutNode && (!anonymous || anonymous.styledFrom === element)) {
-		const {x, y} = getDocumentPosition(layout, element, ownLayoutNode);
+		const {x, y} = getDocumentPosition(layout, ownLayoutNode);
 		return {rect: new layout.domRect(x, y, width, height), lines};
 	}
 	const shift = getRunShift(layout, element, headLayoutNode);
