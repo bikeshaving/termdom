@@ -2703,7 +2703,9 @@ function getContainerBox(layout: Layout, container: Element): Box {
 	// The walk flattens a dissolved element and never names it, so a box
 	// it held under an earlier display would outlive the change. A display:
 	// contents flip left the old box in place, holding rows nothing removed.
-	dropSteppedOver(layout, container);
+	if (layout.built) {
+		dropSteppedOver(layout, container);
+	}
 
 	for (let index = 0; index < children.length; index++) {
 		const child = children[index];
@@ -3431,9 +3433,9 @@ function addElementNode(
 		const box = known !== undefined ? known : getBox(layout, element);
 		if (box) {
 			invalidateBox(layout, box);
+			// Its container drops what its content had when it syncs the run.
 			layout.dirtyRunContainers.add(box.container);
 			syncIndependentFormattingContext(layout, element);
-			dropRunContent(layout, element);
 			return;
 		}
 		// No anonymous box holds it (a flex container's blockified
