@@ -296,3 +296,21 @@ test("a block in an inline in a nested inline-block draws in a flex item", async
 	expect(terminal.getVisibleText()).toContain("text");
 	dom.dispose();
 });
+
+test("an inline-flex box made a block lays its text out on its own line", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML = "<style>.pad { padding-left: 1ch }</style>";
+	document.body.innerHTML =
+		'<b style="display: inline-block"><div style="display: inline-flex">' +
+		"<i></i>a b</div></b>";
+	await nextFrame(dom);
+	document.querySelector("b")!.className = "pad";
+	document.querySelector("div")!.setAttribute("style", "");
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(terminal.getVisibleText().trimEnd()).toBe(" a b");
+	expect(document.querySelector("b")!.getBoundingClientRect().height).toBe(1);
+	dom.dispose();
+});

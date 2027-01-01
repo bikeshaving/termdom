@@ -24,7 +24,6 @@ import {
 	getTabSize,
 	getThinBorderFloor,
 	getUsedOverflow,
-	givesViewportOverflow,
 	hasLayoutOrPaintContainment,
 	MAX_RESTYLED,
 	OUT_OF_FLOW,
@@ -244,6 +243,17 @@ const DISPLAYS = new Set<string>([
 	"table-caption",
 ]);
 
+const TABLE_PARTS = new Set<Display>([
+	"table-row",
+	"table-row-group",
+	"table-header-group",
+	"table-footer-group",
+	"table-cell",
+	"table-caption",
+	"table-column",
+	"table-column-group",
+]);
+
 const BLOCKIFIED_TABLE_PARTS = new Set<Display>([
 	"table-header-group",
 	"table-footer-group",
@@ -350,8 +360,12 @@ function readLayoutDisplay(element: Element): Display {
 		return "inline-block";
 	}
 	// An image or a canvas on a line sits there whole, as an inline-block
-	// does, though its computed display stays inline.
-	if (value === "inline" && isReplacedBox(element)) {
+	// does, though its computed display stays inline. One made a part of a
+	// table is used as an inline (css-display-3 §2.4).
+	if (
+		(value === "inline" || TABLE_PARTS.has(value as Display)) &&
+		isReplacedBox(element)
+	) {
 		return "inline-block";
 	}
 	if (value === "block math" || value === "math") {
@@ -2756,17 +2770,6 @@ function fitToLength<T>(list: T[]): T[] {
 	return list.slice();
 }
 
-const TABLE_PARTS = new Set<Display>([
-	"table-row",
-	"table-row-group",
-	"table-header-group",
-	"table-footer-group",
-	"table-cell",
-	"table-caption",
-	"table-column",
-	"table-column-group",
-]);
-
 // Consecutive table parts in a container that is no table, row group
 // or row share one anonymous table, with the white space and the boxless
 // elements between them (CSS2 §17.2.1, rule 3). The table's own layout
@@ -5023,7 +5026,9 @@ function measureAtomicInline(
 	const {marginLeft, marginRight} = getMaskedEdges(element).length > 0
 		? {marginLeft: 0, marginRight: 0}
 		: getLineMargins(element);
-	const usedHeight = getUsedBlockSize(element, "height");
+	const inItem = hasItemParent(element);
+	const percentBase = getHeightPercentBase(element);
+	const usedHeight = toRows(getUsedBlockSize(element, "height"), percentBase);
 	if (typeof usedHeight === "number") {
 		boxModel.height = usedHeight;
 	}
@@ -5136,7 +5141,6 @@ function measureAtomicInline(
 	// definite-width inline-block in a narrow block overflows rather
 	// than re-wrapping.
 	let offerOwnsWidth = false;
-	const inItem = hasItemParent(element);
 	if (Number.isFinite(availableWidth) && inItem) {
 		const offered = Math.max(0, availableWidth - horizontalBoxSpace);
 		if (availableWidthMode === "definite") {
@@ -5216,8 +5220,14 @@ function measureAtomicInline(
 		minWidthValue = CSSValues.resolvePercentage(minWidthValue, availableWidth);
 	}
 
-	const maxHeight = getUsedBlockSize(element, "max-height");
-	const minHeight = getCellBlockSize(element, "min-height");
+	const maxHeight = toRows(
+		getUsedBlockSize(element, "max-height"),
+		percentBase,
+	);
+	const minHeight = toRows(
+		getCellBlockSize(element, "min-height"),
+		percentBase,
+	);
 	const boundHeight = (height: number): number => {
 		const most = typeof maxHeight === "number"
 			? Math.min(height, maxHeight - verticalInset)
@@ -5530,7 +5540,11 @@ function collectLeaves(
 				(isReplacedBox(element) || isMathRoot(element))
 			) {
 				const box = isReplacedBox(element)
-					? getReplacedSize(element, availableWidth)
+					? getReplacedSize(
+						element,
+						availableWidth,
+						getHeightPercentBase(element),
+					)
 					: measureMath(layout, element);
 				const margins = getLineMargins(element);
 				noteLineOverlap(layout, element);
@@ -6891,7 +6905,8 @@ function getStickyShift(
 	// Past an inline-block's own root the walk goes on from the
 	// inline-block, which places the root's rows in its own frame. Both it
 	// and the scroller are read where they are drawn, and the scroller's
-	// own offset undone, so the position counts as the scroller's do.
+	// own offset undone, so the position counts as the scroller's do. The
+	// inline-block can be the scroller itself.
 	let crossedScroller: Element | null = null;
 	let crossedRect: DOMRect | null = null;
 	if (scroller === null && current !== layout.initialBlock) {
@@ -6904,7 +6919,7 @@ function getStickyShift(
 		x += hostRect.x + hostBox.borderLeftWidth + hostBox.paddingLeft;
 		y += hostRect.y + hostBox.borderTopWidth + hostBox.paddingTop;
 		for (
-			let outer = flatParentElement(host);
+			let outer: Element | null = host;
 			outer !== null;
 			outer = flatParentElement(outer)
 		) {
@@ -6915,8 +6930,12 @@ function getStickyShift(
 			}
 		}
 		if (crossedScroller !== null) {
-			x += getScrollOffset(crossedScroller, "left") - crossedRect!.x;
-			y += getScrollOffset(crossedScroller, "top") - crossedRect!.y;
+			x -= crossedRect!.x;
+			y -= crossedRect!.y;
+			if (crossedScroller !== host) {
+				x += getScrollOffset(crossedScroller, "left");
+				y += getScrollOffset(crossedScroller, "top");
+			}
 		}
 	}
 	let portLeft: number;
@@ -6975,8 +6994,15 @@ function getStickyShift(
 	let bottom = parentY + parent.snappedHeight - (edges?.borderBottomWidth || 0);
 	const scrolled = parent === scroller
 		? layout.getScrollExtent(owner as Element)
-		: null;
+		: crossedScroller !== null && contextHosts.get(parent) === crossedScroller
+			? layout.getScrollExtent(crossedScroller)
+			: null;
 	if (scrolled !== null) {
+		if (parent !== scroller) {
+			const {paddingLeft, paddingTop} = getBoxModel(crossedScroller!);
+			left -= paddingLeft;
+			top -= paddingTop;
+		}
 		right = left + scrolled.width;
 		bottom = top + scrolled.height;
 	} else {
@@ -7075,7 +7101,8 @@ function getScrollShift(
 		if (next === null) {
 			break;
 		}
-		const owner = next.owner as Node | undefined;
+		// An inline-block scrolls what is under its own root.
+		const owner = contextHosts.get(next) ?? next.owner as Node | undefined;
 		if (owner && getNodeType(owner) === owner.ELEMENT_NODE) {
 			const left = getScrollOffset(owner as Element, "left");
 			const top = getScrollOffset(owner as Element, "top");
@@ -8739,13 +8766,8 @@ export class Layout {
 	// programmatically, as in a browser. Null where the layout cannot
 	// determine the extent, which must not be clamped against.
 	scrollRange(element: Element, axis: "left" | "top"): number | null {
-		const overflow =
-			getComputedValue(element, `overflow-${axis === "top" ? "y" : "x"}`) ||
-			getComputedValue(element, "overflow");
-		// Overflow does not apply to an inline box (css-overflow-3 §3.1).
 		if (
-			!isScrollingOverflow(overflow) ||
-			(getLayoutDisplay(element) === "inline" && !isBlockified(element))
+			!isScrollingOverflow(getUsedOverflow(element, axis === "top" ? "y" : "x"))
 		) {
 			return 0;
 		}
@@ -8754,16 +8776,20 @@ export class Layout {
 			? null
 			: axis === "top" ? extent.height : extent.width;
 		const rect = this.getRect(element);
-		const node = this.nodeMap.get(element);
-		if (size === null || !rect || node === undefined) {
+		if (size === null || !rect) {
 			return null;
 		}
 		// The extent reaches the far padding edge, as scrollHeight does, so
 		// the port it scrolls in is the padding box, as clientHeight is.
-		const {border} = node.style;
+		const border = this.nodeMap.get(element)?.style.border;
+		const box = getBoxModel(element);
 		const port = axis === "top"
-			? rect.height - border.top - border.bottom
-			: rect.width - border.left - border.right;
+			? rect.height -
+				(border?.top ?? box.borderTopWidth) -
+				(border?.bottom ?? box.borderBottomWidth)
+			: rect.width -
+				(border?.left ?? box.borderLeftWidth) -
+				(border?.right ?? box.borderRightWidth);
 		return Math.max(0, size - Math.round(port));
 	}
 
@@ -8856,7 +8882,7 @@ export class Layout {
 
 		if (!blockified && isInlineDisplay(display)) {
 			if (isAtomicInline(display)) {
-				const rect = getInlineBlockRect(this, element);
+				const rect = findInlineBlock(this, element)?.rect ?? null;
 				if (rect) {
 					return rect;
 				}
@@ -11616,6 +11642,8 @@ function readRecords(
 		}
 		if (moved) {
 			invalidateSubtreeDerivation(layout, node);
+			// An absolute box keeps its place and is drawn in another order.
+			layout.repaint(node);
 		} else {
 			invalidateChildDerivation(layout, node as Element);
 		}
@@ -11742,6 +11770,7 @@ function applyRestyles(layout: Layout): void {
 	);
 	layout.restyledSinceLayout.clear();
 	const measured = new Set<Element>();
+	const rebuilt: Element[] = [];
 	while (layout.restyled.size > 0) {
 		const restyled = withPseudoElements(layout.restyled);
 		layout.restyled.clear();
@@ -11873,10 +11902,7 @@ function applyRestyles(layout: Layout): void {
 			if (element === layout.rootElement && layoutNode !== undefined) {
 				styleNode(layout, element, layoutNode);
 			}
-			// Whether it lays its content out under a root of its own follows
-			// its display, and a node kept through the change keeps no root it
-			// no longer has.
-			syncIndependentFormattingContext(layout, element);
+			rebuilt.push(element);
 			if (layout.boxes.get(element)?.children) {
 				invalidateContainerBoxes(layout, element);
 				// An element that becomes a flex container, or stops being one,
@@ -11884,6 +11910,12 @@ function applyRestyles(layout: Layout): void {
 				layout.dirtyRunContainers.add(element);
 			}
 		}
+	}
+	// Whether an element lays its content out under a root of its own follows
+	// its display, and a node kept through the change keeps no root it no longer
+	// has. This styles its children, so those restyled too come first.
+	for (const element of rebuilt) {
+		syncIndependentFormattingContext(layout, element);
 	}
 	const done = new Set<object>();
 	for (const element of measured) {
@@ -12700,6 +12732,77 @@ function hasDefiniteHeight(element: Element): boolean {
 	return parent === null || hasDefiniteHeight(parent);
 }
 
+// What a percentage in the heights of a box on a line is taken of: the content
+// height in rows of the box the line is in. NaN where that height follows its
+// content, or the box has no percentage to take.
+function getHeightPercentBase(element: Element): number {
+	if (hasItemParent(element)) {
+		return NaN;
+	}
+	for (const property of ["height", "min-height", "max-height"] as const) {
+		const size = getCellBlockSize(element, property);
+		if (size !== null && typeof size === "object") {
+			return getContainerHeight(element);
+		}
+	}
+	return NaN;
+}
+
+// Read from what is declared, since a line is measured before the box around
+// it has its size. The displays are read as values, for the measure to note.
+function getContainerHeight(element: Element): number {
+	let block = flatParentElement(element);
+	while (block !== null) {
+		const display = getComputedValue(block, "display");
+		if (display !== "contents" && display !== "inline") {
+			break;
+		}
+		block = flatParentElement(block);
+	}
+	if (block === null) {
+		return NaN;
+	}
+	let outer: number | null = null;
+	const read = (size: ReturnType<typeof getCellBlockSize>): number => {
+		if (size !== null && typeof size === "object" && outer === null) {
+			outer = isOutOfFlow(block) ? NaN : getContainerHeight(block);
+		}
+		const rows = toRows(size, outer ?? NaN);
+		return typeof rows === "number" ? rows : NaN;
+	};
+	const height = read(getUsedBlockSize(block, "height"));
+	if (Number.isNaN(height)) {
+		return NaN;
+	}
+	const most = read(getUsedBlockSize(block, "max-height"));
+	const least = read(getCellBlockSize(block, "min-height"));
+	const box = getBoxModel(block);
+	const inset = getComputedValue(block, "box-sizing") === "border-box"
+		? box.paddingTop +
+			box.paddingBottom +
+			box.borderTopWidth +
+			box.borderBottomWidth
+		: 0;
+	return Math.max(
+		0,
+		Math.max(
+			Number.isNaN(most) ? height : Math.min(height, most),
+			Number.isNaN(least) ? 0 : least,
+		) - inset,
+	);
+}
+
+// A size with a percentage of `base` in whole rows. One of no known base is
+// returned as it is.
+function toRows(
+	size: ReturnType<typeof getCellBlockSize>,
+	base: number,
+): ReturnType<typeof getCellBlockSize> {
+	return size !== null && typeof size === "object" && !Number.isNaN(base)
+		? toWholeCells(CSSValues.resolvePercentage(size, base))
+		: size;
+}
+
 // The content box as the solver sized it, before it snapped to cells.
 function getUnsnappedContentSize(
 	layout: Layout,
@@ -12827,8 +12930,12 @@ function getRunShift(
 // position; or it sits inside ANOTHER inline-block, with its coordinates
 // only in a break result nested under that box's leaf. Without
 // descending there, `<div style="display:inline-block"><input></div>`
-// paints nothing.
-function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
+// paints nothing. `lines` is what it holds, unless it is laid out under a root
+// of its own.
+function findInlineBlock(
+	layout: Layout,
+	element: Element,
+): {rect: DOMRect; lines: Lines | undefined} | null {
 	// Climb to the nearest run actually laid out on its own. One measured
 	// inside an inline-block publishes no break result, and its head may
 	// still hold a stale layout node parked at 0,0. The climb goes OUTWARD. A
@@ -12916,6 +13023,8 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 			hop.leaf.boxModel.paddingTop +
 			hop.leaf.boxModel.borderTopWidth;
 		if (hop.leaf.breakResult) {
+			originX -= getScrollOffset(ancestor, "left");
+			originY -= getScrollOffset(ancestor, "top");
 			breakResult = hop.leaf.breakResult;
 			alignContainer = ancestor;
 			descended = true;
@@ -12932,14 +13041,15 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 	// a box heads in a block is not its box.
 	const ownLayoutNode = descended ? undefined : runLayoutNode(layout, element);
 	const anonymous = ownLayoutNode && layout.anonymousBoxes.get(ownLayoutNode);
+	const lines = target.leaf.breakResult;
 	const width = breakResult.getWidth(target.segment);
 	const height = breakResult.getHeight(target.segment);
 	if (ownLayoutNode && (!anonymous || anonymous.styledFrom === element)) {
 		const {x, y} = getDocumentPosition(layout, element, ownLayoutNode);
-		return new layout.domRect(x, y, width, height);
+		return {rect: new layout.domRect(x, y, width, height), lines};
 	}
 	const shift = getRunShift(layout, element, headLayoutNode);
-	return new layout.domRect(
+	const rect = new layout.domRect(
 		originX +
 		getLineStart(alignContainer, breakResult, target.line) +
 			breakResult.getX(target.segment) +
@@ -12951,6 +13061,7 @@ function getInlineBlockRect(layout: Layout, element: Element): DOMRect | null {
 		width,
 		height,
 	);
+	return {rect, lines};
 }
 
 function rangeTextNodes(layout: Layout, range: Range): Text[] {
@@ -13702,7 +13813,7 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		}
 
 		// An atomic inline heading its own run has its box from
-		// getInlineBlockRect, which getRect asks first. When that finds no
+		// findInlineBlock, which getRect asks first. When that finds no
 		// segment for the box, the run's lines hold none either.
 		if (isAtomicInline(display)) {
 			entry = getBoxEntry(layout, element);
@@ -13778,7 +13889,9 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 	// context, taken outermost first, since each nested breakResult is
 	// found in the one its parent's hop descended into. A UA shadow tree's
 	// UA shadow text has no parentElement chain to its host, and the walk
-	// would stop at the shadow boundary.
+	// would stop at the shadow boundary. The box the run is in has already
+	// placed the run.
+	const container = getBoxParentElement(runHead);
 	let enclosing: Element[] | null = null;
 	for (
 		let current = node;
@@ -13786,6 +13899,9 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		current = flatParentElement(current)!
 	) {
 		const parent = flatParentElement(current)!;
+		if (parent === container) {
+			break;
+		}
 		if (establishesIndependentFormattingContext(parent)) {
 			(enclosing ??= []).push(parent);
 		}
@@ -13964,7 +14080,10 @@ function measureScrollExtent(
 	element: Element,
 ): {width: number; height: number} | null {
 	const layoutNode = layout.nodeMap.get(element);
-	if (!layoutNode || layoutNode.style.displayType === "none") {
+	if (!layoutNode) {
+		return measureInlineScrollExtent(layout, element);
+	}
+	if (layoutNode.style.displayType === "none") {
 		return null;
 	}
 	const border = layoutNode.style.border;
@@ -14013,6 +14132,48 @@ function measureScrollExtent(
 		),
 		height: Math.round(
 			Math.max(clientHeight, bottom - border.top + result.padding.bottom),
+		),
+	};
+}
+
+// The extent of a box that sits on a line, an inline-block among them, whose
+// content is lines of its own or is laid out under a root of its own.
+function measureInlineScrollExtent(
+	layout: Layout,
+	element: Element,
+): {width: number; height: number} | null {
+	const client = getContentBoxSize(layout, element);
+	if (client === null || !isAtomicInline(getLayoutDisplay(element))) {
+		return null;
+	}
+	let right = 0;
+	let bottom = 0;
+	const root = layout.boxes.get(element)?.independentFormattingContext;
+	if (root) {
+		for (const child of root.children) {
+			const reach = child.style.displayType === "none"
+				? undefined
+				: getStoredExtent(child);
+			if (reach !== undefined) {
+				right = Math.max(right, child.snappedLeft + reach.overflowRight);
+				bottom = Math.max(bottom, child.snappedTop + reach.overflowBottom);
+			}
+		}
+	} else {
+		const lines = findInlineBlock(layout, element)?.lines;
+		if (lines === undefined) {
+			return null;
+		}
+		right = lines.maxLineWidth;
+		bottom = lines.totalHeight;
+	}
+	const box = getBoxModel(element);
+	return {
+		width: Math.round(
+			Math.max(client.width, box.paddingLeft + right + box.paddingRight),
+		),
+		height: Math.round(
+			Math.max(client.height, box.paddingTop + bottom + box.paddingBottom),
 		),
 	};
 }
@@ -14150,15 +14311,8 @@ function isScrollingOverflow(overflow: string): boolean {
 	return overflow === "auto" || overflow === "scroll" || overflow === "hidden";
 }
 
-// Whether either axis clips its content into a scroll port. A longhand
-// left unset takes the shorthand's value.
+// Whether either axis clips its content into a scroll port.
 function isScrollContainer(element: Element): boolean {
-	const overflow = getComputedValue(element, "overflow");
-	return (
-		(isScrollingOverflow(getComputedValue(element, "overflow-x") || overflow) ||
-			isScrollingOverflow(
-				getComputedValue(element, "overflow-y") || overflow,
-			)) &&
-		!givesViewportOverflow(element)
-	);
+	return isScrollingOverflow(getUsedOverflow(element, "x")) ||
+		isScrollingOverflow(getUsedOverflow(element, "y"));
 }

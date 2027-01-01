@@ -2477,7 +2477,8 @@ export function givesViewportOverflow(element: Element): boolean {
 }
 
 // Paint containment clips like `overflow: clip` on each axis where overflow
-// is visible (css-contain-2 §3.4).
+// is visible (css-contain-2 §3.4). Overflow doesn't apply to an inline box
+// (css-overflow-3 §3.1), only to a replaced one.
 export function getUsedOverflow(element: Element, axis: "x" | "y"): string {
 	const own = getOwnOverflow(element, axis);
 	const overflow =
@@ -2485,7 +2486,10 @@ export function getUsedOverflow(element: Element, axis: "x" | "y"): string {
 		hasContainment(element, PAINT_CONTAINMENT)
 			? "clip"
 			: own;
-	return overflow === "visible" || givesViewportOverflow(element)
+	return overflow === "visible" ||
+		givesViewportOverflow(element) ||
+		(getComputedValue(element, "display") === "inline" &&
+			!isReplacedElement(element))
 		? "visible"
 		: overflow;
 }

@@ -198,3 +198,39 @@ test("round(), abs() and the other math functions compute", async () => {
 	}
 	dom.dispose();
 });
+
+test("a percentage height applies to a box on a line in a set height", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 80, rows: 30}).transport,
+		html: `<!DOCTYPE html><html><body>
+			<div id="around" style="height: 6px">
+				<canvas id="canvas" width="4" height="2" style="height: 100%"></canvas>
+				<b id="box" style="display: inline-block; height: 50%">a</b>
+				<span><b id="least" style="display: inline-block; min-height: 50%">a</b></span>
+			</div>
+			<div style="height: 8px; padding: 1px; box-sizing: border-box">
+				<p style="height: 50%"><canvas id="nested" width="4" height="9" style="max-height: 100%"></canvas></p>
+			</div>
+			<div><canvas id="free" width="4" height="2" style="height: 100%"></canvas></div>
+		</body></html>`,
+	});
+	await nextFrame(dom);
+	const size = (id: string): [number, number] => {
+		const {width, height} =
+			dom.document.getElementById(id)!.getBoundingClientRect();
+		return [width, height];
+	};
+	expect(size("canvas")).toEqual([12, 6]);
+	expect(size("box")).toEqual([1, 3]);
+	expect(size("least")).toEqual([1, 3]);
+	expect(size("nested")[1]).toBe(3);
+	expect(size("free")).toEqual([4, 2]);
+	dom.document.getElementById("around")!.style.height = "4px";
+	await nextFrame(dom);
+	expect(size("canvas")).toEqual([8, 4]);
+	expect(size("box")).toEqual([1, 2]);
+	dom.document.getElementById("around")!.style.height = "";
+	await nextFrame(dom);
+	expect(size("canvas")).toEqual([4, 2]);
+	dom.dispose();
+});

@@ -239,3 +239,23 @@ test("what moves into a slot already filled loses its box", async () => {
 	expect(shown()).toBe("[ go ]");
 	dom.dispose();
 });
+
+test("absolute boxes that trade slots are drawn in their new order", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	const style = 'style="position: absolute; top: 0; left: 0"';
+	document.body.innerHTML =
+		`<div><i slot="a" ${style}>first</i><i slot="b" ${style}>other</i></div>`;
+	const host = document.querySelector("div")!;
+	host.attachShadow({mode: "open"}).innerHTML =
+		'<slot name="a"></slot><slot name="b"></slot>';
+	await nextFrame(dom);
+	expect(terminal.getVisibleText().trimEnd()).toBe("other");
+	host.children[0].slot = "b";
+	host.children[1].slot = "a";
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(terminal.getVisibleText().trimEnd()).toBe("first");
+	dom.dispose();
+});

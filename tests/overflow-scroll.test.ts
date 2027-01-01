@@ -637,3 +637,91 @@ test("a point finds what hangs out of an inline-block on a scrolled line", async
 	expect(document.elementFromPoint(left, top)).toBe(out);
 	dom.dispose();
 });
+
+for (const display of ["inline-block", "inline-flex", "inline-grid"]) {
+	test(`an ${display} scrolls as far as its content and no further`, async () => {
+		const terminal = new MockProcess({cols: 20, rows: 6});
+		const dom = new TermDOM({transport: terminal.transport});
+		const {document} = dom;
+		document.body.innerHTML =
+			`<div id="box" style="display: ${display}; overflow: auto; ` +
+			'width: 6ch; height: 2lh"><div style="width: 10ch">' +
+			'0123456789<br>b<br>c<br><i id="last">d</i></div></div>';
+		await nextFrame(dom);
+		const box = document.getElementById("box")!;
+		expect([box.scrollWidth, box.scrollHeight]).toEqual([10, 4]);
+		box.scrollTo(99, 99);
+		await nextFrame(dom);
+		expect([box.scrollLeft, box.scrollTop]).toEqual([4, 2]);
+		const last = document.getElementById("last")!.getBoundingClientRect();
+		expect([last.x, last.y]).toEqual([-4, 1]);
+		box.scrollTo(0, 2);
+		await nextFrame(dom);
+		expect(terminal.getVisibleText().split(/\s+/).slice(0, 2))
+			.toEqual(["c", "d"]);
+		expect(document.elementFromPoint(0, 1)?.id).toBe("last");
+		dom.dispose();
+	});
+}
+
+test("an inline-block scrolls lines of its own", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<b id="box" style="display: inline-block; overflow: auto; ' +
+		'width: 6ch; height: 2lh">a<br>b<br>c<br><i id="last">d</i></b>';
+	await nextFrame(dom);
+	const box = document.getElementById("box")!;
+	box.scrollTop = 99;
+	await nextFrame(dom);
+	expect(box.scrollTop).toBe(2);
+	expect(terminal.getVisibleText().trimEnd()).toBe("c\nd");
+	expect(document.getElementById("last")!.getBoundingClientRect().y).toBe(1);
+	dom.dispose();
+});
+
+test("a sticky box holds its place in an inline-block that scrolls", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<div id="box" style="display: inline-block; overflow: auto; ' +
+		'width: 6ch; height: 2lh"><div style="position: sticky; top: 0">top' +
+		"</div><div>b</div><div>c</div><div>d</div></div>";
+	await nextFrame(dom);
+	document.getElementById("box")!.scrollTop = 2;
+	await nextFrame(dom);
+	expect(terminal.getVisibleText().trimEnd()).toBe("top\nd");
+	dom.dispose();
+});
+
+for (const style of ["overflow: visible", "display: inline; overflow: auto"]) {
+	test(`a scrolled box shows its first rows again at ${style}`, async () => {
+		const {terminal, dom, box} = makeScrollerApp({lines: 5});
+		await nextFrame(dom);
+		box.scrollTop = 2;
+		await nextFrame(dom);
+		box.setAttribute("style", `height: 3px; ${style}`);
+		await nextFrame(dom);
+		await nextFrame(dom);
+		expect(box.scrollTop).toBe(0);
+		expect(terminal.getVisibleText().trimEnd())
+			.toBe("row 0\nrow 1\nrow 2\nrow 3\nrow 4");
+		dom.dispose();
+	});
+}
+
+test("an inline box does not clip what it holds", async () => {
+	const terminal = new MockProcess({cols: 12, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		'<b style="overflow: auto; border: 1px solid">a' +
+		'<div style="background: #123456">b</div></b>';
+	await nextFrame(dom);
+	const line = terminal.terminal.buffer.active.getLine(1)!;
+	expect([0, 11].map((column) => line.getCell(column)!.getBgColor()))
+		.toEqual([0x123456, 0x123456]);
+	dom.dispose();
+});
