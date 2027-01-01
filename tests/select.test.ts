@@ -573,3 +573,48 @@ test("a disabled select shows its first option", async () => {
 		dom.dispose();
 	}
 });
+
+test("rules that test :checked follow an option, whatever selects it", async () => {
+	const terminal = new MockProcess({rows: 4, cols: 40});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document, window} = dom;
+	document.body.innerHTML =
+		"<style>:checked { color: red } p { color: blue } " +
+			"form:has([value=c]:checked) + p { color: red }</style>" +
+			"<form></form><p>p</p>";
+	const form = document.querySelector("form")!;
+	const select = makeSelect(document);
+	form.append(select);
+	const options = [...select.options];
+	const isRed = (element: Element): boolean =>
+		window.getComputedStyle(element).color === "rgb(255, 0, 0)";
+	const expectRed = async (wanted: number): Promise<void> => {
+		for (const read of ["before a frame", "after one"]) {
+			expect([read, ...options.map(isRed)]).toEqual([
+				read,
+				...options.map((_option, index) => index === wanted),
+			]);
+			expect(isRed(document.querySelector("p")!)).toBe(
+				wanted === 2 && options[2].isConnected,
+			);
+			await nextFrame(dom);
+		}
+	};
+	await expectRed(0);
+	select.selectedIndex = 2;
+	await expectRed(2);
+	select.value = "a";
+	await expectRed(0);
+	options[2].selected = true;
+	await expectRed(2);
+	form.reset();
+	await expectRed(0);
+	select.focus();
+	await type(terminal, "\x1b[B");
+	await expectRed(2);
+	form.reset();
+	await expectRed(0);
+	options[0].remove();
+	expect(isRed(options[2])).toBe(true);
+	dom.dispose();
+});

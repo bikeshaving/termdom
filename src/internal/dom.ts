@@ -442,7 +442,23 @@ function syncUAShadowTree(element: Element): void {
 		for (const owner of getValidityOwners(element)) {
 			reportControlStates(owner);
 		}
+		if (implementsInterface(element, HTMLSelectElement)) {
+			reportSelectedOptions(element);
+		}
 	});
+}
+
+// Reads each option's selectedness, since its `selected` getter goes through
+// every option of the select.
+function reportSelectedOptions(select: HTMLSelectElement): void {
+	for (const option of getOptions(select)) {
+		const slots = _(option);
+		const after = slots.selectedness ? 1 : 0;
+		if (slots.reportedControlStates !== after) {
+			slots.reportedControlStates = after;
+			stateChanged(option, ["checked"]);
+		}
+	}
 }
 
 // Which elements are text controls. Painting, caret scrolling and the
