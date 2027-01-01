@@ -115,6 +115,7 @@ type StaticPosition = (
 	containingBlock: LayoutNode,
 	width: number,
 	height: number,
+	area: PaddingArea | null,
 ) => {left: number; top: number; across: ContentAlign} | null;
 
 // The padding box of a containing block that has no layout node of its
@@ -122,7 +123,12 @@ type StaticPosition = (
 // coordinates of the node that does. Null means that node is the block.
 type ContainingArea = (node: LayoutNode) => PaddingArea | null;
 
-type PaddingArea = {left: number; top: number; width: number; height: number};
+export type PaddingArea = {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+};
 
 // NaN is the undefined length everywhere below. 0 is a length.
 const UNDEFINED_VALUE: CSSValues.Value = Object.freeze({
@@ -2153,13 +2159,11 @@ function layoutEmptyContainer(
 function hasStatedBasis(
 	child: LayoutNode,
 	mainAxis: FlexDirection,
-	innerMain: number,
 	mainOwnerSize: number,
 ): boolean {
-	return !Number.isNaN(innerMain) &&
-		!Number.isNaN(
-			resolveValue(resolveFlexBasis(child, mainAxis), mainOwnerSize),
-		);
+	return !Number.isNaN(
+		resolveValue(resolveFlexBasis(child, mainAxis), mainOwnerSize),
+	);
 }
 
 // css-flexbox-1 §9.2.
@@ -2175,13 +2179,12 @@ function computeFlexBasisForChild(
 ): void {
 	const mainAxis = node.style.flexDirection;
 	const mainIsRow = isRow(mainAxis);
-	const mainAxisSize = mainIsRow ? width : height;
 	const mainAxisOwnerSize = mainIsRow ? ownerWidth : ownerHeight;
 
 	const basis = resolveFlexBasis(child, mainAxis);
 	const resolvedBasis = resolveValue(basis, mainAxisOwnerSize);
 
-	if (hasStatedBasis(child, mainAxis, mainAxisSize, mainAxisOwnerSize)) {
+	if (hasStatedBasis(child, mainAxis, mainAxisOwnerSize)) {
 		child.result.computedFlexBasis = Math.max(
 			resolvedBasis,
 			getAxisPaddingAndBorder(child, mainAxis, ownerWidth),
@@ -2634,7 +2637,7 @@ function layoutFlexbox(
 			itemOwnerWidth,
 			itemOwnerHeight,
 		);
-		if (startsAboveMinimum(node, child, innerMain, itemOwnerWidth)) {
+		if (startsAboveMinimum(node, child, itemOwnerWidth)) {
 			child.result.automaticMinimumSize = UNKNOWN_MINIMUM;
 		} else {
 			setAutoMinimum(
@@ -3321,13 +3324,12 @@ function flexLine(
 function startsAboveMinimum(
 	node: LayoutNode,
 	child: LayoutNode,
-	innerMain: number,
 	ownerWidth: number,
 ): boolean {
 	const mainAxis = node.style.flexDirection;
 	return isRow(mainAxis) &&
 		Number.isNaN(child.style.aspectRatio) &&
-		!hasStatedBasis(child, mainAxis, innerMain, ownerWidth);
+		!hasStatedBasis(child, mainAxis, ownerWidth);
 }
 
 function setAutoMinimum(
@@ -3387,7 +3389,7 @@ function getAutoMinimumMainSize(
 	// it takes, which is its basis when nothing else sets one.
 	if (
 		!mainIsRow &&
-		!hasStatedBasis(child, mainAxis, innerMain, mainOwnerSize) &&
+		!hasStatedBasis(child, mainAxis, mainOwnerSize) &&
 		!isStyleDimensionDefined(child, "column", ownerHeight)
 	) {
 		const basis = child.result.computedFlexBasis;
@@ -3836,25 +3838,31 @@ export function getItemStaticPosition(
 	height: number,
 	style: Style,
 	containing: boolean,
+	area: PaddingArea | null,
 ): {left: number; top: number; across: ContentAlign} {
 	const {border, flexDirection, flexWrap} = container.style;
 	const isGrid = container.style.displayType === "grid";
-	// The area a grid gives a box it contains reaches its padding edges.
+	// The area a grid gives a box it contains reaches its padding edges, where
+	// no line says otherwise.
 	const padding = isGrid && containing ? NO_EDGES : container.result.padding;
-	const spareWidth =
-		container.result.width -
-		border.left -
-		border.right -
-		padding.left -
-		padding.right -
-		width;
-	const spareHeight =
-		container.result.height -
-		border.top -
-		border.bottom -
-		padding.top -
-		padding.bottom -
-		height;
+	const space = isGrid && containing && area !== null
+		? area
+		: {
+			left: border.left + padding.left,
+			top: border.top + padding.top,
+			width:
+				container.result.width -
+				border.left -
+				border.right -
+				padding.left -
+				padding.right,
+			height:
+				container.result.height -
+				border.top -
+				border.bottom -
+				padding.top -
+				padding.bottom,
+		};
 	let across: ContentAlign;
 	let down: ContentAlign;
 	if (isGrid) {
@@ -3877,13 +3885,10 @@ export function getItemStaticPosition(
 	}
 	return {
 		left:
-			border.left +
-			padding.left +
-			getAlignmentOffset(across, spareWidth, false, false),
+			space.left +
+			getAlignmentOffset(across, space.width - width, false, false),
 		top:
-			border.top +
-			padding.top +
-			getAlignmentOffset(down, spareHeight, false, false),
+			space.top + getAlignmentOffset(down, space.height - height, false, false),
 		across,
 	};
 }
@@ -3915,7 +3920,7 @@ function getStaticRoom(
 }
 
 // Where an absolute box's margin box starts along one axis of its containing
-// block, by its insets there, or with none, by the alignment a grid gives it.
+// block, by its insets there.
 // Auto margins share the room between two insets (css2 §10.3.7).
 function getAbsoluteOffset(
 	start: number,
@@ -3923,19 +3928,9 @@ function getAbsoluteOffset(
 	free: number,
 	leadingAuto: boolean,
 	trailingAuto: boolean,
-	align: Align | null,
 ): number {
 	if (Number.isNaN(start)) {
-		return Number.isNaN(end)
-			? align === null
-				? 0
-				: getAlignmentOffset(
-					getContentAlign(align),
-					free,
-					leadingAuto,
-					trailingAuto,
-				)
-			: free - end;
+		return Number.isNaN(end) ? 0 : free - end;
 	}
 	return Number.isNaN(end)
 		? start
@@ -4021,7 +4016,7 @@ function layoutAbsoluteChild(
 		childWidth.value = blockWidth;
 		if (Number.isNaN(left) && Number.isNaN(right)) {
 			childWidth.value = getStaticRoom(
-				gridArea === null ? child.staticPosition?.(node, 0, 0) : null,
+				child.staticPosition?.(node, 0, 0, gridArea),
 				blockLeft,
 				blockWidth,
 			);
@@ -4055,13 +4050,13 @@ function layoutAbsoluteChild(
 	);
 
 	const staticPosition =
-		gridArea === null &&
-		((Number.isNaN(left) && Number.isNaN(right)) ||
-			(Number.isNaN(top) && Number.isNaN(bottom)))
+		(Number.isNaN(left) && Number.isNaN(right)) ||
+			(Number.isNaN(top) && Number.isNaN(bottom))
 			? (child.staticPosition?.(
 				node,
 				child.result.width + marginLeft + marginRight,
 				child.result.height + marginTop + marginBottom,
+				gridArea,
 			) ?? null)
 			: null;
 
@@ -4078,7 +4073,6 @@ function layoutAbsoluteChild(
 					blockWidth - child.result.width - marginLeft - marginRight,
 					autoLeft,
 					autoRight,
-					gridArea && getSelfAlign(node.style, child.style, true),
 				);
 	child.result.top = staticPosition && Number.isNaN(top) && Number.isNaN(bottom)
 		? staticPosition.top + marginTop
@@ -4090,7 +4084,6 @@ function layoutAbsoluteChild(
 					blockHeight - child.result.height - marginTop - marginBottom,
 					autoTop,
 					autoBottom,
-					gridArea && getSelfAlign(node.style, child.style, false),
 				);
 
 	// Placed in the containing block's space, but read relative to the
@@ -6970,7 +6963,10 @@ function getLineEnd(tracks: GridTrack[], line: number): number {
 	if (tracks.length === 0) {
 		return 0;
 	}
-	const track = tracks[Math.min(Math.max(0, line - 1), tracks.length - 1)];
+	if (line <= 0) {
+		return tracks[0].position;
+	}
+	const track = tracks[Math.min(line, tracks.length) - 1];
 	return track.position + track.base;
 }
 

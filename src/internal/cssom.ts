@@ -5681,6 +5681,10 @@ function attachWaitingPseudoElements(cascade: Cascade): void {
 	}
 	for (const [element, all] of waiting) {
 		waiting.delete(element);
+		renumberIfChanged(
+			cascade,
+			getParentNode(element as unknown as DOMNode) as ListParent | null,
+		);
 		// It can have moved to a frame's document since it was marked.
 		if (
 			!element.isConnected ||
@@ -6086,8 +6090,9 @@ export class Cascade {
 	// counted again. Only elements whose text then differs are restyled.
 	counterUsers: Map<Element, Map<string, CounterRead>>;
 
-	// The parents of elements with an inside marker, now or before.
-	markerParents: WeakSet<object> | null;
+	// The parents of elements with an inside marker, now or before, and the
+	// numbers their markers were given.
+	markerParents: WeakMap<object, ListNumbering> | null;
 	staleCounterUsers: Set<Element>;
 	// The counter names a full recount can change, or null for every name.
 	staleCounterNames: Set<string> | null;
@@ -14663,6 +14668,25 @@ function renumberMarkers(cascade: Cascade, parent: ListParent | null): void {
 	}
 }
 
+// An element that starts or stops being a list item renumbers those after it.
+function renumberIfChanged(cascade: Cascade, parent: ListParent | null): void {
+	const last = parent === null ? undefined : cascade.markerParents?.get(parent);
+	if (last === undefined) {
+		return;
+	}
+	const now = getListNumbering(parent!);
+	if (now === last) {
+		return;
+	}
+	cascade.markerParents!.set(parent!, now);
+	if (
+		now.items.length !== last.items.length ||
+		now.items.some((item) => now.ordinals.get(item) !== last.ordinals.get(item))
+	) {
+		renumberMarkers(cascade, parent);
+	}
+}
+
 // Whether the change can affect a list's markers, and so its gutter: an item
 // has a marker, or an added or removed node has or could have one. A list of
 // results styled as blocks has none to renumber, and restyling all of it for
@@ -18696,9 +18720,11 @@ function attachPseudoElementToElementForType(
 		return;
 	}
 	if (pseudoType === "::marker") {
-		(cascade.markerParents ??= new WeakSet()).add(
-			getParentNode(element as unknown as DOMNode)!,
-		);
+		const parent = getParentNode(element as unknown as DOMNode)!;
+		const lists = (cascade.markerParents ??= new WeakMap());
+		if (!lists.has(parent)) {
+			lists.set(parent, getListNumbering(parent as unknown as ListParent));
+		}
 	}
 	if (existing) {
 		const text = existing.firstChild as Text;

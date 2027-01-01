@@ -212,3 +212,45 @@ test("a last baseline is the end of a line", async () => {
 		expect([a[1], b[1]]).toEqual([0, 2]);
 	}
 });
+
+test("a column with no height of its own keeps its items' bases", async () => {
+	const {column, a, b} = await boxes(
+		`
+		<div style="display:flex;flex-direction:column">
+		<div id=column style="display:flex;flex-direction:column;flex-basis:0;
+			min-height:auto">
+		<div id=a style="flex:0 0 4lh">a</div>
+		<div id=b style="flex:1 1 3lh">b</div></div></div>`,
+	);
+	expect([column[3], a[3], b[3]]).toEqual([7, 4, 3]);
+});
+
+test("a grid places an absolute box inside one of its items", async () => {
+	const html = (area: string, insets: string): string => `
+		<div style="display:grid;position:relative;width:30ch;padding:1lh 2ch;
+			grid:2lh 3lh / 10ch 12ch">
+		<div style="grid-area:1/1">x<div id=a
+			style="position:absolute;grid-area:${area};${insets}"></div></div></div>`;
+	const all = "left:0;right:0;top:0;bottom:0";
+	expect((await boxes(html("2/2/3/3", all))).a).toEqual([12, 3, 12, 3]);
+	// Line 1 is where the first track starts, past the padding.
+	expect((await boxes(html("auto/auto/1/1", all))).a).toEqual([0, 0, 2, 1]);
+	// With no insets it stays where it was written.
+	const {a} = await boxes(html("2/2/3/3", "width:1ch;height:1lh"));
+	expect(a).toEqual([2, 2, 1, 1]);
+});
+
+test("a button leaves a grid as its parent is positioned", async () => {
+	const html = (outer: string, button: string): string => `
+		<div id=outer style="${outer}"><span style="position:relative">
+		<button id=a style="${button}">long words</button></span></div>`;
+	const after = ["float:left", "position:fixed;bottom:0;right:0"] as const;
+	const live = await boxes(
+		html("position:relative", "display:grid"),
+		(document) => {
+			document.getElementById("outer")!.setAttribute("style", after[0]);
+			document.getElementById("a")!.setAttribute("style", after[1]);
+		},
+	);
+	expect(live.a).toEqual((await boxes(html(...after))).a);
+});

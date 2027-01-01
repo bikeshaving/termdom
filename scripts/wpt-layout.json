@@ -289,8 +289,6 @@
 	"css/css-box/parsing/overflow-valid.html": [],
 	"css/css-box/parsing/padding-computed.html": [
 		"Property padding value '20%'",
-		"Property padding value '10px 20% 30% 40px'",
-		"Property padding-right value '20%'",
 		"Property padding-top value 'calc(10% - 40px)'",
 		"Property padding-right value 'calc(10% + 40px)'",
 		"Property padding-bottom value 'calc(10px - 0.5em)'"

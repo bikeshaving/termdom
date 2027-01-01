@@ -91,6 +91,7 @@ import {
 	type LineFloats,
 	MAX_FLOAT_MOVES,
 	NO_TRANSLATION,
+	type PaddingArea,
 	type PositionType,
 	releaseCache,
 	resolveValue,
@@ -2372,10 +2373,12 @@ function styleLayoutNodeProperties(
 		sizeReplacedBox(element, style, display);
 	}
 
+	// An absolutely positioned box can be placed in a grid further up.
+	const placed = inItem || isOutOfFlow(element);
 	for (let index = 0; index < GRID_PLACEMENTS.length; index++) {
 		const [key, property] = GRID_PLACEMENTS[index];
 		const placement = CSSValues.parseGridPlacement(
-			getItemValue(element, inItem, property, "auto"),
+			getItemValue(element, placed, property, "auto"),
 		);
 		if (placement) {
 			style[key] = placement;
@@ -2469,8 +2472,8 @@ function styleNode(
 		if (!layoutNode.staticPosition) {
 			layoutNode.parent?.invalidate();
 		}
-		layoutNode.staticPosition = (containingBlock, width, height) =>
-			getStaticPosition(layout, element, containingBlock, width, height);
+		layoutNode.staticPosition = (...args) =>
+			getStaticPosition(layout, element, ...args);
 		layoutNode.containingArea = (node) =>
 			getInlineContainingArea(layout, element, node);
 	} else if (layoutNode.staticPosition) {
@@ -7472,6 +7475,7 @@ function getStaticPosition(
 	containingBlock: LayoutNode,
 	width: number,
 	height: number,
+	area: PaddingArea | null,
 ): ReturnType<NonNullable<LayoutNode["staticPosition"]>> {
 	const container = getRunContainer(layout, element);
 	if (!container) {
@@ -7514,6 +7518,7 @@ function getStaticPosition(
 			height,
 			layout.nodeMap.get(element)!.style,
 			containerNode === containingBlock,
+			area,
 		);
 		return {
 			left: offsetLeft + position.left,
@@ -11793,6 +11798,7 @@ function applyRestyles(layout: Layout): void {
 	while (layout.restyled.size > 0) {
 		const restyled = withPseudoElements(layout.restyled);
 		layout.restyled.clear();
+		let containing: Element[] | null = null;
 		for (let index = 0; index < restyled.length; index++) {
 			const element = restyled[index];
 			if (isBuiltWithParent(layout, element) || !isRendered(layout, element)) {
@@ -11817,7 +11823,7 @@ function applyRestyles(layout: Layout): void {
 						layoutNode.style.containsPositioned !==
 							establishesFixedContainingBlock(element)
 			) {
-				invalidateOutOfFlowDescendants(layout, element);
+				(containing ??= []).push(element);
 			}
 			const probe = layoutNode === undefined ? null : probeLayoutStyle(element);
 			if (probe !== null) {
@@ -11928,6 +11934,11 @@ function applyRestyles(layout: Layout): void {
 				// holds a different set of boxes than it did.
 				layout.dirtyRunContainers.add(element);
 			}
+		}
+		// This styles them, so it waits until those also restyled have been
+		// compared with what they were.
+		for (const element of containing ?? []) {
+			invalidateOutOfFlowDescendants(layout, element);
 		}
 	}
 	// Whether an element lays its content out under a root of its own follows
