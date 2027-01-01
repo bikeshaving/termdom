@@ -1,5 +1,3 @@
-import type * as CSSValues from "./cssvalues.ts";
-
 // What lays text out beyond the style record: where it breaks, how wide
 // it is, and where a line sits in its box.
 export interface TextStyle {
@@ -25,18 +23,13 @@ export interface InlineBlockLeaf {
 	type: "inline-block";
 	node: Element;
 	style: TextStyle;
-	breakResult?: Lines;
-	boxModel: CSSValues.BoxModel;
+	// Its border box, its margins on the line, and the rows from its top to its
+	// baseline.
+	width: number;
+	height: number;
 	marginLeft: number;
 	marginRight: number;
-	contentWidth: number;
-	contentHeight: number;
-	// The narrowest line it measures the same on, or Infinity where any
-	// other width may change it.
-	sameFrom: number;
-	// For a flex or grid item measured with no width to fit, the width it came
-	// out at. Given just that width, it measures the same.
-	sameAt?: number;
+	baseline: number;
 }
 
 // Where an inline box opens or closes on its line (css2 §10.3.1): its
@@ -322,8 +315,8 @@ export class Lines {
 }
 
 /**
- * Whether two breaks of a run draw the same. An inline-block lays its content
- * out apart, so a line holding one never counts as the same.
+ * Whether two breaks of a run draw the same, but for what the boxes on their
+ * lines hold.
  */
 export function drawsSameLines(a: Lines, b: Lines): boolean {
 	if (
@@ -339,10 +332,7 @@ export function drawsSameLines(a: Lines, b: Lines): boolean {
 		}
 	}
 	for (let segment = 0; segment < a.leaves.length; segment++) {
-		if (
-			a.getNode(segment) !== b.getNode(segment) ||
-			a.getInlineBlock(segment) !== null
-		) {
+		if (a.getNode(segment) !== b.getNode(segment)) {
 			return false;
 		}
 		const edge = a.getEdge(segment);

@@ -172,9 +172,10 @@ export function resolveValue(
 			if (Number.isNaN(ownerSize)) {
 				return NaN;
 			}
-			return value.math
-				? evaluateMath(value.math, ownerSize)
-				: (value.value * ownerSize) / 100;
+			return (value.edges ?? 0) +
+				(value.math
+					? evaluateMath(value.math, ownerSize)
+					: (value.value * ownerSize) / 100);
 		default:
 			return NaN;
 	}
@@ -317,8 +318,10 @@ export interface Style {
 	maxHeight: CSSValues.Value;
 
 	// width / height in cells on both axes, so 1 makes a 10-wide box 10
-	// rows tall. NaN is auto.
+	// rows tall. NaN is auto. The edges are those outside the box it is of.
 	aspectRatio: number;
+	ratioEdgeWidth: number;
+	ratioEdgeHeight: number;
 }
 
 interface GridTracks {
@@ -729,13 +732,15 @@ function hasPercentLength(style: Style): boolean {
 }
 
 // A block or flex box is its children's owner, so only its own style reads
-// the one it has. A grid or a table hands its owner on.
+// the one it has. A grid, a table or a run hands its owner on.
 function isOwnerFree(node: LayoutNode): boolean {
 	if (usesPercent(node.style)) {
 		return false;
 	}
 	const {displayType} = node.style;
-	if (displayType === "block" || displayType === "flex") {
+	if (
+		node.measure === null && (displayType === "block" || displayType === "flex")
+	) {
 		return true;
 	}
 	const children = node.children;
@@ -1066,9 +1071,6 @@ export class LayoutNode {
 	declare extent: object | undefined;
 	// What the box was last styled with. Layout's to read and write.
 	declare styling: object | null;
-	// Called when the tree this node roots goes stale. The root of a box's
-	// own formatting context tells the box, whose measure lays it out.
-	declare onStale: (() => void) | null;
 	// The floats of the block formatting context this box roots, from the
 	// first one placed in it.
 	declare floats: FloatContext | null;
@@ -1210,7 +1212,6 @@ defineDefaults(LayoutNode, {
 	staticPositionFn: null,
 	containingArea: null,
 	cellBaselineShift: 0,
-	onStale: null,
 	floats: null,
 	heldFloats: null,
 	floatShape: null,
@@ -1583,6 +1584,8 @@ const RARE_STYLES: Partial<Style> = {
 	contentRows: 0,
 	paddingRemainder: 0,
 	aspectRatio: NaN,
+	ratioEdgeWidth: 0,
+	ratioEdgeHeight: 0,
 	alignSelf: "auto",
 	flexWrap: "nowrap",
 };
@@ -1653,7 +1656,9 @@ function isSameStyle(a: Style, b: Style): boolean {
 		a.maxHeight === b.maxHeight &&
 		isSameNumber(a.flexGrow, b.flexGrow) &&
 		isSameNumber(a.flexShrink, b.flexShrink) &&
-		isSameNumber(a.aspectRatio, b.aspectRatio)
+		isSameNumber(a.aspectRatio, b.aspectRatio) &&
+		a.ratioEdgeWidth === b.ratioEdgeWidth &&
+		a.ratioEdgeHeight === b.ratioEdgeHeight
 	);
 }
 
@@ -1720,7 +1725,6 @@ function invalidateAncestors(start: LayoutNode): void {
 		}
 		node = node.parent;
 	}
-	node.onStale?.();
 }
 
 function resolveFlexGrow(node: LayoutNode): number {
@@ -2002,6 +2006,32 @@ function setMeasuredSize(
 	);
 }
 
+// Sizes the boxes on a run's lines, which the lines then break around and
+// place. While the width is being found, a percentage of it counts as auto
+// (css-sizing-3 §5.2.1), and no heights are needed.
+function sizeLineBoxes(
+	run: LayoutNode,
+	width: number,
+	widthSpace: AvailableSpace,
+	ownerHeight: number,
+): void {
+	const found = widthSpace === "definite";
+	const ownerWidth = found ? width : NaN;
+	const outer = widthOnly;
+	const skippedAbove = heightSkipped;
+	widthOnly &&= !found;
+	for (let index = 0; index < run.children.length; index++) {
+		const child = run.children[index];
+		resolveNodeMargins(child, ownerWidth);
+		// A line reads the baseline of each, which only placing finds.
+		layoutBlockChild(child, width, false, ownerWidth, ownerHeight, found);
+	}
+	widthOnly = outer;
+	if (found) {
+		heightSkipped = skippedAbove;
+	}
+}
+
 function layoutMeasuredContent(
 	node: LayoutNode,
 	availableWidth: number,
@@ -2084,6 +2114,7 @@ function layoutMeasuredContent(
 			);
 		}
 	}
+	sizeLineBoxes(node, breakWidth, breakSpace, ownerHeight);
 	const measured = node.measure!(
 		breakWidth,
 		breakSpace,
@@ -7911,6 +7942,17 @@ function readCollapseBottom(child: LayoutNode, into: MarginSet): void {
 	into.negative = Math.min(into.negative, child.result.collapse.bottomNegative);
 }
 
+// The width the box's ratio gives it for a height, and the other way.
+function getRatioWidth(style: Style, height: number): number {
+	return Math.max(0, height - style.ratioEdgeHeight) * style.aspectRatio +
+		style.ratioEdgeWidth;
+}
+
+function getRatioHeight(style: Style, width: number): number {
+	return Math.max(0, width - style.ratioEdgeWidth) / style.aspectRatio +
+		style.ratioEdgeHeight;
+}
+
 function isShrinkToFitWidth(node: LayoutNode): boolean {
 	return (
 		node.style.displayType === "table" ||
@@ -7970,7 +8012,10 @@ function layoutBlockChild(
 		// A transferred width beats fill. The box is as wide as its ratio
 		// says, not as wide as the container (css-sizing-4 §5).
 		childWidth.value =
-			resolveValue(child.style.height, ownerHeight) * child.style.aspectRatio +
+			getRatioWidth(
+				child.style,
+				resolveValue(child.style.height, ownerHeight),
+			) +
 			marginRow;
 		childWidth.mode = "definite";
 	} else if (
@@ -8942,6 +8987,8 @@ function layoutNode(
 		if (
 			widthSpace === "definite" &&
 			heightSpace !== "definite" &&
+			// A replaced box finds its own height.
+			node.measure === null &&
 			!Number.isNaN(availableWidth)
 		) {
 			const width = boundAxis(
@@ -8951,7 +8998,7 @@ function layoutNode(
 				ownerWidth,
 				ownerWidth,
 			);
-			availableHeight = width / ratio + marginColumn;
+			availableHeight = getRatioHeight(node.style, width) + marginColumn;
 			heightSpace = "definite";
 		} else if (
 			heightSpace === "definite" &&
@@ -8965,7 +9012,7 @@ function layoutNode(
 				ownerHeight,
 				ownerWidth,
 			);
-			availableWidth = height * ratio + marginRow;
+			availableWidth = getRatioWidth(node.style, height) + marginRow;
 			widthSpace = "definite";
 		}
 	}
@@ -9163,9 +9210,9 @@ function layoutNode(
 		}
 	}
 	node.ownerFree = isOwnerFree(node);
-	node.widthDependent = node.measure !== null
-		? node.measured?.widthDependent === true
-		: hasWidthDependentChild(node);
+	node.widthDependent =
+		(node.measure !== null && node.measured?.widthDependent === true) ||
+		hasWidthDependentChild(node);
 	// An entry already in the slot is written over rather than replaced. A
 	// node laid out every frame would otherwise leave one behind each time.
 	const entry = cacheEntry;
@@ -9201,8 +9248,9 @@ function layoutNode(
 		// last full layout placed, so that layout no longer stands. A
 		// measured box has no subtree, and a probe leaves the lines it
 		// placed, so its layout stands while nothing in it resolves against
-		// the owner, which the probe may have offered another size.
-		if (node.measure === null || !node.ownerFree) {
+		// the owner, which the probe may have offered another size. The boxes
+		// on a run's lines were laid out for the probe.
+		if (node.measure === null || node.children.length > 0 || !node.ownerFree) {
 			node.hasCachedLayout = false;
 		}
 		storeSizeEntry(

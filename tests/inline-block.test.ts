@@ -808,17 +808,17 @@ test("an inline-block's sizes and bounds measure the box box-sizing names", asyn
 			"112x96",
 			"112x96 text 56x32",
 			"168x80 text 120x16",
-			"248x80",
+			"248x64",
 			"56x96 text 8x32",
 			"112x96",
 			"112x96",
 		],
 		"border-box": [
 			"64x64",
-			"64x80",
+			"64x64",
 			"64x128 text 24x64",
 			"168x64 text 120x16",
-			"200x80",
+			"200x64",
 			"56x64 text 8x0",
 			"64x64",
 			"64x64",
@@ -1028,4 +1028,65 @@ test("an inline-level flex or grid item lays out as its block-level twin", () =>
 			}
 		}
 	}
+});
+
+test("an inline-block keeps its box when the block that split the inlines around it goes", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.document.body.innerHTML =
+		"<div>a<u>b<span>c<p>x</p><b style=\"display: inline-block\">d</b>" +
+		"</span></u></div>";
+	await nextFrame(dom);
+	dom.document.querySelector("p")!.remove();
+	await nextFrame(dom);
+	expect(terminal.getVisibleText().trim()).toBe("abcd");
+	dom.dispose();
+});
+
+test("percentages and ratios measure the box box-sizing names, whatever the display", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 60, rows: 20}).transport,
+		cellSize: {width: 8, height: 16},
+	});
+	const {document} = dom;
+	const size = (html: string): string => {
+		document.body.innerHTML = html;
+		const {width, height} = document.getElementById("x")!
+			.getBoundingClientRect();
+		return `${width}x${height}`;
+	};
+	const edges = "box-sizing: content-box; padding: 16px 8px";
+	for (const display of ["block", "inline-block", "flow-root; float: left"]) {
+		const style = `display: ${display}`;
+		expect([
+			size(
+				"<div style=\"width: 160px; height: 96px\"><div id=x style=\"" +
+				`${style}; ${edges}; width: 50%; min-height: 50%"></div></div>`,
+			),
+			size(
+				"<div style=\"height: 96px\"><canvas id=x width=128 height=64 " +
+				`style="${style}; height: 100%"></canvas></div>`,
+			),
+			size(
+				`<div id=x style="${style}; ${edges}; width: 64px; ` +
+				"aspect-ratio: 1\"></div>",
+			),
+			size(`<canvas id=x style="${style}"></canvas>`),
+		]).toEqual(["96x80", "192x96", "80x96", "304x144"]);
+	}
+	dom.dispose();
+});
+
+test("an input follows a changed size attribute, whatever its display", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 60, rows: 20}).transport,
+	});
+	for (const display of ["inline-block", "block"]) {
+		dom.document.body.innerHTML = `<input size=4 style="display: ${display}">`;
+		const input = dom.document.querySelector("input")!;
+		expect(input.getBoundingClientRect().width).toBe(4);
+		input.size = 9;
+		expect(input.getBoundingClientRect().width).toBe(9);
+	}
+	dom.dispose();
 });

@@ -112,7 +112,7 @@ function getNaturalPixels(content: Exclude<
 }
 
 /** Width over height in cells, unrounded, or NaN for content with none. */
-function getNaturalRatio(
+export function getNaturalRatio(
 	element: Element,
 	content: ReplacedContent = getReplacedContent(element),
 ): number {
@@ -298,7 +298,7 @@ export function measureReplaced(
 		const natural = getNaturalSize(element, content);
 		return {
 			width,
-			height: Number.isFinite(ratio) && ratio > 0
+			height: Number.isFinite(ratio) && ratio > 0 && width !== natural?.width
 				? Math.round(width / ratio)
 				: (natural?.height ?? 0),
 		};
