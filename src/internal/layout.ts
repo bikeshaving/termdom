@@ -582,10 +582,7 @@ function readMeasuredAsRun(element: Element): boolean {
 	if (!isInlineDisplay(display)) {
 		return false;
 	}
-	if (isInlineLevel(element)) {
-		return true;
-	}
-	return !isAtomicInline(display) && !hasBlockLevelBox(element);
+	return isInlineLevel(element);
 }
 
 // An inline holding block-level content is broken apart (CSS2 §9.2.1.1).
