@@ -22,35 +22,25 @@ import {toUnsignedLong} from "./conversions.ts";
 import {domError} from "./errors.ts";
 
 // Shadow-including tree order: the node, then its shadow root's tree,
-// then its children's.
+// then its children's. Finds each node lazily, because the caller's steps for
+// one node can change what comes after it.
 export function *shadowIncludingInclusiveDescendants(
 	node: Node,
 ): Generator<Node> {
-	for (const slots of shadowIncludingInclusiveDescendantSlots(getSlots(node))) {
-		yield rememberObject(slots);
-	}
-}
-
-// Finds each node lazily, because the caller's steps for one node can change
-// what comes after it. A single loop avoids a recursive generator, which
-// would create one generator per node and pass each node up through all of
-// them.
-export function *shadowIncludingInclusiveDescendantSlots(
-	node: Slots<Node>,
-): Generator<Slots<Node>> {
+	const root = getSlots(node);
 	for (
-		let current: Slots<Node> | null = node;
+		let current: Slots<Node> | null = root;
 		current !== null;
-		current = nextShadowIncluding(current, node)
+		current = nextShadowIncluding(current, root)
 	) {
-		yield current;
+		yield rememberObject(current);
 	}
 }
 
 // Returns the node after this one: its shadow root, its first child, or
 // whatever follows it. After the last node of a shadow tree come the host's
 // children.
-function nextShadowIncluding(
+export function nextShadowIncluding(
 	node: Slots<Node>,
 	root: Slots<Node>,
 ): Slots<Node> | null {
