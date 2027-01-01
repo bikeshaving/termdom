@@ -10634,16 +10634,18 @@ function forgetCountsWhereRemoved(
 	forgetCountsFrom(cascade, parent, next as Element | null, names);
 }
 
-// After this many changes in a batch, recount everything instead of
-// forgetting what follows each change.
-const FORGOTTEN_TAILS = 8;
+// After forgetting this many elements' counts in a batch, recount everything
+// instead of forgetting what follows each change.
+const MAX_FORGOTTEN = 1 << 16;
 
 /**
  * Forgets the counts affected by a change at `child` in the flat children of
  * `parent`, or after its last child if null. That is everything from there on
  * in tree order, plus the end counts of each ancestor. Counts before it don't
- * depend on it. A reversed list numbers from its item count, so a change in
- * one starts at the list. Content is read again if it reads a counter in
+ * depend on it. A counter an ancestor resets is seen by that ancestor's later
+ * siblings and no further out, so once every counter in `names` is one of
+ * those, the rest keeps its counts. A reversed list numbers from its item
+ * count, so a change in one starts at the list. Content is read again if it reads a counter in
  * `names`, or any counter if null.
  */
 function forgetCountsFrom(
@@ -10662,6 +10664,7 @@ function forgetCountsFrom(
 		parent = flatParentElement(parent);
 	}
 	const forget = (element: Element, start: boolean, read: boolean): void => {
+		cascade.countsForgotten++;
 		if (start) {
 			cascade.counterSets.delete(element);
 		}
@@ -10672,7 +10675,8 @@ function forgetCountsFrom(
 	};
 	if (
 		parent === null ||
-		!parent.isConnected || ++cascade.countsForgotten > FORGOTTEN_TAILS
+		!parent.isConnected ||
+		cascade.countsForgotten > MAX_FORGOTTEN
 	) {
 		noteStaleCounterNames(cascade, names);
 		return;
@@ -10684,6 +10688,8 @@ function forgetCountsFrom(
 		noteStaleCounterNames(cascade, names);
 		return;
 	}
+	// The counters that no ancestor passed so far resets.
+	const outer = names === null ? null : new Set(names);
 	for (let at: Element | null = parent; at !== null;) {
 		for (const sibling of siblings.slice(index)) {
 			forget(sibling, true, readsCounterNames(cascade, sibling, names));
@@ -10692,6 +10698,14 @@ function forgetCountsFrom(
 			}
 		}
 		forget(at, false, readsCounterNames(cascade, at, names));
+		if (outer?.size === 0) {
+			return;
+		}
+		if (outer !== null) {
+			for (const [name] of getElementCounterEffects(cascade, at).resets) {
+				outer.delete(name);
+			}
+		}
 		const up = flatParentElement(at) as Element | null;
 		if (up !== null) {
 			siblings = flatElementChildren(up);
