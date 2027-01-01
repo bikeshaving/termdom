@@ -548,6 +548,9 @@ export interface CompiledCompound {
 	attributes: string[];
 	pseudoClasses: CompiledPseudoClass[];
 
+	// The attributes whose value is tested, not only their presence.
+	valued: string[] | null;
+
 	// What each test reads of its element, kept under test alone.
 	reads?: string[];
 	originReads?: string[];
@@ -820,6 +823,7 @@ function createCompound(): CompiledCompound {
 		classes: [],
 		attributes: [],
 		pseudoClasses: [],
+		valued: null,
 		pseudoElement: null,
 	};
 }
@@ -1076,6 +1080,65 @@ function getSelectorSpecificity(selector: CSSTree.SelectorNode): Specificity {
 	return total;
 }
 
+/** Calls `visit` with each compound of the selector, in arguments too. */
+export function forEachCompound(
+	complex: CompiledComplex,
+	visit: (compound: CompiledCompound) => void,
+): void {
+	for (const compound of complex.compounds) {
+		visit(compound);
+		for (const {args} of compound.pseudoClasses) {
+			for (const inner of args ?? []) {
+				forEachCompound(inner, visit);
+			}
+		}
+	}
+}
+
+// The pseudo-classes that go by the names of an element and its ancestors, as
+// their arguments do.
+const SETTLED_BY_NAMES = new Set([
+	"is",
+	"where",
+	"not",
+	"root",
+	"link",
+	"any-link",
+	"lang",
+]);
+
+/**
+ * Whether the names of an element and its ancestors tell if the selector
+ * matches, when the element has none of the attributes added to `valued`.
+ */
+export function isSettledByNames(
+	complex: CompiledComplex,
+	valued: string[],
+	ofSubject = true,
+): boolean {
+	const {compounds, combinators} = complex;
+	return !complex.host &&
+		complex.heads === null &&
+		combinators.every(
+			(combinator) => combinator === " " || combinator === ">",
+		) &&
+		compounds.every((compound, index) => {
+			const isSubject = ofSubject && index === compounds.length - 1;
+			if (compound.valued !== null) {
+				if (!isSubject) {
+					return false;
+				}
+				valued.push(...compound.valued);
+			}
+			return compound.origin === null &&
+				!compound.host &&
+				compound.pseudoElement === null &&
+				compound.pseudoClasses.every(({name, args}) =>
+					SETTLED_BY_NAMES.has(name) && (args === null || args.every((inner) =>
+						isSettledByNames(inner, valued, isSubject))));
+		});
+}
+
 function compileCompound(
 	parts: CSSTree.SelectorNode[],
 	compiling: Compiling,
@@ -1121,6 +1184,7 @@ const PLAIN_COMPOUND = {
 	originTests: NONE,
 	host: false,
 	siblingPlaces: null,
+	valued: null,
 	namespace: undefined,
 	attributes: NONE,
 	pseudoClasses: NONE,
@@ -1569,6 +1633,9 @@ function compileAttribute(
 	}
 	const folded = toASCIILowercase(local);
 	compound.attributes.push(folded);
+	if (part.matcher != null) {
+		(compound.valued ??= []).push(folded);
+	}
 	const flags = part.flags == null ? "" : toASCIILowercase(String(part.flags));
 	if (flags !== "" && flags !== "i" && flags !== "s") {
 		throw new SelectorError(`unknown attribute flag ${flags}`);

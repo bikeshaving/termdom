@@ -52,6 +52,13 @@ import {
 	typeError,
 } from "./css/cssrules.ts";
 import {
+	forgetKinds,
+	getKind,
+	isNamed,
+	isSettledByKind,
+	type Kind,
+} from "./css/kinds.ts";
+import {
 	getColorScheme,
 	mediaQueryNodeMatches,
 	reducedMotionDocuments,
@@ -70,6 +77,7 @@ import {
 	getComplex,
 	getFiledKeys,
 	getIdValue,
+	getKindTable,
 	getRequiredKeys,
 	getRuleFiling,
 	getScopedRule,
@@ -184,10 +192,12 @@ import {
 	getTracedAt,
 	getValueTokens,
 	hasStyleTrees,
+	isAnyElementInUse,
 	isBodyElement,
 	isButtonInput,
 	isConnectedNode,
 	isDocumentElement,
+	isInQuirksMode,
 	isUAShadowTree,
 	pseudoElement,
 	pseudoElementCount,
@@ -5704,14 +5714,8 @@ function attachWaitingPseudoElements(cascade: Cascade): void {
 			(pseudoElementCount(element) > 0 ||
 				couldBeSubject(cascade, getPseudoSubjects(cascade).generating, element))
 		) {
-			const candidates = getPseudoCandidates(cascade, element);
 			for (const type of ["::before", "::after"]) {
-				attachPseudoElementToElementForType(
-					cascade,
-					element,
-					type,
-					candidates.get(type) ?? NO_RULES,
-				);
+				attachPseudoElementToElementForType(cascade, element, type);
 			}
 		}
 		attachPseudoElementToElementForType(cascade, element, "::marker");
@@ -6624,6 +6628,7 @@ export class Cascade {
 					}
 				}
 			}
+			forgetChangedKinds(this, mutations);
 			this.filteredSiblingsForMatching = null;
 			// If a sheet was removed, parse now. Attaching pseudo-elements below
 			// collects candidate rules and then reads styles, and that read would
@@ -10300,14 +10305,8 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 			) {
 				continue;
 			}
-			const candidates = getPseudoCandidates(cascade, element);
 			for (const pseudoType of types) {
-				attachPseudoElementToElementForType(
-					cascade,
-					element,
-					pseudoType,
-					candidates.get(pseudoType) ?? NO_RULES,
-				);
+				attachPseudoElementToElementForType(cascade, element, pseudoType);
 			}
 		}
 	} else {
@@ -16668,6 +16667,33 @@ function dropFiltersUnder(cascade: Cascade, element: Element): void {
 	}
 }
 
+// Forgets the kinds of elements that moved or changed their names.
+function forgetChangedKinds(
+	cascade: Cascade,
+	mutations: readonly MutationRecord[],
+): void {
+	const table = cascade.ruleIndex?.kinds ?? null;
+	if (table === null) {
+		return;
+	}
+	for (let index = 0; index < mutations.length; index++) {
+		const {attributeName, target, addedNodes, removedNodes} = mutations[index];
+		if (attributeName !== null) {
+			if (isNamed(table, attributeName)) {
+				forgetKinds(table, target as Element);
+			}
+			continue;
+		}
+		for (const nodes of [addedNodes, removedNodes]) {
+			for (const node of nodes) {
+				if (getNodeType(node) === ELEMENT_NODE) {
+					forgetKinds(table, node as Element);
+				}
+			}
+		}
+	}
+}
+
 // A record of what each element's match read from which nodes. Tests use it
 // to find elements that a change should have restyled but didn't.
 interface MatchTrace {
@@ -16814,21 +16840,29 @@ function traceFilteredRule(
 	}
 }
 
-// Returns the rules the element matches now, without tracing or recording
-// :has() answers.
+// Returns the rules the element matches now.
 function matchUntraced(cascade: Cascade, element: Element): ParsedCSSRule[] {
-	const trace = cascade.trace!;
+	return withoutTrace(cascade, () => matchCandidates(cascade, element));
+}
+
+// Runs `read` without tracing or recording :has() answers.
+function withoutTrace<T>(cascade: Cascade, read: () => T): T {
+	const {trace} = cascade;
 	const kept = {asked: cascade.asked, hasResults: cascade.hasResults};
-	const reads = trace.reads;
-	trace.reads = null;
+	const reads = trace?.reads ?? null;
+	if (trace !== null) {
+		trace.reads = null;
+	}
 	const outer = beginMatchReads(null);
 	cascade.asked = new AnswerStore();
 	cascade.hasResults = null;
 	try {
-		return getMatchingRules(cascade, element);
+		return read();
 	} finally {
 		Object.assign(cascade, kept);
-		trace.reads = reads;
+		if (trace !== null) {
+			trace.reads = reads;
+		}
 		endMatchReads(outer);
 	}
 }
@@ -17729,7 +17763,154 @@ function matchesSlotted(element: Element, rule: ParsedCSSRule): boolean {
 		isRuleMatch(slot as unknown as Element, rule);
 }
 
+// The kind that tells an element's rules, or null for one that other trees'
+// rules reach, or where the order or the names of rules depend on more.
+function getRuleKind(cascade: Cascade, element: Element): Kind | null {
+	return cascade.summary.scopedRulesExist ||
+			(cascade.trees.size > 0 &&
+				(getShadowRoot(element) !== null ||
+					getParentShadowRoot(element) !== null)) ||
+			isInQuirksMode(element as unknown as DOMNode)
+		? null
+		: getKind(getKindTable(cascade), element);
+}
+
 function getMatchingRules(cascade: Cascade, element: Element): ParsedCSSRule[] {
+	// The few elements in a rare state are matched on their own, so a kind
+	// leaves out the rules for one.
+	const kind =
+		isAnyElementInUse(element as unknown as DOMElement) &&
+			getRareStates(element as unknown as DOMElement) !== 0
+			? null
+			: getRuleKind(cascade, element);
+	if (kind === null) {
+		return matchCandidates(cascade, element);
+	}
+	if (import.meta.litest) {
+		const matched = matchCandidates(cascade, element);
+		checkKind(cascade, element, kind, matched);
+		return matched;
+	}
+	return matchKind(cascade, element, kind);
+}
+
+function matchKind(
+	cascade: Cascade,
+	element: Element,
+	kind: Kind,
+): ParsedCSSRule[] {
+	const root = getRoot(element) as unknown as Node;
+	if (kind.rules === null) {
+		learnRules(cascade, element, kind, root);
+	}
+	const {tested} = kind;
+	const rules = kind.rules!;
+	if (tested === null) {
+		return rules;
+	}
+	const matched: ParsedCSSRule[] = [];
+	const state = createElementMatchState(element, element, null);
+	for (let index = 0; index < rules.length; index++) {
+		if (
+			tested[index] === 0 || isRuleMatch(element, rules[index], root, state)
+		) {
+			matched.push(rules[index]);
+		}
+	}
+	return matched;
+}
+
+// Finds the rules for a kind from the first of its elements to be matched.
+function learnRules(
+	cascade: Cascade,
+	element: Element,
+	kind: Kind,
+	root: Node,
+): void {
+	const {rules, ancestorBits, requiredStates, certain} = getCandidateRules(
+		cascade,
+		element,
+	);
+	const filter = getAncestorFilter(cascade, element);
+	const state = createElementMatchState(element, element, null);
+	const kept: ParsedCSSRule[] = [];
+	const tested: number[] = [];
+	for (let index = 0; index < rules.length; index++) {
+		const rule = rules[index];
+		const complex = getComplex(rule);
+		const bits = ancestorBits[index];
+		if (
+			requiredStates[index] !== 0 ||
+			complex.pseudoElement !== null ||
+			(bits !== undefined && !hasFilterBits(filter, bits))
+		) {
+			continue;
+		}
+		const settled = certain[index] || isSettledByKind(complex, element);
+		if (!settled || certain[index] || isRuleMatch(element, rule, root, state)) {
+			kept.push(rule);
+			tested.push(settled ? 0 : 1);
+		}
+	}
+	kind.rules = kept;
+	kind.tested = tested.includes(1) ? Uint8Array.from(tested) : null;
+}
+
+// Whether a rule could give a pseudo-element of the element content.
+function kindGivesContent(
+	cascade: Cascade,
+	element: Element,
+	kind: Kind,
+	type: string,
+): boolean {
+	let content = kind.content?.get(type);
+	if (content === undefined) {
+		content = [];
+		const filter = getAncestorFilter(cascade, element);
+		const rules = narrowCandidates(
+			getPseudoCandidates(cascade, element).get(type) ?? NO_RULES,
+			"content",
+			mayGiveContent,
+		);
+		for (const rule of rules) {
+			if (
+				!subjectCouldMatch(element, rule) ||
+				!hostAncestorsCouldMatch(filter, rule)
+			) {
+				continue;
+			}
+			if (!isSettledByKind(getComplex(rule), element)) {
+				content.push(rule);
+			} else if (ruleSelectorMatches(element, rule)) {
+				content = true;
+				break;
+			}
+		}
+		(kind.content ??= new Map()).set(type, content);
+	}
+	return content === true ||
+		content.some((rule) => ruleSelectorMatches(element, rule));
+}
+
+// Tests match every element both ways, which must agree.
+function checkKind(
+	cascade: Cascade,
+	element: Element,
+	kind: Kind,
+	matched: readonly ParsedCSSRule[],
+): void {
+	const found = withoutTrace(cascade, () => matchKind(cascade, element, kind));
+	if (
+		found.length !== matched.length ||
+		found.some((rule, index) => rule !== matched[index])
+	) {
+		throw createInvariantError(
+			`The kind of <${getLocalName(element)}> has other rules than it does`,
+		);
+	}
+}
+
+function matchCandidates(cascade: Cascade, element: Element): ParsedCSSRule[] {
 	if (import.meta.litest) {
 		countStyleStep();
 	}
@@ -18508,7 +18689,6 @@ function pseudoRuleCouldMatch(
 	cascade: Cascade,
 	element: Element,
 	pseudoType: string,
-	rules: readonly ParsedCSSRule[],
 ): boolean {
 	if (pseudoType === "::marker") {
 		// Markers exist only on display:list-item boxes, and only one inside
@@ -18516,9 +18696,34 @@ function pseudoRuleCouldMatch(
 		return mayBeListItem(cascade, element) &&
 			markerMayBeInside(cascade, element);
 	}
-	if (rules.length === 0 || !hasPseudoRules(cascade, pseudoType)) {
+	if (!hasPseudoRules(cascade, pseudoType)) {
 		return false;
 	}
+	const kind = getRuleKind(cascade, element);
+	if (kind !== null && !import.meta.litest) {
+		return kindGivesContent(cascade, element, kind, pseudoType);
+	}
+	const gives = anyGivesContent(
+		cascade,
+		element,
+		getPseudoCandidates(cascade, element).get(pseudoType) ?? NO_RULES,
+	);
+	if (
+		kind !== null && gives !== withoutTrace(cascade, () =>
+			kindGivesContent(cascade, element, kind, pseudoType))
+	) {
+		throw createInvariantError(
+			`The kind of <${getLocalName(element)}> is wrong about its ${pseudoType}`,
+		);
+	}
+	return gives;
+}
+
+function anyGivesContent(
+	cascade: Cascade,
+	element: Element,
+	rules: readonly ParsedCSSRule[],
+): boolean {
 	// Rules with the same selector share its matcher, so one that failed fails
 	// again.
 	let missed: Set<CompiledSelector> | null = null;
@@ -18741,23 +18946,15 @@ function mayGiveContent(rule: ParsedCSSRule): boolean {
 		CSSValues.getDeclaredValue(rule.block, "all") !== undefined;
 }
 
-// `rules` are the element's candidates for the pseudo-element, from
-// getPseudoCandidates. They are looked up if omitted.
 function attachPseudoElementToElementForType(
 	cascade: Cascade,
 	element: Element,
 	pseudoType: string,
-	rules?: readonly ParsedCSSRule[],
 ): void {
-	// The test below doesn't use the candidates of a ::marker, so they are
-	// looked up later if needed.
-	if (pseudoType !== "::marker") {
-		rules ??= getPseudoCandidates(cascade, element).get(pseudoType) ?? NO_RULES;
-	}
 	// Continue if the pseudo-element already exists, so that it is removed when
 	// its rule stops matching.
 	if (
-		!pseudoRuleCouldMatch(cascade, element, pseudoType, rules ?? NO_RULES) &&
+		!pseudoRuleCouldMatch(cascade, element, pseudoType) &&
 		!pseudoElement(element, pseudoType)
 	) {
 		return;
@@ -18768,7 +18965,7 @@ function attachPseudoElementToElementForType(
 		return;
 	}
 
-	const styles = computePseudoElementStyle(cascade, element, pseudoType, rules);
+	const styles = computePseudoElementStyle(cascade, element, pseudoType);
 	const content = getPseudoContent(cascade, element, pseudoType, styles);
 	const existing = pseudoElement<Element>(element, pseudoType);
 
