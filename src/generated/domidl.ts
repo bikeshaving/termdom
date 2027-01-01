@@ -219,6 +219,14 @@ export const DOM_INTERFACES: Readonly<Record<string, IdlInterface>> = {
 			["randomUUID", "o0"],
 		],
 	},
+	CryptoKey: {
+		members: [
+			["algorithm", "r"],
+			["extractable", "r"],
+			["type", "r"],
+			["usages", "r"],
+		],
+	},
 	CSSConditionRule: {
 		parent: "CSSGroupingRule",
 		members: [["conditionText", "r"]],
@@ -3152,6 +3160,28 @@ export const DOM_INTERFACES: Readonly<Record<string, IdlInterface>> = {
 		constructible: 1,
 		constructorArguments: "o1",
 		members: [["submitter", "r:HTMLElement?"]],
+	},
+	SubtleCrypto: {
+		statics: ["supports"],
+		members: [
+			["decapsulateBits", "o3::CryptoKey"],
+			["decapsulateKey", "o6::CryptoKey"],
+			["decrypt", "o3::CryptoKey"],
+			["deriveBits", "o2::CryptoKey"],
+			["deriveKey", "o5::CryptoKey"],
+			["digest", "o2"],
+			["encapsulateBits", "o2::CryptoKey"],
+			["encapsulateKey", "o5::CryptoKey"],
+			["encrypt", "o3::CryptoKey"],
+			["exportKey", "o2::CryptoKey"],
+			["generateKey", "o3"],
+			["getPublicKey", "o2:CryptoKey"],
+			["importKey", "o5"],
+			["sign", "o3::CryptoKey"],
+			["unwrapKey", "o7:::CryptoKey"],
+			["verify", "o4::CryptoKey"],
+			["wrapKey", "o4::CryptoKey:CryptoKey"],
+		],
 	},
 	SVGElement: {
 		parent: "Element",

@@ -12,7 +12,6 @@ import {
 	Clipboard,
 	ClipboardItem,
 	Comment,
-	Crypto,
 	CustomElementRegistry,
 	CustomStateSet,
 	Document,
@@ -70,6 +69,7 @@ import {
 	XMLDocument,
 } from "../dom.ts";
 import {HTMLCollection, NodeList} from "./collections.ts";
+import {Crypto, CryptoKey, SubtleCrypto} from "./crypto.ts";
 import {
 	DataTransfer,
 	DataTransferItem,
@@ -140,6 +140,7 @@ export const platform = {
 	CompositionEvent,
 	CustomElementRegistry,
 	Crypto,
+	CryptoKey,
 	CustomEvent,
 	CustomStateSet,
 	DOMImplementation,
@@ -223,6 +224,7 @@ export const platform = {
 	Selection,
 	ShadowRoot,
 	StaticRange,
+	SubtleCrypto,
 	StorageEvent,
 	SubmitEvent,
 	Text,

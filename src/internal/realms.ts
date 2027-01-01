@@ -47,6 +47,7 @@ const INTRINSICS = [
 	"Boolean",
 	"Number",
 	"String",
+	"Promise",
 	"ArrayBuffer",
 	"DataView",
 	...TYPED_ARRAYS,
@@ -237,7 +238,7 @@ function rehome(
 			: (value as unknown as {length: number}).length;
 		return make(new View(buffer, value.byteOffset, length));
 	}
-	if (value instanceof Error) {
+	if (value instanceof Error && !(value instanceof DOMException)) {
 		const name = ERRORS.includes(value.name) ? value.name : "Error";
 		const ErrorType = own[name] as ErrorConstructor;
 		return make(new ErrorType(value.message), (copy) => {
