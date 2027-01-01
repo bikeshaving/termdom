@@ -132,7 +132,7 @@ const ECMASCRIPT_GLOBALS = [
 // frames, the clipboard) as it mounts the document. A frame's window in a
 // realm of its own is its realm's global object, with the realm's interfaces, and its timers
 // run with the realm active.
-export function buildWindow(
+function buildWindow(
 	document: Document,
 	realm: Realm | null = null,
 	framed = false,
@@ -331,7 +331,7 @@ export function buildWindow(
 
 // The window's interface objects, laid out before the first document is
 // made, so that every platform object has its unforgeable members.
-export function getInterfaceObjects(): ReadonlyMap<string, Constructor> {
+function getInterfaceObjects(): ReadonlyMap<string, Constructor> {
 	return installInterfaces(WINDOW_CLASSES);
 }
 

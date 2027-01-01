@@ -44,7 +44,7 @@ type Extent =
 	"closest-side" | "farthest-side" | "closest-corner" | "farthest-corner";
 
 /** The ending shape of a `radial-gradient()`, css-images-3 §3.2. */
-export interface RadialShape {
+interface RadialShape {
 	circle: boolean;
 	size: Extent | MathExpression[];
 	at: [MathExpression, MathExpression];

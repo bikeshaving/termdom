@@ -314,7 +314,7 @@ export class MutationRecord implements globalThis.MutationRecord {
 
 declareSealedRoot(MutationRecord);
 
-export interface MutationObserverSlots {
+interface MutationObserverSlots {
 	callback: MutationCallback;
 	// Strong references. Each node's registered observer list also refers back
 	// to this observer, and the cycle is collected once both sides are

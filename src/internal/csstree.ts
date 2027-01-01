@@ -11,7 +11,7 @@ export interface CSSTreeNode {
 	[key: string]: unknown;
 }
 
-export interface ParseOptions {
+interface ParseOptions {
 	context?: string;
 	atrule?: string;
 	positions?: boolean;
@@ -169,7 +169,7 @@ export const ident: {
 export const string: {decode(token: string): string} = Runtime.string;
 export const url: {decode(token: string): string} = Runtime.url;
 
-export interface Lexer {
+interface Lexer {
 
 	/** An error for a name the grammars do not describe. */
 	checkPropertyName(property: string): Error | undefined;

@@ -20,7 +20,7 @@ export function copyString(text: string): string {
 
 // The C0 and C1 controls and DEL, which a terminal acts on rather than
 // draws.
-export function isControlByte(code: number): boolean {
+function isControlByte(code: number): boolean {
 	return code < 0x20 || (code >= 0x7f && code < 0xa0);
 }
 
@@ -41,7 +41,7 @@ export function showControlBytes(text: string): string {
 // A regular expression literal is a new object each time it runs, so the
 // ones these run for every token and name are made once.
 const ASCII_WHITESPACE_ENDS = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
-export const ASCII_WHITESPACE_RUN = /[\t\n\f\r ]+/;
+const ASCII_WHITESPACE_RUN = /[\t\n\f\r ]+/;
 export const ASCII_WHITESPACE = /[\t\n\f\r ]/;
 
 // HTML's ASCII whitespace: tab, line feed, form feed, carriage return and

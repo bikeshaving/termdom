@@ -18,7 +18,7 @@ import {runInRealm} from "./webidl.ts";
 const runtimeFetch = globalThis.fetch.bind(globalThis);
 const windowFetches = new WeakSet<object>();
 
-export function setWindowFetch(fetcher: typeof fetch): typeof fetch {
+function setWindowFetch(fetcher: typeof fetch): typeof fetch {
 	windowFetches.add(fetcher);
 	return fetcher;
 }

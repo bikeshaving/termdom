@@ -35,7 +35,7 @@ export type Leaf =
 	{type: "text"; node: Text; content: string} |
 	{type: "br"; node: HTMLBRElement};
 
-export type LeafType = Leaf["type"];
+type LeafType = Leaf["type"];
 
 /** A piece of a line as it is laid out, before it is packed. */
 export interface Segment {

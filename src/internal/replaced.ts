@@ -68,7 +68,7 @@ export function isReplacedBox(element: Element): boolean {
 }
 
 /** The natural size in cells, or null for content with none. */
-export function getNaturalSize(
+function getNaturalSize(
 	element: Element,
 	content: ReplacedContent = getReplacedContent(element),
 ): {width: number; height: number} | null {
@@ -112,7 +112,7 @@ function getNaturalPixels(content: Exclude<
 }
 
 /** Width over height in cells, unrounded, or NaN for content with none. */
-export function getNaturalRatio(
+function getNaturalRatio(
 	element: Element,
 	content: ReplacedContent = getReplacedContent(element),
 ): number {

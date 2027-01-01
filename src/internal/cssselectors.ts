@@ -318,7 +318,7 @@ const LEGACY_PSEUDO_ELEMENTS: ReadonlySet<string> = new Set([
 	"first-line",
 ]);
 
-export function isLegacyPseudoElement(name: string): boolean {
+function isLegacyPseudoElement(name: string): boolean {
 	return LEGACY_PSEUDO_ELEMENTS.has(name);
 }
 
@@ -367,7 +367,7 @@ export interface SelectorNamespaces {
 }
 
 /** A selector this engine rejects, thrown from compilation. */
-export class SelectorError extends Error {}
+class SelectorError extends Error {}
 
 function matchNothing(): boolean {
 	return false;
@@ -492,10 +492,10 @@ export type FilteredSiblingIndexes = WeakMap<
 
 type Predicate = (element: Element, state: MatchState) => boolean;
 
-export type Combinator = " " | ">" | "+" | "~";
+type Combinator = " " | ">" | "+" | "~";
 
 /** A pseudo-class, with the selectors it takes compiled. */
-export interface CompiledPseudoClass {
+interface CompiledPseudoClass {
 	name: string;
 
 	// `:not(.a, .b)`, `:has(> .b)` and `:nth-child(2n of .a)` hold
@@ -504,7 +504,7 @@ export interface CompiledPseudoClass {
 }
 
 /** A pseudo-element, as a style rule for one is written. */
-export interface CompiledPseudoElement {
+interface CompiledPseudoElement {
 	name: string;
 
 	// What it names, as `::part(label)` names `label`, or null.
@@ -2569,7 +2569,7 @@ const SIBLING_READS: Readonly<Record<string, number>> = {
  * `counted` for one in an `of S` list, and `untestable` for one whose
  * compound means something only in its tree.
  */
-export interface HasHeld extends NamesRead {
+interface HasHeld extends NamesRead {
 	keys: string[] | null;
 	own: boolean;
 	after: boolean;
@@ -2586,7 +2586,7 @@ export interface HasHeld extends NamesRead {
  * element then has, with `:host` for a shadow host and `:root` for the
  * root, and whether its siblings were read.
  */
-export interface MatchWay {
+interface MatchWay {
 	keys: string[];
 	required: string[];
 	reads: boolean;
@@ -3722,7 +3722,7 @@ function findHasMatch(
 	return false;
 }
 
-export interface SiblingIndex {
+interface SiblingIndex {
 	elements: Element[];
 	index: Map<Element, number>;
 	byType: Map<string, Element[]>;
@@ -3891,7 +3891,7 @@ export function compileSelector(
 	return entry;
 }
 
-export interface MatchOptions {
+interface MatchOptions {
 
 	// The node `:scope` refers to.
 	scope?: Node | null;
@@ -3992,7 +3992,7 @@ export function selectAllCompiled(
 	return found;
 }
 
-export function matchesSelector(
+function matchesSelector(
 	element: Element,
 	text: string,
 	options: QueryOptions = {},
@@ -4004,7 +4004,7 @@ export function matchesSelector(
 	);
 }
 
-export function selectAll(
+function selectAll(
 	root: Node,
 	text: string,
 	options: QueryOptions = {},
@@ -4012,7 +4012,7 @@ export function selectAll(
 	return selectAllCompiled(root, compileSelector(text, options), options);
 }
 
-export function selectFirst(
+function selectFirst(
 	root: Node,
 	text: string,
 	options: QueryOptions = {},
@@ -4031,7 +4031,7 @@ export function selectFirst(
 	return null;
 }
 
-export function closestSelector(
+function closestSelector(
 	element: Element,
 	text: string,
 	options: QueryOptions = {},
@@ -4269,7 +4269,7 @@ function serializeAnPlusB(a: string | null, b: string | null): string {
 }
 
 /** The pseudo-element an argument names, and the selector a rule has for it. */
-export interface PseudoElementArgument {
+interface PseudoElementArgument {
 	name: string;
 	text: string;
 }

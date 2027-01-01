@@ -61,7 +61,7 @@ export const BUBBLING_PHASE = 3;
 
 // The path of an event that isn't being dispatched. After a dispatch, its
 // path items are cleared and reused by the next one.
-export const NO_PATH: PathItem[] = Object.freeze([]) as unknown as PathItem[];
+const NO_PATH: PathItem[] = Object.freeze([]) as unknown as PathItem[];
 
 // The spec's internal slots and flags, in one object because dispatch reads
 // and writes them for every target in the path.
@@ -534,7 +534,7 @@ const CustomEventBase = getEventBase(
 	(globalThis as {CustomEvent?: typeof globalThis.CustomEvent}).CustomEvent,
 );
 
-export interface CustomEventSlots<T = any> extends EventSlots {
+interface CustomEventSlots<T = any> extends EventSlots {
 	detail: T | null;
 }
 
@@ -585,7 +585,7 @@ export class CustomEvent<T = any>
 
 // Service Workers' ExtendableEvent and FetchEvent. A TermDOM dispatches a
 // fetch event at itself for each load a document requests.
-export interface ExtendableEventSlots extends EventSlots {
+interface ExtendableEventSlots extends EventSlots {
 	// Where waitUntil()'s promises go: the TermDOM that dispatched the
 	// event. Null for an event a program made, which nothing waits on.
 	extend: ((promise: Promise<unknown>) => void) | null;
@@ -641,7 +641,7 @@ export interface CellChangeEventInit extends EventInit {
 	height: number;
 }
 
-export interface CellChangeEventSlots extends EventSlots {
+interface CellChangeEventSlots extends EventSlots {
 	width: number;
 	height: number;
 }
@@ -678,7 +678,7 @@ export interface HistoryChangeEventInit extends EventInit {
 	replace: boolean;
 }
 
-export interface HistoryChangeEventSlots extends EventSlots {
+interface HistoryChangeEventSlots extends EventSlots {
 	url: string;
 	historyState: unknown;
 	replace: boolean;
@@ -726,7 +726,7 @@ export interface HistoryTraverseEventInit extends EventInit {
 	delta: number;
 }
 
-export interface HistoryTraverseEventSlots extends EventSlots {
+interface HistoryTraverseEventSlots extends EventSlots {
 	delta: number;
 }
 
@@ -765,7 +765,7 @@ export interface FetchEventInit extends EventInit {
 	handled?: Promise<undefined>;
 }
 
-export interface FetchEventSlots extends ExtendableEventSlots {
+interface FetchEventSlots extends ExtendableEventSlots {
 	request: Request;
 	preloadResponse: Promise<unknown>;
 	clientId: string;
@@ -857,7 +857,7 @@ export interface PTYEmbedEventInit extends EventInit {
 	transport: TerminalTransport;
 }
 
-export interface PTYEmbedEventSlots extends ExtendableEventSlots {
+interface PTYEmbedEventSlots extends ExtendableEventSlots {
 	src: string;
 	transport: TerminalTransport;
 }
@@ -889,7 +889,7 @@ export class PTYEmbedEvent extends ExtendableEvent {
 	}
 }
 
-export interface PTYClipboardReadEventSlots extends EventSlots {
+interface PTYClipboardReadEventSlots extends EventSlots {
 	answer: Promise<string> | null;
 }
 
@@ -1452,7 +1452,7 @@ interface TransitionEventInit extends EventInit {
 	pseudoElement?: string;
 }
 
-export interface TransitionEventSlots extends EventSlots {
+interface TransitionEventSlots extends EventSlots {
 	propertyName: string;
 	elapsedTime: number;
 	eventPseudoElement: string;
@@ -1564,7 +1564,7 @@ export interface PathItem {
 }
 const spareItems: PathItem[] = [];
 
-export interface DispatchState {
+interface DispatchState {
 	// Stores the booleans below as bits. See defineFlags.
 	flags: number;
 	target: EventTarget | null;
@@ -2920,7 +2920,7 @@ defineSteps(EventTarget, {
 
 declareSealedRoot(EventTarget);
 
-export interface SealedAbortSignalSlots extends EventTargetSlots {
+interface SealedAbortSignalSlots extends EventTargetSlots {
 	aborted: boolean;
 	abortReason: unknown;
 	abortAlgorithms: Array<() => void>;
@@ -3100,7 +3100,7 @@ function runAbortSteps(signal: SealedAbortSignal): void {
 	dispatch(signal, constructInternal(() => new Event("abort")));
 }
 
-export interface SealedAbortControllerSlots {
+interface SealedAbortControllerSlots {
 	controllerSignal: SealedAbortSignal;
 }
 

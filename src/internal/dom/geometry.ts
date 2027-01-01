@@ -120,7 +120,7 @@ export class DOMRect extends DOMRectReadOnly {
 	}
 }
 
-export interface DOMRectListSlots {
+interface DOMRectListSlots {
 	rects: readonly globalThis.DOMRect[];
 }
 

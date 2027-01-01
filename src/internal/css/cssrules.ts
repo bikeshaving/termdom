@@ -763,7 +763,7 @@ export function syncIndexed(
 	indexedSlots(list).indexCount = length;
 }
 
-export interface MediaListSlots {
+interface MediaListSlots {
 	// Mutated in place, so a list an author holds stays current.
 	media: string[];
 	onChange: (() => void) | null;

@@ -36,14 +36,14 @@ import {
 	BIDI_MIRRORS,
 } from "../generated/biditables.ts";
 
-export interface BidiParagraph {
+interface BidiParagraph {
 	start: number;
 	end: number;
 	level: number;
 }
 
 /** Resolved levels, one per UTF-16 code unit, and the paragraphs. */
-export interface EmbeddingLevels {
+interface EmbeddingLevels {
 	levels: Uint8Array;
 	paragraphs: BidiParagraph[];
 }

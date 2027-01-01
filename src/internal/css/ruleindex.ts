@@ -920,7 +920,7 @@ function getCandidateKey(
 // the map is full, keys for new names are built on each call.
 const attributeKeys = new Map<string, string>();
 
-export function getAttributeKey(localName: string): string {
+function getAttributeKey(localName: string): string {
 	let key = attributeKeys.get(localName);
 	if (key === undefined) {
 		key = `[${toASCIILowercase(localName)}]`;

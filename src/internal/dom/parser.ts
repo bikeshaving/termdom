@@ -35,7 +35,7 @@ const XML_NAME_TOKEN = new RegExp(XML_NAME_SOURCE, "y");
 /**
  * Thrown for malformed XML. DOMParser turns it into a parsererror document.
  */
-export class XMLWellFormednessError extends Error {}
+class XMLWellFormednessError extends Error {}
 
 // The namespace Firefox coined for the error document, which the spec's
 // DOMParser algorithm adopted for the parsererror root.

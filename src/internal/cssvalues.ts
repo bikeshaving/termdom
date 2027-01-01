@@ -3853,7 +3853,7 @@ export function holdsVariables(value: string): boolean {
 }
 
 /** One var() or env() in a value, with the text it is written with. */
-export interface VariableReference {
+interface VariableReference {
 	start: number;
 	end: number;
 	environment: boolean;
