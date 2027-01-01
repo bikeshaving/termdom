@@ -1042,19 +1042,33 @@ function svgArc(
 // ---------------------------------------------------------------------------
 // Rasterizing: a coverage mask, 0 to 1 a pixel, from polygons. Each pixel
 // row is sampled on four lines, and each line's spans count fractional
-// pixels at their ends, so edges come out anti-aliased.
+// pixels at their ends, so edges come out anti-aliased. A mask spans only
+// the pixels its shape can reach, and covers none outside them.
 
 const SUBSAMPLES = 4;
 
 type FillRule = "nonzero" | "evenodd";
+
+interface Mask {
+	left: number;
+	top: number;
+	right: number;
+	bottom: number;
+	cover: Float32Array;
+}
+
+function getCover(mask: Mask, x: number, y: number): number {
+	return x < mask.left || x >= mask.right || y < mask.top || y >= mask.bottom
+		? 0
+		: mask.cover[(y - mask.top) * (mask.right - mask.left) + x - mask.left];
+}
 
 function rasterize(
 	polygons: number[][],
 	width: number,
 	height: number,
 	rule: FillRule,
-): Float32Array {
-	const mask = new Float32Array(width * height);
+): Mask {
 	interface Edge {
 		x0: number;
 		y0: number;
@@ -1063,6 +1077,8 @@ function rasterize(
 		dir: number;
 	}
 	const edges: Edge[] = [];
+	let minX = Infinity;
+	let maxX = -Infinity;
 	let minY = Infinity;
 	let maxY = -Infinity;
 	for (const points of polygons) {
@@ -1084,17 +1100,23 @@ function rasterize(
 					? {x0: ax, y0: ay, x1: bx, y1: by, dir: 1}
 					: {x0: bx, y0: by, x1: ax, y1: ay, dir: -1},
 			);
+			minX = Math.min(minX, ax, bx);
+			maxX = Math.max(maxX, ax, bx);
 			minY = Math.min(minY, ay, by);
 			maxY = Math.max(maxY, ay, by);
 		}
 	}
-	if (edges.length === 0) {
-		return mask;
+	const left = Math.max(0, Math.floor(minX));
+	const right = Math.min(width, Math.ceil(maxX));
+	const top = Math.max(0, Math.floor(minY));
+	const bottom = Math.min(height, Math.ceil(maxY));
+	if (!(left < right && top < bottom)) {
+		return {left: 0, top: 0, right: 0, bottom: 0, cover: new Float32Array(0)};
 	}
-	const rowStart = Math.max(0, Math.floor(minY));
-	const rowEnd = Math.min(height, Math.ceil(maxY));
+	const span = right - left;
+	const cover = new Float32Array(span * (bottom - top));
 	const crossings: Array<{x: number; dir: number}> = [];
-	for (let row = rowStart; row < rowEnd; row++) {
+	for (let row = top; row < bottom; row++) {
 		for (let s = 0; s < SUBSAMPLES; s++) {
 			const y = row + (s + 0.5) / SUBSAMPLES;
 			crossings.length = 0;
@@ -1116,23 +1138,22 @@ function rasterize(
 				if (!inside) {
 					continue;
 				}
-				const left = Math.max(0, crossings[k].x);
-				const right = Math.min(width, crossings[k + 1].x);
-				if (right <= left) {
-					continue;
+				const from = Math.max(left, crossings[k].x);
+				const to = Math.min(right, crossings[k + 1].x);
+				if (to > from) {
+					addSpan(cover, (row - top) * span, from - left, to - left);
 				}
-				addSpan(mask, row * width, left, right);
 			}
 		}
 	}
-	for (let i = 0; i < mask.length; i++) {
-		mask[i] = Math.min(1, mask[i] / SUBSAMPLES);
+	for (let i = 0; i < cover.length; i++) {
+		cover[i] = Math.min(1, cover[i] / SUBSAMPLES);
 	}
-	return mask;
+	return {left, top, right, bottom, cover};
 }
 
 function addSpan(
-	mask: Float32Array,
+	cover: Float32Array,
 	base: number,
 	left: number,
 	right: number,
@@ -1140,15 +1161,15 @@ function addSpan(
 	const first = Math.floor(left);
 	const last = Math.floor(right);
 	if (first === last) {
-		mask[base + first] += right - left;
+		cover[base + first] += right - left;
 		return;
 	}
-	mask[base + first] += first + 1 - left;
+	cover[base + first] += first + 1 - left;
 	for (let x = first + 1; x < last; x++) {
-		mask[base + x] += 1;
+		cover[base + x] += 1;
 	}
 	if (right > last) {
-		mask[base + last] += right - last;
+		cover[base + last] += right - last;
 	}
 }
 
@@ -1605,6 +1626,13 @@ function composite(
 	sa: number,
 	operation: string,
 ): void {
+	if (sa === 1 && operation === "source-over") {
+		data[at] = sr;
+		data[at + 1] = sg;
+		data[at + 2] = sb;
+		data[at + 3] = 255;
+		return;
+	}
 	const da = data[at + 3] / 255;
 	const dr = data[at];
 	const dg = data[at + 1];
@@ -1713,7 +1741,7 @@ interface State {
 	shadowOffsetX: number;
 	shadowOffsetY: number;
 	filter: string;
-	clip: Float32Array | null;
+	clip: Mask | null;
 }
 
 function defaultState(): State {
@@ -2308,8 +2336,11 @@ export class CanvasRenderingContext2D {
 		const mask = getPathMask(slots, pathOrRule, rule);
 		const previous = slots.state.clip;
 		if (previous !== null) {
-			for (let i = 0; i < mask.length; i++) {
-				mask[i] *= previous[i];
+			let i = 0;
+			for (let y = mask.top; y < mask.bottom; y++) {
+				for (let x = mask.left; x < mask.right; x++) {
+					mask.cover[i++] *= getCover(previous, x, y);
+				}
 			}
 		}
 		slots.state.clip = mask;
@@ -2423,17 +2454,19 @@ export class CanvasRenderingContext2D {
 		const slots = _(this);
 		const mask = getRectMask(slots, x, y, w, h);
 		const clip = slots.state.clip;
-		const data = slots.host.bitmap().data;
-		for (let i = 0; i < mask.length; i++) {
-			const cover = mask[i] * (clip === null ? 1 : clip[i]);
-			if (cover <= 0) {
-				continue;
-			}
-			const at = i * 4;
-			const keep = 1 - cover;
-			data[at + 3] *= keep;
-			if (data[at + 3] === 0) {
-				data[at] = data[at + 1] = data[at + 2] = 0;
+		const {width, data} = slots.host.bitmap();
+		for (let py = mask.top; py < mask.bottom; py++) {
+			for (let px = mask.left; px < mask.right; px++) {
+				const cover =
+					getCover(mask, px, py) * (clip === null ? 1 : getCover(clip, px, py));
+				if (cover <= 0) {
+					continue;
+				}
+				const at = (py * width + px) * 4;
+				data[at + 3] *= 1 - cover;
+				if (data[at + 3] === 0) {
+					data[at] = data[at + 1] = data[at + 2] = 0;
+				}
 			}
 		}
 		dropText(slots, mask);
@@ -2736,7 +2769,7 @@ function getPathMask(
 	slots: Slots<CanvasRenderingContext2D>,
 	pathOrRule?: Path2D | FillRule,
 	maybeRule?: FillRule,
-): Float32Array {
+): Mask {
 	const {path, rule} = readPathArgs(pathOrRule, maybeRule);
 	return rasterizeOnto(slots, pathPolygons(subpathsFor(slots, path)), rule);
 }
@@ -2761,7 +2794,7 @@ function rasterizeOnto(
 	slots: Slots<CanvasRenderingContext2D>,
 	polygons: number[][],
 	rule: FillRule,
-): Float32Array {
+): Mask {
 	const {width, height} = slots.host.bitmap();
 	return rasterize(polygons, width, height, rule);
 }
@@ -2772,7 +2805,7 @@ function getRectMask(
 	y: number,
 	w: number,
 	h: number,
-): Float32Array {
+): Mask {
 	const builder = new PathBuilder();
 	builder.transform = slots.state.transform;
 	builder.rect(x, y, w, h);
@@ -2781,7 +2814,7 @@ function getRectMask(
 
 function paintMask(
 	slots: Slots<CanvasRenderingContext2D>,
-	mask: Float32Array,
+	mask: Mask,
 	paint: Paint,
 ): void {
 	const operation = slots.state.globalCompositeOperation;
@@ -2810,7 +2843,7 @@ function paintMask(
 // through the clip. A null color is transparent.
 function compositeMask(
 	slots: Slots<CanvasRenderingContext2D>,
-	mask: Float32Array,
+	mask: Mask,
 	colorAt: (x: number, y: number) => RGBA | null,
 ): void {
 	const {width, height, data} = slots.host.bitmap();
@@ -2818,15 +2851,17 @@ function compositeMask(
 	const unbounded = UNBOUNDED.has(operation);
 	const alpha = slots.state.globalAlpha;
 	const clip = slots.state.clip;
-	for (let y = 0; y < height; y++) {
-		for (let x = 0; x < width; x++) {
-			const i = y * width + x;
-			const cover = mask[i];
-			const clipCover = clip === null ? 1 : clip[i];
+	const {left, top, right, bottom} = unbounded
+		? {left: 0, top: 0, right: width, bottom: height}
+		: mask;
+	for (let y = top; y < bottom; y++) {
+		for (let x = left; x < right; x++) {
+			const cover = getCover(mask, x, y);
+			const clipCover = clip === null ? 1 : getCover(clip, x, y);
 			if (clipCover <= 0 || (cover <= 0 && !unbounded)) {
 				continue;
 			}
-			const at = i * 4;
+			const at = (y * width + x) * 4;
 			const color = cover > 0 ? colorAt(x, y) : null;
 			const before = clipCover < 1 ? data.slice(at, at + 4) : null;
 			composite(
@@ -2854,7 +2889,7 @@ function compositeMask(
 // every frame fades text out over several frames.
 function coverText(
 	slots: Slots<CanvasRenderingContext2D>,
-	mask: Float32Array,
+	mask: Mask,
 	colorAt: (x: number, y: number) => RGBA | null,
 	alpha: number,
 ): void {
@@ -2864,7 +2899,7 @@ function coverText(
 	}
 	slots.text = slots.text.filter((run) => {
 		const {x, y} = getAnchorPixel(run, bitmap);
-		const cover = mask[y * bitmap.width + x];
+		const cover = getCover(mask, x, y);
 		if (cover <= 0) {
 			return true;
 		}
@@ -2901,17 +2936,14 @@ function getAnchorPixel(
 
 // Text under the shape painted last is covered, as it would be
 // in pixels.
-function dropText(
-	slots: Slots<CanvasRenderingContext2D>,
-	mask: Float32Array,
-): void {
+function dropText(slots: Slots<CanvasRenderingContext2D>, mask: Mask): void {
 	const bitmap = slots.host.bitmap();
 	if (bitmap.width === 0 || bitmap.height === 0) {
 		return;
 	}
 	slots.text = slots.text.filter((run) => {
 		const {x, y} = getAnchorPixel(run, bitmap);
-		return mask[y * bitmap.width + x] < 0.5;
+		return getCover(mask, x, y) < 0.5;
 	});
 }
 
