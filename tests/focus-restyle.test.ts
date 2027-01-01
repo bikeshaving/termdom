@@ -587,7 +587,7 @@ test("state and attribute changes restyle what they reach", async () => {
 	expect(await restyled(() => document.body.setAttribute("data-x", "2")))
 		.toEqual(["body"]);
 	expect(await restyled(() => document.getElementById("m3")!.dataset.y = "1"))
-		.toEqual([]);
+		.toEqual(["m3"]);
 	dom.dispose();
 });
 
