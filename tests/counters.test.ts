@@ -580,3 +580,16 @@ test("a counter's reader is recounted each time it moves", async () => {
 	dom.dispose();
 	expect(texts).toEqual(["n=0", "n=5", "n=0", "n=5"]);
 });
+
+test("a change in a counter's scope recounts what is in it, and after it", async () => {
+	expect(
+		await render(
+			"body { counter-reset: n 7 } section { counter-reset: n } " +
+				"b { display: block; counter-increment: n } " +
+				"b::before, p::before, u::before { content: counter(n) \" \" }",
+			"<div><section><b>a</b><b id=\"gone\">b</b><b>c</b></section>" +
+				"<p>beside</p></div><u>outside</u>",
+			(document) => document.getElementById("gone").style.display = "none",
+		),
+	).toEqual(["1 a", "2 c", "2 beside", "7 outside"]);
+});
