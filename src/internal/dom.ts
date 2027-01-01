@@ -29959,19 +29959,6 @@ export class Clipboard extends EventTarget {
 	}
 }
 
-// The terminal whose clipboard the document may use, or null.
-function getClipboardTerminal(document: Document): Exchange | null {
-	const attached = getAttachedDocument(document);
-	const window = _(document).extra.defaultView as Window | null;
-	return attached !== undefined &&
-		_(attached).extra.visible &&
-		_(attached).extra.exchange.interactive &&
-		window !== null &&
-		_(window).secure
-		? _(attached).extra.exchange
-		: null;
-}
-
 // Clipboard access is only allowed while a trusted activation-triggering
 // event is being dispatched: a keystroke, a mouse press or release, a click
 // or a paste. This is deliberately stricter than a browser, where transient
@@ -29980,16 +29967,20 @@ function getClipboardTerminal(document: Document): Exchange | null {
 // dispatched by the application are all refused. Every caller is async, so
 // the throw becomes the rejection the Clipboard API specifies.
 function reachClipboard(document: Document, what: string): Exchange {
-	const terminal = getClipboardTerminal(document);
-	if (terminal === null) {
-		throw clipboardDenied(
-			"clipboard requires an attached interactive terminal and a secure page",
-		);
+	const attached = getAttachedDocument(document);
+	if (attached === undefined) {
+		throw clipboardDenied("the document is not attached to a terminal");
+	}
+	if (!_(attached).extra.visible) {
+		throw clipboardDenied("the document's visibilityState is hidden");
+	}
+	if (!_(attached).extra.exchange.interactive) {
+		throw clipboardDenied("the terminal is not interactive");
 	}
 	if (!isUserActive(document)) {
 		throw clipboardDenied(`clipboard ${what} need a user gesture`);
 	}
-	return terminal;
+	return _(attached).extra.exchange;
 }
 
 // The permission names the clipboard uses. The other names in the Permissions
@@ -30068,7 +30059,15 @@ export class PermissionStatus extends EventTarget {
 		if (document === null || !CLIPBOARD_PERMISSIONS.has(slots.permissionName)) {
 			return "denied";
 		}
-		if (getClipboardTerminal(document) === null) {
+		const window = _(document).extra.defaultView as Window | null;
+		const attached = getAttachedDocument(document);
+		if (
+			window === null ||
+			!_(window).secure ||
+			attached === undefined ||
+			!_(attached).extra.visible ||
+			!_(attached).extra.exchange.interactive
+		) {
 			return "denied";
 		}
 		return isUserActive(document) ? "granted" : "prompt";
