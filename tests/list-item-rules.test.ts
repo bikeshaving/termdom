@@ -124,3 +124,27 @@ test("a shadow host its own sheet makes a list item gets a marker", async () => 
 	expect(terminal.getPlainText().trimEnd()).toBe("▪ one");
 	await dom.dispose();
 });
+
+for (const [css, style] of [
+	["div { display: inherit }", ""],
+	["div { display: var(--d) }", ""],
+	["div { all: inherit }", ""],
+	["", "display: inherit"],
+	["", "display: var(--d)"],
+]) {
+	test(`a box is a list item by its parent's display or a variable: ${css || style}`, async () => {
+		const terminal = new MockProcess({cols: 20, rows: 6});
+		const dom = new TermDOM({
+			transport: terminal.transport,
+			html:
+				"<style>main { display: list-item; --d: list-item;" +
+				` list-style-position: inside } ${css}</style>` +
+				`<main>m<div style="${style}">x</div></main>`,
+		});
+		await dom.attach();
+		await nextFrame(dom);
+		expect(terminal.getPlainText().split("\n").map((line) => line.trim()))
+			.toContain("• x");
+		dom.dispose();
+	});
+}

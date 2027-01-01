@@ -408,3 +408,26 @@ test("hiding an element repaints its generated content on other rows", async () 
 	expect(top()).not.toContain(">>");
 	dom.dispose();
 });
+
+test("generated content of a box-less element follows the display above it", async () => {
+	const {termdom, terminal, document} = await mount(
+		"p { display: contents } p::before { content: '[' }",
+		"<main><p>x</p></main>",
+	);
+	const main = document.querySelector("main")!;
+	const display = (): string =>
+		termdom.window.getComputedStyle(
+			document.querySelector("p")! as never,
+			"::before",
+		).display;
+	expect(display()).toBe("inline");
+	main.style.cssText = "display: flex; flex-direction: column";
+	expect(display()).toBe("block");
+	await nextFrame(termdom);
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	main.style.cssText = "";
+	expect(display()).toBe("inline");
+	await nextFrame(termdom);
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	termdom.dispose();
+});

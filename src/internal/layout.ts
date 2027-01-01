@@ -8937,7 +8937,7 @@ export class Layout {
 			}
 
 			// Nothing on a line and nothing to show is no box at all.
-			if (isHiddenByAncestor(this, element)) {
+			if (!isInFlatTree(element) || isHiddenByAncestor(this, element)) {
 				return null;
 			}
 
