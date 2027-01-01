@@ -10547,30 +10547,32 @@ function noteCounterChange(cascade: Cascade, element: Element): void {
 	if (!cascade.countersCounted || cascade.countersStale) {
 		return;
 	}
+	const parent = flatParentElement(element) as Element | null;
+	if (parent !== null && cascade.counterSets.get(parent)?.hidden) {
+		return;
+	}
 	const before = cascade.counterKeys.get(element) ?? null;
 	const after = getCounterKey(readCounterInputs(cascade, element));
 	if (before?.text === after?.text) {
 		return;
 	}
-	const changes = changesCounters(before) || changesCounters(after);
+	// What follows the element is only affected through counters changed by
+	// the element or, if it was shown or hidden, by its descendants.
+	const names = new Set<string>();
+	addCounterKeyNames(before, names);
+	addCounterKeyNames(after, names);
 	const shows = isHiddenKey(before) !== isHiddenKey(after);
-	const under = changes && !shows ? null : flatDescendants(element);
+	const under = shows ? flatDescendants(element) : [];
+	if (shows && !isHiddenKey(after)) {
+		addCounterNamesUnder(cascade, element, names);
+	}
+	for (const each of under) {
+		addCounterKeyNames(cascade.counterKeys.get(each) ?? null, names);
+	}
 	if (
-		under === null || changes || [element, ...under].some((each) =>
-			cascade.counterUsers.has(each) ||
-			changesCounters(cascade.counterKeys.get(each) ?? null),
-		)
+		names.size > 0 ||
+		[element, ...under].some((each) => cascade.counterUsers.has(each))
 	) {
-		// What follows the element is only affected through counters changed by
-		// the element or, if it was shown or hidden, by its descendants.
-		const names = new Set<string>();
-		addCounterKeyNames(before, names);
-		addCounterKeyNames(after, names);
-		if (shows) {
-			for (const each of under!) {
-				addCounterKeyNames(cascade.counterKeys.get(each) ?? null, names);
-			}
-		}
 		forgetCountsFrom(cascade, flatParentElement(element), element, names);
 	} else {
 		for (const each of under) {
@@ -10581,6 +10583,24 @@ function noteCounterChange(cascade: Cascade, element: Element): void {
 		cascade.counterKeys.delete(element);
 	} else {
 		cascade.counterKeys.set(element, after);
+	}
+}
+
+// Adds the counters the elements shown under `parent` change, which have no
+// keys while it is hidden.
+function addCounterNamesUnder(
+	cascade: Cascade,
+	parent: Element,
+	names: Set<string>,
+): void {
+	for (const child of flatElementChildren(parent)) {
+		const key = getPseudoHost(child) === null
+			? getCounterKey(readCounterInputs(cascade, child))
+			: null;
+		addCounterKeyNames(key, names);
+		if (!isHiddenKey(key)) {
+			addCounterNamesUnder(cascade, child, names);
+		}
 	}
 }
 
@@ -10899,7 +10919,10 @@ function countCounters(
 			}
 		} else {
 			needs.push([each, "start"]);
-			const last = tree.getLastChild(each);
+			const start = cascade.counterSets.get(each);
+			const last = start === undefined || start.hidden
+				? null
+				: tree.getLastChild(each);
 			if (last !== null) {
 				needs.push([last, "start"], [last, "end"]);
 			}
@@ -10993,14 +11016,17 @@ function countStart(
 			cascade.counterEnds.get(sibling)!.end,
 		)
 		: parentStart?.inner ?? NO_COUNTERS;
-	const inputs = readCounterInputs(cascade, element);
-	const key = getCounterKey(inputs);
+	// Nothing in a hidden element counts, so its style isn't asked for.
+	const inputs = parentStart?.hidden === true
+		? null
+		: readCounterInputs(cascade, element);
+	const key = inputs === null ? null : getCounterKey(inputs);
 	if (key !== null) {
 		cascade.counterKeys.set(element, key);
 	} else {
 		cascade.counterKeys.delete(element);
 	}
-	const hidden = parentStart?.hidden === true || inputs.hidden;
+	const hidden = inputs === null || inputs.hidden;
 	if (key === null || hidden) {
 		let passed = tree.passedStart;
 		if (passed?.own !== inherited || passed.hidden !== hidden) {
@@ -11027,7 +11053,7 @@ function countEnd(
 	tree: FlatElementTree,
 ): void {
 	const start = cascade.counterSets.get(element)!;
-	const last = tree.getLastChild(element);
+	const last = start.hidden ? null : tree.getLastChild(element);
 	const base = last === null ? start.inner : cascade.counterSets.get(last)!.own;
 	const preceding = last === null
 		? start.inner
