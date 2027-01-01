@@ -135,30 +135,19 @@ type SubtleMethod = {
 		: never;
 }[keyof globalThis.SubtleCrypto];
 
-// Runs the runtime's `name`. The promise, what it resolves with and the
-// errors it rejects with are all made in the realm of the page's object.
-function run<T>(
+// Runs the runtime's `name`, for a result of the page's own realm.
+async function run<T>(
 	subtle: SubtleCrypto,
 	name: SubtleMethod,
 	args: unknown[],
 	toPage: (value: T, realm: Realm | null) => T = toPageValue,
 ): Promise<T> {
-	const {realm} = _(subtle);
-	const result = (async () => {
-		const runtime = getRuntimeCrypto().subtle;
-		const method = runtime[name] as (...args: unknown[]) => Promise<T>;
-		return toPage(
-			await method.apply(runtime, args.map(toRuntimeArgument)),
-			realm,
-		);
-	})();
-	if (realm === null) {
-		return result;
-	}
-	const RealmPromise = realm.intrinsics.Promise as PromiseConstructor;
-	return new RealmPromise<T>((resolve, reject) => {
-		result.then(resolve, (error) => reject(toPageValue(error, realm)));
-	});
+	const runtime = getRuntimeCrypto().subtle;
+	const method = runtime[name] as (...args: unknown[]) => Promise<T>;
+	return toPage(
+		await method.apply(runtime, args.map(toRuntimeArgument)),
+		_(subtle).realm,
+	);
 }
 
 interface SubtleCryptoSlots {

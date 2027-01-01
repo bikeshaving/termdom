@@ -58,6 +58,8 @@ interface Member {
 	kind: "c" | "a" | "r" | "o";
 	unforgeable: boolean;
 	lenient: boolean;
+	// Whether its value is an array, a promise or such that the engine makes.
+	made: boolean;
 	required: number;
 	checks: Array<Check | null>;
 	variadic: boolean;
@@ -85,6 +87,7 @@ function parseMember(
 		kind,
 		unforgeable: flags.includes("u"),
 		lenient: flags.includes("l"),
+		made: flags.includes("m"),
 		required: kind === "o" ? Number(/\d+$/.exec(head)![0]) : 0,
 		checks: rest.map((part) =>
 			parseCheck(part.replace(/^\.\.\./, ""), classes),
@@ -324,6 +327,9 @@ function runOperation(
 	}
 }
 
+// The operations and getters whose value the engine makes for the caller.
+const madeValues = new WeakSet<object>();
+
 function wrapOperation(
 	owner: Constructor,
 	ownerName: string,
@@ -421,6 +427,9 @@ function wrapOperation(
 		}[name];
 	}
 	Object.defineProperty(wrapper, "length", {value: required});
+	if (member.made) {
+		madeValues.add(wrapper);
+	}
 	return wrapper;
 }
 
@@ -463,6 +472,9 @@ function wrapAttribute(
 		},
 	}[name];
 	Object.defineProperty(get, "name", {value: `get ${name}`});
+	if (member.made) {
+		madeValues.add(get);
+	}
 	const descriptor: PropertyDescriptor = {
 		get,
 		enumerable: true,
@@ -647,6 +659,10 @@ export interface Realm {
 		Constructor,
 		Array<[string, PropertyDescriptor]> | null
 	>;
+	// The engine's prototype of each intrinsic to the realm's.
+	readonly intrinsicPrototypes: Map<object, object>;
+	// The realm's promise or frozen array for each of the engine's it gave.
+	copies: WeakMap<object, object> | null;
 	// The document the realm's window shows, which a bare constructor of the
 	// realm, such as `new Text()`, makes its nodes in.
 	document: object | null;
@@ -849,6 +865,51 @@ export function applyInRealm(
 	}
 }
 
+/**
+ * `value`, which the engine made, as one of `realm`'s: the same object with
+ * the realm's prototype, or the realm's own promise or frozen array for it.
+ */
+export function moveToRealm<T>(realm: Realm | null, value: T): T {
+	if (realm === null || typeof value !== "object" || value === null) {
+		return value;
+	}
+	const prototype = realm.intrinsicPrototypes.get(
+		Object.getPrototypeOf(value) as object,
+	);
+	if (prototype === undefined) {
+		return value;
+	}
+	const isPromise = value instanceof Promise;
+	if (!isPromise && Object.isExtensible(value)) {
+		Object.setPrototypeOf(value, prototype);
+		return value;
+	}
+	let copy = realm.copies?.get(value);
+	if (copy === undefined) {
+		if (isPromise) {
+			const RealmPromise = realm.intrinsics.Promise as PromiseConstructor;
+			copy = new RealmPromise((resolve, reject) => {
+				value.then(
+					(result) => resolve(moveToRealm(realm, result)),
+					(error) => reject(moveErrorToRealm(realm, error)),
+				);
+			});
+		} else if (Array.isArray(value)) {
+			const RealmArray = realm.intrinsics.Array as ArrayConstructor;
+			copy = Object.freeze(RealmArray.from(value as unknown[]));
+		} else {
+			return value;
+		}
+		realm.copies ??= new WeakMap();
+		realm.copies.set(value, copy);
+	}
+	return copy as T;
+}
+
+function moveErrorToRealm(realm: Realm, error: unknown): unknown {
+	return error instanceof Error ? moveToRealm(realm, error) : error;
+}
+
 // `value` as a function of `realm`: its own object, with the realm's
 // Function.prototype, that runs `value` with the realm active. Called on
 // nothing, or on the object node:vm stands in for the global with, it is
@@ -857,16 +918,21 @@ function bindToRealm<T extends (...args: never[]) => unknown>(
 	realm: Realm,
 	value: T,
 ): T {
+	const made = madeValues.has(value);
 	const bound = function (this: unknown, ...args: unknown[]): unknown {
 		const outer = activeRealm;
 		const outerCaller = callerRealm;
 		activeRealm = realm;
 		callerRealm = outer;
 		try {
-			return (value as unknown as (...args: unknown[]) => unknown).apply(
-				this === undefined || this === realm.sandbox ? realm.global : this,
-				args,
-			);
+			const result =
+				(value as unknown as (...args: unknown[]) => unknown).apply(
+					this === undefined || this === realm.sandbox ? realm.global : this,
+					args,
+				);
+			return made ? moveToRealm(realm, result) : result;
+		} catch (error) {
+			throw moveErrorToRealm(realm, error);
 		} finally {
 			activeRealm = outer;
 			callerRealm = outerCaller;
@@ -1439,6 +1505,9 @@ export function windowMember(
 		},
 	}[name];
 	Object.defineProperty(wrapper, "length", {value: member.required});
+	if (member.made) {
+		madeValues.add(wrapper);
+	}
 	if (found !== undefined && realm === undefined) {
 		Object.setPrototypeOf(wrapper, found.functionPrototype);
 	}
