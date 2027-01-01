@@ -4128,6 +4128,10 @@ function invalidateSubtreeDerivation(layout: Layout, node: Node): void {
 		touch(layout, child);
 		if (getNodeType(child) === child.ELEMENT_NODE) {
 			invalidateContainerDerivation(layout, child as Element);
+			// An element that turned to display: contents has no box.
+			if (isDisplayContents(child as Element)) {
+				dropLayoutNode(layout, child);
+			}
 		}
 	}
 }
@@ -4227,6 +4231,10 @@ function invalidateNode(
 
 	if (isInlineLevel(node)) {
 		invalidateInlineRun(layout, node, dirtied);
+		// The blocks that split it have boxes of their own.
+		if (layout.boxes.get(node)?.broken) {
+			invalidateNodeChildren(layout, node as Element, dirtied);
+		}
 	} else if (getNodeType(node) === node.ELEMENT_NODE) {
 		const layoutNode = layout.nodeMap.get(node);
 		if (layoutNode) {

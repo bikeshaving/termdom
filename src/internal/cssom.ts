@@ -7636,6 +7636,7 @@ function handleChildListMutation(
 					batch,
 					getHTMLLocalName(element) === "style" ? element : null,
 				);
+				attachPseudoElementsToElement(cascade, element);
 			} else if (!cascade.unstyledArrivals?.has(element)) {
 				// A detached tree gets no pseudo-elements or registered shadow roots
 				// until a record brings it into the document. Its styles still work

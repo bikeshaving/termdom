@@ -645,3 +645,46 @@ for (const [what, css, kept] of LOCAL_SHEETS) {
 		dom.dispose();
 	});
 }
+
+test("an element the page shows follows a sheet that also restyles the root", async () => {
+	const ROOT = ":root { color: teal }";
+	const cases: Array<[string, string, string]> = [
+		// An empty inline gains a border in a block that splits an inline.
+		[
+			"<span>a<i><b id=x></b></i>z</span>",
+			"i { display: block }",
+			`${ROOT} b { border-left: 1px solid }`,
+		],
+		// A block loses its box in a block that becomes an inline-block.
+		[
+			"<div><p id=x>p</p></div>",
+			"",
+			`${ROOT} p { display: contents } div { display: inline-block }`,
+		],
+	];
+	for (const [html, before, css] of cases) {
+		const {dom, terminal, document} =
+			await mount(`<style>${before}</style>${html}`);
+		addSheet(document, css);
+		await expectAsFresh(dom, terminal);
+		const fresh = await mount(`<style>${before} ${css}</style>${html}`);
+		const rect = (of: Document): string =>
+			JSON.stringify(of.getElementById("x")!.getBoundingClientRect());
+		expect(rect(document)).toBe(rect(fresh.document));
+		fresh.dom.dispose();
+		dom.dispose();
+	}
+});
+
+test("a <style> the page shows gets its own generated content", async () => {
+	const {dom, terminal, document} = await mount(
+		"<style>div style { display: block } style::before { content: \"> \" }" +
+			"</style><div></div>",
+	);
+	const style = document.createElement("style");
+	style.textContent = ".q { top: 0 }";
+	document.querySelector("div")!.append(style);
+	await nextFrame(dom);
+	expect(plain(terminal)).toEqual(["> .q { top: 0 }"]);
+	dom.dispose();
+});
