@@ -85,3 +85,15 @@ test("an inline box's rect is its border box, holding the margins of what it hol
 	expect([inner.left, inner.width]).toEqual([3, 8]);
 	dom.dispose();
 });
+
+test("a <br> takes no padding of its own", () => {
+	expect(render("<p>a<br style=\"padding: 0 3px\">b</p>")).toEqual(["a", "b"]);
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	dom.document.body.innerHTML =
+		"<p>a<span><br style=\"padding: 0 3px\"></span>b</p>";
+	const span = dom.document.querySelector("span")!;
+	expect(span.getBoundingClientRect().width).toBe(0);
+	dom.dispose();
+});

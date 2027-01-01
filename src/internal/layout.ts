@@ -114,6 +114,7 @@ import {
 	type Line,
 	Lines,
 	type Segment,
+	type TextStyle,
 } from "./lines.ts";
 import {
 	createInvariantError,
@@ -818,15 +819,6 @@ export function renderTextFragment(
 		text = expandTabRun(text, null, tabs).text;
 	}
 	return visualBase ? toVisualOrder(text, visualBase) : text;
-}
-
-// Text is as large as its font makes it, and at font-size 0 that is
-// nothing. Pages hide a label's text with it, and mail the spaces between
-// its inline-block columns.
-function isZeroSized(text: Text): boolean {
-	const parent = flatParentElement(text);
-	return parent !== null &&
-		CSSValues.parsePixels(getComputedValue(parent, "font-size")) === 0;
 }
 
 // White space renders nothing where the run it would open has no
@@ -2109,24 +2101,6 @@ function sizeReplacedBox(
 	}
 }
 
-// What lays text out beyond the style record: where it breaks, how wide
-// it is, and where a line sits in its box.
-interface TextStyle {
-	whiteSpace: string;
-	direction: string;
-	wordBreak: string;
-	overflowWrap: string;
-	textIndent: string;
-	textAlign: string;
-	textTransform: string;
-	letterSpacing: string;
-	tabSize: string;
-	listStyleType: string;
-	listStylePosition: string;
-	verticalAlign: string;
-	lineHeightRows: number;
-}
-
 const TEXT_STYLE: StyleGroup<TextStyle> = {
 	name: "text",
 	read: (element) => ({
@@ -2146,6 +2120,8 @@ const TEXT_STYLE: StyleGroup<TextStyle> = {
 			getComputedValue(element, "line-height"),
 			getComputedValue(element, "font-size"),
 		),
+		zeroSized:
+			CSSValues.parsePixels(getComputedValue(element, "font-size")) === 0,
 	}),
 };
 
@@ -4448,54 +4424,44 @@ function hasInlineEdges(element: Element): boolean {
 	return getLayoutDisplay(element) === "inline" && !isBlockified(element);
 }
 
-function pushEdge(
-	leafNodes: Leaf[],
+function createEdge(
 	element: Element,
+	style: TextStyle,
 	side: "start" | "end",
-): void {
+): EdgeLeaf {
 	const box = getBoxModel(element);
 	const left =
 		(side === "start") === (getTextStyle(element).direction !== "rtl");
-	const leaf: EdgeLeaf = {
+	return {
 		type: "edge",
 		node: element,
+		style,
 		side,
 		margin: getLineMargins(element)[left ? "marginLeft" : "marginRight"],
 		border: left ? box.borderLeftWidth : box.borderRightWidth,
 		padding: left ? box.paddingLeft : box.paddingRight,
 	};
-	if (getEdgeWidth(leaf) > 0) {
-		leafNodes.push(leaf);
-	}
 }
 
-// The inline boxes a step of the walk from `from` to `next` leaves, inner
-// first, up to and including `root`.
-function pushExitedEdges(
+// Closes the open inline boxes that don't contain `next`, inner first.
+function closeInlines(
 	leafNodes: Leaf[],
-	from: Node,
+	open: EdgeLeaf[],
 	next: Node | null,
 	root: Node,
 ): void {
-	const inside = new Set<Node>();
-	for (let node: Node | null = next;
-		node !== null;
-		node = flatParentElement(node)) {
-		inside.add(node);
-		if (node === root) {
-			break;
+	while (open.length > 0) {
+		const end = open[open.length - 1];
+		for (let node = next; node !== null; node = flatParentElement(node)) {
+			if (node === end.node) {
+				return;
+			}
+			if (node === root) {
+				break;
+			}
 		}
-	}
-	for (
-		let node: Node | null = from;
-		node !== null && !inside.has(node);
-		node = node === root ? null : flatParentElement(node)
-	) {
-		if (
-			getNodeType(node) === node.ELEMENT_NODE && hasInlineEdges(node as Element)
-		) {
-			pushEdge(leafNodes, node as Element, "end");
-		}
+		leafNodes.push(end);
+		open.pop();
 	}
 }
 
@@ -4993,6 +4959,7 @@ let contextLayouts = 0;
 function measureAtomicInline(
 	layout: Layout,
 	element: Element,
+	style: TextStyle,
 	availableWidth: number,
 	availableWidthMode: AvailableSpace,
 ): Leaf {
@@ -5442,6 +5409,7 @@ function measureAtomicInline(
 	return {
 		type: "inline-block",
 		node: element,
+		style,
 		sameFrom: inItem || readsLineWidth
 			? Infinity
 			: boxModel.width !== undefined ? -Infinity : fits ? lineWidth : Infinity,
@@ -5471,9 +5439,36 @@ function collectLeaves(
 	availableWidth: number,
 	availableWidthMode: AvailableSpace,
 ): void {
+	// The end edges of the inline boxes the walk is inside, outermost first.
+	const open: EdgeLeaf[] = [];
+	if (start !== root) {
+		for (
+			let outer = flatParentElement(start);
+			outer !== null;
+			outer = outer === root ? null : flatParentElement(outer)
+		) {
+			if (hasInlineEdges(outer)) {
+				const end = createEdge(
+					outer,
+					getTextStyle(flatParentElement(outer)!),
+					"end",
+				);
+				if (getEdgeWidth(end) > 0) {
+					open.unshift(end);
+				}
+			}
+		}
+	}
+	let parent: Element | null = null;
+	let style: TextStyle | null = null;
 	let cursor: Node | null = start;
 	while (cursor !== null) {
 		const node: Node = cursor;
+		const nodeParent = flatParentElement(node)!;
+		if (style === null || nodeParent !== parent) {
+			parent = nodeParent;
+			style = getTextStyle(nodeParent);
+		}
 		if (stopsAtFlexItems && getNodeType(node) === node.ELEMENT_NODE) {
 			break;
 		}
@@ -5483,12 +5478,15 @@ function collectLeaves(
 			const textNode = node as Text;
 
 			const content = getCharacterData(textNode);
+			// Text is as large as its font makes it, and at font-size 0 that is
+			// nothing. Pages hide a label's text with it, and mail the spaces
+			// between its inline-block columns.
 			if (
 				content &&
-				!shouldCollapseWhitespaceTextNode(textNode) &&
-				!isZeroSized(textNode)
+				!style.zeroSized &&
+				!shouldCollapseWhitespaceTextNode(textNode)
 			) {
-				leafNodes.push({type: "text", node: textNode, content});
+				leafNodes.push({type: "text", node: textNode, style, content});
 			}
 		} else if (getNodeType(node) === node.ELEMENT_NODE) {
 			const element = node as Element;
@@ -5512,7 +5510,7 @@ function collectLeaves(
 				// the run it left.
 				skipChildren = true;
 			} else if (getHTMLLocalName(element) === "br") {
-				leafNodes.push({type: "br", node: element as HTMLBRElement});
+				leafNodes.push({type: "br", node: element as HTMLBRElement, style});
 			} else if (
 				isAtomicInline(display) &&
 				(isReplacedBox(element) || isMathRoot(element))
@@ -5529,6 +5527,7 @@ function collectLeaves(
 				leafNodes.push({
 					type: "inline-block",
 					node: element,
+					style,
 					boxModel: getBoxModel(element),
 					marginLeft: margins.marginLeft,
 					marginRight: margins.marginRight,
@@ -5542,6 +5541,7 @@ function collectLeaves(
 					measureAtomicInline(
 						layout,
 						element,
+						style,
 						availableWidth,
 						availableWidthMode,
 					),
@@ -5551,7 +5551,14 @@ function collectLeaves(
 			} else if (display === "inline") {
 				if (hasInlineEdges(element)) {
 					noteLineOverlap(layout, element);
-					pushEdge(leafNodes, element, "start");
+					const opening = createEdge(element, style, "start");
+					if (getEdgeWidth(opening) > 0) {
+						leafNodes.push(opening);
+					}
+					const end = createEdge(element, style, "end");
+					if (getEdgeWidth(end) > 0) {
+						open.push(end);
+					}
 				}
 			} else {
 				// A block-level box broke the inline that holds it. The
@@ -5560,7 +5567,7 @@ function collectLeaves(
 			}
 		}
 		cursor = flowNext(node, root, skipChildren);
-		pushExitedEdges(leafNodes, node, cursor, root);
+		closeInlines(leafNodes, open, cursor, root);
 	}
 }
 
@@ -5654,7 +5661,7 @@ function readSplitRun(
 	const nowrapLeaf = hasNowrapLeaf(processedContent);
 	const nowrap =
 		blockNowrap && processedContent.items.every(({leafNode}) =>
-			leafNode.type !== "text" || isNowrap(getWhiteSpace(leafNode.node)),
+			leafNode.type !== "text" || isNowrap(leafNode.style.whiteSpace),
 		);
 	let breaks = findBreakPoints(processedContent, nowrap);
 	if (!nowrap && (blockNowrap || nowrapLeaf)) {
@@ -5888,7 +5895,7 @@ function expandTabs(
 		} else if (
 			leaf.type === "text" &&
 			content.includes("\t") &&
-			isSpacePreserving(getWhiteSpace(leaf.node))
+			isSpacePreserving(leaf.style.whiteSpace)
 		) {
 			const expanded = expandTabRun(content, item.dataOffsets ?? null, {
 				tabSize: getTextTabSize(leaf.node),
@@ -5938,11 +5945,8 @@ function processWhitespace(
 		const start = text.length;
 
 		if (leaf.type === "text" && leaf.content) {
-			const leafWhiteSpace = getWhiteSpace(leaf.node);
-			const rendered = renderWhiteSpaceOffsets(
-				getCharacterData(leaf.node),
-				leafWhiteSpace,
-			);
+			const leafWhiteSpace = leaf.style.whiteSpace;
+			const rendered = renderWhiteSpaceOffsets(leaf.content, leafWhiteSpace);
 			let processed = rendered.text;
 			let dataOffsets = rendered.offsets;
 
@@ -6007,7 +6011,7 @@ function processWhitespace(
 				prevText.endsWith(" ") &&
 				prevItem.end === text.length &&
 				prevItem.leafNode.type === "text" &&
-				!isSpacePreserving(getWhiteSpace(prevItem.leafNode.node))
+				!isSpacePreserving(prevItem.leafNode.style.whiteSpace)
 			) {
 				prevItem.processedContent = prevText.slice(0, -1);
 				prevItem.dataOffsets = shiftRenderedOffsets(
@@ -6042,7 +6046,7 @@ function processWhitespace(
 		for (let index = 0; index < items.length; index++) {
 			const item = items[index];
 			const leaf = item.leafNode;
-			if (leaf.type === "text" && isSpacePreserving(getWhiteSpace(leaf.node))) {
+			if (leaf.type === "text" && isSpacePreserving(leaf.style.whiteSpace)) {
 				guardStart = Math.min(guardStart, item.start);
 				guardEnd = Math.max(guardEnd, item.end);
 			}
@@ -6088,7 +6092,7 @@ function processWhitespace(
 		if (item.leafNode.type !== "text") {
 			return false;
 		}
-		const whiteSpace = getWhiteSpace(item.leafNode.node);
+		const {whiteSpace} = item.leafNode.style;
 		return whiteSpace === "pre" || whiteSpace === "break-spaces";
 	});
 	return {
@@ -6104,17 +6108,10 @@ function isNowrap(whiteSpace: string): boolean {
 	return whiteSpace === "nowrap" || whiteSpace === "pre";
 }
 
-// A box on a line is part of the text its parent styles.
-function getLeafWhiteSpace(leaf: Leaf): string {
-	return leaf.type === "text"
-		? getWhiteSpace(leaf.node)
-		: getTextStyle(flatParentElement(leaf.node)!).whiteSpace;
-}
-
 function hasNowrapLeaf(content: ProcessedContent): boolean {
 	const items = content.items;
 	for (let index = 0; index < items.length; index++) {
-		if (isNowrap(getLeafWhiteSpace(items[index].leafNode))) {
+		if (isNowrap(items[index].leafNode.style.whiteSpace)) {
 			return true;
 		}
 	}
@@ -6130,7 +6127,7 @@ function withoutBreaksInsideNowrap(
 ): BreakPoint[] {
 	const nowrapAt = new Uint8Array(content.text.length);
 	for (const {leafNode, start, end} of content.items) {
-		if (isNowrap(getLeafWhiteSpace(leafNode))) {
+		if (isNowrap(leafNode.style.whiteSpace)) {
 			nowrapAt.fill(1, start, end);
 		}
 	}
@@ -6237,7 +6234,6 @@ function buildLines(
 	const lines: Line[] = [];
 	let wrapped = false;
 	const blockRows = getTextStyle(block).lineHeightRows;
-	const rowsByElement = new Map<Element, number>([[block, blockRows]]);
 	let currentY = 0;
 	let lineStart = 0;
 	// Break positions ascend, so a line's candidates are a suffix of the
@@ -6397,16 +6393,7 @@ function buildLines(
 					if (node.leaf.type !== "text") {
 						continue;
 					}
-					const element = flatParentElement(node.leaf.node);
-					if (element === null) {
-						continue;
-					}
-					let own = rowsByElement.get(element);
-					if (own === undefined) {
-						own = getTextStyle(element).lineHeightRows;
-						rowsByElement.set(element, own);
-					}
-					rows = Math.max(rows, own);
+					rows = Math.max(rows, node.leaf.style.lineHeightRows);
 				}
 				leading = Math.max(0, rows - lineHeight);
 			}
@@ -6645,7 +6632,7 @@ function getHangingSpaces(
 			item.start < end &&
 			item.end > end - count
 		) {
-			const whiteSpace = getWhiteSpace(item.leafNode.node);
+			const {whiteSpace} = item.leafNode.style;
 			if (whiteSpace === "pre" || whiteSpace === "break-spaces") {
 				return 0;
 			}
