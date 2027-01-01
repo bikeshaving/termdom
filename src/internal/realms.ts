@@ -27,7 +27,7 @@ const TYPED_ARRAYS = [
 	"Float64Array",
 	"BigInt64Array",
 	"BigUint64Array",
-];
+].filter((name) => name in globalThis); // Node 20 has no Float16Array.
 const ERRORS = [
 	"Error",
 	"EvalError",

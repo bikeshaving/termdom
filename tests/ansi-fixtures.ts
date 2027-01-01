@@ -372,7 +372,7 @@ export const scenarios: Scenario[] = [
 			});
 			out += "|";
 			framebuffer.repaintAll();
-			out += renderFrame(framebuffer, {offset: 0}, (ctx) => {
+			out += renderFrame(framebuffer, {offset: 0, cursorRow: 2}, (ctx) => {
 				ctx.drawText("after clear", 0, 0);
 			});
 			return out;
