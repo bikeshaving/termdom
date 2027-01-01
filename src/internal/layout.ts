@@ -7090,76 +7090,118 @@ function stickyShiftAlong(
 	return Math.round(shift);
 }
 
-// What scrolling does to a box's position. The scrollers in its
-// containing block chain move it by their scroll offsets, and a sticky
-// box in that chain, itself included, is shifted to hold its insets. An
-// in-flow box is contained by its parent, so every ancestor is in the
-// chain. An absolute box is contained by the nearest positioned or
-// containing ancestor, so the scrollers below that leave it alone. A
-// fixed box is contained by the viewport, so none of them move it.
-function getScrollShift(
+// A scroller or a sticky box that moves the boxes it contains.
+interface Mover {
+	scroller: Element | null;
+	sticky: LayoutNode | null;
+	outer: Mover | null;
+}
+
+// What moves a box when something scrolls. The scrollers in its containing
+// block chain move it by their scroll offsets, and a sticky box in that
+// chain, itself included, is shifted to hold its insets. An in-flow box is
+// contained by its parent, so every ancestor is in the chain. An absolute
+// box is contained by the nearest positioned or containing ancestor, so the
+// scrollers below that leave it alone. A fixed box is contained by the
+// viewport, so none of them move it. `known` has the answers for the boxes
+// already asked about.
+function getMovers(
 	layout: Layout,
-	layoutNode: LayoutNode,
-): {x: number; y: number} {
-	let x = 0;
-	let y = 0;
-	const addScroll = (element: Element): void => {
-		const left = getScrollOffset(element, "left");
-		const top = getScrollOffset(element, "top");
-		if ((left !== 0 || top !== 0) && !isRootBox(element)) {
-			x -= left;
-			y -= top;
+	node: LayoutNode,
+	known: Map<LayoutNode, Mover | null>,
+): Mover | null {
+	let movers = known.get(node);
+	if (movers !== undefined) {
+		return movers;
+	}
+	const type: PositionType = node.style.positionType;
+	let next: LayoutNode | null = type === "fixed" ? null : node.parent;
+	if (type === "absolute") {
+		while (
+			next !== null && next.parent !== null && !isContainingBlock(next.style)
+		) {
+			next = next.parent;
 		}
-	};
-	let current: LayoutNode | null = layoutNode;
-	while (current !== null) {
-		const type: PositionType = current.style.positionType;
-		if (type === "sticky") {
-			const shift = getStickyShift(layout, current);
-			x += shift.x;
-			y += shift.y;
-		}
-		if (type === "fixed") {
-			break;
-		}
-		let next: LayoutNode | null = current.parent;
-		if (type === "absolute") {
-			while (
-				next !== null && next.parent !== null && !isContainingBlock(next.style)
-			) {
-				next = next.parent;
+	}
+	movers = null;
+	if (next !== null) {
+		const addScroller = (element: Element): void => {
+			if (isScrollContainer(element) && !isRootBox(element)) {
+				movers = {scroller: element, sticky: null, outer: movers ?? null};
 			}
-		}
-		if (next === null) {
-			break;
-		}
+		};
 		// An inline-block scrolls what is under its own root.
 		const owner = contextHosts.get(next) ?? next.owner as Node | undefined;
 		// A positioned box on a line has no node to hang an absolute box from, so
 		// that hangs further out. What moves the box on the line moves it too.
+		const crossed: Element[] = [];
 		let block = type === "absolute"
-			? getContainingElement(current.owner as Element)
+			? getContainingElement(node.owner as Element)
 			: null;
-		while (block !== null && block !== owner) {
-			const position = getPosition(block);
-			if (position === "fixed") {
-				return {x, y};
-			}
-			addScroll(block);
-			const blockNode = layout.nodeMap.get(block);
-			if (position === "sticky" && blockNode !== undefined) {
-				const shift = getStickyShift(layout, blockNode);
-				x += shift.x;
-				y += shift.y;
-			}
-			block = position === "absolute"
+		while (
+			block !== null && block !== owner && getPosition(block) !== "fixed"
+		) {
+			crossed.push(block);
+			block = getPosition(block) === "absolute"
 				? getContainingElement(block)
 				: flatParentElement(block);
 		}
-		if (owner && getNodeType(owner) === owner.ELEMENT_NODE) {
-			addScroll(owner as Element);
+		if (block === null || block === owner) {
+			movers = getMovers(layout, next, known);
+			if (owner && getNodeType(owner) === owner.ELEMENT_NODE) {
+				addScroller(owner as Element);
+			}
 		}
-		current = next;
+		for (const element of crossed) {
+			addScroller(element);
+			const sticky = layout.nodeMap.get(element);
+			if (sticky !== undefined && getPosition(element) === "sticky") {
+				movers = {scroller: null, sticky, outer: movers};
+			}
+		}
+	}
+	if (type === "sticky") {
+		movers = {scroller: null, sticky: node, outer: movers};
+	}
+	known.set(node, movers);
+	return movers;
+}
+
+// How far scrolling moves a box from where it is laid out.
+function getScrollShift(
+	layout: Layout,
+	layoutNode: LayoutNode,
+): {x: number; y: number} {
+	const known = layout.inPass ? new Map() : (layout.movers ??= new Map());
+	const movers = getMovers(layout, layoutNode, known);
+	if (import.meta.litest) {
+		const fresh = getMovers(layout, layoutNode, new Map());
+		for (
+			let kept = movers, made = fresh;
+			kept !== made;
+			kept = kept.outer, made = made.outer
+		) {
+			if (
+				kept === null ||
+				made === null ||
+				kept.scroller !== made.scroller ||
+				kept.sticky !== made.sticky
+			) {
+				throw createInvariantError("A box kept what moved it before");
+			}
+		}
+	}
+	let x = 0;
+	let y = 0;
+	for (let mover = movers; mover !== null; mover = mover.outer) {
+		if (mover.sticky !== null) {
+			const shift = getStickyShift(layout, mover.sticky);
+			x += shift.x;
+			y += shift.y;
+		} else {
+			x -= getScrollOffset(mover.scroller!, "left");
+			y -= getScrollOffset(mover.scroller!, "top");
+		}
 	}
 	return {x, y};
 }
@@ -8211,6 +8253,8 @@ export class Layout {
 	// Counts layout passes, so a node styled in this pass is not styled
 	// again when a container re-adds it.
 	pass: number;
+	// What moves each box asked about since the last pass, or null.
+	movers: Map<LayoutNode, Mover | null> | null;
 	// Whether a pass is under way. The two memos below are made by the
 	// first lookup that needs one, as most passes find nothing to do.
 	inPass: boolean;
@@ -8268,6 +8312,7 @@ export class Layout {
 		this.contextOrigins = null;
 		this.clean = false;
 		this.pass = 0;
+		this.movers = null;
 		this.inPass = false;
 		this.hiddenElements = null;
 		this.splitRuns = null;
@@ -8388,6 +8433,7 @@ export class Layout {
 			traced = beginTracedPass(this);
 		}
 		this.clean = true;
+		this.movers = null;
 		applyRecords(this);
 		this.inPass = true;
 		try {
