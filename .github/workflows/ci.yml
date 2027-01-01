@@ -115,6 +115,41 @@ jobs:
       - name: Test on Bun
         run: bun node_modules/@b9g/libuild/cli.js test -p bun --timeout 180000
 
+  # The web platform tests for box layout that the engine passed when
+  # scripts/wpt-layout.json was last made.
+  layout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile
+
+      - name: Read which revision of the tests to run
+        id: wpt
+        run: bun -e 'import {WPT_COMMIT} from "./scripts/wpt-ref.ts"; console.log("commit=" + WPT_COMMIT)' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        with:
+          repository: web-platform-tests/wpt
+          ref: ${{ steps.wpt.outputs.commit }}
+          path: .wpt
+          sparse-checkout: |
+            resources
+            css/support
+            css/css-align
+            css/css-box
+            css/css-flexbox
+            css/css-grid
+            css/css-sizing
+            css/css-tables
+
+      - name: Test layout
+        run: bun scripts/wpt-layout.ts
+
   # src/generated/ has one author per file: its generator. This job reruns
   # the hermetic generators and fails on any drift -- a hand edit to a
   # generated file, or a generator change without its regenerated output.
