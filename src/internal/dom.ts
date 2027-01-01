@@ -119,17 +119,14 @@ import {
 import {DOMRect, DOMRectList, DOMRectReadOnly} from "./dom/geometry.ts";
 import type {Highlight, HighlightRegistry} from "./dom/highlights.ts";
 import {
+	formatInputDate,
+	formatInputNumber,
 	getInputValueMode,
 	getInputValueNumber,
 	parseFloatingPoint,
 	STEP_RULES,
-	VALID_DATE,
-	VALID_DATETIME_LOCAL,
 	VALID_FLOAT,
-	VALID_MONTH,
 	VALID_SIMPLE_COLOR,
-	VALID_TIME,
-	VALID_WEEK,
 } from "./dom/inputvalues.ts";
 import {
 	addTransientObservers,
@@ -364,14 +361,56 @@ function ensureUAShadowTrees(root: globalThis.Node): void {
 	}
 }
 
-/** Set a text control's selection, without the type check authors get. */
+/**
+ * Sets a text control's selection, without the type check authors get. The
+ * event is queued rather than fired, so several writes in one turn report once
+ * with the final selection.
+ */
 export function setUASelection(
 	control: globalThis.Element,
 	start: number,
 	end: number,
 	direction?: string,
 ): void {
-	_(control as Element).setUASelection!(start, end, direction);
+	const textControl = control as HTMLInputElement | HTMLTextAreaElement;
+	const {length} = _(textControl).uaValue;
+	const clampedEnd = Math.min(toUnsignedLong(end), length);
+	storeTextSelection(
+		textControl,
+		Math.min(toUnsignedLong(start), clampedEnd),
+		clampedEnd,
+		direction === "forward" || direction === "backward" ? direction : "none",
+	);
+	scheduleTextSelectionChange(textControl);
+}
+
+function storeTextSelection(
+	control: HTMLInputElement | HTMLTextAreaElement,
+	start: number,
+	end: number,
+	direction: SelectionDirection,
+): void {
+	const {extra} = _(control);
+	extra.selectionStart = start;
+	extra.selectionEnd = end;
+	extra.selectionDirection = direction;
+	if (implementsInterface(control, HTMLTextAreaElement)) {
+		_(control).extra.goalColumn = null;
+	}
+}
+
+// Writes a value from script. The caret moves to the end of a new value.
+function writeTextControlValue(
+	control: HTMLInputElement | HTMLTextAreaElement,
+	value: string,
+): void {
+	const slots = _(control);
+	const changed = slots.uaValue !== value;
+	slots.extra.value = value;
+	slots.extra.dirtyValue = true;
+	if (changed) {
+		storeTextSelection(control, value.length, value.length, "none");
+	}
 }
 
 // The pseudo-classes that depend on a control's state rather than its
@@ -616,11 +655,9 @@ export function getTextControlSelectionRange(
 	if (!active || !isTextControl(active)) {
 		return null;
 	}
-	const range =
-		_(
-			(active as HTMLInputElement | HTMLTextAreaElement),
-		).uaSelectionRange?.() ??
-		null;
+	const range = getTextSelectionRange(
+		active as HTMLInputElement | HTMLTextAreaElement,
+	);
 	if (!range || range.startContainer !== textNode) {
 		return null;
 	}
@@ -708,8 +745,8 @@ export function revealTextControlCaret(document: globalThis.Document): void {
 // case the selection was recorded against a longer value.
 function getTextSelectionRange(
 	control: HTMLInputElement | HTMLTextAreaElement,
-	valueText: globalThis.Text | null,
 ): globalThis.Range | null {
+	const {valueText} = _(control).extra;
 	if (!valueText) {
 		return null;
 	}
@@ -855,12 +892,8 @@ function applyTextControlEdit(
 			return;
 		}
 		textControlSlots.editedSinceChange = true;
-		textControlSlots.setUAValue!(result.value);
-		textControlSlots.setUASelection!(
-			result.start,
-			result.end,
-			result.direction,
-		);
+		textControlSlots.setUAValue(result.value);
+		setUASelection(textControl, result.start, result.end, result.direction);
 		dispatch(
 			textControl,
 			constructInternal(() => new InputEvent("input", init)),
@@ -870,11 +903,7 @@ function applyTextControlEdit(
 		result.end !== end ||
 		(result.start !== result.end && result.direction !== direction)
 	) {
-		textControlSlots.setUASelection!(
-			result.start,
-			result.end,
-			result.direction,
-		);
+		setUASelection(textControl, result.start, result.end, result.direction);
 		dispatch(
 			textControl,
 			constructInternal(() =>
@@ -964,27 +993,6 @@ function buildUAShadowTree(
 	observeShadowRoot(_(host).document, root);
 	attachedSlots.extra.cascade.registerShadowRoot(root);
 	return root;
-}
-
-// Applies the text selection API's clamping and direction rules. The
-// event is queued rather than fired, so several writes in one turn report
-// once with the final selection.
-function setTextSelection(
-	control: Element,
-	start: number,
-	end: number,
-	direction: string | undefined,
-	length: number,
-	store: (selection: [number, number, SelectionDirection]) => void,
-): void {
-	const clampedEnd = Math.min(end, length);
-	const clampedStart = Math.min(Math.min(start, length), clampedEnd);
-	const named = direction === undefined ? "none" : direction;
-	const kept = named === "forward" || named === "backward" || named === "none"
-		? named
-		: "none";
-	store([clampedStart, clampedEnd, kept]);
-	scheduleTextSelectionChange(control);
 }
 
 /** Queue the selectionchange event a text control fires at itself. */
@@ -5181,11 +5189,7 @@ export interface ElementSlots extends NodeSlots {
 	// methods, and calling one its class doesn't define returns undefined.
 	ensureUAShadowTree?: () => void;
 	syncUAShadowTree?: () => void;
-	uaSelection?: () => {start: number; end: number; direction: string};
-	setUASelection?: (start: number, end: number, direction?: string) => void;
-	uaSelectionRange?: () => globalThis.Range | null;
 	resetControl?: () => void;
-	readonly uaValueText?: globalThis.Text | null;
 	// Whether a selectionchange event is queued for the text control.
 	textSelectionChangeScheduled?: boolean;
 	// The state pseudo-classes the element matched when last reported. A state
@@ -6449,6 +6453,24 @@ function isElementRendered(layout: Layout, element: Element): boolean {
 	);
 }
 
+// The displays besides inline ones that put no line break around their text in
+// innerText.
+const UNBROKEN_DISPLAYS = new Set([
+	"contents",
+	"table-row",
+	"table-row-group",
+	"table-header-group",
+	"table-footer-group",
+	"table-column",
+	"table-column-group",
+	"table-cell",
+	"ruby",
+	"ruby-base",
+	"ruby-text",
+	"ruby-base-container",
+	"ruby-text-container",
+]);
+
 function collectRenderedText(
 	layout: Layout,
 	node: Node,
@@ -6478,7 +6500,7 @@ function collectRenderedText(
 		? 0
 		: getLocalName(element) === "p" && getNamespace(element) === HTML_NAMESPACE
 			? 2
-			: isBlockLevelDisplay(display) ? 1 : 0;
+			: isInlineDisplay(display) || UNBROKEN_DISPLAYS.has(display) ? 0 : 1;
 	if (around > 0) {
 		items.push(around);
 	}
@@ -6513,14 +6535,9 @@ function collectRenderedText(
 	}
 }
 
-function isBlockLevelDisplay(display: string): boolean {
-	return (
-		display === "table-caption" ||
-		(!display.startsWith("inline") &&
-			!display.startsWith("table-") &&
-			!display.startsWith("ruby") &&
-			display !== "contents")
-	);
+// Whether a box with this display sits on its parent's line.
+function isInlineDisplay(display: string): boolean {
+	return CSSValues.getBlockifiedDisplay(display) !== display;
 }
 
 function hasLaterSibling(element: Element, display: string): boolean {
@@ -8935,7 +8952,7 @@ function attachShadowRoot(
 			`A ${localName} cannot host a shadow tree`,
 		);
 	}
-	if (isValidCustomElementName(localName) || elementSlots.isValue !== null) {
+	if (isValidCustomElementName(localName)) {
 		const definition = lookUpCustomElementDefinition(
 			elementSlots.registry,
 			elementSlots.namespace,
@@ -10574,7 +10591,6 @@ declareExtraSlots(HTMLDataListElement);
 interface HTMLDetailsElementExtra extends NodeExtra {
 	toggleQueued: boolean;
 	stateAtQueue: string;
-	upgraded: boolean;
 	content: globalThis.HTMLElement | null;
 }
 
@@ -10596,14 +10612,13 @@ export class HTMLDetailsElement extends HTMLElement {
 		const slots = _(this);
 		slots.extra.toggleQueued = false;
 		slots.extra.stateAtQueue = "closed";
-		slots.extra.upgraded = false;
 		slots.extra.content = null;
 	}
 }
 
 defineSteps(HTMLDetailsElement, {
 	ensureUAShadowTree(): void {
-		if (this.extra.upgraded) {
+		if (this.extra.content !== null) {
 			syncUAShadowTree(getOwner(this));
 			return;
 		}
@@ -10611,7 +10626,6 @@ defineSteps(HTMLDetailsElement, {
 		if (attached === undefined) {
 			return;
 		}
-		this.extra.upgraded = true;
 		const document = getUADocument(getOwner(this));
 		const root = buildUAShadowTree(getOwner(this), attached);
 		const shadow = root as unknown as ShadowRoot;
@@ -10684,7 +10698,7 @@ defineSteps(HTMLDetailsElement, {
 	},
 });
 
-declareExtraFlags(HTMLDetailsElement, ["toggleQueued", "upgraded"]);
+declareExtraFlags(HTMLDetailsElement, ["toggleQueued"]);
 
 // Returns the children for one of the two slots: the first summary element
 // for the summary slot, and every other slottable child for the content slot.
@@ -14198,33 +14212,129 @@ const SELECTABLE_INPUT_TYPES = new Set([
 	"password",
 ]);
 
-// A date as the value of a date input, or "" for an invalid date.
-function formatInputDate(type: string, date: Date): string {
-	if (Number.isNaN(date.getTime())) {
-		return "";
+// The state an input and a textarea keep for the text they hold.
+interface TextControlExtra extends NodeExtra {
+	value: string;
+	dirtyValue: boolean;
+	selectionStart: number;
+	selectionEnd: number;
+	selectionDirection: SelectionDirection;
+	valueText: globalThis.Text | null;
+	placeholderText: globalThis.Text | null;
+}
+
+interface TextControlSlots extends HTMLElementSlots {
+	extra: TextControlExtra;
+	uaValue: string;
+	setUAValue(value: string): void;
+	resetControl(): void;
+	ensureUAShadowTree(): void;
+	syncUAShadowTree(): void;
+}
+
+interface TextControlSelection {
+	readonly [internals]: TextControlSlots;
+}
+
+// The selection members of an input and a textarea. An input of a type with no
+// text selection reads as null and throws when written.
+class TextControlSelection extends HTMLElement {
+	get selectionStart(): number | null {
+		return hasTextSelection(this) ? _(this).extra.selectionStart : null;
 	}
-	const iso = date.toISOString();
-	switch (type) {
-		case "date":
-			return iso.slice(0, 10);
-		case "month":
-			return iso.slice(0, 7);
-		case "week":
-			return formatWeekString(date);
-		case "time":
-			return iso.slice(11, 19);
-		default:
-			return iso.slice(0, 19);
+
+	set selectionStart(value: number | null) {
+		const start = toUnsignedLong(value ?? 0);
+		const {selectionEnd, selectionDirection} = _(this).extra;
+		this.setSelectionRange(
+			start,
+			Math.max(start, selectionEnd),
+			selectionDirection,
+		);
+	}
+
+	get selectionEnd(): number | null {
+		return hasTextSelection(this) ? _(this).extra.selectionEnd : null;
+	}
+
+	set selectionEnd(value: number | null) {
+		const {selectionStart, selectionDirection} = _(this).extra;
+		this.setSelectionRange(selectionStart, value, selectionDirection);
+	}
+
+	get selectionDirection(): SelectionDirection | null {
+		return hasTextSelection(this) ? _(this).extra.selectionDirection : null;
+	}
+
+	set selectionDirection(value: SelectionDirection | null) {
+		const {selectionStart, selectionEnd} = _(this).extra;
+		this.setSelectionRange(
+			selectionStart,
+			selectionEnd,
+			String(value) as SelectionDirection,
+		);
+	}
+
+	select(): void {
+		if (hasTextSelection(this)) {
+			setUASelection(this, 0, _(this).uaValue.length);
+		}
+	}
+
+	setSelectionRange(
+		start: number | null,
+		end: number | null,
+		direction?: SelectionDirection,
+	): void {
+		requireTextSelection(this);
+		setUASelection(this, start ?? 0, end ?? 0, direction);
+	}
+
+	setRangeText(
+		replacement: string,
+		start?: number,
+		end?: number,
+		selectMode?: globalThis.SelectionMode,
+	): void {
+		requireTextSelection(this);
+		const slots = _(this);
+		const {selectionStart, selectionEnd} = slots.extra;
+		const result = replaceTextRange(
+			slots.uaValue,
+			String(replacement),
+			start === undefined ? selectionStart : toUnsignedLong(start),
+			end === undefined ? selectionEnd : toUnsignedLong(end),
+			selectMode === undefined ? "preserve" : String(selectMode),
+			selectionStart,
+			selectionEnd,
+		);
+		slots.extra.value = result.value;
+		slots.extra.dirtyValue = true;
+		storeTextSelection(
+			this as unknown as HTMLInputElement | HTMLTextAreaElement,
+			result.start,
+			result.end,
+			"none",
+		);
+		syncUAShadowTree(this);
+		scheduleTextSelectionChange(this);
 	}
 }
 
-function formatWeekString(date: Date): string {
-	const thursday = new Date(date.getTime());
-	thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
-	const year = thursday.getUTCFullYear();
-	const yearStart = Date.UTC(year, 0, 1);
-	const week = Math.ceil(((thursday.getTime() - yearStart) / 86400000 + 1) / 7);
-	return `${String(year).padStart(4, "0")}-W${String(week).padStart(2, "0")}`;
+function hasTextSelection(control: Element): boolean {
+	return !implementsInterface(control, HTMLInputElement) ||
+		SELECTABLE_INPUT_TYPES.has(control.type);
+}
+
+function requireTextSelection(control: Element): void {
+	if (!hasTextSelection(control)) {
+		throw domError(
+			"InvalidStateError",
+			`An input of type ${
+				(control as HTMLInputElement).type
+			} has no text selection`,
+		);
+	}
 }
 
 // The value follows the spec: an attribute holds the default, a separate
@@ -14234,16 +14344,11 @@ function formatWeekString(date: Date): string {
 // input, or a single glyph part for a checkbox or radio. The tree is derived
 // from the value and holds no state of its own. The editing keys are the
 // control's default action, implemented as a keydown listener.
-export interface HTMLInputElementExtra extends NodeExtra {
+export interface HTMLInputElementExtra extends TextControlExtra {
 	files: FileList | null;
-	value: string;
-	dirtyValue: boolean;
 	checked: boolean;
 	dirtyChecked: boolean;
 	indeterminate: boolean;
-	selectionStart: number;
-	selectionEnd: number;
-	selectionDirection: SelectionDirection;
 	previouslyChecked: boolean;
 	previouslyIndeterminate: boolean;
 	previousRadio: HTMLInputElement | null;
@@ -14251,11 +14356,7 @@ export interface HTMLInputElementExtra extends NodeExtra {
 	// "textControl" for a text-like input, "toggle" for checkbox/radio,
 	// "button" for a button, "slider" for range, null until built. Each kind
 	// has a different tree, so a type change rebuilds it.
-	upgraded: boolean;
 	kind: InputKind | null;
-	root: globalThis.ShadowRoot | null;
-	valueText: globalThis.Text | null;
-	placeholderText: globalThis.Text | null;
 	glyphText: globalThis.Text | null;
 	sliderFill: globalThis.HTMLElement | null;
 	// The slider's value when the current press on it began. Undefined when it
@@ -14271,17 +14372,8 @@ export interface HTMLInputElementExtra extends NodeExtra {
 	onKeydown: (input: HTMLInputElement, event: KeyboardEvent) => void;
 }
 
-export interface HTMLInputElementSlots extends HTMLElementSlots {
+export interface HTMLInputElementSlots extends TextControlSlots {
 	extra: HTMLInputElementExtra;
-	uaValue: string;
-	uaValueText: globalThis.Text | null;
-	setUAValue(value: string): void;
-	uaSelection(): {start: number; end: number; direction: string};
-	setUASelection(start: number, end: number, direction?: string): void;
-	resetControl(): void;
-	uaSelectionRange(): globalThis.Range | null;
-	ensureUAShadowTree(): void;
-	syncUAShadowTree(): void;
 }
 
 export interface HTMLInputElement {
@@ -14295,6 +14387,12 @@ export class HTMLInputElement extends HTMLElement {
 	declare checkValidity: ConstraintValidation["checkValidity"];
 	declare reportValidity: ConstraintValidation["reportValidity"];
 	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
+	declare selectionStart: globalThis.HTMLInputElement["selectionStart"];
+	declare selectionEnd: globalThis.HTMLInputElement["selectionEnd"];
+	declare selectionDirection: globalThis.HTMLInputElement["selectionDirection"];
+	declare select: globalThis.HTMLInputElement["select"];
+	declare setSelectionRange: globalThis.HTMLInputElement["setSelectionRange"];
+	declare setRangeText: globalThis.HTMLInputElement["setRangeText"];
 	declare alt: globalThis.HTMLInputElement["alt"];
 	declare disabled: globalThis.HTMLInputElement["disabled"];
 	declare name: globalThis.HTMLInputElement["name"];
@@ -14343,14 +14441,12 @@ export class HTMLInputElement extends HTMLElement {
 		slots.extra.previouslyChecked = false;
 		slots.extra.previouslyIndeterminate = false;
 		slots.extra.previousRadio = null;
-		slots.extra.upgraded = false;
 		slots.extra.kind = null;
-		slots.extra.root = null;
 		slots.extra.valueText = null;
 		slots.extra.placeholderText = null;
 		slots.extra.glyphText = null;
 		slots.extra.sliderFill = null;
-		slots.extra.onBeforeInput = handleInputBeforeInput;
+		slots.extra.onBeforeInput = handleTextControlBeforeInput;
 		slots.extra.onKeydown = handleInputKeydown;
 	}
 
@@ -14404,17 +14500,9 @@ export class HTMLInputElement extends HTMLElement {
 		_(this).editedSinceChange = false;
 		const slots = _(this);
 		switch (getInputValueMode(this.type)) {
-			case "value": {
-				const previous = slots.extra.value;
-				slots.extra.value = sanitizeInputValue(this, string);
-				slots.extra.dirtyValue = true;
-				if (previous !== slots.extra.value) {
-					slots.extra.selectionStart = slots.extra.value.length;
-					slots.extra.selectionEnd = slots.extra.value.length;
-					slots.extra.selectionDirection = "none";
-				}
+			case "value":
+				writeTextControlValue(this, sanitizeInputValue(this, string));
 				break;
-			}
 			case "filename":
 				if (string !== "") {
 					throw domError(
@@ -14449,15 +14537,7 @@ export class HTMLInputElement extends HTMLElement {
 		if (number === Infinity || number === -Infinity) {
 			throw new TypeError("valueAsNumber must be finite");
 		}
-		if (type === "number" || type === "range") {
-			this.value = Number.isNaN(number) ? "" : String(number);
-			return;
-		}
-		// A month counts from January 1970.
-		this.value = formatInputDate(
-			type,
-			new Date(type === "month" ? Date.UTC(1970, number) : number),
-		);
+		this.value = formatInputNumber(type, number);
 	}
 
 	get checked(): boolean {
@@ -14476,58 +14556,6 @@ export class HTMLInputElement extends HTMLElement {
 	set indeterminate(value: boolean) {
 		_(this).extra.indeterminate = Boolean(value);
 		syncUAShadowTree(this);
-	}
-
-	get selectionStart(): number | null {
-		if (!SELECTABLE_INPUT_TYPES.has(this.type)) {
-			return null;
-		}
-		return _(this).extra.selectionStart;
-	}
-
-	set selectionStart(value: number | null) {
-		requireSelectable(this);
-		const start = toUnsignedLong(value ?? 0);
-		const slots = _(this);
-		this.setSelectionRange(
-			start,
-			Math.max(start, slots.extra.selectionEnd),
-			slots.extra.selectionDirection,
-		);
-	}
-
-	get selectionEnd(): number | null {
-		if (!SELECTABLE_INPUT_TYPES.has(this.type)) {
-			return null;
-		}
-		return _(this).extra.selectionEnd;
-	}
-
-	set selectionEnd(value: number | null) {
-		requireSelectable(this);
-		const slots = _(this);
-		this.setSelectionRange(
-			slots.extra.selectionStart,
-			toUnsignedLong(value ?? 0),
-			slots.extra.selectionDirection,
-		);
-	}
-
-	get selectionDirection(): SelectionDirection | null {
-		if (!SELECTABLE_INPUT_TYPES.has(this.type)) {
-			return null;
-		}
-		return _(this).extra.selectionDirection;
-	}
-
-	set selectionDirection(value: SelectionDirection | null) {
-		requireSelectable(this);
-		const slots = _(this);
-		this.setSelectionRange(
-			slots.extra.selectionStart,
-			slots.extra.selectionEnd,
-			value === null ? undefined : (String(value) as SelectionDirection),
-		);
 	}
 
 	get popoverTargetElement(): Element | null {
@@ -14623,55 +14651,6 @@ export class HTMLInputElement extends HTMLElement {
 	stepDown(n = 1): void {
 		stepInput(this, -Math.trunc(Number(n)));
 	}
-
-	select(): void {
-		if (!SELECTABLE_INPUT_TYPES.has(this.type)) {
-			return;
-		}
-		this.setSelectionRange(0, _(this).extra.value.length, "none");
-	}
-
-	setSelectionRange(
-		start: number | null,
-		end: number | null,
-		direction?: SelectionDirection,
-	): void {
-		requireSelectable(this);
-		_(this).setUASelection!(start ?? 0, end ?? 0, direction);
-	}
-
-	setRangeText(replacement: string): void;
-	setRangeText(
-		replacement: string,
-		start: number,
-		end: number,
-		selectionMode?: globalThis.SelectionMode,
-	): void;
-	setRangeText(
-		replacement: string,
-		start?: number,
-		end?: number,
-		selectMode?: globalThis.SelectionMode,
-	): void {
-		requireSelectable(this);
-		const slots = _(this);
-		slots.extra.dirtyValue = true;
-		const result = replaceTextRange(
-			slots.extra.value,
-			String(replacement),
-			start === undefined ? slots.extra.selectionStart : toUnsignedLong(start),
-			end === undefined ? slots.extra.selectionEnd : toUnsignedLong(end),
-			selectMode === undefined ? "preserve" : String(selectMode),
-			slots.extra.selectionStart,
-			slots.extra.selectionEnd,
-		);
-		slots.extra.value = result.value;
-		slots.extra.selectionStart = result.start;
-		slots.extra.selectionEnd = result.end;
-		slots.extra.selectionDirection = "none";
-		syncUAShadowTree(this);
-		scheduleTextSelectionChange(this);
-	}
 }
 
 defineSteps(HTMLInputElement, {
@@ -14680,10 +14659,6 @@ defineSteps(HTMLInputElement, {
 		return getInputValueMode(getOwner(slots).type) === "value"
 			? slots.extra.value
 			: "";
-	},
-
-	get uaValueText(): globalThis.Text | null {
-		return (this as unknown as Slots<HTMLInputElement>).extra.valueText;
 	},
 
 	// Applies a user edit: sets the value and the dirty value flag only. The
@@ -14706,34 +14681,6 @@ defineSteps(HTMLInputElement, {
 			: sanitizeInputValue(getOwner(this), value);
 		slots.extra.dirtyValue = true;
 		syncUAShadowTree(getOwner(this));
-	},
-
-	// The selection APIs work for the five types the HTML Standard lists and
-	// throw for the rest. But email and number inputs also have a caret, and
-	// the UA shadow tree edits through it, so this skips the type check.
-	uaSelection(): {start: number; end: number; direction: string} {
-		const slots = this;
-		return {
-			start: slots.extra.selectionStart,
-			end: slots.extra.selectionEnd,
-			direction: slots.extra.selectionDirection,
-		};
-	},
-
-	setUASelection(start: number, end: number, direction?: string): void {
-		const slots = this;
-		setTextSelection(
-			getOwner(this),
-			toUnsignedLong(start),
-			toUnsignedLong(end),
-			direction,
-			slots.extra.value.length,
-			(selection) => {
-				slots.extra.selectionStart = selection[0];
-				slots.extra.selectionEnd = selection[1];
-				slots.extra.selectionDirection = selection[2];
-			},
-		);
 	},
 
 	attributeChangeSteps(
@@ -14787,13 +14734,9 @@ defineSteps(HTMLInputElement, {
 		syncUAShadowTree(getOwner(this));
 	},
 
-	uaSelectionRange(): globalThis.Range | null {
-		return getTextSelectionRange(getOwner(this), this.extra.valueText);
-	},
-
 	ensureUAShadowTree(): void {
 		const slots = this;
-		if (slots.extra.upgraded) {
+		if (slots.shadowRoot !== null) {
 			// A control that left the tree and came back keeps its tree. Only
 			// the state it missed needs updating.
 			syncUAShadowTree(getOwner(this));
@@ -14803,7 +14746,6 @@ defineSteps(HTMLInputElement, {
 		if (attached === undefined) {
 			return;
 		}
-		slots.extra.upgraded = true;
 		buildInputWidget(getOwner(this));
 	},
 
@@ -14813,7 +14755,7 @@ defineSteps(HTMLInputElement, {
 	// schedules a frame.
 	syncUAShadowTree(): void {
 		const slots = this;
-		if (!slots.extra.upgraded) {
+		if (slots.shadowRoot === null) {
 			return;
 		}
 		// A type change can need a different tree.
@@ -14944,6 +14886,7 @@ defineSteps(HTMLInputElement, {
 });
 
 installMembers(HTMLInputElement.prototype, ConstraintValidation);
+installMembers(HTMLInputElement.prototype, TextControlSelection);
 
 declareExtraFlags(HTMLInputElement, [
 	"dirtyValue",
@@ -14952,33 +14895,44 @@ declareExtraFlags(HTMLInputElement, [
 	"indeterminate",
 	"previouslyChecked",
 	"previouslyIndeterminate",
-	"upgraded",
 ]);
 
-function handleInputBeforeInput(
-	input: HTMLInputElement,
+function handleTextControlBeforeInput(
+	textControl: HTMLInputElement | HTMLTextAreaElement,
 	event: InputEvent,
 ): void {
-	if (event.defaultPrevented || event.data == null) {
+	const {inputType} = event;
+	if (
+		event.defaultPrevented ||
+		event.data == null ||
+		(inputType !== "insertText" && inputType !== "insertFromPaste")
+	) {
 		return;
 	}
-	if (getInputKind(input) !== "textControl") {
-		return;
-	}
-	if (event.inputType === "insertText") {
-		event.preventDefault();
-		insertTextControlText(input, event.data, "insertText");
-		return;
-	}
-	if (event.inputType !== "insertFromPaste") {
-		return;
+	let text = event.data;
+	if (implementsInterface(textControl, HTMLInputElement)) {
+		if (getInputKind(textControl) !== "textControl") {
+			return;
+		}
+		text = text.replace(/[\r\n]+/g, "");
 	}
 	event.preventDefault();
-	insertTextControlText(
-		input,
-		event.data.replace(/[\r\n]+/g, ""),
-		"insertFromPaste",
-	);
+	if (text === "") {
+		return;
+	}
+	const result = printableTextControlEdit(textControl, text);
+	// In a number input the result must be a prefix of a valid floating-point
+	// number, or the whole insertion is rejected, as a browser rejects a second
+	// decimal point. Deletions are never blocked, so text that a deletion makes
+	// invalid can always be cleared.
+	if (textControl.type === "number" && !isFloatPrefix(result.value)) {
+		return;
+	}
+	applyTextControlEdit(textControl, result, {
+		inputType,
+		data: text,
+		asked: true,
+	});
 }
 
 function handleInputKeydown(
@@ -15070,31 +15024,6 @@ function handleInputKeydown(
 	}
 }
 
-// Inserts typed text. In a number input, the result must be a prefix of a
-// valid floating-point number, or the whole insertion is rejected, as a
-// browser rejects a second decimal point. Deletions are never blocked, so
-// text that a deletion makes invalid can always be cleared.
-function insertTextControlText(
-	textControl: HTMLInputElement,
-	text: string,
-	inputType: string,
-): void {
-	if (!text) {
-		return;
-	}
-	const value = _(textControl).uaValue;
-	const {start, end} = getSelectionRecord(textControl)!;
-	const next = value.slice(0, start) + text + value.slice(end);
-	if (textControl.type === "number" && !isFloatPrefix(next)) {
-		return;
-	}
-	applyTextControlEdit(
-		textControl,
-		createCollapsedEdit(next, start + text.length),
-		{inputType, data: text, asked: true},
-	);
-}
-
 function setCheckedness(input: HTMLInputElement, checked: boolean): void {
 	_(input).extra.checked = checked;
 	if (input.type !== "radio") {
@@ -15110,15 +15039,6 @@ function setCheckedness(input: HTMLInputElement, checked: boolean): void {
 	// The states of every button in a group depend on which one is checked.
 	for (const member of group) {
 		syncUAShadowTree(member);
-	}
-}
-
-function requireSelectable(input: HTMLInputElement): void {
-	if (!SELECTABLE_INPUT_TYPES.has(input.type)) {
-		throw domError(
-			"InvalidStateError",
-			`An input of type ${input.type} has no text selection`,
-		);
 	}
 }
 
@@ -15157,7 +15077,7 @@ function getInputButtonLabel(input: HTMLInputElement): string {
 function buildInputWidget(input: HTMLInputElement): void {
 	const attached = getAttachedDocument(input)!;
 	const inputSlots = _(input);
-	let root = inputSlots.extra.root;
+	let root = inputSlots.shadowRoot as globalThis.ShadowRoot | null;
 	const attachedSlots = _(attached);
 	if (root === null) {
 		root = buildUAShadowTree(input, attached);
@@ -15169,7 +15089,6 @@ function buildInputWidget(input: HTMLInputElement): void {
 		}
 		attachedSlots.extra.layout.invalidate();
 	}
-	inputSlots.extra.root = root;
 	inputSlots.extra.kind = getInputKind(input);
 
 	inputSlots.extra.sliderFill = null;
@@ -15218,7 +15137,7 @@ function getDecimalPlaces(text: string | null | undefined): number {
 }
 
 function stepInput(input: HTMLInputElement, steps: number): void {
-	if (input.type !== "number" && input.type !== "range") {
+	if (STEP_RULES[input.type] === undefined) {
 		throw domError("InvalidStateError", "This input type does not step");
 	}
 	if (getStep(input) === null) {
@@ -15236,22 +15155,22 @@ function stepInput(input: HTMLInputElement, steps: number): void {
 	}
 }
 
-// Returns the value `steps` grid points away, clamped to [min, max]. Grid
-// points are `step` apart, starting from `min` (or zero if there is no min).
-// A value between grid points moves to the nearest one in the direction of
-// travel. An out-of-range value moves to the nearest bound in either
-// direction, as a browser's up/down buttons do. Returns null if the value
-// would not change, so the caller can leave the text control untouched.
+// Returns the value `steps` grid points away, clamped to [min, max]. A value
+// between grid points moves to the nearest one in the direction of travel. An
+// out-of-range value moves to the nearest bound in either direction, as a
+// browser's up/down buttons do. Returns null if the value would not change, so
+// the caller can leave the text control untouched.
 function getSteppedValue(
 	input: HTMLInputElement,
 	steps: number,
 ): string | null {
-	const spacing = getStep(input) ?? 1;
-	const min = parseFloatingPoint(getAttributeValue(input, "min")?.trim() ?? "");
-	const max = parseFloatingPoint(getAttributeValue(input, "max")?.trim() ?? "");
-	const inputSlots = _(input);
-	const current = parseFloatingPoint(inputSlots.uaValue) ?? 0;
-	const base = min ?? 0;
+	const type = input.type;
+	const spacing = (getStep(input) ?? 1) * STEP_RULES[type].scale;
+	const min = getNumberAttribute(input, "min");
+	const max = getNumberAttribute(input, "max");
+	const {uaValue} = _(input);
+	const current = getInputValueNumber(type, uaValue) ?? 0;
+	const base = getStepBase(input);
 
 	// The offset in grid units, rounded so that floating-point error doesn't
 	// put a value on the grid slightly off it.
@@ -15272,9 +15191,28 @@ function getSteppedValue(
 	const places = Math.max(
 		getDecimalPlaces(getAttributeValue(input, "step")),
 		getDecimalPlaces(getAttributeValue(input, "min")),
-		getDecimalPlaces(inputSlots.uaValue),
+		getDecimalPlaces(getAttributeValue(input, "value")),
+		getDecimalPlaces(uaValue),
 	);
-	return String(Number(next.toFixed(Math.min(places, 20))));
+	return formatInputNumber(type, Number(next.toFixed(Math.min(places, 20))));
+}
+
+// An attribute read as the input's type reads a value.
+function getNumberAttribute(
+	input: HTMLInputElement,
+	name: string,
+): number | null {
+	return getInputValueNumber(
+		input.type,
+		getAttributeValue(input, name)?.trim() ?? "",
+	);
+}
+
+// The value that the input's steps are counted from.
+function getStepBase(input: HTMLInputElement): number {
+	return getNumberAttribute(input, "min") ??
+		getNumberAttribute(input, "value") ??
+		STEP_RULES[input.type].defaultBase;
 }
 
 // Applies the type's value sanitization algorithm. A value the type can't
@@ -15298,17 +15236,15 @@ function sanitizeInputValue(input: HTMLInputElement, value: string): string {
 			}
 			return trimASCIIWhitespace(stripped);
 		case "date":
-			return VALID_DATE.test(value) ? value : "";
 		case "month":
-			return VALID_MONTH.test(value) ? value : "";
 		case "week":
-			return VALID_WEEK.test(value) ? value : "";
 		case "time":
-			return VALID_TIME.test(value) ? value : "";
+			return getInputValueNumber(input.type, value) === null ? "" : value;
 		case "datetime-local":
-			return VALID_DATETIME_LOCAL.test(value)
-				? value.replace(" ", "T").replace(/(:[0-9]{2})\.?0*$/, "$1")
-				: "";
+			return formatInputNumber(
+				input.type,
+				getInputValueNumber(input.type, value) ?? NaN,
+			);
 		case "number":
 			return parseFloatingPoint(value) === null ? "" : value;
 		case "range":
@@ -15324,14 +15260,14 @@ function sanitizeInputValue(input: HTMLInputElement, value: string): string {
 
 // Returns the range's bounds. If max is less than min, both are min.
 function getRangeBounds(input: HTMLInputElement): {min: number; max: number} {
-	const min = parseFloatingPoint(getAttributeValue(input, "min") ?? "") ?? 0;
-	const max = parseFloatingPoint(getAttributeValue(input, "max") ?? "") ?? 100;
+	const min = getNumberAttribute(input, "min") ?? 0;
+	const max = getNumberAttribute(input, "max") ?? 100;
 	return {min, max: Math.max(min, max)};
 }
 
 function clampRangeValue(input: HTMLInputElement, value: string): number {
-	const min = parseFloatingPoint(getAttributeValue(input, "min") ?? "") ?? 0;
-	const max = parseFloatingPoint(getAttributeValue(input, "max") ?? "") ?? 100;
+	const min = getNumberAttribute(input, "min") ?? 0;
+	const max = getNumberAttribute(input, "max") ?? 100;
 	const number = parseFloatingPoint(value);
 	const middle = max < min ? min : min + (max - min) / 2;
 	if (number === null) {
@@ -16108,12 +16044,11 @@ function ensureGauge(
 	slots: Slots<HTMLMeterElement> | Slots<HTMLProgressElement>,
 ): void {
 	const element: Element = getOwner(slots as Slots<HTMLMeterElement>);
-	if (!slots.extra.upgraded) {
+	if (slots.extra.bar === null) {
 		const attached = getAttachedDocument(element);
 		if (attached === undefined) {
 			return;
 		}
-		slots.extra.upgraded = true;
 		slots.extra.bar = buildGaugeRoot(element, attached);
 	}
 	syncUAShadowTree(element);
@@ -16151,7 +16086,6 @@ function setGaugeFill(
 // computed from the low/high/optimum ranges, which the UA sheet uses to
 // color the bar.
 interface HTMLMeterElementExtra extends NodeExtra {
-	upgraded: boolean;
 	bar: globalThis.HTMLElement | null;
 }
 
@@ -16169,7 +16103,6 @@ export class HTMLMeterElement extends HTMLElement {
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
 		const slots = _(this);
-		slots.extra.upgraded = false;
 		slots.extra.bar = null;
 	}
 
@@ -16250,10 +16183,10 @@ defineSteps(HTMLMeterElement, {
 
 	syncUAShadowTree(): void {
 		const slots = this;
-		if (!slots.extra.upgraded) {
+		const {bar} = slots.extra;
+		if (bar === null) {
 			return;
 		}
-		const bar = slots.extra.bar!;
 		const min = getOwner(this).min;
 		const span = getOwner(this).max - min;
 		setGaugeFill(bar, span > 0 ? (getOwner(this).value - min) / span : 0);
@@ -16743,7 +16676,6 @@ export class HTMLPreElement extends HTMLElement {
 // with no value attribute is indeterminate, which is shown as an empty bar
 // because there is no animation.
 interface HTMLProgressElementExtra extends NodeExtra {
-	upgraded: boolean;
 	bar: globalThis.HTMLElement | null;
 }
 
@@ -16761,7 +16693,6 @@ export class HTMLProgressElement extends HTMLElement {
 	constructor(...args: ConstructorParameters<typeof HTMLElement>) {
 		super(...args);
 		const slots = _(this);
-		slots.extra.upgraded = false;
 		slots.extra.bar = null;
 	}
 
@@ -16802,11 +16733,12 @@ defineSteps(HTMLProgressElement, {
 
 	syncUAShadowTree(): void {
 		const slots = this;
-		if (!slots.extra.upgraded) {
+		const {bar} = slots.extra;
+		if (bar === null) {
 			return;
 		}
 		const position = getOwner(this).position;
-		setGaugeFill(slots.extra.bar!, position < 0 ? null : position);
+		setGaugeFill(bar, position < 0 ? null : position);
 	},
 });
 
@@ -16863,7 +16795,6 @@ export class HTMLScriptElement extends HTMLElement {
 export interface HTMLSelectElementExtra extends NodeExtra {
 	options: HTMLOptionsCollection | null;
 	selectedOptions: HTMLCollectionOf<HTMLOptionElement> | null;
-	upgraded: boolean;
 	valueText: globalThis.Text | null;
 	picker: globalThis.HTMLElement | null;
 	// The highlighted option's index while the picker is open, or null when it
@@ -16884,8 +16815,6 @@ export interface HTMLSelectElementExtra extends NodeExtra {
 
 export interface HTMLSelectElementSlots extends HTMLElementSlots {
 	extra: HTMLSelectElementExtra;
-	uaValueText: globalThis.Text | null;
-	uaSelection(): {start: number; end: number; direction: string};
 	resetControl(): void;
 	ensureUAShadowTree(): void;
 	syncUAShadowTree(): void;
@@ -16915,7 +16844,6 @@ export class HTMLSelectElement extends HTMLElement {
 		const slots = _(this);
 		slots.extra.options = null;
 		slots.extra.selectedOptions = null;
-		slots.extra.upgraded = false;
 		slots.extra.valueText = null;
 		slots.extra.picker = null;
 		slots.extra.pickerHighlight = null;
@@ -17055,16 +16983,6 @@ export class HTMLSelectElement extends HTMLElement {
 }
 
 defineSteps(HTMLSelectElement, {
-	get uaValueText(): globalThis.Text | null {
-		return (this as unknown as Slots<HTMLSelectElement>).extra.valueText;
-	},
-
-	// A select's selection is always collapsed at the start of its label, so
-	// that caret placement can treat a select like a text control.
-	uaSelection(): {start: number; end: number; direction: string} {
-		return {start: 0, end: 0, direction: "none"};
-	},
-
 	resetControl(): void {
 		for (const option of getOptions(getOwner(this))) {
 			_(option).selectedness = hasAttributeByName(option, "selected");
@@ -17076,7 +16994,7 @@ defineSteps(HTMLSelectElement, {
 
 	ensureUAShadowTree(): void {
 		const slots = this;
-		if (slots.extra.upgraded) {
+		if (slots.shadowRoot !== null) {
 			// The document's observer stopped watching the select when it was
 			// removed.
 			if (!isWatchedByDocument(getOwner(this), slots.document)) {
@@ -17089,7 +17007,6 @@ defineSteps(HTMLSelectElement, {
 		if (attached === undefined) {
 			return;
 		}
-		slots.extra.upgraded = true;
 		const document = getUADocument(getOwner(this));
 		// The tree: the selected option's label (part=value), the down
 		// triangle indicator (part=indicator), and the picker popover
@@ -17123,7 +17040,7 @@ defineSteps(HTMLSelectElement, {
 	syncUAShadowTree(): void {
 		const slots = this;
 		const picker = slots.extra.picker;
-		if (!slots.extra.upgraded || picker === null) {
+		if (picker === null) {
 			return;
 		}
 		const attached = getAttachedDocument(getOwner(this))!;
@@ -18243,15 +18160,7 @@ declareExtraSlots(HTMLTableSectionElement);
 // like any document text, a placeholder part, and a trailing line break. The
 // tree is derived from the value, and the editing keys are the control's
 // default action.
-export interface HTMLTextAreaElementExtra extends NodeExtra {
-	value: string;
-	dirty: boolean;
-	selectionStart: number;
-	selectionEnd: number;
-	selectionDirection: SelectionDirection;
-	upgraded: boolean;
-	valueText: globalThis.Text | null;
-	placeholderText: globalThis.Text | null;
+export interface HTMLTextAreaElementExtra extends TextControlExtra {
 	placeholderSpan: globalThis.HTMLElement | null;
 	goalColumn: number | null;
 	// A typed character arrives as insertText. A paste keeps its newlines.
@@ -18263,17 +18172,8 @@ export interface HTMLTextAreaElementExtra extends NodeExtra {
 	onKeydown: (textarea: HTMLTextAreaElement, event: KeyboardEvent) => void;
 }
 
-export interface HTMLTextAreaElementSlots extends HTMLElementSlots {
+export interface HTMLTextAreaElementSlots extends TextControlSlots {
 	extra: HTMLTextAreaElementExtra;
-	uaValue: string;
-	uaValueText: globalThis.Text | null;
-	setUAValue(value: string): void;
-	uaSelection(): {start: number; end: number; direction: string};
-	setUASelection(start: number, end: number, direction?: string): void;
-	resetControl(): void;
-	uaSelectionRange(): globalThis.Range | null;
-	ensureUAShadowTree(): void;
-	syncUAShadowTree(): void;
 }
 
 export interface HTMLTextAreaElement {
@@ -18287,6 +18187,12 @@ export class HTMLTextAreaElement extends HTMLElement {
 	declare checkValidity: ConstraintValidation["checkValidity"];
 	declare reportValidity: ConstraintValidation["reportValidity"];
 	declare setCustomValidity: ConstraintValidation["setCustomValidity"];
+	declare selectionStart: globalThis.HTMLTextAreaElement["selectionStart"];
+	declare selectionEnd: globalThis.HTMLTextAreaElement["selectionEnd"];
+	declare selectionDirection: globalThis.HTMLTextAreaElement["selectionDirection"];
+	declare select: globalThis.HTMLTextAreaElement["select"];
+	declare setSelectionRange: globalThis.HTMLTextAreaElement["setSelectionRange"];
+	declare setRangeText: globalThis.HTMLTextAreaElement["setRangeText"];
 	declare cols: globalThis.HTMLTextAreaElement["cols"];
 	declare rows: globalThis.HTMLTextAreaElement["rows"];
 	declare autocomplete: globalThis.HTMLTextAreaElement["autocomplete"];
@@ -18303,16 +18209,15 @@ export class HTMLTextAreaElement extends HTMLElement {
 		super(...args);
 		const slots = _(this);
 		slots.extra.value = "";
-		slots.extra.dirty = false;
+		slots.extra.dirtyValue = false;
 		slots.extra.selectionStart = 0;
 		slots.extra.selectionEnd = 0;
 		slots.extra.selectionDirection = "none";
-		slots.extra.upgraded = false;
 		slots.extra.valueText = null;
 		slots.extra.placeholderText = null;
 		slots.extra.placeholderSpan = null;
 		slots.extra.goalColumn = null;
-		slots.extra.onBeforeInput = handleTextAreaBeforeInput;
+		slots.extra.onBeforeInput = handleTextControlBeforeInput;
 		slots.extra.onKeydown = handleTextAreaKeydown;
 	}
 
@@ -18342,117 +18247,24 @@ export class HTMLTextAreaElement extends HTMLElement {
 
 	set value(value: string) {
 		_(this).editedSinceChange = false;
-		const slots = _(this);
-		const previous = slots.uaValue;
-		slots.extra.value = normalizeNewlines(value === null ? "" : String(value));
-		slots.extra.dirty = true;
-		if (previous !== slots.extra.value) {
-			slots.extra.selectionStart = slots.extra.value.length;
-			slots.extra.selectionEnd = slots.extra.value.length;
-			slots.extra.selectionDirection = "none";
-		}
+		writeTextControlValue(
+			this,
+			normalizeNewlines(value === null ? "" : String(value)),
+		);
 		syncUAShadowTree(this);
 	}
 
 	get textLength(): number {
 		return this.value.length;
 	}
-
-	get selectionStart(): number {
-		return _(this).extra.selectionStart;
-	}
-
-	set selectionStart(value: number) {
-		const start = toUnsignedLong(value);
-		const slots = _(this);
-		this.setSelectionRange(
-			start,
-			Math.max(start, slots.extra.selectionEnd),
-			slots.extra.selectionDirection,
-		);
-	}
-
-	get selectionEnd(): number {
-		return _(this).extra.selectionEnd;
-	}
-
-	set selectionEnd(value: number) {
-		const slots = _(this);
-		this.setSelectionRange(
-			slots.extra.selectionStart,
-			toUnsignedLong(value),
-			slots.extra.selectionDirection,
-		);
-	}
-
-	get selectionDirection(): SelectionDirection {
-		return _(this).extra.selectionDirection;
-	}
-
-	set selectionDirection(value: SelectionDirection) {
-		const slots = _(this);
-		this.setSelectionRange(
-			slots.extra.selectionStart,
-			slots.extra.selectionEnd,
-			String(value) as SelectionDirection,
-		);
-	}
-
-	select(): void {
-		this.setSelectionRange(0, this.value.length, "none");
-	}
-
-	setSelectionRange(
-		start: number | null,
-		end: number | null,
-		direction?: SelectionDirection,
-	): void {
-		_(this).setUASelection!(start ?? 0, end ?? 0, direction);
-	}
-
-	setRangeText(replacement: string): void;
-	setRangeText(
-		replacement: string,
-		start: number,
-		end: number,
-		selectionMode?: globalThis.SelectionMode,
-	): void;
-	setRangeText(
-		replacement: string,
-		start?: number,
-		end?: number,
-		selectMode?: globalThis.SelectionMode,
-	): void {
-		const slots = _(this);
-		const result = replaceTextRange(
-			this.value,
-			String(replacement),
-			start === undefined ? slots.extra.selectionStart : toUnsignedLong(start),
-			end === undefined ? slots.extra.selectionEnd : toUnsignedLong(end),
-			selectMode === undefined ? "preserve" : String(selectMode),
-			slots.extra.selectionStart,
-			slots.extra.selectionEnd,
-		);
-		slots.extra.value = result.value;
-		slots.extra.dirty = true;
-		slots.extra.selectionStart = result.start;
-		slots.extra.selectionEnd = result.end;
-		slots.extra.selectionDirection = "none";
-		syncUAShadowTree(this);
-		scheduleTextSelectionChange(this);
-	}
 }
 
 defineSteps(HTMLTextAreaElement, {
 	get uaValue(): string {
 		const slots = this as unknown as Slots<HTMLTextAreaElement>;
-		return slots.extra.dirty
+		return slots.extra.dirtyValue
 			? slots.extra.value
 			: normalizeNewlines(getChildText(getOwner(slots) as Element));
-	},
-
-	get uaValueText(): globalThis.Text | null {
-		return (this as unknown as Slots<HTMLTextAreaElement>).extra.valueText;
 	},
 
 	// Applies a user edit: sets the raw value and the dirty value flag. The
@@ -18460,34 +18272,8 @@ defineSteps(HTMLTextAreaElement, {
 	setUAValue(value: string): void {
 		const slots = this;
 		slots.extra.value = normalizeNewlines(value);
-		slots.extra.dirty = true;
+		slots.extra.dirtyValue = true;
 		syncUAShadowTree(getOwner(this));
-	},
-
-	// A textarea always supports selection, so no type check is needed.
-	uaSelection(): {start: number; end: number; direction: string} {
-		const slots = this;
-		return {
-			start: slots.extra.selectionStart,
-			end: slots.extra.selectionEnd,
-			direction: slots.extra.selectionDirection,
-		};
-	},
-
-	setUASelection(start: number, end: number, direction?: string): void {
-		const slots = this;
-		setTextSelection(
-			getOwner(this),
-			toUnsignedLong(start),
-			toUnsignedLong(end),
-			direction,
-			slots.uaValue.length,
-			(selection) => {
-				slots.extra.selectionStart = selection[0];
-				slots.extra.selectionEnd = selection[1];
-				slots.extra.selectionDirection = selection[2];
-			},
-		);
 	},
 
 	cloningSteps(copy: Node): void {
@@ -18495,25 +18281,19 @@ defineSteps(HTMLTextAreaElement, {
 		const slots = this;
 		const cloneSlots = _(clone);
 		cloneSlots.extra.value = slots.extra.value;
-		cloneSlots.extra.dirty = slots.extra.dirty;
+		cloneSlots.extra.dirtyValue = slots.extra.dirtyValue;
 	},
 
 	resetControl(): void {
 		const slots = this;
 		slots.extra.value = "";
-		slots.extra.dirty = false;
+		slots.extra.dirtyValue = false;
 		syncUAShadowTree(getOwner(this));
-	},
-
-	uaSelectionRange(
-
-	): globalThis.Range | null {
-		return getTextSelectionRange(getOwner(this), this.extra.valueText);
 	},
 
 	ensureUAShadowTree(): void {
 		const slots = this;
-		if (slots.extra.upgraded) {
+		if (slots.shadowRoot !== null) {
 			syncUAShadowTree(getOwner(this));
 			return;
 		}
@@ -18521,7 +18301,6 @@ defineSteps(HTMLTextAreaElement, {
 		if (attached === undefined) {
 			return;
 		}
-		slots.extra.upgraded = true;
 		const document = getUADocument(getOwner(this));
 		const root = buildUAShadowTree(getOwner(this), attached);
 		slots.extra.valueText =
@@ -18544,7 +18323,7 @@ defineSteps(HTMLTextAreaElement, {
 	// need no special case for it.
 	syncUAShadowTree(): void {
 		const slots = this;
-		if (!slots.extra.upgraded) {
+		if (slots.extra.placeholderText === null) {
 			return;
 		}
 		const attached = getAttachedDocument(getOwner(this))!;
@@ -18575,31 +18354,9 @@ defineSteps(HTMLTextAreaElement, {
 });
 
 installMembers(HTMLTextAreaElement.prototype, ConstraintValidation);
+installMembers(HTMLTextAreaElement.prototype, TextControlSelection);
 
-declareExtraFlags(HTMLTextAreaElement, ["dirty", "upgraded"]);
-
-function handleTextAreaBeforeInput(
-	textarea: HTMLTextAreaElement,
-	event: InputEvent,
-): void {
-	if (event.defaultPrevented || event.data == null) {
-		return;
-	}
-	if (event.inputType === "insertText") {
-		event.preventDefault();
-		applyTextControlEdit(
-			textarea,
-			printableTextControlEdit(textarea, event.data),
-			{inputType: "insertText", data: event.data, asked: true},
-		);
-		return;
-	}
-	if (event.inputType !== "insertFromPaste") {
-		return;
-	}
-	event.preventDefault();
-	insertPaste(textarea, event.data);
-}
+declareExtraFlags(HTMLTextAreaElement, ["dirtyValue"]);
 
 function handleTextAreaKeydown(
 	textarea: HTMLTextAreaElement,
@@ -18611,15 +18368,7 @@ function handleTextAreaKeydown(
 	if (event.defaultPrevented) {
 		return;
 	}
-	if (!slots.extra.upgraded) {
-		return;
-	}
 	const {key, shiftKey, ctrlKey, altKey} = event;
-	// The goal column is kept only across consecutive vertical moves.
-	if (key !== "ArrowUp" && key !== "ArrowDown") {
-		slots.extra.goalColumn = null;
-	}
-
 	const value = slots.uaValue;
 	const {start, end, direction} = getSelectionRecord(textarea)!;
 	const backward = direction === "backward";
@@ -18627,6 +18376,7 @@ function handleTextAreaKeydown(
 	const anchor = backward ? end : start;
 
 	let result: TextControlEditResult | null;
+	let goalColumn: number | null = null;
 	if (key === "Enter" || (ctrlKey && key === "j")) {
 		// Insert a newline, replacing the selection. A terminal sends a line feed
 		// for Ctrl+J, so that chord still works in a text control where the
@@ -18636,11 +18386,12 @@ function handleTextAreaKeydown(
 		result = {value: next, start: pos, end: pos, direction: "none"};
 	} else if (key === "ArrowUp" || key === "ArrowDown") {
 		_(getAttachedDocument(textarea)!).extra.layout.performLayout();
-		const target = getVerticalTarget(
+		const {target, column} = getVerticalTarget(
 			textarea,
 			caret,
 			key === "ArrowDown" ? 1 : -1,
 		);
+		goalColumn = column;
 		result = moveTextControlSelection(value, anchor, target, shiftKey);
 	} else {
 		result = applySharedTextControlEdit(
@@ -18656,66 +18407,50 @@ function handleTextAreaKeydown(
 			inputType: getKeyInputType(key, ctrlKey, altKey),
 		});
 	}
+	// Moving the caret clears the goal column, which lasts only across
+	// consecutive vertical moves.
+	slots.extra.goalColumn = goalColumn;
 }
 
-// Inserts pasted text as a single edit.
-function insertPaste(
-	textControl: HTMLInputElement | HTMLTextAreaElement,
-	text: string,
-): void {
-	if (!text) {
-		return;
-	}
-	applyTextControlEdit(
-		textControl,
-		printableTextControlEdit(textControl, text),
-		{inputType: "insertFromPaste", data: text, asked: true},
-	);
-}
-
-// Keeps the column (in cells) where the target line allows. Soft wraps
-// count as lines, as in a browser. Moving up from the first line
-// collapses to 0, and moving down from the last line collapses to the
-// end.
+// Returns the offset one visual line up or down, soft wraps included, and the
+// column in cells the move aims for. Consecutive moves aim for the column the
+// first one started at, even across shorter lines. This is the browser's goal
+// column. Moving up from the first line goes to the start, and moving down from
+// the last goes to the end.
 function getVerticalTarget(
 	textarea: HTMLTextAreaElement,
 	caret: number,
 	direction: 1 | -1,
-): number {
+): {target: number; column: number | null} {
 	const {layout} = _(getAttachedDocument(textarea)!).extra;
 	const visual = getTextareaVisualLines(textarea, layout);
+	const {goalColumn} = _(textarea).extra;
 	if (!visual) {
-		return caret;
+		return {target: caret, column: goalColumn};
 	}
-	const lineIndex = getTextareaLine(visual.lines, caret);
-	const targetIndex = lineIndex + direction;
-	if (targetIndex < 0) {
-		return 0;
+	const {value, lines} = visual;
+	const lineIndex = getTextareaLine(lines, caret);
+	const line = lines[lineIndex + direction];
+	if (line === undefined) {
+		return {target: direction < 0 ? 0 : value.length, column: goalColumn};
 	}
-	if (targetIndex >= visual.lines.length) {
-		return visual.value.length;
-	}
-	const line = visual.lines[lineIndex];
-	const lineText = visual.value.slice(line.startOffset, line.endOffset);
-	const currentColumn = layout.clusterWidths.measure(
-		lineText.slice(0, Math.max(0, caret - line.startOffset)),
-	);
-	// Consecutive vertical moves aim for the column the first one started at,
-	// even across shorter lines. This is the browser's goal column.
-	const textareaSlots = _(textarea);
-	const column = textareaSlots.extra.goalColumn ?? currentColumn;
-	textareaSlots.extra.goalColumn = column;
-	const target = visual.lines[targetIndex];
-	const targetText = visual.value.slice(target.startOffset, target.endOffset);
+	const column =
+		goalColumn ??
+		layout.clusterWidths.measure(
+			value.slice(lines[lineIndex].startOffset, caret),
+		);
+	const text = value.slice(line.startOffset, line.endOffset);
+	let index = 0;
 	let cells = 0;
-	for (let i = 0; i < targetText.length; i++) {
-		const charCells = layout.clusterWidths.measure(targetText[i]);
-		if (cells + charCells > column) {
-			return target.startOffset + i;
+	while (index < text.length) {
+		const next = getNextGraphemeBoundary(text, index);
+		cells += layout.clusterWidths.measure(text.slice(index, next));
+		if (cells > column) {
+			break;
 		}
-		cells += charCells;
+		index = next;
 	}
-	return target.endOffset;
+	return {target: line.startOffset + index, column};
 }
 
 // Converts line breaks to line feeds, as in a textarea's raw value.
@@ -20928,8 +20663,8 @@ function collectRangeValidity(
 	if (number === null) {
 		return;
 	}
-	const min = getInputValueNumber(type, getAttributeValue(input, "min") ?? "");
-	const max = getInputValueNumber(type, getAttributeValue(input, "max") ?? "");
+	const min = getNumberAttribute(input, "min");
+	const max = getNumberAttribute(input, "max");
 	flags.rangeUnderflow = min !== null && number < min;
 	flags.rangeOverflow = max !== null && number > max;
 	const spacing = getStep(input);
@@ -20937,10 +20672,7 @@ function collectRangeValidity(
 		return;
 	}
 	const step = spacing * rules.scale;
-	const base =
-		min ??
-		getInputValueNumber(type, getAttributeValue(input, "value") ?? "") ??
-		rules.defaultBase;
+	const base = getStepBase(input);
 	const quotient = (number - base) / step;
 	flags.stepMismatch =
 		Math.abs(quotient - Math.round(quotient)) >
@@ -20977,7 +20709,7 @@ function collectTextAreaValidity(
 ): void {
 	const value = textarea.value;
 	flags.valueMissing = hasAttributeByName(textarea, "required") && value === "";
-	if (_(textarea).extra.dirty) {
+	if (_(textarea).extra.dirtyValue) {
 		collectLengthValidity(textarea, value, flags);
 	}
 }
@@ -26684,7 +26416,7 @@ function getEnclosingBlock(node: Node): Element | null {
 		ancestor = ancestor.parentElement as Element | null
 	) {
 		const display = getComputedValue(ancestor, "display");
-		if (!display.startsWith("inline") && display !== "contents") {
+		if (!isInlineDisplay(display) && display !== "contents") {
 			return ancestor;
 		}
 	}
@@ -28409,9 +28141,8 @@ export function getRangeMatch(element: Element): "in" | "out" | null {
 	}
 	const limited =
 		type === "range" ||
-		getInputValueNumber(type, getAttributeValue(element, "min") ?? "") !==
-		null ||
-		getInputValueNumber(type, getAttributeValue(element, "max") ?? "") !== null;
+		getNumberAttribute(element, "min") !== null ||
+		getNumberAttribute(element, "max") !== null;
 	if (!limited) {
 		return null;
 	}
@@ -29405,8 +29136,8 @@ export function runControlDefaultAction(
 	event: globalThis.Event,
 ): void {
 	// Only a control has these slots.
-	const control = _(target as unknown as Element).extra as unknown as {
-		upgraded?: boolean;
+	const slots = _(target as unknown as Element);
+	const control = slots.extra as unknown as {
 		onKeydown?: (control: globalThis.Element, event: globalThis.Event) => void;
 		onBeforeInput?: (
 			control: globalThis.Element,
@@ -29417,14 +29148,14 @@ export function runControlDefaultAction(
 			event: globalThis.Event,
 		) => void;
 	} | null;
-	if (event.defaultPrevented || control?.upgraded !== true) {
+	if (event.defaultPrevented || slots.shadowRoot === null) {
 		return;
 	}
 	const handler = event.type === "keydown"
-		? control.onKeydown
+		? control?.onKeydown
 		: event.type === "beforeinput"
-			? control.onBeforeInput
-			: event.type === "mousedown" ? control.onMousedown : undefined;
+			? control?.onBeforeInput
+			: event.type === "mousedown" ? control?.onMousedown : undefined;
 	handler?.(target, event);
 }
 
@@ -29681,7 +29412,7 @@ function handleMutationRecords(
 				? record.target
 				: record.type === "characterData" ? record.target.parentNode : null;
 		if (implementsInterface(changed, HTMLTextAreaElement)) {
-			if (!_(changed).extra.dirty) {
+			if (!_(changed).extra.dirtyValue) {
 				syncUAShadowTree(changed);
 			}
 		}

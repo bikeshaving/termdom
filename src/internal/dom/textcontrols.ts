@@ -2,25 +2,44 @@
  * Caret movement and editing in inputs and textareas.
  */
 import type {
-	Element,
 	HTMLInputElement,
+	HTMLSelectElement,
 	HTMLTextAreaElement,
 	TextControlEditResult,
 } from "../dom.ts";
 import type {Layout} from "../layout.ts";
 import {_} from "../slots.ts";
 import {getNextGraphemeBoundary, getPreviousGraphemeBoundary} from "../text.ts";
-import {getAttachedDocument, isHTMLElementNamed} from "../tree.ts";
+import {
+	getAttachedDocument,
+	getHTMLLocalName,
+	isHTMLElementNamed,
+} from "../tree.ts";
 
 /**
- * A text control's selection record, without the type check authors get.
- * Per spec selectionStart is null on a number input, but the UA still needs
- * to draw a caret there. Returns null for a control with no selection.
+ * A control's selection, without the type check authors get. Per spec
+ * selectionStart is null on a number input, but the UA still needs to draw a
+ * caret there. A select's is at the start of its label. Returns null for any
+ * other element.
  */
 export function getSelectionRecord(
 	control: globalThis.Element,
 ): {start: number; end: number; direction: string} | null {
-	return _(control as Element).uaSelection?.() ?? null;
+	const name = getHTMLLocalName(control);
+	if (name === "select") {
+		return {start: 0, end: 0, direction: "none"};
+	}
+	if (name !== "input" && name !== "textarea") {
+		return null;
+	}
+	const {selectionStart, selectionEnd, selectionDirection} = _(
+		(control as HTMLInputElement | HTMLTextAreaElement),
+	).extra;
+	return {
+		start: selectionStart,
+		end: selectionEnd,
+		direction: selectionDirection,
+	};
 }
 
 /**
@@ -32,7 +51,13 @@ export function getSelectionRecord(
 export function getTextControlValueText(
 	textControl: globalThis.Element,
 ): globalThis.Text | null {
-	return _(textControl as Element).uaValueText ?? null;
+	const name = getHTMLLocalName(textControl);
+	return name === "input" || name === "textarea" || name === "select"
+		? _(
+			(textControl as
+				HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement),
+		).extra.valueText
+		: null;
 }
 
 // With Shift the selection extends from the fixed anchor, like the
