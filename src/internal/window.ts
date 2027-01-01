@@ -249,12 +249,29 @@ export function buildWindow(
 				return realm === null ? clone : rehomeClone(clone, realm);
 			},
 		});
-	// HTML's legacy factory: new Image(width, height) is an <img> in this
-	// window's document.
-	const Image = function Image(this: unknown, width?: number, height?: number) {
-		if (new.target === undefined) {
-			throw new TypeError("Image is a constructor");
+	// HTML's legacy factories: new Image(width, height) is an <img> in this
+	// window's document, and new Audio(src) an <audio> that preloads.
+	const defineFactory = (
+		name: "Image" | "Audio",
+		type: typeof HTMLImageElement | typeof HTMLAudioElement,
+		build: (...args: any[]) => Element,
+	): void => {
+		const factory = function (this: unknown, ...args: unknown[]) {
+			if (new.target === undefined) {
+				throw new TypeError(`${name} is a constructor`);
+			}
+			return build(...args);
+		};
+		Object.defineProperty(factory, "name", {value: name});
+		Object.defineProperty(factory, "prototype", {
+			value: realm?.prototypes.get(type) ?? type.prototype,
+		});
+		if (realm !== null) {
+			Object.setPrototypeOf(factory, realm.functionPrototype);
 		}
+		window[name] = factory;
+	};
+	defineFactory("Image", HTMLImageElement, (width?, height?) => {
 		const image = document.createElement("img");
 		if (width !== undefined) {
 			setAttributeByName(image, "width", String(toImageDimension(width)));
@@ -263,35 +280,15 @@ export function buildWindow(
 			setAttributeByName(image, "height", String(toImageDimension(height)));
 		}
 		return image;
-	} as unknown as typeof HTMLImageElement;
-	Object.defineProperty(Image, "prototype", {
-		value:
-			realm?.prototypes.get(HTMLImageElement) ?? HTMLImageElement.prototype,
 	});
-	if (realm !== null) {
-		Object.setPrototypeOf(Image, realm.functionPrototype);
-	}
-	window.Image = Image;
-	// And new Audio(src) is an <audio> that preloads.
-	const Audio = function Audio(this: unknown, src?: unknown) {
-		if (new.target === undefined) {
-			throw new TypeError("Audio is a constructor");
-		}
+	defineFactory("Audio", HTMLAudioElement, (src?) => {
 		const audio = document.createElement("audio");
 		setAttributeByName(audio, "preload", "auto");
 		if (src !== undefined) {
 			setAttributeByName(audio, "src", String(src));
 		}
 		return audio;
-	} as unknown as typeof HTMLAudioElement;
-	Object.defineProperty(Audio, "prototype", {
-		value:
-			realm?.prototypes.get(HTMLAudioElement) ?? HTMLAudioElement.prototype,
 	});
-	if (realm !== null) {
-		Object.setPrototypeOf(Audio, realm.functionPrototype);
-	}
-	window.Audio = Audio;
 	window.window = window;
 	window.self = window;
 	for (const name of Object.keys(window)) {

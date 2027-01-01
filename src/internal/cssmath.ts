@@ -179,7 +179,13 @@ function readLength(unit: string, context: LengthContext): number {
 
 /** Whether a unit in lowercase makes a dimension a `<length>`. */
 export function isLengthUnit(unit: string): boolean {
-	return RELATIVE_LENGTHS.has(unit) || FIXED_UNITS.get(unit)?.[1] === "px";
+	return RELATIVE_LENGTHS.has(unit) || getUnitPixels(unit) !== null;
+}
+
+/** The pixels in one absolute length unit in lowercase, or null for others. */
+export function getUnitPixels(unit: string): number | null {
+	const fixed = FIXED_UNITS.get(unit);
+	return fixed?.[1] === "px" ? fixed[0] : null;
 }
 
 export function isMathFunction(name: string): boolean {

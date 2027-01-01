@@ -688,7 +688,7 @@ function removeWithEmptiedAncestors(element: globalThis.Element): void {
 	}
 }
 
-/** The block that renders just before this one inside the host. */
+/** The block that renders just before or after this one inside the host. */
 function getNeighborBlock(
 	host: globalThis.HTMLElement,
 	block: globalThis.Element,
@@ -835,14 +835,13 @@ function deleteEditingContent(
 	}
 	if (getNodeType(neighbor) === TEXT_NODE) {
 		const data = neighbor as globalThis.Text;
-		return data.data.length > 0 &&
-			cutGrapheme(
-				host,
-				selection,
-				data,
-				forward ? 0 : data.data.length,
-				forward,
-			);
+		return cutGrapheme(
+			host,
+			selection,
+			data,
+			forward ? 0 : data.data.length,
+			forward,
+		);
 	}
 	const at = normalizeCaretPoint({
 		node: neighbor.parentNode!,
@@ -995,7 +994,7 @@ function getBlockContainer(
 }
 
 // The node a delete takes when there is no text left on the caret's own
-// side of its block.
+// side of its block. Empty text is passed over.
 function getAdjacentNode(
 	host: globalThis.HTMLElement,
 	point: EditingPoint,
@@ -1020,6 +1019,9 @@ function getAdjacentNode(
 			break;
 		}
 		found = child;
+	}
+	if (getNodeType(found) === TEXT_NODE && found.nodeValue === "") {
+		return getAdjacentNode(host, {node: found, offset: 0}, forward);
 	}
 	return found;
 }

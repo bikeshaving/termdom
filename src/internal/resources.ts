@@ -130,6 +130,15 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 // redirect to another origin does not carry along.
 const CREDENTIAL_HEADERS = ["authorization", "cookie", "proxy-authorization"];
 
+// The headers that describe a body, which go when a redirect drops it.
+const BODY_HEADERS = [
+	"content-encoding",
+	"content-language",
+	"content-length",
+	"content-location",
+	"content-type",
+];
+
 /**
  * Settle a load the document's markup asks for: checked against the
  * document's policies, offered to `target`'s "fetch" listeners, and sent
@@ -147,6 +156,8 @@ export async function answerRequest(
 	policy.signal.throwIfAborted();
 	const destination = request.destination;
 	checkRequest(document, request, new URL(request.url), 0, context, policy);
+	// Sending a request uses up its body, which a redirect may send again.
+	const unsent = request.body === null ? null : request.clone();
 	// A listener's own fetch, made as it answers or of the request it was
 	// given, goes to the network, as a Service Worker's does, instead of
 	// back to the listener.
@@ -179,6 +190,8 @@ export async function answerRequest(
 	}
 	let current = new URL(response.url || request.url);
 	const headers = new Headers(request.headers);
+	let {method} = request;
+	let body: ArrayBuffer | null = null;
 	for (let redirects = 1; isRedirect(response); redirects++) {
 		await response.body?.cancel().catch(() => {});
 		if (request.redirect !== "follow") {
@@ -198,7 +211,25 @@ export async function answerRequest(
 				headers.delete(name);
 			}
 		}
+		if (
+			response.status === 303
+				? method !== "GET" && method !== "HEAD"
+				: method === "POST" &&
+				(response.status === 301 || response.status === 302)
+		) {
+			method = "GET";
+			for (const name of BODY_HEADERS) {
+				headers.delete(name);
+			}
+		}
+		if (unsent !== null && method === request.method) {
+			body ??= await unsent.arrayBuffer();
+		} else {
+			body = null;
+		}
 		const next = new Request(current, {
+			method,
+			body,
 			headers,
 			signal: request.signal,
 			redirect: "manual",
@@ -249,22 +280,41 @@ function checkRequest(
 	if (blocked === null) {
 		return;
 	}
-	const at = context.initiator?.isConnected ? context.initiator : document;
 	// The URL the document asked for, never where it was redirected
 	// (CSP3 §2.4.2), and only as much of it as a report may carry.
-	policy.violate(at, {
+	const blockedURI = stripURLForReport(new URL(request.url));
+	reportViolation(
+		policy,
+		document,
+		context.initiator,
+		blockedURI,
+		blocked.directive,
+		blocked.policy,
+	);
+	throw new TypeError(
+		`The Content Security Policy directive "${blocked.directive}" ` +
+		`blocked ${blockedURI}`,
+	);
+}
+
+// Reports at the element, or at the document for one that is not in it.
+function reportViolation(
+	policy: RequestPolicy,
+	document: Document,
+	element: Element | null,
+	blockedURI: string,
+	directive: string,
+	stated: ContentSecurityPolicy,
+): void {
+	policy.violate(element?.isConnected ? element : document, {
 		documentURI: stripURLForReport(new URL(document.URL)),
-		blockedURI: stripURLForReport(new URL(request.url)),
-		effectiveDirective: blocked.directive,
-		originalPolicy: blocked.policy.text,
+		blockedURI,
+		effectiveDirective: directive,
+		originalPolicy: stated.text,
 		disposition: "enforce",
 		bubbles: true,
 		composed: true,
 	});
-	throw new TypeError(
-		`The Content Security Policy directive "${blocked.directive}" ` +
-		`blocked ${stripURLForReport(new URL(request.url))}`,
-	);
 }
 
 // An inline event handler runs only where the directive that governs it
@@ -275,6 +325,16 @@ const INLINE_HANDLER_DIRECTIVES = [
 	"script-src",
 	"default-src",
 ];
+
+function getInlineHandlerSources(
+	policy: ContentSecurityPolicy,
+): string[] | undefined {
+	const directive = INLINE_HANDLER_DIRECTIVES.find((name) =>
+		policy.directives.has(name),
+	);
+	return directive === undefined ? undefined : policy.directives.get(directive);
+}
+
 const NONCE_OR_HASH = /^'(?:nonce|sha256|sha384|sha512)-/i;
 
 export function checkInlineHandler(
@@ -283,28 +343,22 @@ export function checkInlineHandler(
 	policy: RequestPolicy,
 ): boolean {
 	for (const stated of [...policy.policies, ...getDocumentPolicies(document)]) {
-		const directive = INLINE_HANDLER_DIRECTIVES.find((name) =>
-			stated.directives.has(name),
-		);
-		if (directive === undefined) {
-			continue;
-		}
-		const sources = stated.directives.get(directive)!;
+		const sources = getInlineHandlerSources(stated);
 		if (
-			sources.some((source) => source.toLowerCase() === "'unsafe-inline'") &&
-			!sources.some((source) => NONCE_OR_HASH.test(source))
+			sources === undefined ||
+			(sources.some((source) => source.toLowerCase() === "'unsafe-inline'") &&
+				!sources.some((source) => NONCE_OR_HASH.test(source)))
 		) {
 			continue;
 		}
-		policy.violate(element.isConnected ? element : document, {
-			documentURI: stripURLForReport(new URL(document.URL)),
-			blockedURI: "inline",
-			effectiveDirective: "script-src-attr",
-			originalPolicy: stated.text,
-			disposition: "enforce",
-			bubbles: true,
-			composed: true,
-		});
+		reportViolation(
+			policy,
+			document,
+			element,
+			"inline",
+			"script-src-attr",
+			stated,
+		);
 		return false;
 	}
 	return true;
@@ -336,15 +390,7 @@ export function checkPlugin(
 		if (violations === "silent") {
 			return false;
 		}
-		policy.violate(element.isConnected ? element : document, {
-			documentURI: stripURLForReport(new URL(document.URL)),
-			blockedURI: "",
-			effectiveDirective: "object-src",
-			originalPolicy: stated.text,
-			disposition: "enforce",
-			bubbles: true,
-			composed: true,
-		});
+		reportViolation(policy, document, element, "", "object-src", stated);
 		return false;
 	}
 	return true;
@@ -501,19 +547,14 @@ export function parseContentSecurityPolicies(
 }
 
 /**
- * Whether a policy lets no script run at all: its script-src, or its
- * default-src without one, is 'none'.
+ * Whether a policy lets no script run at all: the directive that governs
+ * inline handlers matches nothing, being 'none' or empty.
  */
 export function forbidsScripts(policies: ContentSecurityPolicy[]): boolean {
-	return policies.some((policy) => {
-		const sources =
-			policy.directives.get("script-src-attr") ??
-			policy.directives.get("script-src") ??
-			policy.directives.get("default-src");
-		return sources !== undefined &&
-			sources.length === 1 &&
-			sources[0].toLowerCase() === "'none'";
-	});
+	return policies.some((policy) =>
+		getInlineHandlerSources(policy)?.every((source) =>
+			source.toLowerCase() === "'none'"),
+	);
 }
 
 /** One serialized policy, as a meta tag carries it (CSP3 §2.2.1). */

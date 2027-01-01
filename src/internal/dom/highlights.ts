@@ -1,6 +1,7 @@
 /**
  * The CSS custom highlight API.
  */
+import {MAX_RESTYLED} from "../cssom.ts";
 import {
 	AbstractRange,
 	type Document,
@@ -385,7 +386,7 @@ function damageHighlightedText(
 		// The same cap as for restyles, past which the whole frame is repainted.
 		if (
 			element === null ||
-			(restyled.get(element) !== null && restyled.size >= 256)
+			(restyled.get(element) !== null && restyled.size >= MAX_RESTYLED)
 		) {
 			bounded = false;
 			return false;

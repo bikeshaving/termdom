@@ -44,16 +44,16 @@ export function moveTextControlSelection(
 	target: number,
 	shiftKey: boolean,
 ): TextControlEditResult {
-	const clamped = Math.max(0, Math.min(target, value.length));
-	if (shiftKey) {
-		return {
-			value,
-			start: Math.min(anchor, clamped),
-			end: Math.max(anchor, clamped),
-			direction: clamped < anchor ? "backward" : "forward",
-		};
+	if (!shiftKey) {
+		return createCollapsedEdit(value, target);
 	}
-	return {value, start: clamped, end: clamped, direction: "none"};
+	const clamped = Math.max(0, Math.min(target, value.length));
+	return {
+		value,
+		start: Math.min(anchor, clamped),
+		end: Math.max(anchor, clamped),
+		direction: clamped < anchor ? "backward" : "forward",
+	};
 }
 
 // The bounds of the line holding the caret. An input's value is one line.
@@ -154,55 +154,24 @@ export function applySharedTextControlEdit(
 			shiftKey,
 		);
 	}
-	if (ctrlKey && key === "b") {
-		return moveTextControlSelection(
-			value,
-			anchor,
-			hasSelection ? start : getPreviousGraphemeBoundary(value, caret),
-			false,
-		);
-	}
-	if (ctrlKey && key === "f") {
-		return moveTextControlSelection(
-			value,
-			anchor,
-			hasSelection ? end : getNextGraphemeBoundary(value, caret),
-			false,
-		);
-	}
 	if (key === "Backspace") {
 		return deleteSelectionOr(getPreviousGraphemeBoundary(value, caret), caret);
 	}
 	if (key === "Delete" || (ctrlKey && key === "d")) {
 		return deleteSelectionOr(caret, getNextGraphemeBoundary(value, caret));
 	}
-	if (key === "ArrowLeft") {
-		if (shiftKey) {
-			return moveTextControlSelection(
-				value,
-				anchor,
-				getPreviousGraphemeBoundary(value, caret),
-				true,
-			);
-		}
+	const arrow = key === "ArrowLeft" || key === "ArrowRight";
+	if (arrow || (ctrlKey && (key === "b" || key === "f"))) {
+		const back = key === "ArrowLeft" || key === "b";
+		const extend = arrow && shiftKey;
 		// An arrow with a selection collapses to that edge, not one past it,
 		// which is what browsers do.
-		const target = hasSelection
-			? start
-			: getPreviousGraphemeBoundary(value, caret);
-		return moveTextControlSelection(value, anchor, target, false);
-	}
-	if (key === "ArrowRight") {
-		if (shiftKey) {
-			return moveTextControlSelection(
-				value,
-				anchor,
-				getNextGraphemeBoundary(value, caret),
-				true,
-			);
-		}
-		const target = hasSelection ? end : getNextGraphemeBoundary(value, caret);
-		return moveTextControlSelection(value, anchor, target, false);
+		const target = hasSelection && !extend
+			? (back ? start : end)
+			: back
+					? getPreviousGraphemeBoundary(value, caret)
+					: getNextGraphemeBoundary(value, caret);
+		return moveTextControlSelection(value, anchor, target, extend);
 	}
 	return null;
 }

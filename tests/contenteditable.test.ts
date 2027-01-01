@@ -958,3 +958,19 @@ test("a caret after an inline box with a margin stands past the margin", async (
 	expect(fixture.cursor().x).toBe(5);
 	fixture.dom.dispose();
 });
+
+test("Backspace and Delete pass over an empty text node", async () => {
+	for (const [key, left] of [["\x7f", "acd"], ["\x1b[3~", "abd"]]) {
+		const {dom, document, host, type} =
+			await withHost("<div contenteditable>ab</div>");
+		host.append("", "cd");
+		host.focus();
+		const [first, , last] = host.childNodes;
+		document
+			.getSelection()
+			.collapse(...(key === "\x7f" ? [last, 0] : [first, 2]));
+		await type(key);
+		expect(host.textContent).toBe(left);
+		dom.dispose();
+	}
+});

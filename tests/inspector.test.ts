@@ -182,3 +182,9 @@ test("inspect formats: shows control bytes in names as codes", () => {
 	expect(output).not.toContain("\x1b");
 	expect(output).toContain("<!DOCTYPE h\\x1b]0;a\\x07>");
 });
+
+test("inspect formats: a null depth shows the whole tree", () => {
+	const dom = documentWindow("<body><p><b><i>deep</i></b></p>");
+	expect(inspected(dom.window.document.body, null as unknown as number))
+		.toContain("<i>deep</i>");
+});

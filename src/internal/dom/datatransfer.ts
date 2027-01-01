@@ -4,7 +4,12 @@
 import {_, declareSealedRoot, type internals} from "../slots.ts";
 import {queueMicrotask} from "../timers.ts";
 import {seal} from "../webidl.ts";
-import {toLong, toUnsignedLong} from "./conversions.ts";
+import {
+	constructInternal,
+	isInternalConstruction,
+	toLong,
+	toUnsignedLong,
+} from "./conversions.ts";
 import {domError} from "./errors.ts";
 
 // A transfer here carries text under format names, and files a script
@@ -24,9 +29,6 @@ function normalizeTransferFormat(format: unknown): string {
 	}
 	return name;
 }
-
-/** The brand used to construct an interface that declares no constructor. */
-const kInternalConstruction = Symbol("internal construction");
 
 /** Replaces the first `count` index properties of `target` with `values`. */
 function setIndexedValues(
@@ -100,9 +102,9 @@ export interface DataTransferItem {
 
 /** One entry of a transfer: a string under a format name, or a file. */
 export class DataTransferItem {
-	constructor(brand?: unknown, entry?: TransferEntry) {
+	constructor(entry?: TransferEntry) {
 		seal(this, new.target, DataTransferItem);
-		if (brand !== kInternalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -158,9 +160,9 @@ export interface DataTransferItemList {
 
 export class DataTransferItemList {
 	readonly [index: number]: DataTransferItem;
-	constructor(brand?: unknown, owner?: DataTransfer) {
+	constructor(owner?: DataTransfer) {
 		seal(this, new.target, DataTransferItemList);
-		if (brand !== kInternalConstruction) {
+		if (!isInternalConstruction()) {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
@@ -246,7 +248,9 @@ function syncTransferItems(transfer: DataTransfer): void {
 	setIndexedValues(
 		transferSlots.transferItems,
 		items.listIndices,
-		entries.map((entry) => new DataTransferItem(kInternalConstruction, entry)),
+		entries.map((entry) =>
+			constructInternal(() => new DataTransferItem(entry)),
+		),
 	);
 	items.listIndices = entries.length;
 	setListedFiles(
@@ -296,7 +300,9 @@ export class DataTransfer {
 		seal(this, new.target, DataTransfer);
 		const slots = _(this);
 		slots.transferEntries = [];
-		slots.transferItems = new DataTransferItemList(kInternalConstruction, this);
+		slots.transferItems = constructInternal(() =>
+			new DataTransferItemList(this),
+		);
 		slots.transferFiles = new FileList();
 		slots.transferMode = "readwrite";
 		slots.dropEffect = "none";

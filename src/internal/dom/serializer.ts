@@ -29,7 +29,7 @@ import {
 } from "../tree.ts";
 import type {Attribute} from "./attribute.ts";
 
-const VOID_ELEMENTS = new Set([
+export const VOID_ELEMENTS = new Set([
 	"area",
 	"base",
 	"basefont",
@@ -240,17 +240,7 @@ export function serializeNode(
 			}>`;
 		case DOCUMENT_TYPE_NODE:
 			return `<!DOCTYPE ${_((node as DocumentType)).extra.name}>`;
-		default: {
-			let html = "";
-			for (
-				let childSlots = nodeSlots.firstChild;
-				childSlots !== null;
-				childSlots = childSlots.next
-			) {
-				const child = getObject(childSlots);
-				html += serializeNode(child, serializableShadowRoots, shadowRoots);
-			}
-			return html;
-		}
+		default:
+			return serializeFragment(node, serializableShadowRoots, shadowRoots);
 	}
 }

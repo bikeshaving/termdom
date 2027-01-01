@@ -772,3 +772,57 @@ test("url must be absolute", () => {
 	}
 	create({url: "https://example.test/app/"}).dispose();
 });
+
+test("a redirect keeps the method and body, except where Fetch sends a GET", async () => {
+	const heard: string[] = [];
+	const server = createServer((request, response) => {
+		let body = "";
+		request.on("data", (chunk) => (body += chunk));
+		request.on("end", () => {
+			const status = Number(request.url!.slice(1));
+			if (status > 0) {
+				response.writeHead(status, {location: "/0"});
+			} else {
+				const type = request.headers["content-type"] ?? "none";
+				heard.push(`${request.method} ${type} ${body}`.trimEnd());
+			}
+			response.end();
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const dom = create({csp: "default-src *"});
+	const fetch = (dom.window as unknown as typeof globalThis).fetch;
+	const send = async (status: number, method: string): Promise<string> => {
+		await fetch(`${url}/${status}`, {
+			method,
+			...(method === "HEAD"
+				? {}
+				: {body: "hi", headers: {"content-type": "text/x"}}),
+		});
+		return heard.pop()!;
+	};
+	try {
+		expect(await send(307, "POST")).toBe("POST text/x hi");
+		expect(await send(308, "PUT")).toBe("PUT text/x hi");
+		expect(await send(302, "PUT")).toBe("PUT text/x hi");
+		expect(await send(302, "POST")).toBe("GET none");
+		expect(await send(303, "PUT")).toBe("GET none");
+		expect(await send(303, "HEAD")).toBe("HEAD none");
+	} finally {
+		dom.dispose();
+		server.close();
+	}
+});
+
+test("an empty script-src forbids scripts as 'none' does", () => {
+	for (const csp of ["script-src", "script-src 'none'"]) {
+		const dom = create({
+			html: "<body><noscript><b>off</b></noscript>",
+			scripting: "enabled",
+			csp,
+		});
+		expect(dom.document.querySelector("noscript b") !== null).toBe(true);
+		dom.dispose();
+	}
+});
