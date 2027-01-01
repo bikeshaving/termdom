@@ -4487,6 +4487,10 @@ interface ProcessedContent {
 	// width.
 	prefixWidths: Float64Array;
 
+	// The width of each character, kept for content with inline-blocks, which
+	// are measured again for each width. Otherwise null.
+	advances: Float64Array | null;
+
 	// Whether any text keeps the spaces that end its lines.
 	keepsEndSpaces: boolean;
 }
@@ -4581,37 +4585,61 @@ function getInlineBlockWidth(leaf: InlineBlockLeaf): number {
 	);
 }
 
-function getPrefixWidths(
+function getAdvances(
 	items: ProcessedContent["items"],
 	text: string,
 	clusterWidths: ClusterWidths,
 ): Float64Array {
-	const widths = new Float64Array(text.length + 1);
+	const advances = new Float64Array(text.length + 1);
 	for (let index = 0; index < items.length; index++) {
 		const item = items[index];
 		if (item.leafNode.type === "text") {
 			clusterWidths.measureClusters(
 				text.slice(item.start, item.end),
-				widths,
+				advances,
 				item.start,
 			);
-		} else if (item.leafNode.type === "inline-block") {
-			// The placeholder stands for the whole margin box. A <br>'s newline
-			// stands for nothing.
-			widths[item.end - 1] = getInlineBlockWidth(item.leafNode);
 		} else if (item.leafNode.type === "edge") {
-			widths[item.end - 1] = getEdgeWidth(item.leafNode);
+			advances[item.end - 1] = getEdgeWidth(item.leafNode);
 		}
 	}
+	return advances;
+}
 
+// Fills `widths` with the sums of the advances, and may be given the advances
+// to fill.
+function sumAdvances(advances: Float64Array, widths: Float64Array): void {
 	let total = 0;
-	for (let i = 0; i < text.length; i++) {
-		const cell = widths[i];
+	for (let i = 0; i < advances.length; i++) {
+		const cell = advances[i];
 		widths[i] = total;
 		total += cell;
 	}
-	widths[text.length] = total;
-	return widths;
+}
+
+// Measures the inline-blocks on a run's lines for lines of a width, each in
+// place of the last time it was measured.
+function measureInlineBlocks(
+	layout: Layout,
+	content: ProcessedContent,
+	width: number,
+	widthSpace: AvailableSpace,
+): void {
+	const {advances, items} = content;
+	if (advances === null) {
+		return;
+	}
+	for (let index = 0; index < items.length; index++) {
+		const item = items[index];
+		if (item.leafNode.type === "inline-block") {
+			const leaf = measureInlineBlock(layout, item.leafNode, width, widthSpace);
+			item.leafNode = leaf;
+			// The placeholder stands for the whole margin box. A <br>'s newline
+			// stands for nothing.
+			advances[item.end - 1] = getInlineBlockWidth(leaf);
+		}
+	}
+	sumAdvances(advances, content.prefixWidths);
 }
 
 // The lines a run that holds floats last broke into, placing or not.
@@ -4855,12 +4883,7 @@ function measureMath(layout: Layout, element: Element): MathBox {
 
 // The members are the box's own, so nothing here decides where a run
 // ends, and a member that has left the tree is not among them.
-function collectLeafNodes(
-	layout: Layout,
-	source: Box,
-	availableWidth: number,
-	availableWidthMode: AvailableSpace = "indefinite",
-): Leaf[] {
+function collectLeafNodes(layout: Layout, source: Box): Leaf[] {
 	const leafNodes: Leaf[] = [];
 	if (source.kind === "anonymous") {
 		for (let index = 0; index < source.members.length; index++) {
@@ -4874,15 +4897,7 @@ function collectLeafNodes(
 			) {
 				continue;
 			}
-			collectLeaves(
-				layout,
-				member,
-				member,
-				false,
-				leafNodes,
-				availableWidth,
-				availableWidthMode,
-			);
+			collectLeaves(layout, member, member, false, leafNodes);
 		}
 		return leafNodes;
 	}
@@ -4920,15 +4935,7 @@ function collectLeafNodes(
 	const stopsAtFlexItems =
 		hasItemChildren(parentDisplay) && getNodeType(node) === node.TEXT_NODE;
 
-	collectLeaves(
-		layout,
-		traversalRoot,
-		node,
-		stopsAtFlexItems,
-		leafNodes,
-		availableWidth,
-		availableWidthMode,
-	);
+	collectLeaves(layout, traversalRoot, node, stopsAtFlexItems, leafNodes);
 	return leafNodes;
 }
 
@@ -4956,6 +4963,48 @@ function hasPercentage(
 // it measured cannot keep the layout it was placed with.
 let contextLayouts = 0;
 
+// An inline-block's leaf with its box laid out for a line of a width.
+function measureInlineBlock(
+	layout: Layout,
+	leaf: InlineBlockLeaf,
+	width: number,
+	widthSpace: AvailableSpace,
+): InlineBlockLeaf {
+	const element = leaf.node;
+	// An `indefinite` request is NaN, so a percentage can't resolve. Any other
+	// resolves it, a `shrink-to-fit` 0 included.
+	const availableWidth = widthSpace === "indefinite" ? NaN : width;
+	// A box sized whole on the line takes a percentage of the line's width
+	// however it is sized, and with no width takes it as auto.
+	if (hasPercentage(element, ATOMIC_WIDTH_PROPERTIES)) {
+		readsLineWidth = true;
+	}
+	const replaced = isReplacedBox(element);
+	if (!replaced && !isMathRoot(element)) {
+		return measureAtomicInline(
+			layout,
+			element,
+			leaf.style,
+			availableWidth,
+			widthSpace,
+		);
+	}
+	const box = replaced
+		? getReplacedSize(element, availableWidth, getHeightPercentBase(element))
+		: measureMath(layout, element);
+	const margins = getLineMargins(element);
+	noteLineOverlap(layout, element);
+	return {
+		...leaf,
+		boxModel: getBoxModel(element),
+		marginLeft: margins.marginLeft,
+		marginRight: margins.marginRight,
+		contentWidth: box.width,
+		contentHeight: box.height,
+		sameFrom: -Infinity,
+	};
+}
+
 // An atomic inline's leaf: its box laid out at the size the run offers,
 // with min/max and its explicit dimensions applied.
 function measureAtomicInline(
@@ -4964,7 +5013,7 @@ function measureAtomicInline(
 	style: TextStyle,
 	availableWidth: number,
 	availableWidthMode: AvailableSpace,
-): Leaf {
+): InlineBlockLeaf {
 	const ownBox = getPrincipalBox(layout, element);
 	// An inline-block nested in another inline is a run member, and
 	// addElementNode is never called on one. This is the first
@@ -5432,14 +5481,14 @@ function measureAtomicInline(
 	};
 }
 
+// Lists what is on a run's lines. Its inline-blocks are measured later, for
+// each width the lines are broken at.
 function collectLeaves(
 	layout: Layout,
 	root: Node,
 	start: Node,
 	stopsAtFlexItems: boolean,
 	leafNodes: Leaf[],
-	availableWidth: number,
-	availableWidthMode: AvailableSpace,
 ): void {
 	// The end edges of the inline boxes the walk is inside, outermost first.
 	const open: EdgeLeaf[] = [];
@@ -5493,15 +5542,6 @@ function collectLeaves(
 		} else if (getNodeType(node) === node.ELEMENT_NODE) {
 			const element = node as Element;
 			const display = getLayoutDisplay(element);
-			// A box sized whole on the line takes a percentage of the line's
-			// width however it is sized, and with no width takes it as auto.
-			if (
-				isAtomicInline(display) &&
-				hasPercentage(element, ATOMIC_WIDTH_PROPERTIES)
-			) {
-				readsLineWidth = true;
-			}
-
 			if (
 				display === "none" ||
 				isOutOfFlow(element) ||
@@ -5513,42 +5553,19 @@ function collectLeaves(
 				skipChildren = true;
 			} else if (getHTMLLocalName(element) === "br") {
 				leafNodes.push({type: "br", node: element as HTMLBRElement, style});
-			} else if (
-				isAtomicInline(display) &&
-				(isReplacedBox(element) || isMathRoot(element))
-			) {
-				const box = isReplacedBox(element)
-					? getReplacedSize(
-						element,
-						availableWidth,
-						getHeightPercentBase(element),
-					)
-					: measureMath(layout, element);
-				const margins = getLineMargins(element);
-				noteLineOverlap(layout, element);
+			} else if (isAtomicInline(display)) {
 				leafNodes.push({
 					type: "inline-block",
 					node: element,
 					style,
 					boxModel: getBoxModel(element),
-					marginLeft: margins.marginLeft,
-					marginRight: margins.marginRight,
-					contentWidth: box.width,
-					contentHeight: box.height,
-					sameFrom: -Infinity,
+					marginLeft: 0,
+					marginRight: 0,
+					contentWidth: 0,
+					contentHeight: 0,
+					sameFrom: Infinity,
 				});
-				skipChildren = true;
-			} else if (isAtomicInline(display)) {
-				leafNodes.push(
-					measureAtomicInline(
-						layout,
-						element,
-						style,
-						availableWidth,
-						availableWidthMode,
-					),
-				);
-				// The children were measured inside the box above.
+				// Its children are measured with it.
 				skipChildren = true;
 			} else if (display === "inline") {
 				if (hasInlineEdges(element)) {
@@ -5573,14 +5590,12 @@ function collectLeaves(
 	}
 }
 
-// A run's leaves, its text with white space processed, and where its
-// lines may break: the same at every width unless an atomic inline in it
-// sizes against the width. A pass that measures a run more than once,
+// A run's text with white space processed, and where its lines may break: the
+// same at every width, unless a tab follows an inline-block. A pass that measures a run more than once,
 // as a table's min- and max-content probes do, splits it once, and each
 // measure replays the style reads the split made, so it is invalidated
 // as though it had read them itself.
 interface SplitText {
-	leafNodes: Leaf[];
 	styleElement: Element;
 	processedContent: ProcessedContent;
 	breaks: ReturnType<typeof findBreakPoints>;
@@ -5588,6 +5603,8 @@ interface SplitText {
 	nowrapLeaf: boolean;
 	wordBreak: string;
 	overflowWrap: string;
+	// Whether its tabs depend on the size of its inline-blocks.
+	tabbed: boolean;
 }
 
 interface SplitRun extends SplitText {
@@ -5621,11 +5638,7 @@ function splitRun(
 		readsFrom,
 		readsTo: reads?.length ?? 0,
 	};
-	if (
-		layout.inPass &&
-		reads !== null &&
-		run.leafNodes.every((leaf) => leaf.type !== "inline-block")
-	) {
+	if (layout.inPass && reads !== null && !run.tabbed) {
 		(layout.splitRuns ??= new WeakMap()).set(source, run);
 	}
 	return run;
@@ -5637,15 +5650,7 @@ function readSplitRun(
 	width: number,
 	widthSpace: AvailableSpace,
 ): SplitText | null {
-	// An `indefinite` request is indefinite (NaN), so percentages in
-	// the content cannot resolve. Any definite request, an `shrink-to-fit` 0
-	// included, resolves them.
-	const leafNodes = collectLeafNodes(
-		layout,
-		source,
-		widthSpace === "indefinite" ? NaN : width,
-		widthSpace,
-	);
+	const leafNodes = collectLeafNodes(layout, source);
 	if (leafNodes.length === 0) {
 		return null;
 	}
@@ -5656,6 +5661,20 @@ function readSplitRun(
 		? flatParentElement(opener)!
 		: (opener as Element);
 	const {wordBreak, overflowWrap} = getTextStyle(styleElement);
+	const tabbed =
+		leafNodes.some((leaf) => leaf.type === "inline-block") &&
+		leafNodes.some(
+			(leaf) =>
+				leaf.type === "text" &&
+			leaf.content.includes("\t") &&
+			isSpacePreserving(leaf.style.whiteSpace),
+		);
+	for (let index = 0; tabbed && index < leafNodes.length; index++) {
+		const leaf = leafNodes[index];
+		if (leaf.type === "inline-block") {
+			leafNodes[index] = measureInlineBlock(layout, leaf, width, widthSpace);
+		}
+	}
 	const processedContent = processWhitespace(layout, leafNodes);
 	const blockNowrap = isNowrap(
 		getTextStyle(getLineBlock(source) ?? styleElement).whiteSpace,
@@ -5677,7 +5696,6 @@ function readSplitRun(
 		);
 	}
 	return {
-		leafNodes,
 		styleElement,
 		processedContent,
 		breaks,
@@ -5685,6 +5703,7 @@ function readSplitRun(
 		nowrapLeaf,
 		wordBreak,
 		overflowWrap,
+		tabbed,
 	};
 }
 
@@ -5800,6 +5819,7 @@ function breakRun(
 	if (split === null) {
 		return new Lines();
 	}
+	measureInlineBlocks(layout, split.processedContent, width, widthSpace);
 	const {
 		styleElement,
 		processedContent,
@@ -5908,6 +5928,15 @@ function expandTabs(
 			item.dataOffsets = expanded.offsets;
 			column = expanded.column;
 			text += expanded.text;
+			item.start = start;
+			item.end = text.length;
+			continue;
+		}
+		if (leaf.type === "inline-block" || leaf.type === "edge") {
+			column += leaf.type === "edge"
+				? getEdgeWidth(leaf)
+				: getInlineBlockWidth(leaf);
+			text += content;
 			item.start = start;
 			item.end = text.length;
 			continue;
@@ -6097,10 +6126,17 @@ function processWhitespace(
 		const {whiteSpace} = item.leafNode.style;
 		return whiteSpace === "pre" || whiteSpace === "break-spaces";
 	});
+	const advances = getAdvances(items, text, layout.clusterWidths);
+	const measured = items.some((item) => item.leafNode.type === "inline-block");
+	const prefixWidths = measured ? new Float64Array(advances.length) : advances;
+	if (!measured) {
+		sumAdvances(advances, prefixWidths);
+	}
 	return {
 		items,
 		text,
-		prefixWidths: getPrefixWidths(items, text, layout.clusterWidths),
+		prefixWidths,
+		advances: measured ? advances : null,
 		keepsEndSpaces,
 	};
 }
