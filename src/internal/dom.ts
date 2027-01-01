@@ -27520,6 +27520,14 @@ export function getActiveElement(
 
 // Whether the element is the pressed element or one of its flat-tree
 // ancestors.
+/** Whether any element of its document is hovered, pressed or focused. */
+export function isAnyElementInUse(element: Element): boolean {
+	const {extra} = _(_(element).document);
+	return (extra.hoveredElement ?? null) !== null ||
+		(extra.pressedElement ?? null) !== null ||
+		(extra.activeElement ?? null) !== null;
+}
+
 export function isActive(element: Element): boolean {
 	const pressed = _(_(element).document).extra.pressedElement ?? null;
 	return pressed !== null && isFlatInclusiveAncestor(element, pressed);

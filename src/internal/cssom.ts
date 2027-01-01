@@ -10438,7 +10438,7 @@ interface CounterKey {
 function readCounterInputs(cascade: Cascade, element: Element): CounterInputs {
 	const candidates =
 		cascade.summary.counterRulesExist &&
-			couldBeSubject(cascade, getPseudoSubjects(cascade).generating, element)
+			couldBeSubject(cascade, getPseudoSubjects(cascade).counting, element)
 			? getPseudoCandidates(cascade, element)
 			: null;
 	return {
@@ -18382,6 +18382,8 @@ interface RuleSubjects {
 interface PseudoSubjects {
 	// The rules that give an element a ::before or ::after.
 	generating: RuleSubjects;
+	// The rules by which a ::before or ::after changes a counter.
+	counting: RuleSubjects;
 	// The rules that make it a list item, which has a ::marker.
 	listItems: RuleSubjects;
 	// The shadow trees' sheets that are included. One no tree uses any more
@@ -18412,6 +18414,7 @@ function getPseudoSubjects(cascade: Cascade): PseudoSubjects {
 			cascade.pseudoSubjects =
 			{
 				generating: createRuleSubjects(),
+				counting: createRuleSubjects(),
 				listItems: createRuleSubjects(),
 				sheets: new Set(),
 				current: false,
@@ -18456,29 +18459,43 @@ function addPseudoSubjects(
 ): void {
 	for (let index = 0; index < rules.length; index++) {
 		const rule = rules[index];
-		if (!mayAttachPseudoElement(rule)) {
-			continue;
-		}
 		const type = getComplex(rule).pseudoElement?.name;
-		const kind = type === "before" || type === "after"
-			? subjects.generating
-			: subjects.listItems;
-		if (type === "part" || isOfPart(rule)) {
-			// The UA sheet's are for the parts of built-in controls.
-			kind.parts ||= rule.origin === "author";
-		} else if (isOfSlotted(rule)) {
-			kind.slotted = true;
-		} else if (rule.reach === "host" && sheet !== null) {
-			(kind.hostSheets ??= new Set()).add(sheet);
-		} else {
-			const filed = quirks ? null : getFiledKeys(rule, quirks);
-			if (filed === null) {
-				kind.any = true;
-				continue;
-			}
-			for (const key of filed) {
-				addKey(kind.keys, key === ":root" ? "html" : key);
-			}
+		const generated = type === "before" || type === "after";
+		if (mayAttachPseudoElement(rule)) {
+			addRuleSubject(
+				generated ? subjects.generating : subjects.listItems,
+				rule,
+				sheet,
+				quirks,
+			);
+		}
+		if (generated && declaresCounterProperties(rule)) {
+			addRuleSubject(subjects.counting, rule, sheet, quirks);
+		}
+	}
+}
+
+function addRuleSubject(
+	subjects: RuleSubjects,
+	rule: ParsedCSSRule,
+	sheet: SheetRules | null,
+	quirks: boolean,
+): void {
+	if (getComplex(rule).pseudoElement?.name === "part" || isOfPart(rule)) {
+		// The UA sheet's are for the parts of built-in controls.
+		subjects.parts ||= rule.origin === "author";
+	} else if (isOfSlotted(rule)) {
+		subjects.slotted = true;
+	} else if (rule.reach === "host" && sheet !== null) {
+		(subjects.hostSheets ??= new Set()).add(sheet);
+	} else {
+		const filed = quirks ? null : getFiledKeys(rule, quirks);
+		if (filed === null) {
+			subjects.any = true;
+			return;
+		}
+		for (const key of filed) {
+			addKey(subjects.keys, key === ":root" ? "html" : key);
 		}
 	}
 }
