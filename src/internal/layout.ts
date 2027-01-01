@@ -3874,9 +3874,12 @@ function dropSteppedOver(layout: Layout, parent: Element): void {
 	}
 }
 
-// The nearest element above that contains the absolute boxes in it, or null
-// when only the viewport does.
+// The element an out-of-flow box is placed in, or null when only the viewport
+// contains it.
 function getContainingElement(element: Element): Element | null {
+	if (getComputedValue(element, "position") === "fixed") {
+		return getFixedContainingBlock(element);
+	}
 	let block = flatParentElement(element);
 	while (
 		block !== null &&
