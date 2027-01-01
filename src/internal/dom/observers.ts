@@ -1082,6 +1082,8 @@ function checkObserverMargin(margin: string, what: string): string {
 interface IntersectionObserverSlots
 	extends ObserverSlots<number, IntersectionObserverEntry, void> {
 	intersectionRoot: globalThis.Element | globalThis.Document | null;
+	// The rootMargin's top, right, bottom and left.
+	margins: CSSValues.UnitValue[];
 	measure(target: globalThis.Element, last: number |
 		null, layout: Layout, viewport: globalThis.DOMRect, frame: number): {
 			state: number;
@@ -1111,6 +1113,7 @@ export class IntersectionObserver {
 		slots.intersectionRoot = init.root ?? null;
 		// An empty margin is the spec's own spelling of the default.
 		this.rootMargin = checkObserverMargin(init.rootMargin || "0px", "root");
+		slots.margins = CSSValues.parseEdgeLengths(this.rootMargin);
 		this.scrollMargin = checkObserverMargin(
 			init.scrollMargin || "0px",
 			"scroll",
@@ -1190,7 +1193,7 @@ defineSteps(IntersectionObserver, {
 			return null;
 		}
 		const rootBox = toPixelRect(target, rootCells);
-		const rootBounds = applyRootMargin(rootBox, getOwner(this).rootMargin);
+		const rootBounds = applyRootMargin(rootBox, this.margins);
 
 		// What is left of the target once the scrollers between it and the
 		// root have clipped it. A list in a scroller of its own, watched
@@ -1275,11 +1278,12 @@ function getIntersectionRatio(
 // The root-margin rules: one to four lengths, in the order top, right,
 // bottom, left, in CSS pixels like the rects they grow. Percentages are
 // resolved against the root's own size, as the spec requires.
-function applyRootMargin(
-	rect: globalThis.DOMRect,
-	margin: string,
-): globalThis.DOMRect {
-	const [t, r, b, l] = CSSValues.parseEdgeLengths(margin);
+function applyRootMargin(rect: globalThis.DOMRect, [
+	t,
+	r,
+	b,
+	l,
+]: readonly CSSValues.UnitValue[]): globalThis.DOMRect {
 	if (t === null && r === null && b === null && l === null) {
 		return rect;
 	}
