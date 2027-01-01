@@ -11725,7 +11725,7 @@ function isBuiltWithParent(layout: Layout, element: Element): boolean {
 		return true;
 	}
 	const parent = getBoxParentElement(element);
-	return parent === null || !isInlineLevel(parent) || isInlineLevel(element);
+	return parent === null || !isInlineBox(parent) || isInlineLevel(element);
 }
 
 // Restyles the boxes whose padding may share a border's row, or stop, once
