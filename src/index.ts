@@ -2143,7 +2143,7 @@ function renderStatic(
 	if (scrolled) {
 		framebuffer.scrollCol = 0;
 		framebuffer.scrollRow = 0;
-		layout.scrolled = true;
+		layout.noteScroll();
 		layout.performLayout();
 	}
 	try {
@@ -2159,7 +2159,7 @@ function renderStatic(
 		if (scrolled) {
 			framebuffer.scrollCol = scrollCol;
 			framebuffer.scrollRow = scrollRow;
-			layout.scrolled = true;
+			layout.noteScroll();
 		}
 	}
 }

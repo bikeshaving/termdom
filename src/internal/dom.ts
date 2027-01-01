@@ -24433,7 +24433,7 @@ function writeScrollOffset(
 	(_(element).scrollOffsets ??= {left: 0, top: 0})[axis] = value;
 	const attached = getAttachedDocument(element as unknown as globalThis.Node);
 	if (attached !== undefined) {
-		_(attached).extra.layout.scrolled = true;
+		_(attached).extra.layout.noteScroll();
 	}
 }
 
@@ -30268,7 +30268,7 @@ export function scrollDocument(
 		view.framebuffer.scrollRow !== scrollRow ||
 		view.framebuffer.scrollCol !== scrollCol
 	) {
-		view.layout.scrolled = true;
+		view.layout.noteScroll();
 	}
 }
 
