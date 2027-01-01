@@ -234,3 +234,22 @@ test("a percentage height applies to a box on a line in a set height", async () 
 	expect(size("canvas")).toEqual([4, 2]);
 	dom.dispose();
 });
+
+test("a replaced box with a percentage maximum adds nothing to a min-content width", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 10}).transport,
+	});
+	for (const display of ["inline-block", "block"]) {
+		for (const [style, width] of [
+			["width: 10px; max-width: 50%", 0],
+			["max-width: 100%", 0],
+			["width: 10px", 10],
+		] as const) {
+			dom.document.body.innerHTML =
+				`<div style="width: min-content"><canvas style="display: ${display}; ` +
+				`${style}"></canvas></div>`;
+			expect(dom.document.querySelector("div")!.clientWidth).toBe(width);
+		}
+	}
+	dom.dispose();
+});

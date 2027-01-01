@@ -8040,7 +8040,18 @@ function layoutBlockChild(
 	const childWidth = {value: NaN, mode: "indefinite" as AvailableSpace};
 	const childHeight = {value: NaN, mode: "indefinite" as AvailableSpace};
 
-	if (isStyleDimensionDefined(child, "row", ownerWidth)) {
+	// A replaced box with a percentage maximum can be squeezed to nothing,
+	// so it asks for no width of its own (css-sizing-3 §5.2.2).
+	if (
+		child.measure !== null &&
+		child.style.maxWidth.unit === "percent" &&
+		contentWidth === 0 &&
+		!fill &&
+		Number.isNaN(ownerWidth)
+	) {
+		childWidth.value = marginRow;
+		childWidth.mode = "definite";
+	} else if (isStyleDimensionDefined(child, "row", ownerWidth)) {
 		childWidth.value = resolveValue(child.style.width, ownerWidth) + marginRow;
 		childWidth.mode = "definite";
 	} else if (
