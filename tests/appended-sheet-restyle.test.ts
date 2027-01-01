@@ -609,3 +609,39 @@ test("a held computed style follows its element to another document and back", a
 	expect(held.color).toBe("rgb(0, 0, 255)");
 	dom.dispose();
 });
+
+// The sheet, whether the style of #kept is the same object once it has
+// joined, and whether it still is once it has left.
+const LOCAL_SHEETS: Array<[string, string, boolean]> = [
+	[
+		"holds @keyframes",
+		"@keyframes k { to { opacity: 0 } } .none { top: 0 }",
+		true,
+	],
+	["holds @font-face", "@font-face { font-family: f } .none { top: 0 }", true],
+	["names no subject", ":where(.none) * { color: red }", true],
+	["sets a color under it", "#kept { color: red }", false],
+];
+for (const [what, css, kept] of LOCAL_SHEETS) {
+	test(`a sheet that ${what} restyles only what it changes`, async () => {
+		const {dom, terminal, document} = await mount(
+			"<style>#kept { color: blue }</style>" +
+				"<div id=around><p>a</p><b id=kept>b</b></div>",
+		);
+		const {cascade} = _(dom);
+		const element = document.getElementById("kept")!;
+		const read = (): unknown => {
+			expect(dom.window.getComputedStyle(element).color).not.toBe("");
+			return cascade.computedStyleCache.get(element);
+		};
+		const before = read();
+		const sheet = addSheet(document, css);
+		await expectAsFresh(dom, terminal);
+		const joined = read();
+		expect(joined === before).toBe(kept);
+		sheet.remove();
+		await expectAsFresh(dom, terminal);
+		expect(read() === joined).toBe(kept);
+		dom.dispose();
+	});
+}

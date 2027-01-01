@@ -11981,7 +11981,7 @@ function findRemovedSheets(
 	const removed = new Set<CSSStyleSheet>();
 	for (const sheet of parsed) {
 		if (!now.has(sheet)) {
-			if (!holdsOnlyStyleRules(sheet)) {
+			if (mayRankOtherRules(sheet)) {
 				return null;
 			}
 			removed.add(sheet);
@@ -11990,28 +11990,39 @@ function findRemovedSheets(
 	return removed;
 }
 
-// Whether the container holds only style rules and conditional groups of
-// them, which don't affect the ranking of other rules.
-function holdsOnlyStyleRules(
+// Whether the container holds a layer or an @import. A style rule's nested
+// rules may declare a layer too.
+function mayRankOtherRules(
 	container: CSSStyleSheet | CSSGroupingRule,
 ): boolean {
 	for (const rule of getChildRules(container)) {
-		// A style rule's nested rules may declare a layer too.
-		const grouping =
-			implementsInterface(rule, CSSStyleRule) ||
-			implementsInterface(rule, CSSMediaRule) ||
-			implementsInterface(rule, CSSSupportsRule) ||
-			implementsInterface(rule, CSSContainerRule);
-		if (grouping) {
-			if (!holdsOnlyStyleRules(rule as CSSGroupingRule)) {
-				return false;
-			}
-		} else if (!implementsInterface(rule, CSSNestedDeclarations)) {
-			return false;
+		if (
+			implementsInterface(rule, CSSLayerBlockRule) ||
+			implementsInterface(rule, CSSLayerStatementRule) ||
+			implementsInterface(rule, CSSImportRule)
+		) {
+			return true;
+		}
+		if (
+			(implementsInterface(rule, CSSStyleRule) ||
+				implementsInterface(rule, CSSGroupingRule)) &&
+			mayRankOtherRules(rule as CSSGroupingRule)
+		) {
+			return true;
 		}
 	}
-	return true;
+	return false;
 }
+
+// In order, so that the greater of two verdicts covers both.
+const UNTOUCHED = 0;
+const RESTYLED_PSEUDO = 1;
+const RESTYLED = 2;
+const RESTYLED_UNDER = 3;
+// Everything under the element is matched again. A rule through a
+// pseudo-element may style another element there, such as a part or slotted
+// content.
+const RESTYLED_THROUGH = 4;
 
 // Drops the rules of sheets removed from the document and restyles what they
 // matched. Without this, a virtual list whose rows each contain a <style>
@@ -12064,13 +12075,19 @@ function dropDocumentSheets(
 		cascade.layout.invalidate();
 		return;
 	}
-	for (const [element, under] of found) {
-		if (under) {
+	const passing: Element[] = [];
+	for (const [element, verdict] of found) {
+		if (verdict === RESTYLED_THROUGH) {
 			invalidateSubtree(cascade, element);
+		} else if (verdict === RESTYLED_UNDER) {
+			passing.push(element);
 		} else {
 			markStale(cascade, element);
 			attachPseudoElementsToElement(cascade, element);
 		}
+	}
+	for (const element of passing) {
+		restyleInherited(cascade, element, {boxes: isSlotElement(element)});
 	}
 	if (found.length > 0) {
 		cascade.layout.invalidateFrame(false);
@@ -12112,7 +12129,7 @@ function getChangeForRules(
 function findWhereRulesMatch(
 	cascade: Cascade,
 	rules: readonly ParsedCSSRule[],
-): Array<[Element, boolean]> | null {
+): Array<[Element, number]> | null {
 	const top = cascade.document.documentElement;
 	if (top === null) {
 		return [];
@@ -12120,7 +12137,7 @@ function findWhereRulesMatch(
 	if (cascade.pseudoElementsPending) {
 		return null;
 	}
-	const found: Array<[Element, boolean]> = [];
+	const found: Array<[Element, number]> = [];
 	restyleWhereRulesMatch(
 		cascade,
 		top,
@@ -12245,15 +12262,9 @@ function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 	restyleForFreshRules(cascade, fresh);
 }
 
-// In order, so that the greater of two verdicts covers both.
-const UNTOUCHED = 0;
-const RESTYLED_PSEUDO = 1;
-const RESTYLED = 2;
-const RESTYLED_UNDER = 3;
-// Everything under the element is matched again. A rule through a
-// pseudo-element may style another element there, such as a part or slotted
-// content.
-const RESTYLED_THROUGH = 4;
+function isSlotElement(element: Element): boolean {
+	return getHTMLLocalName(element) === "slot";
+}
 
 function styledThroughPseudo(complex: CompiledComplex): boolean {
 	return complex.pseudoElement !== null ||
@@ -12333,8 +12344,9 @@ function restyleForFreshRules(
 
 // Returns a test for whether an element has a tag, id, class or attribute
 // that one of the document's rules is filed under by fileRule. For a
-// pseudo-element's rule these are the host's. Returns null if a rule is filed
-// under no key, or if the index folds case.
+// pseudo-element's rule these are the host's. A rule filed under no key is
+// matched against the element. Returns null if one of those can style more than
+// the element it is matched against, or if the index folds case.
 function getKeyHolderTest(
 	cascade: Cascade,
 	rules: readonly ParsedCSSRule[],
@@ -12346,6 +12358,8 @@ function getKeyHolderTest(
 	const classes = new Set<string>();
 	const attributes = new Set<string>();
 	const tags = new Set<string>();
+	// Rules whose subject has no name to look for, which are matched instead.
+	const unnamed: ParsedCSSRule[] = [];
 	let root = false;
 	for (const rule of rules) {
 		const filing = getRuleFiling(getComplex(rule));
@@ -12364,7 +12378,11 @@ function getKeyHolderTest(
 		}
 		const alternatives = filing.subjectTags;
 		if (alternatives === null) {
-			return null;
+			if (isOfPart(rule) || isOfSlotted(rule) || reachesHost(rule)) {
+				return null;
+			}
+			unnamed.push(rule);
+			continue;
 		}
 		for (const name of alternatives) {
 			tags.add(name);
@@ -12398,21 +12416,33 @@ function getKeyHolderTest(
 				}
 			}
 		}
-		return root && isDocumentElement(element);
+		if (root && isDocumentElement(element)) {
+			return true;
+		}
+		for (let index = 0; index < unnamed.length; index++) {
+			const rule = unnamed[index];
+			const select = getComplex(rule).pseudoElement === null
+				? isRuleMatch
+				: ruleSelectorMatches;
+			if (select(element, rule)) {
+				return true;
+			}
+		}
+		return false;
 	};
 }
 
 // Restyles the elements at or under `top` that the change's rules match.
 // Returns whether any restyled, or null if the whole document did. If `found`
-// is given, nothing is restyled. Each element is added to it, with whether
-// its subtree restyles too.
+// is given, nothing is restyled. Each element is added to it, with how far
+// its restyle reaches.
 function restyleWhereRulesMatch(
 	cascade: Cascade,
 	top: Element,
 	topHost: Element | null,
 	change: RuleChange,
 	notifyLayout: boolean,
-	found?: Array<[Element, boolean]>,
+	found?: Array<[Element, number]>,
 ): boolean | null {
 	const amongByList = new Map<
 		readonly ParsedCSSRule[],
@@ -12471,15 +12501,11 @@ function restyleWhereRulesMatch(
 		}
 		return RESTYLED;
 	};
-	// A display change blockifies children, or grandchildren if a child has
-	// display: contents. A slot's children are its assigned nodes.
-	const isSlot = (element: Element): boolean =>
-		getHTMLLocalName(element) === "slot";
 	// The change can affect which slots of its own tree a ::slotted() rule
 	// selects. Any other element is tested itself, so slotted content the rule
 	// doesn't match is not restyled.
 	const isUnderSlottedRule = (element: Element, rule: ParsedCSSRule): boolean =>
-		isSlot(element) &&
+		isSlotElement(element) &&
 		rule.scope !== undefined &&
 		getRoot(element) === rule.scope;
 	// A rule through a host's part or :host is assumed to
@@ -12498,9 +12524,11 @@ function restyleWhereRulesMatch(
 		) {
 			verdict = RESTYLED_UNDER;
 		} else if (parentChanged?.has("display")) {
+			// A display change blockifies children, or grandchildren if a child
+			// has display: contents. A slot's children are its assigned nodes.
 			verdict = RESTYLED;
 			if (getDeclaredDisplay(element) === "contents") {
-				if (isSlot(element)) {
+				if (isSlotElement(element)) {
 					verdict = RESTYLED_UNDER;
 				} else {
 					changed.add("display");
@@ -12528,7 +12556,7 @@ function restyleWhereRulesMatch(
 							changed.add(name);
 						}
 					}
-					if ("display" in rule.block.declarations && isSlot(element)) {
+					if ("display" in rule.block.declarations && isSlotElement(element)) {
 						verdict = RESTYLED_UNDER;
 					}
 				}
@@ -12604,17 +12632,23 @@ function restyleWhereRulesMatch(
 		const verdict = judge(element, host, parentChanged, changed);
 		restyled ||= verdict !== UNTOUCHED;
 		if (found !== undefined) {
-			if (verdict >= RESTYLED_UNDER) {
-				found.push([element, true]);
+			if (
+				verdict === RESTYLED_THROUGH ||
+				(verdict === RESTYLED_UNDER && isDocumentElement(element))
+			) {
+				found.push([element, RESTYLED_THROUGH]);
 				continue;
 			}
 			if (verdict !== UNTOUCHED) {
-				found.push([element, false]);
-				if (isSlot(element)) {
-					forEachAssigned(element, (assigned) => {
-						found.push([assigned, false]);
-					});
-				}
+				found.push([element, verdict]);
+			}
+			if (
+				(verdict === RESTYLED || verdict === RESTYLED_PSEUDO) &&
+				isSlotElement(element)
+			) {
+				forEachAssigned(element, (assigned) => {
+					found.push([assigned, RESTYLED]);
+				});
 			}
 		} else if (
 			// The whole document restyles, so drop everything as a full parse does.
@@ -12629,8 +12663,10 @@ function restyleWhereRulesMatch(
 			invalidateSubtree(cascade, element, notifyLayout);
 			continue;
 		}
-		if (found === undefined && verdict === RESTYLED_UNDER) {
-			passing.push(element);
+		if (verdict === RESTYLED_UNDER) {
+			if (found === undefined) {
+				passing.push(element);
+			}
 			pushChildren(element, host, null);
 			const shadow = getShadowRoot(element);
 			if (shadow !== null && (!change.outsideTrees || isUAShadowTree(shadow))) {
@@ -12643,7 +12679,7 @@ function restyleWhereRulesMatch(
 			if (notifyLayout) {
 				attachPseudoElementsToElement(cascade, element);
 			}
-			if (isSlot(element)) {
+			if (isSlotElement(element)) {
 				forEachAssigned(element, (assigned) => {
 					restyleInherited(cascade, assigned, {notifyLayout, soft: true});
 				});
@@ -12670,7 +12706,10 @@ function restyleWhereRulesMatch(
 	// A slot has display: contents, so the boxes of its assigned nodes depend
 	// on the display above the slot.
 	for (const element of passing) {
-		restyleInherited(cascade, element, {notifyLayout, boxes: isSlot(element)});
+		restyleInherited(cascade, element, {
+			notifyLayout,
+			boxes: isSlotElement(element),
+		});
 	}
 	return restyled;
 }
