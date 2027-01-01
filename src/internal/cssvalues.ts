@@ -5404,31 +5404,54 @@ function parseCSSTime(token: string): number {
 	return getCSSTimeMs(token) ?? 0;
 }
 
+// By what is written, since the elements of a page share a few lists.
+const transitionTimings = new Map<
+	string,
+	ReadonlyMap<string, TransitionTiming> | null
+>();
+
 // The timing lists repeat to the property list's length
 // (css-transitions-1 §2.1). A later item naming a property a prior one
 // covered wins. A property whose duration and delay add up to no time
 // cannot transition, and is left out.
 export function getMatchedTransitions(
 	values: BaseValues,
-): Map<string, TransitionTiming> | null {
+): ReadonlyMap<string, TransitionTiming> | null {
 	const duration = getTransitionBase(values, "transition-duration");
 	const delay = getTransitionBase(values, "transition-delay");
 	if (duration === "0s" && delay === "0s") {
 		return null;
 	}
+	const properties = getTransitionBase(values, "transition-property");
+	const easing = getTransitionBase(values, "transition-timing-function");
+	const key = `${duration}\0${delay}\0${properties}\0${easing}`;
+	let timings = transitionTimings.get(key);
+	if (timings === undefined) {
+		timings = parseTransitions(duration, delay, properties, easing);
+		if (transitionTimings.size > 256) {
+			transitionTimings.clear();
+		}
+		transitionTimings.set(key, timings);
+	}
+	return timings;
+}
+
+function parseTransitions(
+	duration: string,
+	delay: string,
+	properties: string,
+	easing: string,
+): ReadonlyMap<string, TransitionTiming> | null {
 	const durations = splitCommaList(duration).map(parseCSSTime);
 	const delays = splitCommaList(delay).map(parseCSSTime);
 	if (!durations.some((d) => d > 0) && !delays.some((d) => d > 0)) {
 		return null;
 	}
-	const propertyList = getTransitionBase(values, "transition-property");
-	if (!propertyList || propertyList === "none") {
+	if (!properties || properties === "none") {
 		return null;
 	}
-	const easings = splitCommaList(
-		getTransitionBase(values, "transition-timing-function"),
-	);
-	const items = splitCommaList(propertyList);
+	const easings = splitCommaList(easing);
+	const items = splitCommaList(properties);
 	const out = new Map<string, TransitionTiming>();
 	items.forEach((item, index) => {
 		const name = normalizePropertyName(item);
