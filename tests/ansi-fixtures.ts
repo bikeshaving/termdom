@@ -403,7 +403,7 @@ export const scenarios: Scenario[] = [
 		name: "clipRect and viewport offset",
 		run: (): string => {
 			const framebuffer = new Framebuffer(8, 24, "rgb");
-			return renderFrame(framebuffer, {offset: 2}, (ctx) => {
+			return renderFrame(framebuffer, {offset: 2, cursorRow: 2}, (ctx) => {
 				ctx.drawText("visible row", 0, 0);
 				ctx.clipRect = {left: 2, top: 1, right: 10, bottom: 3};
 				ctx.drawText("clipped horizontally", 0, 1);

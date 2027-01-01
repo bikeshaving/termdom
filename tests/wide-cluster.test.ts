@@ -6,7 +6,7 @@ import {MockProcess, nextFrame, stripControlCodes} from "./test-utils.js";
 
 test("text written inside a wide cluster's span replaces the cluster", () => {
 	const framebuffer = new Framebuffer(2, 12, "rgb");
-	const ctx = framebuffer.beginFrame({offset: 0});
+	const ctx = framebuffer.beginFrame({offset: 0, cursorRow: 0});
 	ctx.drawText("काा", 2, 0);
 	ctx.drawText("ab", 3, 0);
 	ctx.drawText("cd", 6, 0);
@@ -34,11 +34,11 @@ test("text that replaces wide characters on a fill rewrites every column", () =>
 	// written, so a frame may skip neither.
 	const framebuffer = new Framebuffer(1, 20, "rgb");
 	const white = {bg: 0x1000000 | 0xffffff, fg: 0x1000000};
-	let ctx = framebuffer.beginFrame({offset: 0});
+	let ctx = framebuffer.beginFrame({offset: 0, cursorRow: 0});
 	ctx.drawText(" ".repeat(20), 0, 0, white);
 	ctx.drawText("日本語のテキストです", 0, 0, white);
 	framebuffer.endFrame();
-	ctx = framebuffer.beginFrame({offset: 0});
+	ctx = framebuffer.beginFrame({offset: 0, cursorRow: 0});
 	ctx.drawText(" ".repeat(20), 0, 0, white);
 	ctx.drawText("a", 0, 0, white);
 	const update = framebuffer.endFrame();

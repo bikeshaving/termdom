@@ -136,7 +136,7 @@ function emit(
 ): string {
 	const framebuffer = new Framebuffer(rows, cols, "rgb");
 	framebuffer.measurer = measurer;
-	const context = framebuffer.beginFrame({offset: 0});
+	const context = framebuffer.beginFrame({offset: 0, cursorRow: 0});
 	for (const [index, cluster] of cells) {
 		context.drawText(cluster, index % cols, Math.floor(index / cols));
 	}
@@ -147,7 +147,7 @@ test("an image placeholder is not asked about, and page text spelled like one is
 	const {probes, measurer} = recordingMeasurer();
 	const framebuffer = new Framebuffer(1, 20, "rgb");
 	framebuffer.measurer = measurer;
-	const context = framebuffer.beginFrame({offset: 0});
+	const context = framebuffer.beginFrame({offset: 0, cursorRow: 0});
 	context.grid.setPlaceholder(0, 0, 0, {fg: 0x1000001});
 	context.drawText(getPlaceholder(1, 1), 4, 0);
 	const output = framebuffer.endFrame();

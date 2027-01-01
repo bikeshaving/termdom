@@ -4,6 +4,7 @@
  * embed's box.
  */
 
+import {decodeBase64, toBase64} from "./base64.ts";
 import {type Caret, CellGrid, CellPainter, type CellStyle} from "./cells.ts";
 import {toCellColor} from "./cssvalues.ts";
 import type {
@@ -21,12 +22,10 @@ import {
 	BLINK,
 	BOLD,
 	type CellPixels,
-	decodeBase64,
 	DEFAULT_COLOR,
 	type DefaultColors,
 	DIM,
 	DOUBLE_UNDERLINE,
-	encodeBase64,
 	INVERSE,
 	INVISIBLE,
 	ITALIC,
@@ -717,13 +716,6 @@ function modifierField(
 }
 
 // xterm's modifier parameter: 1 plus shift 1, alt 2, ctrl 4.
-function encodeModifier(key: KeyLike): number {
-	return 1 +
-		(key.shiftKey ? 1 : 0) +
-		(key.altKey ? 2 : 0) +
-		(key.ctrlKey ? 4 : 0);
-}
-
 /**
  * The bytes a terminal sends for a key, as xterm sends them, or null for
  * a key it sends nothing for.
@@ -732,7 +724,8 @@ export function encodeKey(
 	key: KeyLike,
 	applicationCursor: boolean,
 ): string | null {
-	const modifier = encodeModifier(key);
+	// xterm's modifier parameter: 1 plus shift 1, alt 2, ctrl 4.
+	const modifier = 1 + (kittyModifiers(key) & 7);
 	const csi = CSI_KEYS[key.key];
 	if (csi !== undefined) {
 		if (modifier > 1) {
@@ -970,7 +963,7 @@ export class PTYSession {
 		if (data === "?") {
 			void this.listeners.readClipboard().then((text) => {
 				if (text !== null && !this.disposed && !this.exited) {
-					const data = encodeBase64(new TextEncoder().encode(text));
+					const data = toBase64(new TextEncoder().encode(text));
 					this.write(`\x1b]52;c;${data}\x1b\\`);
 				}
 			});

@@ -1678,6 +1678,14 @@ function computePositionOffset(part: string): string {
 		: `calc(100% - ${offset})`;
 }
 
+/** A <position> as its offsets from the left and the top, or null. */
+export function getPositionOffsets(value: string): [string, string] | null {
+	const parts = splitPosition(value);
+	return parts === null
+		? null
+		: [computePositionOffset(parts[0]), computePositionOffset(parts[1])];
+}
+
 function expandBackgroundPosition(value: string): Record<string, string> {
 	const layers = splitCommaList(value).map(splitPosition);
 	if (layers.length === 0 || layers.some((layer) => layer === null)) {

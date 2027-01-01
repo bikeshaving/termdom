@@ -8,8 +8,8 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {toBase64} from "../src/internal/base64.ts";
 import {getStyleKey} from "../src/internal/cssom.ts";
-import {toBase64} from "../src/internal/imagecodecs.ts";
 import {inputDispatched, MockProcess, nextFrame} from "./test-utils.ts";
 
 function describe(dom: TermDOM): string[] {

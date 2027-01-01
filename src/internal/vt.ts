@@ -54,67 +54,6 @@ const MAX_INTERMEDIATES = 8;
 // The UTF-16 units one cell's cluster holds. Marks past it are dropped.
 const MAX_CLUSTER_LENGTH = 32;
 
-const BASE64_ALPHABET =
-	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const BASE64_CODES = new Int8Array(128).fill(-1);
-for (let i = 0; i < BASE64_ALPHABET.length; i++) {
-	BASE64_CODES[BASE64_ALPHABET.charCodeAt(i)] = i;
-}
-
-// What OSC 52 carries the clipboard's text in.
-export function encodeBase64(bytes: Uint8Array): string {
-	let out = "";
-	let i = 0;
-	for (; i + 2 < bytes.length; i += 3) {
-		const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-		out +=
-			BASE64_ALPHABET[n >> 18] +
-			BASE64_ALPHABET[(n >> 12) & 63] +
-			BASE64_ALPHABET[(n >> 6) & 63] +
-			BASE64_ALPHABET[n & 63];
-	}
-	const rest = bytes.length - i;
-	if (rest === 1) {
-		const n = bytes[i] << 16;
-		out += BASE64_ALPHABET[n >> 18] + BASE64_ALPHABET[(n >> 12) & 63] + "==";
-	} else if (rest === 2) {
-		const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
-		out +=
-			BASE64_ALPHABET[n >> 18] +
-			BASE64_ALPHABET[(n >> 12) & 63] +
-			BASE64_ALPHABET[(n >> 6) & 63] +
-			"=";
-	}
-	return out;
-}
-
-// Tolerant, since terminals differ. Bytes outside the alphabet are
-// skipped and an unpadded tail decodes. Null when the digit count
-// carries no byte.
-export function decodeBase64(text: string): Uint8Array | null {
-	const bytes = new Uint8Array((text.length * 3) >> 2);
-	let held = 0;
-	let bits = 0;
-	let length = 0;
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		const value = code < 128 ? BASE64_CODES[code] : -1;
-		if (value < 0) {
-			continue;
-		}
-		held = (held << 6) | value;
-		bits += 6;
-		if (bits >= 8) {
-			bits -= 8;
-			bytes[length++] = (held >> bits) & 0xff;
-		}
-	}
-	if (bits >= 6) {
-		return null;
-	}
-	return bytes.subarray(0, length);
-}
-
 // Printable characters, ending before a high surrogate whose pair the
 // text may cut, and a CSI with no control inside it.
 const PRINTABLE_RUN =
@@ -146,6 +85,22 @@ export class Line {
 	}
 }
 
+// Makes the cells from `start` to `end` blanks in the given colors.
+function fillCells(
+	line: Line,
+	start: number,
+	end: number,
+	fg: number,
+	bg: number,
+	attrs: number,
+): void {
+	line.chars.fill("", start, end);
+	line.widths.fill(1, start, end);
+	line.fg.fill(fg, start, end);
+	line.bg.fill(bg, start, end);
+	line.attrs.fill(attrs, start, end);
+}
+
 function eraseCells(line: Line, start: number, end: number, bg: number): void {
 	start = Math.max(0, start);
 	end = Math.min(line.cols, end);
@@ -158,11 +113,7 @@ function eraseCells(line: Line, start: number, end: number, bg: number): void {
 	if (end < line.cols && line.widths[end] === 0) {
 		end++;
 	}
-	line.chars.fill("", start, end);
-	line.widths.fill(1, start, end);
-	line.fg.fill(DEFAULT_COLOR, start, end);
-	line.bg.fill(bg, start, end);
-	line.attrs.fill(0, start, end);
+	fillCells(line, start, end, DEFAULT_COLOR, bg, 0);
 }
 
 // After cells shift, a wide character can lose either half. The half
@@ -523,23 +474,7 @@ export class Parser {
 				} else if (code < 0x30) {
 					this.collect(code);
 					this.state = ESCAPE_INTERMEDIATE;
-				} else if (code === 0x5b) {
-					this.params = [[0]];
-					this.prefix = "";
-					this.intermediates = "";
-					this.state = CSI_ENTRY;
-				} else if (code === 0x5d) {
-					this.osc = "";
-					this.state = OSC_STRING;
-				} else if (code === 0x50) {
-					this.dcs = "";
-					this.state = DCS_STRING;
-				} else if (code === 0x5f) {
-					this.apc = "";
-					this.state = APC_STRING;
-				} else if (code === 0x58 || code === 0x5e) {
-					this.state = IGNORED_STRING;
-				} else {
+				} else if (!this.startSequence(code)) {
 					this.state = GROUND;
 					this.handlers.esc(String.fromCharCode(code));
 				}
@@ -662,34 +597,43 @@ export class Parser {
 	}
 
 	// The 8-bit controls, as xterm reads them: CSI, OSC, DCS and APC start
-	// their sequences, and the rest are controls.
+	// their sequences as ESC and the byte 0x40 below do, and the rest are
+	// controls.
 	consumeC1(code: number): void {
+		if (!this.startSequence(code - 0x40)) {
+			this.state = GROUND;
+			this.handlers.execute(code);
+		}
+	}
+
+	// Starts the sequence that ESC and `code` introduce. Returns false when
+	// they introduce none.
+	startSequence(code: number): boolean {
 		switch (code) {
-			case 0x9b:
+			case 0x5b:
 				this.params = [[0]];
 				this.prefix = "";
 				this.intermediates = "";
 				this.state = CSI_ENTRY;
-				return;
-			case 0x9d:
+				return true;
+			case 0x5d:
 				this.osc = "";
 				this.state = OSC_STRING;
-				return;
-			case 0x90:
+				return true;
+			case 0x50:
 				this.dcs = "";
 				this.state = DCS_STRING;
-				return;
-			case 0x9f:
+				return true;
+			case 0x5f:
 				this.apc = "";
 				this.state = APC_STRING;
-				return;
-			case 0x98:
-			case 0x9e:
+				return true;
+			case 0x58:
+			case 0x5e:
 				this.state = IGNORED_STRING;
-				return;
+				return true;
 		}
-		this.state = GROUND;
-		this.handlers.execute(code);
+		return false;
 	}
 }
 
@@ -1130,11 +1074,7 @@ export class Terminal {
 	// Blank cells in the current colors and attributes, as xterm leaves
 	// where a wide character did not fit or was cut.
 	fillBlank(line: Line, start: number, end: number): void {
-		line.chars.fill("", start, end);
-		line.widths.fill(1, start, end);
-		line.fg.fill(this.fg, start, end);
-		line.bg.fill(this.bg, start, end);
-		line.attrs.fill(this.printedAttrs(), start, end);
+		fillCells(line, start, end, this.fg, this.bg, this.printedAttrs());
 	}
 
 	// Adds a character to the one printed before it, which grows to
@@ -1174,11 +1114,8 @@ export class Terminal {
 			line.widths[col] = width;
 			const from = col + preceding.width;
 			eraseCells(line, from, from + grow, this.bg);
-			line.chars.fill("", from, from + grow);
+			this.fillBlank(line, from, from + grow);
 			line.widths.fill(0, from, from + grow);
-			line.fg.fill(this.fg, from, from + grow);
-			line.bg.fill(this.bg, from, from + grow);
-			line.attrs.fill(this.printedAttrs(), from, from + grow);
 			this.wrapPending = false;
 			this.x = col + preceding.width;
 			this.preceding = {col, width, joining};
@@ -1828,11 +1765,7 @@ export class Terminal {
 		const line = this.lines[this.y];
 		count = Math.min(count, this.cols - this.x);
 		shiftCells(line, this.x, this.x + count, this.cols - this.x - count);
-		line.chars.fill("", this.x, this.x + count);
-		line.widths.fill(1, this.x, this.x + count);
-		line.fg.fill(DEFAULT_COLOR, this.x, this.x + count);
-		line.bg.fill(this.bg, this.x, this.x + count);
-		line.attrs.fill(0, this.x, this.x + count);
+		fillCells(line, this.x, this.x + count, DEFAULT_COLOR, this.bg, 0);
 		repairWide(line, DEFAULT_COLOR, this.bg, 0);
 	}
 
@@ -1841,11 +1774,7 @@ export class Terminal {
 		const line = this.lines[this.y];
 		count = Math.min(count, this.cols - this.x);
 		shiftCells(line, this.x + count, this.x, this.cols - this.x - count);
-		line.chars.fill("", this.cols - count);
-		line.widths.fill(1, this.cols - count);
-		line.fg.fill(DEFAULT_COLOR, this.cols - count);
-		line.bg.fill(this.bg, this.cols - count);
-		line.attrs.fill(0, this.cols - count);
+		fillCells(line, this.cols - count, this.cols, DEFAULT_COLOR, this.bg, 0);
 		repairWide(line, DEFAULT_COLOR, this.bg, 0);
 	}
 

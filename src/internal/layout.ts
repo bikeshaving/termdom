@@ -26,7 +26,6 @@ import {
 	getUsedOverflow,
 	hasLayoutOrPaintContainment,
 	isSettledForLayout,
-	MAX_RESTYLED,
 	OUT_OF_FLOW,
 	readCellLength,
 	readStyleAgain,
@@ -124,8 +123,7 @@ import {
 } from "./litest.ts";
 import type {MathBox} from "./mathml.ts";
 import {getReplacedSize, isReplacedBox, measureReplaced} from "./replaced.ts";
-import {implementsInterface} from "./slots.ts";
-import {_} from "./slots.ts";
+import {_, implementsInterface, MAX_RESTYLED} from "./slots.ts";
 import {
 	type ClusterWidths,
 	getParagraphDirection,

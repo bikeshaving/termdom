@@ -42,16 +42,15 @@ describe("cells through the pen", () => {
 		expect(output).toContain(family);
 	});
 
-	test("measureText and the layout agree on widths", () => {
-		const framebuffer = new Framebuffer(1, 10);
-		const context = framebuffer.beginFrame({offset: 0});
+	test("a cluster measures as it is drawn", () => {
+		const {clusterWidths} = new Framebuffer(1, 10)
+			.beginFrame({offset: 0, cursorRow: 0}).grid;
 		expect(
-			context.measureText("\u{1f468}\u200d\u{1f469}\u200d\u{1f467}")
-				.width,
+			clusterWidths.measure("\u{1f468}\u200d\u{1f469}\u200d\u{1f467}"),
 		).toBe(2);
-		expect(context.measureText("é").width).toBe(1);
-		expect(context.measureText("\u{1f1ef}\u{1f1f5}").width).toBe(2);
-		expect(context.measureText("日本").width).toBe(4);
+		expect(clusterWidths.measure("é")).toBe(1);
+		expect(clusterWidths.measure("\u{1f1ef}\u{1f1f5}")).toBe(2);
+		expect(clusterWidths.measure("日本")).toBe(4);
 	});
 });
 
@@ -108,9 +107,13 @@ describe("Framebuffer", () => {
 		test("handles viewport offset", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
-			const output = renderFrame(framebuffer, {offset: 2}, (ctx) => {
-				ctx.drawText("Test", 0, 0);
-			});
+			const output = renderFrame(
+				framebuffer,
+				{offset: 2, cursorRow: 2},
+				(ctx) => {
+					ctx.drawText("Test", 0, 0);
+				},
+			);
 
 			// Should contain cursor positioning for offset
 			expect(output).toContain("\x1b[3;1H"); // Row 3 (offset 2 + 1 for 1-based)
@@ -192,14 +195,18 @@ describe("Framebuffer", () => {
 			const framebuffer = new Framebuffer(10, 40);
 
 			// Frame 1
-			renderFrame(framebuffer, {offset: 2}, (ctx) => {
+			renderFrame(framebuffer, {offset: 2, cursorRow: 2}, (ctx) => {
 				ctx.drawText("Frame1", 0, 0);
 			});
 
 			// Frame 2 with same offset
-			const output = renderFrame(framebuffer, {offset: 2}, (ctx) => {
-				ctx.drawText("Frame2", 0, 1);
-			});
+			const output = renderFrame(
+				framebuffer,
+				{offset: 2, cursorRow: 2},
+				(ctx) => {
+					ctx.drawText("Frame2", 0, 1);
+				},
+			);
 
 			expect(output).not.toContain("S");
 			expect(output).not.toContain("T");
@@ -455,14 +462,18 @@ describe("Border Drawing", () => {
 		test("respects viewport offset", () => {
 			const framebuffer = new Framebuffer(5, 10);
 
-			const output = renderFrame(framebuffer, {offset: 2}, (ctx) => {
-				ctx.drawBox(0, 0, 3, 2, {
-					top: {style: "solid"},
-					right: {style: "solid"},
-					bottom: {style: "solid"},
-					left: {style: "solid"},
-				});
-			});
+			const output = renderFrame(
+				framebuffer,
+				{offset: 2, cursorRow: 2},
+				(ctx) => {
+					ctx.drawBox(0, 0, 3, 2, {
+						top: {style: "solid"},
+						right: {style: "solid"},
+						bottom: {style: "solid"},
+						left: {style: "solid"},
+					});
+				},
+			);
 
 			// Should position cursor accounting for viewport offset
 			expect(output).toContain("\x1b[3;1H"); // Row 3 (offset 2 + 1)

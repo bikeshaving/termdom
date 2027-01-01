@@ -345,23 +345,13 @@ function getStyleDiff(
 	const prevBg = grid.bg[prev];
 	const prevAttrs = grid.attrs[prev] & ATTR.StyleMask;
 
-	if (
-		fg === prevFg &&
-		bg === prevBg &&
-		attrs === prevAttrs &&
-		grid.border[index] === grid.border[prev]
-	) {
+	if (fg === prevFg && bg === prevBg && attrs === prevAttrs) {
 		return;
 	}
 
 	// Everything back to the terminal's own defaults is one code, not nine.
-	// Two cells that are both already default differ only in a border
-	// encoding, which the glyph carries rather than the SGR.
-	const wasDefault = prevFg === 0 && prevBg === 0 && prevAttrs === 0;
 	if (fg === 0 && bg === 0 && attrs === 0) {
-		if (!wasDefault) {
-			writer.resetStyle();
-		}
+		writer.resetStyle();
 		return;
 	}
 
@@ -374,7 +364,7 @@ function getStyleDiff(
 
 	const fgCode = fgChanged ? fg === 0 ? TO_DEFAULT : fg : UNCHANGED;
 	const bgCode = bgChanged ? bg === 0 ? TO_DEFAULT : bg : UNCHANGED;
-	const attrKey = fgChanged || bgChanged ? 1 + attrs * ATTR_KEY + prevAttrs : 0;
+	const attrKey = 1 + attrs * ATTR_KEY + prevAttrs;
 	if (writeKnownStyle(writer, fgCode, bgCode, attrKey)) {
 		return;
 	}
@@ -385,11 +375,9 @@ function getStyleDiff(
 	if (bgChanged) {
 		run.bg = bg === 0 ? null : bg;
 	}
-	if (fgChanged || bgChanged) {
-		run.attributes = getChangedAttributes(attrs, prevAttrs);
-		if (getUnderline(attrs) !== getUnderline(prevAttrs)) {
-			run.underline = getUnderline(attrs);
-		}
+	run.attributes = getChangedAttributes(attrs, prevAttrs);
+	if (getUnderline(attrs) !== getUnderline(prevAttrs)) {
+		run.underline = getUnderline(attrs);
 	}
 	writeStyle(writer, fgCode, bgCode, attrKey, run);
 }
@@ -619,6 +607,23 @@ function reachRows(rows: RowFlags, length: number): void {
 	}
 }
 
+// Moves the values from `start` to `stop` toward the start by `delta`, or
+// toward the end for a negative one. The places they leave become 0.
+function shiftValues(
+	values: Uint8Array | Uint32Array,
+	start: number,
+	stop: number,
+	delta: number,
+): void {
+	if (delta > 0) {
+		values.copyWithin(start, start + delta, stop);
+		values.fill(0, stop - delta, stop);
+	} else {
+		values.copyWithin(start - delta, start, stop + delta);
+		values.fill(0, start, start - delta);
+	}
+}
+
 /** The rows a frame has painted content on, a byte each. */
 class RowFlags {
 	flags: Uint8Array;
@@ -664,18 +669,7 @@ class RowFlags {
 			return;
 		}
 		reachRows(this, end);
-		const flags = this.flags;
-		const stop = end;
-		const count = Math.abs(delta);
-		if (count >= stop - top) {
-			flags.fill(0, top, stop);
-		} else if (delta > 0) {
-			flags.copyWithin(top, top + count, stop);
-			flags.fill(0, stop - count, stop);
-		} else {
-			flags.copyWithin(top + count, top, stop - count);
-			flags.fill(0, top, top + count);
-		}
+		shiftValues(this.flags, top, end, delta);
 	}
 }
 
@@ -969,11 +963,7 @@ export class Framebuffer {
 	prevBorders: Uint32Array | null;
 	// Which layer stroked each border of the frame last painted.
 	layers: Uint32Array | null;
-	prevFrame: {
-		offset: number;
-		cursorRow: number | undefined;
-		caret: Caret | null;
-	} | null;
+	prevFrame: {offset: number; cursorRow: number; caret: Caret | null} | null;
 
 	// The dropped grid, reused by the next frame of the same size.
 	spare: CellGrid | null;
@@ -1300,11 +1290,12 @@ export class Framebuffer {
 	}
 
 	beginFrame(
-		{offset, cursorRow: cursorPosition, regionRows, delta = 0, shift, bands}: {
+		{offset, cursorRow, regionRows, delta = 0, shift, bands}: {
 			/** Rows the document scroll has scrolled, negative downward. */
 			offset: number;
 
-			cursorRow?: number;
+			/** The screen row the frame's first row goes to. */
+			cursorRow: number;
 
 			/**
 			 * Rows past the terminal's height are printed with newlines, which is
@@ -1337,12 +1328,11 @@ export class Framebuffer {
 		const cols = this.colCount;
 		const next = this.takeGrid(frameRows, cols);
 
-		const regionTop = cursorPosition ?? 0;
 		const regionEnd = Math.min(regionRows ?? this.rowCount, this.rowCount);
 		const bandStart = Math.max(0, shift ? shift.top : 0);
 		const bandEnd = Math.min(
 			this.prev?.rows ?? 0,
-			shift ? shift.end : regionEnd - regionTop,
+			shift ? shift.end : regionEnd - cursorRow,
 		);
 		const scrolling =
 			delta !== 0 &&
@@ -1354,10 +1344,9 @@ export class Framebuffer {
 			this.prev.cols === cols &&
 			!overflowing &&
 			!this.needsScreenReset &&
-			!this.needsFullClear &&
-			cursorPosition !== undefined;
+			!this.needsFullClear;
 		const scrollPrefix = scrolling
-			? this.shiftPrevious(delta, bandStart, bandEnd, regionTop)
+			? this.shiftPrevious(delta, bandStart, bandEnd, cursorRow)
 			: "";
 
 		const prevFrame = this.prevFrame;
@@ -1375,7 +1364,7 @@ export class Framebuffer {
 			this.prev.cols === cols &&
 			// Only the document's own scroll moves the offset.
 			(prevFrame.offset === offset || prevFrame.offset - delta === offset) &&
-			prevFrame.cursorRow === cursorPosition &&
+			prevFrame.cursorRow === cursorRow &&
 			!this.needsScreenReset &&
 			!this.needsFullClear &&
 			!this.probesWaiting;
@@ -1471,16 +1460,17 @@ export class Framebuffer {
 			// The ED archived a copy of the old frame into the scrollback on
 			// every resize.
 			const resetFrame = this.needsScreenReset || this.needsFullClear;
+			// After a resize the terminal rewrapped our frame and moved the
+			// cursor where DECRC cannot find it. The row our content starts at
+			// still holds, since what is above us does not reflow-grow.
+			const startRow = this.needsScreenReset ? this.resetAtRow : cursorRow;
 			if (resetFrame) {
 				// Buffer rows are region-relative (the anchor row is where the
 				// frame CUPs to). regionRows is a screen-absolute end. Seed
 				// exactly the region's rows. Seeding further would count blank
 				// screen rows as content and skew the park the resize re-anchor
 				// measures from.
-				const anchorRow = this.needsScreenReset
-					? this.resetAtRow
-					: (cursorPosition ?? 0);
-				const regionHeight = (regionRows ?? this.rowCount) - anchorRow;
+				const regionHeight = (regionRows ?? this.rowCount) - startRow;
 				const seedRows = Math.min(frameRows, this.rowCount, regionHeight);
 				for (let row = 0; row < seedRows; row++) {
 					const rowStart = row * cols;
@@ -1567,48 +1557,23 @@ export class Framebuffer {
 
 			const writer = this.writer;
 			let prefix = scrollPrefix;
-			let frameStartRow: number | undefined;
 			if (hasContent) {
-				if (this.needsScreenReset) {
-					// After a resize the terminal rewrapped our frame and moved
-					// the cursor where DECRC cannot find it. The row our
-					// content starts at still holds, since what is above us
-					// does not reflow-grow. No home and no ED. That would wipe
-					// what is above us, and tmux archives a full-screen erase
-					// into the scrollback.
-					prefix += writer.cursorTo(this.resetAtRow + 1, 1).saveCursor().take();
-					this.hasSavedCursor = true;
-					this.needsScreenReset = false;
-					this.needsFullClear = false;
-					frameStartRow = this.resetAtRow;
-				} else if (cursorPosition !== undefined) {
-					prefix += writer.cursorTo(cursorPosition + 1, 1).saveCursor().take();
-					this.hasSavedCursor = true;
-					frameStartRow = cursorPosition;
-				} else if (offset > 0) {
-					prefix += writer.cursorTo(offset + 1, 1).take();
-					frameStartRow = offset;
-				} else if (this.hasSavedCursor) {
-					prefix += writer.restoreCursor().saveCursor().take();
-				} else {
-					prefix += writer.saveCursor().take();
-					this.hasSavedCursor = true;
-				}
-
-				if (this.needsFullClear) {
+				prefix += writer.cursorTo(startRow + 1, 1).saveCursor().take();
+				this.hasSavedCursor = true;
+				// A resize sends no home and no ED. That would wipe what is above
+				// us, and tmux archives a full-screen erase into the scrollback.
+				if (this.needsFullClear && !this.needsScreenReset) {
 					prefix += writer.eraseBelow().take();
-					this.needsFullClear = false;
 				}
+				this.needsScreenReset = false;
+				this.needsFullClear = false;
 			}
 
 			const output = generateANSI(
 				diff,
 				writer,
 				this.renderedLines,
-				frameStartRow !== undefined &&
-					frameStartRow + diff.rows <= this.rowCount
-					? frameStartRow
-					: -1,
+				startRow + diff.rows <= this.rowCount ? startRow : -1,
 				measurer,
 			);
 
@@ -1624,16 +1589,14 @@ export class Framebuffer {
 				}
 				staleOutput = writer.carriageReturn().eraseBelow().take();
 			} else if (
-				resetFrame &&
-				frameStartRow !== undefined &&
-				frameStartRow + contentHeight < this.rowCount
+				resetFrame && hasContent && startRow + contentHeight < this.rowCount
 			) {
 				// After a reset nothing below the content is trusted either,
 				// because the old frame may have been taller. Erase from the
 				// first row past the content. This is a PARTIAL erase, which no
 				// terminal treats as a screen clear worth archiving.
 				staleOutput = writer
-					.cursorTo(frameStartRow + contentHeight + 1, 1)
+					.cursorTo(startRow + contentHeight + 1, 1)
 					.eraseBelow()
 					.take();
 			}
@@ -1650,11 +1613,7 @@ export class Framebuffer {
 				this.prev = next;
 				this.spare = retired;
 				this.prevBorders = painted;
-				this.prevFrame = {
-					offset,
-					cursorRow: cursorPosition,
-					caret: painter.caret,
-				};
+				this.prevFrame = {offset, cursorRow, caret: painter.caret};
 			}
 			this.prevContentHeight = contentHeight;
 
@@ -1663,12 +1622,12 @@ export class Framebuffer {
 			// saves it there and the shell's next line lands under the page.
 			const parkHeight = regionRows === undefined
 				? contentHeight
-				: Math.min(contentHeight, regionRows - regionTop);
+				: Math.min(contentHeight, regionRows - cursorRow);
 			const parkOutput = hasContent && parkHeight > 0
 				? this.parkCursor(
 					caretVisible ? {row: caretBufferRow, col: caret.col} : null,
 					parkHeight,
-					frameStartRow,
+					startRow,
 				)
 				: "";
 
@@ -1699,48 +1658,18 @@ export class Framebuffer {
 	parkCursor(
 		caret: {row: number; col: number} | null,
 		contentHeight: number,
-		frameStartRow: number | undefined,
+		startRow: number,
 	): string {
-		const writer = this.writer;
 		if (caret !== null) {
 			this.park = {...caret};
-			if (frameStartRow !== undefined) {
-				return writer
-					.cursorTo(frameStartRow + caret.row + 1, caret.col + 1)
-					.take();
-			}
-			if (this.hasSavedCursor) {
-				writer.restoreCursor().saveCursor();
-				if (caret.row > 0) {
-					writer.cursorDown(caret.row);
-				}
-				writer.carriageReturn();
-				if (caret.col > 0) {
-					writer.cursorForward(caret.col);
-				}
-				return writer.take();
-			}
-			return "";
+			return this.writer
+				.cursorTo(startRow + caret.row + 1, caret.col + 1).take();
 		}
 		this.park = {row: Math.min(contentHeight, this.rowCount) - 1, col: 0};
-		if (frameStartRow !== undefined) {
-			// 0-based start + height = 1-based last row. The bottom
-			// margin caps it when the content overflows the screen.
-			const lastRow = Math.min(frameStartRow + contentHeight, this.rowCount);
-			return writer.cursorTo(lastRow, 1).take();
-		}
-		if (this.hasSavedCursor) {
-			// No absolute row to name. Restore the saved content
-			// start, re-save it, and step down. CUD stops at the
-			// bottom margin, which is the content's visible bottom
-			// when it overflows.
-			writer.restoreCursor().saveCursor();
-			if (contentHeight > 1) {
-				writer.cursorDown(contentHeight - 1);
-			}
-			return writer.carriageReturn().take();
-		}
-		return "";
+		// 0-based start + height = 1-based last row. The bottom margin caps
+		// it when the content overflows the screen.
+		const lastRow = Math.min(startRow + contentHeight, this.rowCount);
+		return this.writer.cursorTo(lastRow, 1).take();
 	}
 
 	// The cells of `next` that differ from `prev`, written into `diff`, row
@@ -1872,9 +1801,7 @@ export class Framebuffer {
 		const start = bandStart * cols;
 		const stop = bandEnd * cols;
 		const shift = Math.abs(delta) * cols;
-		if (shift >= stop - start) {
-			prev.clearRange(start, stop);
-		} else if (delta > 0) {
+		if (delta > 0) {
 			prev.moveRange(start, start + shift, stop);
 			prev.clearRange(stop - shift, stop);
 		} else {
@@ -1887,15 +1814,7 @@ export class Framebuffer {
 			if (borders === null || stop > borders.length) {
 				continue;
 			}
-			if (shift >= stop - start) {
-				borders.fill(0, start, stop);
-			} else if (delta > 0) {
-				borders.copyWithin(start, start + shift, stop);
-				borders.fill(0, stop - shift, stop);
-			} else {
-				borders.copyWithin(start + shift, start, stop - shift);
-				borders.fill(0, start, start + shift);
-			}
+			shiftValues(borders, start, stop, delta * cols);
 		}
 		this.renderedLines.shift(bandStart, bandEnd, delta);
 

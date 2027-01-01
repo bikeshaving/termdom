@@ -378,7 +378,7 @@ export class MockProcess extends EventEmitter implements ProcessLike {
 			this.terminal.cols,
 			this.colorDepth,
 		);
-		const context = framebuffer.beginFrame({offset: 0});
+		const context = framebuffer.beginFrame({offset: 0, cursorRow: 0});
 
 		for (let row = 0; row < this.terminal.rows; row++) {
 			const line = buffer.getLine(buffer.viewportY + row);
@@ -554,10 +554,10 @@ export function stripControlCodes(ansi: string): string {
  */
 export function renderFrame(
 	renderer: Framebuffer,
-	options: Parameters<Framebuffer["beginFrame"]>[0],
+	options: Partial<Parameters<Framebuffer["beginFrame"]>[0]>,
 	draw: (ctx: any) => void,
 ): string {
-	const context = renderer.beginFrame(options);
+	const context = renderer.beginFrame({offset: 0, cursorRow: 0, ...options});
 	draw(context);
 	return renderer.endFrame();
 }

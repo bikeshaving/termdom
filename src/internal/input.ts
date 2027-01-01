@@ -26,6 +26,8 @@ import {
 	handleCloseRequest,
 	HTMLInputElement,
 	HTMLTextAreaElement,
+	isFocusableArea,
+	isHiddenFromFocus,
 	isPageScrollable,
 	lightDismissPress,
 	lightDismissRelease,
@@ -72,7 +74,6 @@ import {
 	getHTMLLocalName,
 	getLocalName,
 	getNodeType,
-	hasAttributeByName,
 	nodeContains,
 } from "./tree.ts";
 import {pxFromCells} from "./units.ts";
@@ -200,10 +201,6 @@ function getLegacyKeyCode(keyName: string): number {
 		(code.startsWith("Digit") ? code.charCodeAt(5) : 0);
 }
 
-// What Tab traverses and what a mousedown focuses.
-const FOCUSABLE_SELECTOR =
-	'a[href], input:not([disabled]), button:not([disabled]), textarea:not([disabled]), select:not([disabled]), details > summary:first-of-type, iframe, embed[type="application/x-pty" i], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])';
-
 // `barrier` is the nearest scope owner above with a negative tabindex.
 // The stop cannot be tabbed into from outside, but focus scripted inside
 // still navigates among stops behind the same barrier and exits past
@@ -223,40 +220,11 @@ function getSequentialFocusEntries(
 	root: Document | Element,
 	layout: Layout,
 ): SequentialEntry[] {
-	const isRendered = (element: Element): boolean => {
-		// A hidden element must not swallow a Tab press invisibly.
-		for (
-			let ancestor: Element | null = element;
-			ancestor;
-			ancestor = flatParentElement(ancestor)
-		) {
-			if (getComputedValue(ancestor, "display") === "none") {
-				return false;
-			}
-		}
-		try {
-			return layout.getRects(element).length > 0;
-		} catch (_err) {
-			return false;
-		}
-	};
-	const isInert = (element: Element): boolean => {
-		for (
-			let ancestor: Element | null = element;
-			ancestor;
-			ancestor = flatParentElement(ancestor)
-		) {
-			if (hasAttributeByName(ancestor, "inert")) {
-				return true;
-			}
-		}
-		return false;
-	};
 	const isFocusable = (element: Element): boolean =>
-		element.matches(FOCUSABLE_SELECTOR) &&
+		isFocusableArea(element) &&
 		getTabIndex(element) >= 0 &&
-		!isInert(element) &&
-		isRendered(element);
+		!isHiddenFromFocus(element) &&
+		layout.getRects(element).length > 0;
 
 	const buildScope = (
 		contents: Iterable<Node>,
@@ -1386,18 +1354,22 @@ function decodeMouseReport(code: number, isRelease: boolean, ticks: number): {
 	};
 }
 
+// The screen row the document starts on. Fullscreen paints from the
+// alternate screen's first row, whatever row the command started on.
+function getDocumentTop(input: Input): number {
+	return input.document.fullscreenElement === null
+		? input.framebuffer.documentTop
+		: 0;
+}
+
 function getDocumentPoint(input: Input, col: number, row: number): {
 	x: number;
 	y: number;
 	// False above the painted region, meaning a shell prompt's rows.
 	isInDocument: boolean;
 } {
-	// Fullscreen paints from the alternate screen's first row, whatever row
-	// the command started on.
 	const framebuffer = input.framebuffer;
-	const top = input.document.fullscreenElement === null
-		? framebuffer.documentTop
-		: 0;
+	const top = getDocumentTop(input);
 	const documentRow = row - 1 - top + framebuffer.scrollRow;
 	const isInDocument = documentRow >= 0;
 	return {
@@ -1454,9 +1426,7 @@ function getScreenPoint(
 	y: number,
 ): {screenX: number; screenY: number} {
 	const framebuffer = input.framebuffer;
-	const top = input.document.fullscreenElement === null
-		? framebuffer.documentTop
-		: 0;
+	const top = getDocumentTop(input);
 	return {
 		screenX: pxFromCells(x - framebuffer.scrollCol, false, input.document),
 		screenY: pxFromCells(y - framebuffer.scrollRow + top, true, input.document),
@@ -1467,7 +1437,7 @@ function getScreenPoint(
 const SCROLL_CELLS = {top: "scrollRow", left: "scrollCol"} as const;
 
 // The nearest scroller that can move takes the tick, else the document
-// scroll does. True when the tick escaped past both. A document taller
+// scroll does. A document taller
 // than the screen is a scrolling surface that keeps the wheel, and its
 // top is a stop, as an editor's is; one that fits has nothing to scroll,
 // so the wheel goes to the terminal's scrollback. Fullscreen has no
@@ -1759,7 +1729,7 @@ function dispatchPress(
 	// press does not scroll, as in browsers, or the page would move under
 	// the pointer before the button comes up.
 	let focusable: Element | null = target;
-	while (focusable !== null && !focusable.matches(FOCUSABLE_SELECTOR)) {
+	while (focusable !== null && !isFocusableArea(focusable)) {
 		focusable = flatParentElement(focusable);
 	}
 	const host = getEditingHost(target);
@@ -1952,41 +1922,29 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 		? active
 		: input.document.fullscreenElement || getDefaultTarget(input);
 
+	const init = {
+		key: keyName,
+		code,
+		keyCode,
+		charCode: 0,
+		which: keyCode,
+		ctrlKey,
+		shiftKey,
+		altKey,
+		metaKey,
+		bubbles: true,
+		composed: true,
+		cancelable: true,
+	};
 	const keydownEvent = constructInternal(() =>
-		new (getEventWindow(input, targetElement).KeyboardEvent)("keydown", {
-			key: keyName,
-			code,
-			keyCode,
-			charCode: 0,
-			which: keyCode,
-			ctrlKey,
-			shiftKey,
-			altKey,
-			metaKey,
-			bubbles: true,
-			composed: true,
-			cancelable: true,
-		}),
+		new (getEventWindow(input, targetElement).KeyboardEvent)("keydown", init),
 	);
 
 	const dispatchKeyup = (): void => {
 		dispatchAsUserAgent(
 			targetElement,
 			constructInternal(() =>
-				new (getEventWindow(input, targetElement).KeyboardEvent)("keyup", {
-					key: keyName,
-					code,
-					keyCode,
-					charCode: 0,
-					which: keyCode,
-					ctrlKey,
-					shiftKey,
-					altKey,
-					metaKey,
-					bubbles: true,
-					composed: true,
-					cancelable: true,
-				}),
+				new (getEventWindow(input, targetElement).KeyboardEvent)("keyup", init),
 			),
 		);
 	};
@@ -2068,18 +2026,11 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 		const charCode = char.codePointAt(0)!;
 		const keypressEvent = constructInternal(() =>
 			new (getEventWindow(input, targetElement).KeyboardEvent)("keypress", {
+				...init,
 				key: char,
-				code,
 				keyCode: charCode,
 				charCode,
 				which: charCode,
-				ctrlKey,
-				shiftKey,
-				altKey,
-				metaKey,
-				bubbles: true,
-				composed: true,
-				cancelable: true,
 			}),
 		);
 		if (dispatchAsUserAgent(targetElement, keypressEvent)) {
@@ -2118,7 +2069,7 @@ function insertText(
 // positive tab indexes come first by value, then the rest in tree order,
 // and the point sits among them at its own tab index.
 function getIndexPastPoint(
-	entries: ReadonlyArray<{element: Element; barrier: Element | null}>,
+	entries: readonly SequentialEntry[],
 	point: FocusStartingPoint,
 	reverse: boolean,
 ): number {
@@ -2159,13 +2110,11 @@ function getIndexPastPoint(
 	return -1;
 }
 
-type FocusEntry = ReturnType<typeof getSequentialFocusEntries>[number];
-
 // Tab order through the frames drawn in it: a frame's stops take the
 // iframe's place, as a browser navigates into a frame, and the iframe
 // stays a stop of its own when its frame holds none.
-function expandFrameStops(entries: FocusEntry[]): FocusEntry[] {
-	const expanded: FocusEntry[] = [];
+function expandFrameStops(entries: SequentialEntry[]): SequentialEntry[] {
+	const expanded: SequentialEntry[] = [];
 	for (const entry of entries) {
 		const inner = getDrawnFrameDocument(entry.element);
 		const attached = inner === null ? undefined : getAttachedDocument(inner);
@@ -2242,21 +2191,11 @@ function moveFocus(input: Input, reverse: boolean): void {
 	if (point !== null) {
 		nextIndex = getIndexPastPoint(entries, point, reverse);
 	}
-	if (nextIndex === -1 && currentIndex === -1) {
-		for (
-			let i = reverse ? entries.length - 1 : 0;
-			i >= 0 && i < entries.length;
-			i += step
-		) {
-			if (reachable(i)) {
-				nextIndex = i;
-				break;
-			}
-		}
-	} else if (nextIndex === -1) {
-		for (
-			let i = currentIndex + step; i >= 0 && i < entries.length; i += step
-		) {
+	if (nextIndex === -1) {
+		const start = currentIndex === -1 && reverse
+			? entries.length - 1
+			: currentIndex + step;
+		for (let i = start; i >= 0 && i < entries.length; i += step) {
 			if (reachable(i)) {
 				nextIndex = i;
 				break;

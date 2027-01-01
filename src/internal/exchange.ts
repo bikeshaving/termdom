@@ -1,3 +1,4 @@
+import {decodeBase64, toBase64} from "./base64.ts";
 import type {Cascade} from "./cssom.ts";
 import {
 	applyMutations,
@@ -25,13 +26,7 @@ import {
 	setInterval,
 	setTimeout,
 } from "./timers.ts";
-import {
-	decodeBase64,
-	encodeBase64,
-	OSC_LIMIT,
-	Parser,
-	type ParserHandlers,
-} from "./vt.ts";
+import {OSC_LIMIT, Parser, type ParserHandlers} from "./vt.ts";
 
 export type ColorDepth = "ansi" | "rgb" | "256";
 
@@ -1466,11 +1461,7 @@ export function setDisplayType(
 	if (!exchange.interactive || on === exchange.engagedModes.has(name)) {
 		return;
 	}
-	if (on) {
-		exchange.engagedModes.add(name);
-	} else {
-		exchange.engagedModes.delete(name);
-	}
+	noteMode(exchange, name, on);
 	let also = "";
 	// tmux clears every mouse mode when any one of ?1000 to ?1003 is
 	// reset, so turning motion reporting off took the button mode with
@@ -1567,17 +1558,20 @@ export function setCursorStyle(
 	}
 }
 
+function noteMode(exchange: Exchange, name: ModeName, on: boolean): void {
+	if (on) {
+		exchange.engagedModes.add(name);
+	} else {
+		exchange.engagedModes.delete(name);
+	}
+}
+
 function writeStyle(
 	exchange: Exchange,
 	name: "cursorShape" | "cursorColor",
 	on: boolean,
 ): void {
-	const {engagedModes} = exchange;
-	if (on) {
-		engagedModes.add(name);
-	} else {
-		engagedModes.delete(name);
-	}
+	noteMode(exchange, name, on);
 	writeMode(exchange, name, on);
 }
 
@@ -1846,9 +1840,9 @@ export async function negotiateKittyGraphicsInTmux(
 	return exchange.kittyGraphics.drawnInTmux;
 }
 
-// XTVERSION, and then the graphics query when the name is one of the
-// placeholder terminals. The graphics query waits for the name because
-// tmux reads an APC it is sent unwrapped as a title for the pane.
+// XTVERSION, and then the graphics query when asksGraphics allows it for
+// the name. The query waits for the name because tmux reads an APC it is
+// sent unwrapped as a title for the pane.
 async function askKittyGraphics(
 	exchange: Exchange,
 	throughTmux: boolean,
@@ -2134,19 +2128,14 @@ export function abandonColorDepthQuery(exchange: Exchange): void {
 	for (const entry of pending.filter(
 		(entry) => entry.group === "color-depth",
 	)) {
-		pending.splice(pending.indexOf(entry), 1);
-		entry.giveUp();
+		giveUp(pending, entry);
 	}
 }
 
 /** A terminal that answered a later question will not answer this. */
 export function abandonColorSchemeQuery(exchange: Exchange): void {
 	const pending = exchange.pendingReplies;
-	const index = pending.findIndex((entry) => entry.kind === "background");
-	if (index !== -1) {
-		const [entry] = pending.splice(index, 1);
-		entry.giveUp();
-	}
+	giveUp(pending, pending.find((entry) => entry.kind === "background"));
 }
 
 /** A terminal without DECRQM may echo the request's final byte as text. */
@@ -2399,7 +2388,7 @@ function createTitleEscape(text: string): string {
 }
 
 function createClipboardEscape(text: string): string {
-	return `\x1b]52;c;${encodeBase64(new TextEncoder().encode(text))}\x07`;
+	return `\x1b]52;c;${toBase64(new TextEncoder().encode(text))}\x07`;
 }
 
 interface WidthProbes {
@@ -2872,10 +2861,18 @@ function routeItems(session: Exchange, items: WireItem[]): void {
 
 type ReplyItem<K extends WireItem["kind"]> = Extract<WireItem, {kind: K}>;
 
-// `read` runs where the item is dispatched, so its side effects happen
-// in stream order. `absent` is the value silence produces. The cursor
-// questions have none and reject instead. A question whose answer has not
-// come by the time `until` settles is given up then.
+// Stops waiting for a reply, unless it already came.
+function giveUp(
+	pending: PendingReply[],
+	entry: PendingReply | undefined,
+): void {
+	const index = entry === undefined ? -1 : pending.indexOf(entry);
+	if (index !== -1) {
+		pending.splice(index, 1);
+		entry!.giveUp();
+	}
+}
+
 // A reply's wait counts in slices, each one a turn of the event loop. A
 // program that blocks, loading its modules say, holds its question in the
 // write queue and the answer unread, and a timer would come due with neither
@@ -2891,11 +2888,7 @@ function startReplyTimer(
 			startReplyTimer(entry, pending, ms - slice);
 			return;
 		}
-		const index = pending.indexOf(entry);
-		if (index !== -1) {
-			pending.splice(index, 1);
-		}
-		entry.giveUp();
+		giveUp(pending, entry);
 	}, slice);
 }
 
@@ -2915,6 +2908,10 @@ interface ReplyOptions<K extends WireItem["kind"], T> {
 	name?: string;
 }
 
+// `read` runs where the item is dispatched, so its side effects happen
+// in stream order. `absent` is the value silence produces. The cursor
+// questions have none and reject instead. A question whose answer has not
+// come by the time `until` settles is given up then.
 function nextReply<K extends WireItem["kind"], T>(
 	session: Exchange,
 	kind: K,
@@ -2967,22 +2964,14 @@ function nextReply<K extends WireItem["kind"], T>(
 		}
 		void session.write(options.ask);
 		void options.until?.then(() => {
-			const index = session.pendingReplies.indexOf(entry);
-			if (index !== -1) {
-				session.pendingReplies.splice(index, 1);
-				entry.giveUp();
-			}
+			giveUp(session.pendingReplies, entry);
 		});
 	});
 }
 
 function abandonClipboardQuery(session: Exchange): void {
 	const pending = session.pendingReplies;
-	const index = pending.findIndex((entry) => entry.clipboard);
-	if (index !== -1) {
-		const [entry] = pending.splice(index, 1);
-		entry.giveUp();
-	}
+	giveUp(pending, pending.find((entry) => entry.clipboard));
 }
 
 function isWidthReply(session: Exchange, item: WireItem): boolean {

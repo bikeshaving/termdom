@@ -17,6 +17,7 @@
  * protocol's query place images at the cursor only, and would show the
  * placeholders as unknown characters.
  */
+import {toBase64} from "./base64.ts";
 import type {CellGrid} from "./cells.ts";
 import {loadImageCodecs} from "./images.ts";
 
@@ -475,7 +476,7 @@ function encodeImage(
 	bytes: Uint8Array | Uint8ClampedArray,
 	compressed: boolean,
 ): string {
-	const payload = loadImageCodecs().toBase64(bytes);
+	const payload = toBase64(bytes);
 	const control =
 		`a=T,U=1,q=2,f=32,${compressed ? "o=z," : ""}` +
 		`s=${image.width},v=${image.height},` +

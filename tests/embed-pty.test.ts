@@ -6,7 +6,8 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {type PTYClipboardReadEvent, TermDOM} from "../src/index.ts";
-import {encodePNG, toBase64} from "../src/internal/imagecodecs.ts";
+import {toBase64} from "../src/internal/base64.ts";
+import {encodePNG} from "../src/internal/imagecodecs.ts";
 import {getPlaceholder} from "../src/internal/kitty.ts";
 import {
 	encodeKey,

@@ -585,6 +585,52 @@ export function sampleBitmap(
 }
 
 /**
+ * Draws a bitmap, scaled to the size of `place`, into `pixels`. Only the
+ * part inside `cut` is drawn. `sampled` keeps each part's pixels for a later
+ * copy cut the same way.
+ */
+export function drawBitmap(
+	pixels: Uint8ClampedArray,
+	stride: number,
+	bitmap: Bitmap,
+	place: {x: number; y: number; width: number; height: number},
+	cut: {left: number; top: number; right: number; bottom: number},
+	smooth = true,
+	sampled: Map<string, Uint8ClampedArray> | null = null,
+): void {
+	const width = cut.right - cut.left;
+	const height = cut.bottom - cut.top;
+	const x = cut.left - place.x;
+	const y = cut.top - place.y;
+	const key = `${x},${y},${width},${height}`;
+	let part = sampled?.get(key);
+	if (part === undefined) {
+		noteDrawn(bitmap, place.width, place.height);
+		const scaleX = getNaturalWidth(bitmap) / place.width;
+		const scaleY = getNaturalHeight(bitmap) / place.height;
+		part = sampleBitmap(
+			bitmap,
+			width,
+			height,
+			{
+				x: x * scaleX,
+				y: y * scaleY,
+				width: width * scaleX,
+				height: height * scaleY,
+			},
+			smooth,
+		);
+		sampled?.set(key, part);
+	}
+	for (let row = 0; row < height; row++) {
+		pixels.set(
+			part.subarray(row * width * 4, (row + 1) * width * 4),
+			((cut.top + row) * stride + cut.left) * 4,
+		);
+	}
+}
+
+/**
  * The bitmap at half its size, each pixel the average of four. Opaque pixels
  * are averaged as whole words, two channels at a time.
  */
@@ -1120,16 +1166,14 @@ export class ImageDecoder {
 				if (message.error !== undefined) {
 					job.reject(new Error(message.error));
 				} else {
-					job.resolve(
-						keepFull({
-							width: message.width!,
-							height: message.height!,
-							data: new Uint8ClampedArray(message.data!),
-							naturalWidth: message.naturalWidth,
-							naturalHeight: message.naturalHeight,
-							full: message.full && new Uint8ClampedArray(message.full),
-						}),
-					);
+					job.resolve({
+						width: message.width!,
+						height: message.height!,
+						data: new Uint8ClampedArray(message.data!),
+						naturalWidth: message.naturalWidth,
+						naturalHeight: message.naturalHeight,
+						full: message.full && new Uint8ClampedArray(message.full),
+					});
 				}
 			});
 		};

@@ -23,6 +23,7 @@ import {
 	numberFromCSSColor,
 	parseCanvasFont,
 	parseColor,
+	parseFontWeight,
 	splitComponents,
 	toCellColor,
 } from "./cssvalues.ts";
@@ -212,47 +213,14 @@ export function createImageBitmapFrom(
 	}
 	const x = Math.floor(sx ?? 0);
 	const y = Math.floor(sy ?? 0);
-	const width = Math.floor(sw ?? getNaturalWidth(bitmap));
-	const height = Math.floor(sh ?? getNaturalHeight(bitmap));
+	const width = Math.floor(sw ?? bitmap.width);
+	const height = Math.floor(sh ?? bitmap.height);
 	if (width <= 0 || height <= 0) {
 		throw new DOMException("The crop rectangle is empty", "IndexSizeError");
 	}
-	if (bitmap.width === getNaturalWidth(bitmap)) {
-		const copy = createBitmap(width, height);
-		copyRect(bitmap, x, y, copy, 0, 0, width, height);
-		return new ImageBitmap(copy);
-	}
-	// From an image kept smaller than it is, the copy is kept as small,
-	// and measures the crop. What the crop takes past the image's edge is
-	// transparent.
-	const keptX = bitmap.width / getNaturalWidth(bitmap);
-	const keptY = bitmap.height / getNaturalHeight(bitmap);
-	const copy = createBitmap(
-		Math.max(1, Math.round(width * keptX)),
-		Math.max(1, Math.round(height * keptY)),
-	);
-	const left = Math.max(x, 0);
-	const top = Math.max(y, 0);
-	const right = Math.min(x + width, getNaturalWidth(bitmap));
-	const bottom = Math.min(y + height, getNaturalHeight(bitmap));
-	const toLeft = Math.round((left - x) * keptX);
-	const toTop = Math.round((top - y) * keptY);
-	const toWidth = Math.round((right - x) * keptX) - toLeft;
-	const toHeight = Math.round((bottom - y) * keptY) - toTop;
-	if (toWidth > 0 && toHeight > 0) {
-		const part = {
-			width: toWidth,
-			height: toHeight,
-			data: sampleBitmap(bitmap, toWidth, toHeight, {
-				x: left,
-				y: top,
-				width: right - left,
-				height: bottom - top,
-			}),
-		};
-		copyRect(part, 0, 0, copy, toLeft, toTop, toWidth, toHeight);
-	}
-	return new ImageBitmap({...copy, naturalWidth: width, naturalHeight: height});
+	const copy = createBitmap(width, height);
+	copyRect(bitmap, x, y, copy, 0, 0, width, height);
+	return new ImageBitmap(copy);
 }
 
 function copyRect(
@@ -369,6 +337,17 @@ function apply(m: Matrix, x: number, y: number): [number, number] {
 
 function isFiniteAll(...values: number[]): boolean {
 	return values.every(Number.isFinite);
+}
+
+function readMatrix(init?: Partial<CanvasMatrix>): Matrix {
+	return [
+		init?.a ?? 1,
+		init?.b ?? 0,
+		init?.c ?? 0,
+		init?.d ?? 1,
+		init?.e ?? 0,
+		init?.f ?? 0,
+	];
 }
 
 /** A DOMMatrix's 2D members, for getTransform(). */
@@ -799,15 +778,7 @@ export class Path2D {
 	}
 
 	addPath(path: Path2D, transform?: Partial<CanvasMatrix>): void {
-		const m: Matrix = [
-			transform?.a ?? 1,
-			transform?.b ?? 0,
-			transform?.c ?? 0,
-			transform?.d ?? 1,
-			transform?.e ?? 0,
-			transform?.f ?? 0,
-		];
-		_(this).builder.append(_(path).builder.subpaths, m);
+		_(this).builder.append(_(path).builder.subpaths, readMatrix(transform));
 	}
 
 	moveTo(x: number, y: number): void {
@@ -905,6 +876,16 @@ function parseSVGPath(data: string, path: Path2D): void {
 	let command = "";
 	let previous = "";
 	const number = () => parseFloat(tokens[i++]);
+	// A flag is one digit, and what follows may be written against it.
+	const flag = () => {
+		const token = tokens[i] ?? "";
+		if (token.length > 1) {
+			tokens[i] = token.slice(1);
+		} else {
+			i++;
+		}
+		return token[0] === "1";
+	};
 	const hasNumber = () => i < tokens.length && !/^[a-zA-Z]$/.test(tokens[i]);
 	while (i < tokens.length) {
 		if (/^[a-zA-Z]$/.test(tokens[i])) {
@@ -979,8 +960,8 @@ function parseSVGPath(data: string, path: Path2D): void {
 				const rx = Math.abs(number());
 				const ry = Math.abs(number());
 				const rotation = (number() * Math.PI) / 180;
-				const large = number() !== 0;
-				const sweep = number() !== 0;
+				const large = flag();
+				const sweep = flag();
 				const tx = ox + number();
 				const ty = oy + number();
 				svgArc(path, x, y, rx, ry, rotation, large, sweep, tx, ty);
@@ -1179,6 +1160,7 @@ interface StrokeStyle {
 	cap: CanvasLineCap;
 	join: CanvasLineJoin;
 	miterLimit: number;
+	// An even count of lengths.
 	dash: number[];
 	dashOffset: number;
 }
@@ -1207,9 +1189,7 @@ function dashSubpath(
 	if (style.dash.length === 0) {
 		return [all];
 	}
-	const pattern = style.dash.length % 2 === 0
-		? style.dash
-		: [...style.dash, ...style.dash];
+	const pattern = style.dash;
 	const total = pattern.reduce((sum, value) => sum + value, 0);
 	if (total <= 0) {
 		return [all];
@@ -1545,14 +1525,7 @@ export class CanvasPattern {
 	}
 
 	setTransform(transform?: Partial<CanvasMatrix>): void {
-		_(this).patternTransform = [
-			transform?.a ?? 1,
-			transform?.b ?? 0,
-			transform?.c ?? 0,
-			transform?.d ?? 1,
-			transform?.e ?? 0,
-			transform?.f ?? 0,
-		];
+		_(this).patternTransform = readMatrix(transform);
 	}
 }
 
@@ -1565,11 +1538,9 @@ function getPatternColor(
 	if (inverse !== null) {
 		[x, y] = apply(inverse, x, y);
 	}
-	const bitmap = slots.patternBitmap;
-	const {width, height, data} = bitmap;
-	// The pattern tiles at the image's natural size.
-	let px = Math.floor((x * width) / getNaturalWidth(bitmap));
-	let py = Math.floor((y * height) / getNaturalHeight(bitmap));
+	const {width, height, data} = slots.patternBitmap;
+	let px = Math.floor(x);
+	let py = Math.floor(y);
 	if (slots.repeatX) {
 		px = ((px % width) + width) % width;
 	}
@@ -1938,10 +1909,8 @@ export class CanvasRenderingContext2D {
 			return;
 		}
 		const state = _(this).state;
-		const weight = font.longhands["font-weight"];
 		state.font = font.serialized;
-		state.bold =
-			weight === "bold" || weight === "bolder" || Number(weight) >= 600;
+		state.bold = parseFontWeight(font.longhands["font-weight"]) >= 600;
 		state.italic = font.longhands["font-style"] !== "normal";
 	}
 
@@ -2079,11 +2048,8 @@ export class CanvasRenderingContext2D {
 
 	reset(): void {
 		const slots = _(this);
-		slots.state = defaultState();
-		slots.stack = [];
-		slots.path = new PathBuilder();
+		resetContextState(this);
 		slots.host.bitmap().data.fill(0);
-		slots.text = [];
 		slots.host.changed();
 	}
 
@@ -2131,14 +2097,7 @@ export class CanvasRenderingContext2D {
 		if (typeof a === "number") {
 			setMatrix(slots, [a, b!, c!, d!, e!, f!]);
 		} else {
-			setMatrix(slots, [
-				a?.a ?? 1,
-				a?.b ?? 0,
-				a?.c ?? 0,
-				a?.d ?? 1,
-				a?.e ?? 0,
-				a?.f ?? 0,
-			]);
+			setMatrix(slots, readMatrix(a));
 		}
 	}
 
@@ -2254,8 +2213,6 @@ export class CanvasRenderingContext2D {
 		}
 		const copy = createBitmap(bitmap.width, bitmap.height);
 		copy.data.set(bitmap.data);
-		copy.naturalWidth = getNaturalWidth(bitmap);
-		copy.naturalHeight = getNaturalHeight(bitmap);
 		return new CanvasPattern(copy, mode);
 	}
 
@@ -2334,43 +2291,21 @@ export class CanvasRenderingContext2D {
 
 	fill(pathOrRule?: Path2D | FillRule, rule?: FillRule): void {
 		const slots = _(this);
-		const args = readPathArgs(pathOrRule, rule);
-		const bitmap = slots.host.bitmap();
-		const mask = rasterize(
-			pathPolygons(subpathsFor(slots, args.path)),
-			bitmap.width,
-			bitmap.height,
-			args.rule,
+		paintMask(
+			slots,
+			getPathMask(slots, pathOrRule, rule),
+			slots.state.fillStyle,
 		);
-		paintMask(slots, mask, slots.state.fillStyle);
 	}
 
 	stroke(path?: Path2D): void {
 		const slots = _(this);
-		const bitmap = slots.host.bitmap();
-		const mask = rasterize(
-			strokePolygons(
-				subpathsFor(slots, path),
-				getStrokeStyle(slots),
-				getTransformScale(slots),
-			),
-			bitmap.width,
-			bitmap.height,
-			"nonzero",
-		);
-		paintMask(slots, mask, slots.state.strokeStyle);
+		paintStroke(slots, subpathsFor(slots, path));
 	}
 
 	clip(pathOrRule?: Path2D | FillRule, rule?: FillRule): void {
 		const slots = _(this);
-		const args = readPathArgs(pathOrRule, rule);
-		const bitmap = slots.host.bitmap();
-		const mask = rasterize(
-			pathPolygons(subpathsFor(slots, args.path)),
-			bitmap.width,
-			bitmap.height,
-			args.rule,
-		);
+		const mask = getPathMask(slots, pathOrRule, rule);
 		const previous = slots.state.clip;
 		if (previous !== null) {
 			for (let i = 0; i < mask.length; i++) {
@@ -2478,18 +2413,7 @@ export class CanvasRenderingContext2D {
 		const slots = _(this);
 		builder.transform = slots.state.transform;
 		builder.rect(x, y, w, h);
-		const bitmap = slots.host.bitmap();
-		const mask = rasterize(
-			strokePolygons(
-				builder.subpaths,
-				getStrokeStyle(slots),
-				getTransformScale(slots),
-			),
-			bitmap.width,
-			bitmap.height,
-			"nonzero",
-		);
-		paintMask(slots, mask, slots.state.strokeStyle);
+		paintStroke(slots, builder.subpaths);
 	}
 
 	clearRect(x: number, y: number, w: number, h: number): void {
@@ -2512,7 +2436,7 @@ export class CanvasRenderingContext2D {
 				data[at] = data[at + 1] = data[at + 2] = 0;
 			}
 		}
-		dropText(slots, mask, 0.5);
+		dropText(slots, mask);
 		slots.host.changed();
 	}
 
@@ -2521,49 +2445,20 @@ export class CanvasRenderingContext2D {
 		if (bitmap === null || bitmap.width === 0 || bitmap.height === 0) {
 			return;
 		}
-		let sx = 0;
-		let sy = 0;
-		let sw = getNaturalWidth(bitmap);
-		let sh = getNaturalHeight(bitmap);
-		let dx: number;
-		let dy: number;
-		let dw: number;
-		let dh: number;
-		if (args.length === 2) {
-			[dx, dy] = args;
-			const drawn = drawnSizes.get(image as object)?.();
-			dw = drawn?.width ?? sw;
-			dh = drawn?.height ?? sh;
-		} else if (args.length === 4) {
-			[dx, dy, dw, dh] = args;
-		} else if (args.length === 8) {
-			[sx, sy, sw, sh, dx, dy, dw, dh] = args;
-		} else {
-			throw new TypeError("drawImage takes 3, 5 or 9 arguments");
-		}
-		if (
-			!isFiniteAll(sx, sy, sw, sh, dx, dy, dw, dh) ||
-			sw === 0 ||
-			sh === 0 ||
-			dw === 0 ||
-			dh === 0
-		) {
+		const drawn = drawnSizes.get(image as object)?.() ?? bitmap;
+		const rects = readDrawRects(args, bitmap.width, bitmap.height, drawn);
+		if (rects === null) {
 			return;
 		}
-		// Negative sizes name the same rectangle from its other corner; they
-		// do not flip the image.
-		[sx, sw] = sw < 0 ? [sx + sw, -sw] : [sx, sw];
-		[sy, sh] = sh < 0 ? [sy + sh, -sh] : [sy, sh];
-		[dx, dw] = dw < 0 ? [dx + dw, -dw] : [dx, dw];
-		[dy, dh] = dh < 0 ? [dy + dh, -dh] : [dy, dh];
+		let [sx, sy, sw, sh, dx, dy, dw, dh] = rects;
 		// A source rectangle past the image's edges is clipped to them, and
 		// the destination shrinks with it (HTML's drawImage step 6).
 		const scaleX = dw / sw;
 		const scaleY = dh / sh;
 		const clippedX = Math.max(0, sx);
 		const clippedY = Math.max(0, sy);
-		const clippedRight = Math.min(getNaturalWidth(bitmap), sx + sw);
-		const clippedBottom = Math.min(getNaturalHeight(bitmap), sy + sh);
+		const clippedRight = Math.min(bitmap.width, sx + sw);
+		const clippedBottom = Math.min(bitmap.height, sy + sh);
 		if (clippedRight <= clippedX || clippedBottom <= clippedY) {
 			return;
 		}
@@ -2581,31 +2476,16 @@ export class CanvasRenderingContext2D {
 		const source = bitmap.data === target.data
 			? {...bitmap, data: bitmap.data.slice()}
 			: bitmap;
-		const builder = new PathBuilder();
-		builder.transform = slots.state.transform;
-		builder.rect(dx, dy, dw, dh);
-		const mask = rasterize(
-			pathPolygons(builder.subpaths),
-			target.width,
-			target.height,
-			"nonzero",
-		);
+		const mask = getRectMask(slots, dx, dy, dw, dh);
 		const inverse = invert(slots.state.transform);
 		if (inverse === null) {
 			return;
 		}
 		const operation = slots.state.globalCompositeOperation;
-		const unbounded = UNBOUNDED.has(operation);
-		const alpha = slots.state.globalAlpha;
-		const clip = slots.state.clip;
 		const smooth = slots.state.imageSmoothingEnabled;
-		const {width, height, data} = target;
-		// The source rectangle is in natural pixels. An image may keep fewer.
-		const keptX = source.width / getNaturalWidth(source);
-		const keptY = source.height / getNaturalHeight(source);
 		const sample = (u: number, v: number): RGBA => {
-			const px = (sx + ((u - dx) / dw) * sw) * keptX;
-			const py = (sy + ((v - dy) / dh) * sh) * keptY;
+			const px = sx + ((u - dx) / dw) * sw;
+			const py = sy + ((v - dy) / dh) * sh;
 			if (!smooth) {
 				const ix = Math.min(source.width - 1, Math.max(0, Math.floor(px)));
 				const iy = Math.min(source.height - 1, Math.max(0, Math.floor(py)));
@@ -2654,58 +2534,21 @@ export class CanvasRenderingContext2D {
 		const shrinkX = Math.abs(sw / (dw * scale));
 		const shrinkY = Math.abs(sh / (dh * scale));
 		const average = smooth && (shrinkX > 2 || shrinkY > 2);
-		for (let y = 0; y < height; y++) {
-			for (let x = 0; x < width; x++) {
-				const i = y * width + x;
-				const cover = mask[i];
-				const clipCover = clip === null ? 1 : clip[i];
-				if ((cover <= 0 && !unbounded) || clipCover <= 0) {
-					continue;
-				}
-				let color: RGBA = {r: 0, g: 0, b: 0, a: 0};
-				if (cover > 0) {
-					const [u, v] = apply(inverse, x + 0.5, y + 0.5);
-					if (average) {
-						const [u0, v0] = apply(inverse, x, y);
-						const [u1, v1] = apply(inverse, x + 1, y + 1);
-						const px0 = sx + ((Math.min(u0, u1) - dx) / dw) * sw;
-						const px1 = sx + ((Math.max(u0, u1) - dx) / dw) * sw;
-						const py0 = sy + ((Math.min(v0, v1) - dy) / dh) * sh;
-						const py1 = sy + ((Math.max(v0, v1) - dy) / dh) * sh;
-						const area = averageBitmap(
-							source,
-							Math.min(px0, px1),
-							Math.min(py0, py1),
-							Math.max(px0, px1),
-							Math.max(py0, py1),
-						);
-						color = {r: area[0], g: area[1], b: area[2], a: area[3] / 255};
-					} else {
-						color = sample(u, v);
-					}
-				}
-				const before = clipCover < 1
-					? [data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]]
-					: null;
-				composite(
-					data,
-					i * 4,
-					color.r,
-					color.g,
-					color.b,
-					color.a * alpha * cover,
-					operation,
-				);
-				if (before !== null) {
-					for (let c = 0; c < 4; c++) {
-						data[i * 4 + c] =
-							before[c] + (data[i * 4 + c] - before[c]) * clipCover;
-					}
-				}
+		compositeMask(slots, mask, (x, y) => {
+			if (!average) {
+				return sample(...apply(inverse, x + 0.5, y + 0.5));
 			}
-		}
+			const [u0, v0] = apply(inverse, x, y);
+			const [u1, v1] = apply(inverse, x + 1, y + 1);
+			const px0 = sx + ((Math.min(u0, u1) - dx) / dw) * sw;
+			const px1 = sx + ((Math.max(u0, u1) - dx) / dw) * sw;
+			const py0 = sy + ((Math.min(v0, v1) - dy) / dh) * sh;
+			const py1 = sy + ((Math.max(v0, v1) - dy) / dh) * sh;
+			const [r, g, b, a] = averageBitmap(source, px0, py0, px1, py1);
+			return {r, g, b, a: a / 255};
+		});
 		if (operation === "source-over" || operation === "copy") {
-			dropText(slots, mask, 0.5);
+			dropText(slots, mask);
 		}
 		slots.host.changed();
 	}
@@ -2788,8 +2631,7 @@ export class CanvasRenderingContext2D {
 			x0, y1 - y0);
 		// The pixels replace whatever text was drawn there.
 		slots.text = slots.text.filter((run) => {
-			const x = Math.min(target.width - 1, Math.max(0, Math.floor(run.x)));
-			const y = Math.min(target.height - 1, Math.max(0, Math.floor(run.y)));
+			const {x, y} = getAnchorPixel(run, target);
 			return x < left || y < top || x >= left + x1 - x0 || y >= top + y1 - y0;
 		});
 		slots.host.changed();
@@ -2817,12 +2659,9 @@ export class CanvasRenderingContext2D {
 	} {
 		const {host} = _(this);
 		const cell = host.pixelsPerCell();
-		const clusterWidths = getClusterWidths(host.canvas as HTMLCanvasElement);
-		let columns = 0;
-		for (const char of String(text)) {
-			columns += Math.max(0, clusterWidths.measure(char));
-		}
-		const width = columns * cell.x;
+		const width =
+			cell.x *
+			getClusterWidths(host.canvas as HTMLCanvasElement).measure(String(text));
 		return {
 			width,
 			actualBoundingBoxLeft: 0,
@@ -2893,6 +2732,40 @@ function getTransformScale(slots: Slots<CanvasRenderingContext2D>): number {
 	return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
 }
 
+function getPathMask(
+	slots: Slots<CanvasRenderingContext2D>,
+	pathOrRule?: Path2D | FillRule,
+	maybeRule?: FillRule,
+): Float32Array {
+	const {path, rule} = readPathArgs(pathOrRule, maybeRule);
+	return rasterizeOnto(slots, pathPolygons(subpathsFor(slots, path)), rule);
+}
+
+function paintStroke(
+	slots: Slots<CanvasRenderingContext2D>,
+	subpaths: Subpath[],
+): void {
+	const polygons = strokePolygons(
+		subpaths,
+		getStrokeStyle(slots),
+		getTransformScale(slots),
+	);
+	paintMask(
+		slots,
+		rasterizeOnto(slots, polygons, "nonzero"),
+		slots.state.strokeStyle,
+	);
+}
+
+function rasterizeOnto(
+	slots: Slots<CanvasRenderingContext2D>,
+	polygons: number[][],
+	rule: FillRule,
+): Float32Array {
+	const {width, height} = slots.host.bitmap();
+	return rasterize(polygons, width, height, rule);
+}
+
 function getRectMask(
 	slots: Slots<CanvasRenderingContext2D>,
 	x: number,
@@ -2903,13 +2776,7 @@ function getRectMask(
 	const builder = new PathBuilder();
 	builder.transform = slots.state.transform;
 	builder.rect(x, y, w, h);
-	const bitmap = slots.host.bitmap();
-	return rasterize(
-		pathPolygons(builder.subpaths),
-		bitmap.width,
-		bitmap.height,
-		"nonzero",
-	);
+	return rasterizeOnto(slots, pathPolygons(builder.subpaths), "nonzero");
 }
 
 function paintMask(
@@ -2917,86 +2784,69 @@ function paintMask(
 	mask: Float32Array,
 	paint: Paint,
 ): void {
-	const bitmap = slots.host.bitmap();
-	const {width, height, data} = bitmap;
 	const operation = slots.state.globalCompositeOperation;
-	const unbounded = UNBOUNDED.has(operation);
-	const alpha = slots.state.globalAlpha;
-	const clip = slots.state.clip;
 	const solid = typeof paint === "string" ? parseCanvasColor(paint) : null;
 	const inverse = typeof paint === "string"
 		? null
 		: invert(slots.state.transform);
+	const colorAt = (x: number, y: number): RGBA | null =>
+		solid ??
+		(inverse === null
+			? null
+			: getPaintColor(
+				paint as CanvasGradient | CanvasPattern,
+				...apply(inverse, x + 0.5, y + 0.5),
+			));
+	compositeMask(slots, mask, colorAt);
+	if (operation === "source-over") {
+		coverText(slots, mask, colorAt, slots.state.globalAlpha);
+	} else if (operation === "copy") {
+		dropText(slots, mask);
+	}
+	slots.host.changed();
+}
+
+// Composites a color for each pixel the mask covers onto the canvas,
+// through the clip. A null color is transparent.
+function compositeMask(
+	slots: Slots<CanvasRenderingContext2D>,
+	mask: Float32Array,
+	colorAt: (x: number, y: number) => RGBA | null,
+): void {
+	const {width, height, data} = slots.host.bitmap();
+	const operation = slots.state.globalCompositeOperation;
+	const unbounded = UNBOUNDED.has(operation);
+	const alpha = slots.state.globalAlpha;
+	const clip = slots.state.clip;
 	for (let y = 0; y < height; y++) {
 		for (let x = 0; x < width; x++) {
 			const i = y * width + x;
-			const clipCover = clip === null ? 1 : clip[i];
-			if (clipCover <= 0) {
-				continue;
-			}
 			const cover = mask[i];
-			if (cover <= 0 && !unbounded) {
+			const clipCover = clip === null ? 1 : clip[i];
+			if (clipCover <= 0 || (cover <= 0 && !unbounded)) {
 				continue;
 			}
-			let color: RGBA | null = solid;
-			if (color === null && cover > 0 && inverse !== null) {
-				const [ux, uy] = apply(inverse, x + 0.5, y + 0.5);
-				color = getPaintColor(paint as CanvasGradient | CanvasPattern, ux, uy);
-			}
-			const sa = color === null ? 0 : color.a * alpha * cover;
-			if (clipCover < 1) {
-				// Blend the result back toward the old pixel where the clip
-				// only partly covers it.
-				const before = [
-					data[i * 4],
-					data[i * 4 + 1],
-					data[i * 4 + 2],
-					data[i * 4 + 3],
-				];
-				composite(
-					data,
-					i * 4,
-					color?.r ?? 0,
-					color?.g ?? 0,
-					color?.b ?? 0,
-					sa,
-					operation,
-				);
+			const at = i * 4;
+			const color = cover > 0 ? colorAt(x, y) : null;
+			const before = clipCover < 1 ? data.slice(at, at + 4) : null;
+			composite(
+				data,
+				at,
+				color?.r ?? 0,
+				color?.g ?? 0,
+				color?.b ?? 0,
+				color === null ? 0 : color.a * alpha * cover,
+				operation,
+			);
+			// Blend the result back toward the old pixel where the clip only
+			// partly covers it.
+			if (before !== null) {
 				for (let c = 0; c < 4; c++) {
-					data[i * 4 + c] =
-						before[c] + (data[i * 4 + c] - before[c]) * clipCover;
+					data[at + c] = before[c] + (data[at + c] - before[c]) * clipCover;
 				}
-			} else {
-				composite(
-					data,
-					i * 4,
-					color?.r ?? 0,
-					color?.g ?? 0,
-					color?.b ?? 0,
-					sa,
-					operation,
-				);
 			}
 		}
 	}
-	if (operation === "source-over") {
-		coverText(
-			slots,
-			mask,
-			(x, y) =>
-				solid ??
-			(inverse === null
-				? null
-				: getPaintColor(
-					paint as CanvasGradient | CanvasPattern,
-					...apply(inverse, x + 0.5, y + 0.5),
-				)),
-			alpha,
-		);
-	} else if (operation === "copy") {
-		dropText(slots, mask, 0.5);
-	}
-	slots.host.changed();
 }
 
 // Translucent paint over text blends the text toward the paint, as it
@@ -3013,8 +2863,7 @@ function coverText(
 		return;
 	}
 	slots.text = slots.text.filter((run) => {
-		const x = Math.min(bitmap.width - 1, Math.max(0, Math.floor(run.x)));
-		const y = Math.min(bitmap.height - 1, Math.max(0, Math.floor(run.y)));
+		const {x, y} = getAnchorPixel(run, bitmap);
 		const cover = mask[y * bitmap.width + x];
 		if (cover <= 0) {
 			return true;
@@ -3037,24 +2886,32 @@ function coverText(
 	});
 }
 
+// An anchor on or past an edge (right-aligned text at the canvas's width,
+// say) is read at the nearest pixel inside, so clearing the canvas clears
+// it too.
+function getAnchorPixel(
+	run: CanvasTextRun,
+	bitmap: Bitmap,
+): {x: number; y: number} {
+	return {
+		x: Math.min(bitmap.width - 1, Math.max(0, Math.floor(run.x))),
+		y: Math.min(bitmap.height - 1, Math.max(0, Math.floor(run.y))),
+	};
+}
+
 // Text under the shape painted last is covered, as it would be
 // in pixels.
 function dropText(
 	slots: Slots<CanvasRenderingContext2D>,
 	mask: Float32Array,
-	threshold: number,
 ): void {
 	const bitmap = slots.host.bitmap();
 	if (bitmap.width === 0 || bitmap.height === 0) {
 		return;
 	}
-	// An anchor on or past an edge (right-aligned text at the canvas's
-	// width, say) is read at the nearest pixel inside, so clearing the
-	// canvas clears it too.
 	slots.text = slots.text.filter((run) => {
-		const x = Math.min(bitmap.width - 1, Math.max(0, Math.floor(run.x)));
-		const y = Math.min(bitmap.height - 1, Math.max(0, Math.floor(run.y)));
-		return mask[y * bitmap.width + x] < threshold;
+		const {x, y} = getAnchorPixel(run, bitmap);
+		return mask[y * bitmap.width + x] < 0.5;
 	});
 }
 
@@ -3138,6 +2995,42 @@ export function resetContextState(context: CanvasRenderingContext2D): void {
 /** Drop a context's text runs, as resizing the canvas does. */
 export function clearCanvasText(context: CanvasRenderingContext2D): void {
 	_(context).text = [];
+}
+
+// The source and destination rectangles drawImage()'s arguments after the
+// image name, as sx, sy, sw, sh, dx, dy, dw and dh, or null when there is
+// nothing to draw. `drawn` is the size drawn with no size given.
+function readDrawRects(
+	args: number[],
+	width: number,
+	height: number,
+	drawn: {width: number; height: number},
+): number[] | null {
+	let rects: number[];
+	if (args.length === 2) {
+		rects = [0, 0, width, height, ...args, drawn.width, drawn.height];
+	} else if (args.length === 4) {
+		rects = [0, 0, width, height, ...args];
+	} else if (args.length === 8) {
+		rects = [...args];
+	} else {
+		throw new TypeError("drawImage takes 3, 5 or 9 arguments");
+	}
+	if (!isFiniteAll(...rects)) {
+		return null;
+	}
+	// Negative sizes name the same rectangle from its other corner. They do
+	// not flip the image.
+	for (const at of [2, 3, 6, 7]) {
+		if (rects[at] === 0) {
+			return null;
+		}
+		if (rects[at] < 0) {
+			rects[at - 2] += rects[at];
+			rects[at] = -rects[at];
+		}
+	}
+	return rects;
 }
 
 // ---------------------------------------------------------------------------
@@ -3308,10 +3201,9 @@ export class CanvasCellGridContext {
 		}
 		const state = _(this).gridState;
 		state.font = font.serialized;
-		const weight = font.longhands["font-weight"];
-		const numeric = Number(weight);
-		state.bold = weight === "bold" || weight === "bolder" || numeric >= 600;
-		state.dim = weight === "lighter" || (numeric > 0 && numeric <= 300);
+		const weight = parseFontWeight(font.longhands["font-weight"]);
+		state.bold = weight >= 600;
+		state.dim = weight <= 300;
 		state.italic = font.longhands["font-style"] !== "normal";
 	}
 
@@ -3424,7 +3316,7 @@ export class CanvasCellGridContext {
 			String(text).replace(/[\t\n\f\r]/g, " "),
 			rtl ? "rtl" : "ltr",
 		);
-		const {width} = cells.measureText(visual);
+		const width = cells.grid.clusterWidths.measure(visual);
 		let col = Math.round(x);
 		const state = slots.gridState;
 		const align = state.textAlign;
@@ -3535,8 +3427,8 @@ export class CanvasCellGridContext {
 
 	measureText(text: string): {width: number} {
 		const slots = _(this);
-		return slots.gridHost.cells()
-			.measureText(toVisualOrder(String(text), getGridDirection(slots)));
+		const visual = toVisualOrder(String(text), getGridDirection(slots));
+		return {width: slots.gridHost.cells().grid.clusterWidths.measure(visual)};
 	}
 
 	/**
@@ -3556,39 +3448,17 @@ export class CanvasCellGridContext {
 		) {
 			return;
 		}
-		let sx = 0;
-		let sy = 0;
-		let sw = getNaturalWidth(bitmap);
-		let sh = getNaturalHeight(bitmap);
-		let dx: number;
-		let dy: number;
-		let dw: number;
-		let dh: number;
+		const width = getNaturalWidth(bitmap);
+		const height = getNaturalHeight(bitmap);
 		const cell = slots.gridHost.cellPixels();
-		if (args.length === 2) {
-			[dx, dy] = args;
-			dw = Math.max(1, Math.round(sw / cell.width));
-			dh = Math.max(1, Math.round(sh / cell.height));
-		} else if (args.length === 4) {
-			[dx, dy, dw, dh] = args;
-		} else if (args.length === 8) {
-			[sx, sy, sw, sh, dx, dy, dw, dh] = args;
-		} else {
-			throw new TypeError("drawImage takes 3, 5 or 9 arguments");
-		}
-		if (!isFiniteAll(sx, sy, sw, sh, dx, dy, dw, dh)) {
+		const rects = readDrawRects(args, width, height, {
+			width: Math.max(1, Math.round(width / cell.width)),
+			height: Math.max(1, Math.round(height / cell.height)),
+		});
+		if (rects === null) {
 			return;
 		}
-		// A negative size is the same rectangle measured from its other
-		// edge, as a 2d context normalizes it.
-		if (dw < 0) {
-			dx += dw;
-			dw = -dw;
-		}
-		if (dh < 0) {
-			dy += dh;
-			dh = -dh;
-		}
+		const [sx, sy, sw, sh, dx, dy, dw, dh] = rects;
 		const cols = Math.round(dw);
 		const rows = Math.round(dh);
 		if (cols <= 0 || rows <= 0) {
