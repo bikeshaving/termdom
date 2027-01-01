@@ -6057,7 +6057,10 @@ function getScrollShift(
 	layout: Layout,
 	layoutNode: LayoutNode,
 ): {x: number; y: number} {
-	const known = layout.inPass ? new Map() : (layout.movers ??= new Map());
+	// The tree keeps its shape from the time the extents are found.
+	const known = layout.inPass && !layout.collecting
+		? new Map()
+		: (layout.movers ??= new Map());
 	const movers = getMovers(layout, layoutNode, known);
 	if (import.meta.litest) {
 		const fresh = getMovers(layout, layoutNode, new Map());
