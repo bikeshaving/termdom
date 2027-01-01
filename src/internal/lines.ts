@@ -1,8 +1,30 @@
 import type * as CSSValues from "./cssvalues.ts";
 
+// What lays text out beyond the style record: where it breaks, how wide
+// it is, and where a line sits in its box.
+export interface TextStyle {
+	whiteSpace: string;
+	direction: string;
+	wordBreak: string;
+	overflowWrap: string;
+	textIndent: string;
+	textAlign: string;
+	textTransform: string;
+	letterSpacing: string;
+	tabSize: string;
+	listStyleType: string;
+	listStylePosition: string;
+	verticalAlign: string;
+	lineHeightRows: number;
+	zeroSized: boolean;
+}
+
+// What a line is made of, in order. `style` is that of the element the piece
+// is directly in, whose text it is part of.
 export interface InlineBlockLeaf {
 	type: "inline-block";
 	node: Element;
+	style: TextStyle;
 	breakResult?: Lines;
 	boxModel: CSSValues.BoxModel;
 	marginLeft: number;
@@ -23,6 +45,7 @@ export interface InlineBlockLeaf {
 export interface EdgeLeaf {
 	type: "edge";
 	node: Element;
+	style: TextStyle;
 	side: "start" | "end";
 	margin: number;
 	border: number;
@@ -32,8 +55,8 @@ export interface EdgeLeaf {
 export type Leaf =
 	InlineBlockLeaf |
 	EdgeLeaf |
-	{type: "text"; node: Text; content: string} |
-	{type: "br"; node: HTMLBRElement};
+	{type: "text"; node: Text; style: TextStyle; content: string} |
+	{type: "br"; node: HTMLBRElement; style: TextStyle};
 
 type LeafType = Leaf["type"];
 

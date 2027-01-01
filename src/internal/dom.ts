@@ -28203,7 +28203,7 @@ function capParseDepth(parentNode: Node): Node {
 		if (probe.parent !== null) {
 			probe = probe.parent;
 		} else {
-			const host = probe.nodeType === DOCUMENT_FRAGMENT_NODE
+			const host: Element | null = probe.nodeType === DOCUMENT_FRAGMENT_NODE
 				? (probe as Slots<DocumentFragment>).extra.host
 				: null;
 			probe = host === null ? null : _(host as Node);
