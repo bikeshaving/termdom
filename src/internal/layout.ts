@@ -9323,6 +9323,8 @@ export class Layout {
 		}
 		// The slot itself may be in no slot.
 		this.slotsLeft(moved);
+		// What the slot holds of its own shows only while nothing is in it.
+		this.slotsLeft([...slot.childNodes]);
 	}
 
 	// The nodes left the slot they were in, for another or for none.

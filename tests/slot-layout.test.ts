@@ -273,3 +273,25 @@ test("an inline that no slot takes has an empty rect", async () => {
 	expect([x, y, width, height]).toEqual([0, 0, 0, 0]);
 	dom.dispose();
 });
+
+test("fallback content has no box once the slot is given something", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 5});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML = "<div id=host></div>";
+	const host = document.getElementById("host")!;
+	const root = host.attachShadow({mode: "open"});
+	root.innerHTML = "<slot><p>fallback</p></slot>";
+	await nextFrame(dom);
+	const fallback = root.querySelector("p")!;
+	expect(fallback.getClientRects().length).toBe(1);
+
+	host.append("slotted");
+	await nextFrame(dom);
+	expect(fallback.getClientRects().length).toBe(0);
+
+	host.textContent = "";
+	await nextFrame(dom);
+	expect(fallback.getClientRects().length).toBe(1);
+	dom.dispose();
+});
