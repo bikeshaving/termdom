@@ -263,14 +263,21 @@ const BLOCKIFIED_TABLE_PARTS = new Set<Display>([
 	"table-cell",
 ]);
 
-// What a layout pass has worked out about the elements it meets. Styles and
-// the tree are settled before it starts, so each answer holds until it ends.
+// What a layout has worked out about the elements it met. Styles and the tree
+// are settled before a pass starts, so each answer holds until it ends. Rect
+// reads share theirs until a pass has something to do again.
 interface PassAnswers {
 	kinds: Map<Element, number>;
 	boxParents: Map<Node, Element | null>;
+	// Whether what is in the element is hidden.
+	hidden: Map<Element, boolean>;
 }
 
 let passAnswers: PassAnswers | null = null;
+
+function createPassAnswers(): PassAnswers {
+	return {kinds: new Map(), boxParents: new Map(), hidden: new Map()};
+}
 
 // The low bits of a kind are the display's place in DISPLAY_LIST, from 1.
 const DISPLAY_BITS = 31;
@@ -278,10 +285,24 @@ const BLOCKIFIED_READ = 32;
 const BLOCKIFIED = 64;
 const RUN_READ = 128;
 const RUN = 256;
+const SPLIT_READ = 512;
+const SPLIT = 1024;
+const HOLDS_BLOCK_READ = 2048;
+const HOLDS_BLOCK = 4096;
 const DISPLAY_LIST = [...DISPLAYS] as Display[];
 const DISPLAY_PLACES = new Map(
 	DISPLAY_LIST.map((display, index) => [display, index + 1]),
 );
+
+// Puts the layout's kept answers in use for a read, if nothing has changed
+// since they were given. Returns those in use before.
+function shareAnswers(layout: Layout): PassAnswers | null {
+	const outer = passAnswers;
+	if (outer === null && !layout.inPass && layout.isClean()) {
+		passAnswers = layout.answers ??= createPassAnswers();
+	}
+	return outer;
+}
 
 // Answers a yes or no question once per pass. A measurement that is logging
 // the styles it reads has to read them, so it is answered afresh.
@@ -574,6 +595,10 @@ function readMeasuredAsRun(element: Element): boolean {
 
 // An inline holding block-level content is broken apart (CSS2 §9.2.1.1).
 function isSplitAroundBlock(element: Element): boolean {
+	return answerOnce(element, SPLIT_READ, SPLIT, readSplitAroundBlock);
+}
+
+function readSplitAroundBlock(element: Element): boolean {
 	if (isOutOfFlow(element) || getFloatType(element) !== "none") {
 		return false;
 	}
@@ -3004,7 +3029,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 	layout.dirtyRunContainers.delete(container);
 	if (
 		getLayoutDisplay(container) === "none" ||
-		isHiddenByAncestor(layout, container)
+		isHiddenByAncestor(container)
 	) {
 		// The only pass that ever visits a hidden container.
 		dropHiddenContent(layout, container);
@@ -3308,7 +3333,7 @@ function addNode(
 ): void {
 	// Fresh builds never descend past a display:none boundary, and rebuild
 	// sweeps must not bring descendants back in under it.
-	if (!shownAncestors && isHiddenByAncestor(layout, node)) {
+	if (!shownAncestors && isHiddenByAncestor(node)) {
 		dropLayoutNode(layout, node);
 		if (getNodeType(node) === node.ELEMENT_NODE) {
 			dropHiddenContent(layout, node as Element);
@@ -3877,8 +3902,8 @@ function getContainingBlockLayoutNode(
 
 // Whether an ancestor shows none of what is in it: one with no box, or one
 // that draws something else.
-function isHiddenByAncestor(layout: Layout, node: Node): boolean {
-	const memo = layout.inPass ? (layout.hiddenElements ??= new Map()) : null;
+function isHiddenByAncestor(node: Node): boolean {
+	const memo = passAnswers === null ? null : passAnswers.hidden;
 	const unknown: Element[] = [];
 	let hidden = false;
 	for (
@@ -3892,18 +3917,12 @@ function isHiddenByAncestor(layout: Layout, node: Node): boolean {
 			break;
 		}
 		unknown.push(ancestor);
-		if (getLayoutDisplay(ancestor) === "none" || isReplacedBox(ancestor)) {
-			hidden = true;
-			break;
-		}
 	}
-	if (memo !== null) {
-		for (const element of unknown) {
-			memo.set(element, hidden);
-		}
-		if (hidden && getNodeType(node) === node.ELEMENT_NODE) {
-			memo.set(node as Element, true);
-		}
+	// From the top, so that nothing in a hidden element is styled.
+	for (let index = unknown.length - 1; index >= 0; index--) {
+		const ancestor = unknown[index];
+		hidden ||= getLayoutDisplay(ancestor) === "none" || isReplacedBox(ancestor);
+		memo?.set(ancestor, hidden);
 	}
 	return hidden;
 }
@@ -8128,13 +8147,11 @@ export class Layout {
 	pass: number;
 	// What moves each box asked about since the last pass, or null.
 	movers: Map<LayoutNode, Mover | null> | null;
-	// Whether a pass is under way. The two memos below are made by the
-	// first lookup that needs one, as most passes find nothing to do.
+	// Whether a pass is under way. The memos below are made by the first
+	// lookup that needs one, as most passes find nothing to do.
 	inPass: boolean;
-	// Whether each element looked up during a pass is hidden, by its own
-	// display or an ancestor's, which no pass can change. Null between
-	// passes.
-	hiddenElements: Map<Element, boolean> | null;
+	// What rect reads have worked out since the last change.
+	answers: PassAnswers | null;
 	// The runs split in the pass under way, by the box they lay out.
 	splitRuns: WeakMap<Box, SplitRun> | null;
 	// How each run last broke in the pass under way.
@@ -8187,7 +8204,7 @@ export class Layout {
 		this.pass = 0;
 		this.movers = null;
 		this.inPass = false;
-		this.hiddenElements = null;
+		this.answers = null;
 		this.splitRuns = null;
 		this.brokenRuns = null;
 		this.contentWidths = null;
@@ -8300,6 +8317,9 @@ export class Layout {
 		if (clean && !import.meta.litest) {
 			return;
 		}
+		if (!clean) {
+			this.answers = null;
+		}
 		let traced: TracedPass | null = null;
 		if (import.meta.litest) {
 			checkResultsKept(this);
@@ -8329,7 +8349,6 @@ export class Layout {
 				this.stackingLayers = null;
 			}
 			this.added = null;
-			this.hiddenElements = null;
 			this.splitRuns = null;
 			this.brokenRuns = null;
 			this.contentWidths = null;
@@ -8355,7 +8374,7 @@ export class Layout {
 		if (this.rootElement.ownerDocument !== null) {
 			settleBeforeLayout(this.rootElement.ownerDocument);
 		}
-		passAnswers = {kinds: new Map(), boxParents: new Map()};
+		passAnswers = createPassAnswers();
 		this.pass++;
 		if (this.measuredAdvances !== this.clusterWidths.advances.size) {
 			this.measuredAdvances = this.clusterWidths.advances.size;
@@ -8724,7 +8743,7 @@ export class Layout {
 			element === document.documentElement ||
 			display === "none" ||
 			display === "contents" ||
-			isHiddenByAncestor(this, element)
+			isHiddenByAncestor(element)
 		) {
 			return null;
 		}
@@ -8886,6 +8905,15 @@ export class Layout {
 		if (import.meta.litest) {
 			checkLayoutCurrent(this, "getRect");
 		}
+		const outer = shareAnswers(this);
+		try {
+			return isHiddenByAncestor(element) ? null : this.readRect(element);
+		} finally {
+			passAnswers = outer;
+		}
+	}
+
+	readRect(element: Element): DOMRect | null {
 		const display = getLayoutDisplay(element);
 
 		// The layout node a hidden element keeps is a placeholder holding its
@@ -8939,7 +8967,7 @@ export class Layout {
 			}
 
 			// Nothing on a line and nothing to show is no box at all.
-			if (!isInFlatTree(element) || isHiddenByAncestor(this, element)) {
+			if (!isInFlatTree(element)) {
 				return null;
 			}
 
@@ -8997,6 +9025,15 @@ export class Layout {
 		if (import.meta.litest) {
 			checkLayoutCurrent(this, "getRects");
 		}
+		const outer = shareAnswers(this);
+		try {
+			return isHiddenByAncestor(node) ? [] : this.readRects(node);
+		} finally {
+			passAnswers = outer;
+		}
+	}
+
+	readRects(node: Node): DOMRect[] {
 		const math = getEnclosingMath(this, node);
 		if (math !== null && math !== node) {
 			return getMathNodeRects(this, math, node);
@@ -9456,6 +9493,10 @@ export class Layout {
 // An inline box split around a block-level box in its flow, as
 // <a><img style="display:block"></a> is.
 function holdsBlock(element: Element): boolean {
+	return answerOnce(element, HOLDS_BLOCK_READ, HOLDS_BLOCK, readHoldsBlock);
+}
+
+function readHoldsBlock(element: Element): boolean {
 	for (const child of flatChildren(element)) {
 		if (getNodeType(child) !== child.ELEMENT_NODE || isOutOfFlow(child)) {
 			continue;
@@ -11616,7 +11657,7 @@ function applyRecords(layout: Layout): void {
 	layout.slotted = null;
 	// The tree and its styles stand still while the records are read.
 	const outer = passAnswers;
-	passAnswers = {kinds: new Map(), boxParents: new Map()};
+	passAnswers = createPassAnswers();
 	try {
 		readRecords(layout, records ?? [], slotted);
 	} finally {
@@ -11719,7 +11760,7 @@ function isBuiltWithParent(layout: Layout, element: Element): boolean {
 		return false;
 	}
 	// Asked first, since a hidden element needs no style.
-	if (isHiddenByAncestor(layout, element)) {
+	if (isHiddenByAncestor(element)) {
 		return true;
 	}
 	const parent = getBoxParentElement(element);
