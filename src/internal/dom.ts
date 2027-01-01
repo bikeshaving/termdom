@@ -24712,13 +24712,9 @@ function clampHeldOffsets(attached: AttachedDocument): boolean {
 			held.delete(element);
 			continue;
 		}
-		const extent = _(attached).extra.layout.getScrollExtent(element);
-		const port = _(attached).extra.layout.contentRect(element);
-		if (!extent || !port) {
-			continue;
-		}
-		const maxLeft = Math.max(0, extent.width - Math.round(port.width));
-		const maxTop = Math.max(0, extent.height - Math.round(port.height));
+		const {layout} = extra;
+		const maxLeft = layout.scrollRange(element, "left") ?? Infinity;
+		const maxTop = layout.scrollRange(element, "top") ?? Infinity;
 		if (offsets.left <= maxLeft && offsets.top <= maxTop) {
 			continue;
 		}

@@ -180,6 +180,7 @@ function resolveLength(
 export function getReplacedSize(
 	element: Element,
 	availableWidth = NaN,
+	availableHeight = NaN,
 ): {width: number; height: number} {
 	const box = getBoxModel(element);
 	const borderBox = getComputedValue(element, "box-sizing") === "border-box";
@@ -206,7 +207,14 @@ export function getReplacedSize(
 		availableWidth,
 		false,
 	);
-	const cssHeight = box.height;
+	const cssHeight =
+		box.height ??
+		resolveLength(
+			element,
+			getComputedValue(element, "height"),
+			availableHeight,
+			true,
+		);
 	let width = cssWidth === undefined
 		? undefined
 		: Math.max(0, cssWidth - horizontal);
@@ -240,8 +248,8 @@ export function getReplacedSize(
 	};
 	const maxWidth = edge("max-width", availableWidth, horizontal, false);
 	const minWidth = edge("min-width", availableWidth, horizontal, false);
-	const maxHeight = edge("max-height", NaN, vertical, true);
-	const minHeight = edge("min-height", NaN, vertical, true);
+	const maxHeight = edge("max-height", availableHeight, vertical, true);
+	const minHeight = edge("min-height", availableHeight, vertical, true);
 	if (maxWidth !== undefined && width! > maxWidth) {
 		width = maxWidth;
 		if (!heightSet && hasRatio) {

@@ -1445,3 +1445,21 @@ test("a row is as tall as a grid whose max-width wraps its text", async () => {
 	expect(box("#row").height).toBe(2);
 	dom.dispose();
 });
+
+for (const display of ["table-row", "table-row-group", "table-caption"]) {
+	test(`a canvas at display: ${display} stays a box on the line`, async () => {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 20, rows: 8}).transport,
+		});
+		const {document} = dom;
+		document.body.innerHTML =
+			'<div><canvas width="5" height="3"></canvas></div>';
+		await nextFrame(dom);
+		const canvas = document.querySelector("canvas")!;
+		canvas.style.display = display;
+		await nextFrame(dom);
+		const {width, height} = canvas.getBoundingClientRect();
+		expect([width, height]).toEqual([5, 3]);
+		dom.dispose();
+	});
+}
