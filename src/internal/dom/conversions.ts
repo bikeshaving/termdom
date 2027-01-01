@@ -83,19 +83,6 @@ export function callInRealm<Args extends unknown[]>(
 	applyInRealm(getFunctionRealm(callback), callback, thisArg, args);
 }
 
-/** Convert a sequence<DOMString> argument per Web IDL: anything iterable. */
-export function toStringSequence(value: Iterable<string>): string[] {
-	if (
-		value === null ||
-		typeof value !== "object" ||
-		typeof (value as {[Symbol.iterator]?: unknown})[Symbol.iterator] !==
-		"function"
-	) {
-		throw new TypeError("That is not a sequence of strings");
-	}
-	return [...value].map((entry) => String(entry));
-}
-
 export function toUnsignedLong(value: unknown): number {
 	const number = Number(value);
 	if (!Number.isFinite(number)) {
@@ -112,7 +99,8 @@ export function toUnsignedShort(value: unknown): number {
 	return toUnsignedLong(value) % 65536;
 }
 
-export function toStringSequenceStrict(value: unknown, what: string): string[] {
+/** Convert a sequence<DOMString> argument per Web IDL: anything iterable. */
+export function toStringSequence(value: unknown, what: string): string[] {
 	if (value === null || typeof value !== "object") {
 		throw new TypeError(`${what} is not a list`);
 	}

@@ -186,7 +186,7 @@ export function initLiveList(
 	live: boolean,
 	owner: Node | null = null,
 	childMember: ((node: Node) => boolean) | null = null,
-	watched: string | symbol | null = null,
+	watched: string | null = null,
 	wide = false,
 ): void {
 	const listSlots = _(list);
@@ -446,7 +446,7 @@ export class NodeList {
 		live: boolean,
 		owner: Node | null = null,
 		childMember: ((node: Node) => boolean) | null = null,
-		watched: string | symbol | null = null,
+		watched: string | null = null,
 		wide = false,
 	) {
 		seal(this, new.target, NodeList);
@@ -465,21 +465,26 @@ export class NodeList {
 	}
 }
 
+// The steps of a list made from a function, whose members a test may pick.
+const matchingListSteps: Partial<Omit<NodeListSlots, "compute">> &
+	ThisType<Slots<NodeList>> = {
+		...liveListSteps,
+		childMember: null,
+		names: null,
+
+		listMembers(): Node[] {
+			return this.compute();
+		},
+
+		changedMembers(changed: readonly Node[]): Node[] | null {
+			return this.matches === undefined
+				? liveListSteps.changedMembers.call(this, changed)
+				: findMatchesAmong(this.matches, changed);
+		},
+	};
+
 defineSteps(NodeList, {
-	...liveListSteps,
-	childMember: null,
-	names: null,
-
-	listMembers(): Node[] {
-		return this.compute();
-	},
-
-	changedMembers(changed: readonly Node[]): Node[] | null {
-		return this.matches === undefined
-			? liveListSteps.changedMembers.call(this, changed)
-			: findMatchesAmong(this.matches, changed);
-	},
-
+	...matchingListSteps,
 	attributeSync(element: Element, localName: string): void {
 		const slots = this;
 		if (slots.matches === undefined || localName !== slots.watched) {
@@ -511,7 +516,7 @@ export class HTMLCollection {
 		compute: () => Element[],
 		owner: Node | null = null,
 		childMember: ((node: Node) => boolean) | null = null,
-		watched: string | symbol | null = null,
+		watched: string | null = null,
 		wide = false,
 	) {
 		seal(this, new.target, HTMLCollection);
@@ -551,20 +556,7 @@ export class HTMLCollection {
 }
 
 defineSteps(HTMLCollection, {
-	...liveListSteps,
-	childMember: null,
-	names: null,
-
-	listMembers(): Node[] {
-		return this.compute();
-	},
-
-	changedMembers(changed: readonly Node[]): Node[] | null {
-		return this.matches === undefined
-			? liveListSteps.changedMembers.call(this, changed)
-			: findMatchesAmong(this.matches, changed);
-	},
-
+	...matchingListSteps,
 	listNames(items: Node[]): Map<string, Node> {
 		const named = new Map<string, Node>();
 		this.namesClash = false;
@@ -791,9 +783,7 @@ export function createTagNameCollection(
 				return true;
 			}
 			const elementSlots = _(element);
-			const name = elementSlots.prefix === null
-				? elementSlots.localName
-				: `${elementSlots.prefix}:${elementSlots.localName}`;
+			const name = elementSlots.qualifiedName;
 			return elementSlots.namespace === HTML_NAMESPACE
 				? name === lowered
 				: name === qualifiedName;

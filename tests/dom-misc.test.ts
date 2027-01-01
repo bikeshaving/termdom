@@ -252,3 +252,19 @@ test("the parser takes two low surrogates in a row anywhere in markup", () => {
 		expect(parsed.body.textContent).toBe("text");
 	}
 });
+
+test("XML takes a hexadecimal character reference only with a small x", () => {
+	const parse = (text: string) =>
+		new realm.DOMParser().parseFromString(text, "application/xml");
+	expect(parse("<a>&#x41;&#66;</a>").documentElement.textContent).toBe("AB");
+	expect(parse("<a>&#X41;</a>").querySelector("parsererror")).not.toBe(null);
+});
+
+test("an elapsedTime that is not a number is refused", () => {
+	for (const type of ["TransitionEvent", "AnimationEvent"]) {
+		expect(new (realm as any)[type]("x", {elapsedTime: 2}).elapsedTime).toBe(2);
+		expect(() => new (realm as any)[type]("x", {elapsedTime: NaN})).toThrow(
+			TypeError,
+		);
+	}
+});

@@ -25,6 +25,7 @@ import {
 	DOCUMENT_NODE,
 	getAmbientDocument,
 	getAttachedDocument,
+	getDocumentExchange,
 	getNodeType,
 	getOwnerDocument,
 	getRoot,
@@ -987,22 +988,14 @@ export interface ErrorEvent {
 // them together with fetch, which costs 3 MB per process.
 export class ErrorEvent extends Event {
 	constructor(type: string, eventInitDict: ErrorEventInit = {}) {
-		const converted = convertEventInit(arguments.length, type, eventInitDict);
-		let event: this;
-		if (skipsRuntimeEvent()) {
-			event = createSkippedEvent(new.target, converted);
-		} else {
-			super(converted.type, converted);
-			event = adoptEvent(this, new.target, converted);
-		}
+		super(type, eventInitDict);
 		const init = toDictionary<ErrorEventInit>(eventInitDict, "An event init");
-		const slots = _(event);
+		const slots = _(this);
 		slots.errorMessage = String(init.message ?? "");
 		slots.errorFilename = String(init.filename ?? "");
 		slots.errorLineno = toUnsignedLong(init.lineno ?? 0);
 		slots.errorColno = toUnsignedLong(init.colno ?? 0);
 		slots.errorValue = init.error;
-		return event;
 	}
 
 	get message(): string {
@@ -1075,25 +1068,17 @@ export interface MessageEvent<T = any> {
 
 export class MessageEvent<T = any> extends Event {
 	constructor(type: string, eventInitDict: MessageEventInit<T> = {}) {
-		const converted = convertEventInit(arguments.length, type, eventInitDict);
-		let event: this;
-		if (skipsRuntimeEvent()) {
-			event = createSkippedEvent(new.target, converted);
-		} else {
-			super(converted.type, converted);
-			event = adoptEvent(this, new.target, converted);
-		}
+		super(type, eventInitDict);
 		const init = toDictionary<MessageEventInit<T>>(
 			eventInitDict,
 			"An event init",
 		);
-		const slots = _(event);
+		const slots = _(this);
 		slots.messageData = (init.data ?? null) as T;
 		slots.origin = String(init.origin ?? "");
 		slots.lastEventId = String(init.lastEventId ?? "");
 		slots.messageSource = init.source ?? null;
 		slots.ports = Object.freeze([...(init.ports ?? [])]);
-		return event;
 	}
 
 	get data(): T {
@@ -1491,7 +1476,7 @@ export class TransitionEvent extends Event {
 			: String(init.propertyName);
 		slots.elapsedTime = init.elapsedTime === undefined
 			? 0
-			: Number(init.elapsedTime);
+			: toDouble(init.elapsedTime);
 		slots.eventPseudoElement = init.pseudoElement === undefined
 			? ""
 			: String(init.pseudoElement);
@@ -1541,7 +1526,7 @@ export class AnimationEvent extends Event {
 			: String(init.animationName);
 		slots.elapsedTime = init.elapsedTime === undefined
 			? 0
-			: Number(init.elapsedTime);
+			: toDouble(init.elapsedTime);
 		slots.eventPseudoElement = init.pseudoElement === undefined
 			? ""
 			: String(init.pseudoElement);
@@ -3408,22 +3393,7 @@ function dispatchRuntimeEvent(
 }
 
 // Pressing only a modifier key doesn't activate the document.
-const BARE_MODIFIER_KEYS = new Set([
-	"Alt",
-	"AltGraph",
-	"CapsLock",
-	"Control",
-	"Fn",
-	"FnLock",
-	"Hyper",
-	"Meta",
-	"NumLock",
-	"ScrollLock",
-	"Shift",
-	"Super",
-	"Symbol",
-	"SymbolLock",
-]);
+const BARE_MODIFIER_KEYS = new Set(INIT_MODIFIERS.map(([, name]) => name));
 
 // Whether an event is an activation triggering input event. The list is the
 // spec's, plus paste and the beforeinput that a paste's default action fires
@@ -3535,7 +3505,7 @@ export function dispatch(
 	const state = eventSlots.state;
 	state.trusted = trusted;
 	state.dispatch = true;
-	const exchange = getSessionExchange(target);
+	const exchange = getDocumentExchange(_(target).document ?? null);
 	const originalRelatedTarget = state.relatedTarget;
 	let activationTarget: EventTarget | null = null;
 	let relatedTarget = retarget(state.relatedTarget, target);
@@ -3800,15 +3770,6 @@ function getListenerWindow(
 	return document === null
 		? null
 		: _(document).extra.defaultView as Window | null;
-}
-
-function getSessionExchange(target: EventTarget): EventTarget | null {
-	const {document} = _(target);
-	if (document === undefined) {
-		return null;
-	}
-	const attached = getAttachedDocument(document);
-	return attached === undefined ? null : _(attached).extra.exchange;
 }
 
 // Every dispatched event reaches the exchange's listeners after its path,

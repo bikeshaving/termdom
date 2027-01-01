@@ -158,29 +158,17 @@ function parseXMLIntoDocument(source: string, document: Document): void {
 	// pos points at the ampersand.
 	function resolveReference(): string {
 		pos++;
-		if (eat("#x") || eat("#X")) {
-			const start = pos;
-			while (pos < input.length && /[0-9A-Fa-f]/.test(input[pos])) {
-				pos++;
-			}
-			if (pos === start || !eat(";")) {
-				fail("A malformed character reference");
-			}
-			const code = parseInt(input.slice(start, pos - 1), 16);
-			if (!isXMLChar(code)) {
-				fail("A character reference to a character XML forbids");
-			}
-			return String.fromCodePoint(code);
-		}
 		if (eat("#")) {
+			const hex = eat("x");
+			const digit = hex ? /[0-9A-Fa-f]/ : /[0-9]/;
 			const start = pos;
-			while (pos < input.length && /[0-9]/.test(input[pos])) {
+			while (pos < input.length && digit.test(input[pos])) {
 				pos++;
 			}
 			if (pos === start || !eat(";")) {
 				fail("A malformed character reference");
 			}
-			const code = parseInt(input.slice(start, pos - 1), 10);
+			const code = parseInt(input.slice(start, pos - 1), hex ? 16 : 10);
 			if (!isXMLChar(code)) {
 				fail("A character reference to a character XML forbids");
 			}

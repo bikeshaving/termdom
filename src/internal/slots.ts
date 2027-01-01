@@ -308,7 +308,8 @@ function getRecordClass(record: SlotRecord): Constructor | null {
 	return kind === null ? null : kind.type;
 }
 
-// The classes each class takes its slots from, itself included.
+// The classes each class takes its slots from, itself first and then the
+// nearest.
 const lineages = new WeakMap<Constructor, Set<Constructor>>();
 // The class looked up last and its lineage, since the objects checked in
 // a row are often made by one class, as a run of spans is.
@@ -335,7 +336,7 @@ export function forgetRecentClasses(): void {
 	priorLineage = null;
 }
 
-function getLineage(type: Constructor): Set<Constructor> {
+export function getLineage(type: Constructor): Set<Constructor> {
 	if (type === lastLineageType) {
 		return lastLineage!;
 	}

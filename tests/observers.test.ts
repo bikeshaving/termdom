@@ -647,3 +647,21 @@ test("IntersectionObserver reports a target with no box, hidden or removed, once
 	});
 	dom.dispose();
 });
+
+test("IntersectionObserver thresholds are numbers from 0 to 1, and none means 0", async () => {
+	expect(
+		await observeOnce("<div id=\"target\">a</div>", {threshold: []}),
+	).toEqual(
+		[{isIntersecting: true, intersectionRatio: 1}],
+	);
+	const {dom, window} = make() as any;
+	const io = (threshold: unknown) =>
+		new window.IntersectionObserver(() => {}, {threshold}).thresholds;
+	expect(io([])).toEqual([0]);
+	expect(io(undefined)).toEqual([0]);
+	expect(io(new Set([1, 0]))).toEqual([0, 1]);
+	expect(() => io(2)).toThrow(RangeError);
+	expect(() => io([0, -0.1])).toThrow(RangeError);
+	expect(() => io(NaN)).toThrow(TypeError);
+	dom.dispose();
+});

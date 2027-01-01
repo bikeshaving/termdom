@@ -1,6 +1,7 @@
 /**
  * MutationObserver, ResizeObserver and IntersectionObserver.
  */
+import {getUnitPixels} from "../cssmath.ts";
 import * as CSSValues from "../cssvalues.ts";
 import type {
 	AnyObserver,
@@ -38,6 +39,7 @@ import {
 	constructInternal,
 	isInternalConstruction,
 	toDictionary,
+	toDouble,
 	toStringSequence,
 } from "./conversions.ts";
 import {domError} from "./errors.ts";
@@ -136,7 +138,8 @@ function notifyObserver(observer: MutationObserver): void {
 	if (transients !== null) {
 		observerSlots.transients = null;
 		for (const node of transients) {
-			removeTransientObservers(node, (entry) => entry.observer === observer);
+			removeRegistrations(node, (entry) =>
+				entry.source !== null && entry.observer === observer);
 		}
 	}
 	if (records.length === 0) {
@@ -201,7 +204,7 @@ function appendTransientObserver(node: Node, source: RegisteredObserver): void {
 	(_(source.observer).transients ??= new Set()).add(node);
 }
 
-function removeTransientObservers(
+function removeRegistrations(
 	node: Node,
 	matches: (registered: RegisteredObserver) => boolean,
 ): void {
@@ -210,12 +213,10 @@ function removeTransientObservers(
 		return;
 	}
 	for (let index = list.length - 1; index >= 0; index--) {
-		const registered = list[index];
-		if (registered.source === null || !matches(registered)) {
-			continue;
+		if (matches(list[index])) {
+			list.splice(index, 1);
+			registeredObserverCount--;
 		}
-		list.splice(index, 1);
-		registeredObserverCount--;
 	}
 }
 
@@ -348,7 +349,7 @@ export class MutationObserver implements globalThis.MutationObserver {
 				continue;
 			}
 			for (const node of slots.transients ?? []) {
-				removeTransientObservers(node, (entry) => entry.source === registered);
+				removeRegistrations(node, (entry) => entry.source === registered);
 			}
 			registered.options = normalized;
 			return;
@@ -361,17 +362,7 @@ export class MutationObserver implements globalThis.MutationObserver {
 	disconnect(): void {
 		const slots = _(this);
 		for (const node of [...slots.nodes, ...slots.transients ?? []]) {
-			const list = _(node).registeredObservers;
-			if (list === null) {
-				continue;
-			}
-			for (let index = list.length - 1; index >= 0; index--) {
-				if (list[index].observer !== this) {
-					continue;
-				}
-				list.splice(index, 1);
-				registeredObserverCount--;
-			}
+			removeRegistrations(node, (entry) => entry.observer === this);
 		}
 		slots.nodes.clear();
 		slots.transients = null;
@@ -397,7 +388,7 @@ function normalizeObserverOptions(
 	const init = toDictionary<MutationObserverInit>(options, "Observe options");
 	const attributeFilter = init.attributeFilter === undefined
 		? undefined
-		: toStringSequence(init.attributeFilter);
+		: toStringSequence(init.attributeFilter, "attributeFilter");
 	const attributeOldValue = init.attributeOldValue === undefined
 		? undefined
 		: Boolean(init.attributeOldValue);
@@ -456,20 +447,11 @@ export function releaseRemovedNodes(
 		return;
 	}
 	const {nodes} = _(observer);
+	const matches = (entry: RegisteredObserver) => entry.observer === observer;
 	for (const node of removed) {
-		if (!nodes.has(node)) {
-			continue;
+		if (nodes.delete(node)) {
+			removeRegistrations(node, matches);
 		}
-		const list = _(node).registeredObservers;
-		if (list !== null) {
-			for (let index = list.length - 1; index >= 0; index--) {
-				if (list[index].observer === observer) {
-					list.splice(index, 1);
-					registeredObserverCount--;
-				}
-			}
-		}
-		nodes.delete(node);
 	}
 }
 
@@ -1038,17 +1020,6 @@ type IntersectionObserverCallback = (
 	observer: IntersectionObserver,
 ) => void;
 
-// The absolute lengths a margin may use, in pixels each.
-const MARGIN_UNITS: Record<string, number> = {
-	px: 1,
-	in: 96,
-	cm: 96 / 2.54,
-	mm: 96 / 25.4,
-	q: 96 / 101.6,
-	pt: 96 / 72,
-	pc: 16,
-};
-
 // IntersectionObserver's "parse a margin": one to four absolute lengths or
 // percentages. Returns all four sides, with lengths in pixels, as the getter
 // serializes them. Throws a SyntaxError for anything else.
@@ -1059,11 +1030,9 @@ function checkObserverMargin(margin: string, what: string): string {
 			return `${number}%`;
 		}
 		const unit = node.type === "Dimension"
-			? MARGIN_UNITS[toASCIILowercase(node.unit ?? "")]
-			: undefined;
-		return unit === undefined
-			? null
-			: `${Math.round(number * unit * 1e6) / 1e6}px`;
+			? getUnitPixels(toASCIILowercase(node.unit ?? ""))
+			: null;
+		return unit === null ? null : `${Math.round(number * unit * 1e6) / 1e6}px`;
 	});
 	if (
 		values.length === 0 ||
@@ -1116,12 +1085,17 @@ export class IntersectionObserver {
 			"scroll",
 		);
 
-		// A single number, an array, or the default of "any intersection at
-		// all".
-		const t = init.threshold ?? 0;
-		this.thresholds = Object.freeze(
-			(Array.isArray(t) ? [...t] : [t]).sort((a, b) => a - b),
-		);
+		// No threshold, like an empty list, means "any intersection at all".
+		const given = init.threshold ?? 0;
+		const thresholds =
+			(typeof given === "object" ? [...given] : [given]).map(toDouble);
+		if (thresholds.some((threshold) => threshold < 0 || threshold > 1)) {
+			throw new RangeError("A threshold is a number from 0 to 1");
+		}
+		if (thresholds.length === 0) {
+			thresholds.push(0);
+		}
+		this.thresholds = Object.freeze(thresholds.sort((a, b) => a - b));
 	}
 
 	get root(): globalThis.Element | globalThis.Document | null {
@@ -1196,8 +1170,10 @@ defineSteps(IntersectionObserver, {
 		// root have clipped it. A list in a scroller of its own, watched
 		// against the viewport, otherwise has every row intersecting. A target
 		// already outside the root needs no clip.
-		let met: ReturnType<typeof getIntersectionRatio> | null =
-			getIntersectionRatio(box, rootBounds);
+		let met: ReturnType<typeof intersectBoxes> | null = intersectBoxes(
+			box,
+			rootBounds,
+		);
 		const clip = met.touching
 			? layout.getClipWithin(
 				target,
@@ -1213,7 +1189,7 @@ defineSteps(IntersectionObserver, {
 			const bottom = Math.min(boxCells.y + boxCells.height, clip.bottom);
 			met = right < left || bottom < top
 				? null
-				: getIntersectionRatio(
+				: intersectBoxes(
 					toPixelRect(
 						target,
 						new DOMRect(left, top, right - left, bottom - top),
@@ -1224,6 +1200,7 @@ defineSteps(IntersectionObserver, {
 		const touching = met !== null && met.touching;
 		const rect = met === null ? new DOMRect(0, 0, 0, 0) : met.rect;
 		const area = box.width * box.height;
+		// A box of no area that touches is wholly inside.
 		const ratio = !touching
 			? 0
 			: area > 0 ? (rect.width * rect.height) / area : 1;
@@ -1249,26 +1226,25 @@ defineSteps(IntersectionObserver, {
 
 declareSealedRoot(IntersectionObserver);
 
-// From 0 (disjoint) to 1 (contained). Boxes that overlap or share an
-// edge are touching, and a box of no area that touches is contained.
-function getIntersectionRatio(
+// The part of a box inside another. Boxes that overlap or share an edge are
+// touching.
+function intersectBoxes(
 	box: globalThis.DOMRect,
 	clip: globalThis.DOMRect,
-): {ratio: number; rect: globalThis.DOMRect; touching: boolean} {
+): {rect: globalThis.DOMRect; touching: boolean} {
 	const left = Math.max(box.left, clip.left);
 	const top = Math.max(box.top, clip.top);
 	const right = Math.min(box.left + box.width, clip.left + clip.width);
 	const bottom = Math.min(box.top + box.height, clip.top + clip.height);
 
-	const width = Math.max(0, right - left);
-	const height = Math.max(0, bottom - top);
-	const area = box.width * box.height;
-	const touching = right >= left && bottom >= top;
-
 	return {
-		ratio: area > 0 ? (width * height) / area : touching ? 1 : 0,
-		rect: new DOMRect(left, top, width, height),
-		touching,
+		rect: new DOMRect(
+			left,
+			top,
+			Math.max(0, right - left),
+			Math.max(0, bottom - top),
+		),
+		touching: right >= left && bottom >= top,
 	};
 }
 

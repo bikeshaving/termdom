@@ -10,6 +10,7 @@ import {
 } from "./dom.ts";
 import {NodeList} from "./dom/collections.ts";
 import {DOMRect} from "./dom/geometry.ts";
+import {VOID_ELEMENTS} from "./dom/serializer.ts";
 import {showControlBytes} from "./text.ts";
 import {getNodeType} from "./tree.ts";
 
@@ -105,23 +106,8 @@ function inspectElement(
 		output += " " + attrs;
 	}
 
-	const selfClosing = [
-		"area",
-		"base",
-		"br",
-		"col",
-		"embed",
-		"hr",
-		"img",
-		"input",
-		"link",
-		"meta",
-		"source",
-		"track",
-		"wbr",
-	];
 	output += `${c.tag}>${c.reset}`;
-	if (selfClosing.includes(tagName)) {
+	if (VOID_ELEMENTS.has(tagName)) {
 		return output;
 	}
 
@@ -328,9 +314,10 @@ function installInspectHook(
 	prototype: object,
 	render: (target: never, depth: number, options: NodeInspectOptions) => string,
 ): void {
+	// A null depth shows every level.
 	Object.defineProperty(prototype, kNodeInspect, {
-		value(this: never, depth: number, options: NodeInspectOptions) {
-			return render(this, depth, options);
+		value(this: never, depth: number | null, options: NodeInspectOptions) {
+			return render(this, depth ?? Infinity, options);
 		},
 		writable: true,
 		configurable: true,

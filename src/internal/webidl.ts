@@ -15,7 +15,7 @@ import {DOM_INTERFACES} from "../generated/domidl.ts";
 import {
 	declareInterfaceObject,
 	forgetRecentClasses,
-	getParentClass,
+	getLineage,
 	getSlotClass,
 	inheritsInterface,
 	isInterfaceObject,
@@ -193,9 +193,6 @@ function arity(
 	);
 }
 
-// The arguments as the operation takes them: a callback that is a
-// function, an object of the interface, or, where a string will do, a
-// string. Null for a list that needs no conversion.
 // One argument as the operation takes it: a callback that is a function,
 // an object of the interface, or, where a string will do, a string.
 function convertValue(
@@ -259,12 +256,6 @@ function convertArguments(
 	return converted;
 }
 
-/**
- * Finds the definition a call runs: enter() for the object and its class,
- * and leave() once the call returns. A definition that moved up from a
- * class calls the member again on the same object through `super`, and
- * that call runs the next definition up the class's chain.
- */
 type Operation = (...args: unknown[]) => unknown;
 
 // Whether a definition calls `super`, which a moved-up one reaches the
@@ -284,6 +275,12 @@ function enterFixed(this: Resolve): PropertyDescriptor | undefined {
 
 function leaveFixed(): void {}
 
+/**
+ * Finds the definition a call runs: enter() for the object and its class,
+ * and leave() once the call returns. A definition that moved up from a
+ * class calls the member again on the same object through `super`, and
+ * that call runs the next definition up the class's chain.
+ */
 interface Resolve {
 	// The one definition every object runs, when no class moved its own up.
 	fixed: PropertyDescriptor | undefined;
@@ -526,19 +523,6 @@ function wrapAttribute(
 		descriptor.set = set;
 	}
 	return descriptor;
-}
-
-// The classes a class takes its slots from, nearest first.
-function ancestors(type: Constructor): Constructor[] {
-	const found: Constructor[] = [];
-	for (
-		let current: unknown = getParentClass(type);
-		typeof current === "function" && current !== Function.prototype;
-		current = getParentClass(current as Constructor)
-	) {
-		found.push(current as Constructor);
-	}
-	return found;
 }
 
 const interfaceObjects = new Map<string, Constructor>();
@@ -974,7 +958,7 @@ export function installRealmInterfaces(realm: Realm): void {
 // The realm's prototype for `type`'s objects: its own interface's, or the
 // nearest one the realm has above it.
 function getRealmPrototype(realm: Realm, type: Constructor): object | null {
-	for (const current of [type, ...ancestors(type)]) {
+	for (const current of getLineage(type)) {
 		const prototype = realm.prototypes.get(current);
 		if (prototype !== undefined) {
 			return prototype;
@@ -1025,7 +1009,7 @@ function defineRealmMembers(
 	let list = realm.instanceMembers.get(type);
 	if (list === undefined) {
 		const found: Array<[string, PropertyDescriptor]> = [];
-		for (const current of [type, ...ancestors(type)]) {
+		for (const current of getLineage(type)) {
 			for (const [key, descriptor] of instanceMembers.get(current) ?? []) {
 				found.push([key, bindDescriptor(realm, descriptor)]);
 			}
@@ -1049,7 +1033,7 @@ export function getInterfaceName(value: unknown): string | null {
 	if (type === null) {
 		return null;
 	}
-	for (const current of [type, ...ancestors(type)]) {
+	for (const current of getLineage(type)) {
 		const name = interfaceNames.get(current);
 		if (name !== undefined) {
 			return name;
@@ -1149,7 +1133,7 @@ export function installInterfaces(
 			const resolve = makeResolve(originals, misplacedTypes, type, key);
 			const onObject = member.unforgeable || idl.global === true;
 			if (
-				resolve === null || (onObject && ![type, ...ancestors(type)].some((t) =>
+				resolve === null || (onObject && ![...getLineage(type)].some((t) =>
 					originals.get(t.prototype)?.has(key)))
 			) {
 				continue;
@@ -1284,7 +1268,10 @@ function makeResolve(
 		.get(owner.prototype)
 		?.get(key);
 	if (base === undefined) {
-		for (const ancestor of ancestors(owner)) {
+		for (const ancestor of getLineage(owner)) {
+			if (ancestor === owner) {
+				continue;
+			}
 			base =
 				originals.get(ancestor.prototype)?.get(key) ??
 				Object.getOwnPropertyDescriptor(ancestor.prototype, key);
@@ -1317,7 +1304,7 @@ function makeResolve(
 	const overridden = overrides;
 	const chainFor = (type: Constructor) => {
 		const chain: Array<PropertyDescriptor | undefined> = [];
-		for (const current of [type, ...ancestors(type)]) {
+		for (const current of getLineage(type)) {
 			if (current === owner) {
 				break;
 			}
@@ -1581,7 +1568,7 @@ export function seal(
 	let list = instanceMembersOfType.get(type);
 	if (list === undefined) {
 		const found: Array<[string, PropertyDescriptor]> = [];
-		for (const current of [type, ...ancestors(type)]) {
+		for (const current of getLineage(type)) {
 			found.push(...instanceMembers.get(current) ?? []);
 		}
 		list = found.length === 0 ? null : found;

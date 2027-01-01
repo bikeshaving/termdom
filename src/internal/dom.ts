@@ -52,7 +52,7 @@ import {
 	toDictionary,
 	toDouble,
 	toLong,
-	toStringSequenceStrict,
+	toStringSequence,
 	toUnsignedLong,
 	toUnsignedShort,
 } from "./dom/conversions.ts";
@@ -3730,7 +3730,7 @@ export interface LiveListSlots extends LiveListSteps {
 	childMember: ((node: Node) => boolean) | null;
 	documentWide: boolean;
 	namesClash: boolean;
-	watched: string | symbol | null;
+	watched: string | null;
 	names: Set<string> | null;
 	// The test a list over a whole tree makes of each element.
 	matches?: (element: Element) => boolean;
@@ -8265,15 +8265,12 @@ export class CustomElementRegistry {
 			if (lifecycleCallbacks["attributeChangedCallback"] !== null) {
 				const observed = source.observedAttributes;
 				if (observed !== undefined) {
-					observedAttributes = toStringSequenceStrict(
-						observed,
-						"observedAttributes",
-					);
+					observedAttributes = toStringSequence(observed, "observedAttributes");
 				}
 			}
 			const disabled = source.disabledFeatures;
 			if (disabled !== undefined) {
-				const features = toStringSequenceStrict(disabled, "disabledFeatures");
+				const features = toStringSequence(disabled, "disabledFeatures");
 				disableInternals = features.includes("internals");
 				disableShadow = features.includes("shadow");
 			}

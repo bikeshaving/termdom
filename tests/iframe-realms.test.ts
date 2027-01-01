@@ -425,6 +425,9 @@ withRealms("a frame's own functions and clones are the frame's", () => {
 	).toBe(true);
 	expect(frame.eval("structuredClone({list: [1]}).list instanceof Array"))
 		.toBe(true);
+	if (typeof Float16Array === "function") {
+		expect(frame.eval("structuredClone(new Float16Array(2)).length")).toBe(2);
+	}
 	expect(frame.eval("structuredClone(new DOMRect(1, 2)) instanceof DOMRect"))
 		.toBe(true);
 	expect(
