@@ -6340,6 +6340,8 @@ export class Cascade {
 		this.flatTree = null;
 		this.listNumberings = new WeakMap();
 		this.asked = new AnswerStore();
+		// The first read parses the sheets. The document has no size until it is
+		// attached, so a parse here would be done again.
 		this.documentSheets = null;
 		this.flushing = false;
 		this.usedValues = new WeakMap();
@@ -6379,7 +6381,6 @@ export class Cascade {
 
 		documentCascades.set(this.document, this);
 		installWindowMembers(this);
-		parseStylesheets(this);
 	}
 
 	registerShadowRoot(root: ShadowRoot): void {
@@ -6564,6 +6565,10 @@ export class Cascade {
 	// restyle. If a rule tests it inside :has(), the anchors it reaches
 	// restyle.
 	handleStateChange(element: Element, states: readonly string[]): void {
+		// No sheet has been read, so nothing has a style.
+		if (this.documentSheets === null) {
+			return;
+		}
 		let traced: TracedChange[] | null = null;
 		if (import.meta.litest) {
 			if (this.trace !== null) {
