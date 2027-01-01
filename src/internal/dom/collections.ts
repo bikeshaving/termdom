@@ -41,7 +41,7 @@ import {toUnsignedLong} from "./conversions.ts";
 // collection listing what one node contains registers in that node's
 // liveLists. A collection whose members can be anywhere in the document
 // (a form's controls, for example) registers in the document's
-// documentWideLists.
+// documentWideLists, which holds it weakly so that a form nobody uses can go.
 
 function registerLiveList(collection: LiveList, owner: Node): void {
 	const ownerSlots = _(owner);
@@ -57,10 +57,12 @@ function registerLiveList(collection: LiveList, owner: Node): void {
 function registerDocumentWide(collection: LiveList, document: Document): void {
 	const documentSlots = _(document);
 	const held = documentSlots.extra.documentWideLists;
+	// eslint-disable-next-line no-restricted-globals
+	const registration = new WeakRef(collection);
 	if (held === null) {
-		documentSlots.extra.documentWideLists = new Set([collection]);
+		documentSlots.extra.documentWideLists = new Set([registration]);
 	} else {
-		held.add(collection);
+		held.add(registration);
 	}
 }
 
@@ -393,7 +395,12 @@ export function ensureList(list: LiveList): Node[] {
 		const registered = listSlots.registered as Document | null;
 		if (registered !== document) {
 			if (registered !== null) {
-				_(registered).extra.documentWideLists?.delete(list);
+				const held = _(registered).extra.documentWideLists!;
+				for (const registration of held) {
+					if (registration.deref() === list) {
+						held.delete(registration);
+					}
+				}
 			}
 			listSlots.registered = document;
 			registerDocumentWide(list, document);
