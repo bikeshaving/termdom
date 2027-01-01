@@ -239,3 +239,19 @@ test("inherit as a variable's fallback is read from each element's parent", asyn
 	expect(read("b", "opacity")).toBe("0.7");
 	dom.dispose();
 });
+
+test("an element that becomes a list item renumbers those after it", async () => {
+	const inside = "display:list-item;list-style:decimal inside";
+	for (const tag of ["b", "button", "div"]) {
+		const {dom, terminal, get} =
+			await open(`<${tag} id=a>x</${tag}><div style="${inside}">item</div>`);
+		const shown: string[] = [];
+		for (const display of ["", "list-item", "none"]) {
+			get("a").style.display = display;
+			await nextFrame(dom);
+			shown.push(/(\d+)\. item/.exec(terminal.getPlainText())![1]);
+		}
+		expect(shown).toEqual(["1", "2", "1"]);
+		dom.dispose();
+	}
+});
