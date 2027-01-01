@@ -18429,6 +18429,24 @@ function attachPseudoElements(cascade: Cascade): void {
 	attachEveryPseudoElement(cascade);
 }
 
+/** Whether settleBeforeLayout() has nothing to do. */
+export function isSettledForLayout(document: Document): boolean {
+	const cascade = documentCascades.get(document);
+	return cascade === undefined || (
+		cascade.appendedRules.length === 0 &&
+		cascade.rootsPending === null &&
+		!cascade.sheetsEdited &&
+		cascade.unsettled.size === 0 &&
+		!cascade.pseudoElementsPending &&
+		cascade.pseudoWaiting === null &&
+		cascade.appearancesBefore === null &&
+		cascade.staleAppearances.size === 0 &&
+		cascade.uncheckedCounters.size === 0 &&
+		!cascade.countersStale &&
+		cascade.staleCounterUsers.size === 0
+	);
+}
+
 /**
  * Does the work deferred until a layout pass: applies pending sheet and style
  * changes, attaches pending pseudo-elements, and updates content whose

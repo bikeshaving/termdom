@@ -6424,9 +6424,11 @@ function toViewportRect(
 ): globalThis.DOMRect {
 	const attachedSlots = _(attached);
 	const {x, y, width, height} = _(rect as unknown as DOMRect).rectValues;
-	const fixed =
-		element !== null && attachedSlots.extra.layout.isInFixedSpace(element);
 	const {scrollCol, scrollRow} = attachedSlots.extra.framebuffer;
+	const fixed =
+		(scrollCol !== 0 || scrollRow !== 0) &&
+		element !== null &&
+		attachedSlots.extra.layout.isInFixedSpace(element);
 	const cell = getCellSize(attached as unknown as globalThis.Node);
 	return new DOMRect(
 		(fixed ? x : x - scrollCol) * cell.width,
@@ -30340,13 +30342,10 @@ export function getEarliestRevision(
  */
 export function applyMutations(document: globalThis.Document): boolean {
 	const observer = _(document as Document).extra.engineObserver;
-	if (observer === undefined) {
+	if (observer === undefined || _(observer).records.length === 0) {
 		return false;
 	}
 	const records = observer.takeRecords();
-	if (records.length === 0) {
-		return false;
-	}
 	handleMutationRecords(document as Document, records);
 	return true;
 }

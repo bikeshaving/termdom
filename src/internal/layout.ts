@@ -25,6 +25,7 @@ import {
 	getThinBorderFloor,
 	getUsedOverflow,
 	hasLayoutOrPaintContainment,
+	isSettledForLayout,
 	MAX_RESTYLED,
 	OUT_OF_FLOW,
 	readCellLength,
@@ -3873,6 +3874,20 @@ function dropSteppedOver(layout: Layout, parent: Element): void {
 	}
 }
 
+// The nearest element above that contains the absolute boxes in it, or null
+// when only the viewport does.
+function getContainingElement(element: Element): Element | null {
+	let block = flatParentElement(element);
+	while (
+		block !== null &&
+		getPosition(block) === "static" &&
+		!establishesFixedContainingBlock(block)
+	) {
+		block = flatParentElement(block);
+	}
+	return block;
+}
+
 // The hoist that makes absolute positioning containing-block-correct
 // (the solver's absolute type only knows its parent) and frees an
 // absolute box from a measure-function subtree. Paint order is
@@ -3884,32 +3899,27 @@ function getContainingBlockLayoutNode(
 ): LayoutNode | null {
 	let early = false;
 	for (
-		let ancestor = flatParentElement(element);
+		let ancestor = getContainingElement(element);
 		ancestor;
-		ancestor = flatParentElement(ancestor)
+		ancestor = getContainingElement(ancestor)
 	) {
-		if (
-			getPosition(ancestor) !== "static" ||
-			establishesFixedContainingBlock(ancestor)
-		) {
-			const layoutNode = layout.nodeMap.get(ancestor);
-			// A measure-function node cannot take flex children, so a
-			// positioned inline-block cannot serve, and the hoist keeps
-			// climbing. One blockified in place holds them in the root its
-			// content lays out under.
-			if (layoutNode && !layoutNode.measure) {
-				return layoutNode;
-			}
-			const context = isBlockifiedInPlace(ancestor)
-				? layout.boxes.get(ancestor)?.independentFormattingContext
-				: null;
-			if (context) {
-				return context;
-			}
-			if (layoutNode === undefined && !early) {
-				early = true;
-				(layout.hungEarly ??= []).push(element);
-			}
+		const layoutNode = layout.nodeMap.get(ancestor);
+		// A measure-function node cannot take flex children, so a
+		// positioned inline-block cannot serve, and the hoist keeps
+		// climbing. One blockified in place holds them in the root its
+		// content lays out under.
+		if (layoutNode && !layoutNode.measure) {
+			return layoutNode;
+		}
+		const context = isBlockifiedInPlace(ancestor)
+			? layout.boxes.get(ancestor)?.independentFormattingContext
+			: null;
+		if (context) {
+			return context;
+		}
+		if (layoutNode === undefined && !early) {
+			early = true;
+			(layout.hungEarly ??= []).push(element);
 		}
 	}
 	return layout.nodeMap.get(layout.rootElement) ?? null;
@@ -7083,20 +7093,25 @@ function stickyShiftAlong(
 // in-flow box is contained by its parent, so every ancestor is in the
 // chain. An absolute box is contained by the nearest positioned or
 // containing ancestor, so the scrollers below that leave it alone. A
-// fixed box is contained by the viewport, so none of them move it. A
-// sticky shift comes from the finished layout, so a solve still running
-// goes without it.
+// fixed box is contained by the viewport, so none of them move it.
 function getScrollShift(
 	layout: Layout,
 	layoutNode: LayoutNode,
-	solving: boolean,
 ): {x: number; y: number} {
 	let x = 0;
 	let y = 0;
+	const addScroll = (element: Element): void => {
+		const left = getScrollOffset(element, "left");
+		const top = getScrollOffset(element, "top");
+		if ((left !== 0 || top !== 0) && !isRootBox(element)) {
+			x -= left;
+			y -= top;
+		}
+	};
 	let current: LayoutNode | null = layoutNode;
 	while (current !== null) {
 		const type: PositionType = current.style.positionType;
-		if (type === "sticky" && !solving) {
+		if (type === "sticky") {
 			const shift = getStickyShift(layout, current);
 			x += shift.x;
 			y += shift.y;
@@ -7117,13 +7132,29 @@ function getScrollShift(
 		}
 		// An inline-block scrolls what is under its own root.
 		const owner = contextHosts.get(next) ?? next.owner as Node | undefined;
-		if (owner && getNodeType(owner) === owner.ELEMENT_NODE) {
-			const left = getScrollOffset(owner as Element, "left");
-			const top = getScrollOffset(owner as Element, "top");
-			if ((left !== 0 || top !== 0) && !isRootBox(owner as Element)) {
-				x -= left;
-				y -= top;
+		// A positioned box on a line has no node to hang an absolute box from, so
+		// that hangs further out. What moves the box on the line moves it too.
+		let block = type === "absolute"
+			? getContainingElement(current.owner as Element)
+			: null;
+		while (block !== null && block !== owner) {
+			const position = getPosition(block);
+			if (position === "fixed") {
+				return {x, y};
 			}
+			addScroll(block);
+			const blockNode = layout.nodeMap.get(block);
+			if (position === "sticky" && blockNode !== undefined) {
+				const shift = getStickyShift(layout, blockNode);
+				x += shift.x;
+				y += shift.y;
+			}
+			block = position === "absolute"
+				? getContainingElement(block)
+				: flatParentElement(block);
+		}
+		if (owner && getNodeType(owner) === owner.ELEMENT_NODE) {
+			addScroll(owner as Element);
 		}
 		current = next;
 	}
@@ -7133,7 +7164,8 @@ function getScrollShift(
 // Document-space geometry: the layout position under what scrolling has
 // done to it. Applied in this one function so paint, getRect,
 // hit-testing and Range geometry all inherit it at once. In whole cells,
-// or, for a solve still running, as layout writes it.
+// or, for a solve still running, as layout writes it and without scrolling,
+// which doesn't change a layout.
 function getAbsolutePosition(
 	layout: Layout,
 	layoutNode: LayoutNode,
@@ -7149,7 +7181,10 @@ function getAbsolutePosition(
 		x += solving ? current.result.left : current.snappedLeft;
 		y += solving ? current.result.top : current.snappedTop;
 	}
-	const shift = getScrollShift(layout, layoutNode, solving);
+	if (solving) {
+		return {x, y};
+	}
+	const shift = getScrollShift(layout, layoutNode);
 	return {x: x + shift.x, y: y + shift.y};
 }
 
@@ -7621,14 +7656,7 @@ function getInlineContainingArea(
 	if (getPosition(element) === "fixed") {
 		return null;
 	}
-	let block: Element | null = flatParentElement(element);
-	while (
-		block &&
-		getPosition(block) === "static" &&
-		!establishesFixedContainingBlock(block)
-	) {
-		block = flatParentElement(block);
-	}
+	const block = getContainingElement(element);
 	if (
 		block === null ||
 		layout.nodeMap.get(block) === node ||
@@ -8157,6 +8185,8 @@ export class Layout {
 	// Where the content of each box that owns a formatting context starts, as
 	// read since anything moved.
 	contextOrigins: Map<LayoutNode, {x: number; y: number}> | null;
+	// Whether the last pass found nothing to do and no box has changed since.
+	clean: boolean;
 	// Counts layout passes, so a node styled in this pass is not styled
 	// again when a container re-adds it.
 	pass: number;
@@ -8215,6 +8245,7 @@ export class Layout {
 		this.geometryMoved = false;
 		this.stackingLayers = null;
 		this.contextOrigins = null;
+		this.clean = false;
 		this.pass = 0;
 		this.inPass = false;
 		this.hiddenElements = null;
@@ -8311,12 +8342,31 @@ export class Layout {
 		this.performLayout();
 	}
 
+	// Whether a pass would find nothing to do.
+	isClean(): boolean {
+		const document = this.rootElement.ownerDocument;
+		return this.clean &&
+			this.measuredAdvances === this.clusterWidths.advances.size &&
+			this.records === null &&
+			this.slotted === null &&
+			this.restyled.size === 0 &&
+			this.restyledSinceLayout.size === 0 &&
+			this.overlapChanges === null &&
+			this.staleHosts.size === 0 &&
+			(document === null || isSettledForLayout(document));
+	}
+
 	performLayout(): void {
+		const clean = this.isClean();
+		if (clean && !import.meta.litest) {
+			return;
+		}
 		let traced: TracedPass | null = null;
 		if (import.meta.litest) {
 			checkResultsKept(this);
 			traced = beginTracedPass(this);
 		}
+		this.clean = true;
 		applyRecords(this);
 		this.inPass = true;
 		try {
@@ -8344,6 +8394,9 @@ export class Layout {
 		}
 		}
 		if (import.meta.litest) {
+			if (clean && !this.clean) {
+				throw createInvariantError("A layout taken to be clean had work to do");
+			}
 			// Each node's result, which costs a walk of the tree, under the
 			// trace alone.
 			if (getLayoutTrace(this) !== null) {
@@ -8402,6 +8455,7 @@ export class Layout {
 			this.recordStickyRows();
 			return;
 		}
+		this.clean = false;
 
 		// Callers may run synchronously after a DOM removal, before the
 		// MutationObserver microtask, and a detached run head measured then has
@@ -8519,6 +8573,7 @@ export class Layout {
 	noteScroll(): void {
 		this.scrolled = true;
 		this.contextOrigins = null;
+		this.clean = false;
 	}
 
 	// Reads the frame the terminal shows, which a pointer was aimed at, as
@@ -9289,6 +9344,7 @@ export class Layout {
 		this.geometryMoved = true;
 		this.stackingLayers = null;
 		this.contextOrigins = null;
+		this.clean = false;
 		if (whole) {
 			this.wholeDamage = true;
 		}
@@ -9585,7 +9641,7 @@ function getStickyRows(
 		if (extent === undefined) {
 			return null;
 		}
-		const moved = getScrollShift(layout, node, false).y;
+		const moved = getScrollShift(layout, node).y;
 		return {
 			top: extent.top + moved,
 			bottom: extent.bottom + moved,
@@ -9606,7 +9662,7 @@ function getStickyRows(
 	if (!hostNode || extent === undefined) {
 		return "unknown";
 	}
-	const moved = getScrollShift(layout, hostNode, false).y;
+	const moved = getScrollShift(layout, hostNode).y;
 	return {
 		top: extent.top + moved,
 		bottom: extent.bottom + moved,
@@ -9645,7 +9701,7 @@ function addDamage(
 	bottom: number,
 	fixed: boolean,
 ): void {
-	const shift = getScrollShift(layout, node, false).y;
+	const shift = getScrollShift(layout, node).y;
 	pushDamage(layout, top + shift, bottom + shift, fixed);
 }
 
@@ -10094,7 +10150,7 @@ function describeGeometry(layout: Layout, element: Element): string {
 		if (node === undefined) {
 			break;
 		}
-		const each = getScrollShift(layout, node, false);
+		const each = getScrollShift(layout, node);
 		shift.x += each.x;
 		shift.y += each.y;
 		let root = node;
@@ -10563,7 +10619,7 @@ function addElementRows(
 	if (node === undefined || extent === undefined) {
 		return false;
 	}
-	const shift = getScrollShift(layout, node, false).y;
+	const shift = getScrollShift(layout, node).y;
 	addRows(
 		rows,
 		offset,
@@ -10815,7 +10871,7 @@ function getMathNodeRects(
 export function scrolledAncestorRows(layout: Layout, element: Element): number {
 	const layoutNode =
 		layout.nodeMap.get(element) ?? getBox(layout, element)?.layoutNode;
-	return layoutNode ? -getScrollShift(layout, layoutNode, false).y : 0;
+	return layoutNode ? -getScrollShift(layout, layoutNode).y : 0;
 }
 
 // The text lets a caller repaint the run in the selection style.
@@ -12706,7 +12762,7 @@ function getSubtreeRows(
 	if (!extent) {
 		return null;
 	}
-	const shift = getScrollShift(layout, node!, false);
+	const shift = getScrollShift(layout, node!);
 	return {top: extent.top + shift.y, bottom: extent.bottom + shift.y};
 }
 
