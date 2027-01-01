@@ -993,3 +993,39 @@ test("an edited rule moves the inline in a block in an inline-block", async () =
 	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("ab");
 	dom.dispose();
 });
+
+test("an inline-level flex or grid item lays out as its block-level twin", () => {
+	const lay = (container: string, display: string, style: string) => {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 40, rows: 20}).transport,
+			cellSize: {width: 8, height: 16},
+			html:
+				`<div style="display:${container}"><p>ab</p>` +
+				`<b style="display:${display};${style}">one two` +
+				"<span style='padding:0 8px'>three</span><i>four<br>five</i></b></div>",
+		});
+		const boxes = [...dom.document.body.querySelectorAll("*")].map((element) =>
+			[...element.getClientRects()].map(({x, y, width, height}) =>
+				[x, y, width, height].join(),
+			),
+		);
+		dom.dispose();
+		return boxes;
+	};
+	for (const container of ["flex", "flex;flex-direction:column", "grid"]) {
+		for (const display of ["block", "flex", "grid", "table"]) {
+			for (
+				const style of [
+					"",
+					"height:32px",
+					"width:50%;padding:0 8px",
+					"max-width:64px;margin:0 8px",
+				]
+			) {
+				expect(lay(container, `inline-${display}`, style)).toEqual(
+					lay(container, display, style),
+				);
+			}
+		}
+	}
+});
