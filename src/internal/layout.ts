@@ -3238,13 +3238,7 @@ function syncRunMembers(layout: Layout, run: Box): void {
 }
 
 function getRunContainer(layout: Layout, node: Node): Element | null {
-	const parent = getBoxParentElement(node);
-	if (!parent) {
-		return null;
-	}
-	const startsOwnRun =
-		getNodeType(node) === node.ELEMENT_NODE && !isInlineBox(node as Element);
-	return getRunContainerFromParent(layout, parent, startsOwnRun);
+	return getRunContainerFromParent(layout, getBoxParentElement(node));
 }
 
 // getRunContainer for a node whose box parent is known without the
@@ -3252,13 +3246,10 @@ function getRunContainer(layout: Layout, node: Node): Element | null {
 // is handled.
 function getRunContainerFromParent(
 	layout: Layout,
-	box: Element,
-	startsOwnRun: boolean,
+	box: Element | null,
 ): Element | null {
 	for (
-		let current: Element | null = box;
-		current;
-		current = getBoxParentElement(current)
+		let current = box; current; current = getBoxParentElement(current)
 	) {
 		// A float holds its content as a block does, whatever its display.
 		if (isOutOfFlow(current) || getFloatType(current) !== "none") {
@@ -3271,11 +3262,7 @@ function getRunContainerFromParent(
 		}
 		const display = getLayoutDisplay(current);
 		if (isAtomicInline(display)) {
-			// An atomic inline nested in one starts a run there rather than
-			// joining the run its host is in.
-			if (
-				layout.boxes.get(current)?.independentFormattingContext || startsOwnRun
-			) {
+			if (layout.boxes.get(current)?.independentFormattingContext) {
 				return current;
 			}
 			continue;
@@ -4062,7 +4049,7 @@ function invalidateChildDerivation(layout: Layout, parent: Element): void {
 	// lays out boxes of its own, so the box itself is derived again.
 	touch(layout, box);
 	invalidateContainerDerivation(layout, box);
-	const container = getRunContainerFromParent(layout, box, false);
+	const container = getRunContainerFromParent(layout, box);
 	if (container) {
 		invalidateContainerDerivation(layout, container);
 	}
@@ -4548,7 +4535,6 @@ interface LineFragment {
 interface TextFragmentEntry {
 	line: number;
 	x: number;
-	column: number;
 	width: number;
 	startOffset: number;
 	endOffset: number;
@@ -4558,6 +4544,9 @@ interface TextFragmentEntry {
 	// An inline box's edge, indexed under its element. It widens the rects
 	// of the boxes it is in, and carries no text.
 	edge?: EdgeLeaf;
+
+	// Whether it is an inline-block, whose own content is not on these lines.
+	atomic: boolean;
 }
 
 // A line requested over an ELEMENT merges the fragments of every text
@@ -7184,46 +7173,28 @@ function getBreakResultTextIndex(
 	}
 	index = new Map();
 	let ord = 0;
-	// `within` is the line of the run that an inline-block's own lines are on.
-	const visit = (lines: Lines, baseX: number, within: number | null): void => {
-		for (let line = 0; line < lines.count; line++) {
-			const end = lines.getEnd(line);
-			for (let segment = lines.getStart(line); segment < end; segment++) {
-				const x = lines.getX(segment);
-				const block = lines.getInlineBlock(segment);
-				if (block !== null) {
-					if (block.breakResult !== undefined) {
-						visit(
-							block.breakResult,
-							baseX + x + block.boxModel.paddingLeft,
-							within ?? line,
-						);
-					}
-					continue;
-				}
-				const node = lines.getNode(segment);
-				const edge = lines.getEdge(segment);
-				let entries = index!.get(node);
-				if (!entries) {
-					index!.set(node, (entries = []));
-				}
-				entries.push({
-					line: within ?? line,
-					x: baseX + x,
-					column: x,
-					width: lines.getWidth(segment),
-					startOffset: lines.getDataStart(segment),
-					endOffset: lines.getDataEnd(segment),
-					visualBase: edge === null && lines.getType(segment) === "text"
-						? lines.getVisualBase(line)
-						: null,
-					ord: ord++,
-					edge: edge ?? undefined,
-				});
+	for (let line = 0; line < breakResult.count; line++) {
+		const end = breakResult.getEnd(line);
+		for (let segment = breakResult.getStart(line); segment < end; segment++) {
+			const node = breakResult.getNode(segment);
+			let entries = index.get(node);
+			if (!entries) {
+				index.set(node, (entries = []));
 			}
+			const type = breakResult.getType(segment);
+			entries.push({
+				line,
+				x: breakResult.getX(segment),
+				width: breakResult.getWidth(segment),
+				startOffset: breakResult.getDataStart(segment),
+				endOffset: breakResult.getDataEnd(segment),
+				visualBase: type === "text" ? breakResult.getVisualBase(line) : null,
+				ord: ord++,
+				edge: breakResult.getEdge(segment) ?? undefined,
+				atomic: type === "inline-block",
+			});
 		}
-	};
-	visit(breakResult, 0, null);
+	}
 	layout.rectTextIndices.set(breakResult, index);
 	return index;
 }
@@ -7445,6 +7416,15 @@ function getSolvingOrigin(
 		: {x: origin.x + content.x, y: origin.y + content.y};
 }
 
+// The nearest box around a node whose lines it is on, or would be on.
+function getLineHolder(node: Node): Element | null {
+	let holder = getBoxParentElement(node);
+	while (holder !== null && isInlineBox(holder)) {
+		holder = getBoxParentElement(holder);
+	}
+	return holder;
+}
+
 // Whether the lines in the box are kept in the line that holds it.
 function isLaidOutInLine(layout: Layout, container: Element): boolean {
 	return isAtomicInline(getLayoutDisplay(container)) &&
@@ -7478,7 +7458,7 @@ function getAtomicContent(
 	host: Element,
 	root: LayoutNode,
 ): {x: number; y: number; lines: Lines | null} | null {
-	const container = getRunContainer(layout, host);
+	const container = getLineHolder(host);
 	if (container === null) {
 		return null;
 	}
@@ -7520,7 +7500,7 @@ function getStaticPosition(
 	height: number,
 	area: PaddingArea | null,
 ): ReturnType<NonNullable<LayoutNode["staticPosition"]>> {
-	const container = getRunContainer(layout, element);
+	const container = getLineHolder(element);
 	if (!container) {
 		return null;
 	}
@@ -7705,7 +7685,7 @@ function getInlineContainingArea(
 			),
 		};
 	}
-	const container = getRunContainer(layout, block);
+	const container = getLineHolder(block);
 	if (!container) {
 		return null;
 	}
@@ -7779,44 +7759,6 @@ function getInlineContainingArea(
 		width: Math.max(0, right - left),
 		height: Math.max(0, bottom - top),
 	};
-}
-
-// An inline box with no text of its own still has a box on each line
-// its atomic inlines sit on, as wide as they are, on the line's text row.
-function getAtomicContentRects(layout: Layout, element: Element): DOMRect[] {
-	const run = getBox(layout, element);
-	const container = getRunContainer(layout, element);
-	const lines = run?.fragments;
-	if (!run?.layoutNode || !lines || !container) {
-		return [];
-	}
-	const origin = getAbsolutePosition(layout, run.layoutNode);
-	const rects: DOMRect[] = [];
-	for (let line = 0; line < lines.count; line++) {
-		let left = Infinity;
-		let right = -Infinity;
-		const end = lines.getEnd(line);
-		for (let segment = lines.getStart(line); segment < end; segment++) {
-			const node = lines.getInlineBlock(segment)?.node;
-			if (node !== undefined && node !== element && element.contains(node)) {
-				const x = lines.getX(segment);
-				left = Math.min(left, x);
-				right = Math.max(right, x + lines.getWidth(segment));
-			}
-		}
-		if (left <= right) {
-			const start = getLineStart(container, lines, line);
-			rects.push(
-				new layout.domRect(
-					origin.x + start + left,
-					origin.y + lines.getY(line) + lines.getTextTop(line),
-					right - left,
-					1,
-				),
-			);
-		}
-	}
-	return rects;
 }
 
 const ZERO_OFFSET = {x: 0, y: 0};
@@ -8982,17 +8924,7 @@ export class Layout {
 
 			const rectTexts = getRectTexts(this, element);
 			if (rectTexts.length > 0) {
-				const rects: LineRect[] = rectTexts.map((rectText) => rectText.rect);
-				if (display === "inline") {
-					rects.push(...getAtomicContentRects(this, element));
-				}
-				return unionRects(this, rects);
-			}
-			if (display === "inline") {
-				const atomic = getAtomicContentRects(this, element);
-				if (atomic.length > 0) {
-					return unionRects(this, atomic);
-				}
+				return unionRects(this, rectTexts.map((rectText) => rectText.rect));
 			}
 
 			// Nothing on a line and nothing to show is no box at all.
@@ -9084,12 +9016,9 @@ export class Layout {
 			return getSplitInlineRects(this, node as Element);
 		}
 		// One rect per text run per line it spans.
-		const rects = getRectTexts(this, node).map(({rect}) =>
+		return getRectTexts(this, node).map(({rect}) =>
 			new this.domRect(rect.x, rect.y, rect.width, rect.height),
 		);
-		return rects.length === 0 && getNodeType(node) === node.ELEMENT_NODE
-			? getAtomicContentRects(this, node as Element)
-			: rects;
 	}
 
 	// What Range.getClientRects reports, and what the painter reads for the
@@ -13026,73 +12955,29 @@ function getRunShift(
 	return sumRelativeOffsets(layout, box, getRunEnd(layout, runNode));
 }
 
-// Three depths, only the first direct. The box heads its own run (ask
-// the flex tree); it is a MEMBER of a run headed elsewhere, whose
-// segment.x is run-relative and must be anchored at the head's
-// position; or it sits inside ANOTHER inline-block, with its coordinates
-// only in a break result nested under that box's leaf. Without
-// descending there, `<div style="display:inline-block"><input></div>`
-// paints nothing. `lines` is what it holds, unless it is laid out under a root
-// of its own.
+// The box is either laid out as its own node or placed on lines, which are
+// its run's or those of another inline-block. `lines` is what it holds,
+// unless it is laid out under a root of its own.
 function findInlineBlock(
 	layout: Layout,
 	element: Element,
 ): {rect: DOMRect; lines: Lines | undefined} | null {
-	// Climb to the nearest run actually laid out on its own. One measured
-	// inside an inline-block publishes no break result, and its head may
-	// still hold a stale layout node parked at 0,0. The climb goes OUTWARD. A
-	// box's position is read from the run that PLACED it, never a run
-	// inside it, which would return the coordinates of the very frame being
-	// resolved. A stale enumeration can name a head that has since moved in
-	// here, walking in a circle.
-	const isInside = (node: Node): boolean => {
-		let current: Node | null = node;
-		while (current !== null && current !== element) {
-			current = flatParentElement(current);
-		}
-		return current !== null;
-	};
-	let runHead: Node = element;
-	let headLayoutNode: LayoutNode | undefined;
-	let breakResult: Lines | undefined;
-	for (;;) {
-		let entry = getBoxEntry(layout, runHead);
-		const head = entry?.head ?? null;
-		if (head !== null && head !== runHead && !isInside(head)) {
-			runHead = head;
-			entry = getBoxEntry(layout, head);
-		}
-		headLayoutNode = runLayoutNode(layout, runHead, entry);
-		breakResult = runBreakResult(layout, runHead, entry);
-		if (headLayoutNode && breakResult) {
-			break;
-		}
-		const parent = getBoxParentElement(runHead);
-		if (!parent) {
-			return null;
-		}
-		runHead = parent;
+	const placed = findPlacedLines(layout, element);
+	if (placed === null) {
+		return null;
 	}
-
-	const held = findHoldingLines(
-		layout,
-		element,
-		runHead,
-		headLayoutNode,
-		breakResult,
-	);
-	const {lines: around} = held;
+	const {lines: around, runNode} = placed;
 	const target = findInlineBlockSegment(around, element);
-	if (!target) {
+	if (target === null) {
 		return null;
 	}
 
-	// Once the walk descends into a nested measurement, any layout node the
-	// box still holds belongs to a layout it is no longer part of. The run
-	// a box heads in a block is not its box.
-	const ownLayoutNode = around === breakResult
-		? runLayoutNode(layout, element)
-		: undefined;
+	// In another inline-block's lines, any layout node the box still holds
+	// belongs to a layout it is no longer part of. The run a box heads in a
+	// block is not its box.
+	const ownLayoutNode = placed.nested
+		? undefined
+		: runLayoutNode(layout, element);
 	const anonymous = ownLayoutNode && layout.anonymousBoxes.get(ownLayoutNode);
 	const lines = target.leaf.breakResult;
 	const width = around.getWidth(target.segment);
@@ -13101,13 +12986,16 @@ function findInlineBlock(
 		const {x, y} = getDocumentPosition(layout, ownLayoutNode);
 		return {rect: new layout.domRect(x, y, width, height), lines};
 	}
-	const shift = getRunShift(layout, element, headLayoutNode);
+	const shift = getRunShift(layout, element, runNode);
 	const rect = new layout.domRect(
-		held.x +
-		getLineStart(held.alignContainer, around, target.line) +
+		placed.x +
+		getLineStart(placed.alignContainer, around, target.line) +
 			around.getX(target.segment) +
 			shift.x,
-		held.y + around.getY(target.line) + around.getDY(target.segment) + shift.y,
+		placed.y +
+		around.getY(target.line) +
+		around.getDY(target.segment) +
+		shift.y,
 		width,
 		height,
 	);
@@ -13123,7 +13011,7 @@ function findHoldingLines(
 	runHead: Node,
 	runNode: LayoutNode,
 	runLines: Lines,
-): {x: number; y: number; lines: Lines; alignContainer: Element | null} {
+): Omit<PlacedLines, "runNode"> {
 	let origin = layout.inPass ? undefined : layout.runOrigins?.get(runNode);
 	if (origin === undefined) {
 		origin = getRunOrigin(layout, runHead, runNode);
@@ -13185,7 +13073,7 @@ function findHoldingLines(
 			alignContainer = parent;
 		}
 	}
-	return {x, y, lines, alignContainer};
+	return {x, y, lines, nested: lines !== runLines, alignContainer};
 }
 
 function rangeTextNodes(layout: Layout, range: Range): Text[] {
@@ -13903,6 +13791,8 @@ function hitTestContext(
 // The lines a node is on, and where they start in the document.
 interface PlacedLines {
 	lines: Lines;
+	// Whether they are those of an inline-block in the run.
+	nested: boolean;
 	x: number;
 	y: number;
 	// The element that aligns the lines.
@@ -13979,16 +13869,6 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 			walk(element);
 			return fragments;
 		}
-
-		// An atomic inline heading its own run has its box from
-		// findInlineBlock, which getRect asks first. When that finds no
-		// segment for the box, the run's lines hold none either.
-		if (isAtomicInline(display)) {
-			const entry = getBoxEntry(layout, element);
-			if (entry?.head === element && runBreakResult(layout, element, entry)) {
-				return [];
-			}
-		}
 	}
 
 	const placed = findPlacedLines(layout, node);
@@ -14009,12 +13889,14 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 	// nearly always found in that order.
 	const entries: TextFragmentEntry[] = [];
 	let ordered = true;
+	let skipChildren: boolean;
 	for (
 		let found: Node | null = node;
 		found !== null;
-		found = flowNext(found, node, false)
+		found = flowNext(found, node, skipChildren)
 	) {
 		const own = index.get(found);
+		skipChildren = own !== undefined && own[0].atomic;
 		for (let i = 0; own !== undefined && i < own.length; i++) {
 			ordered &&=
 				entries.length === 0 ||
@@ -14067,7 +13949,7 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 				maxX - minX,
 				1,
 			),
-			column: first.column,
+			column: first.x,
 			startOffset: first.startOffset,
 			endOffset: last.endOffset,
 			visualBase: first.visualBase,
