@@ -410,6 +410,36 @@ test("a bdi reads its own text, and keeps it out of the scan above it", () => {
 	expect(ids(html, "#auto:dir(ltr)")).toEqual(["auto"]);
 });
 
+test("an input's dir=auto reads the value of the types HTML lists", () => {
+	const types = [
+		"button",
+		"checkbox",
+		"email",
+		"hidden",
+		"nonsense",
+		"password",
+		"reset",
+		"search",
+		"submit",
+		"tel",
+		"text",
+		"url",
+	];
+	const html = types
+		.map((type) => `<input id=${type} type=${type} dir=auto value="שלום">`)
+		.join("");
+	expect(ids(html, ":dir(rtl)")).toEqual(
+		types.filter((type) => type !== "checkbox"),
+	);
+});
+
+test("a telephone input without dir is ltr wherever it is", () => {
+	const html = `<div id=d dir=rtl>
+		<input id=tel type=TEL><input id=set type=tel dir=rtl><input id=text>
+	</div>`;
+	expect(ids(html, "[id]:dir(rtl)")).toEqual(["d", "set", "text"]);
+});
+
 /* ------------------------------------------------------------ form controls */
 
 const FORM = `

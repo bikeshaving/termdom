@@ -3,7 +3,7 @@ import {describe, expect, test} from "@b9g/libuild/test";
 import {CSS_SHORTHANDS} from "../src/generated/cssproperties.ts";
 import {TermDOM} from "../src/index.ts";
 import {getComputedValue} from "../src/internal/cssom.ts";
-import {MockProcess, nextFrame} from "./test-utils.js";
+import {inputDispatched, MockProcess, nextFrame} from "./test-utils.js";
 
 /** This markup in a DOM of its own, over a terminal nothing reads. */
 function domFor(html: string): TermDOM {
@@ -1689,4 +1689,83 @@ test("dir=auto follows its text as the text changes", async () => {
 	paragraph.append("last");
 	expect(dom.window.getComputedStyle(paragraph).direction).toBe("ltr");
 	void dom.dispose();
+});
+
+test("a control's dir=auto follows its value as the value changes", async () => {
+	const terminal = new MockProcess({rows: 10, cols: 20});
+	const dom = new TermDOM({
+		html:
+			"<style>:dir(rtl) { font-style: italic }" +
+			":dir(rtl) + b { font-style: italic }</style>" +
+			"<input dir=auto style=\"border: none; width: 10ch\"><b>a</b>" +
+			"<textarea dir=AUTO></textarea><b>b</b><form><input dir=auto></form>",
+		transport: terminal.transport,
+	});
+	dom.attach();
+	await nextFrame(dom);
+	const {document, window} = dom;
+	const read = (element: Element): unknown[] => {
+		const {direction, fontStyle} = window.getComputedStyle(element);
+		return [
+			direction,
+			fontStyle,
+			window.getComputedStyle(element.nextElementSibling ?? element).fontStyle,
+			element.matches(":dir(rtl)"),
+		];
+	};
+	const ltr = ["ltr", "normal", "normal", false];
+	const rtl = ["rtl", "italic", "italic", true];
+	for (const name of ["input", "textarea"]) {
+		const control = document.querySelector(name) as HTMLInputElement;
+		expect(read(control)).toEqual(ltr);
+		control.focus();
+		for (const [
+			key,
+			expected,
+		] of [["\u05D0", rtl], ["a", rtl], ["\x17", ltr]]) {
+			(terminal.stdin as any).emit("data", Buffer.from(key as string));
+			await inputDispatched();
+			await nextFrame(dom);
+			expect(read(control)).toEqual(expected as unknown[]);
+			if (name === "input") {
+				const row = terminal.getPlainText().split("\n")[0].slice(0, 10);
+				expect(row.trimEnd() === "" || row.startsWith(" "))
+					.toBe(control.value === "" || expected === rtl);
+			}
+		}
+		control.value = "\u05D0";
+		expect(read(control)).toEqual(rtl);
+		control.value = "a";
+		expect(read(control)).toEqual(ltr);
+	}
+	const input = document.forms[0].elements[0] as HTMLInputElement;
+	input.value = "\u05D0";
+	expect(read(input)).toEqual(rtl);
+	document.forms[0].reset();
+	expect(read(input)).toEqual(ltr);
+	input.defaultValue = "\u05D0";
+	expect(read(input)).toEqual(rtl);
+	dom.dispose();
+});
+
+test("a shadow tree inherits its direction from its host", async () => {
+	const dom = domFor("<section><div></div></section>");
+	const section = dom.document.querySelector("section")!;
+	const root = dom.document.querySelector("div")!.attachShadow({mode: "open"});
+	root.innerHTML =
+		"<style>p:dir(rtl) { font-style: italic }</style><p>text</p>";
+	const paragraph = root.querySelector("p")!;
+	const read = (): unknown[] => [
+		paragraph.matches(":dir(rtl)"),
+		dom.window.getComputedStyle(paragraph).fontStyle,
+	];
+	await nextFrame(dom);
+	expect(read()).toEqual([false, "normal"]);
+	section.dir = "rtl";
+	expect(read()).toEqual([true, "italic"]);
+	section.dir = "auto";
+	expect(read()).toEqual([false, "normal"]);
+	section.prepend("\u05D0");
+	expect(read()).toEqual([true, "italic"]);
+	dom.dispose();
 });
