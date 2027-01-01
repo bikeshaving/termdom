@@ -58,6 +58,12 @@ import {
 	toUnsignedShort,
 } from "./dom/conversions.ts";
 import {
+	cloneCryptoKey,
+	Crypto,
+	CryptoKey,
+	getRuntimeCrypto,
+} from "./dom/crypto.ts";
+import {
 	type DataTransfer,
 	type DataTransferItem,
 	type DataTransferItemList,
@@ -32225,29 +32231,9 @@ function getNamedPropertyValue(
 	return collection;
 }
 
-// The runtime's clock and random source, which back the window's Performance
-// and Crypto without being exposed. Node loads its crypto when
-// globalThis.crypto is first read, at 4 MB per process, so the random source
-// is only read when first needed.
+// The runtime's clock, which backs the window's Performance without being
+// exposed.
 const runtimePerformance = globalThis.performance;
-// Node defines globalThis.crypto as a getter. Keep the descriptor without
-// calling it, so that if an embedder later puts the window's Crypto on
-// globalThis, this still reads the runtime's.
-const runtimeCryptoDescriptor = Object.getOwnPropertyDescriptor(
-	globalThis,
-	"crypto",
-);
-let runtimeCrypto: globalThis.Crypto | null = null;
-
-function getRuntimeCrypto(): globalThis.Crypto {
-	if (runtimeCrypto === null) {
-		const descriptor = runtimeCryptoDescriptor;
-		runtimeCrypto = (descriptor?.get !== undefined
-			? descriptor.get.call(globalThis)
-			: descriptor?.value) as globalThis.Crypto;
-	}
-	return runtimeCrypto;
-}
 
 /**
  * Reads the runtime's classes and random source not read yet, before
@@ -32603,88 +32589,6 @@ function clearEntries(
 		(name !== undefined && entry.name !== String(name)),
 	);
 }
-
-const RANDOM_VALUE_ARRAYS = [
-	Int8Array,
-	Uint8Array,
-	Uint8ClampedArray,
-	Int16Array,
-	Uint16Array,
-	Int32Array,
-	Uint32Array,
-	BigInt64Array,
-	BigUint64Array,
-];
-
-interface CryptoSlots {
-	secure: boolean;
-}
-
-export interface Crypto {
-	readonly [internals]: CryptoSlots;
-}
-
-/**
- * WebCrypto's Crypto, from the runtime's random source and the runtime's
- * SubtleCrypto.
- */
-export class Crypto {
-	constructor(secure = true) {
-		seal(this, new.target, Crypto);
-		if (!isInternalConstruction()) {
-			throw new TypeError("Illegal constructor");
-		}
-		_(this).secure = secure;
-		if (!secure) {
-			// Writable, for the page's own fallbacks.
-			for (const name of ["subtle", "randomUUID"]) {
-				Object.defineProperty(this, name, {
-					value: undefined,
-					writable: true,
-					configurable: true,
-				});
-			}
-		}
-	}
-
-	get subtle(): globalThis.SubtleCrypto {
-		// Undefined on a page that is not secure.
-		return (_(this).secure
-			? getRuntimeCrypto().subtle
-			: undefined) as globalThis.SubtleCrypto;
-	}
-
-	getRandomValues<T extends ArrayBufferView | null>(array: T): T {
-		_(this);
-		if (
-			array === null ||
-			!RANDOM_VALUE_ARRAYS.some((type) => array instanceof type)
-		) {
-			throw domError(
-				"TypeMismatchError",
-				"getRandomValues takes an integer typed array",
-			);
-		}
-		if (array.byteLength > 65536) {
-			throw domError(
-				"QuotaExceededError",
-				"getRandomValues fills at most 65536 bytes",
-			);
-		}
-		getRuntimeCrypto().getRandomValues(array as ArrayBufferView<ArrayBuffer>);
-		return array;
-	}
-
-	// eslint-disable-next-line acrocase/acrocase
-	randomUUID(): `${string}-${string}-${string}-${string}-${string}` {
-		if (!_(this).secure) {
-			throw new TypeError("randomUUID needs a secure context");
-		}
-		return getRuntimeCrypto().randomUUID();
-	}
-}
-
-declareSealedRoot(Crypto);
 
 interface WindowSlots extends EventTargetSlots {
 	document: Document;
@@ -33366,7 +33270,8 @@ export class Window extends EventTarget {
 
 	get crypto(): globalThis.Crypto {
 		const slots = _(this);
-		slots.crypto ??= constructInternal(() => new Crypto(slots.secure));
+		slots.crypto ??= constructInternal(() =>
+			new Crypto(slots.secure, slots.realm));
 		return slots.crypto as unknown as globalThis.Crypto;
 	}
 
@@ -33734,7 +33639,8 @@ function containsPlatformObject(
 	if (getSlotClass(value) !== null) {
 		if (
 			!(implementsInterface(value, DOMRectReadOnly) ||
-				implementsInterface(value, ImageData))
+				implementsInterface(value, ImageData) ||
+				implementsInterface(value, CryptoKey))
 		) {
 			throw domError(
 				"DataCloneError",
@@ -33779,6 +33685,8 @@ function cloneWithPlatformObjects(
 		const Pixels = (getActiveRealm()?.intrinsics.Uint8ClampedArray ??
 			Uint8ClampedArray) as Uint8ClampedArrayConstructor;
 		copy = new ImageData(new Pixels(value.data), value.width, value.height);
+	} else if (implementsInterface(value, CryptoKey)) {
+		copy = cloneCryptoKey(value);
 	} else if (Array.isArray(value)) {
 		const array: unknown[] = [];
 		copies.set(value, array);

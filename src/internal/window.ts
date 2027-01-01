@@ -127,6 +127,14 @@ const ECMASCRIPT_GLOBALS = [
 	"WebAssembly",
 ];
 
+// What the specs give secure pages alone.
+const SECURE_INTERFACES = [
+	"Clipboard",
+	"ClipboardItem",
+	"CryptoKey",
+	"SubtleCrypto",
+];
+
 // A window starts with its interfaces and the timers any script expects
 // to find. The display fills in the rest (sizing, scrolling, animation
 // frames, the clipboard) as it mounts the document. A frame's window in a
@@ -153,6 +161,7 @@ function buildWindow(
 		) as unknown as
 			Record<string, unknown>;
 	}
+	_(window as unknown as Window).realm = realm;
 	_(window as unknown as Window).buildFrameWindow = (
 		source,
 		url,
@@ -255,8 +264,9 @@ function buildWindow(
 			},
 		});
 	if (!secure) {
-		delete window.Clipboard;
-		delete window.ClipboardItem;
+		for (const name of SECURE_INTERFACES) {
+			delete window[name];
+		}
 	}
 	// HTML's legacy factories: new Image(width, height) is an <img> in this
 	// window's document, and new Audio(src) an <audio> that preloads.
@@ -301,7 +311,9 @@ function buildWindow(
 	window.window = window;
 	window.self = window;
 	for (const name of Object.keys(window)) {
-		const value = window[name];
+		// Not read through a getter, which would build what it gives.
+		const value = Object.getOwnPropertyDescriptor(window, name)!.value as
+			unknown;
 		if (typeof value === "function" && /^[a-z]/.test(name)) {
 			window[name] = windowMember(
 				window,
@@ -365,7 +377,6 @@ function buildFrameWindow(
 		const windowSlots = _(window);
 		windowSlots.parentWindow = parent;
 		windowSlots.frameOwner = frame;
-		windowSlots.realm = realm;
 		const loader = getDocumentLoader(parent);
 		if (loader !== null) {
 			setDocumentLoader(window, loader);

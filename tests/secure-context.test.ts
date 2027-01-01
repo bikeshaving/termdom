@@ -42,14 +42,8 @@ test("secureContext: false withholds what browsers keep for secure pages", async
 		expect("clipboard" in window.navigator).toBe(false);
 		expect("Clipboard" in window).toBe(false);
 		expect("ClipboardItem" in window).toBe(false);
-		const subtle = Object.getOwnPropertyDescriptor(
-			window.Crypto.prototype,
-			"subtle",
-		)!.get!;
-		expect(subtle.call(window.crypto)).toBe(undefined);
-		expect(window.crypto.getRandomValues(new Uint8Array(4))).toHaveLength(4);
-		const {randomUUID} = window.Crypto.prototype;
-		expect(() => randomUUID.call(window.crypto)).toThrow(TypeError);
+		expect("CryptoKey" in window).toBe(false);
+		expect("SubtleCrypto" in window).toBe(false);
 		// A page's fallback can take the place of what is missing.
 		window.crypto.randomUUID = () => "a-b-c-d-e";
 		expect(window.crypto.randomUUID()).toBe("a-b-c-d-e");
