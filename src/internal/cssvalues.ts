@@ -304,6 +304,12 @@ export function serializeCSSValue(input: string, property = ""): string {
 				parts.push(token);
 				last = token;
 				return;
+			case CSSTree.tokenTypes.Ident:
+				// An escape spells the same name as its character does.
+				if (!custom) {
+					token = serializeCSSIdentifier(CSSTree.ident.decode(token));
+				}
+				break;
 			case CSSTree.tokenTypes.String:
 				token = serializeCSSString(CSSTree.string.decode(token));
 				break;
@@ -425,10 +431,11 @@ export function serializeCSSString(text: string): string {
 
 // An animation's name is a <custom-ident> or a <string>. The words a
 // <custom-ident> excludes (the CSS-wide keywords and `none`, which
-// animation-name uses for "no animation") are written as strings.
+// animation-name uses for "no animation") are written as strings, as is an
+// empty name.
 export function serializeKeyframesName(name: string): string {
 	const reserved = toASCIILowercase(name);
-	return CSS_WIDE_KEYWORDS.has(reserved) || reserved === "none"
+	return name === "" || CSS_WIDE_KEYWORDS.has(reserved) || reserved === "none"
 		? serializeCSSString(name)
 		: serializeCSSIdentifier(name);
 }
@@ -3355,9 +3362,16 @@ function normalizeValue(property: string, declared: string): string {
 		const lengths = splitComponents(value).map(getComputedNumber).join(" ");
 		return collapseRadius(property, lengths);
 	}
-	// One bare keyword computes case-folded, but not a name such as `--Foo`.
+	// A keyword computes in lowercase, and a name the author chose as written.
 	const keyword = getKeyword(getSingleValueNode(value));
-	return keyword === "" || keyword.startsWith("--") ? value : keyword;
+	if (keyword === "" || keyword === value) {
+		return value;
+	}
+	const isName = getGrammarTerms(property, value)?.[0].terms
+		.includes("custom-ident");
+	return isName && !(property === "list-style-type" && isCounterStyle(keyword))
+		? value
+		: keyword;
 }
 
 // A value on any other property is the same string on every element,
@@ -4206,6 +4220,25 @@ export function serializeShorthandValue(
 		return values.join(" ");
 	}
 
+	// The slice, width and outset are numbers alike, told apart by slashes.
+	if (shorthand === "border-image") {
+		const [source, slice, width, outset, repeat] = BORDER_IMAGE_LONGHANDS
+			.map((longhand) => [longhand, valueOf(longhand)] as const);
+		const isInitial = ([longhand, value]: readonly [string, string]): boolean =>
+			value === CSS_INITIAL_VALUES[longhand];
+		const sizes = !isInitial(outset)
+			? [slice, width, outset]
+			: !isInitial(width) ? [slice, width] : isInitial(slice) ? [] : [slice];
+		const parts = [
+			...(isInitial(source) ? [] : [source[1]]),
+			...(sizes.length === 0
+				? []
+				: [sizes.map(([, value]) => value).join(" / ")]),
+			...(isInitial(repeat) ? [] : [repeat[1]]),
+		];
+		return parts.length === 0 ? source[1] : parts.join(" ");
+	}
+
 	switch (SHORTHAND_SHAPES.get(shorthand)) {
 		case "box":
 			return collapseSides(values);
@@ -4871,16 +4904,22 @@ export function createDeclarationBlock(
 
 /**
  * The name an at-rule's prelude gives, without its quotes or escapes. Null for
- * a prelude outside the grammar.
+ * a prelude outside the grammar, or one of the keywords the name can't be.
  */
-export function readRuleName(grammar: string, prelude: string): string | null {
+export function readRuleName(
+	grammar: string,
+	prelude: string,
+	reserved: readonly string[] = [],
+): string | null {
 	if (CSSTree.lexer.match(grammar, prelude).matched === null) {
 		return null;
 	}
 	const node = getSingleValueNode(prelude)!;
-	return node.type === "String"
-		? node.value!
-		: CSSTree.ident.decode(node.name!);
+	if (node.type === "String") {
+		return node.value!;
+	}
+	const name = CSSTree.ident.decode(node.name!);
+	return reserved.includes(toASCIILowercase(name)) ? null : name;
 }
 
 export function getPreludeText(node: CSSTree.StyleSheetNode): string {

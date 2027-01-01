@@ -3,6 +3,9 @@
  */
 
 const DAY = 86400000;
+
+/** The last time in a day, in milliseconds. */
+export const LAST_TIME = DAY - 1;
 const TIME = /^([01][0-9]|2[0-3]):([0-5][0-9])(?::([0-5][0-9](?:\.[0-9]{1,3})?))?$/;
 
 // Date.UTC() takes the years 0 to 99 as 1900 to 1999.

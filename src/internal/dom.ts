@@ -123,6 +123,7 @@ import {
 	formatInputNumber,
 	getInputValueMode,
 	getInputValueNumber,
+	LAST_TIME,
 	parseFloatingPoint,
 	STEP_RULES,
 	VALID_FLOAT,
@@ -12933,7 +12934,7 @@ function getTopWindow(window: Window): Window {
 
 // Returns the iframes in `document`'s own tree, in tree order. These are its
 // window's frames, which don't include iframes in shadow trees.
-function getDocumentFrames(document: Document): HTMLIFrameElement[] {
+function getDocumentFrames(document: Document): readonly HTMLIFrameElement[] {
 	const extra = _(document).extra;
 	const known = extra.frames;
 	if (known !== undefined) {
@@ -14615,8 +14616,11 @@ export class HTMLInputElement extends HTMLElement {
 			return null;
 		}
 		switch (this.type) {
-			case "month":
-				return new Date(Date.UTC(1970, number));
+			case "month": {
+				// A month can be later than any Date.
+				const date = new Date(Date.UTC(1970, number));
+				return Number.isNaN(date.getTime()) ? null : date;
+			}
 			case "date":
 			case "week":
 			case "time":
@@ -15123,17 +15127,16 @@ function isFloatPrefix(value: string): boolean {
 }
 
 // Returns the number of decimal places in `text`, which is passed to toFixed
-// so that stepping by 0.1 gives "0.3" and not "0.30000000000000004". Returns
-// zero for a number with an exponent.
+// so that stepping by 0.1 gives "0.3" and not "0.30000000000000004".
 function getDecimalPlaces(text: string | null | undefined): number {
 	if (!text) {
 		return 0;
 	}
-	const match = /^-?[0-9]*(?:\.([0-9]+))?$/.exec(text.trim());
-	if (!match || match[1] === undefined) {
-		return 0;
-	}
-	return match[1].length;
+	const match = /^-?[0-9]*(?:\.([0-9]+))?(?:e([+-]?[0-9]+))?$/i
+		.exec(text.trim());
+	return match === null
+		? 0
+		: Math.max(0, (match[1]?.length ?? 0) - Number(match[2] ?? 0));
 }
 
 function stepInput(input: HTMLInputElement, steps: number): void {
@@ -15167,7 +15170,12 @@ function getSteppedValue(
 	const type = input.type;
 	const spacing = (getStep(input) ?? 1) * STEP_RULES[type].scale;
 	const min = getNumberAttribute(input, "min");
-	const max = getNumberAttribute(input, "max");
+	// A time does not step past midnight.
+	const max =
+		getNumberAttribute(input, "max") ?? (type === "time" ? LAST_TIME : null);
+	if (min !== null && max !== null && min > max) {
+		return null;
+	}
 	const {uaValue} = _(input);
 	const current = getInputValueNumber(type, uaValue) ?? 0;
 	const base = getStepBase(input);
@@ -15185,7 +15193,7 @@ function getSteppedValue(
 	if (min !== null && next < min) {
 		next = min;
 	}
-	if (next === current) {
+	if (next === current || (type === "time" && next < 0)) {
 		return null;
 	}
 	const places = Math.max(
@@ -15194,7 +15202,11 @@ function getSteppedValue(
 		getDecimalPlaces(getAttributeValue(input, "value")),
 		getDecimalPlaces(uaValue),
 	);
-	return formatInputNumber(type, Number(next.toFixed(Math.min(places, 20))));
+	// toFixed() takes up to 100 places.
+	return formatInputNumber(
+		type,
+		places > 100 ? next : Number(next.toFixed(places)),
+	) || null;
 }
 
 // An attribute read as the input's type reads a value.

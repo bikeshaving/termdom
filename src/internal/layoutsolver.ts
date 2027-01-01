@@ -3920,8 +3920,7 @@ function getStaticRoom(
 }
 
 // Where an absolute box's margin box starts along one axis of its containing
-// block, by its insets there.
-// Auto margins share the room between two insets (css2 §10.3.7).
+// block, by its insets there. Auto margins share the room between two insets (css2 §10.3.7).
 function getAbsoluteOffset(
 	start: number,
 	end: number,

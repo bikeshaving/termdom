@@ -1436,12 +1436,11 @@ function getScreenPoint(
 // Where a page's framebuffer holds how far it is scrolled, in cells.
 const SCROLL_CELLS = {top: "scrollRow", left: "scrollCol"} as const;
 
-// The nearest scroller that can move takes the tick, else the document
-// scroll does. A document taller
-// than the screen is a scrolling surface that keeps the wheel, and its
-// top is a stop, as an editor's is; one that fits has nothing to scroll,
-// so the wheel goes to the terminal's scrollback. Fullscreen has no
-// document scroll to move, so a tick past every scroller does nothing.
+// The nearest scroller that can move takes the tick, else the document does.
+// A document taller than the screen keeps the wheel, and its top is a stop, as
+// an editor's is. One that fits has nothing to scroll, so the wheel goes to the
+// terminal's scrollback. Fullscreen has no document scroll to move, so a tick
+// past every scroller does nothing.
 // Returns whether anything scrolled.
 function scrollByWheel(
 	input: Input,

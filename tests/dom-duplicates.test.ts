@@ -68,3 +68,31 @@ test("valueAsNumber and valueAsDate agree on every type", () => {
 		}
 	}
 });
+
+test("steps stay within a day, a range and the decimals of the step", () => {
+	const input = createDocument("<input>").querySelector("input")!;
+	const step = (attributes: Record<string, string>, by: number): string => {
+		for (const name of input.getAttributeNames()) {
+			input.removeAttribute(name);
+		}
+		input.value = "";
+		for (const [name, value] of Object.entries(attributes)) {
+			input.setAttribute(name, value);
+		}
+		input.value = attributes.value;
+		input.stepUp(by);
+		return input.value;
+	};
+	expect(step({type: "time", value: "23:59"}, 1)).toBe("23:59");
+	expect(step({type: "time", value: "00:00"}, -1)).toBe("00:00");
+	expect(step({type: "time", value: "23:58"}, 1)).toBe("23:59");
+	expect(step({type: "number", value: "1", step: "1e-3"}, 1)).toBe("1.001");
+	expect(step({type: "number", value: "1", step: "1.5e1"}, 1)).toBe("16");
+	expect(step({type: "number", value: "5", min: "9", max: "3"}, 1)).toBe("5");
+});
+
+test("a month later than any Date has no valueAsDate", () => {
+	const input = createDocument("<input type=month>").querySelector("input")!;
+	input.value = "999999999-01";
+	expect(input.valueAsDate).toBe(null);
+});
