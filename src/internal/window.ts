@@ -134,18 +134,23 @@ const ECMASCRIPT_GLOBALS = [
 // run with the realm active.
 function buildWindow(
 	document: Document,
+	secure: boolean,
 	realm: Realm | null = null,
 	framed = false,
 ): Window {
 	let window: Record<string, unknown>;
 	if (realm === null) {
-		window = new Window(document, framed) as unknown as Record<string, unknown>;
+		window = new Window(document, framed, secure) as unknown as Record<
+			string,
+			unknown
+		>;
 	} else {
 		// The window keeps the prototype it is built with under its named
 		// properties, so it takes the realm's first.
 		Object.setPrototypeOf(realm.global, realm.prototypes.get(Window)!);
 		window = runInRealm(realm, () =>
-			constructOnto(realm.global, () => new Window(document))) as unknown as
+			constructOnto(realm.global, () => new Window(document, true, secure)),
+		) as unknown as
 			Record<string, unknown>;
 	}
 	_(window as unknown as Window).buildFrameWindow = (
@@ -249,6 +254,10 @@ function buildWindow(
 				return realm === null ? clone : rehomeClone(clone, realm);
 			},
 		});
+	if (!secure) {
+		delete window.Clipboard;
+		delete window.ClipboardItem;
+	}
 	// HTML's legacy factories: new Image(width, height) is an <img> in this
 	// window's document, and new Audio(src) an <audio> that preloads.
 	const defineFactory = (
@@ -352,7 +361,7 @@ function buildFrameWindow(
 		if (realm !== null) {
 			realm.document = document;
 		}
-		const window = buildWindow(document, realm, true);
+		const window = buildWindow(document, _(parent).secure, realm, true);
 		const windowSlots = _(window);
 		windowSlots.parentWindow = parent;
 		windowSlots.frameOwner = frame;
@@ -380,11 +389,13 @@ export function createWindow(
 	url?: string,
 	contentType = "text/html",
 	scripting = false,
+	secure = true,
 ): Window {
 	getInterfaceObjects();
 	if (contentType === "text/html") {
 		return buildWindow(
 			parseHTMLDocument(source, url, true, createWindowRegistry(), scripting),
+			secure,
 		);
 	}
 	const document = parseXMLDocument(source, contentType);
@@ -393,5 +404,5 @@ export function createWindow(
 	if (url !== undefined) {
 		setDocumentURL(document, url);
 	}
-	return buildWindow(document);
+	return buildWindow(document, secure);
 }
