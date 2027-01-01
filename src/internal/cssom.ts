@@ -4522,6 +4522,12 @@ function resolvePropertyValue(
 	declarationSlots: Slots<StyleDeclaration>,
 	property: string,
 ): string {
+	if (property === "display") {
+		return blockifyDisplay(
+			declarationSlots,
+			readDeclaredDisplay(declarationSlots),
+		);
+	}
 	const value = resolveCascadedValue(declarationSlots, property);
 	if (property === "font-weight") {
 		return computeFontWeight(getStyleParent(declarationSlots), value);
@@ -4546,12 +4552,7 @@ function resolvePropertyValue(
 			return "none";
 		}
 	}
-	return property === "display"
-		? blockifyDisplay(
-			declarationSlots,
-			getUnblockifiedDisplay(declarationSlots, value),
-		)
-		: value;
+	return value;
 }
 
 // css-fonts-4 §2.2: a weight computes to a number. `bolder` and `lighter`
@@ -4580,19 +4581,19 @@ function resolveCascadedValue(
 	declarationSlots: Slots<StyleDeclaration>,
 	property: string,
 ): string {
-	const raw = resolvePropertyValueRaw(declarationSlots, property);
-	const pending = raw ? CSSValues.readPendingValue(raw) : null;
+	const declared = readDeclaredValue(declarationSlots, property);
+	const pending = CSSValues.readPendingValue(declared);
 	// A custom property keeps its tokens as written. When they are substituted
 	// into another property, they are serialized again by that property's
 	// grammar.
 	let value = pending === null
-		? raw
+		? declared
 		: resolvePendingValue(declarationSlots, property, pending);
-	if (pending === null && CSSValues.holdsVariables(raw)) {
+	if (pending === null && CSSValues.holdsVariables(declared)) {
 		if (property.startsWith("--")) {
-			value = substituteCustomProperty(declarationSlots, property, raw);
+			value = substituteCustomProperty(declarationSlots, property, declared);
 		} else {
-			const substituted = substituteVar(declarationSlots, raw);
+			const substituted = substituteVar(declarationSlots, declared);
 			value = substituted === null
 				? ""
 				: CSSValues.serializeCSSValue(substituted, property);
@@ -4601,12 +4602,12 @@ function resolveCascadedValue(
 			}
 		}
 	}
-	// A value that is invalid once its variables are substituted is as `unset`.
+	// With nothing declared, or a value that is invalid once its variables are
+	// substituted, it is as `unset`.
 	if (
-		value !== raw &&
-		(value === ""
-			? !property.startsWith("--")
-			: CSSValues.isCSSWideKeyword(value))
+		value === ""
+			? declared === "" || !property.startsWith("--")
+			: CSSValues.isCSSWideKeyword(value)
 	) {
 		value = getDefaultValue(declarationSlots, property, value);
 	}
@@ -4665,11 +4666,12 @@ function resolvePendingValue(
 }
 
 // For a list of matched rules, the last rule that declares each property
-// without !important, and the rules that declare anything !important. This
-// makes finding a cascaded value a lookup instead of a scan of every rule.
+// without !important, the properties declared with it, and the rules that
+// do so. This makes finding a cascaded value a lookup instead of a scan of every rule.
 // Lists of the same blocks share one index, whichever trees their rules are in.
 interface RuleListIndex {
 	lastNormal: Record<string, number>;
+	important: Record<string, true | undefined>;
 	withImportant: number[];
 }
 
@@ -4701,13 +4703,18 @@ function getRuleListIndex(rules: readonly CascadedRule[]): RuleListIndex {
 	const key = getBlockListKey(rules);
 	index = blockListIndexes.get(key);
 	if (index === undefined) {
-		index = {lastNormal: Object.create(null), withImportant: []};
+		index = {
+			lastNormal: Object.create(null),
+			important: Object.create(null),
+			withImportant: [],
+		};
 		for (let at = 0; at < rules.length; at++) {
 			const rule = rules[at];
 			let important = false;
 			for (const name in rule.block.declarations) {
 				if (rule.block.important?.[name]) {
 					important = true;
+					index.important[name] = true;
 				} else {
 					index.lastNormal[name] = at;
 				}
@@ -4832,7 +4839,7 @@ function getElementDefault(element: Element, property: string): string | null {
 	return getElementDefaults(element)?.[property] || null;
 }
 
-function resolvePropertyValueRaw(
+function readDeclaredValue(
 	declarationSlots: Slots<StyleDeclaration>,
 	property: string,
 ): string {
@@ -4882,8 +4889,10 @@ function resolvePropertyValueRaw(
 	const rules = declarationSlots.cssRules;
 	const index = getRuleListIndex(rules);
 	let winner = -1;
+	let important = false;
 	for (let position = 0; position < names.length; position++) {
 		const name = names[position];
+		important ||= index.important[name] === true;
 		const at: number | undefined = index.lastNormal[name];
 		if (
 			at !== undefined &&
@@ -4899,7 +4908,11 @@ function resolvePropertyValueRaw(
 			getDeclaredSlotName(rule.block, names, false, declarationSlots, property)!
 		];
 	}
-	for (let position = 0; position < index.withImportant.length; position++) {
+	for (
+		let position = 0;
+		important && position < index.withImportant.length;
+		position++
+	) {
 		const at = index.withImportant[position];
 		const rule = rules[at];
 		const importantName = getDeclaredSlotName(
@@ -4935,15 +4948,11 @@ function resolvePropertyValueRaw(
 
 	// An important declaration from a tree the element hosts or is slotted
 	// into beats the element's own, inline ones included (css-cascade-5 §6.1).
-	const declared =
-		(importantInner ? importantRuleValue : "") ||
+	return (importantInner ? importantRuleValue : "") ||
 		inlineImportantValue ||
 		importantRuleValue ||
 		inlineValue ||
 		ruleValue;
-	return declared !== "" && !CSSValues.isCSSWideKeyword(declared)
-		? declared
-		: getDefaultValue(declarationSlots, property, declared);
 }
 
 // Returns the value of a property that is declared as a CSS-wide keyword, or
