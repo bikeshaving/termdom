@@ -161,12 +161,16 @@ export const ident: {
 } = {
 	// css-tree joins a name a character at a time, which JavaScriptCore keeps
 	// as a string object per character.
-	decode: (text) =>
-		copyString(text.includes("\\") ? Runtime.ident.decode(text) : text),
+	decode: (text) => copyString(Runtime.ident.decode(text)),
 	encode: Runtime.ident.encode,
 };
 
+/** Reads a string token, or a url() token, as the text it stands for. */
+export const string: {decode(token: string): string} = Runtime.string;
+export const url: {decode(token: string): string} = Runtime.url;
+
 export interface Lexer {
+	match(syntax: string, value: CSSTreeNode | string): MatchResult;
 	matchProperty(property: string, value: CSSTreeNode | string): MatchResult;
 	matchAtruleDescriptor(
 		atRule: string,
@@ -178,6 +182,23 @@ export interface Lexer {
 /** The tokenizer's token type numbers, by name. */
 export const tokenTypes: Record<string, number> = Runtime.tokenTypes;
 
+/** How a token changes the number of open brackets. */
+export function getNesting(type: number): number {
+	switch (type) {
+		case tokenTypes.Function:
+		case tokenTypes.LeftParenthesis:
+		case tokenTypes.LeftSquareBracket:
+		case tokenTypes.LeftCurlyBracket:
+			return 1;
+		case tokenTypes.RightParenthesis:
+		case tokenTypes.RightSquareBracket:
+		case tokenTypes.RightCurlyBracket:
+			return -1;
+		default:
+			return 0;
+	}
+}
+
 // css-tree reads a style block's items as declarations, and one that
 // fails becomes a Raw node running to the next semicolon, so `.title {}`
 // nested in a rule vanished with everything after it. CSS Syntax reads an
@@ -187,6 +208,7 @@ export const tokenTypes: Record<string, number> = Runtime.tokenTypes;
 // a rule.
 const {
 	AtKeyword,
+	Comma,
 	Comment,
 	LeftCurlyBracket,
 	RightCurlyBracket,
@@ -203,8 +225,7 @@ interface BlockParser {
 	eat(type: number): void;
 	next(): void;
 	skip(count: number): void;
-	getTokenStart(index: number): number;
-	substrToCursor(start: number): string;
+	getTokenType(index: number): number;
 	getLocation(start: number, end: number): unknown;
 	parseWithFallback(consumer: unknown, fallback: unknown): unknown;
 	consumeUntilSemicolonIncluded: unknown;
@@ -214,12 +235,21 @@ interface BlockParser {
 	Atrule(isStyleBlock: boolean): unknown;
 }
 
+// Whether a token of the type stands between `start` and the parser's place.
+function holdsToken(parser: BlockParser, start: number, type: number): boolean {
+	for (let index = start; index < parser.tokenIndex; index++) {
+		if (parser.getTokenType(index) === type) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function consumeBlockItem(this: BlockParser): unknown {
 	if (this.tokenType === Semicolon) {
 		return this.Raw(this.consumeUntilSemicolonIncluded, true);
 	}
 	const start = this.tokenIndex;
-	const startOffset = this.getTokenStart(start);
 	let declaration: {property?: string} | null;
 	try {
 		declaration = this.Declaration();
@@ -229,7 +259,7 @@ function consumeBlockItem(this: BlockParser): unknown {
 	if (
 		declaration !== null &&
 		(String(declaration.property ?? "").startsWith("--") ||
-			!this.substrToCursor(startOffset).includes("{"))
+			!holdsToken(this, start, LeftCurlyBracket))
 	) {
 		if (this.tokenType === Semicolon) {
 			this.next();
@@ -280,6 +310,37 @@ function parseBlock(this: BlockParser, isStyleBlock: boolean): unknown {
 	return {
 		type: "Block",
 		loc: this.getLocation(start, this.tokenStart),
+		children,
+	};
+}
+
+interface SelectorListParser {
+	eof: boolean;
+	tokenType: number;
+	createList(): {push(node: unknown): void};
+	next(): void;
+	error(message: string): never;
+	getLocationFromList(list: unknown): unknown;
+	Selector(): unknown;
+}
+
+// css-tree's own takes a list that ends in a comma, which has an empty
+// selector at its end.
+function parseSelectorList(this: SelectorListParser): unknown {
+	const children = this.createList();
+	while (true) {
+		if (this.eof) {
+			this.error("Selector is expected");
+		}
+		children.push(this.Selector());
+		if (this.tokenType !== Comma) {
+			break;
+		}
+		this.next();
+	}
+	return {
+		type: "SelectorList",
+		loc: this.getLocationFromList(children),
 		children,
 	};
 }
@@ -360,7 +421,11 @@ const parser = (
 			return this;
 		},
 	},
-	node: {...base.node, Block: {...base.node.Block, parse: parseBlock}},
+	node: {
+		...base.node,
+		Block: {...base.node.Block, parse: parseBlock},
+		SelectorList: {...base.node.SelectorList, parse: parseSelectorList},
+	},
 }));
 
 // The parser keeps its token buffers from one parse to the next, sized to

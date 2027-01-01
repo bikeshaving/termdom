@@ -125,7 +125,6 @@ import {
 	matchesCompound,
 	matchesNames,
 	type MatchState,
-	namesInternalPseudoClass,
 	type NamesRead,
 	NO_CHILDREN,
 	opensWithCombinator,
@@ -150,13 +149,12 @@ import {
 	type SiblingPlaces,
 	SIBLINGS_AFTER,
 	SIBLINGS_BEFORE,
-	splitSelectorList,
 	takePlacesRead,
 	THROUGH_PSEUDO_ELEMENT,
 	THROUGH_SLOTTED,
 	type TouchedElements,
 } from "./cssselectors.ts";
-import * as CSSTree from "./csstree.ts";
+import type * as CSSTree from "./csstree.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {defineDefaults} from "./defaults.ts";
 import {
@@ -416,8 +414,9 @@ export function getTabSize(element: Element | null): number {
 		return 8;
 	}
 	const value = getComputedValue(element, "tab-size").trim();
-	if (/^\d+(?:\.\d+)?$/.test(value)) {
-		return Math.min(parseFloat(value), MAX_TAB_SIZE);
+	const count = CSSValues.parseCSSNumber(value);
+	if (count !== null && count >= 0) {
+		return Math.min(count, MAX_TAB_SIZE);
 	}
 	const length = toCellLength(CSSValues.parseUnitValue(value), false, element);
 	return typeof length === "number" && length >= 0
@@ -1594,9 +1593,7 @@ function supportsOperandMatches(
 	// selector parser.
 	if (part.type === "FeatureFunction" && part.feature === "selector") {
 		const selector = getSlice(part.value);
-		return selector !== null &&
-			parseSelectorList(selector) !== null &&
-			!namesInternalPseudoClass(selector);
+		return selector !== null && parseSelectorList(selector)?.internal === false;
 	}
 	return false;
 }
@@ -3955,12 +3952,13 @@ function measureUsedValue(
 	// Every other used length is already absolute, so the computed value is
 	// correct. Only percentages still have to be resolved, against the
 	// containing block's width.
-	if (computed.endsWith("%")) {
+	const percentage = CSSValues.parsePercentage(computed);
+	if (percentage !== null) {
 		const basis = getContainingWidth(declaration);
 		if (basis === null) {
 			return computed;
 		}
-		return CSSValues.getUsedLength((parseFloat(computed) / 100) * basis);
+		return CSSValues.getUsedLength((percentage / 100) * basis);
 	}
 	return computed || "0px";
 }
@@ -4100,7 +4098,7 @@ function getUsedBoxRect(
 		return null;
 	}
 	const edge = (name: string): number =>
-		parseFloat(getComputedValue(element, name)) || 0;
+		CSSValues.parsePixels(getComputedValue(element, name)) ?? 0;
 	let top = edge("border-top-width");
 	let left = edge("border-left-width");
 	let bottom = edge("border-bottom-width");
@@ -4172,7 +4170,7 @@ function getEdgeLength(
 	return toDrawnEdge(
 		_(declaration).element,
 		property,
-		parseFloat(declaration.getPropertyValue(property)) || 0,
+		CSSValues.parsePixels(declaration.getPropertyValue(property)) ?? 0,
 	);
 }
 
@@ -4218,7 +4216,11 @@ function getAutoMargin(
 		return 0;
 	}
 	const edge = (name: string): number =>
-		toDrawnEdge(parent, name, parseFloat(getComputedValue(parent, name)) || 0);
+		toDrawnEdge(
+			parent,
+			name,
+			CSSValues.parsePixels(getComputedValue(parent, name)) ?? 0,
+		);
 	const left = parentRect.x + edge("border-left-width") + edge("padding-left");
 	const top = parentRect.y + edge("border-top-width") + edge("padding-top");
 	const right =
@@ -4588,7 +4590,7 @@ function resolveCascadedValue(
 	// color-mix(). On `color` itself it is the parent's color.
 	if (
 		CSSValues.isColorProperty(property) &&
-		toASCIILowercase(value).includes("currentcolor")
+		CSSValues.mentions(value, "currentcolor")
 	) {
 		// Read the COMPUTED color through the engine's path. An author read would
 		// flush while layout is waiting on this style.
@@ -5147,7 +5149,8 @@ defineSteps(PseudoStyleDeclaration, {
 				computed,
 			);
 		}
-		if (!computed.endsWith("%")) {
+		const percentage = CSSValues.parsePercentage(computed);
+		if (percentage === null) {
 			return computed;
 		}
 		const display = getOwner(this).getPropertyValue("display");
@@ -5169,7 +5172,7 @@ defineSteps(PseudoStyleDeclaration, {
 		const vertical =
 			property === "height" || property === "top" || property === "bottom";
 		const basis = vertical ? box.height : box.width;
-		return CSSValues.getUsedLength((parseFloat(computed) / 100) * basis);
+		return CSSValues.getUsedLength((percentage / 100) * basis);
 	},
 
 	// The engine's read. The ::selection and ::marker painters rely on an empty
@@ -5345,7 +5348,11 @@ function getRoundedCorner(
 		if (radius === "") {
 			continue;
 		}
-		if (!(parseFloat(radius) > 0)) {
+		if (
+			!((CSSValues.parsePixels(radius) ??
+				CSSValues.parsePercentage(radius) ??
+				0) > 0)
+		) {
 			return undefined;
 		}
 		any = true;
@@ -10239,17 +10246,6 @@ function getPseudoDeclaration(
 	return declaration;
 }
 
-// A registered highlight name is a DOMString, so the escapes a selector
-// spells it with are not part of it: `::highlight(a\.b)` and
-// CSS.highlights.set("a.b", ...) name the same highlight.
-function unescapeHighlightName(pseudoElement: string): string {
-	const written = pseudoElement.match(/^::highlight\((.*)\)$/);
-	if (written === null) {
-		return pseudoElement;
-	}
-	return `::highlight(${CSSTree.ident.decode(written[1].trim())})`;
-}
-
 // The pseudo-elements a page can use to style a built-in control's parts, by
 // part name in the UA shadow tree. Author shadow trees aren't included, since
 // their parts are styled from inside. Meter and progress use the names from
@@ -10390,13 +10386,23 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 	// A ::marker needs no rule, since list-style-type gives it content. List
 	// items are found by tag, by inline style, and by every rule that declares
 	// the display.
-	const likely =
-		'[style*="list-item"], [style*="inherit"], [style*="var("], li, summary';
-	const listItems = new Set<Element>(cascade.document.querySelectorAll(likely));
+	const listItems = new Set<Element>();
+	const addLikely = (tree: Document | ShadowRoot): void => {
+		for (const element of tree.querySelectorAll("li, summary, [style]")) {
+			if (
+				getLocalName(element) === "li" ||
+				getLocalName(element) === "summary" ||
+				isListItemBlock(readInlineBlock(element))
+			) {
+				listItems.add(element);
+			}
+		}
+	};
+	addLikely(cascade.document);
 	const {parts, slotted} = getPseudoSubjects(cascade).listItems;
-	const likelyInTree = parts ? `${likely}, [part]` : likely;
 	for (const root of cascade.shadowRoots) {
-		for (const element of root.querySelectorAll(likelyInTree)) {
+		addLikely(root);
+		for (const element of parts ? root.querySelectorAll("[part]") : []) {
 			listItems.add(element);
 		}
 		for (const element of slotted ? root.host.children : []) {
@@ -11404,15 +11410,13 @@ function getResolvedStyle(
 		// ::part() and ::slotted() name other elements, which have styles of
 		// their own, so the element has no such pseudo-element to report.
 		if (
-			parsed === null ||
-			parsed.startsWith("::part(") ||
-			parsed.startsWith("::slotted(")
+			parsed === null || parsed.name === "part" || parsed.name === "slotted"
 		) {
 			return runInRealm(null, () =>
 				new EmptyStyleDeclaration(element),
 			) as unknown as globalThis.CSSStyleDeclaration;
 		}
-		pseudoElement = unescapeHighlightName(parsed);
+		pseudoElement = parsed.text;
 	}
 
 	if (pseudoElement) {
@@ -14829,7 +14833,7 @@ function couldChangeMarkers(list: Element, mutation: MutationRecord): boolean {
 				pseudoElement(element, "::marker") !== null ||
 				holdsListItem(element) ||
 				(element.isConnected &&
-					getComputedValue(element, "display").includes("list-item"))
+					CSSValues.mentions(getComputedValue(element, "display"), "list-item"))
 			) {
 				return true;
 			}
@@ -15184,7 +15188,7 @@ function parseRule(
 		if (parent !== undefined) {
 			const block = getDeclarationBlock(rule.style);
 			const namespaces = getSheetNamespaces(rule.parentStyleSheet);
-			for (const selector of splitSelectorList(parent)) {
+			for (const selector of CSSValues.splitCommaList(parent)) {
 				parseSelector(
 					cascade,
 					selector,
@@ -15351,7 +15355,8 @@ function parseStyleRule(
 	const written = getRuleSelectors(styleRule);
 	const compiled =
 		parent === undefined &&
-			!/[|&]/.test(written.text) &&
+			!written.prefixed &&
+			!written.nesting &&
 			(namespaces === undefined ||
 				(namespaces.default === null && namespaces.prefixes.size === 0))
 			? written.selectors
@@ -15359,7 +15364,7 @@ function parseStyleRule(
 	const nested = getChildRules(styleRule);
 	const selectors: readonly string[] = compiled !== null && nested.length === 0
 		? [written.text]
-		: splitSelectorList(styleRule.selectorText)
+		: CSSValues.splitCommaList(styleRule.selectorText)
 			.map((selector) =>
 				parent === undefined
 					? selector
@@ -15367,8 +15372,10 @@ function parseStyleRule(
 			);
 	// One selector a page may not write makes its whole list invalid.
 	const internal = uaOriginSheet || (scope != null && isUAShadowTree(scope));
-	const invalid = !internal && selectors.some(namesInternalPseudoClass);
-	for (const selector of invalid ? [] : compiled ?? selectors) {
+	if (written.internal && !internal) {
+		return;
+	}
+	for (const selector of compiled ?? selectors) {
 		parseSelector(
 			cascade,
 			selector,
@@ -16383,8 +16390,8 @@ function addInputKeys(
 	}
 }
 
-// Returns the custom properties named in a value's var() calls, or null if a
-// name contains an escape, which isn't decoded here.
+// Returns the custom properties named in a value's var() calls, or null if
+// they nest too deep.
 function getVarNames(value: string, depth = 0): string[] | null {
 	if (depth > MAX_FALLBACK_DEPTH) {
 		return null;
@@ -16394,7 +16401,7 @@ function getVarNames(value: string, depth = 0): string[] | null {
 		const {name, fallback} of CSSValues.getVariableReferences(value) ?? []
 	) {
 		const nested = fallback === null ? [] : getVarNames(fallback, depth + 1);
-		if (name.includes("\\") || nested === null) {
+		if (nested === null) {
 			return null;
 		}
 		names.push(name, ...nested);
@@ -18707,12 +18714,14 @@ function mayInheritInsideMarker(element: Element): boolean {
 // Whether the block may make a list item, by its own display, its parent's or
 // one in a variable.
 function isListItemBlock(block: CSSValues.DeclarationBlock): boolean {
-	const display = CSSValues.getDeclaredValue(block, "display");
-	return display !== undefined && (
-		display === "list-item" ||
-		display === "inherit" ||
-		CSSValues.getVariableReferences(display) !== null
-	);
+	return ["display", "all"].some((property) => {
+		const value = CSSValues.getDeclaredValue(block, property);
+		return value !== undefined && (
+			CSSValues.mentions(value, "list-item") ||
+			CSSValues.mentions(value, "inherit") ||
+			CSSValues.holdsVariables(value)
+		);
+	});
 }
 
 function isListItemRule(rule: ParsedCSSRule): boolean {

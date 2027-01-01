@@ -1,6 +1,10 @@
 import type {RuleFiling} from "./css/ruleindex.ts";
 import * as CSSTree from "./csstree.ts";
-import {serializeCSSIdentifier, serializeCSSString} from "./cssvalues.ts";
+import {
+	serializeCSSIdentifier,
+	serializeCSSString,
+	splitCommaList,
+} from "./cssvalues.ts";
 import {defineDefaults} from "./defaults.ts";
 import {
 	Document,
@@ -144,8 +148,6 @@ export function isBlankButton(
 	return true;
 }
 
-const INTERNAL_PREFIX = "-termdom-";
-
 // How many selectors were checked or parsed, and how many times an element was
 // matched against a rule or the whole index. Counted for tests of what a
 // change costs.
@@ -157,61 +159,6 @@ export function countStyleStep(): void {
 
 export function getStyleSteps(): number {
 	return styleSteps;
-}
-
-/**
- * Whether a selector's text names a pseudo-class no page may use, read
- * as the compiler reads it: the name after each colon not escaped, with
- * its own escapes decoded, so `:\-termdom-x` and `:\2d termdom-x` count
- * and the class `.a\:-termdom-x` does not.
- */
-export function namesInternalPseudoClass(text: string): boolean {
-	if (import.meta.litest) {
-		countStyleStep();
-	}
-	// Without an escape, the prefix can only be written out.
-	if (!/\\|-termdom-/i.test(text)) {
-		return false;
-	}
-	for (let index = 0; index < text.length; index++) {
-		const char = text[index];
-		if (char === "\\") {
-			index++;
-			continue;
-		}
-		if (char !== ":") {
-			continue;
-		}
-		let name = "";
-		let at = index + 1;
-		while (at < text.length && name.length < INTERNAL_PREFIX.length) {
-			const next = text[at];
-			if (next === "\\") {
-				const hex = /^[0-9a-fA-F]{1,6}[ \t\n\r\f]?/.exec(
-					text.slice(at + 1, at + 8),
-				);
-				if (hex) {
-					const code = parseInt(hex[0], 16);
-					name += code === 0 || code > 0x10ffff
-						? "\ufffd"
-						: String.fromCodePoint(code);
-					at += 1 + hex[0].length;
-				} else {
-					name += text[at + 1] ?? "";
-					at += 2;
-				}
-			} else if (/[\w\-\u0080-\uffff]/.test(next)) {
-				name += next;
-				at++;
-			} else {
-				break;
-			}
-		}
-		if (toASCIILowercase(name) === INTERNAL_PREFIX) {
-			return true;
-		}
-	}
-	return false;
 }
 
 // A selector naming anything else does not parse, which makes
@@ -646,79 +593,33 @@ export interface CompiledComplex {
 /** A compiled selector list, ready to match against an element. */
 export type CompiledSelector = CompiledComplex[];
 
+// What can close the last token of a text that ends inside it. An escape
+// with nothing left to escape stands for U+FFFD.
+const TOKEN_ENDINGS = ["", "\uFFFD", '"', "'", "\uFFFD\"", "\uFFFD'", "*/"];
+
 // CSS Syntax closes an unterminated string, function or block at end of
 // file rather than rejecting it, so `[align="center"` and
 // `::slotted(foo` are both selectors. css-tree needs them closed.
 function closeAtEndOfInput(text: string): string {
-	const open: string[] = [];
-	let quote = "";
-	let dangling = false;
-	for (let index = 0; index < text.length; index++) {
-		const char = text[index];
-		if (char === "\\") {
-			// An escape with nothing left to escape stands for U+FFFD, so the
-			// name it is part of is still a name and the selector is still a
-			// selector.
-			dangling = index === text.length - 1;
-			index++;
-			continue;
-		}
-		if (quote !== "") {
-			if (char === quote) {
-				quote = "";
-			}
-		} else if (char === '"' || char === "'") {
-			quote = char;
-		} else if (char === "(") {
-			open.push(")");
-		} else if (char === "[") {
-			open.push("]");
-		} else if (char === ")" || char === "]") {
-			if (open[open.length - 1] === char) {
+	const {Comma, LeftSquareBracket} = CSSTree.tokenTypes;
+	for (const ending of TOKEN_ENDINGS) {
+		const open: string[] = [];
+		let last = -1;
+		// A comma after a token that is still open becomes part of it.
+		CSSTree.tokenize(`${text}${ending},`, (type) => {
+			const nesting = CSSTree.getNesting(type);
+			if (nesting > 0) {
+				open.push(type === LeftSquareBracket ? "]" : ")");
+			} else if (nesting < 0) {
 				open.pop();
 			}
+			last = type;
+		});
+		if (last === Comma) {
+			return text + ending + open.reverse().join("");
 		}
 	}
-	if (open.length === 0 && quote === "" && !dangling) {
-		return text;
-	}
-	return (text + (dangling ? "\uFFFD" : "") + quote + open.reverse().join(""));
-}
-
-// `div,` and a bare `,` both contain an empty selector. css-tree drops
-// the empty one and parses the rest, but a selector list that cannot be
-// parsed is not a selector list.
-function hasEmptySelector(text: string): boolean {
-	return splitAtCommas(text).includes("");
-}
-
-// The parts between commas outside brackets and strings, empty ones too.
-function splitAtCommas(text: string): string[] {
-	const parts: string[] = [];
-	let depth = 0;
-	let quote = "";
-	let start = 0;
-	for (let index = 0; index < text.length; index++) {
-		const char = text[index];
-		if (char === "\\") {
-			index++;
-		} else if (quote !== "") {
-			if (char === quote) {
-				quote = "";
-			}
-		} else if (char === '"' || char === "'") {
-			quote = char;
-		} else if (char === "(" || char === "[") {
-			depth++;
-		} else if (char === ")" || char === "]") {
-			depth--;
-		} else if (char === "," && depth === 0) {
-			parts.push(text.slice(start, index).trim());
-			start = index + 1;
-		}
-	}
-	parts.push(text.slice(start).trim());
-	return parts;
+	return text;
 }
 
 interface CompileOptions {
@@ -747,6 +648,16 @@ interface CompileOptions {
 	nesting?: boolean;
 }
 
+// What is written anywhere in a selector list, noted as it compiles.
+interface SelectorUses {
+	// A namespace prefix, as in `svg|a`, `*|a` or `|a`.
+	prefixed: boolean;
+	// `&`.
+	nesting: boolean;
+	// A pseudo-class only the user-agent sheet may name.
+	internal: boolean;
+}
+
 interface Compiling {
 	namespaces: SelectorNamespaces | null;
 	pseudoElements: boolean;
@@ -755,6 +666,7 @@ interface Compiling {
 	nested?: boolean;
 	// How many functional pseudo-classes the selector is inside.
 	depth?: number;
+	uses: SelectorUses;
 }
 
 // Checks shape only. A prefix means whatever the sheet declares, which
@@ -787,28 +699,33 @@ function preprocess(text: string): string {
 
 function parseSelectorAST(text: string): CSSTree.SelectorNode | null {
 	const source = preprocess(String(text));
-	if (source.trim() === "" || hasEmptySelector(source)) {
-		return null;
+	const list = readSelectorList(source);
+	if (list !== null) {
+		return list;
 	}
-	let list: CSSTree.SelectorNode;
+	const closed = closeAtEndOfInput(source);
+	return closed === source ? null : readSelectorList(closed);
+}
+
+function readSelectorList(source: string): CSSTree.SelectorNode | null {
 	try {
-		list = CSSTree.parse(closeAtEndOfInput(source), {
+		const list = CSSTree.parse(source, {
 			context: "selectorList",
 			onParseError(error: Error) {
 				throw error;
 			},
 		}) as unknown as CSSTree.SelectorNode;
+		return list.type === "SelectorList" ? list : null;
 	} catch (_err) {
 		return null;
 	}
-	return list.type === "SelectorList" ? list : null;
 }
 
 /**
  * A style rule's selectors, checked for their shape and compiled. They match
- * as they are where no namespace is declared and none has a `|` or a `&`.
+ * as they are where no namespace is declared and none has a prefix or a `&`.
  */
-export interface SelectorList {
+export interface SelectorList extends SelectorUses {
 	text: string;
 	selectors: readonly CompiledSelector[];
 }
@@ -832,13 +749,10 @@ export function parseSelectorList(text: string): SelectorList | null {
 		const tree = parseSelectorAST(own);
 		if (tree !== null) {
 			try {
-				list = {
-					text: own,
-					selectors: compileList(
-						tree,
-						GRAMMAR_ONLY,
-					).map((complex) => [complex]),
-				};
+				const uses = {prefixed: false, nesting: false, internal: false};
+				const selectors = compileList(tree, GRAMMAR_ONLY, uses)
+					.map((complex) => [complex]);
+				list = {text: own, selectors, ...uses};
 			} catch (_err) {
 				// Outside the grammar.
 			}
@@ -854,6 +768,7 @@ export function parseSelectorList(text: string): SelectorList | null {
 function compileList(
 	list: CSSTree.SelectorNode,
 	options: CompileOptions,
+	uses: SelectorUses = {prefixed: false, nesting: false, internal: false},
 ): CompiledSelector {
 	const compiling: Compiling = {
 		namespaces: options.namespaces === undefined
@@ -862,6 +777,7 @@ function compileList(
 		pseudoElements: options.pseudoElements ?? false,
 		nesting: options.nesting ?? false,
 		internal: options.internal ?? false,
+		uses,
 	};
 	const compiled: CompiledComplex[] = [];
 	for (const selector of getChildren(list)) {
@@ -1240,11 +1156,6 @@ class PlainCompound {
 
 defineDefaults(PlainCompound, PLAIN_COMPOUND);
 
-// Text that would start an identifier (css-syntax-3 §4.3.10): a name
-// start, a hyphen before one, a second hyphen or an escape, or an escape.
-const STARTS_IDENTIFIER =
-	/^(?:-?(?:[A-Za-z_\u0080-\u{10FFFF}]|\\[^\n\r\f])|--)/u;
-
 function compileSimple(
 	part: CSSTree.SelectorNode,
 	compound: CompiledCompound,
@@ -1255,11 +1166,10 @@ function compileSimple(
 			compileType(String(part.name ?? ""), compound, compiling);
 			return;
 		case "IdSelector": {
-			const raw = String(part.name ?? "");
-			const id = CSSTree.ident.decode(raw);
 			// `#000` is a hash, but only a hash spelled as an identifier is an
 			// id selector (css-syntax-3 §4.3.1).
-			if (id === "" || !STARTS_IDENTIFIER.test(raw)) {
+			const [id] = readIdentifiers(String(part.name ?? "")) ?? [];
+			if (id === undefined) {
 				throw new SelectorError("an id selector names an id");
 			}
 			compound.ids.push(id);
@@ -1291,6 +1201,7 @@ function compileSimple(
 			if (!compiling.nesting) {
 				throw new SelectorError("a nesting selector needs a rule around it");
 			}
+			compiling.uses.nesting = true;
 			compound.tests.push(matchNothing);
 			return;
 		default:
@@ -1307,13 +1218,25 @@ interface QualifiedName {
 	local: string | null;
 }
 
+// A name's two sides, which a `|` that is not escaped separates. The prefix
+// is null without one.
+function splitQualifiedName(name: string): [string | null, string] {
+	let bar = -1;
+	CSSTree.tokenize(name, (type, start) => {
+		if (type === CSSTree.tokenTypes.Delim && name[start] === "|") {
+			bar = start;
+		}
+	});
+	return bar === -1 ? [null, name] : [name.slice(0, bar), name.slice(bar + 1)];
+}
+
 function qualifiedName(
 	name: string,
-	namespaces: SelectorNamespaces | null,
+	{namespaces, uses}: Compiling,
 	attribute: boolean,
 ): QualifiedName {
-	const bar = name.lastIndexOf("|");
-	if (bar === -1) {
+	const [prefix, rest] = splitQualifiedName(name);
+	if (prefix === null) {
 		const local = CSSTree.ident.decode(name);
 		return {
 			// An attribute with no prefix is in no namespace. An element with
@@ -1322,8 +1245,7 @@ function qualifiedName(
 			local: local === "*" ? null : local,
 		};
 	}
-	const prefix = name.slice(0, bar);
-	const rest = name.slice(bar + 1);
+	uses.prefixed = true;
 	const local = rest === "*" ? null : CSSTree.ident.decode(rest);
 	if (prefix === "*") {
 		return {namespace: undefined, local};
@@ -1346,7 +1268,7 @@ function compileType(
 	compound: CompiledCompound,
 	compiling: Compiling,
 ): void {
-	const {namespace, local} = qualifiedName(name, compiling.namespaces, false);
+	const {namespace, local} = qualifiedName(name, compiling, false);
 	compound.tag = local === null ? null : toASCIILowercase(local);
 	compound.local = local;
 	compound.namespace = namespace;
@@ -1639,7 +1561,7 @@ function compileAttribute(
 	const qualified = (part.name as {name?: string} | undefined)?.name;
 	const {namespace, local} = qualifiedName(
 		String(qualified ?? ""),
-		compiling.namespaces,
+		compiling,
 		true,
 	);
 	if (local === null) {
@@ -1864,6 +1786,7 @@ function compilePseudoClass(
 	) {
 		throw new SelectorError(`unknown pseudo-class :${name}`);
 	}
+	compiling.uses.internal ||= INTERNAL_PSEUDO_CLASSES.has(name);
 	if (!FUNCTIONAL_PSEUDO_CLASSES.has(name) && args.length !== 0) {
 		throw new SelectorError(`:${name} takes no argument`);
 	}
@@ -1985,29 +1908,43 @@ function compilePseudoClass(
 	}
 }
 
-// An identifier is what the argument has to be written as: `1` is a
-// number however it is read. What its escapes spell is another matter,
-// and can be anything, so `a\.b` names "a.b".
-const CSS_IDENTIFIER =
-	/^(?:--|-?(?:[a-zA-Z_\u0080-\uFFFF]|\\[^\n]))(?:[\w\u0080-\uFFFF-]|\\[^\n])*$/;
+// The names a text of identifiers spells, or null if it has anything else
+// or nothing. `1` is a number however it is read, but what an identifier's
+// escapes spell can be anything, so `a\.b` names "a.b".
+function readIdentifiers(text: string): string[] | null {
+	const {Comment, Ident, WhiteSpace} = CSSTree.tokenTypes;
+	const names: string[] = [];
+	let others = false;
+	CSSTree.tokenize(text, (type, start, end) => {
+		if (type === Ident) {
+			names.push(CSSTree.ident.decode(text.slice(start, end)));
+		} else if (type !== WhiteSpace && type !== Comment) {
+			others = true;
+		}
+	});
+	return others || names.length === 0 ? null : names;
+}
+
+function getArgumentText(args: CSSTree.SelectorNode[]): string {
+	return args
+		.map((argument) =>
+			argument.type === "Raw"
+				? String((argument as {value?: string}).value ?? "")
+				: CSSTree.generate(argument as never),
+		)
+		.join("");
+}
 
 /** The name a `::part()`, `::highlight()` or `:state()` was written with. */
 function getIdentifierArgument(
 	args: CSSTree.SelectorNode[],
 	name: string,
 ): string {
-	const text = args
-		.map((argument) =>
-			argument.type === "Raw"
-				? String((argument as {value?: string}).value ?? "")
-				: argument.type === "Identifier" ? String(argument.name ?? "") : " ",
-		)
-		.join("")
-		.trim();
-	if (!CSS_IDENTIFIER.test(text)) {
+	const names = readIdentifiers(getArgumentText(args));
+	if (names?.length !== 1) {
 		throw new SelectorError(`:${name} takes one identifier`);
 	}
-	return CSSTree.ident.decode(text);
+	return names[0];
 }
 
 /** One or more identifiers, as `::part(option highlighted)` is written. */
@@ -2015,19 +1952,11 @@ function getIdentifierListArgument(
 	args: CSSTree.SelectorNode[],
 	name: string,
 ): string[] {
-	const words = args
-		.map((argument) =>
-			argument.type === "Raw"
-				? String((argument as {value?: string}).value ?? "")
-				: argument.type === "Identifier" ? String(argument.name ?? "") : " ",
-		)
-		.join("")
-		.trim()
-		.split(/\s+/);
-	if (!words.every((word) => CSS_IDENTIFIER.test(word))) {
+	const names = readIdentifiers(getArgumentText(args));
+	if (names === null) {
 		throw new SelectorError(`::${name} takes identifiers`);
 	}
-	return words.map((word) => CSSTree.ident.decode(word));
+	return names;
 }
 
 /** A comma-separated list of integers, as `:heading(1, 2)` is written. */
@@ -2035,18 +1964,11 @@ function getIntegerArguments(
 	args: CSSTree.SelectorNode[],
 	name: string,
 ): number[] {
-	const text = args
-		.map((argument) =>
-			argument.type === "Raw"
-				? String((argument as {value?: string}).value ?? "")
-				: CSSTree.generate(argument as never),
-		)
-		.join("");
-	const items = text.split(",").map((item) => item.trim());
-	if (items.some((item) => !/^\+?\d+$/.test(item))) {
+	const text = getArgumentText(args);
+	if (CSSTree.syntax.lexer.match("<integer [0,∞]>#", text).error !== null) {
 		throw new SelectorError(`:${name} takes a list of integers`);
 	}
-	return items.map(Number);
+	return splitCommaList(text).map(Number);
 }
 
 // How deep functional pseudo-classes nest, which is deeper than rules do.
@@ -2442,14 +2364,10 @@ function compileLang(args: CSSTree.SelectorNode[]): Predicate {
 		} else if (argument.type === "Identifier") {
 			ranges.push(CSSTree.ident.decode(String(argument.name ?? "")));
 		} else if (argument.type === "Raw") {
-			for (const piece of String(
-				(argument as {value?: string}).value ?? "",
-			).split(",")) {
-				const text = piece.trim();
-				if (text !== "") {
-					ranges.push(CSSTree.ident.decode(text));
-				}
-			}
+			const text = String((argument as {value?: string}).value ?? "");
+			ranges.push(
+				...splitCommaList(text).map((range) => CSSTree.ident.decode(range)),
+			);
 		} else {
 			throw new SelectorError(":lang takes language ranges");
 		}
@@ -4173,9 +4091,7 @@ function serializeQualifiedName(
 	namespaces: SelectorNamespaces | undefined,
 	attribute = false,
 ): string {
-	const bar = name.lastIndexOf("|");
-	const local = bar === -1 ? name : name.slice(bar + 1);
-	const prefix = bar === -1 ? null : name.slice(0, bar);
+	const [prefix, local] = splitQualifiedName(name);
 	const localText = local === "*" ? "*" : serializeIdentifierSource(local);
 	if (prefix === null) {
 		return localText;
@@ -4340,10 +4256,8 @@ function serializeSelectorArgument(
 			// An argument that is one identifier (`::highlight(name)`,
 			// `:lang(ja)`) serializes as the identifier its escapes spell.
 			// Anything else the parser passed through whole stays as written.
-			return /^-?(?:[-\w\u0080-\uFFFF]|\\[^\n])+$/.test(text) &&
-				!/^-?\d/.test(text)
-				? serializeIdentifierSource(text)
-				: text;
+			const names = readIdentifiers(text);
+			return names?.length === 1 ? serializeCSSIdentifier(names[0]) : text;
 		}
 		default:
 			return "";
@@ -4366,63 +4280,65 @@ function serializeAnPlusB(a: string | null, b: string | null): string {
 	return out;
 }
 
-// "" means the argument names no pseudo-element and is ignored, which
+/** The pseudo-element an argument names, and the selector a rule has for it. */
+export interface PseudoElementArgument {
+	name: string;
+	text: string;
+}
+
+const NO_PSEUDO_ELEMENT: PseudoElementArgument = {name: "", text: ""};
+
+// No name means the argument names no pseudo-element and is ignored, which
 // is how getComputedStyle(el, "before") returns the element's own
 // style. Null means it names something that is not a pseudo-element, and
 // the result is an empty declaration.
-export function parsePseudoElementArgument(text: string): string | null {
-	if (!text.startsWith(":")) {
-		return "";
+export function parsePseudoElementArgument(
+	text: string,
+): PseudoElementArgument | null {
+	const {Colon, WhiteSpace} = CSSTree.tokenTypes;
+	let first = -1;
+	let last = -1;
+	let depth = 0;
+	CSSTree.tokenize(text, (type) => {
+		first = first === -1 ? type : first;
+		last = type;
+		depth += CSSTree.getNesting(type);
+	});
+	if (first !== Colon) {
+		return NO_PSEUDO_ELEMENT;
 	}
-	const double = text.startsWith("::");
-	let name = text.slice(double ? 2 : 1);
-	// CSS tokenization closes a function left open at the end of the input,
-	// so `::highlight( name ` names the same pseudo-element as
-	// `::highlight(name)`. Anything after the name that is not inside a
-	// function is a trailing token, and a trailing token is not part of the
-	// selector.
-	let open = 0;
-	for (let index = 0; index < name.length; index++) {
-		const char = name[index];
-		if (char === "\\") {
-			index++;
-		} else if (char === "(") {
-			open++;
-		} else if (char === ")") {
-			open--;
-		} else if (char === "," && open === 0) {
-			// A comma outside the arguments starts a second selector, and a
-			// list of selectors names no single pseudo-element.
-			return null;
-		}
-	}
-	if (open > 0) {
-		name += ")".repeat(open);
-	} else if (name !== name.trimEnd()) {
+	// White space after the name is a trailing token, and a trailing token is
+	// not part of the selector. A function left open closes at the end, so
+	// what it holds can end with some.
+	if (last === WhiteSpace && depth === 0) {
 		return null;
 	}
-	// One colon is the CSS 2 spelling, which only the four CSS 2
-	// pseudo-elements accept.
-	if (!double && !isLegacyPseudoElement(pseudoName(name))) {
-		return null;
-	}
-	const selector = `*::${name}`;
+	const selector = `*${text}`;
 	if (parseSelectorList(selector) === null) {
 		return null;
 	}
 	// One pseudo-element, not a list of them.
 	const list = getChildren(parseSelectorAST(selector)!);
-	if (list.length !== 1) {
+	const compound = list.length === 1 ? getChildren(list[0]) : [];
+	const pseudo = compound[1];
+	if (compound.length !== 2) {
 		return null;
 	}
-	const compound = getChildren(list[0] ?? {type: ""});
-	const pseudo = compound[compound.length - 1];
-	if (
-		compound.length !== 2 || !pseudo || pseudo.type !== "PseudoElementSelector"
-	) {
+	// One colon is the CSS 2 spelling, which only the four CSS 2
+	// pseudo-elements accept.
+	const name = pseudoName(String(pseudo.name ?? ""));
+	if (pseudo.type !== "PseudoElementSelector" && !isLegacyPseudoElement(name)) {
 		return null;
 	}
-	return serializeSimpleSelector(pseudo, undefined);
+	// A registered highlight name is a DOMString, so the escapes a selector
+	// spells it with are not part of it: `::highlight(a\.b)` and
+	// CSS.highlights.set("a.b", ...) name the same highlight.
+	return {
+		name,
+		text: name === "highlight"
+			? `::highlight(${getIdentifierArgument(getChildren(pseudo), name)})`
+			: serializeSimpleSelector(pseudo, undefined),
+	};
 }
 
 // A nested rule's selector, made absolute against the rule it is nested
@@ -4437,40 +4353,19 @@ export function resolveNestedSelector(
 	const replacement = `:is(${parent})`;
 	let out = "";
 	let found = false;
-	let quote = "";
-	let brackets = 0;
-	for (let index = 0; index < selector.length; index++) {
-		const char = selector[index];
-		if (char === "\\") {
-			out += selector.slice(index, index + 2);
-			index++;
-			continue;
-		}
-		if (quote) {
-			if (char === quote) {
-				quote = "";
-			}
-		} else if (char === '"' || char === "'") {
-			quote = char;
-		} else if (char === "[") {
-			brackets++;
-		} else if (char === "]") {
-			brackets--;
-		} else if (char === "&" && brackets === 0) {
+	CSSTree.tokenize(selector, (type, start, end) => {
+		const token = selector.slice(start, end);
+		if (type === CSSTree.tokenTypes.Delim && token === "&") {
 			out += replacement;
 			found = true;
-			continue;
+		} else {
+			out += token;
 		}
-		out += char;
-	}
+	});
 	if (found) {
 		return out;
 	}
 	return `${replacement} ${selector.trim()}`;
-}
-
-export function splitSelectorList(text: string): string[] {
-	return splitAtCommas(text).filter(Boolean);
 }
 
 // A prefix no `@namespace` declared names no namespace, and a selector
@@ -4494,7 +4389,7 @@ export function compileSelectors(
 	options: {namespaces?: SelectorNamespaces; relative?: boolean},
 ): CompiledSelector[] {
 	const compiled: CompiledSelector[] = [];
-	for (const selector of splitSelectorList(text)) {
+	for (const selector of splitCommaList(text)) {
 		try {
 			compiled.push(compileSelector(selector, options));
 		} catch (_err) {

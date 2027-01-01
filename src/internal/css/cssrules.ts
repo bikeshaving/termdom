@@ -2933,9 +2933,7 @@ function convertRule(
 			return null;
 		}
 		// A selector that uses an undeclared namespace prefix is invalid.
-		if (
-			prelude.includes("|") && !namespacePrefixesDeclared(prelude, namespaces)
-		) {
+		if (selectors.prefixed && !namespacePrefixesDeclared(prelude, namespaces)) {
 			return null;
 		}
 		// The declarations before the first nested rule are the rule's own.
@@ -3144,14 +3142,13 @@ function convertImportRule(
 		node.type === "Function" &&
 		toASCIILowercase(node.name ?? "") === "supports"
 	) {
-		// The slice covers the whole function, including its name and
-		// parentheses. If the closing parenthesis is missing, the slice ends with
-		// the text.
-		const spelled = getSlice(node);
-		const opened = (node.name ?? "").length + 1;
-		supportsText = (
-			spelled.endsWith(")") ? spelled.slice(opened, -1) : spelled.slice(opened)
-		).trim();
+		const inner = node.children?.toArray() ?? [];
+		supportsText = inner.length === 0
+			? ""
+			: text.slice(
+				inner[0].loc!.start.offset,
+				inner[inner.length - 1].loc!.end.offset,
+			);
 		index++;
 	}
 
