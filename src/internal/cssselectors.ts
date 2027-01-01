@@ -61,6 +61,7 @@ import {
 	getNamespace,
 	getNextSiblingNode,
 	getNodeType,
+	getParentElement,
 	getParentNode,
 	getPreviousSiblingNode,
 	getRoot,
@@ -69,7 +70,6 @@ import {
 	isElement,
 	isShadowRoot,
 	nextInTree,
-	parentElement,
 	SVG_NAMESPACE,
 	TEXT_NODE,
 	XLINK_NAMESPACE,
@@ -1857,7 +1857,7 @@ function compilePseudoClass(
 				for (
 					let node: Element | null = element;
 					node !== null;
-					node = parentElement(node)
+					node = getParentElement(node)
 				) {
 					if (
 						inner.some((complex) => matchComplex(complex, node!, outer, false))
@@ -2300,7 +2300,7 @@ function isMutable(element: Element): boolean {
 	for (
 		let node: Element | null = element;
 		node !== null;
-		node = parentElement(node)
+		node = getParentElement(node)
 	) {
 		const editable = getAttributeValue(node, "contenteditable");
 		if (editable === null) {
@@ -4054,7 +4054,7 @@ export function closestSelector(
 	for (
 		let node: Element | null = element;
 		node !== null;
-		node = parentElement(node)
+		node = getParentElement(node)
 	) {
 		if (matchesCompiled(node, selector, state)) {
 			return node;

@@ -7,10 +7,13 @@ import type {
 	CharacterData,
 	Document,
 	Element,
+	HTMLInputElement,
+	HTMLTextAreaElement,
 	Node,
 	ShadowRoot,
 } from "./dom.ts";
 import type {Attribute} from "./dom/attribute.ts";
+import {getInputValueMode} from "./dom/inputvalues.ts";
 import type {Exchange} from "./exchange.ts";
 import {
 	_,
@@ -155,8 +158,12 @@ export function getParentNode(node: Node): Node | null {
 	return getObject(_(node).parent);
 }
 
+export function getParentElement(node: Node): Element | null;
 export function getParentElement(
 	node: globalThis.Node,
+): globalThis.Element | null;
+export function getParentElement(
+	node: Node | globalThis.Node,
 ): globalThis.Element | null {
 	const {parent} = _(node as Node);
 	return parent !== null && parent.nodeType === ELEMENT_NODE
@@ -342,11 +349,6 @@ export function isMathRoot(node: globalThis.Node): boolean {
 	);
 }
 
-export function parentElement(node: Node): Element | null {
-	const parent = getObject(_(node).parent);
-	return parent !== null && isElement(parent) ? parent : null;
-}
-
 /**
  * Returns the exchange with the terminal the document is attached to, or null
  * if it isn't attached.
@@ -430,12 +432,16 @@ export function getCellPixels(
 		null;
 }
 
+// The inputs whose direction `dir=auto` reads from their value.
 const AUTO_INPUT_TYPES = new Set([
+	"button",
 	"email",
 	"hidden",
 	"password",
+	"reset",
 	"search",
 	"submit",
+	"tel",
 	"text",
 	"url",
 ]);
@@ -444,65 +450,75 @@ const AUTO_INPUT_TYPES = new Set([
 const OPAQUE_TO_AUTO = new Set(["bdi", "script", "style", "textarea"]);
 
 // Returns an element's directionality, per HTML: its own `dir`, the first
-// strong character under a `dir=auto`, or the inherited direction. The
+// strong character under a `dir=auto`, or the direction inherited from the
+// parent, or from the host for the top of a shadow tree. The
 // first-strong scan follows the bidirectional algorithm's paragraph rule, so
 // spaces, digits and punctuation before the first letter are ignored.
 export function getDirectionality(element: globalThis.Element): "ltr" | "rtl" {
 	for (
-		let node: Element | null = element as Element;
+		let node: globalThis.Node | null = element;
 		node !== null;
-		node = parentElement(node)
+		node = getParentOrHost(node)
 	) {
-		const stated = getDeclaredDirection(node);
+		const stated = getDeclaredDirection(node as globalThis.Element);
 		if (stated === "ltr" || stated === "rtl") {
 			return stated;
 		}
 		if (stated === "auto") {
-			return getAutoDirection(node);
+			return getAutoDirection(node as Element);
 		}
 	}
 	return "ltr";
 }
 
-/** Returns the direction `dir` gives an element, or `bdi`'s default. */
+/**
+ * Returns the direction `dir` gives an element, or the default of a `bdi`
+ * or a telephone input.
+ */
 export function getDeclaredDirection(
 	element: globalThis.Element,
 ): "ltr" | "rtl" | "auto" | null {
 	if (getNodeType(element as Element) !== ELEMENT_NODE) {
 		return null;
 	}
-	const html = getNamespace(element) === HTML_NAMESPACE;
+	if (getNamespace(element) !== HTML_NAMESPACE) {
+		return null;
+	}
 	const value = toASCIILowercase(getAttributeValue(element, "dir") ?? "");
-	if (html && (value === "ltr" || value === "rtl" || value === "auto")) {
+	if (value === "ltr" || value === "rtl" || value === "auto") {
 		return value;
 	}
-	// A bdi without a valid `dir` behaves as `dir=auto`.
-	return html && getLocalName(element) === "bdi" ? "auto" : null;
+	const name = getLocalName(element);
+	if (name === "bdi") {
+		return "auto";
+	}
+	return name === "input" && (element as HTMLInputElement).type === "tel"
+		? "ltr"
+		: null;
 }
 
 function getAutoDirection(element: Element): "ltr" | "rtl" {
 	if (getNamespace(element) === HTML_NAMESPACE) {
 		const name = getLocalName(element);
 		if (name === "input") {
-			const type = toASCIILowercase(
-				getAttributeValue(element, "type") ?? "text",
-			);
-			if (type === "tel") {
-				return "ltr";
-			}
+			const {type} = element as HTMLInputElement;
 			if (!AUTO_INPUT_TYPES.has(type)) {
 				return "ltr";
 			}
-			return getParagraphDirection(getAttributeValue(element, "value") ?? "");
+			return getParagraphDirection(
+				getInputValueMode(type) === "value"
+					? _(element as HTMLInputElement).uaValue
+					: getAttributeValue(element, "value") ?? "",
+			);
 		}
 		if (name === "textarea") {
-			return getParagraphDirection(getTextUnder(element, true));
+			return getParagraphDirection(_(element as HTMLTextAreaElement).uaValue);
 		}
 	}
-	return getParagraphDirection(getTextUnder(element, false));
+	return getParagraphDirection(getTextUnder(element));
 }
 
-function getTextUnder(element: Element, all: boolean): string {
+function getTextUnder(element: Element): string {
 	let text = "";
 	for (
 		let child = getFirstChildNode(element);
@@ -516,7 +532,7 @@ function getTextUnder(element: Element, all: boolean): string {
 			text += child.nodeValue ?? "";
 			continue;
 		}
-		if (!isElement(child) || all) {
+		if (!isElement(child)) {
 			continue;
 		}
 		// Skip children that declare their own direction or isolate their
@@ -527,7 +543,7 @@ function getTextUnder(element: Element, all: boolean): string {
 		) {
 			continue;
 		}
-		text += getTextUnder(child, false);
+		text += getTextUnder(child);
 	}
 	return text;
 }

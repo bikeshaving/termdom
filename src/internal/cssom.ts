@@ -6597,6 +6597,15 @@ export class Cascade {
 		}
 	}
 
+	// A text control's value, which no mutation record describes, is the text
+	// its own `dir=auto` reads.
+	handleValueChange(element: Element): void {
+		if (hasNewAutoDirection(this, element)) {
+			this.handleStateChange(element, ["dir"]);
+			this.handleAsOneChange(() => invalidateSubtree(this, element));
+		}
+	}
+
 	// Restyles for a hover change, as handleFocusChange does for focus, but
 	// only for elements in one of the two flat-tree chains. Their shared
 	// ancestors were hovered before and still are. `apply` changes the hover
@@ -6687,10 +6696,7 @@ export class Cascade {
 				}
 			}
 			for (const element of batch.textChanged ?? []) {
-				const direction = this.autoDirections!.get(element);
-				if (
-					direction !== undefined && direction !== getDirectionality(element)
-				) {
+				if (hasNewAutoDirection(this, element)) {
 					invalidateForState(this, element, ["dir"]);
 					invalidateSubtree(this, element);
 				}
@@ -7401,6 +7407,11 @@ function noteButtonChildren(
 	) {
 		batch.buttons.add(owner);
 	}
+}
+
+function hasNewAutoDirection(cascade: Cascade, element: Element): boolean {
+	const direction = cascade.autoDirections?.get(element);
+	return direction !== undefined && direction !== getDirectionality(element);
 }
 
 // Notes the elements whose `dir=auto` may read the text a record changed.

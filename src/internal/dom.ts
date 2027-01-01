@@ -478,6 +478,10 @@ function syncUAShadowTree(element: Element): void {
 			reportSelectedOptions(element);
 		}
 	});
+	const attached = getAttachedDocument(element);
+	if (attached !== undefined) {
+		_(attached).extra.cascade.handleValueChange(element);
+	}
 }
 
 // Reads each option's selectedness, since its `selected` getter goes through
