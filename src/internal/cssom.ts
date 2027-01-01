@@ -6937,9 +6937,9 @@ interface MutationBatch {
 	classWalks: Map<Element, boolean>;
 	// Elements whose :has() answers changed, walked with those.
 	hasWalks: Set<Element>;
-	// Elements whose inline style change already restyled their descendants, so
-	// a later record in the batch can skip comparing the text.
-	inlineWalks: Set<Element>;
+	// The elements whose style attribute has been compared with the batch's
+	// last one, which a later change in the batch ends at too.
+	inlineStyled: Set<Element>;
 	// Siblings already restyled because of a change to an earlier or later
 	// sibling.
 	laterSiblings: Set<Element>;
@@ -6966,7 +6966,7 @@ function createMutationBatch(): MutationBatch {
 		reattached: new Map(),
 		classWalks: new Map(),
 		hasWalks: new Set(),
-		inlineWalks: new Set(),
+		inlineStyled: new Set(),
 		laterSiblings: new Set(),
 		earlierSiblings: new Set(),
 		parentsAcrossTrees: new Set(),
@@ -7775,6 +7775,12 @@ function handleAttributeMutation(
 	) {
 		return;
 	}
+	if (mutation.attributeName === "style") {
+		if (batch.inlineStyled.has(element)) {
+			return;
+		}
+		batch.inlineStyled.add(element);
+	}
 	if (attributeReaders.get(element)?.has(mutation.attributeName!)) {
 		markStale(cascade, element);
 	}
@@ -7827,6 +7833,12 @@ function handleAttributeMutation(
 	// layout isn't notified. If the batch has already restyled this subtree and
 	// notified layout, nothing more needs checking.
 	const covered = isInvalidatedUnder(batch.invalidated, element, true);
+	const declared = !covered && mutation.attributeName === "style"
+		? getChangedDeclarations(
+			mutation.oldValue ?? "",
+			getAttributeValue(element, "style") ?? "",
+		)
+		: [];
 	const notifyLayout =
 		covered ||
 		!isPaintOnlyChange(
@@ -7834,6 +7846,7 @@ function handleAttributeMutation(
 			element,
 			mutation.attributeName!,
 			mutation.oldValue,
+			declared,
 		);
 	// Descendants restyle only if the sheets use the changed class in a way
 	// that reaches them. If no rule tests it outside its subject and none
@@ -7886,12 +7899,12 @@ function handleAttributeMutation(
 			}
 		}
 	} else if (
-		(mutation.attributeName === "style" && batch.inlineWalks.has(element)) ||
 		attributeReachesDescendants(
 			cascade,
 			element,
 			mutation.attributeName!,
 			mutation.oldValue,
+			declared,
 		)
 	) {
 		if (
@@ -7906,11 +7919,8 @@ function handleAttributeMutation(
 			);
 		} else if (
 			mutation.attributeName === "style" &&
-			!attributeReaches(cascade, element, "style")
+			attributeOnlyPasses(cascade, element, "style")
 		) {
-			// No rule selects by the style attribute, so an inline style affects
-			// descendants only through inherited values.
-			batch.inlineWalks.add(element);
 			restyleInherited(cascade, element, {notifyLayout});
 		} else if (attributeOnlyPasses(cascade, element, mutation.attributeName!)) {
 			restyleInherited(cascade, element, {notifyLayout});
@@ -10079,24 +10089,29 @@ function restyleHasStateAnchors(
 
 // Whether an attribute change can affect a descendant's style, either through
 // a rule that matches the descendant or through an inherited value.
+// `declared` is what a change to the style attribute declares differently.
 function attributeReachesDescendants(
 	cascade: Cascade,
 	element: Element,
 	name: string,
 	oldValue: string | null,
+	declared: readonly string[],
 ): boolean {
 	// What is in an editable element is editable, which :read-write tests.
 	if (isHintAttribute(element, name) || name === "contenteditable") {
 		return true;
 	}
 	if (name === "style") {
-		if (oldValue === null || attributeReaches(cascade, element, "style")) {
-			return true;
-		}
-		return inlineChangeReachesDescendants(
-			oldValue,
-			getAttributeValue(element, "style") ?? "",
-		);
+		// Only an inherited property, `all`, or `display`, which changes how
+		// children are laid out, reaches them. An inline height or margin affects
+		// only the element.
+		return attributeReaches(cascade, element, "style") ||
+			declared.some(
+				(property) =>
+					property === "all" ||
+				property === "display" ||
+				CSSValues.isInheritedProperty(property),
+			);
 	}
 	if (name === "class") {
 		if (attributeReaches(cascade, element, "class")) {
@@ -13186,9 +13201,6 @@ function forEachInheritor(
 interface InheritedRestyle {
 	notifyLayout: boolean;
 	reattach: boolean;
-	// The elements restyled, kept while some element's content reads a
-	// counter.
-	restyled: Set<Element> | null;
 }
 
 // Restyles an element whose change affects its descendants only through
@@ -13317,13 +13329,7 @@ function restyleInherited(
 		if (!under) {
 			return;
 		}
-		const restyle: InheritedRestyle = {
-			notifyLayout,
-			reattach,
-			restyled: notifyLayout && cascade.counterUsers.size > 0
-				? new Set()
-				: null,
-		};
+		const restyle: InheritedRestyle = {notifyLayout, reattach};
 		let display = true;
 		if (before !== undefined && cascade.computedStyleCache === cache) {
 			const after = computedSlotsFor(cascade, element);
@@ -13335,33 +13341,11 @@ function restyleInherited(
 		forEachInheritor(element, (child) => {
 			restyleInheritor(cascade, child, display, restyle);
 		});
-		// If the element changed a counter, descendants whose content reads it
-		// must update even if their styles didn't change.
-		if (restyle.restyled !== null) {
-			for (const user of [...cascade.counterUsers.keys()]) {
-				if (!restyle.restyled.has(user) && isFlatDescendant(user, element)) {
-					attachPseudoElementsToElement(cascade, user);
-				}
-			}
-		}
 	} finally {
 		if (import.meta.litest) {
 			cascade.replacing--;
 		}
 	}
-}
-
-function isFlatDescendant(element: Element, ancestor: Element): boolean {
-	for (
-		let node = flatParentElement(element);
-		node !== null;
-		node = flatParentElement(node)
-	) {
-		if (node === ancestor) {
-			return true;
-		}
-	}
-	return false;
 }
 
 // `display` says whether the boxes the parent makes of its children may have
@@ -13427,7 +13411,6 @@ function reattachInheritor(
 	element: Element,
 	restyle: InheritedRestyle,
 ): void {
-	restyle.restyled?.add(element);
 	if (!restyle.notifyLayout) {
 		return;
 	}
@@ -14681,13 +14664,8 @@ function isPaintOnlyProperty(property: string): boolean {
 	return PAINT_ONLY_PROPERTIES.has(property);
 }
 
-// Whether an inline style change can affect descendants. Only an inherited
-// property, `all`, or `display`, which changes how children are laid out,
-// can. An inline height or margin affects only the element.
-function inlineChangeReachesDescendants(
-	before: string,
-	after: string,
-): boolean {
+// The properties two style attributes declare differently.
+function getChangedDeclarations(before: string, after: string): string[] {
 	const read = (text: string): Map<string, string> => {
 		const values = new Map<string, string>();
 		for (const declaration of CSSValues.parseDeclarationText(text)) {
@@ -14700,32 +14678,24 @@ function inlineChangeReachesDescendants(
 	};
 	const was = read(before);
 	const now = read(after);
-	for (const property of new Set([...was.keys(), ...now.keys()])) {
-		if (was.get(property) === now.get(property)) {
-			continue;
-		}
-		if (
-			property === "all" ||
-			property === "display" ||
-			CSSValues.isInheritedProperty(property)
-		) {
-			return true;
-		}
-	}
-	return false;
+	return [...new Set([...was.keys(), ...now.keys()])].filter((property) =>
+		was.get(property) !== now.get(property));
 }
 
 // Whether every rule an attribute change can turn on or off declares only
-// paint properties. The style attribute can declare anything, and a key no
-// rule tests changes nothing.
+// paint properties, and so does what it changes in a style attribute. A key
+// no rule tests changes nothing.
 function isPaintOnlyChange(
 	cascade: Cascade,
 	element: Element,
 	name: string,
 	oldValue: string | null,
+	declared: readonly string[],
 ): boolean {
 	if (
-		name === "style" ||
+		!declared.every(isPaintOnlyProperty) ||
+		// Any rule can test :read-write, which this sets on what is inside too.
+		name === "contenteditable" ||
 		isLayoutHintAttribute(element, name) ||
 		(cascade.summary.reachingStates && CSSValues.isStateAttribute(name))
 	) {
@@ -16270,8 +16240,8 @@ function attributeReaches(
 }
 
 // Whether a change to the attribute can restyle the element's descendants only
-// through what they inherit from it. Classes, ids and inline styles are
-// checked on their own.
+// through what they inherit from it. Classes and ids are checked on their
+// own.
 function attributeOnlyPasses(
 	cascade: Cascade,
 	element: Element,
@@ -16280,7 +16250,6 @@ function attributeOnlyPasses(
 	const {summary} = cascade;
 	return name !== "class" &&
 		name !== "id" &&
-		name !== "style" &&
 		name !== "contenteditable" &&
 		!isHintAttribute(element, name) &&
 		!summary.reachingAttributes.has(name) &&

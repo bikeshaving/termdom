@@ -252,3 +252,66 @@ for (const [name, value, rule] of [
 		});
 	}
 }
+
+test("an inline color reaches what inherits it, and moves nothing", async () => {
+	const {termdom, terminal, document} = await mount(
+		"[style*='background'] { padding-left: 2ch } .own { color: #0000ff }",
+		"<div id=wrap><p id=first>one <b id=own class=own>two</b></p></div>",
+	);
+	const {window} = termdom;
+	const wrap = document.getElementById("wrap")!;
+	const first = document.getElementById("first")!;
+	const own = document.getElementById("own")!;
+	const all = [wrap, first, own];
+	const rects = all.map((element) =>
+		JSON.stringify(element.getBoundingClientRect()),
+	);
+	wrap.style.color = "#ff0000";
+	await nextFrame(termdom);
+	expect(window.getComputedStyle(first).color).toBe(RED);
+	expect(window.getComputedStyle(own).color).toBe(BLUE);
+	expect(
+		all.map((element) => JSON.stringify(element.getBoundingClientRect())),
+	).toEqual(rects);
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+
+	// The background turns the padding rule on, which moves the text.
+	wrap.style.background = "#00ff00";
+	await nextFrame(termdom);
+	expect(window.getComputedStyle(wrap).paddingLeft).not.toBe("0px");
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	termdom.dispose();
+});
+
+test("an inline style turns on a rule for what is under it", async () => {
+	const {termdom, terminal, document} = await mount(
+		"[style*='color'] b { color: #ff0000; margin-left: 3ch }",
+		"<div id=wrap><p>one <b id=under>two</b></p></div>",
+	);
+	const wrap = document.getElementById("wrap")!;
+	const under = document.getElementById("under")!;
+	wrap.style.color = "#0000ff";
+	await nextFrame(termdom);
+	expect(termdom.window.getComputedStyle(under).color).toBe(RED);
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	wrap.style.color = "";
+	await nextFrame(termdom);
+	expect(terminal.getScreenContents()).toBe(await freshScreen(document));
+	termdom.dispose();
+});
+
+test("an element made editable takes the boxes of :read-write rules", async () => {
+	const {termdom, terminal, document} = await mount(
+		"p:read-write { padding-left: 2ch } p:read-write::after { content: \"!\" }",
+		"<div id=wrap><p>one</p><p>two</p></div>",
+	);
+	const wrap = document.getElementById("wrap")!;
+	for (const value of ["true", "false"]) {
+		wrap.setAttribute("contenteditable", value);
+		await nextFrame(termdom);
+		const screen = terminal.getScreenContents();
+		expect(screen.includes("  one!")).toBe(value === "true");
+		expect(screen).toBe(await freshScreen(document));
+	}
+	termdom.dispose();
+});
