@@ -22,7 +22,10 @@ import {isUnwritable} from "./text.ts";
 import {
 	clearInterval,
 	clearTimeout,
+	dateNow,
+	performanceNow,
 	queueMicrotask,
+	queueTask,
 	setInterval,
 	setTimeout,
 } from "./timers.ts";
@@ -597,7 +600,7 @@ class WireReader implements ParserHandlers {
 
 	discard(): void {
 		this.discarding = true;
-		this.discardedAt = Date.now();
+		this.discardedAt = dateNow();
 	}
 
 	// The rest of a discarded clipboard reply from `i`, and the index past
@@ -606,7 +609,7 @@ class WireReader implements ParserHandlers {
 		CLIPBOARD_BODY.lastIndex = i;
 		const end = CLIPBOARD_BODY.exec(data)?.index ?? data.length;
 		if (end === data.length) {
-			this.discardedAt = Date.now();
+			this.discardedAt = dateNow();
 			return end;
 		}
 		if (data[end] === "\x1b" && end + 1 === data.length && !released) {
@@ -634,7 +637,7 @@ class WireReader implements ParserHandlers {
 		let data = this.tail + chunk;
 		// A held ESC that the next read does not continue as a reply or a
 		// key sequence was the Escape key, pressed in a read of its own.
-		if (this.discarding && Date.now() - this.discardedAt > DISCARD_QUIET_MS) {
+		if (this.discarding && dateNow() - this.discardedAt > DISCARD_QUIET_MS) {
 			this.discarding = false;
 		}
 		if (
@@ -1203,7 +1206,7 @@ export class Exchange extends EventTarget {
 			column,
 			width,
 			sequence: this.dsrSequence++,
-			sentAt: Date.now(),
+			sentAt: dateNow(),
 		});
 		armWidthProbeTimer(this);
 		return CURSOR_QUERY;
@@ -2497,13 +2500,13 @@ function armWidthProbeTimer(session: Exchange): void {
 	}
 	const remaining = Math.max(
 		0,
-		oldest.sentAt + WIDTH_PROBE_TIMEOUT_MS - Date.now(),
+		oldest.sentAt + WIDTH_PROBE_TIMEOUT_MS - dateNow(),
 	);
 	widths.timer = setTimeout(() => {
 		widths.timer = null;
 		// An abandoned probe leaves the queue that matches replies. Its cluster
 		// keeps the tables' width and is not probed again.
-		const deadline = Date.now() - WIDTH_PROBE_TIMEOUT_MS;
+		const deadline = dateNow() - WIDTH_PROBE_TIMEOUT_MS;
 		let expired = 0;
 		while (
 			expired < widths.pending.length &&
@@ -2784,7 +2787,7 @@ function routeChunk(session: Exchange, chunk: string): void {
 	}
 	const reader = session.wireReader;
 	const late = session.lateReplies;
-	const now = Date.now();
+	const now = dateNow();
 	for (let i = late.length - 1; i >= 0; i--) {
 		if (late[i].lateUntil! <= now) {
 			late.splice(i, 1);
@@ -2972,7 +2975,7 @@ function nextReply<K extends WireItem["kind"], T>(
 					session.wireReader.expectClipboardReply(false);
 				}
 				if (options.late && !session.disposed) {
-					entry.lateUntil = Date.now() + LATE_REPLY_MS;
+					entry.lateUntil = dateNow() + LATE_REPLY_MS;
 					session.lateReplies.push(entry);
 				}
 				if (options.absent !== undefined) {
@@ -3297,7 +3300,7 @@ function createSuspend(
 		// stdin no longer does. A process the signal did not stop,
 		// as the kernel discards it for a session leader, finds the
 		// timer on time, and goes on.
-		const sent = performance.now();
+		const sent = performanceNow();
 		let continued = false;
 		const onContinue = () => {
 			continued = true;
@@ -3307,7 +3310,7 @@ function createSuspend(
 			resolve();
 		};
 		const watch = setInterval(() => {
-			if (!continued && performance.now() - sent < STOP_GRACE) {
+			if (!continued && performanceNow() - sent < STOP_GRACE) {
 				onContinue();
 			}
 			if (continued) {
@@ -3349,7 +3352,7 @@ export function transportFromProcess(
 		}
 		broken = true;
 		closedResolve({});
-		setImmediate(() => proc.exit(0));
+		queueTask(() => proc.exit(0));
 	};
 	let listening = false;
 	const listen = () => {
@@ -3366,7 +3369,7 @@ export function transportFromProcess(
 	let lastWrite = Promise.resolve();
 	const unlistenOnceWritten = () => {
 		const seen = writes;
-		void lastWrite.then(() => setImmediate(() => {
+		void lastWrite.then(() => queueTask(() => {
 			if (writes !== seen) {
 				unlistenOnceWritten();
 				return;
@@ -3432,7 +3435,7 @@ export function transportFromProcess(
 				if (!proc.stdin?.isTTY) {
 					stopWatching ??= watchForOrphaning(proc, () => {
 						closedResolve({});
-						setImmediate(() => proc.exit(0));
+						queueTask(() => proc.exit(0));
 					});
 					return;
 				}
@@ -3470,7 +3473,7 @@ export function transportFromProcess(
 							(other) => !ownSignalListeners.has(other as object),
 						);
 						if (status !== null && others.length === 0) {
-							setImmediate(() => proc.exit(status));
+							queueTask(() => proc.exit(status));
 						}
 					};
 					ownSignalListeners.add(listener);

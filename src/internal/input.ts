@@ -67,6 +67,7 @@ import type {Framebuffer} from "./framebuffer.ts";
 import type {Layout} from "./layout.ts";
 import {getChordKey} from "./pty.ts";
 import {_, implementsInterface} from "./slots.ts";
+import {performanceNow} from "./timers.ts";
 import {
 	getAttachedDocument,
 	getAttributeValue,
@@ -1073,7 +1074,7 @@ function deliverMouseReport(input: Input, {
 			// under the pointer: a second press on the same cell within the
 			// interval is a double-click even if the first click moved the
 			// element out from under it. Another button starts a new count.
-			const now = performance.now();
+			const now = performanceNow();
 			const lastPoint = input.lastClickPoint;
 			input.clickCount =
 				lastPoint !== null &&

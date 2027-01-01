@@ -168,7 +168,12 @@ import {
 } from "./internal/resources.ts";
 import {_, type internals} from "./internal/slots.ts";
 import {ClusterWidths, showControlBytes} from "./internal/text.ts";
-import {queueMicrotask, queueTask, setTimeout} from "./internal/timers.ts";
+import {
+	performanceNow,
+	queueMicrotask,
+	queueTask,
+	setTimeout,
+} from "./internal/timers.ts";
 import {getCellSizeSetting} from "./internal/tree.ts";
 import {
 	type CellSize,
@@ -1908,7 +1913,7 @@ async function render(termDOM: TermDOM): Promise<void> {
 				// requestAnimationFrame chain would run frame after frame on
 				// microtasks alone, and input and timers would never get a turn.
 				const wait =
-					termDOMSlots.lastFrameAt + FRAME_INTERVAL_MS - performance.now();
+					termDOMSlots.lastFrameAt + FRAME_INTERVAL_MS - performanceNow();
 				await new Promise<void>((resolve) => {
 					if (wait > 0) {
 						setTimeout(resolve, wait);
@@ -1924,7 +1929,7 @@ async function render(termDOM: TermDOM): Promise<void> {
 				if (termDOMSlots.exchange.resizing) {
 					break;
 				}
-				termDOMSlots.lastFrameAt = performance.now();
+				termDOMSlots.lastFrameAt = performanceNow();
 				const frame = ++termDOMSlots.framesStarted;
 				// The order of "update the rendering": the frame callbacks
 				// first, then style, layout and paint, so what a callback

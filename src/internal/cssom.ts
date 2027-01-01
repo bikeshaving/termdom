@@ -235,7 +235,12 @@ import {
 	type Slots,
 } from "./slots.ts";
 import {copyString, splitOnASCIIWhitespace, toASCIILowercase} from "./text.ts";
-import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
+import {
+	clearTimeout,
+	performanceNow,
+	queueMicrotask,
+	setTimeout,
+} from "./timers.ts";
 import {
 	ELEMENT_NODE,
 	getAttributeList,
@@ -11486,7 +11491,7 @@ function processTransitionStyle(
 	if (!candidates && !active && !previous) {
 		return;
 	}
-	const now = performance.now();
+	const now = performanceNow();
 	const names = new Set<string>([
 		...(candidates?.keys() ?? []),
 		...(active?.keys() ?? []),
@@ -11754,7 +11759,7 @@ function scheduleTransitionTick(cascade: Cascade): void {
 // element left the document, then invalidate so the next read returns
 // the new interpolated values.
 function tickTransitions(cascade: Cascade): void {
-	const now = performance.now();
+	const now = performanceNow();
 	cascade.transitionClock = now;
 	for (const [element, byPseudo] of [...cascade.activeTransitions]) {
 		const disconnected = !element.isConnected;
@@ -11814,14 +11819,7 @@ function tickTransitions(cascade: Cascade): void {
 	}
 	cascade.layout.invalidateFrame(false);
 	flushTransitionEvents(cascade);
-	// A window not set up by an engine has no requestAnimationFrame. Reads
-	// there still interpolate.
-	const raf = (
-		cascade.window as {requestAnimationFrame?: (cb: () => void) => number}
-	).requestAnimationFrame;
-	if (typeof raf === "function") {
-		raf.call(cascade.window, () => {});
-	}
+	requestRender(cascade.document);
 	scheduleTransitionTick(cascade);
 }
 

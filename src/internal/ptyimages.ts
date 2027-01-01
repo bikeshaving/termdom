@@ -13,6 +13,7 @@ import {
 	loadImageCodecs,
 } from "./images.ts";
 import {MAX_KITTY_PIXELS, MAX_PLACEHOLDER_CELLS} from "./kitty.ts";
+import {dateNow} from "./timers.ts";
 
 /** An image the program sent, and the cells its placement covers. */
 export interface ProgramImage {
@@ -118,7 +119,7 @@ async function decodeTransmission(
 		try {
 			decoded = await loadImageCodecs().decodeImage(
 				bytes,
-				Date.now() + DECODE_TIMEOUT_MS,
+				dateNow() + DECODE_TIMEOUT_MS,
 			);
 		} catch (error) {
 			return describeFailure("EBADPNG", error);

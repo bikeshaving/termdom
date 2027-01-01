@@ -16,7 +16,7 @@
 import type {Caret, CellGrid} from "./cells.ts";
 import type * as ImageCodecs from "./imagecodecs.ts";
 import {requireFromSource} from "./require.ts";
-import {clearTimeout, setTimeout} from "./timers.ts";
+import {clearTimeout, dateNow, performanceNow, setTimeout} from "./timers.ts";
 
 /** Straight (not premultiplied) RGBA, four bytes a pixel, rows top down. */
 export interface Bitmap {
@@ -180,15 +180,15 @@ const DECODE_SLICE_MS = 16;
 export function createYielder(
 	deadline: number,
 ): () => Promise<void> | undefined {
-	let last = performance.now();
+	let last = performanceNow();
 	return () => {
-		if (performance.now() - last < DECODE_SLICE_MS) {
+		if (performanceNow() - last < DECODE_SLICE_MS) {
 			return undefined;
 		}
 		return new Promise<void>((resolve, reject) => {
 			setTimeout(() => {
-				last = performance.now();
-				if (Date.now() > deadline) {
+				last = performanceNow();
+				if (dateNow() > deadline) {
 					reject(new Error("The image took too long to decode"));
 				} else {
 					resolve();
@@ -1025,7 +1025,7 @@ export class ImageDecoder {
 		const state = this.workersWork ? this.getWorker() : null;
 		if (state === null) {
 			this.running = {job, id, timer: null};
-			decodeImageForPage(job.bytes, Date.now() + DECODE_TIMEOUT_MS)
+			decodeImageForPage(job.bytes, dateNow() + DECODE_TIMEOUT_MS)
 				.then(job.resolve, job.reject)
 				.finally(() => {
 					this.running = null;

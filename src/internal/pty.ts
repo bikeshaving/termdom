@@ -17,7 +17,7 @@ import type {GridImage} from "./images.ts";
 import {readPlaceholder} from "./kitty.ts";
 import {type ProgramImage, ProgramImages} from "./ptyimages.ts";
 import type {ClusterWidths} from "./text.ts";
-import {clearTimeout, setTimeout} from "./timers.ts";
+import {clearTimeout, queueTask, setTimeout} from "./timers.ts";
 import {
 	BLINK,
 	BOLD,
@@ -433,7 +433,7 @@ function createWriter(child: NodePTYChild): {
 			}
 			if (error !== null) {
 				if (error.code === "EAGAIN") {
-					setImmediate(drain);
+					queueTask(drain);
 				} else {
 					closed = true;
 					queue.length = 0;

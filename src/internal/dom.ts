@@ -227,7 +227,12 @@ import {
 	toASCIILowercase,
 	trimASCIIWhitespace,
 } from "./text.ts";
-import {clearTimeout, queueMicrotask, setTimeout} from "./timers.ts";
+import {
+	clearTimeout,
+	performanceNow,
+	queueMicrotask,
+	setTimeout,
+} from "./timers.ts";
 import {
 	type AttachedDocument,
 	ATTRIBUTE_NODE,
@@ -30359,7 +30364,7 @@ export function runFrameCallbacks(document: globalThis.Document): boolean {
 	}
 	const callbacks = [...state.held.values()];
 	state.held.clear();
-	const now = performance.now();
+	const now = performanceNow();
 	for (const callback of callbacks) {
 		try {
 			callInRealm(callback, undefined, now);
@@ -33594,12 +33599,11 @@ export class Window extends EventTarget {
 		const handle = slots.nextIdleHandle++;
 		const timer = setTimeout(() => {
 			timers.delete(handle);
-			const start = globalThis.performance.now();
+			const start = performanceNow();
 			try {
 				callback({
 					didTimeout: false,
-					timeRemaining: () =>
-						Math.max(0, 50 - (globalThis.performance.now() - start)),
+					timeRemaining: () => Math.max(0, 50 - (performanceNow() - start)),
 				});
 			} catch (error) {
 				reportError(error, this.document as unknown as Document);

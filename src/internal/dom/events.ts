@@ -20,7 +20,7 @@ import {
 	type internals,
 	isSealed,
 } from "../slots.ts";
-import {queueMicrotask, setTimeout} from "../timers.ts";
+import {performanceNow, queueMicrotask, setTimeout} from "../timers.ts";
 import {
 	DOCUMENT_NODE,
 	getAmbientDocument,
@@ -247,7 +247,7 @@ function startEvent(
 	slots.bubbles = init.bubbles;
 	slots.cancelable = init.cancelable;
 	slots.composed = init.composed;
-	slots.timeStamp = performance.now();
+	slots.timeStamp = performanceNow();
 	slots.isMouseEvent = false;
 	slots.state.initialized = true;
 	if (!runtime || runtimeEventSupport === "construct") {
@@ -3460,7 +3460,7 @@ export function hasTransientActivation(document: Document): boolean {
 	}
 	const last = _(document).extra.lastActivation;
 	return last !== undefined &&
-		performance.now() - last <= TRANSIENT_ACTIVATION_MS;
+		performanceNow() - last <= TRANSIENT_ACTIVATION_MS;
 }
 
 /**
@@ -3482,7 +3482,7 @@ export function dispatchAsUserAgent(
 	}
 	const extra = _(document).extra;
 	extra.activationDepth = (extra.activationDepth ?? 0) + 1;
-	extra.lastActivation = performance.now();
+	extra.lastActivation = performanceNow();
 	try {
 		return dispatchFromOutside(target as EventTarget, event as Event, true);
 	} finally {
