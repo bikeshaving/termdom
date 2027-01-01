@@ -570,3 +570,70 @@ test("an iframe goes in where the page fixed its index on the window", async () 
 	expect(top[0]).toBe("fixed");
 	dom.dispose();
 });
+
+test("a window's frames follow iframes as they join, move and leave", () => {
+	const {document, window} = new TermDOM({
+		transport: new MockProcess().transport,
+	});
+	const page = window as any;
+	expect(page.length).toBe(0);
+	document.body.innerHTML =
+		"<div><iframe id=a></iframe></div><p><iframe id=b></iframe></p>";
+	const [a, b] = document.querySelectorAll("iframe");
+	expect([page.length, page[0], page[1]]).toEqual([
+		2,
+		a.contentWindow,
+		b.contentWindow,
+	]);
+
+	document.body.prepend(b);
+	expect(page[0] === b.contentWindow).toBe(true);
+	expect(page[1] === a.contentWindow).toBe(true);
+	(document.body as any).moveBefore(b, null);
+	expect(page[0] === a.contentWindow).toBe(true);
+	expect(page[1] === b.contentWindow).toBe(true);
+
+	const host = document.createElement("div");
+	host.attachShadow({mode: "open"}).innerHTML = "<iframe></iframe>";
+	document.body.append(host);
+	expect(page.length).toBe(2);
+	const inner = host.shadowRoot!.querySelector("iframe");
+	(document.body as any).moveBefore(inner, null);
+	expect(page.length).toBe(3);
+	expect(page[2] === undefined).toBe(false);
+	(host.shadowRoot as any).moveBefore(inner, null);
+	expect(page.length).toBe(2);
+	expect(page[2]).toBe(undefined);
+
+	a.parentElement!.remove();
+	expect(page.length).toBe(1);
+	expect(page[0] === b.contentWindow).toBe(true);
+	expect(page[1]).toBe(undefined);
+	document.documentElement.remove();
+	expect(page.length).toBe(0);
+});
+
+test("a connected callback sees the iframes inserted with it", () => {
+	const {document, window} = new TermDOM({
+		transport: new MockProcess().transport,
+	});
+	const page = window as any;
+	const seen: number[] = [];
+	page.customElements.define(
+		"x-counter",
+		class extends page.HTMLElement {
+			connectedCallback(): void {
+				seen.push(page.length);
+			}
+		},
+	);
+	expect(page.length).toBe(0);
+	document.body.innerHTML = "<x-counter></x-counter><iframe></iframe>";
+	const fragment = document.createDocumentFragment();
+	fragment.append(
+		document.createElement("x-counter"),
+		document.createElement("iframe"),
+	);
+	document.body.append(fragment);
+	expect(seen).toEqual([1, 2]);
+});

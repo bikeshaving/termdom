@@ -3051,6 +3051,10 @@ function moveNode(node: Node, newParent: Node, child: Node | null): void {
 	// range outside the subtree, but an iterator rooted inside it moves.
 	const oldRoot = _(oldParent).treeRoot;
 	const newRoot = _(newParent).treeRoot;
+	const document = _(newParent).document;
+	if (oldRoot !== newRoot || _(document).extra.frames?.length !== 0) {
+		syncFrameIndexes(document);
+	}
 	if (oldRoot !== newRoot) {
 		for (
 			let moved: Node | null = node;
@@ -13050,6 +13054,21 @@ function getTopWindow(window: Window): Window {
 // Returns the iframes in `document`'s own tree, in tree order. These are its
 // window's frames, which don't include iframes in shadow trees.
 function getDocumentFrames(document: Document): HTMLIFrameElement[] {
+	const extra = _(document).extra;
+	const known = extra.frames;
+	if (known !== undefined) {
+		if (import.meta.litest) {
+			extra.frames = undefined;
+			const found = getDocumentFrames(document);
+			if (
+				found.length !== known.length ||
+				found.some((frame, index) => frame !== known[index])
+			) {
+				throw new Error("The kept list of frames is out of date");
+			}
+		}
+		return known;
+	}
 	const frames: HTMLIFrameElement[] = [];
 	const visit = (node: Node) => {
 		const childNodes = getChildNodeArray(node);
@@ -13065,6 +13084,7 @@ function getDocumentFrames(document: Document): HTMLIFrameElement[] {
 		}
 	};
 	visit(document);
+	extra.frames = frames;
 	return frames;
 }
 
@@ -13073,6 +13093,7 @@ function getDocumentFrames(document: Document): HTMLIFrameElement[] {
 // indexed accessor on a prototype makes JavaScriptCore use slow storage for
 // every array from then on.
 function syncFrameIndexes(document: Document): void {
+	_(document).extra.frames = undefined;
 	const window = _(document).extra.defaultView as Window | null;
 	if (window === null) {
 		return;
@@ -21906,6 +21927,8 @@ function checkEditingCommands(document: Document): void {
 
 export interface DocumentExtra extends NodeExtra {
 	radios?: ListedElements<HTMLInputElement>;
+	// The document's iframes, until one joins or leaves.
+	frames?: HTMLIFrameElement[];
 	// The attached document's renderer, set by attachDocument. A headless
 	// document has none and behaves like a document with no browsing context.
 	render: () => Promise<void>;
