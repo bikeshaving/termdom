@@ -514,3 +514,62 @@ test("picker: an open picker follows its select when the select moves", async ()
 	expect(rows[3]).toContain("Alpha");
 	dom.dispose();
 });
+
+test("a closed select follows the text of its options", async () => {
+	const terminal = new MockProcess({rows: 4, cols: 40});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html: "<select><optgroup label=g><option>aaa</optgroup></select>",
+	});
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("aaa ▾");
+	const option = dom.document.querySelector("option")!;
+	option.textContent = "bbb";
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("bbb ▾");
+	(option.firstChild as Text).data = "ccc";
+	await nextFrame(dom);
+	expect(terminal.getPlainText()).toContain("ccc ▾");
+	dom.dispose();
+});
+
+test("a select is as wide as its longest option, whatever changes it", async () => {
+	const terminal = new MockProcess({rows: 4, cols: 40});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html: "<select><option>a</option><optgroup></optgroup></select>",
+	});
+	await nextFrame(dom);
+	const {document} = dom;
+	const select = document.querySelector("select")!;
+	const option = document.querySelector("option")!;
+	const getWidth = (): number => select.getBoundingClientRect().width;
+	const start = getWidth();
+	option.textContent = "abc";
+	expect(getWidth()).toBe(start + 2);
+	(option.firstChild as Text).data = "abcd";
+	expect(getWidth()).toBe(start + 3);
+	option.label = "abcde";
+	expect(getWidth()).toBe(start + 4);
+	document.querySelector("optgroup")!.innerHTML = "<option>abcdef";
+	expect(getWidth()).toBe(start + 5);
+	select.options[1].remove();
+	await nextFrame(dom);
+	expect(getWidth()).toBe(start + 4);
+	dom.dispose();
+});
+
+test("a disabled select shows its first option", async () => {
+	for (const html of [
+		"<select disabled><option disabled>no<option>yes</select>",
+		"<fieldset disabled><select><option disabled>no<option>yes</select>" +
+		"</fieldset>",
+	]) {
+		const terminal = new MockProcess({rows: 4, cols: 40});
+		const dom = new TermDOM({transport: terminal.transport, html});
+		await nextFrame(dom);
+		expect(terminal.getPlainText()).toContain("yes ▾");
+		expect(dom.document.querySelector("select")!.selectedIndex).toBe(1);
+		dom.dispose();
+	}
+});

@@ -6250,8 +6250,7 @@ export class Cascade {
 	// The rank of an unlayered rule, which comes after every layer.
 	unlayeredRank: number;
 
-	// Which elements could need a pseudo-element, or null if any could.
-	// Undefined until computed.
+	// Which elements could need a pseudo-element, or null until computed.
 	pseudoSubjects: PseudoSubjects | null;
 
 	userAgentStyles: UserAgentStyles;
@@ -6431,6 +6430,11 @@ export class Cascade {
 	/** Notes that the element :target matches changed. */
 	targetChanged(): void {
 		this.missedAt = this.revision;
+	}
+
+	/** Restyles a select, which is as wide as its longest option. */
+	optionsChanged(select: Element): void {
+		this.handleAsOneChange(() => markStale(this, select));
 	}
 
 	/** Restyles a node slot.assign() moved, which no record says. */
@@ -9644,9 +9648,10 @@ function getChangeRevision(cascade: Cascade): number {
 }
 
 // Handles a state change on the element, which restyles if a rule tests the
-// state on its subject and could match it. Its subtree and shadow tree restyle if a rule tests the state above its subject, as in
-// `:hover .x` or `:host(:focus)`, or sets an inherited property. Its later
-// siblings restyle if a rule tests the state before + or ~.
+// state on its subject and could match it. Its subtree and shadow tree restyle
+// if a rule tests the state above its subject, as in `:hover .x` or
+// `:host(:focus)`, or sets an inherited property. Its later siblings restyle if
+// a rule tests the state before + or ~.
 function invalidateForState(
 	cascade: Cascade,
 	element: Element,

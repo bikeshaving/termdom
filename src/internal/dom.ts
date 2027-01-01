@@ -423,13 +423,6 @@ function reportControlStates(element: Element): void {
 		return;
 	}
 	_(element).reportedControlStates = after;
-	if (
-		isHTMLElementNamed(element, "form") ||
-		isHTMLElementNamed(element, "fieldset")
-	) {
-		const {extra} = _(_(element).document);
-		(extra.validityOwners ??= new Set()).add(element);
-	}
 	stateChanged(
 		element,
 		CONTROL_STATE_BITS.filter(([, bit]) => ((before ^ after) & bit) !== 0)
@@ -2138,8 +2131,13 @@ function runChildrenChangedSteps(
 	}
 	const wide = _(pointSlots.document).extra.documentWideLists;
 	if (wide !== null) {
-		for (const collection of wide) {
-			_(collection).childrenChangedSteps(point, changed, added);
+		for (const held of wide) {
+			const collection = held.deref();
+			if (collection === undefined) {
+				wide.delete(held);
+			} else {
+				_(collection).childrenChangedSteps(point, changed, added);
+			}
 		}
 	}
 }
@@ -2179,8 +2177,13 @@ function syncAttributeCollections(element: Element, localName: string): void {
 	}
 	const wide = _(elementSlots.document).extra.documentWideLists;
 	if (wide !== null) {
-		for (const collection of wide) {
-			_(collection).attributeSync(element, localName);
+		for (const held of wide) {
+			const collection = held.deref();
+			if (collection === undefined) {
+				wide.delete(held);
+			} else {
+				_(collection).attributeSync(element, localName);
+			}
 		}
 	}
 }
@@ -6047,10 +6050,11 @@ defineSteps(Element, {
 		syncFormDisabled(getOwner(this));
 		// A form that joins a tree becomes the owner of the controls already
 		// there that name it, and a fieldset disables the controls it contains.
-		if (
-			implementsInterface(getOwner(this), HTMLFormElement) ||
-			implementsInterface(getOwner(this), HTMLFieldSetElement)
-		) {
+		if (isValidityOwner(getOwner(this))) {
+			if (isConnectedNode(root)) {
+				const {extra} = _(this.document);
+				(extra.validityOwners ??= new Set()).add(getOwner(this));
+			}
 			resetFormOwners(root);
 		}
 	},
@@ -6065,10 +6069,8 @@ defineSteps(Element, {
 		noteListedChange(getOwner(this), oldParent);
 		resetTheFormOwner(getOwner(this));
 		syncFormDisabled(getOwner(this));
-		if (
-			implementsInterface(getOwner(this), HTMLFormElement) ||
-			implementsInterface(getOwner(this), HTMLFieldSetElement)
-		) {
+		if (isValidityOwner(getOwner(this))) {
+			_(_(oldParent).document).extra.validityOwners?.delete(getOwner(this));
 			resetFormOwners(root);
 		}
 	},
@@ -6091,13 +6093,26 @@ defineSteps(Element, {
 		}
 		if (
 			namespace === null &&
-			(localName === "id" || localName === "form" || localName === "type")
+			(localName === "id" ||
+				localName === "form" ||
+				localName === "type" ||
+				localName === "name") &&
+			(isListed(getOwner(this)) ||
+				implementsInterface(getOwner(this), HTMLFormElement))
 		) {
-			noteListedChange(
-				getOwner(this),
-				getObject(slots.parent),
-				localName === "form" || undefined,
-			);
+			// The value it had may be what tied it to the others.
+			countListedChange();
+			if (isConnectedNode(getOwner(this))) {
+				_(slots.document).extra.controlsChanged = true;
+			}
+		}
+		if (
+			namespace === null &&
+			(localName === "required" || localName === "disabled") &&
+			(implementsInterface(getOwner(this), HTMLInputElement) ||
+				implementsInterface(getOwner(this), HTMLFieldSetElement))
+		) {
+			_(slots.document).extra.controlsChanged = true;
 		}
 		if (
 			namespace === null &&
@@ -11725,6 +11740,11 @@ export class HTMLFormElement extends HTMLElement {
 		for (const control of getListedElements(this)) {
 			resetControl(control);
 		}
+		const attached = getAttachedDocument(this);
+		if (attached !== undefined) {
+			_(attached).extra.controlsChanged = true;
+			reportChangedControls(attached);
+		}
 	}
 
 	checkValidity(): boolean {
@@ -11768,40 +11788,59 @@ function countListedChange(): void {
 }
 
 // Handles an element joining or leaving `parent`, which changes the lists of
-// form controls and may change which forms and fieldsets are valid. `named`
-// is whether it can have joined or left a form elsewhere, by id.
-function noteListedChange(
-	element: Element,
-	parent: Node | null,
-	named = hasAttributeByName(element, "form"),
-): void {
-	const isForm = implementsInterface(element, HTMLFormElement);
-	if (!isForm && !isListed(element)) {
-		return;
+// form controls and may change the states of other controls.
+function noteListedChange(element: Element, parent: Node | null): void {
+	if (isListed(element) || implementsInterface(element, HTMLFormElement)) {
+		countListedChange();
 	}
-	countListedChange();
-	const {extra} = _(_(element).document);
-	const owners = extra.validityOwners;
-	if (owners === undefined || owners.size === 0) {
-		return;
+	if (
+		parent !== null &&
+		isConnectedNode(parent) &&
+		affectsOtherControls(element, parent)
+	) {
+		_(_(parent).document).extra.controlsChanged = true;
 	}
-	const stale = extra.staleValidityOwners ??= new Set();
-	if (isForm || named) {
-		for (const owner of owners) {
-			stale.add(owner);
-		}
-		return;
+}
+
+// Whether other controls, forms or fieldsets can change state when the element
+// joins or leaves `parent`.
+function affectsOtherControls(element: Element, parent: Node): boolean {
+	if (isValidityOwner(element)) {
+		return true;
+	}
+	if (implementsInterface(element, HTMLLegendElement)) {
+		return implementsInterface(parent, HTMLFieldSetElement);
+	}
+	if (!isListed(element)) {
+		return false;
+	}
+	// A radio button's group need not be in a form.
+	if (
+		implementsInterface(element, HTMLInputElement) ||
+		hasAttributeByName(element, "form")
+	) {
+		return true;
+	}
+	const {validityOwners} = _(_(parent).document).extra;
+	if (validityOwners === undefined || validityOwners.size === 0) {
+		return false;
 	}
 	for (
-		let above = parent === null ? null : _(parent);
+		let above: Slots<Node> | null = _(parent);
 		above !== null;
 		above = above.parent
 	) {
-		const owner = getObject(above) as Element;
-		if (owners.has(owner)) {
-			stale.add(owner);
+		if (validityOwners.has(getObject(above) as Element)) {
+			return true;
 		}
 	}
+	return false;
+}
+
+// Whether the element is valid or not by the controls it has.
+function isValidityOwner(element: Element): boolean {
+	return implementsInterface(element, HTMLFormElement) ||
+		implementsInterface(element, HTMLFieldSetElement);
 }
 
 function getFormControls(form: HTMLFormElement): HTMLFormControlsCollection {
@@ -14992,11 +15031,10 @@ defineSteps(HTMLInputElement, {
 		}
 		const previous = this.extra.previousRadio;
 		this.extra.previousRadio = null;
-		this.extra.checked = false;
-		syncUAShadowTree(input);
 		if (previous !== null && getRadioGroup(input).includes(previous)) {
-			_(previous).extra.checked = true;
-			syncUAShadowTree(previous);
+			setCheckedness(previous, true);
+		} else {
+			setCheckedness(input, false);
 		}
 	},
 });
@@ -15160,15 +15198,19 @@ function insertTextControlText(
 
 function setCheckedness(input: HTMLInputElement, checked: boolean): void {
 	_(input).extra.checked = checked;
-	syncUAShadowTree(input);
-	if (!checked || input.type !== "radio") {
+	if (input.type !== "radio") {
+		syncUAShadowTree(input);
 		return;
 	}
-	for (const other of getRadioGroup(input)) {
-		if (other !== input) {
-			_(other).extra.checked = false;
-			syncUAShadowTree(other);
+	const group = getRadioGroup(input);
+	if (checked) {
+		for (const other of group) {
+			_(other).extra.checked = other === input;
 		}
+	}
+	// The states of every button in a group depend on which one is checked.
+	for (const member of group) {
+		syncUAShadowTree(member);
 	}
 }
 
@@ -17681,7 +17723,7 @@ function askForAReset(select: HTMLSelectElement): void {
 		getDisplaySize(select) === 1 &&
 		selected.length === 0
 	) {
-		const first = options.find((option) => !isActuallyDisabled(option));
+		const first = options.find((option) => !isDisabledOption(option));
 		if (first !== undefined) {
 			_(first).selectedness = true;
 		}
@@ -20067,21 +20109,12 @@ export function isActuallyDisabled(element: Element): boolean {
 	if (
 		elementSlots.localName === "option" || elementSlots.localName === "optgroup"
 	) {
-		if (hasAttributeByName(element, "disabled")) {
-			return true;
-		}
-		const parent = getObject(elementSlots.parent);
-		if (
-			elementSlots.localName === "option" &&
-			parent !== null &&
-			isHTMLElementNamed(parent, "optgroup") &&
-			hasAttributeByName((parent as Element), "disabled")
-		) {
+		if (isDisabledOption(element)) {
 			return true;
 		}
 		// A disabled select disables its options (whatwg/html#12205), including
 		// when a fieldset disables the select.
-		for (let nodeSlots = parent === null ? null : getSlots(parent);
+		for (let nodeSlots = elementSlots.parent;
 			nodeSlots !== null;
 			nodeSlots = nodeSlots.parent) {
 			const node = getObject(nodeSlots);
@@ -20101,6 +20134,21 @@ export function isActuallyDisabled(element: Element): boolean {
 		return false;
 	}
 	return isDisabledByFieldSet(element);
+}
+
+// Whether an option or optgroup is disabled apart from its select. A disabled
+// select still shows its first option that isn't.
+function isDisabledOption(element: Element): boolean {
+	if (hasAttributeByName(element, "disabled")) {
+		return true;
+	}
+	const parent = getObject(_(element).parent);
+	return (
+		_(element).localName === "option" &&
+		parent !== null &&
+		isHTMLElementNamed(parent, "optgroup") &&
+		hasAttributeByName(parent as Element, "disabled")
+	);
 }
 
 function isDisabledByFieldSet(element: Element): boolean {
@@ -20967,11 +21015,16 @@ function collectInputValidity(
 	const type = input.type;
 	const value = input.value;
 	const multiple = hasAttributeByName(input, "multiple");
-	if (hasAttributeByName(input, "required") && REQUIRED_INPUT_TYPES.has(type)) {
+	if (type === "radio") {
+		const group = getRadioGroup(input);
+		flags.valueMissing =
+			group.some((radio) => hasAttributeByName(radio, "required")) &&
+			!group.some((radio) => radio.checked);
+	} else if (
+		hasAttributeByName(input, "required") && REQUIRED_INPUT_TYPES.has(type)
+	) {
 		if (type === "checkbox") {
 			flags.valueMissing = !input.checked;
-		} else if (type === "radio") {
-			flags.valueMissing = !isRadioGroupChecked(input);
 		} else if (type === "file") {
 			flags.valueMissing = input.files === null || input.files.length === 0;
 		} else {
@@ -20999,26 +21052,6 @@ function collectInputValidity(
 		collectLengthValidity(input, value, flags);
 	}
 	collectRangeValidity(input, value, flags);
-}
-
-function isRadioGroupChecked(input: HTMLInputElement): boolean {
-	const name = getAttributeValue(input, "name");
-	if (name === null || name === "") {
-		return input.checked;
-	}
-	const form = getFormOwner(input);
-	for (const node of descendants(getRoot(input))) {
-		if (
-			implementsInterface(node, HTMLInputElement) &&
-			node.type === "radio" &&
-			getAttributeValue(node, "name") === name &&
-			getFormOwner(node) === form &&
-			node.checked
-		) {
-			return true;
-		}
-	}
-	return false;
 }
 
 function matchesPattern(pattern: string, value: string): boolean {
@@ -21900,7 +21933,8 @@ export interface DocumentExtra extends NodeExtra {
 	// attribute, which the Window's named properties include.
 	nameMap: Map<string, Element[]>;
 	designMode: boolean;
-	documentWideLists: Set<LiveList> | null;
+
+	documentWideLists: Set<WeakRef<LiveList>> | null;
 	selection: Selection | null;
 	selectionChangeScheduled: boolean;
 	highlights: HighlightRegistry | null;
@@ -21964,10 +21998,10 @@ export interface DocumentExtra extends NodeExtra {
 	focusVisible?: boolean;
 	fullscreenStack?: Element[];
 	engineObserver?: MutationObserver;
-	// The forms and fieldsets whose validity was reported, and those of them
-	// that a control has joined or left since.
+	// The connected forms and fieldsets.
 	validityOwners?: Set<Element>;
-	staleValidityOwners?: Set<Element>;
+	// Whether a control may have changed state because another control did.
+	controlsChanged?: boolean;
 	// The nodes that left the document and are yet to be released.
 	departed?: Node[];
 	// Whether a live collection was ever registered in the document. It is
@@ -23884,11 +23918,29 @@ function removeMapEntry(
 function addIdEntry(document: Document, id: string, element: Element): void {
 	addMapEntry(_(document).extra.idMap, id, element);
 	syncNamedProperty(document, id);
+	noteSharedId(document, id);
 }
 
 function removeIdEntry(document: Document, id: string, element: Element): void {
 	removeMapEntry(_(document).extra.idMap, id, element);
 	syncNamedProperty(document, id);
+	noteSharedId(document, id);
+}
+
+// A control's `form` attribute names the first element with the id, so a form
+// gains or loses controls when another element takes or gives up its id.
+function noteSharedId(document: Document, id: string): void {
+	const {validityOwners} = _(document).extra;
+	if (validityOwners === undefined) {
+		return;
+	}
+	for (const owner of validityOwners) {
+		if (getAttributeValue(owner, "id") === id) {
+			countListedChange();
+			_(document).extra.controlsChanged = true;
+			return;
+		}
+	}
 }
 
 function addNameEntry(
@@ -29664,6 +29716,7 @@ export function attachDocument(
 	if (attached.documentElement !== null) {
 		ensureUAShadowTrees(attached.documentElement);
 	}
+	reportChangedControls(attached);
 	for (const node of shadowIncludingInclusiveDescendants(attached)) {
 		const root = getNodeType(node) === ELEMENT_NODE
 			? _((node as Element)).shadowRoot
@@ -29985,49 +30038,84 @@ function handleMutationRecords(
 	}
 	// A textarea nobody has edited shows its default value, which is its
 	// text children, so a change to them changes what it shows. A select shows
-	// one of its options.
+	// the text of one of its options.
+	let selects: Set<HTMLSelectElement> | null = null;
 	for (const record of relevant) {
-		const changed = record.type === "childList"
-			? record.target
-			: record.type === "characterData" ? record.target.parentNode : null;
+		const changed =
+			record.type === "childList" ||
+				record.attributeName === "label"
+				? record.target
+				: record.type === "characterData" ? record.target.parentNode : null;
 		if (implementsInterface(changed, HTMLTextAreaElement)) {
 			if (!_(changed).extra.dirty) {
 				syncUAShadowTree(changed);
 			}
-		} else if (implementsInterface(changed, HTMLSelectElement)) {
-			syncUAShadowTree(changed);
-		} else if (implementsInterface(changed, HTMLOptGroupElement)) {
-			const select = getSelect(changed);
-			if (select !== null) {
-				syncUAShadowTree(select);
+		}
+		for (
+			let above = changed === null ? null : _(changed as Node);
+			above !== null;
+			above = above.parent
+		) {
+			const select = getObject(above);
+			if (implementsInterface(select, HTMLSelectElement)) {
+				(selects ??= new Set()).add(select);
+				break;
 			}
 		}
 	}
-	reportValidityOwners(document);
+	for (const select of selects ?? []) {
+		syncUAShadowTree(select);
+		_(attached).extra.cascade.optionsChanged(select);
+	}
+	reportChangedControls(attached);
 	_(attached).extra.cascade.handleMutations(relevant);
 	_(attached).extra.layout.handleMutations(relevant);
 	focusAutofocusedNodes(relevant);
 	dropUnfocusableFocus(document);
 }
 
-// A form or fieldset is valid or not by the controls it has, so it reports
-// again after one joins or leaves it.
-function reportValidityOwners(document: Document): void {
-	const {extra} = _(document);
-	const stale = extra.staleValidityOwners;
-	if (stale === undefined || stale.size === 0) {
+// A control's state can depend on others: a radio button's on its group, a
+// form's on its controls, a submit button's on those before it. After one of
+// them joins, leaves or changes, they all report.
+function reportChangedControls(attached: AttachedDocument): void {
+	const {extra} = _(attached);
+	if (!extra.controlsChanged) {
 		return;
 	}
-	extra.staleValidityOwners = undefined;
-	reportAsOneChange(document, () => {
-		for (const owner of stale) {
-			if (owner.isConnected) {
-				reportControlStates(owner);
-			} else {
-				extra.validityOwners!.delete(owner);
-			}
+	extra.controlsChanged = false;
+	reportAsOneChange(attached, () => {
+		for (const control of getControlsWithStates(attached)) {
+			reportControlStates(control);
 		}
 	});
+}
+
+// The connected controls that have a shadow tree, the forms and fieldsets, and
+// each form's first submit button, with any that was first until now.
+function getControlsWithStates(attached: AttachedDocument): Element[] {
+	const controls: Element[] = [];
+	const {cascade, validityOwners} = _(attached).extra;
+	for (const root of cascade.shadowRoots) {
+		if (isUAShadowTree(root) && root.host.isConnected) {
+			controls.push(root.host as unknown as Element);
+		}
+	}
+	for (const owner of validityOwners ?? []) {
+		controls.push(owner);
+		if (!implementsInterface(owner, HTMLFormElement)) {
+			continue;
+		}
+		let first = true;
+		for (const control of getListedElements(owner)) {
+			if (isSubmitButton(control)) {
+				if (first || _(control).reportedControlStates !== 0) {
+					controls.push(control);
+				}
+				first = false;
+			}
+		}
+	}
+	return controls;
 }
 
 // Focuses an inserted element with `autofocus`, or one inside it, if nothing
@@ -30233,8 +30321,7 @@ export function applyMutations(document: globalThis.Document): boolean {
 
 /**
  * For tests: throws if any form control's shadow tree does not match its
- * state at the start of a frame, which means a state change did not update
- * it. The error names the controls.
+ * state in a frame, which means a change did not update it. The error names the controls.
  */
 export function checkFormControls(document: globalThis.Document): void {
 	const attached = getAttachedDocument(document);
@@ -30244,7 +30331,7 @@ export function checkFormControls(document: globalThis.Document): void {
 	const describe = (element: Element): string =>
 		`${element.localName}${element.id ? `#${element.id}` : ""}`;
 	const stale: string[] = [];
-	const checked = new Set<Element>();
+	const checked = new Set(getControlsWithStates(attached));
 	for (const root of _(attached).extra.cascade.shadowRoots) {
 		if (!isUAShadowTree(root) || !root.host.isConnected) {
 			continue;
@@ -30254,10 +30341,6 @@ export function checkFormControls(document: globalThis.Document): void {
 		_(control).syncUAShadowTree?.();
 		if (root.innerHTML !== before) {
 			stale.push(describe(control));
-		}
-		checked.add(control);
-		for (const owner of getValidityOwners(control)) {
-			checked.add(owner);
 		}
 	}
 	for (const element of checked) {

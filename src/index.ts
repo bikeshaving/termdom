@@ -2263,14 +2263,12 @@ async function renderInteractive(termDOM: TermDOM): Promise<void> {
 	// First, so a hover listener's mutations join the records taken below.
 	deliverPendingMouse(termDOMSlots.input);
 
-	if (import.meta.litest) {
-		checkFormControls(termDOM.document);
-	}
 	applyMutations(termDOM.document);
 	runFocusFixup(termDOM.document);
 
 	// The checks run under test only, and the build strips them.
 	if (import.meta.litest) {
+		checkFormControls(termDOM.document);
 		checkStylesFromScratch(termDOMSlots.cascade);
 	}
 	termDOMSlots.layout.performLayout();

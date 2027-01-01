@@ -126,6 +126,20 @@ const DEPARTURES: Record<string, (dom: TermDOM) => Promise<Element> | Element> =
 			moved.remove();
 			return moved;
 		},
+		"a fieldset with a required control": async (dom) => {
+			const set = dom.document.createElement("fieldset");
+			set.innerHTML = "<input required>";
+			dom.document.body.append(set);
+			await nextFrame(dom);
+			set.remove();
+			return set;
+		},
+		"a form that was never inserted": ({document}) => {
+			const form = document.createElement("form");
+			form.innerHTML = "<input required>";
+			form.querySelector("input")!.value = "x";
+			return form;
+		},
 	};
 
 for (const [name, leave] of Object.entries(DEPARTURES)) {

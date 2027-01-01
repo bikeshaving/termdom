@@ -520,3 +520,143 @@ test("a state asked of a slot styles what is slotted into it", async () => {
 	expect(color()).toBe(before);
 	dom.dispose();
 });
+
+const DEPENDENT_STATES: Array<[
+	string,
+	string,
+	string,
+	(byId: (id: string) => any, made: any) => void,
+]> = [
+	[
+		"a checked radio button leaves its group",
+		":indeterminate",
+		"<input type=radio name=r id=other checked><input type=radio name=r id=t>",
+		(byId) => byId("other").remove(),
+	],
+	[
+		"a checked radio button joins a group",
+		":indeterminate",
+		"<div id=other></div><input type=radio name=r id=t>",
+		(byId, made) => {
+			const input = made.createElement("input");
+			input.type = "radio";
+			input.name = "r";
+			input.checked = true;
+			byId("other").append(input);
+		},
+	],
+	[
+		"a checked radio button changes its name",
+		":indeterminate",
+		"<input type=radio name=r id=other checked><input type=radio name=r id=t>",
+		(byId) => byId("other").name = "q",
+	],
+	[
+		"the checked radio button of a group is unchecked",
+		":indeterminate",
+		"<input type=radio name=r id=other checked><input type=radio name=r id=t>",
+		(byId) => byId("other").checked = false,
+	],
+	[
+		"a form resets a group",
+		":indeterminate",
+		"<form id=form><input type=radio name=r id=t>" +
+		"<input type=radio name=r id=other checked></form>",
+		(byId) => {
+			byId("other").removeAttribute("checked");
+			byId("form").reset();
+		},
+	],
+	[
+		"another radio button of a group becomes required",
+		":invalid",
+		"<input type=radio name=r id=other><input type=radio name=r id=t>",
+		(byId) => byId("other").required = true,
+	],
+	[
+		"a required group loses its checked radio button",
+		":invalid",
+		"<input type=radio name=r id=other checked>" +
+		"<input type=radio name=r id=t required>",
+		(byId) => byId("other").remove(),
+	],
+	[
+		"a submit button is put before the default one",
+		":default",
+		"<form><div id=other></div><button id=t>t</button></form>",
+		(byId, made) => byId("other").append(made.createElement("button")),
+	],
+	[
+		"the default submit button is removed",
+		":default",
+		"<form><button id=other></button><button id=t>t</button></form>",
+		(byId) => byId("other").remove(),
+	],
+	[
+		"a fieldset disables a control of a form elsewhere",
+		":invalid",
+		"<form id=t></form>" +
+		"<fieldset id=other><input required form=t></fieldset>",
+		(byId) => byId("other").disabled = true,
+	],
+	[
+		"a disabled fieldset gets a new first legend",
+		":invalid",
+		"<form id=t><fieldset id=other disabled>" +
+		"<legend><input required></legend></fieldset></form>",
+		(byId, made) => byId("other").prepend(made.createElement("legend")),
+	],
+	[
+		"another element takes a form's id",
+		":invalid",
+		"<p id=other></p><form id=t></form><input required form=t>",
+		(byId) => byId("other").id = "t",
+	],
+	[
+		"the text of a required select's option is emptied",
+		":invalid",
+		"<form id=t><select required><option id=other>a</select></form>",
+		(byId) => byId("other").textContent = "",
+	],
+];
+for (const [name, state, html, change] of DEPENDENT_STATES) {
+	test(`${state} follows when ${name}`, async () => {
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 40, rows: 8}).transport,
+			html: `<style>${state} { order: 7; }</style>${html}`,
+		});
+		await nextFrame(dom);
+		const {document, window} = dom;
+		const target = document.getElementById("t")!;
+		const isStyled = (): boolean =>
+			window.getComputedStyle(target).order === "7";
+		const before = target.matches(state);
+		expect(isStyled()).toBe(before);
+		change((id) => document.getElementById(id), document);
+		expect(target.matches(state)).toBe(!before);
+		expect(isStyled()).toBe(!before);
+		await nextFrame(dom);
+		expect(isStyled()).toBe(!before);
+		dom.dispose();
+	});
+}
+
+test("a form that leaves and returns still follows its controls", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 8}).transport,
+		html:
+			"<style>:invalid { order: 7; }</style><form><input required></form>",
+	});
+	await nextFrame(dom);
+	const {document, window} = dom;
+	const form = document.querySelector("form")!;
+	form.remove();
+	await nextFrame(dom);
+	document.body.append(form);
+	await nextFrame(dom);
+	expect(window.getComputedStyle(form).order).toBe("7");
+	form.firstElementChild!.remove();
+	await nextFrame(dom);
+	expect(window.getComputedStyle(form).order).toBe("0");
+	dom.dispose();
+});
