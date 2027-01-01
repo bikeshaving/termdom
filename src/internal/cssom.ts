@@ -65,7 +65,6 @@ import {
 	dropFromRuleIndex,
 	EMPTY_FILTER,
 	getAncestorBits,
-	getAttributeKey,
 	getCandidateReads,
 	getCandidateRules,
 	getComplex,
@@ -351,14 +350,6 @@ function getMathMLDefaults(
 	return defaults;
 }
 
-function getInitialStyle(element: Element | null, property: string): string {
-	const elementDefaults = element ? getElementDefaults(element) : null;
-	if (elementDefaults && elementDefaults[property]) {
-		return elementDefaults[property];
-	}
-	return getInitialValueFor(element, property);
-}
-
 // The initial font-size is a cell's height, since one line of text is one
 // row.
 function getInitialValueFor(node: Node | null, property: string): string {
@@ -387,7 +378,7 @@ export function toCellLength(
 
 // Converts a border width to cells. A terminal draws a border as a line of
 // glyphs, so any nonzero width is at least one cell.
-export function toCellBorder(
+function toCellBorder(
 	value: CSSValues.UnitValue,
 	vertical: boolean,
 	node: Node,
@@ -1081,8 +1072,7 @@ function readStyleGroup<T extends object>(
 		if (host !== null) {
 			return readPseudoGroup(host, element, group);
 		}
-		const document = getOwnerDocument(element);
-		const cascade = document ? documentCascades.get(document) : undefined;
+		const cascade = getTreeCascade(element);
 		if (cascade === undefined || cascade.getStyleKey(element) === null) {
 			return readUnsharedGroup(element, group);
 		}
@@ -1104,8 +1094,7 @@ function readPseudoGroup<T extends object>(
 	element: Element,
 	group: StyleGroup<T>,
 ): T {
-	const document = getOwnerDocument(host);
-	const cascade = document ? documentCascades.get(document) : undefined;
+	const cascade = getTreeCascade(host);
 	if (cascade === undefined || isTransitioning(cascade, host)) {
 		return readUnsharedGroup(element, group);
 	}
@@ -1254,8 +1243,7 @@ function getGroupId(group: object): string {
  * change, so what depends on them alone can be kept with them.
  */
 export function getSharedValues(element: Element): ResolvedValues | null {
-	const document = getOwnerDocument(element);
-	const cascade = document ? documentCascades.get(document) : undefined;
+	const cascade = getTreeCascade(element);
 	if (
 		cascade === undefined ||
 		cascade.activeTransitions.size > 0 ||
@@ -1272,8 +1260,7 @@ export function getSharedValues(element: Element): ResolvedValues | null {
 
 /** Returns the element's style key from its document's cascade. */
 export function getStyleKey(element: Element): object | null {
-	const document = getOwnerDocument(element);
-	const cascade = document ? documentCascades.get(document) : undefined;
+	const cascade = getTreeCascade(element);
 	return cascade?.getStyleKey(element) ?? null;
 }
 
@@ -1338,13 +1325,8 @@ function readBoxModel(element: Element): CSSValues.BoxModel {
 	};
 }
 
-// Returns the default marker for the element's list-style-type, quoted like a
-// content value. Returns null outside a list.
-function getDefaultMarkerContent(hostElement: Element): string | null {
-	const marker = getDefaultMarker(hostElement);
-	return marker === null ? null : `"${marker}"`;
-}
-
+// Returns the default marker for the element's list-style-type, or null
+// outside a list.
 function getDefaultMarker(hostElement: Element): string | null {
 	const listParent = getParentNode(hostElement as unknown as DOMNode);
 	if (
@@ -1393,10 +1375,8 @@ function getListNumbering(listParent: ListParent): ListNumbering {
 		return kept;
 	}
 	const items = Array.from(listParent.children).filter(isListItem);
-	const list = isShadowRoot(listParent) ? null : listParent as Element;
-	const reversed = list !== null && hasAttributeByName(list, "reversed");
-	const start = parseInt((list && getAttributeValue(list, "start")) ?? "", 10);
-	let counter = Number.isFinite(start) ? start : reversed ? items.length : 1;
+	const step = getListStep(listParent);
+	let counter = getFirstNumber(listParent, items);
 	const ordinals = new Map<Element, number>();
 	for (const item of items) {
 		const value = parseInt(getAttributeValue(item, "value") ?? "", 10);
@@ -1404,15 +1384,40 @@ function getListNumbering(listParent: ListParent): ListNumbering {
 			counter = value;
 		}
 		ordinals.set(item, counter);
-		counter += reversed ? -1 : 1;
+		counter += step;
 	}
 	const numbering = {items, ordinals};
 	cascade?.listNumberings.set(listParent, numbering);
 	return numbering;
 }
 
-function getListItems(listParent: Element): Element[] {
-	return getListNumbering(listParent).items;
+// Only an ol reads `start` and `reversed` (HTML §4.4.5).
+function isOrderedList(parent: ListParent): boolean {
+	return !isShadowRoot(parent) && getHTMLLocalName(parent as Element) === "ol";
+}
+
+function getListStep(parent: ListParent): number {
+	return isOrderedList(parent) &&
+		hasAttributeByName(parent as Element, "reversed")
+		? -1
+		: 1;
+}
+
+// The number of a list's first item. `items` are found if they are needed
+// and not given.
+function getFirstNumber(parent: ListParent, items?: Element[]): number {
+	if (!isOrderedList(parent)) {
+		return 1;
+	}
+	const start = parseInt(
+		getAttributeValue(parent as Element, "start") ?? "",
+		10,
+	);
+	return Number.isFinite(start)
+		? start
+		: getListStep(parent) === -1
+			? (items ?? getListNumbering(parent).items).length
+			: 1;
 }
 
 function getListNestingDepth(element: Element): number {
@@ -1701,8 +1706,9 @@ function getDeclarationBlock(
 	styleSlots.block = CSSValues.createDeclarationBlock(styleSlots.declarations);
 	// Inline transitions are detected here because both attribute writes and
 	// setProperty go through this function.
-	const document = styleSlots.element?.ownerDocument;
-	const cascade = document ? documentCascades.get(document) : undefined;
+	const cascade = styleSlots.element
+		? getTreeCascade(styleSlots.element)
+		: undefined;
 	if (cascade && startsTransitions(styleSlots.block)) {
 		cascade.transitionsExist = true;
 	}
@@ -2299,10 +2305,7 @@ function readComputedValue(
 	const host = getPseudoHost(element);
 	if (host !== null) {
 		const name = getPseudoName(element) as string;
-		const hostDocument = getOwnerDocument(host);
-		const cascade = hostDocument
-			? documentCascades.get(hostDocument)
-			: undefined;
+		const cascade = getTreeCascade(host);
 		return cascade
 			? getPseudoDeclaration(cascade, host, name).nodeValue(property)
 			: getComputedValue(host, property, name);
@@ -2377,12 +2380,6 @@ const UNCONTAINED_DISPLAYS = new Set([
 	"ruby-text-container",
 ]);
 const PAINT_CONTAINMENT = new Set(["paint", "content", "strict"]);
-const LAYOUT_OR_PAINT_CONTAINMENT = new Set([
-	"layout",
-	"paint",
-	"content",
-	"strict",
-]);
 const FIXED_CONTAINING_PROPERTIES = [
 	"transform",
 	"translate",
@@ -2399,25 +2396,46 @@ const FIXED_CONTAINING_WILL_CHANGE = new Set([
 	"contain",
 ]);
 
-function hasContainment(element: Element, kinds: Set<string>): boolean {
-	const contain = getComputedValue(element, "contain");
-	if (contain === "none") {
-		return false;
-	}
+// What makes a box contain its fixed descendants. Every ancestor of a fixed
+// box is asked, each time its position is read.
+interface Containment {
+	// By layout or paint containment, which some displays don't have.
+	contain: boolean;
+	paint: boolean;
+	// By a transform, a perspective, a filter or a will-change.
+	effect: boolean;
+}
+
+const CONTAINMENT: StyleGroup<Containment> = {
+	name: "containment",
+	read: (element) => {
+		const keywords = CSSValues.splitComponents(
+			getComputedValue(element, "contain"),
+		);
+		const paint = keywords.some((keyword) => PAINT_CONTAINMENT.has(keyword));
+		return {
+			contain: paint || keywords.includes("layout"),
+			paint,
+			effect:
+				FIXED_CONTAINING_PROPERTIES.some((property) => {
+					const value = getComputedValue(element, property);
+					return value !== "" && value !== "none";
+				}) ||
+				CSSValues.splitCommaList(getComputedValue(element, "will-change"))
+					.some((name) =>
+						FIXED_CONTAINING_WILL_CHANGE.has(toASCIILowercase(name))),
+		};
+	},
+};
+
+// Whether the element's box is one that containment applies to.
+function isContainable(element: Element): boolean {
 	const display = getComputedValue(element, "display");
-	if (BOXLESS_DISPLAYS.has(display) || UNCONTAINED_DISPLAYS.has(display)) {
-		return false;
-	}
-	for (const keyword of CSSValues.splitComponents(contain)) {
-		if (kinds.has(keyword)) {
-			return true;
-		}
-	}
-	return false;
+	return !BOXLESS_DISPLAYS.has(display) && !UNCONTAINED_DISPLAYS.has(display);
 }
 
 export function hasLayoutOrPaintContainment(element: Element): boolean {
-	return hasContainment(element, LAYOUT_OR_PAINT_CONTAINMENT);
+	return getStyleGroup(element, CONTAINMENT).contain && isContainable(element);
 }
 
 // An unset longhand takes the shorthand's value.
@@ -2460,13 +2478,13 @@ export function getViewportOverflow(
 
 // Whether this is the root or one of its children. Their used overflow
 // depends on the root's and body's styles as well as their own.
-export function mayGiveViewportOverflow(element: Element): boolean {
+function mayGiveViewportOverflow(element: Element): boolean {
 	const parent = getParentNode(element as DOMElement);
 	return parent !== null &&
 		(isDocumentElement(element) || isDocumentElement(parent));
 }
 
-export function givesViewportOverflow(element: Element): boolean {
+function givesViewportOverflow(element: Element): boolean {
 	return (
 		mayGiveViewportOverflow(element) &&
 		getViewportOverflowElement(getOwnerDocument(element)!) === element
@@ -2480,7 +2498,8 @@ export function getUsedOverflow(element: Element, axis: "x" | "y"): string {
 	const own = getOwnOverflow(element, axis);
 	const overflow =
 		own === "visible" &&
-		hasContainment(element, PAINT_CONTAINMENT)
+		getStyleGroup(element, CONTAINMENT).paint &&
+		isContainable(element)
 			? "clip"
 			: own;
 	return overflow === "visible" ||
@@ -2490,31 +2509,6 @@ export function getUsedOverflow(element: Element, axis: "x" | "y"): string {
 		? "visible"
 		: overflow;
 }
-
-// What makes a box contain its fixed descendants. Every ancestor of a fixed
-// box is asked, each time its position is read.
-interface Containment {
-	// By layout or paint containment, which some displays don't have.
-	contain: boolean;
-	// By a transform, a perspective, a filter or a will-change.
-	effect: boolean;
-}
-
-const CONTAINMENT: StyleGroup<Containment> = {
-	name: "containment",
-	read: (element) => ({
-		contain: CSSValues.splitComponents(getComputedValue(element, "contain"))
-			.some((keyword) => LAYOUT_OR_PAINT_CONTAINMENT.has(keyword)),
-		effect:
-			FIXED_CONTAINING_PROPERTIES.some((property) => {
-				const value = getComputedValue(element, property);
-				return value !== "" && value !== "none";
-			}) ||
-			CSSValues.splitCommaList(getComputedValue(element, "will-change"))
-				.some((name) =>
-					FIXED_CONTAINING_WILL_CHANGE.has(toASCIILowercase(name))),
-	}),
-};
 
 // Whether a box is the containing block for all positioned descendants,
 // including fixed ones, even if it isn't positioned itself. Layout or paint
@@ -2766,12 +2760,15 @@ class ResolvedValues {
 	declare under: PassedToken | ResolvedValues | null;
 	// What an element with these values passes down. Null until it is asked for.
 	declare passed: PassedToken | null;
+	// The properties that don't inherit but that a child has used `inherit` for.
+	declare taken: Set<string> | null;
 
 	constructor() {
 		this.common = NO_BITS.slice();
 		this.others = null;
 		this.custom = null;
 		this.passed = null;
+		this.taken = null;
 		this.size = 0;
 		this.groups = null;
 		this.key = null;
@@ -3070,13 +3067,19 @@ function inheritsReset(
 	return blockInheritsReset(inline);
 }
 
+// Whether a declared value is `inherit`, or can come to it through a fallback.
+function usesInherit(value: string): boolean {
+	return value === "inherit" ||
+		(CSSValues.holdsVariables(value) && CSSValues.mentions(value, "inherit"));
+}
+
 function blockInheritsReset(
 	block: {readonly declarations: Readonly<Record<string, string>>},
 ): boolean {
 	let inherits = resetInheritors.get(block);
 	if (inherits === undefined) {
 		inherits = Object.entries(block.declarations).some(([name, value]) =>
-			value.trim() === "inherit" && !CSSValues.isInheritedProperty(name));
+			usesInherit(value) && !CSSValues.isInheritedProperty(name));
 		resetInheritors.set(block, inherits);
 	}
 	return inherits;
@@ -3377,6 +3380,82 @@ interface UnsettledStyle {
 	boxes: boolean;
 }
 
+// What getComputedStyle returns for a property, of an element or of a
+// pseudo-element.
+function readAuthorValue(
+	declaration: StyleDeclaration,
+	property: string,
+): string {
+	// A legacy alias reads the property it maps to.
+	property = CSSValues.normalizePropertyName(property);
+	if (!CSSValues.isSupportedProperty(property)) {
+		return "";
+	}
+	// An author's read must describe the current DOM, so it flushes. The
+	// engine reads through getComputedValue, which doesn't flush, because
+	// layout resolves styles and a flush would re-enter it.
+	const slots: Slots<StyleDeclaration> = _(declaration);
+	const live = getLiveStyle(slots);
+	if (live !== null) {
+		return live.getPropertyValue(property);
+	}
+	const {cascade, element} = slots;
+	const ofElement = slots.pseudoElement === "";
+	const read = (name: string): string =>
+		declaration instanceof PseudoStyleDeclaration
+			? declaration.nodeValue(name)
+			: slots.computedValue(name);
+	// A flow-relative longhand resolves as the physical longhand it maps to.
+	property = toPhysicalProperty(slots, property);
+	if (cascade && USED_VALUE_PROPERTIES.has(property)) {
+		return slots.usedValue(property, read(property));
+	}
+	if (cascade && MIN_SIZE_PROPERTIES.has(property)) {
+		return getResolvedMinSize(slots, read(property));
+	}
+	if (cascade && ofElement && USED_TRACK_PROPERTIES.has(property)) {
+		const tracks = usedGridTracks(
+			cascade,
+			element,
+			property === "grid-template-rows",
+		);
+		if (tracks) {
+			return tracks.length > 0
+				? tracks.map(CSSValues.getUsedLength).join(" ")
+				: "none";
+		}
+	}
+	const longhands = CSSValues.getLonghands(property);
+	if (longhands) {
+		return CSSValues.resolveShorthand(property, longhands, (longhand) =>
+			declaration.getPropertyValue(longhand),
+		);
+	}
+	let computed = read(property);
+	if (import.meta.litest) {
+		if (cascade && ofElement) {
+			checkReadFromScratch(cascade, element, property, computed);
+		}
+	}
+	if (AUTO_COLOR_PROPERTIES.has(property) && computed === "auto") {
+		computed = read("color");
+	}
+	// A system color computes to its keyword, but reads back as the actual
+	// color.
+	if (cascade && CSSValues.isColorProperty(property)) {
+		if (CSSValues.isFieldColor(computed)) {
+			const shade = getFieldBackground(element, false);
+			return `rgb(${(shade >> 16) & 0xff}, ${(shade >> 8) & 0xff}, ${shade & 0xff})`;
+		}
+		return CSSValues.resolveSystemColor(
+			computed,
+			getColorScheme(element.ownerDocument),
+			getTerminalBackground(element.ownerDocument),
+		) ?? computed;
+	}
+	return toAuthorValue(computed);
+}
+
 interface ComputedStyleDeclaration {
 	readonly [internals]: ComputedStyleDeclarationSlots;
 }
@@ -3401,68 +3480,7 @@ class ComputedStyleDeclaration extends CSSStyleProperties {
 	// Values are resolved lazily, because most elements are only read for a few
 	// properties. The composition walker reads only `display`.
 	override getPropertyValue(property: string): string {
-		// A legacy alias reads the property it maps to.
-		property = CSSValues.normalizePropertyName(property);
-		if (!CSSValues.isSupportedProperty(property)) {
-			return "";
-		}
-		// An author's read must describe the current DOM, so it flushes. The
-		// engine reads through getComputedValue, which doesn't flush, because
-		// layout resolves styles and a flush would re-enter it.
-		const slots = _(this);
-		const live = getLiveStyle(slots);
-		if (live !== null) {
-			return live.getPropertyValue(property);
-		}
-		// A flow-relative longhand resolves as the physical longhand it maps to.
-		property = toPhysicalProperty(slots, property);
-		if (slots.cascade && USED_VALUE_PROPERTIES.has(property)) {
-			return slots.usedValue(property);
-		}
-		if (slots.cascade && MIN_SIZE_PROPERTIES.has(property)) {
-			return getResolvedMinSize(slots, slots.computedValue(property));
-		}
-		if (slots.cascade && USED_TRACK_PROPERTIES.has(property)) {
-			const tracks = usedGridTracks(
-				slots.cascade,
-				slots.element,
-				property === "grid-template-rows",
-			);
-			if (tracks) {
-				return tracks.length > 0
-					? tracks.map(CSSValues.getUsedLength).join(" ")
-					: "none";
-			}
-		}
-		const longhands = CSSValues.getLonghands(property);
-		if (longhands) {
-			return CSSValues.resolveShorthand(property, longhands, (longhand) =>
-				this.getPropertyValue(longhand),
-			);
-		}
-		let computed = slots.computedValue(property);
-		if (import.meta.litest) {
-			if (slots.cascade) {
-				checkReadFromScratch(slots.cascade, slots.element, property, computed);
-			}
-		}
-		if (AUTO_COLOR_PROPERTIES.has(property) && computed === "auto") {
-			computed = slots.computedValue("color");
-		}
-		// A system color computes to its keyword, but reads back as the actual
-		// color.
-		if (slots.cascade && CSSValues.isColorProperty(property)) {
-			if (CSSValues.isFieldColor(computed)) {
-				const shade = getFieldBackground(slots.element, false);
-				return `rgb(${(shade >> 16) & 0xff}, ${(shade >> 8) & 0xff}, ${shade & 0xff})`;
-			}
-			return CSSValues.resolveSystemColor(
-				computed,
-				getColorScheme(slots.element.ownerDocument),
-				getTerminalBackground(slots.element.ownerDocument),
-			) ?? computed;
-		}
-		return toAuthorValue(computed);
+		return readAuthorValue(this, property);
 	}
 
 	override setProperty(): void {
@@ -3649,20 +3667,11 @@ function clearOwnValues(slots: Slots<StyleDeclaration>): void {
 function getDeclaredCustomNames(
 	slots: Slots<ComputedStyleDeclaration>,
 ): string[] {
-	const names: string[] = [];
-	for (const rule of slots.cssRules) {
-		for (const name of Object.keys(rule.block.declarations)) {
-			if (name.startsWith("--") && !names.includes(name)) {
-				names.push(name);
-			}
-		}
-	}
-	for (const name of Object.keys(getInlineDeclarations(slots).declarations)) {
-		if (name.startsWith("--") && !names.includes(name)) {
-			names.push(name);
-		}
-	}
-	return names;
+	const declared = getDeclaredCustom(
+		slots.cssRules,
+		getInlineDeclarations(slots),
+	);
+	return declared === null ? [] : Object.keys(declared);
 }
 
 // A pseudo-element's style resolves as an element's does, except that it has
@@ -3746,11 +3755,29 @@ function getPropertyLengthContext(
 			: declarationSlots.computedValue("font-size"),
 		initial,
 	);
-	const root = getRootFontSize(declarationSlots, own);
-	const cascade = declarationSlots.cascade;
+	return createLengthContext(
+		declarationSlots.element,
+		declarationSlots.cascade,
+		font,
+		getRootFontSize(declarationSlots, own),
+		isVerticalLength(declarationSlots, property),
+		// A percentage is font-relative on only two properties: `font-size` uses
+		// the parent's font size, and `line-height` uses the element's own. On
+		// other properties it stays a percentage until used.
+		CSSValues.isFontRelativePercentage(property) ? font / 100 : null,
+	);
+}
+
+function createLengthContext(
+	element: Element,
+	cascade: Cascade | null,
+	font: number,
+	root: number,
+	vertical: boolean,
+	percent: number | null,
+): LengthContext {
 	const block = cascade ? cascade.layout.initialContainingBlock : null;
-	const cell = getCellSize(declarationSlots.element);
-	const vertical = isVerticalLength(declarationSlots, property);
+	const cell = getCellSize(element);
 	return {
 		font,
 		root,
@@ -3763,10 +3790,7 @@ function getPropertyLengthContext(
 		viewportWidth: block ? block.width * cell.width : 0,
 		viewportHeight: block ? block.height * cell.height : 0,
 		readsViewport: cascade?.noteViewportRead,
-		// A percentage is font-relative on only two properties: `font-size` uses
-		// the parent's font size, and `line-height` uses the element's own. On
-		// other properties it stays a percentage until used.
-		percent: CSSValues.isFontRelativePercentage(property) ? font / 100 : null,
+		percent,
 	};
 }
 
@@ -3795,7 +3819,7 @@ export function resolveLength(
  * Resolves every length in the text to CSS pixels, leaving percentages as
  * they are.
  */
-export function resolveLengths(
+function resolveLengths(
 	element: Element,
 	text: string,
 	vertical: boolean,
@@ -3821,30 +3845,19 @@ export function getLengthContext(
 	element: Element,
 	vertical: boolean,
 ): LengthContext {
-	const document = element.ownerDocument;
-	const cascade = document ? documentCascades.get(document) : undefined;
-	const block = cascade ? cascade.layout.initialContainingBlock : null;
-	const cell = getCellSize(element);
-	const root = document?.documentElement;
-	const font = CSSValues.getFontSize(
-		getComputedValue(element, "font-size"),
-		cell.height,
-	);
-	return {
-		font,
-		root: CSSValues.getFontSize(
+	const initial = getCellSize(element).height;
+	const root = element.ownerDocument?.documentElement;
+	return createLengthContext(
+		element,
+		getTreeCascade(element) ?? null,
+		CSSValues.getFontSize(getComputedValue(element, "font-size"), initial),
+		CSSValues.getFontSize(
 			root ? getComputedValue(root, "font-size") : "",
-			cell.height,
+			initial,
 		),
-		cellWidth: cell.width,
-		cellAlong: vertical ? cell.height : cell.width,
 		vertical,
-		line: cell.height,
-		viewportWidth: block ? block.width * cell.width : 0,
-		viewportHeight: block ? block.height * cell.height : 0,
-		readsViewport: cascade?.noteViewportRead,
-		percent: null,
-	};
+		null,
+	);
 }
 
 function getRootFontSize(
@@ -3954,21 +3967,19 @@ function measureUsedValue(
 	// containing block's width.
 	const percentage = CSSValues.parsePercentage(computed);
 	if (percentage !== null) {
-		const basis = getContainingWidth(declaration);
-		if (basis === null) {
+		// A sticky box moves within its scrollport, and is sized by its parent.
+		const position = declaration.getPropertyValue("position");
+		const block = getContainingBlockBox(
+			declaration,
+			position === "sticky" ? "static" : position,
+		);
+		if (block === null) {
 			return computed;
 		}
-		return CSSValues.getUsedLength((percentage / 100) * basis);
+		return CSSValues.getUsedLength((percentage / 100) * block.width);
 	}
 	return computed || "0px";
 }
-
-const OPPOSITE_INSET: Record<string, string> = {
-	top: "bottom",
-	bottom: "top",
-	left: "right",
-	right: "left",
-};
 
 // Returns a declared inset's length. `auto` has to be measured from where the
 // box ended up.
@@ -3994,7 +4005,7 @@ function getUsedInset(
 		return computed;
 	}
 
-	const opposite = OPPOSITE_INSET[property];
+	const opposite = OPPOSITE_EDGE[property as Edge];
 	const other = CSSValues.getInsetLength(
 		_(declaration).computedValue(opposite),
 		basis,
@@ -4098,7 +4109,11 @@ function getUsedBoxRect(
 		return null;
 	}
 	const edge = (name: string): number =>
-		CSSValues.parsePixels(getComputedValue(element, name)) ?? 0;
+		toDrawnEdge(
+			element,
+			name,
+			CSSValues.parsePixels(getComputedValue(element, name)) ?? 0,
+		);
 	let top = edge("border-top-width");
 	let left = edge("border-left-width");
 	let bottom = edge("border-bottom-width");
@@ -4137,7 +4152,7 @@ const ITEM_DISPLAYS = new Set(["flex", "grid", "inline-flex", "inline-grid"]);
 // `auto` is an automatic minimum that only flex and grid items and boxes with
 // an aspect ratio have. Elsewhere it resolves to 0px.
 function getResolvedMinSize(
-	declarationSlots: Slots<ComputedStyleDeclaration>,
+	declarationSlots: Slots<StyleDeclaration>,
 	computed: string,
 ): string {
 	if (computed !== "auto") {
@@ -4153,10 +4168,11 @@ function getResolvedMinSize(
 			return "0px";
 		}
 	}
-	if (declarationSlots.computedValue("aspect-ratio") !== "auto") {
+	const ratio = declarationSlots.computedValue("aspect-ratio");
+	if (ratio !== "" && ratio !== "auto") {
 		return "auto";
 	}
-	const parent = flatParentElement(declarationSlots.element);
+	const parent = getStyleParent(declarationSlots);
 	const display = parent ? getComputedValue(parent, "display") : "";
 	return ITEM_DISPLAYS.has(display) ? "auto" : "0px";
 }
@@ -4209,49 +4225,20 @@ function getAutoMargin(
 	rect: DOMRect,
 ): number {
 	const parent = flatParentElement(_(declaration).element);
-	const parentRect = parent
-		? getUsedRect(_(declaration).cascade!, parent)
-		: null;
-	if (!parent || !parentRect) {
+	const block = parent && getUsedBoxRect(declaration, parent, true);
+	if (!block) {
 		return 0;
 	}
-	const edge = (name: string): number =>
-		toDrawnEdge(
-			parent,
-			name,
-			CSSValues.parsePixels(getComputedValue(parent, name)) ?? 0,
-		);
-	const left = parentRect.x + edge("border-left-width") + edge("padding-left");
-	const top = parentRect.y + edge("border-top-width") + edge("padding-top");
-	const right =
-		parentRect.x +
-		parentRect.width -
-		edge("border-right-width") -
-		edge("padding-right");
-	const bottom =
-		parentRect.y +
-		parentRect.height -
-		edge("border-bottom-width") -
-		edge("padding-bottom");
 	switch (property) {
 		case "margin-left":
-			return Math.max(0, rect.x - left);
+			return Math.max(0, rect.x - block.x);
 		case "margin-top":
-			return Math.max(0, rect.y - top);
+			return Math.max(0, rect.y - block.y);
 		case "margin-right":
-			return Math.max(0, right - (rect.x + rect.width));
+			return Math.max(0, block.x + block.width - (rect.x + rect.width));
 		default:
-			return Math.max(0, bottom - (rect.y + rect.height));
+			return Math.max(0, block.y + block.height - (rect.y + rect.height));
 	}
-}
-
-function getContainingWidth(declaration: MeasuredDeclaration): number | null {
-	const parent = flatParentElement(_(declaration).element);
-	if (!parent) {
-		return null;
-	}
-	const rect = getUsedRect(_(declaration).cascade!, parent);
-	return rect ? rect.width : null;
 }
 
 // Parsed blocks by `style` attribute text. Elements with the same text share
@@ -4294,6 +4281,17 @@ function getInlineDeclarations(
 		}
 	}
 	return block;
+}
+
+// Notes that the element uses `inherit` for a value its parent doesn't pass
+// down. A pseudo-element's style is dropped with its host's.
+function noteTaken(slots: Slots<StyleDeclaration>, property: string): void {
+	const {cascade} = slots;
+	const parent = slots.pseudoElement === "" ? getStyleParent(slots) : null;
+	if (cascade !== null && parent && !CSSValues.isInheritedProperty(property)) {
+		(computedSlotsFor(cascade, parent).resolved.taken ??= new Set())
+			.add(property);
+	}
 }
 
 function resolveFromParent(
@@ -4432,8 +4430,7 @@ export function getDeclaredDisplay(element: Element): string {
 		return readDeclaredDisplay(ready);
 	}
 	const host = getPseudoHost(element);
-	const document = getOwnerDocument(host ?? element);
-	const cascade = document ? documentCascades.get(document) : undefined;
+	const cascade = getTreeCascade(host ?? element);
 	if (cascade === undefined) {
 		return getComputedValue(element, "display");
 	}
@@ -4466,7 +4463,7 @@ function getUnblockifiedDisplay(
 			slots.pseudoElement === "" &&
 			isReplacedElement(slots.element)
 		? "none"
-		: cascaded || getInitialStyle(null, "display");
+		: cascaded || getInitialValueFor(null, "display");
 }
 
 // css-display-3 §2.7: the root element, absolutely positioned and floated
@@ -4569,14 +4566,13 @@ function resolveCascadedValue(
 ): string {
 	const raw = resolvePropertyValueRaw(declarationSlots, property);
 	const pending = raw ? CSSValues.readPendingValue(raw) : null;
-	if (pending !== null) {
-		return resolvePendingValue(declarationSlots, property, pending);
-	}
 	// A custom property keeps its tokens as written. When they are substituted
 	// into another property, they are serialized again by that property's
 	// grammar.
-	let value = raw;
-	if (CSSValues.holdsVariables(raw)) {
+	let value = pending === null
+		? raw
+		: resolvePendingValue(declarationSlots, property, pending);
+	if (pending === null && CSSValues.holdsVariables(raw)) {
 		if (property.startsWith("--")) {
 			value = substituteCustomProperty(declarationSlots, property, raw);
 		} else {
@@ -4588,6 +4584,15 @@ function resolveCascadedValue(
 				value = "";
 			}
 		}
+	}
+	// A value that is invalid once its variables are substituted is as `unset`.
+	if (
+		value !== raw &&
+		(value === ""
+			? !property.startsWith("--")
+			: CSSValues.isCSSWideKeyword(value))
+	) {
+		value = getDefaultValue(declarationSlots, property, value);
 	}
 	// `currentcolor` resolves to the element's own color, alone or inside a
 	// color-mix(). On `color` itself it is the parent's color.
@@ -4788,9 +4793,7 @@ function trimDeclared(value: string): string {
 // Returns the defaults an element gets from its state, such as a select's
 // width. They take precedence over inherited values.
 function getElementDefault(element: Element, property: string): string | null {
-	const isList =
-		getNamespace(element) === HTML_NAMESPACE &&
-		(getLocalName(element) === "ul" || getLocalName(element) === "ol");
+	const isList = isListElement(element);
 
 	// A list's marker gutter depends on its widest marker, so it is computed
 	// here instead of being set in the UA sheet.
@@ -4922,22 +4925,30 @@ function resolvePropertyValueRaw(
 		importantRuleValue ||
 		inlineValue ||
 		ruleValue;
-	// A CSS-wide keyword that wins the cascade is resolved here. `inherit`
-	// takes the parent's value even if the property doesn't inherit, and
-	// `initial` takes the initial value. The others fall through to the
-	// defaults below, as if nothing were declared.
+	return declared !== "" && !CSSValues.isCSSWideKeyword(declared)
+		? declared
+		: getDefaultValue(declarationSlots, property, declared);
+}
+
+// Returns the value of a property that is declared as a CSS-wide keyword, or
+// not at all if `declared` is empty. `inherit` takes the parent's value even
+// if the property doesn't inherit, and `initial` takes the initial value. The
+// other keywords are as if nothing were declared.
+function getDefaultValue(
+	declarationSlots: Slots<StyleDeclaration>,
+	property: string,
+	declared: string,
+): string {
 	if (declared === "inherit") {
+		noteTaken(declarationSlots, property);
 		return resolveFromParent(declarationSlots, property) ||
 			getInitialValueFor(declarationSlots.element, property);
 	}
 	if (declared === "initial") {
 		return getInitialValueFor(declarationSlots.element, property);
 	}
-	if (declared !== "" && !CSSValues.isCSSWideKeyword(declared)) {
-		return declared;
-	}
 
-	// 3. The UA's per-element defaults that depend on state.
+	// The UA's per-element defaults that depend on state.
 	if (declarationSlots.pseudoElement === "") {
 		const value = getElementDefault(declarationSlots.element, property);
 		if (value !== null) {
@@ -4945,7 +4956,7 @@ function resolvePropertyValueRaw(
 		}
 	}
 
-	// 4. The inherited value: the flat-tree parent's computed value, which
+	// The inherited value: the flat-tree parent's computed value, which
 	// already includes what the parent inherited. Custom properties always
 	// inherit. Inheritance goes from a shadow host to its shadow tree, and
 	// reaches slotted content through its slot, as in a browser.
@@ -4963,7 +4974,7 @@ function resolvePropertyValueRaw(
 		}
 	}
 
-	// 5. The property's initial value. A pseudo-element's readers ask for that
+	// The property's initial value. A pseudo-element's readers ask for that
 	// themselves, since an empty value tells them no rule matched.
 	return declarationSlots.pseudoElement !== ""
 		? ""
@@ -5067,7 +5078,7 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 		}
 		const initial = CSSValues.getComputedValueEntry(
 			property,
-			getInitialStyle(null, property),
+			getInitialValueFor(null, property),
 		);
 		return toASCIILowercase(initial) === "currentcolor"
 			? this.nodeValue("color")
@@ -5075,16 +5086,7 @@ class PseudoStyleDeclaration extends CSSStyleProperties {
 	}
 
 	override getPropertyValue(property: string): string {
-		const slots = _(this);
-		const live = getLiveStyle(slots);
-		if (live !== null) {
-			return live.getPropertyValue(property);
-		}
-		const computed = this.nodeValue(property);
-		if (USED_VALUE_PROPERTIES.has(property)) {
-			return slots.usedValue(property, computed);
-		}
-		return computed;
+		return readAuthorValue(this, property);
 	}
 
 	override setProperty(): void {
@@ -5263,26 +5265,6 @@ class EmptyStyleDeclaration extends CSSStyleProperties {
 	}
 }
 
-for (const property of CSS_PROPERTIES) {
-	const camelCase = CSSValues.camelCaseProperty(property);
-	for (const name of new Set([property, camelCase])) {
-		for (const prototype of [
-			ComputedStyleDeclaration.prototype,
-			PseudoStyleDeclaration.prototype,
-		] as object[]) {
-			if (name in prototype) {
-				continue;
-			}
-			Object.defineProperty(prototype, name, {
-				get(this: ComputedStyleDeclaration | PseudoStyleDeclaration) {
-					return this.getPropertyValue(property);
-				},
-				configurable: true,
-			});
-		}
-	}
-}
-
 interface BorderSides {
 	top?: LineStyle["style"];
 	right?: LineStyle["style"];
@@ -5315,20 +5297,10 @@ function getBorderSide(
 	side: "top" | "right" | "bottom" | "left",
 	cells: Record<"top" | "right" | "bottom" | "left", number>,
 ): LineStyle["style"] | undefined {
-	const width =
-		getComputedValue(element, `border-${side}-width`) ||
-		getComputedValue(element, "border-width");
-	const style =
-		getComputedValue(element, `border-${side}-style`) ||
-		getComputedValue(element, "border-style");
-	const parsed = CSSValues.parseBorderWidthValue(width);
-	const widthValue = typeof parsed === "number" ? parsed : NaN;
-	if (isNaN(widthValue) || widthValue <= 0 || !style || style === "none") {
-		return undefined;
-	}
 	if (cells[side] === 0) {
 		return undefined;
 	}
+	const style = getComputedValue(element, `border-${side}-style`);
 	// An unknown style keyword draws as solid.
 	return LINE_KEYWORDS.has(style) ? (style as LineStyle["style"]) : "solid";
 }
@@ -5475,8 +5447,8 @@ export class ParsedCSSRule {
 	// The position in its sheet of the rule this came from.
 	declare order?: number;
 
-	// The names of every enclosing @layer, joined with dots. Null for a rule in
-	// no layer.
+	// The path of the @layer around the rule, as in Cascade.layerPaths. Null for
+	// a rule in no layer.
 	declare layer: string | null;
 
 	// The layer's position in declaration order. Unlayered rules rank last, so
@@ -5658,7 +5630,7 @@ function couldBeSubject(
 ): boolean {
 	if (
 		subjects.any ||
-		hasSiblingKey(subjects.keys, element) ||
+		hasKey(subjects.keys, element) ||
 		(subjects.slotted &&
 			getSlotOf(element as unknown as DOMElement) !== null) ||
 		(hasAttributeByName(element, "part") &&
@@ -5746,24 +5718,17 @@ function isListElement(element: Element): boolean {
 }
 
 function isStyleElement(element: Element): boolean {
-	return (
-		getHTMLLocalName(element) === "style" ||
-		(getHTMLLocalName(element) === "link" &&
-			getAttributeValue(element, "rel") === "stylesheet")
-	);
+	return getHTMLLocalName(element) === "style";
 }
 
-// Whether an <li> is among the element's descendants.
-function holdsListItem(element: Element): boolean {
-	const root = element as unknown as DOMNode;
+// Whether an HTML element of this name is among the node's descendants.
+function holdsElement(top: DOMNode, name: string): boolean {
 	for (
-		let next = nextInTree(root, root);
-		next !== null;
-		next = nextInTree(next, root)
+		let next = nextInTree(top, top); next !== null; next = nextInTree(next, top)
 	) {
 		if (
 			getNodeType(next) === ELEMENT_NODE &&
-			getHTMLLocalName(next as unknown as Element) === "li"
+			getHTMLLocalName(next as unknown as Element) === name
 		) {
 			return true;
 		}
@@ -5789,7 +5754,7 @@ function mutationChangesListItems(mutation: MutationRecord): boolean {
 			}
 			if (
 				getHTMLLocalName(node as Element) === "li" ||
-				holdsListItem(node as Element)
+				holdsElement(node as unknown as DOMNode, "li")
 			) {
 				return true;
 			}
@@ -6131,7 +6096,7 @@ export class Cascade {
 	// they were computed from, and whether any counting has been done.
 	counterSets: WeakMap<Element, CounterStart>;
 	counterEnds: WeakMap<Element, CounterEnd>;
-	counterKeys: WeakMap<Element, string>;
+	counterKeys: WeakMap<Element, CounterKey>;
 	countersCounted: boolean;
 	// Elements restyled since the counts were made. Their inputs are compared
 	// with counterKeys before the counts are read again.
@@ -6257,9 +6222,10 @@ export class Cascade {
 	viewportRead: boolean;
 	noteViewportRead: () => void;
 
-	// Every cascade layer, in the order it was first declared. A nested layer's
-	// path is joined with dots, like the name in `@layer a.b`.
-	layerPaths: string[];
+	// Every cascade layer's path, in the order it was first declared, with the
+	// path of the layer it is in. A path is the names from the outermost in,
+	// joined by a NUL, which no name has.
+	layerPaths: Map<string, string>;
 	anonymousLayers: number;
 
 	// The rank of an unlayered rule, which comes after every layer.
@@ -6363,7 +6329,7 @@ export class Cascade {
 		this.noteViewportRead = () => {
 			this.viewportRead = true;
 		};
-		this.layerPaths = [];
+		this.layerPaths = new Map();
 		this.anonymousLayers = 0;
 		this.unlayeredRank = 0;
 		this.transitionsExist = false;
@@ -6511,7 +6477,6 @@ export class Cascade {
 		// Every flat-tree ancestor can depend on focus (:focus-within,
 		// :host(:focus)), so the whole chain goes stale together.
 		const changed = new Set<Element>();
-		let traced: TracedChange[] | null = null;
 		for (const element of elements) {
 			for (
 				let node: Element | null = element; node; node = flatParentElement(node)
@@ -6540,7 +6505,7 @@ export class Cascade {
 		});
 		if (import.meta.litest) {
 			if (this.trace !== null) {
-				traced = getTracedStateChanges(this.trace, changed, FOCUS_STATES);
+				const traced = getTracedStateChanges(this.trace, changed, FOCUS_STATES);
 				for (const change of traced) {
 					// The focus had already moved when the cascade was notified.
 					change.at = Infinity;
@@ -6551,11 +6516,7 @@ export class Cascade {
 						change.reads = new Set([":focus-within"]);
 					}
 				}
-			}
-		}
-		if (import.meta.litest) {
-			if (traced !== null) {
-				this.trace!.unchecked.push(...traced);
+				this.trace.unchecked.push(...traced);
 			}
 		}
 	}
@@ -7072,16 +7033,14 @@ function noteStyleText(batch: MutationBatch, style: Element): void {
 // Notes that a sheet joined a tree. `style` is null if the sheet's tree isn't
 // known to be a shadow tree. A <style> whose text changed while it was out of
 // the document has no record of that, so it is parsed again here.
-function noteSheetMoved(batch: MutationBatch, style: Element | null): void {
-	if (style !== null && getHTMLLocalName(style) === "style") {
-		const parsed = _(getSheet(style)).text;
-		if (parsed !== null && parsed !== (style.textContent ?? "")) {
-			noteStyleText(batch, style);
-			return;
-		}
+function noteSheetMoved(batch: MutationBatch, style: Element): void {
+	const parsed = _(getSheet(style)).text;
+	if (parsed !== null && parsed !== (style.textContent ?? "")) {
+		noteStyleText(batch, style);
+		return;
 	}
-	const root = style?.getRootNode();
-	if (root !== undefined && isShadowRoot(root)) {
+	const root = style.getRootNode();
+	if (isShadowRoot(root)) {
 		batch.rootsToSync.add(root);
 	} else {
 		batch.sheetsMoved = true;
@@ -7234,25 +7193,41 @@ function changesHasAnswer(
 	if (name !== "class") {
 		return false;
 	}
-	const before = getValueTokens(mutation.oldValue ?? "");
-	const after = getClassTokens(mutation.target as Element);
+	return getChangedClasses(mutation.target as Element, mutation.oldValue)
+		.some((token) =>
+			isNamedInHas(cascade, named, toASCIILowercase(token), "hasClasses"));
+}
+
+const NO_CLASSES: readonly string[] = [];
+
+// The classes the element has gained or lost since its class attribute held
+// `oldValue`.
+function getChangedClasses(
+	element: Element,
+	oldValue: string | null,
+): string[] {
+	return getChangedTokens(
+		getValueTokens(oldValue ?? ""),
+		getClassTokens(element),
+	);
+}
+
+function getChangedTokens(
+	before: ReadonlySet<string>,
+	after: ReadonlySet<string>,
+): string[] {
+	const changed: string[] = [];
 	for (const token of before) {
-		if (
-			!after.has(token) &&
-			isNamedInHas(cascade, named, toASCIILowercase(token), "hasClasses")
-		) {
-			return true;
+		if (!after.has(token)) {
+			changed.push(token);
 		}
 	}
 	for (const token of after) {
-		if (
-			!before.has(token) &&
-			isNamedInHas(cascade, named, toASCIILowercase(token), "hasClasses")
-		) {
-			return true;
+		if (!before.has(token)) {
+			changed.push(token);
 		}
 	}
-	return false;
+	return changed;
 }
 
 interface HasAnchorWalk {
@@ -7474,22 +7449,6 @@ function restyleSlotted(cascade: Cascade, element: Element): void {
 	}
 }
 
-function holdsSlot(node: DOMNode): boolean {
-	for (
-		let next: DOMNode | null = node;
-		next !== null;
-		next = nextInTree(next, node)
-	) {
-		if (
-			getNodeType(next) === ELEMENT_NODE &&
-			getHTMLLocalName(next as unknown as Element) === "slot"
-		) {
-			return true;
-		}
-	}
-	return false;
-}
-
 function noteSlotsMoved(
 	cascade: Cascade,
 	batch: MutationBatch,
@@ -7507,7 +7466,10 @@ function noteSlotsMoved(
 	}
 	for (const nodes of [getAddedNodes(mutation), getRemovedNodes(mutation)]) {
 		for (const node of nodes) {
-			if (holdsSlot(node as unknown as DOMNode)) {
+			if (
+				isSlotElement(node as Element) ||
+				holdsElement(node as unknown as DOMNode, "slot")
+			) {
 				batch.slotMoved = true;
 				return;
 			}
@@ -7651,10 +7613,7 @@ function handleChildListMutation(
 		if (getNodeType(node) === ELEMENT_NODE) {
 			const element = node as Element;
 			if (isStyleElement(element)) {
-				noteSheetMoved(
-					batch,
-					getHTMLLocalName(element) === "style" ? element : null,
-				);
+				noteSheetMoved(batch, element);
 				attachPseudoElementsToElement(cascade, element);
 			} else if (!cascade.unstyledArrivals?.has(element)) {
 				// A detached tree gets no pseudo-elements or registered shadow roots
@@ -7852,6 +7811,9 @@ function handleAttributeMutation(
 	// layout isn't notified. If the batch has already restyled this subtree and
 	// notified layout, nothing more needs checking.
 	const covered = isInvalidatedUnder(batch.invalidated, element, true);
+	const classes = mutation.attributeName === "class"
+		? getChangedClasses(element, mutation.oldValue)
+		: NO_CLASSES;
 	const declared = !covered && mutation.attributeName === "style"
 		? getChangedDeclarations(
 			mutation.oldValue ?? "",
@@ -7866,12 +7828,13 @@ function handleAttributeMutation(
 			mutation.attributeName!,
 			mutation.oldValue,
 			declared,
+			classes,
 		);
 	// Descendants restyle only if the sheets use the changed class in a way
 	// that reaches them. If no rule tests it outside its subject and none
 	// declares an inherited property, descendant styles don't change.
 	const subjects = !covered && mutation.attributeName === "class"
-		? classChangeSubjects(cascade, element, mutation.oldValue)
+		? classChangeSubjects(cascade, element, mutation.oldValue, classes)
 		: null;
 	if (covered) {
 		// Restyled with the subtree it is in.
@@ -7884,6 +7847,7 @@ function handleAttributeMutation(
 				element,
 				mutation.attributeName!,
 				mutation.oldValue,
+				classes,
 			),
 		);
 	} else if (subjects !== null) {
@@ -7924,6 +7888,7 @@ function handleAttributeMutation(
 			mutation.attributeName!,
 			mutation.oldValue,
 			declared,
+			classes,
 		)
 	) {
 		if (
@@ -7936,11 +7901,6 @@ function handleAttributeMutation(
 				element,
 				(batch.classWalks.get(element) ?? false) || notifyLayout,
 			);
-		} else if (
-			mutation.attributeName === "style" &&
-			attributeOnlyPasses(cascade, element, "style")
-		) {
-			restyleInherited(cascade, element, {notifyLayout});
 		} else if (attributeOnlyPasses(cascade, element, mutation.attributeName!)) {
 			restyleInherited(cascade, element, {notifyLayout});
 		} else {
@@ -7954,6 +7914,7 @@ function handleAttributeMutation(
 					element,
 					mutation.attributeName!,
 					mutation.oldValue,
+					classes,
 				),
 			);
 		}
@@ -7976,6 +7937,7 @@ function handleAttributeMutation(
 			element,
 			mutation.attributeName!,
 			mutation.oldValue,
+			classes,
 		)
 	) {
 		// :nth-last-child(n of S) counts the siblings after its element.
@@ -8230,7 +8192,9 @@ function settle(cascade: Cascade, element: Element): void {
 			cascade.unsettled.delete(element);
 			cascade.changedAway(element);
 		} else if (waiting.stale && !waiting.under) {
+			const before = cascade.computedStyleCache.get(element);
 			dropStyle(cascade, element, false);
+			restyleTakers(cascade, element, before, waiting.notifyLayout);
 		} else {
 			restyleInherited(cascade, element, {
 				notifyLayout: waiting.notifyLayout,
@@ -8353,19 +8317,12 @@ export function getMarkerContent(
 		return null;
 	}
 
-	const content = readPseudoDeclared(
+	return getPseudoContent(
 		cascade,
 		hostElement,
 		"::marker",
 		computePseudoElementStyle(cascade, hostElement, "::marker"),
-		"content",
 	);
-
-	if (!content || content === "none" || content === "normal") {
-		return getDefaultMarker(hostElement);
-	}
-
-	return evaluateContent(cascade, hostElement, "::marker", content);
 }
 
 // Releases the cascade's state when its document is torn down.
@@ -8694,26 +8651,10 @@ function couldAnchorHas(
 	element: Element,
 	above = false,
 ): boolean {
-	const tag = toASCIILowercase(getLocalName(element));
-	const id = getAttributeValue(element, "id");
 	return getReachingScopeRules(cascade, element).some((rules) => {
 		const anchors = above ? rules.hasAnchorsAbove : rules.hasAnchors;
-		if (anchors.size === 0) {
-			return false;
-		}
-		if (
-			anchors.has("*") ||
-			anchors.has(tag) ||
-			(id !== null && anchors.has(`#${id}`))
-		) {
-			return true;
-		}
-		for (const className of element.classList) {
-			if (anchors.has(`.${className}`)) {
-				return true;
-			}
-		}
-		return false;
+		return anchors.size > 0 &&
+			(anchors.has("*") || hasAnchorKey(element, anchors));
 	});
 }
 
@@ -9423,20 +9364,14 @@ function readsCounterNames(
 }
 
 // Adds the counter names that a key resets, steps or sets to `names`.
-function addCounterKeyNames(key: string | null, names: Set<string>): void {
-	if (key === null) {
-		return;
-	}
-	for (const [, pairs] of key.matchAll(/(?:reset|increment|set):([^;|]*)/g)) {
-		const tokens = pairs.split(" ");
-		for (let index = 0; index + 1 < tokens.length; index += 2) {
-			names.add(tokens[index]);
-		}
+function addCounterKeyNames(key: CounterKey | null, names: Set<string>): void {
+	for (const name of key?.names ?? []) {
+		names.add(name);
 	}
 }
 
-function isHiddenKey(key: string | null): boolean {
-	return key === "hidden" || key?.startsWith("hidden|") === true;
+function isHiddenKey(key: CounterKey | null): boolean {
+	return key?.hidden === true;
 }
 
 function noteStaleCounterNames(
@@ -9718,12 +9653,6 @@ function invalidateForState(
 		restyleInherited(cascade, element);
 	} else if (subjects === null) {
 		invalidateSubtree(cascade, element);
-		const shadowRoot = getShadowRoot(element);
-		if (shadowRoot) {
-			for (const descendant of shadowRoot.querySelectorAll("*")) {
-				markStale(cascade, descendant);
-			}
-		}
 	} else {
 		// The box of a fullscreen element comes from no rule.
 		if (
@@ -9973,6 +9902,7 @@ function classChangeSubjects(
 	cascade: Cascade,
 	element: Element,
 	oldValue: string | null,
+	classes: readonly string[],
 ): StateAnchor[] | null {
 	if (oldValue === null || cascade.summary.reachingAttributes.has("class")) {
 		return null;
@@ -9986,19 +9916,9 @@ function classChangeSubjects(
 			anchors.push(reach.subjects);
 		}
 	}
-	const before = getValueTokens(oldValue);
-	const after = getClassTokens(element);
-	for (const token of after) {
-		if (!before.has(token) && !addClassSubjects(cascade, token, anchors)) {
-			return null;
-		}
-	}
-	for (const token of before) {
-		if (!after.has(token) && !addClassSubjects(cascade, token, anchors)) {
-			return null;
-		}
-	}
-	return anchors;
+	return classes.every((token) => addClassSubjects(cascade, token, anchors))
+		? anchors
+		: null;
 }
 
 // Adds the subjects for an added or removed class. Returns false if they
@@ -10108,13 +10028,15 @@ function restyleHasStateAnchors(
 
 // Whether an attribute change can affect a descendant's style, either through
 // a rule that matches the descendant or through an inherited value.
-// `declared` is what a change to the style attribute declares differently.
+// `declared` is what a change to the style attribute declares differently,
+// and `classes` what a change to the class attribute added and removed.
 function attributeReachesDescendants(
 	cascade: Cascade,
 	element: Element,
 	name: string,
 	oldValue: string | null,
 	declared: readonly string[],
+	classes: readonly string[],
 ): boolean {
 	// What is in an editable element is editable, which :read-write tests.
 	if (isHintAttribute(element, name) || name === "contenteditable") {
@@ -10144,19 +10066,7 @@ function attributeReachesDescendants(
 			return hasAttributeByName(element, "class");
 		}
 		// Only the classes that came or went can have changed a match.
-		const before = getValueTokens(oldValue);
-		const after = getClassTokens(element);
-		for (const token of after) {
-			if (!before.has(token) && cascade.summary.reachingClasses.has(token)) {
-				return true;
-			}
-		}
-		for (const token of before) {
-			if (!after.has(token) && cascade.summary.reachingClasses.has(token)) {
-				return true;
-			}
-		}
-		return false;
+		return classes.some((token) => cascade.summary.reachingClasses.has(token));
 	}
 	if (name === "id") {
 		if (attributeReaches(cascade, element, "id")) {
@@ -10302,10 +10212,7 @@ function generatesPseudoElement(
 ): pseudoElement is string {
 	return Boolean(
 		pseudoElement &&
-		pseudoElement !== "::placeholder" &&
-		pseudoElement !== "::selection" &&
 		pseudoElement !== "::slotted" &&
-		pseudoElement !== "::details-content" &&
 		!PART_PSEUDO_NAMES.has(pseudoElement) &&
 		!pseudoElement.startsWith("::part(") &&
 		!pseudoElement.startsWith("::highlight("),
@@ -10491,6 +10398,14 @@ interface CounterInputs {
 	after: CounterEffects | null;
 }
 
+// What an element's counters were counted from, to tell whether they have to
+// be counted again, and the names of the counters it changes.
+interface CounterKey {
+	text: string;
+	hidden: boolean;
+	names: readonly string[];
+}
+
 function readCounterInputs(cascade: Cascade, element: Element): CounterInputs {
 	const candidates = cascade.summary.counterRulesExist
 		? getPseudoCandidates(cascade, element)
@@ -10507,7 +10422,7 @@ function readCounterInputs(cascade: Cascade, element: Element): CounterInputs {
 // Null for an element that changes no counter. Such an element passes on
 // what it inherits, so adding or removing it leaves every other
 // element's counters as they were.
-function getCounterKey(inputs: CounterInputs): string | null {
+function getCounterKey(inputs: CounterInputs): CounterKey | null {
 	const parts: string[] = [];
 	if (inputs.hidden) {
 		parts.push("hidden");
@@ -10522,7 +10437,35 @@ function getCounterKey(inputs: CounterInputs): string | null {
 	if (inputs.after !== null) {
 		parts.push(`::after ${describeCounterEffects(inputs.after)}`);
 	}
-	return parts.length === 0 ? null : parts.join("|");
+	return parts.length === 0
+		? null
+		: {
+			text: parts.join("|"),
+			hidden: inputs.hidden,
+			names: getCounterNames(inputs),
+		};
+}
+
+const LIST_ITEM_NAMES: readonly string[] = ["list-item"];
+
+function getCounterNames({
+	own,
+	before,
+	after,
+}: CounterInputs): readonly string[] {
+	const names = new Set<string>();
+	for (const effects of [own, before, after]) {
+		if (effects !== null) {
+			for (const pairs of [effects.resets, effects.increments, effects.sets]) {
+				for (const [name] of pairs) {
+					names.add(name);
+				}
+			}
+		}
+	}
+	return names.size === 1 && names.has("list-item")
+		? LIST_ITEM_NAMES
+		: [...names];
 }
 
 // Queues a restyled element to have its counters checked at the next count
@@ -10584,7 +10527,7 @@ function noteCounterChange(cascade: Cascade, element: Element): void {
 	}
 	const before = cascade.counterKeys.get(element) ?? null;
 	const after = getCounterKey(readCounterInputs(cascade, element));
-	if (before === after) {
+	if (before?.text === after?.text) {
 		return;
 	}
 	const changes = changesCounters(before) || changesCounters(after);
@@ -10625,8 +10568,8 @@ function forgetElementCounts(cascade: Cascade, element: Element): void {
 	cascade.counterEnds.delete(element);
 }
 
-function changesCounters(key: string | null): boolean {
-	return key !== null && key !== "hidden";
+function changesCounters(key: CounterKey | null): boolean {
+	return key !== null && key.names.length > 0;
 }
 
 // Returns the counters changed by a subtree's elements, which affect
@@ -10686,8 +10629,7 @@ function forgetCountsFrom(
 ): void {
 	if (
 		parent !== null &&
-		getHTMLLocalName(parent) === "ol" &&
-		hasAttributeByName(parent, "reversed") &&
+		getListStep(parent) === -1 &&
 		!hasAttributeByName(parent, "start")
 	) {
 		child = parent;
@@ -11143,18 +11085,18 @@ function getElementCounterEffects(
 		(tag === "ol" || tag === "ul") &&
 		!names(effects.resets).includes("list-item")
 	) {
-		effects.resets.push(["list-item", getListStart(element)]);
+		// The first item steps to its own number.
+		effects.resets.push([
+			"list-item",
+			getFirstNumber(element) - getListStep(element),
+		]);
 	}
 	if (tag === "li") {
 		const list = getParentElement(element);
 		if (!names(effects.increments).includes("list-item")) {
 			effects.increments.push([
 				"list-item",
-				list !== null &&
-					getHTMLLocalName(list) === "ol" &&
-					hasAttributeByName(list, "reversed")
-					? -1
-					: 1,
+				list === null ? 1 : getListStep(list),
 			]);
 		}
 		const value = parseInt(getAttributeValue(element, "value") ?? "", 10);
@@ -11312,20 +11254,6 @@ function findInnermost(
 	return -1;
 }
 
-// Returns one step before the first item's number, so the first item's step
-// produces it.
-function getListStart(list: Element): number {
-	if (getHTMLLocalName(list) !== "ol") {
-		return 0;
-	}
-	const reversed = hasAttributeByName(list, "reversed");
-	const start = parseInt(getAttributeValue(list, "start") ?? "", 10);
-	if (reversed) {
-		return (Number.isFinite(start) ? start : getListItems(list).length) + 1;
-	}
-	return (Number.isFinite(start) ? start : 1) - 1;
-}
-
 function getUsedValues(
 	cascade: Cascade,
 	declaration: object,
@@ -11345,20 +11273,8 @@ function dropUsedValues(cascade: Cascade, declaration: object): void {
 // In a document, and reachable through the flat tree it composes. A
 // light-DOM child its host never slots has no computed style to report.
 function isBeingRendered(element: Element): boolean {
-	// Walk out through every shadow root the element is under. A tree whose
-	// outermost root is the document is composed into the rendering. One
-	// that ends in a bare fragment is not.
-	let node: Node = element;
-	for (let depth = 0; depth < 32; depth++) {
-		const root = getRoot(node);
-		if (root === element.ownerDocument) {
-			break;
-		}
-		const host = (root as ShadowRoot).host;
-		if (!host) {
-			return false;
-		}
-		node = host;
+	if (!element.isConnected) {
+		return false;
 	}
 	// A light-DOM child that isn't slotted by an open shadow root is outside
 	// the flat tree. Closed roots are skipped, since they include the engine's
@@ -12236,14 +12152,14 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	if (added.length === 0) {
 		return true;
 	}
-	const layers = cascade.layerPaths.length;
+	const layers = cascade.layerPaths.size;
 	const anonymousLayers = cascade.anonymousLayers;
 	const before = cascade.parsedRules.length;
 	for (const sheet of added) {
 		parseDocumentSheet(cascade, sheet);
 	}
 	if (
-		cascade.layerPaths.length !== layers ||
+		cascade.layerPaths.size !== layers ||
 		cascade.anonymousLayers !== anonymousLayers
 	) {
 		return false;
@@ -12262,7 +12178,7 @@ function readAppendedRules(cascade: Cascade): boolean {
 	const appended = cascade.appendedRules;
 	cascade.appendedRules = [];
 	const sheets = new Set(cascade.documentSheets!);
-	const layers = cascade.layerPaths.length;
+	const layers = cascade.layerPaths.size;
 	const anonymousLayers = cascade.anonymousLayers;
 	const before = cascade.parsedRules.length;
 	for (const rule of appended) {
@@ -12284,7 +12200,7 @@ function readAppendedRules(cascade: Cascade): boolean {
 		parseDocumentRule(cascade, sheet, rule, order);
 	}
 	if (
-		cascade.layerPaths.length !== layers ||
+		cascade.layerPaths.size !== layers ||
 		cascade.anonymousLayers !== anonymousLayers
 	) {
 		return false;
@@ -12413,10 +12329,7 @@ function getKeyHolderTest(
 	if (cascade.document.compatMode === "BackCompat") {
 		return null;
 	}
-	const ids = new Set<string>();
-	const classes = new Set<string>();
-	const attributes = new Set<string>();
-	const tags = new Set<string>();
+	const keys = copyKeySet(undefined);
 	// Rules whose subject has no name to look for, which are matched instead.
 	const unnamed: ParsedCSSRule[] = [];
 	let root = false;
@@ -12426,12 +12339,8 @@ function getKeyHolderTest(
 		if (key !== undefined) {
 			if (key === ":root") {
 				root = true;
-			} else if (key[0] === "#") {
-				ids.add(key.slice(1));
-			} else if (key[0] === ".") {
-				classes.add(key.slice(1));
 			} else {
-				attributes.add(key);
+				addKey(keys, key);
 			}
 			continue;
 		}
@@ -12444,36 +12353,12 @@ function getKeyHolderTest(
 			continue;
 		}
 		for (const name of alternatives) {
-			tags.add(name);
+			addKey(keys, name);
 		}
 	}
 	return (element) => {
-		if (tags.size > 0) {
-			const tag = getLocalName(element);
-			if (tags.has(tag) || tags.has(toASCIILowercase(tag))) {
-				return true;
-			}
-		}
-		if (ids.size > 0) {
-			const id = getIdValue(element);
-			if (id !== null && ids.has(id)) {
-				return true;
-			}
-		}
-		if (classes.size > 0) {
-			for (const name of getClassTokens(element)) {
-				if (classes.has(name)) {
-					return true;
-				}
-			}
-		}
-		if (attributes.size > 0) {
-			const list = getAttributeList(element);
-			for (let index = 0; index < list.length; index++) {
-				if (attributes.has(getAttributeKey(list[index].localName))) {
-					return true;
-				}
-			}
+		if (hasKey(keys, element)) {
+			return true;
 		}
 		if (root && isDocumentElement(element)) {
 			return true;
@@ -12515,43 +12400,6 @@ function restyleWhereRulesMatch(
 		}
 		return kept;
 	};
-	const resetInheritors = new Map<readonly ParsedCSSRule[], boolean>();
-	const mayInheritReset = (rules: readonly ParsedCSSRule[]): boolean => {
-		let inherits = resetInheritors.get(rules);
-		if (inherits === undefined) {
-			inherits = rules.some((rule) => blockInheritsReset(rule.block));
-			resetInheritors.set(rules, inherits);
-		}
-		return inherits;
-	};
-	// Whether a child uses `inherit` for one of the values that its parent's
-	// restyle may have changed.
-	const inheritsChanged = (
-		element: Element,
-		rules: readonly ParsedCSSRule[],
-		changed: ReadonlySet<string>,
-	): boolean => {
-		const inline = readInlineBlock(element);
-		if (!mayInheritReset(rules) && !blockInheritsReset(inline)) {
-			return false;
-		}
-		const takes = (block: CSSValues.DeclarationBlock): boolean => {
-			if (!blockInheritsReset(block)) {
-				return false;
-			}
-			for (const [property, value] of Object.entries(block.declarations)) {
-				if (
-					value.trim() === "inherit" &&
-					(changed.has("all") ||
-						getLonghandNames(property).some((name) => changed.has(name)))
-				) {
-					return true;
-				}
-			}
-			return false;
-		};
-		return takes(inline) || rules.some((rule) => takes(rule.block));
-	};
 	const reach = (rule: ParsedCSSRule): number => {
 		for (const property in rule.block.declarations) {
 			if (property === "all" || CSSValues.isInheritedProperty(property)) {
@@ -12567,22 +12415,17 @@ function restyleWhereRulesMatch(
 		isSlotElement(element) &&
 		rule.scope !== undefined &&
 		getRoot(element) === rule.scope;
+	// Whether a rule that matches the element being judged declares `display`.
+	let displayChanged = false;
 	// A rule through a host's part or :host is assumed to
-	// match, since the cascade decides the rest, and the properties that
-	// matching rules declare are added to `changed`.
+	// match, since the cascade decides the rest.
 	const judgeLists = (
 		element: Element,
 		lists: CandidateLists,
-		parentChanged: ReadonlySet<string> | null,
-		changed: Set<string>,
+		parentDisplayChanged: boolean,
 	): number => {
 		let verdict = UNTOUCHED;
-		if (
-			parentChanged !== null &&
-			inheritsChanged(element, lists.own, parentChanged)
-		) {
-			verdict = RESTYLED_UNDER;
-		} else if (parentChanged?.has("display")) {
+		if (parentDisplayChanged) {
 			// A display change blockifies children, or grandchildren if a child
 			// has display: contents. A slot's children are its assigned nodes.
 			verdict = RESTYLED;
@@ -12590,7 +12433,7 @@ function restyleWhereRulesMatch(
 				if (isSlotElement(element)) {
 					verdict = RESTYLED_UNDER;
 				} else {
-					changed.add("display");
+					displayChanged = true;
 				}
 			}
 		}
@@ -12610,12 +12453,9 @@ function restyleWhereRulesMatch(
 				}
 				verdict = Math.max(verdict, reached);
 				if (getComplex(rule).pseudoElement === null) {
-					for (const property in rule.block.declarations) {
-						for (const name of getLonghandNames(property)) {
-							changed.add(name);
-						}
-					}
-					if ("display" in rule.block.declarations && isSlotElement(element)) {
+					const {declarations} = rule.block;
+					displayChanged ||= "display" in declarations || "all" in declarations;
+					if ("display" in declarations && isSlotElement(element)) {
 						verdict = RESTYLED_UNDER;
 					}
 				}
@@ -12638,11 +12478,10 @@ function restyleWhereRulesMatch(
 	const judge = (
 		element: Element,
 		host: Element | null,
-		parentChanged: ReadonlySet<string> | null,
-		changed: Set<string>,
+		parentDisplayChanged: boolean,
 	): number => {
 		if (
-			parentChanged === null &&
+			!parentDisplayChanged &&
 			change.couldMatch !== undefined &&
 			!change.couldMatch(element, host)
 		) {
@@ -12651,21 +12490,20 @@ function restyleWhereRulesMatch(
 		const verdict = judgeLists(
 			element,
 			getCandidateLists(cascade, element, host),
-			parentChanged,
-			changed,
+			parentDisplayChanged,
 		);
 		const earlier = verdict === RESTYLED_THROUGH
 			? null
 			: change.earlier(element, host);
 		const before = earlier === null
 			? UNTOUCHED
-			: judgeLists(element, earlier, parentChanged, changed);
+			: judgeLists(element, earlier, parentDisplayChanged);
 		return Math.max(verdict, before);
 	};
-	// Each entry is an element, its shadow host, and the properties its
-	// parent's restyle may have changed, or null if the parent wasn't restyled.
-	const stack: Array<[Element, Element | null, ReadonlySet<string> | null]> = [
-		[top, topHost, null],
+	// Each entry is an element, its shadow host, and whether its parent's
+	// display may have changed.
+	const stack: Array<[Element, Element | null, boolean]> = [
+		[top, topHost, false],
 	];
 	let restyled = false;
 	// Elements whose restyle affects their descendants through inheritance.
@@ -12675,20 +12513,20 @@ function restyleWhereRulesMatch(
 	const pushChildren = (
 		parent: ParentNode,
 		host: Element | null,
-		changed: ReadonlySet<string> | null,
+		parentDisplayChanged: boolean,
 	): void => {
 		for (
 			let child = parent.lastElementChild;
 			child !== null;
 			child = child.previousElementSibling
 		) {
-			stack.push([child as Element, host, changed]);
+			stack.push([child as Element, host, parentDisplayChanged]);
 		}
 	};
 	while (stack.length > 0) {
-		const [element, host, parentChanged] = stack.pop()!;
-		const changed = new Set<string>();
-		const verdict = judge(element, host, parentChanged, changed);
+		const [element, host, parentDisplayChanged] = stack.pop()!;
+		displayChanged = false;
+		const verdict = judge(element, host, parentDisplayChanged);
 		restyled ||= verdict !== UNTOUCHED;
 		if (found !== undefined) {
 			if (
@@ -12726,10 +12564,10 @@ function restyleWhereRulesMatch(
 			if (found === undefined) {
 				passing.push(element);
 			}
-			pushChildren(element, host, null);
+			pushChildren(element, host, false);
 			const shadow = getShadowRoot(element);
 			if (shadow !== null && (!change.outsideTrees || isUAShadowTree(shadow))) {
-				pushChildren(shadow, element, null);
+				pushChildren(shadow, element, false);
 			}
 			continue;
 		}
@@ -12752,12 +12590,12 @@ function restyleWhereRulesMatch(
 		) {
 			cascade.layout.restyledForPaint.set(element, null);
 		}
-		const passed = verdict === RESTYLED ? changed : null;
+		const passed = verdict === RESTYLED && displayChanged;
 		pushChildren(element, host, passed);
 		const shadow = getShadowRoot(element);
 		if (
 			shadow !== null &&
-			(!change.outsideTrees || passed !== null || isUAShadowTree(shadow))
+			(!change.outsideTrees || passed || isUAShadowTree(shadow))
 		) {
 			pushChildren(shadow, element, passed);
 		}
@@ -12771,17 +12609,6 @@ function restyleWhereRulesMatch(
 		});
 	}
 	return restyled;
-}
-
-// Returns the longhands that a property sets, or the property itself if it is
-// a longhand.
-function getLonghandNames(property: string): readonly string[] {
-	const longhands = CSSValues.getLonghands(property);
-	if (longhands === undefined) {
-		return [property];
-	}
-	return longhands.flatMap((longhand) =>
-		longhand === property ? [longhand] : getLonghandNames(longhand));
 }
 
 // The classes that a rule's selector and scope roots depend on.
@@ -12905,24 +12732,17 @@ function restyleForClassChanges(
 			earlier.set(target, getValueTokens(mutation.oldValue ?? ""));
 		}
 	}
-	const current = new Map<Element, ReadonlySet<string>>();
+	const changedClasses = new Map<Element, readonly string[]>();
 	const batchChanged = new Set<string>();
 	let idsChanged = false;
 	for (const values of earlierValues.values()) {
 		idsChanged ||= values.has("id");
 	}
 	for (const [element, before] of earlier) {
-		const after = getClassTokens(element);
-		current.set(element, after);
-		for (const token of before) {
-			if (!after.has(token)) {
-				batchChanged.add(token);
-			}
-		}
-		for (const token of after) {
-			if (!before.has(token)) {
-				batchChanged.add(token);
-			}
+		const tokens = getChangedTokens(before, getClassTokens(element));
+		changedClasses.set(element, tokens);
+		for (const token of tokens) {
+			batchChanged.add(token);
 		}
 	}
 	// Runs `read` with the batch's elements reading their old classes and
@@ -12991,10 +12811,7 @@ function restyleForClassChanges(
 		if (isInvalidatedUnder(batch.invalidated, element, notifyLayout)) {
 			continue;
 		}
-		const before = earlier.get(element)!;
-		const after = current.get(element)!;
-		const changed = [...before, ...after].filter((token) =>
-			before.has(token) !== after.has(token));
+		const changed = changedClasses.get(element)!;
 		if (changed.length === 0) {
 			continue;
 		}
@@ -13357,6 +13174,7 @@ function restyleInherited(
 			}
 		}
 		const cache = cascade.computedStyleCache;
+		const dropped = cache.get(element);
 		dropStyle(cascade, element, notifyLayout);
 		if (
 			fresh !== null &&
@@ -13369,6 +13187,7 @@ function restyleInherited(
 			attachPseudoElementsToElement(cascade, element);
 		}
 		if (!under) {
+			restyleTakers(cascade, element, dropped, notifyLayout);
 			return;
 		}
 		const restyle: InheritedRestyle = {notifyLayout, reattach};
@@ -13388,6 +13207,60 @@ function restyleInherited(
 			cascade.replacing--;
 		}
 	}
+}
+
+// Restyles the children of an element whose own style was dropped, if a value
+// that one of them used `inherit` for has changed.
+function restyleTakers(
+	cascade: Cascade,
+	element: Element,
+	before: Slots<ComputedStyleDeclaration> | undefined,
+	notifyLayout: boolean,
+): void {
+	const taken = before?.resolved.taken;
+	if (before === undefined || !taken) {
+		return;
+	}
+	const fresh = computedSlotsFor(cascade, element);
+	const changed: string[] = [];
+	for (const property of taken) {
+		const was = getOwnValue(before, property) ?? before.resolved.get(property);
+		if (was !== fresh.baseValue(property)) {
+			changed.push(property);
+		}
+	}
+	// A child that isn't restyled keeps what it took from the style before.
+	fresh.resolved.taken = new Set([...taken, ...fresh.resolved.taken ?? []]);
+	if (changed.length === 0) {
+		return;
+	}
+	noteRestyledUnder(cascade, element);
+	const restyle: InheritedRestyle = {notifyLayout, reattach: true};
+	forEachInheritor(element, (child) => {
+		const style = cascade.computedStyleCache.get(child);
+		if (style !== undefined && inheritsAny(style, changed)) {
+			restyleInheritor(cascade, child, false, restyle);
+		}
+	});
+}
+
+// Whether the style's declarations use `inherit` for one of the properties.
+function inheritsAny(
+	slots: Slots<ComputedStyleDeclaration>,
+	properties: readonly string[],
+): boolean {
+	return [...slots.cssRules, {block: getInlineDeclarations(slots)}].some(
+		({block}) =>
+			blockInheritsReset(block) &&
+			Object.entries(block.declarations).some(
+				([name, value]) =>
+					usesInherit(value) && properties.some(
+						(property) =>
+							name === "all" ||
+							CSSValues.getSlotCandidates(property).includes(name),
+					),
+			),
+	);
 }
 
 // `display` says whether the boxes the parent makes of its children may have
@@ -13744,12 +13617,7 @@ function getFirstChildAfterChange(
 	if (before === null || before.parentNode !== mutation.target) {
 		return null;
 	}
-	for (let node = before.nextSibling; node; node = node.nextSibling) {
-		if (getNodeType(node) === ELEMENT_NODE) {
-			return node as Element;
-		}
-	}
-	return undefined;
+	return getFirstChildAtOrAfter(before.nextSibling, mutation.target as Element);
 }
 
 // The first element child at or after `node`, undefined when there is
@@ -13999,6 +13867,7 @@ function changeReachesLaterSiblings(
 	element: Element,
 	attributeName: string,
 	oldValue: string | null,
+	classes: readonly string[],
 ): boolean {
 	if (index === undefined || !index.reachesSiblings) {
 		return false;
@@ -14018,22 +13887,8 @@ function changeReachesLaterSiblings(
 	const keys = index.anchorKeys;
 	if (attributeName === "class") {
 		// `[class*="on"] ~ p` reads every class.
-		if (keys.has("[class]")) {
-			return true;
-		}
-		const before = getValueTokens(oldValue ?? "");
-		const after = getClassTokens(element);
-		for (const token of before) {
-			if (!after.has(token) && keys.has(`.${token}`)) {
-				return true;
-			}
-		}
-		for (const token of after) {
-			if (!before.has(token) && keys.has(`.${token}`)) {
-				return true;
-			}
-		}
-		return false;
+		return keys.has("[class]") ||
+			classes.some((token) => keys.has(`.${token}`));
 	}
 	if (attributeName === "id") {
 		const id = getAttributeValue(element, "id");
@@ -14052,7 +13907,7 @@ function namesSibling(
 	element: Element,
 	parent: Element | null = getElementAbove(element),
 ): boolean {
-	if (keys.universal || hasSiblingKey(keys.keys, element)) {
+	if (keys.universal || hasKey(keys.keys, element)) {
 		return true;
 	}
 	return parent !== null && namesUnder(keys, parent);
@@ -14070,7 +13925,7 @@ function getElementAbove(element: Element): Element | null {
 // Whether the keys could name a child of `parent` through the parent or
 // its ancestors.
 function namesUnder(keys: SiblingKeys, parent: Element): boolean {
-	if (keys.parentKeys.size > 0 && hasSiblingKey(keys.parentKeys, parent)) {
+	if (keys.parentKeys.size > 0 && hasKey(keys.parentKeys, parent)) {
 		return true;
 	}
 	if (keys.ancestorKeys.size > 0) {
@@ -14079,7 +13934,7 @@ function namesUnder(keys: SiblingKeys, parent: Element): boolean {
 			ancestor !== null;
 			ancestor = getElementAbove(ancestor)
 		) {
-			if (hasSiblingKey(keys.ancestorKeys, ancestor)) {
+			if (hasKey(keys.ancestorKeys, ancestor)) {
 				return true;
 			}
 		}
@@ -14087,7 +13942,7 @@ function namesUnder(keys: SiblingKeys, parent: Element): boolean {
 	return false;
 }
 
-function hasSiblingKey(keys: KeySet, element: Element): boolean {
+function hasKey(keys: KeySet, element: Element): boolean {
 	if (keys.size === 0) {
 		return false;
 	}
@@ -14223,8 +14078,7 @@ function getBlockDisabling(block: CSSValues.DeclarationBlock): number {
 }
 
 function isRevert(value: string): boolean {
-	const keyword = toASCIILowercase(value.trim());
-	return keyword === "revert" || keyword === "revert-layer";
+	return value === "revert" || value === "revert-layer";
 }
 
 // Whether the page's own declarations set any property that disables native
@@ -14319,8 +14173,7 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 	if (kind === null) {
 		return null;
 	}
-	const document = getOwnerDocument(element);
-	const cascade = document ? documentCascades.get(document) : undefined;
+	const cascade = getTreeCascade(element);
 	if (cascade === undefined) {
 		return null;
 	}
@@ -14425,9 +14278,8 @@ const checkingFocusStyle = new Set<Element>();
  * the terminal can paint. If so, the page shows focus itself and the default
  * sheet's outline is dropped.
  */
-export function hasPageFocusStyle(element: Element): boolean {
-	const document = getOwnerDocument(element);
-	const cascade = document ? documentCascades.get(document) : undefined;
+function hasPageFocusStyle(element: Element): boolean {
+	const cascade = getTreeCascade(element);
 	if (cascade === undefined || checkingFocusStyle.has(element)) {
 		return false;
 	}
@@ -14565,6 +14417,7 @@ function markStaleAlone(
 	} else {
 		waiting.stale = true;
 		waiting.notified ||= notifyLayout;
+		waiting.notifyLayout ||= notifyLayout;
 	}
 	cascade.hasResults = null;
 	forgetElementCounts(cascade, element);
@@ -14598,10 +14451,13 @@ function dropStyle(
 			cascade.trace.restyled.add(element);
 		}
 	}
-	// Layout was already notified of a stale style when it was marked.
+	// Layout was already notified of a stale style when it was marked, and the
+	// :has() results were dropped.
 	let notified = false;
 	const waiting = cascade.unsettled.get(element);
-	if (waiting !== undefined && waiting.stale) {
+	if (waiting === undefined || !waiting.stale) {
+		cascade.hasResults = null;
+	} else {
 		notified = waiting.notified;
 		if (waiting.under) {
 			waiting.stale = false;
@@ -14628,7 +14484,6 @@ function dropStyle(
 		dropped.era = 0;
 		storeTransitionFallback(cascade, element, "", dropped, dropped.resolved);
 	}
-	cascade.hasResults = null;
 	const appearance = cascade.usedAppearances.get(element);
 	if (appearance !== undefined) {
 		cascade.usedAppearances.delete(element);
@@ -14733,6 +14588,7 @@ function isPaintOnlyChange(
 	name: string,
 	oldValue: string | null,
 	declared: readonly string[],
+	classes: readonly string[],
 ): boolean {
 	if (
 		!declared.every(isPaintOnlyProperty) ||
@@ -14747,27 +14603,13 @@ function isPaintOnlyChange(
 		return false;
 	}
 	if (name === "class") {
-		if (oldValue !== null) {
-			for (const token of getValueTokens(oldValue)) {
-				if (!classPaintsOnly(cascade, token)) {
-					return false;
-				}
-			}
-		}
-		for (const token of getClassTokens(element)) {
-			if (!classPaintsOnly(cascade, token)) {
-				return false;
-			}
-		}
+		return classes.every((token) =>
+			!cascade.summary.keysBeyondPaint.has(`.${token}`));
 	} else if (name === "id") {
 		const id = getAttributeValue(element, "id");
 		return idPaintsOnly(cascade, oldValue) && idPaintsOnly(cascade, id);
 	}
 	return true;
-}
-
-function classPaintsOnly(cascade: Cascade, token: string): boolean {
-	return token === "" || !cascade.summary.keysBeyondPaint.has(`.${token}`);
 }
 
 function idPaintsOnly(cascade: Cascade, id: string | null): boolean {
@@ -14842,7 +14684,7 @@ function couldChangeMarkers(list: Element, mutation: MutationRecord): boolean {
 			const element = node as Element;
 			if (
 				pseudoElement(element, "::marker") !== null ||
-				holdsListItem(element) ||
+				holdsElement(element as unknown as DOMNode, "li") ||
 				(element.isConnected &&
 					CSSValues.mentions(getComputedValue(element, "display"), "list-item"))
 			) {
@@ -14894,7 +14736,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 	cascade.appendedRules = [];
 	cascade.ruleOrders = new WeakMap();
 	cascade.lastOrder = 0;
-	cascade.layerPaths = [];
+	cascade.layerPaths = new Map();
 	cascade.anonymousLayers = 0;
 	takeStyleTrees(document as unknown as DOMDocument);
 
@@ -14964,41 +14806,47 @@ function fileFreshRules(
 ): void {
 	const rules = cascade.parsedRules;
 	const fresh = rules.slice(start).sort(compare);
-	// The old index each new rule is inserted before, past every earlier rule
-	// it ties with.
-	const at = new Int32Array(fresh.length);
-	let from = 0;
-	for (let order = 0; order < fresh.length; order++) {
-		let low = from;
-		let high = start;
-		while (low < high) {
-			const middle = (low + high) >> 1;
-			if (compare(rules[middle], fresh[order]) <= 0) {
-				low = middle + 1;
-			} else {
-				high = middle;
-			}
-		}
-		from = low;
-		at[order] = low;
-	}
-	const merged: ParsedCSSRule[] = [];
-	let taken = 0;
-	for (let order = 0; order < fresh.length; order++) {
-		while (taken < at[order]) {
-			merged.push(rules[taken++]);
-		}
-		merged.push(fresh[order]);
-	}
-	while (taken < start) {
-		merged.push(rules[taken++]);
-	}
+	const {merged, at} = mergeRules(rules, start, fresh, compare);
 	const index = cascade.ruleIndex;
 	if (index !== null && index.rules === rules && index.length === start) {
 		shiftRuleIndex(index, merged, fresh, at);
 	}
 	cascade.parsedRules = merged;
 	filePseudoRules(cascade, fresh, compare);
+}
+
+// Merges sorted new rules into the first `length` of a sorted list, each after
+// every rule it ties with. `at` holds the old index each goes before.
+function mergeRules(
+	old: readonly ParsedCSSRule[],
+	length: number,
+	fresh: readonly ParsedCSSRule[],
+	compare: (a: ParsedCSSRule, b: ParsedCSSRule) => number,
+): {merged: ParsedCSSRule[]; at: Int32Array} {
+	const merged: ParsedCSSRule[] = [];
+	const at = new Int32Array(fresh.length);
+	let taken = 0;
+	for (let order = 0; order < fresh.length; order++) {
+		let low = taken;
+		let high = length;
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (compare(old[middle], fresh[order]) <= 0) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+		while (taken < low) {
+			merged.push(old[taken++]);
+		}
+		at[order] = low;
+		merged.push(fresh[order]);
+	}
+	while (taken < length) {
+		merged.push(old[taken++]);
+	}
+	return {merged, at};
 }
 
 // Merges new pseudo-element rules into the lists they belong to, in cascade
@@ -15014,31 +14862,12 @@ function filePseudoRules(
 			addToType(freshByType, rule);
 		}
 	}
-	// Each rule goes after every rule it ties with.
 	for (const [type, added] of freshByType) {
 		const old = cascade.pseudoRulesByType.get(type) ?? [];
-		const filed: ParsedCSSRule[] = [];
-		let taken = 0;
-		for (const rule of added) {
-			let low = taken;
-			let high = old.length;
-			while (low < high) {
-				const middle = (low + high) >> 1;
-				if (compare(old[middle], rule) <= 0) {
-					low = middle + 1;
-				} else {
-					high = middle;
-				}
-			}
-			while (taken < low) {
-				filed.push(old[taken++]);
-			}
-			filed.push(rule);
-		}
-		while (taken < old.length) {
-			filed.push(old[taken++]);
-		}
-		cascade.pseudoRulesByType.set(type, filed);
+		cascade.pseudoRulesByType.set(
+			type,
+			mergeRules(old, old.length, added, compare).merged,
+		);
 	}
 }
 
@@ -15053,7 +14882,7 @@ function rankRules(
 	const layerRanks = rankLayers(cascade);
 	// If the layers are the same as last time, the earlier rules keep their
 	// ranks.
-	const layers = cascade.layerPaths.join("\0");
+	const layers = [...cascade.layerPaths.keys()].join("\0\0");
 	const same = rankedLayers.get(cascade) === layers;
 	rankedLayers.set(cascade, layers);
 	let moved = false;
@@ -15107,18 +14936,18 @@ function fileRulesByPseudoElement(cascade: Cascade): void {
 	}
 }
 
-// Declare a layer and every layer its path nests inside.
+// Declares a layer and every layer its name nests it inside.
 function declareLayer(
 	cascade: Cascade,
 	outer: string | null,
-	name: string,
+	names: readonly string[],
 ): string {
-	const path = outer === null ? name : `${outer}.${name}`;
-	const segments = path.split(".");
-	for (let depth = 1; depth <= segments.length; depth++) {
-		const prefix = segments.slice(0, depth).join(".");
-		if (!cascade.layerPaths.includes(prefix)) {
-			cascade.layerPaths.push(prefix);
+	let path = outer ?? "";
+	for (const name of names) {
+		const above = path;
+		path = above === "" ? name : `${above}\0${name}`;
+		if (!cascade.layerPaths.has(path)) {
+			cascade.layerPaths.set(path, above);
 		}
 	}
 	return path;
@@ -15129,9 +14958,7 @@ function declareLayer(
 // cascade reads the same order backwards.
 function rankLayers(cascade: Cascade): Map<string, number> {
 	const nested = new Map<string, string[]>();
-	for (const path of cascade.layerPaths) {
-		const dot = path.lastIndexOf(".");
-		const outer = dot === -1 ? "" : path.slice(0, dot);
+	for (const [path, outer] of cascade.layerPaths) {
 		const siblings = nested.get(outer);
 		if (siblings) {
 			siblings.push(path);
@@ -15224,13 +15051,14 @@ function parseRule(
 	} else if (implementsInterface(rule, CSSLayerStatementRule)) {
 		// `@layer a, b;` declares layer order and nothing else.
 		for (const name of rule.nameList) {
-			declareLayer(cascade, context.layer, name);
+			declareLayer(cascade, context.layer, CSSValues.splitLayerName(name));
 		}
 	} else if (implementsInterface(rule, CSSLayerBlockRule)) {
 		// An unnamed block opens a layer nothing else can name or reach.
-		const layer = rule.name
-			? declareLayer(cascade, context.layer, rule.name)
-			: declareLayer(cascade, context.layer, `\0${cascade.anonymousLayers++}`);
+		const names = rule.name
+			? CSSValues.splitLayerName(rule.name)
+			: [`\0${cascade.anonymousLayers++}`];
+		const layer = declareLayer(cascade, context.layer, names);
 		parseStyleSheet(
 			cascade,
 			rule,
@@ -15268,18 +15096,9 @@ export function setReducedMotion(
 	}
 }
 
-/**
- * The element's used color scheme (CSS Color Adjust 1 §2.2): the
- * preferred one if its color-scheme supports it, else the one it does
- * support, and light where it names neither, as `normal` does.
- */
-export function getUsedColorScheme(element: Element): "light" | "dark" {
-	return toUsedColorScheme(
-		getComputedValue(element, "color-scheme"),
-		element.ownerDocument,
-	);
-}
-
+// The used color scheme (CSS Color Adjust 1 §2.2): the preferred one if
+// `color-scheme` supports it, else the one it does support, and light where
+// it names neither, as `normal` does.
 function toUsedColorScheme(
 	colorScheme: string,
 	document: globalThis.Document | null,
@@ -16345,7 +16164,7 @@ function indexPseudoContentKeys(
 		summary.pseudoContentInputs.add("quotes");
 		summary.pseudoContentInputs.add("content");
 	}
-	if (toASCIILowercase(content.trim()) === "inherit") {
+	if (content === "inherit") {
 		summary.pseudoContentInputs.add("content");
 	}
 	if (CSSValues.splitComponents(toASCIILowercase(content)).some((word) =>
@@ -16463,23 +16282,15 @@ function attributeReachesPseudoContent(
 	element: Element,
 	name: string,
 	oldValue: string | null,
+	classes: readonly string[],
 ): boolean {
 	if (name !== "class" || oldValue === null) {
 		return true;
 	}
 	const quirks = getOwnerDocument(element)?.compatMode === "BackCompat";
-	const before = getValueTokens(oldValue);
-	const after = getClassTokens(element);
 	const keys = ["[class]"];
-	for (const token of after) {
-		if (!before.has(token)) {
-			keys.push(`.${quirks ? toASCIILowercase(token) : token}`);
-		}
-	}
-	for (const token of before) {
-		if (!after.has(token)) {
-			keys.push(`.${quirks ? toASCIILowercase(token) : token}`);
-		}
+	for (const token of classes) {
+		keys.push(`.${quirks ? toASCIILowercase(token) : token}`);
 	}
 	return pseudoContentReached(cascade, keys);
 }
@@ -17434,17 +17245,8 @@ function getTracedChanges(mutations: MutationRecord[]): TracedChange[] {
 			}
 			const reads = new Set([`@${name}`]);
 			if (name === "class") {
-				const before = getValueTokens(record.oldValue ?? "");
-				const after = getClassTokens(element);
-				for (const token of before) {
-					if (!after.has(token)) {
-						reads.add(`.${token}`);
-					}
-				}
-				for (const token of after) {
-					if (!before.has(token)) {
-						reads.add(`.${token}`);
-					}
+				for (const token of getChangedClasses(element, record.oldValue)) {
+					reads.add(`.${token}`);
 				}
 			} else if (name === "id") {
 				reads.add(`#${record.oldValue}`).add(`#${now}`);
@@ -18413,12 +18215,7 @@ function getPseudoContent(
 	if (content && content !== "none" && content !== "normal") {
 		return evaluateContent(cascade, hostElement, pseudoType, content);
 	}
-	const marker = pseudoType === "::marker"
-		? getDefaultMarkerContent(hostElement)
-		: null;
-	return marker
-		? evaluateContent(cascade, hostElement, pseudoType, marker)
-		: null;
+	return pseudoType === "::marker" ? getDefaultMarker(hostElement) : null;
 }
 
 // Attaches all pseudo-elements, or defers it until the first layout pass.
@@ -18984,10 +18781,8 @@ function installWindowMembers(cascade: Cascade): void {
 	Object.assign(window, {CSS: createCSSNamespace(cascade.document)});
 }
 
-/** The element's inline style declaration, one per element for its lifetime. */
-export function getInlineStyle(
-	element: Element,
-): globalThis.CSSStyleDeclaration {
+// The element's inline style declaration, one per element for its lifetime.
+function getInlineStyle(element: Element): globalThis.CSSStyleDeclaration {
 	let style = inlineStyles.get(element);
 	if (!style) {
 		style = new CSSStyleProperties({element});
@@ -18998,7 +18793,7 @@ export function getInlineStyle(
 
 /** The sheets a tree declares, as document.styleSheets lists them. */
 // A disconnected shadow root has no sheets, since its <style>s have none.
-export function getStyleSheets(
+function getStyleSheets(
 	tree: Document | ShadowRoot,
 ): globalThis.StyleSheetList {
 	const list = new StyleSheetList(
@@ -19009,7 +18804,7 @@ export function getStyleSheets(
 }
 
 /** The tree's adopted sheets, as the observable array the setter replaces. */
-export function getAdoptedStyleSheets(tree: Node): globalThis.CSSStyleSheet[] {
+function getAdoptedStyleSheets(tree: Node): globalThis.CSSStyleSheet[] {
 	let list = adoptedSheets.get(tree);
 	if (!list) {
 		adoptedSheets.set(tree, (list = []));
@@ -19017,7 +18812,7 @@ export function getAdoptedStyleSheets(tree: Node): globalThis.CSSStyleSheet[] {
 	return observableAdopted(tree, list) as unknown as globalThis.CSSStyleSheet[];
 }
 
-export function adoptStyleSheets(tree: Node, sheets: unknown): void {
+function adoptStyleSheets(tree: Node, sheets: unknown): void {
 	adopt(tree, sheets);
 	syncAdoptedSheets(tree);
 }

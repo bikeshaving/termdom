@@ -805,14 +805,14 @@ test("the selection default is a real UA rule, visible through getComputedStyle"
 
 	// The declared pair is the CSS spelling of "swap fg/bg": deleting this
 	// rule would leave selections unpainted, which is the point -- the rule
-	// is load-bearing, not decorative.
+	// is load-bearing, not decorative. A script reads the colors they name.
 	const declaration = dom.window.getComputedStyle(input, "::selection");
-	expect(declaration.getPropertyValue("background-color").toLowerCase()).toBe(
-		"highlight",
-	);
-	expect(declaration.getPropertyValue("color").toLowerCase()).toBe(
-		"highlighttext",
-	);
+	const probe = document.createElement("i");
+	probe.style.cssText = "background-color:Highlight;color:HighlightText";
+	document.body.append(probe);
+	const named = dom.window.getComputedStyle(probe);
+	expect(declaration.backgroundColor).toBe(named.backgroundColor);
+	expect(declaration.color).toBe(named.color);
 
 	dom.dispose();
 });
