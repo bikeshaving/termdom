@@ -168,7 +168,15 @@ test("errors reject with what the runtime says", async () => {
 			["encrypt"],
 		);
 		const refused = await rejection(subtle.exportKey("raw", key));
-		expect(refused.name).toBe("InvalidAccessError");
+		// Node 20 names this one InvalidAccessException.
+		const own = crypto.subtle;
+		const ownKey = await own.generateKey(
+			{name: "AES-GCM", length: 128},
+			false,
+			["encrypt"],
+		);
+		const expected = await rejection(own.exportKey("raw", ownKey));
+		expect(refused.name).toBe(expected.name);
 	}
 	dom.dispose();
 });
