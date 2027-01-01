@@ -1509,3 +1509,33 @@ test("a box taller than a row gets back the row its padding rounds away", () => 
 	expect(heightOf("padding: 4px 0", tall)).toBe(48);
 	dom.dispose();
 });
+
+// A gap left at part of a cell came and went with where its row started, and
+// words ran together. One that only just fits keeps its size, so nothing
+// wraps or overflows that did not.
+test("a gap narrower than a cell shows wherever its row starts", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	const {document} = dom;
+	const box = (id: string) => document.getElementById(id)!
+		.getBoundingClientRect();
+	for (
+		const display of [
+			"flex",
+			"inline-flex",
+			"grid; grid-template-columns: auto 1fr",
+		]
+	) {
+		for (let padding = 0; padding < 16; padding += 2) {
+			document.body.innerHTML =
+				`<div style="display: ${display}; gap: 6px; padding-left: ` +
+				`${padding}px"><p id=a style="margin: 0">id</p><i id=b>word</i></div>`;
+			expect(box("b").left - box("a").right).toBe(8);
+		}
+	}
+	document.body.innerHTML =
+		"<div style=\"display: flex; flex-wrap: wrap; gap: 6px; width: 160px\">" +
+		"<p id=a style=\"margin: 0; width: calc(50% - 3px)\">a</p>" +
+		"<p id=b style=\"margin: 0; width: calc(50% - 3px)\">b</p></div>";
+	expect(box("b").top).toBe(box("a").top);
+	dom.dispose();
+});

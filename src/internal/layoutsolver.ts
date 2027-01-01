@@ -1824,6 +1824,12 @@ function getAxisGap(node: LayoutNode, axis: FlexDirection): number {
 	return isRow(axis) ? node.style.gap["column"] : node.style.gap["row"];
 }
 
+// The whole cells a gap takes where there is room. Left at part of a cell, it
+// shows as a cell or as none by where its items fall.
+function getWholeGap(gap: number): number {
+	return gap < 0.5 ? gap : Math.round(gap);
+}
+
 function getAxisMargin(
 	node: LayoutNode,
 	axis: FlexDirection,
@@ -2351,6 +2357,7 @@ interface FlexLine {
 	sizeConsumed: number;
 	crossDim: number;
 	mainDim: number;
+	gap: number;
 }
 
 // css-flexbox-1 §9.3: the items in order, broken into lines where a
@@ -2366,6 +2373,7 @@ function collectFlexLines(
 	const mainOwnerSize = isRow(mainAxis) ? itemOwnerWidth : itemOwnerHeight;
 	const wrap = node.style.flexWrap !== "nowrap";
 	const mainGap = getAxisGap(node, mainAxis);
+	const wholeGap = getWholeGap(mainGap);
 	const lines: FlexLine[] = [];
 	let index = 0;
 	while (index < inFlow.length) {
@@ -2374,6 +2382,7 @@ function collectFlexLines(
 			sizeConsumed: 0,
 			crossDim: 0,
 			mainDim: 0,
+			gap: mainGap,
 		};
 
 		for (; index < inFlow.length; index++) {
@@ -2402,6 +2411,10 @@ function collectFlexLines(
 			line.items.push(child);
 		}
 
+		const wider = (wholeGap - mainGap) * (line.items.length - 1);
+		if (Number.isNaN(innerMain) || line.sizeConsumed + wider <= innerMain) {
+			line.gap = wholeGap;
+		}
 		lines.push(line);
 	}
 	return lines;
@@ -2448,7 +2461,7 @@ function getRowContentWidth(
 	}
 	const gaps = gap * Math.max(0, items.length - 1);
 	if (!isMinContent(widthSpace, innerWidth)) {
-		let most = gaps;
+		let most = getWholeGap(gap) * Math.max(0, items.length - 1);
 		for (const child of items) {
 			computeFlexBasisForChild(
 				node,
@@ -2647,7 +2660,6 @@ function layoutFlexbox(
 	const crossSpace = mainIsRow ? heightSpace : widthSpace;
 	const mainSpace = mainIsRow ? widthSpace : heightSpace;
 
-	const mainGap = getAxisGap(node, mainAxis);
 	const crossGap = getAxisGap(node, cross);
 
 	const inFlow: LayoutNode[] = [];
@@ -2707,7 +2719,7 @@ function layoutFlexbox(
 
 	for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
 		const line = lines[lineIndex];
-		const lineGap = mainGap * Math.max(0, line.items.length - 1);
+		const lineGap = line.gap * Math.max(0, line.items.length - 1);
 		const mainForItems = !Number.isNaN(innerMain)
 			? innerMain - lineGap
 			: innerMain;
@@ -2745,7 +2757,6 @@ function layoutFlexbox(
 			line,
 			mainSpace === "definite" ? mainForItems : NaN,
 			leadingPaddingBorderMain,
-			mainGap,
 			itemOwnerWidth,
 			placing,
 		);
@@ -2867,9 +2878,8 @@ function layoutFlexbox(
 				positionMainAxis(
 					node,
 					line,
-					innerMeasured - mainGap * Math.max(0, line.items.length - 1),
+					innerMeasured - line.gap * Math.max(0, line.items.length - 1),
 					leadingPaddingBorderMain,
-					mainGap,
 					itemOwnerWidth,
 					true,
 				);
@@ -3621,7 +3631,6 @@ function positionMainAxis(
 	line: FlexLine,
 	innerMain: number,
 	leadingPaddingBorderMain: number,
-	mainGap: number,
 	ownerWidth: number,
 	placing: boolean,
 ): void {
@@ -3707,10 +3716,10 @@ function positionMainAxis(
 			shared += autoShare;
 		}
 		shared += between;
-		cursor += mainGap;
+		cursor += line.gap;
 	}
 
-	line.mainDim = contentMain + mainGap * Math.max(0, line.items.length - 1);
+	line.mainDim = contentMain + line.gap * Math.max(0, line.items.length - 1);
 }
 
 function positionCrossAxis(
@@ -6967,6 +6976,23 @@ function collapseAutoFit(
 	}
 }
 
+// The space tracks of set lengths take, or NaN where one can give way.
+function getFixedTotal(
+	tracks: GridTrack[],
+	gap: number,
+	ownerSize: number,
+): number {
+	let total = -gap;
+	for (const {size, collapsed} of tracks) {
+		if (!collapsed) {
+			const length = trackLength(size.max, ownerSize);
+			total +=
+				gap + (trackLength(size.min, ownerSize) === length ? length : NaN);
+		}
+	}
+	return total;
+}
+
 function getTrackTotal(tracks: GridTrack[], gap: number): number {
 	let total = 0;
 	let live = 0;
@@ -7035,7 +7061,7 @@ function layoutGrid(
 		? getInnerHeight(node, availableHeight - marginColumn, paddingBorderColumn)
 		: NaN;
 
-	const columnGap = node.style.gap["column"];
+	let columnGap = node.style.gap["column"];
 	const rowGap = node.style.gap["row"];
 
 	const definiteWidth = widthSpace === "definite" && !Number.isNaN(innerWidth);
@@ -7153,7 +7179,7 @@ function layoutGrid(
 	const inlineAlign = getContentAlign(node.style.justifyContent);
 	const blockAlign = getContentAlign(node.style.alignContent);
 
-	const sizeColumns = (space: number): GridTrack[] => {
+	const buildColumns = (): GridTrack[] => {
 		const tracks = buildTracks(
 			columnCount,
 			columnBase,
@@ -7162,6 +7188,19 @@ function layoutGrid(
 			innerWidth,
 		);
 		collapseAutoFit(tracks, columnTemplate, columnBase, occupiedColumns);
+		return tracks;
+	};
+	const wholeGap = getWholeGap(columnGap);
+	if (
+		wholeGap < columnGap ||
+		(wholeGap > columnGap &&
+			!(getFixedTotal(buildColumns(), wholeGap, innerWidth) > innerWidth))
+	) {
+		columnGap = wholeGap;
+	}
+
+	const sizeColumns = (space: number): GridTrack[] => {
+		const tracks = buildColumns();
 		sizeTracks({
 			node,
 			tracks,
