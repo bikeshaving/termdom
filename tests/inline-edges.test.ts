@@ -109,3 +109,24 @@ test("a tab stops after the whole box before it", () => {
 		),
 	).toEqual(["a       X", "a               X", "     a  X"]);
 });
+
+test("nothing inside a <br> shows", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 10}).transport,
+	});
+	dom.document.body.innerHTML = "<p>a<br>b</p>";
+	const br = dom.document.querySelector("br")!;
+	const before = JSON.stringify(br.getClientRects());
+	br.innerHTML =
+		"text<b>inline</b><div>block</div><b style=\"float: left\">float</b>" +
+		"<b style=\"position: absolute\">absolute</b>";
+	expect(JSON.stringify(br.getClientRects())).toBe(before);
+	expect(br.parentElement!.getBoundingClientRect().height).toBe(2);
+	for (const child of br.children) {
+		expect(child.getClientRects().length).toBe(0);
+	}
+	const range = dom.document.createRange();
+	range.selectNodeContents(br.firstChild!);
+	expect(range.getClientRects().length).toBe(0);
+	dom.dispose();
+});

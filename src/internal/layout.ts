@@ -5553,6 +5553,8 @@ function collectLeaves(
 				skipChildren = true;
 			} else if (getHTMLLocalName(element) === "br") {
 				leafNodes.push({type: "br", node: element as HTMLBRElement, style});
+				// Nothing inside a line break shows.
+				skipChildren = true;
 			} else if (isAtomicInline(display)) {
 				leafNodes.push({
 					type: "inline-block",
@@ -8162,6 +8164,8 @@ export class Layout {
 	// Where the content of each box that owns a formatting context starts, as
 	// read since anything moved.
 	contextOrigins: Map<LayoutNode, {x: number; y: number}> | null;
+	// Where the lines of each run start, as read since anything moved.
+	runOrigins: Map<LayoutNode, {x: number; y: number}> | null;
 	// Whether the last pass found nothing to do and no box has changed since.
 	clean: boolean;
 	// Counts layout passes, so a node styled in this pass is not styled
@@ -8222,6 +8226,7 @@ export class Layout {
 		this.geometryMoved = false;
 		this.stackingLayers = null;
 		this.contextOrigins = null;
+		this.runOrigins = null;
 		this.clean = false;
 		this.pass = 0;
 		this.movers = null;
@@ -8554,12 +8559,14 @@ export class Layout {
 		this.collecting = false;
 		this.solves++;
 		this.contextOrigins = null;
+		this.runOrigins = null;
 	}
 
 	// A scroll moved what it holds, with no layout.
 	noteScroll(): void {
 		this.scrolled = true;
 		this.contextOrigins = null;
+		this.runOrigins = null;
 		this.clean = false;
 	}
 
@@ -9350,6 +9357,7 @@ export class Layout {
 		this.geometryMoved = true;
 		this.stackingLayers = null;
 		this.contextOrigins = null;
+		this.runOrigins = null;
 		this.clean = false;
 		if (whole) {
 			this.wholeDamage = true;
@@ -13116,7 +13124,18 @@ function findHoldingLines(
 	runNode: LayoutNode,
 	runLines: Lines,
 ): {x: number; y: number; lines: Lines; alignContainer: Element | null} {
-	let {x, y} = getRunOrigin(layout, runHead, runNode);
+	let origin = layout.inPass ? undefined : layout.runOrigins?.get(runNode);
+	if (origin === undefined) {
+		origin = getRunOrigin(layout, runHead, runNode);
+		if (!layout.inPass) {
+			(layout.runOrigins ??= new Map()).set(runNode, origin);
+		}
+	} else if (import.meta.litest) {
+		if (!isSameValue(origin, getRunOrigin(layout, runHead, runNode))) {
+			throw createInvariantError("A run kept where it was before");
+		}
+	}
+	let {x, y} = origin;
 	let lines = runLines;
 	// A run an element heads in its own box, as a blockified flex item
 	// does, starts at that element's origin. One it heads in an anonymous box
@@ -13881,11 +13900,55 @@ function hitTestContext(
 		(bucket && probeMembers(bucket.neg));
 }
 
+// The lines a node is on, and where they start in the document.
+interface PlacedLines {
+	lines: Lines;
+	x: number;
+	y: number;
+	// The element that aligns the lines.
+	alignContainer: Element | null;
+	// The layout node of the run they are in.
+	runNode: LayoutNode;
+}
+
+function findPlacedLines(layout: Layout, node: Node): PlacedLines | null {
+	let entry = getBoxEntry(layout, node);
+	const runHead = entry?.head ?? null;
+	if (runHead === null) {
+		return null;
+	}
+	if (runHead !== node) {
+		entry = getBoxEntry(layout, runHead);
+	}
+	const runLines = runBreakResult(layout, runHead, entry);
+	const runNode = runLayoutNode(layout, runHead, entry);
+	if (!runLines || !runNode) {
+		return null;
+	}
+	const found: PlacedLines = {
+		...findHoldingLines(layout, node, runHead, runNode, runLines),
+		runNode,
+	};
+	// The run's origin is the border box of a blockified inline flex item
+	// that heads it, and the text sits inside that item's padding and border.
+	if (getNodeType(runHead) === runHead.ELEMENT_NODE) {
+		const runHeadElement = runHead as Element;
+		if (
+			getLayoutDisplay(runHeadElement) === "inline" &&
+			hasItemParent(runHeadElement)
+		) {
+			const runHeadBox = getBoxModel(runHeadElement);
+			found.x += runHeadBox.paddingLeft + runHeadBox.borderLeftWidth;
+			found.y += runHeadBox.paddingTop + runHeadBox.borderTopWidth;
+		}
+	}
+	return found;
+}
+
 // Nothing outside layout may reason about processed text. Geometry
 // consumers read getRects, getRangeRects or lineFragments, whose
 // fragments carry data offsets a consumer can render for itself.
 function getRectTexts(layout: Layout, node: Node): RectText[] {
-	let entry: Box | null | undefined;
 	if (getNodeType(node) === node.ELEMENT_NODE) {
 		const element = node as Element;
 		const display = getLayoutDisplay(element);
@@ -13921,103 +13984,45 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		// findInlineBlock, which getRect asks first. When that finds no
 		// segment for the box, the run's lines hold none either.
 		if (isAtomicInline(display)) {
-			entry = getBoxEntry(layout, element);
+			const entry = getBoxEntry(layout, element);
 			if (entry?.head === element && runBreakResult(layout, element, entry)) {
 				return [];
 			}
 		}
 	}
 
-	if (entry === undefined) {
-		entry = getBoxEntry(layout, node);
-	}
-	const runHead = entry?.head ?? null;
-	if (!runHead) {
+	const placed = findPlacedLines(layout, node);
+	if (placed === null) {
 		return [];
 	}
-	if (runHead !== node) {
-		entry = getBoxEntry(layout, runHead);
-	}
-
-	const runLines = runBreakResult(layout, runHead, entry);
-	if (!runLines) {
-		return [];
-	}
-
-	const layoutNode = runLayoutNode(layout, runHead, entry);
-	if (!layoutNode) {
-		return [];
-	}
-
-	const held = findHoldingLines(layout, node, runHead, layoutNode, runLines);
-	const {lines, alignContainer} = held;
-	let {x: containerX, y: containerY} = held;
-
-	// getDocumentPosition gives the border box, and a blockified inline flex
-	// item heading its own run reserved padding and border in it that its text sits inside, as the painter
-	// insets it. A normal inline's box model is cleared, an inline-block's
-	// offset is getDocumentPosition's, and a block's run head is a text node
-	// with no box.
-	if (getNodeType(runHead) === runHead.ELEMENT_NODE) {
-		const runHeadElement = runHead as Element;
-		if (
-			getLayoutDisplay(runHeadElement) === "inline" &&
-			hasItemParent(runHeadElement)
-		) {
-			const runHeadBox = getBoxModel(runHeadElement);
-			containerX += runHeadBox.paddingLeft + runHeadBox.borderLeftWidth;
-			containerY += runHeadBox.paddingTop + runHeadBox.borderTopWidth;
-		}
-	}
-
-	const shift = getRunShift(layout, node, layoutNode);
-	containerX += shift.x;
-	containerY += shift.y;
+	const {lines, alignContainer} = placed;
+	const shift = getRunShift(layout, node, placed.runNode);
+	const containerX = placed.x + shift.x;
+	const containerY = placed.y + shift.y;
 
 	// Without the index every text node's lookup scanned every segment of
 	// its run. Painting a run of N boxes cost O(N^2) segment visits per
 	// frame.
 	const index = getBreakResultTextIndex(layout, lines);
 
-	// The fragments in line order, and in run order on a line. A text
-	// node's own entries are usually in that order already.
-	let entries: TextFragmentEntry[];
-	if (getNodeType(node) === node.TEXT_NODE || isLineBreak(node)) {
-		const own = index.get(node);
-		if (own === undefined) {
-			return [];
+	// What the node holds, in line order, and in run order on a line. It is
+	// nearly always found in that order.
+	const entries: TextFragmentEntry[] = [];
+	let ordered = true;
+	for (
+		let found: Node | null = node;
+		found !== null;
+		found = flowNext(found, node, false)
+	) {
+		const own = index.get(found);
+		for (let i = 0; own !== undefined && i < own.length; i++) {
+			ordered &&=
+				entries.length === 0 ||
+				compareFragmentEntries(entries[entries.length - 1], own[i]) <= 0;
+			entries.push(own[i]);
 		}
-		entries = own;
-		for (let i = 1; i < own.length; i++) {
-			if (compareFragmentEntries(own[i - 1], own[i]) > 0) {
-				entries = own.slice().sort(compareFragmentEntries);
-				break;
-			}
-		}
-	} else {
-		const targetTextNodes = new Set<Node>();
-		targetTextNodes.add(node);
-		for (
-			let found = flowNext(node, node, false);
-			found !== null;
-			found = flowNext(found, node, false)
-		) {
-			if (
-				getNodeType(found) === found.TEXT_NODE ||
-				getNodeType(found) === found.ELEMENT_NODE
-			) {
-				targetTextNodes.add(found);
-			}
-		}
-		entries = [];
-		for (const textNode of targetTextNodes) {
-			const own = index.get(textNode);
-			if (own !== undefined) {
-				for (let i = 0; i < own.length; i++) {
-					entries.push(own[i]);
-				}
-			}
-		}
+	}
+	if (!ordered) {
 		entries.sort(compareFragmentEntries);
 	}
 

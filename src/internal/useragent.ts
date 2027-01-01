@@ -36,6 +36,7 @@ export const UA_STYLES = `
 	[hidden]:not([hidden="until-found" i]) { display: none; }
 	input[type="hidden" i] { display: none !important; }
 	audio:not([controls]) { display: none !important; }
+	br > * { display: none !important; }
 	svg clipPath, svg defs, svg desc, svg linearGradient, svg marker, svg mask, svg metadata, svg pattern, svg radialGradient, svg symbol { display: none !important; }
 
 	/* Display types */
