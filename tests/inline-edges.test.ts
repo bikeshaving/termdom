@@ -130,3 +130,61 @@ test("nothing inside a <br> shows", () => {
 	expect(range.getClientRects().length).toBe(0);
 	dom.dispose();
 });
+
+test("an inline box covers the inline-blocks in it", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 10}).transport,
+	});
+	const box = (width: number): string =>
+		`<i style="display: inline-block; width: ${width}ch">long words</i>`;
+	const place = (html: string): number[] => {
+		dom.document.body.innerHTML = html;
+		const rects = dom.document.querySelector("a")!.getClientRects();
+		expect(rects.length).toBe(1);
+		return [rects[0].left, rects[0].width];
+	};
+	expect(place(`<p>bbb <a>t${box(4)}</a></p>`)).toEqual([4, 5]);
+	expect(place(`<p>bbb <a>${box(2)}</a></p>`)).toEqual([4, 2]);
+	expect(
+		place(`<p>bbb <b style="display: inline-block">x<a>${box(4)}</a></b></p>`),
+	).toEqual([5, 4]);
+	expect(
+		place(
+			"<p>bbb <b style=\"display: inline-block; overflow: hidden\">" +
+				`<span><a>${box(4)}</a></span></b></p>`,
+		),
+	).toEqual([4, 4]);
+	dom.dispose();
+});
+
+test("a box in a padded flex item is where it is drawn", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 10}).transport,
+	});
+	dom.document.body.innerHTML =
+		"<div style=\"display: flex\"><span style=\"padding-left: 3ch\">ab" +
+		"<i style=\"display: inline-block\">c</i></span></div>";
+	expect(dom.document.querySelector("i")!.getBoundingClientRect().left)
+		.toBe(5);
+	dom.dispose();
+});
+
+test("an absolute box starts where its positioned inline does", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 10}).transport,
+	});
+	const span =
+		"c <span style=\"position: relative\">wxyz" +
+		"<i style=\"position: absolute; left: 0\">@</i></span>";
+	for (const html of [
+		`<p>ab${span}</p>`,
+		`<p>ab<b style="display: inline-block">${span}</b></p>`,
+		"<p>a<b style=\"display: inline-block\">b" +
+			`<b style="display: inline-block">${span}</b></b></p>`,
+	]) {
+		dom.document.body.innerHTML = html;
+		const box = dom.document.querySelector("i")!.getBoundingClientRect();
+		expect(box.left).toBe(4);
+	}
+	dom.dispose();
+});
