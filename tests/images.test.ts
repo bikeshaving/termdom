@@ -1248,3 +1248,22 @@ test("halving an image gives the average of each four pixels", () => {
 		}
 	}
 });
+
+test("a flex container scrolls across to all of an image", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 6});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div style=\"display: flex; overflow: auto; width: 10ch\">" +
+		"<img alt=\"pic\" width=\"30\" height=\"2\" style=\"flex: none\"></div>";
+	const container = document.querySelector("div")!;
+	const image = document.querySelector("img")!;
+	await nextFrame(dom);
+	expect(container.scrollWidth).toBe(30);
+	image.alt = "";
+	await nextFrame(dom);
+	expect(container.scrollWidth).toBe(30);
+	container.scrollLeft = 50;
+	expect(container.scrollLeft).toBe(20);
+	dom.dispose();
+});
