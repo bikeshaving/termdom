@@ -2712,10 +2712,15 @@ export function parseEdgeLengths(
 
 /**
  * The alignment keyword without its qualifier: `safe center` and
- * `first baseline` name center and baseline.
+ * `first baseline` name center and baseline. Boxes are not lined up by their
+ * last lines, so `last baseline` is the `end` it falls back to (css-align-3
+ * §4.2).
  */
 export function parseAlignmentKeyword(value: string): string {
 	const tokens = splitComponents(toASCIILowercase(value));
+	if (tokens[0] === "last") {
+		return "end";
+	}
 	while (tokens.length > 1 && ALIGNMENT_QUALIFIERS.has(tokens[0])) {
 		tokens.shift();
 	}

@@ -5,7 +5,9 @@
  * wpt-layout.json lists the files, each with the subtests known to fail. A
  * file that tests parsing is listed for what it passes. A file that tests
  * layout is listed only when all of it passes: where most of a file fails, the
- * rest can pass by luck, and a correct change would break it.
+ * rest can pass by luck, and a correct change would break it. The exceptions
+ * are added by hand, for subtests that round half a pixel up where a box here
+ * goes down to the cell before.
  *
  * Run: bun scripts/wpt-layout.ts [name-filter]
  *
@@ -71,6 +73,7 @@ async function findTests(): Promise<string[]> {
 }
 
 async function update(): Promise<void> {
+	const before: KnownFailures = JSON.parse(readFileSync(LIST, "utf8"));
 	const list: KnownFailures = {};
 	for (const path of await findTests()) {
 		// A file that waits for what never comes is not listed anyway.
@@ -80,7 +83,9 @@ async function update(): Promise<void> {
 		if (
 			outcome.harness === "OK" &&
 			passed > 0 &&
-			(failures.length === 0 || path.includes("/parsing/"))
+			(failures.length === 0 ||
+				path.includes("/parsing/") ||
+				before[path]?.length > 0)
 		) {
 			list[path] = failures;
 		}

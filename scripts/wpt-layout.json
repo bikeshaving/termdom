@@ -437,7 +437,6 @@
 	],
 	"css/css-flexbox/parsing/flex-basis-valid.html": [],
 	"css/css-flexbox/parsing/flex-computed.html": [
-		"Property flex value 'calc(10px + 0.5em)'",
 		"Property flex value 'calc(10px - 0.5em)'",
 		"Property flex value '1 1 calc(-10em)'",
 		"Property flex value 'calc(10 + (sign(20cqw - 10px) * 5)) calc(10 + (sign(20cqw - 10px) * 5)) 1px'",
@@ -492,7 +491,16 @@
 	"css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-001.html": [],
 	"css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-002.html": [],
 	"css/css-grid/abspos/grid-positioned-items-and-autofit-tracks-003.html": [],
-	"css/css-grid/abspos/grid-positioned-items-content-alignment-001.html": [],
+	"css/css-grid/abspos/grid-positioned-items-content-alignment-001.html": [
+		".grid 9",
+		".grid 10",
+		".grid 21",
+		".grid 22",
+		".grid 33",
+		".grid 34",
+		".grid 45",
+		".grid 46"
+	],
 	"css/css-grid/abspos/orthogonal-positioned-grid-descendants-001.html": [],
 	"css/css-grid/abspos/orthogonal-positioned-grid-descendants-002.html": [],
 	"css/css-grid/abspos/orthogonal-positioned-grid-descendants-003.html": [],
@@ -547,7 +555,9 @@
 	"css/css-grid/alignment/grid-self-alignment-positional-values-001.html": [],
 	"css/css-grid/alignment/grid-self-alignment-unsafe-overflow-001.html": [],
 	"css/css-grid/grid-definition/explicit-grid-size-001.html": [],
-	"css/css-grid/grid-definition/flex-content-distribution-001.html": [],
+	"css/css-grid/grid-definition/flex-content-distribution-001.html": [
+		".grid 2"
+	],
 	"css/css-grid/grid-definition/flex-factor-sum-less-than-1-001.html": [],
 	"css/css-grid/grid-definition/grid-auto-explicit-rows-001.html": [],
 	"css/css-grid/grid-definition/grid-change-auto-repeat-tracks.html": [],

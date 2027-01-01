@@ -86,6 +86,7 @@ import {
 	getRun,
 	hasItemParent,
 	hoistedToLayer,
+	INSET_EDGES,
 	isAtomicInline,
 	isStackingContext,
 	type Layout,
@@ -178,7 +179,7 @@ interface PaintStyle {
 	// An atomic inline or a box out of flow, which an ancestor's text
 	// decoration does not reach.
 	undecorated: boolean;
-	// The left and top of a relatively positioned box, or "".
+	// The insets of a relatively positioned box, or "".
 	offset: string;
 	contentInsetX: number;
 	contentInsetY: number;
@@ -419,7 +420,7 @@ function readPaintStyle(element: Element): PaintStyle {
 		whiteSpace: getWhiteSpace(element),
 		tabSize: getTabSize(element),
 		offset: getComputedValue(element, "position") === "relative"
-			? `${getComputedValue(element, "left")} ${getComputedValue(element, "top")}`
+			? INSET_EDGES.map((edge) => getComputedValue(element, edge)).join(" ")
 			: "",
 		cell: {
 			...text,
