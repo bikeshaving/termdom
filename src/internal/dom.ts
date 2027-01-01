@@ -32678,7 +32678,9 @@ export class Crypto {
 
 	// eslint-disable-next-line acrocase/acrocase
 	randomUUID(): `${string}-${string}-${string}-${string}-${string}` {
-		_(this);
+		if (!_(this).secure) {
+			throw new TypeError("randomUUID needs a secure context");
+		}
 		return getRuntimeCrypto().randomUUID();
 	}
 }

@@ -74,7 +74,10 @@ Options:
   `http:`, the page and its frames get no `crypto.subtle`,
   `crypto.randomUUID()` or `navigator.clipboard`. TermDOM doesn't look at
   the URL, so if you show pages from the web, pass `false` for the ones
-  that aren't secure.
+  that aren't secure, and make a new `TermDOM` for each page, since the
+  value can't change. It limits what the window offers and isn't a
+  sandbox: a script that runs on your program's own globals, as handler
+  attributes do, can reach the runtime's `crypto` there.
 - `reducedMotion?: "no-preference" | "reduce"`: what
   `@media (prefers-reduced-motion)` reports. Defaults to
   `"no-preference"`.
