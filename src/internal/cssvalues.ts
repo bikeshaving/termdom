@@ -3624,11 +3624,11 @@ export function getDeclaredNames(block: DeclarationBlock): readonly string[] {
  * The custom properties whose values may use var().
  */
 export function getVarReaders(block: DeclarationBlock): string[] {
-	const names = block.names == null
-		? Object.keys(block.declarations)
-		: block.written!.filter(({value}) => mentions(value, "var("))
-			.map(({name}) => name);
-	return names.filter((name) => name.startsWith("--"));
+	return block.names == null
+		? Object.keys(block.declarations).filter((name) => name.startsWith("--"))
+		: block.written!.filter(({name, value}) =>
+			name.startsWith("--") && mentions(value, "var("),
+		).map(({name}) => name);
 }
 
 /** A longhand's declared value. Parses the block only if it could have one. */

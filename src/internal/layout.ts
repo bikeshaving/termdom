@@ -3027,10 +3027,7 @@ function runBreakResult(
 // box of the container that reached the layout tree.
 function syncContainerRuns(layout: Layout, container: Element): void {
 	layout.dirtyRunContainers.delete(container);
-	if (
-		getLayoutDisplay(container) === "none" ||
-		isHiddenByAncestor(container)
-	) {
+	if (getLayoutDisplay(container) === "none" || isHiddenByAncestor(container)) {
 		// The only pass that ever visits a hidden container.
 		dropHiddenContent(layout, container);
 		return;
