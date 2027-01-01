@@ -25,6 +25,7 @@ import {
 	installMembers,
 	isActive,
 	isActuallyDisabled,
+	isAnyElementInUse,
 	isCheckedControl,
 	isDefaultControl,
 	isDefinedElement,
@@ -1746,6 +1747,9 @@ const RARE_STATES: ReadonlyArray<[string, (element: Element) => boolean]> = [
 /** The rare states an element is in, as bits. */
 export function getRareStates(element: Element): number {
 	let states = 0;
+	if (!isAnyElementInUse(element)) {
+		return states;
+	}
 	for (let index = 0; index < RARE_STATES.length; index++) {
 		if (RARE_STATES[index][1](element)) {
 			states |= 1 << index;
