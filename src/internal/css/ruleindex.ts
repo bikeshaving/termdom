@@ -45,7 +45,7 @@ import {
 	getRoot,
 	isShadowRoot,
 } from "../tree.ts";
-import {createKindTable, type KindTable} from "./kinds.ts";
+import type {KindTable} from "./kinds.ts";
 
 export function getComplex(rule: ParsedCSSRule): CompiledComplex {
 	return rule.selector[0];
@@ -578,12 +578,7 @@ export function shiftRuleIndex(
 	}
 }
 
-export function getKindTable(cascade: Cascade): KindTable {
-	const index = getRuleIndex(cascade, false);
-	return index.kinds ??= createKindTable(index.rules);
-}
-
-function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
+export function getRuleIndex(cascade: Cascade, quirks: boolean): RuleIndex {
 	const rules = cascade.parsedRules;
 	let index = cascade.ruleIndex;
 	if (

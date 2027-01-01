@@ -4,7 +4,7 @@
  * rules mention. Most rules match all the elements of a kind or none, so
  * they are matched against the first and the rest take its answer.
  */
-import type {ParsedCSSRule} from "../cssom.ts";
+import type {Cascade, ParsedCSSRule} from "../cssom.ts";
 import {type CompiledComplex, forEachCompound} from "../cssselectors.ts";
 import {toASCIILowercase} from "../text.ts";
 import {
@@ -13,7 +13,7 @@ import {
 	getNodeType,
 	HTML_NAMESPACE,
 } from "../tree.ts";
-import {getCandidateKey, getRuleFiling} from "./ruleindex.ts";
+import {getCandidateKey, getRuleFiling, getRuleIndex} from "./ruleindex.ts";
 
 export class Kind {
 	/** The kinds of the children of its elements, by their names. */
@@ -63,7 +63,12 @@ const MAX_KINDS = 20000;
 
 const LANGUAGE = ":lang";
 
-export function createKindTable(rules: readonly ParsedCSSRule[]): KindTable {
+export function getKindTable(cascade: Cascade): KindTable {
+	const index = getRuleIndex(cascade, false);
+	return index.kinds ??= createKindTable(index.rules);
+}
+
+function createKindTable(rules: readonly ParsedCSSRule[]): KindTable {
 	const names: KindTable["names"] = Object.create(null);
 	for (let index = 0; index < rules.length; index++) {
 		for (const complex of rules[index].selector) {

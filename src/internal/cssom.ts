@@ -54,6 +54,7 @@ import {
 import {
 	forgetKinds,
 	getKind,
+	getKindTable,
 	isNamed,
 	isSettledByKind,
 	type Kind,
@@ -77,7 +78,6 @@ import {
 	getComplex,
 	getFiledKeys,
 	getIdValue,
-	getKindTable,
 	getRequiredKeys,
 	getRuleFiling,
 	getScopedRule,
