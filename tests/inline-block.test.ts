@@ -974,3 +974,22 @@ for (const [name, open, close] of [
 		dom.dispose();
 	});
 }
+
+test("an edited rule moves the inline in a block in an inline-block", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 8});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html:
+			"<style>span { padding-left: 2ch }</style>" +
+			"<div style='display: inline-block'><p style='margin: 0'>a" +
+			"<span>b</span></p></div>",
+	});
+	await dom.attach();
+	await nextFrame(dom);
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("a  b");
+	const [rule] = dom.document.styleSheets[0].cssRules;
+	(rule as CSSStyleRule).style.paddingLeft = "0";
+	await nextFrame(dom);
+	expect(terminal.getPlainText().split("\n")[0].trimEnd()).toBe("ab");
+	dom.dispose();
+});
