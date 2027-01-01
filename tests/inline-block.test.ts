@@ -947,3 +947,30 @@ test("a fixed box in a transformed one passes a positioned box between", async (
 	expect([x, y]).toEqual([outer.x, outer.y + 1]);
 	dom.dispose();
 });
+
+for (const [name, open, close] of [
+	["an inline-block", "<u style='display: inline-block'>", "</u>"],
+	[
+		"two inline-blocks",
+		"<u style='display: inline-block'><u style='display: inline-block'>",
+		"</u></u>",
+	],
+	["an inline-flex", "<u style='display: inline-flex'>", "</u>"],
+]) {
+	test(`an absolute box keeps to its positioned inline-block inside ${name}`, async () => {
+		const terminal = new MockProcess({cols: 30, rows: 8});
+		const dom = new TermDOM({
+			transport: terminal.transport,
+			html:
+				`<div>one<br>two</div><p style="margin: 0">&gt;${open}` +
+				"<b style='display: inline-block; position: relative; width: 5ch'>ab" +
+				"<i style='position: absolute; top: 0; right: 0'>@</i></b>" +
+				`${close}</p>`,
+		});
+		await dom.attach();
+		await nextFrame(dom);
+		expect(terminal.getPlainText().split("\n").map((line) => line.trim()))
+			.toContain(">ab  @");
+		dom.dispose();
+	});
+}

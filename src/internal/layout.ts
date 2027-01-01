@@ -7462,6 +7462,32 @@ function getSolvingOrigin(
 		: {x: origin.x + content.x, y: origin.y + content.y};
 }
 
+// Whether the lines in the box are kept in the line that holds it.
+function isLaidOutInLine(layout: Layout, container: Element): boolean {
+	return isAtomicInline(getLayoutDisplay(container)) &&
+		!layout.nodeMap.has(container) &&
+		!layout.boxes.get(container)?.independentFormattingContext;
+}
+
+// The lines of the container that hold the node, and where they start in the
+// tree of `root`.
+function getSolvedLines(
+	layout: Layout,
+	container: Element,
+	node: Node,
+	root: LayoutNode,
+): {x: number; y: number; lines: Lines | null} | null {
+	if (isLaidOutInLine(layout, container)) {
+		return getAtomicContent(layout, container, root);
+	}
+	const run = getEntryIn(getContainerBox(layout, container), container, node);
+	if (run?.kind !== "anonymous" || !run.layoutNode || !run.fragments) {
+		return null;
+	}
+	const origin = getSolvingOrigin(layout, run.layoutNode, root);
+	return origin && {...origin, lines: run.fragments};
+}
+
 // Where the content of an atomic inline starts in the tree of `root`, and its
 // lines, where it has no tree of its own.
 function getAtomicContent(
@@ -7473,27 +7499,23 @@ function getAtomicContent(
 	if (container === null) {
 		return null;
 	}
-	const run = getEntryIn(getContainerBox(layout, container), container, host);
-	const lines = run?.fragments;
+	const around = getSolvedLines(layout, container, host, root);
+	const lines = around?.lines;
 	const placed = lines ? findInlineBlockSegment(lines, host) : null;
-	if (!run?.layoutNode || !lines || placed === null) {
-		return null;
-	}
-	const origin = getSolvingOrigin(layout, run.layoutNode, root);
-	if (origin === null) {
+	if (!around || !lines || placed === null) {
 		return null;
 	}
 	const {line, segment, leaf} = placed;
 	const {boxModel} = leaf;
 	return {
 		x:
-			origin.x +
+			around.x +
 			getLineStart(container, lines, line) +
 			lines.getX(segment) +
 			boxModel.borderLeftWidth +
 			boxModel.paddingLeft,
 		y:
-			origin.y +
+			around.y +
 			lines.getY(line) +
 			lines.getDY(segment) +
 			boxModel.borderTopWidth +
@@ -7519,11 +7541,7 @@ function getStaticPosition(
 		return null;
 	}
 	const root = getLayoutRoot(containingBlock);
-	if (
-		isAtomicInline(getLayoutDisplay(container)) &&
-		!layout.nodeMap.has(container) &&
-		!layout.boxes.get(container)?.independentFormattingContext
-	) {
+	if (isLaidOutInLine(layout, container)) {
 		const content = getAtomicContent(layout, container, root);
 		if (content === null) {
 			return null;
@@ -7682,10 +7700,12 @@ function getInlineContainingArea(
 			};
 		}
 		const blockNode = layout.nodeMap.get(block);
-		if (!blockNode || getLayoutRoot(blockNode) !== getLayoutRoot(node)) {
+		const origin = blockNode === undefined
+			? null
+			: getSolvingOrigin(layout, blockNode, getLayoutRoot(node));
+		if (blockNode === undefined || origin === null) {
 			return null;
 		}
-		const origin = getAbsolutePosition(layout, blockNode, true);
 		const nodeOrigin = getAbsolutePosition(layout, node, true);
 		return {
 			left: origin.x - nodeOrigin.x + box.borderLeftWidth,
@@ -7704,10 +7724,9 @@ function getInlineContainingArea(
 	if (!container) {
 		return null;
 	}
-	const run = getEntryIn(getContainerBox(layout, container), container, block);
-	const runNode = run?.kind === "anonymous" ? run.layoutNode : null;
-	const lines = run?.fragments;
-	if (!runNode || !lines || getLayoutRoot(runNode) !== getLayoutRoot(node)) {
+	const origin = getSolvedLines(layout, container, block, getLayoutRoot(node));
+	const lines = origin?.lines;
+	if (!origin || !lines) {
 		return null;
 	}
 	const atomic = isAtomicInline(getLayoutDisplay(block));
@@ -7764,7 +7783,6 @@ function getInlineContainingArea(
 	const border = atomic
 		? findInlineBlockSegment(lines, block)!.leaf.boxModel
 		: null;
-	const origin = getAbsolutePosition(layout, runNode, true);
 	const nodeOrigin = getAbsolutePosition(layout, node, true);
 	left += origin.x - nodeOrigin.x + (border?.borderLeftWidth ?? 0);
 	top += origin.y - nodeOrigin.y + (border?.borderTopWidth ?? 0);
