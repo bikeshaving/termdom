@@ -12032,7 +12032,9 @@ function dropDocumentSheets(
 		}
 	}
 	trimSharedTables(cascade);
-	cascade.pseudoSubjects = null;
+	if (dropped.some(mayAttachPseudoElement)) {
+		cascade.pseudoSubjects = null;
+	}
 	cascade.hasResults = null;
 	// Recompute whether hover needs tracking. Other flags set by a dropped rule
 	// only cost a little until the next parse.
@@ -12218,7 +12220,10 @@ function fileFreshDocumentRules(cascade: Cascade, before: number): void {
 	} else {
 		fileFreshRules(cascade, before, compare);
 	}
-	cascade.pseudoSubjects = null;
+	if (cascade.pseudoSubjects !== null) {
+		const quirks = cascade.document.compatMode === "BackCompat";
+		addPseudoSubjects(cascade.pseudoSubjects, fresh, null, quirks);
+	}
 	restyleForFreshRules(cascade, fresh);
 }
 
@@ -18448,6 +18453,18 @@ function getPseudoSubjects(cascade: Cascade): PseudoSubjects {
 	return subjects;
 }
 
+// Whether the rule could give an element a pseudo-element that is attached.
+// ::placeholder, ::selection and ::part style nodes already in the UA shadow
+// trees.
+function mayAttachPseudoElement(rule: ParsedCSSRule): boolean {
+	const type = getComplex(rule).pseudoElement?.name;
+	if (type === "before" || type === "after") {
+		return mayGiveContent(rule);
+	}
+	return (type === undefined || type === "part" || type === "slotted") &&
+		isListItemRule(rule);
+}
+
 // Adds what the rules that could give an element a pseudo-element require of
 // it.
 function addPseudoSubjects(
@@ -18458,19 +18475,13 @@ function addPseudoSubjects(
 ): void {
 	for (let index = 0; index < rules.length; index++) {
 		const rule = rules[index];
-		// Only the pseudo-elements that are attached. ::placeholder, ::selection
-		// and ::part style nodes already in the UA shadow trees.
-		const type = getComplex(rule).pseudoElement?.name;
-		const generates = type === "before" || type === "after";
-		if (
-			generates
-				? !mayGiveContent(rule)
-				: (type !== undefined && type !== "part" && type !== "slotted") ||
-					!isListItemRule(rule)
-		) {
+		if (!mayAttachPseudoElement(rule)) {
 			continue;
 		}
-		const kind = generates ? subjects.generating : subjects.listItems;
+		const type = getComplex(rule).pseudoElement?.name;
+		const kind = type === "before" || type === "after"
+			? subjects.generating
+			: subjects.listItems;
 		if (type === "part" || isOfPart(rule)) {
 			// The UA sheet's are for the parts of built-in controls.
 			kind.parts ||= rule.origin === "author";
