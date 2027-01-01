@@ -10362,7 +10362,8 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 	// A ::marker needs no rule, since list-style-type gives it content. List
 	// items are found by tag, by inline style, and by every rule that declares
 	// the display.
-	const likely = '[style*="list-item"], li, summary';
+	const likely =
+		'[style*="list-item"], [style*="inherit"], [style*="var("], li, summary';
 	const listItems = new Set<Element>(cascade.document.querySelectorAll(likely));
 	const {parts, slotted} = getPseudoSubjects(cascade).listItems;
 	const likelyInTree = parts ? `${likely}, [part]` : likely;
@@ -13398,6 +13399,9 @@ function restyleInheritor(
 			) {
 				return;
 			}
+			// What it generates is a box of the element above it too.
+			dropPseudoStyles(cascade, element);
+			reattachInheritor(cascade, element, restyle);
 		} else {
 			const cache = cascade.computedStyleCache;
 			dropStyle(cascade, element, restyle.notifyLayout);
@@ -14202,7 +14206,7 @@ function isRevert(value: string): boolean {
 // appearance, after revert falls back to the UA and revert-layer to the
 // previous layer (css-ui-4 §7.2.1). The value itself doesn't matter.
 function disablesNativeAppearance(
-	rules: readonly ParsedCSSRule[],
+	rules: readonly CascadedRule[],
 	inline: CSSValues.DeclarationBlock,
 ): boolean {
 	let reverts = false;
@@ -14305,26 +14309,40 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 		return null;
 	}
 	parseStylesheetsIfStale(cascade);
-	cascade.resolvingAppearances.add(element);
-	if (import.meta.litest) {
-		if (cascade.trace !== null) {
-			cascade.trace.reads?.push(element, "appearance");
-		}
-	}
-	let rules: ParsedCSSRule[];
-	try {
-		rules = getMatchingRules(cascade, element);
-	} finally {
-		cascade.resolvingAppearances.delete(element);
+	// Only the UA's rules test it, and none of those sets it, so a style the
+	// element already has gives the same answer. That style also holds the
+	// element's presentational hints as a rule, which are no part of this.
+	const style = cascade.computedStyleCache.get(element);
+	let rules: readonly CascadedRule[];
+	let appearance: string;
+	if (
+		style !== undefined && isCurrent(style) && getHintRule(element) === null
+	) {
+		rules = style.cssRules;
+		appearance = style.computedValue("appearance");
+	} else {
+		cascade.resolvingAppearances.add(element);
 		if (import.meta.litest) {
 			if (cascade.trace !== null) {
-				cascade.trace.reads?.push(element, "appearance read");
+				cascade.trace.reads?.push(element, "appearance");
 			}
 		}
+		let matched: ParsedCSSRule[];
+		try {
+			matched = getMatchingRules(cascade, element);
+		} finally {
+			cascade.resolvingAppearances.delete(element);
+			if (import.meta.litest) {
+				if (cascade.trace !== null) {
+					cascade.trace.reads?.push(element, "appearance read");
+				}
+			}
+		}
+		const read = (): string => createComputedStyle(element, matched, null)
+			.computedValue("appearance");
+		appearance = isInRealm(null) ? read() : runInRealm(null, read);
+		rules = matched;
 	}
-	const read = (): string => createComputedStyle(element, rules, null)
-		.computedValue("appearance");
-	const appearance = isInRealm(null) ? read() : runInRealm(null, read);
 	// An empty button keeps its brackets, as an image the terminal can't draw
 	// keeps its alt text.
 	used = appearance === "none"
@@ -18683,8 +18701,15 @@ function mayInheritInsideMarker(element: Element): boolean {
 	return false;
 }
 
+// Whether the block may make a list item, by its own display, its parent's or
+// one in a variable.
 function isListItemBlock(block: CSSValues.DeclarationBlock): boolean {
-	return CSSValues.getDeclaredValue(block, "display") === "list-item";
+	const display = CSSValues.getDeclaredValue(block, "display");
+	return display !== undefined && (
+		display === "list-item" ||
+		display === "inherit" ||
+		CSSValues.getVariableReferences(display) !== null
+	);
 }
 
 function isListItemRule(rule: ParsedCSSRule): boolean {

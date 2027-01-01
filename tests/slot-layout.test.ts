@@ -259,3 +259,17 @@ test("absolute boxes that trade slots are drawn in their new order", async () =>
 	expect(terminal.getVisibleText().trimEnd()).toBe("first");
 	dom.dispose();
 });
+
+test("an inline that no slot takes has an empty rect", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		html: "<div>t<x-h><b>q</b></x-h></div>",
+	});
+	await dom.attach();
+	const host = dom.document.querySelector("x-h")!;
+	host.attachShadow({mode: "open"}).innerHTML = "<p>z</p>";
+	const {x, y, width, height} = host.firstElementChild!.getBoundingClientRect();
+	expect([x, y, width, height]).toEqual([0, 0, 0, 0]);
+	dom.dispose();
+});
