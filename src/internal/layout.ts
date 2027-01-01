@@ -11717,7 +11717,7 @@ function isUnderAny(node: Node, tops: ReadonlySet<Node>): boolean {
 // is hidden and has none. A block in an inline splits the line around them,
 // which that build doesn't see.
 function isBuiltWithParent(layout: Layout, element: Element): boolean {
-	if (layout.added?.has(element) || !isNew(layout, element)) {
+	if (!isNew(layout, element)) {
 		return false;
 	}
 	// Asked first, since a hidden element needs no style.

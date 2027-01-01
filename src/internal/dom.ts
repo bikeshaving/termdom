@@ -161,9 +161,9 @@ import {
 import {
 	descendants,
 	inclusiveDescendants,
+	nextShadowIncluding,
 	NodeIterator,
 	shadowIncludingInclusiveDescendants,
-	shadowIncludingInclusiveDescendantSlots,
 	TreeWalker,
 } from "./dom/walkers.ts";
 import type {Exchange} from "./exchange.ts";
@@ -3220,9 +3220,9 @@ export function insertNode(
 			assignSlottablesForTree(treeRoot);
 		}
 		for (
-			const descendantSlots of shadowIncludingInclusiveDescendantSlots(
-				insertedSlots,
-			)
+			let descendantSlots: Slots<Node> | null = insertedSlots;
+			descendantSlots !== null;
+			descendantSlots = nextShadowIncluding(descendantSlots, insertedSlots)
 		) {
 			descendantSlots.connected = connected;
 			descendantSlots.insertionSteps();
@@ -3570,15 +3570,23 @@ export function removeNode(node: Node, suppressObservers = false): void {
 	releasePointerCaptureOnRemoval(document, node);
 	movePointerStatesOffRemoval(document, node, parent);
 	const parentWasConnected = _(parent).connected;
-	for (const descendant of shadowIncludingInclusiveDescendants(node)) {
-		_(descendant).connected = false;
-		_(descendant).removingSteps(parent);
+	for (
+		let descendantSlots: Slots<Node> | null = nodeSlots;
+		descendantSlots !== null;
+		descendantSlots = nextShadowIncluding(descendantSlots, nodeSlots)
+	) {
+		descendantSlots.connected = false;
+		descendantSlots.removingSteps(parent);
 		if (
 			parentWasConnected &&
-			getNodeType(descendant) === ELEMENT_NODE &&
-			_((descendant as Element)).customState === "custom"
+			descendantSlots.nodeType === ELEMENT_NODE &&
+			(descendantSlots as Slots<Element>).customState === "custom"
 		) {
-			enqueueCallbackReaction(descendant as Element, "disconnectedCallback", []);
+			enqueueCallbackReaction(
+				getObject(descendantSlots) as Element,
+				"disconnectedCallback",
+				[],
+			);
 		}
 	}
 	runChildrenChangedSteps(parent, [node], false);
@@ -6205,7 +6213,16 @@ defineSteps(Element, {
 				namespace,
 			]);
 		}
-		syncUAShadowTree(getOwner(this));
+		// No control shows these, and no form state depends on them.
+		if (
+			namespace !== null ||
+			!(localName === "class" ||
+				localName === "style" ||
+				localName.startsWith("data-") ||
+				localName.startsWith("aria-"))
+		) {
+			syncUAShadowTree(getOwner(this));
+		}
 	},
 
 	cloneSingle(document: Document): Node {
@@ -29280,15 +29297,10 @@ function parseHTMLFragment(
 	} finally {
 		parseRegistry = outerRegistry;
 	}
-	const fragment =
-		document.createDocumentFragment() as unknown as DocumentFragment;
-	for (const child of getChildNodeArray(parsed)) {
-		insertNode(child, fragment, null, true);
-	}
 	if (allowDeclarativeShadowRoots) {
-		attachDeclarativeShadowRoots(fragment);
+		attachDeclarativeShadowRoots(parsed);
 	}
-	return fragment;
+	return parsed;
 }
 
 // The members marked [CEReactions] in the IDL: anything that can insert,
