@@ -24,7 +24,6 @@ import {
 	getDeclaredDisplay,
 	getFieldBackground,
 	getLengthContext,
-	getLineMargins,
 	getMarkerContent,
 	getPseudoStyleGroup,
 	getStyleGroup,
@@ -75,7 +74,6 @@ import {
 	type Display,
 	forEachSelectionSpan,
 	fullWidthFixedRows,
-	getExtentFrame,
 	getLayoutNode,
 	getLineAlignOffset,
 	getLineStart,
@@ -84,13 +82,12 @@ import {
 	getPositionedClip,
 	getRelativeOffset,
 	getRun,
-	hasItemParent,
+	getStoredExtent,
 	hoistedToLayer,
 	INSET_EDGES,
 	isAtomicInline,
 	isStackingContext,
 	type Layout,
-	paintExtent,
 	type PreparedFragment,
 	prepareTextFragments,
 	renderTextFragment,
@@ -104,7 +101,7 @@ import {
 	type LayoutNode,
 } from "./layoutsolver.ts";
 import {loadGradients, loadMathML} from "./lazy.ts";
-import type {InlineBlockLeaf, Lines} from "./lines.ts";
+import type {Lines} from "./lines.ts";
 import type {MathCell} from "./mathml.ts";
 import {isReplacedBox, renderReplaced} from "./replaced.ts";
 import {implementsInterface} from "./slots.ts";
@@ -479,10 +476,17 @@ function withoutHangingSpaces(
 	return text.slice(0, end);
 }
 
+// Most nodes in a run are not moved by relative positioning, and share
+// this.
+const NO_SHIFT: Origin = Object.freeze({x: 0, y: 0});
+
 interface PainterRun {
 	texts: Map<Text, TextFragment[]>;
 	boxes: Map<Element, Rect[]>;
-	leaves: Map<Element, {rect: Rect; leaf: InlineBlockLeaf}>;
+	// The run's layout node, which holds the boxes on its lines, and where it
+	// is.
+	node: LayoutNode | null;
+	origin: Origin;
 	// What resolving the run works from: the line each box's last rect is
 	// on.
 	boxLines: Map<Element, number>;
@@ -500,7 +504,8 @@ function takeRun(): PainterRun {
 	runs[runDepth] ??= {
 		texts: new Map(),
 		boxes: new Map(),
-		leaves: new Map(),
+		node: null,
+		origin: NO_SHIFT,
 		boxLines: new Map(),
 	};
 	return runs[runDepth++];
@@ -509,7 +514,7 @@ function takeRun(): PainterRun {
 function releaseRun(run: PainterRun): void {
 	clearMap(run.texts);
 	clearMap(run.boxes);
-	clearMap(run.leaves);
+	run.node = null;
 	clearMap(run.boxLines);
 	runDepth--;
 }
@@ -641,11 +646,8 @@ export class Painter {
 	topLayer: Set<Element>;
 	// Each list marker paints at most once per frame.
 	renderedOutsideMarkers: WeakSet<Element>;
-	// Paint extents are cached in unscrolled rows of a frame: the
-	// document's, or an inline-block's own root's. The band is culled
-	// against them in the frame being painted, which a scrolled subtree
-	// paints this many rows higher than it counts.
-	frame: LayoutNode;
+	// Paint extents are cached in unscrolled document rows, and a scrolled
+	// subtree paints this many rows higher than they count.
 	scrolledRows: number;
 	highlightedText: HighlightRuns;
 	highlightStyles: Map<Element, Map<string, HighlightPaint | null>>;
@@ -682,7 +684,6 @@ export class Painter {
 		framebuffer: Framebuffer,
 	) {
 		this.renderedOutsideMarkers = new WeakSet<Element>();
-		this.frame = layout.initialBlock;
 		this.scrolledRows = 0;
 		this.highlightedText = createHighlightRuns(64);
 		this.highlightStyles = new Map();
@@ -817,7 +818,7 @@ export function getRowsAfterPageScroll(
 		if (node?.style.positionType !== "fixed" || !flatIsConnected(element)) {
 			continue;
 		}
-		const extent = paintExtent(node, layout.initialBlock);
+		const extent = getStoredExtent(node);
 		if (extent === undefined) {
 			return undefined;
 		}
@@ -921,11 +922,15 @@ export function rowShiftCarriesPaint(
 		node !== null && node.parent !== null;
 		node = node.parent
 	) {
+		// The text on a line beside it would move with it.
+		if (node.parent.measure !== null) {
+			return false;
+		}
 		const siblings = node.parent.children;
 		for (let index = 0; index < siblings.length; index++) {
 			const extent = siblings[index] === node
 				? undefined
-				: paintExtent(siblings[index], layout.initialBlock);
+				: getStoredExtent(siblings[index]);
 			if (
 				extent !== undefined &&
 				extent.bottom > extent.top &&
@@ -1125,7 +1130,6 @@ function paintBand(
 	layers: StackingLayers,
 ): void {
 	painter.renderedOutsideMarkers = new WeakSet<Element>();
-	painter.frame = painter.layout.initialBlock;
 	painter.scrolledRows = 0;
 	renderStackingContext(painter, root, ctx, layers);
 	for (const element of rendered) {
@@ -1354,27 +1358,7 @@ function paintEntry(
 	if (rect === null) {
 		return;
 	}
-	const paint = () =>
-		paintBlock(
-			painter,
-			element,
-			node,
-			{x: rect.x, y: rect.y},
-			ctx,
-			afterOwnBox,
-		);
-	// A box an inline-block lays out has its extents counted from that
-	// box's own root, so the band is counted from there too, as it is when
-	// the inline-block paints its content.
-	const frame = getExtentFrame(node);
-	const extent = frame === undefined ? undefined : paintExtent(node, frame);
-	if (
-		frame === undefined || extent === undefined || frame === layout.initialBlock
-	) {
-		paint();
-		return;
-	}
-	paintInFrame(painter, frame, extent.origin - Math.round(rect.y), paint);
+	paintBlock(painter, element, node, {x: rect.x, y: rect.y}, ctx, afterOwnBox);
 }
 
 // Whether paintEntry would paint nothing, the band being clear of the
@@ -1385,35 +1369,7 @@ function isEntryCulled(
 	ctx: CellPainter,
 ): boolean {
 	const node = getLayoutNode(painter.layout, element);
-	if (node === null) {
-		return true;
-	}
-	const frame = getExtentFrame(node);
-	return (
-		(frame === undefined ||
-			paintExtent(node, frame) === undefined ||
-			frame === painter.layout.initialBlock) &&
-		isOutsideViewport(painter, ctx, node, element)
-	);
-}
-
-// Paint with the band counted in another frame's rows.
-function paintInFrame(
-	painter: Painter,
-	frame: LayoutNode,
-	scrolledRows: number,
-	paint: () => void,
-): void {
-	const previousFrame = painter.frame;
-	const previousScrolled = painter.scrolledRows;
-	painter.frame = frame;
-	painter.scrolledRows = scrolledRows;
-	try {
-		paint();
-	} finally {
-		painter.frame = previousFrame;
-		painter.scrolledRows = previousScrolled;
-	}
+	return node === null || isOutsideViewport(painter, ctx, node, element);
 }
 
 function isOutsideViewport(
@@ -1422,7 +1378,7 @@ function isOutsideViewport(
 	node: LayoutNode,
 	element: Element | null,
 ): boolean {
-	const extent = paintExtent(node, painter.frame);
+	const extent = getStoredExtent(node);
 	if (extent === undefined) {
 		return false;
 	}
@@ -1480,7 +1436,7 @@ function paintInside(
 	style: PaintStyle,
 	rect: Rect,
 	ctx: CellPainter,
-	content: LayoutNode | InlineBlockLeaf,
+	node: LayoutNode,
 ): void {
 	if (isReplacedBox(element)) {
 		paintReplaced(element, style, rect, ctx);
@@ -1496,22 +1452,18 @@ function paintInside(
 		paintOutline(element, style, rect, ctx);
 		return;
 	}
-	paintContent(painter, element, style, rect, ctx, content);
+	paintContent(painter, element, rect, ctx, node);
 	strokeSharedBorders(painter, element, style, rect, ctx);
 	paintOutline(element, style, rect, ctx);
 }
 
-// What a box lays its content out as: its layout node's children, or the
-// lines of the inline-block it is.
 function paintContent(
 	painter: Painter,
 	element: Element,
-	style: PaintStyle,
 	rect: Rect,
 	ctx: CellPainter,
-	content: LayoutNode | InlineBlockLeaf,
+	node: LayoutNode,
 ): void {
-	const layout = painter.layout;
 	const isRoot = isDocumentElement(element) || isBodyElement(element);
 	const scrolledRows = isRoot ? 0 : getScrollOffset(element, "top");
 	const scrolledCols = isRoot ? 0 : getScrollOffset(element, "left");
@@ -1533,61 +1485,7 @@ function paintContent(
 	);
 	painter.scrolledRows = previousScrolled + scrolledRows;
 	try {
-		const box = layout.getBox(element);
-		const context = box?.independentFormattingContext ?? null;
-		const own = box?.fragments ? ownLeaf(box.fragments, element) : null;
-		if (own !== null && own.breakResult) {
-			paintLines(
-				painter,
-				own.breakResult,
-				flowContent(element),
-				element,
-				element,
-				{x: origin.x + style.contentInsetX, y: origin.y + style.contentInsetY},
-				ctx,
-			);
-		} else if (own === null && box?.fragments) {
-			// A blockified inline reserved padding and border in its box
-			// that its lines count from the inside of, and aligns them by
-			// its own text-align.
-			const inset = style.display === "inline" && hasItemParent(element);
-			paintLines(
-				painter,
-				box.fragments,
-				flowContent(element),
-				element,
-				inset ? element : box.container,
-				{
-					x: origin.x + (inset ? style.contentInsetX : 0),
-					y: origin.y + (inset ? style.contentInsetY : 0),
-				},
-				ctx,
-			);
-		} else if (context !== null) {
-			// The box lays its content out from 0, so what the viewport shows
-			// of it is counted from where it paints, not from the document.
-			const top = origin.y + style.contentInsetY;
-			const inside = {x: origin.x + style.contentInsetX, y: top};
-			paintInFrame(painter, context, -top, () =>
-				paintNodes(painter, context, inside, ctx),
-			);
-		} else if (!("type" in content)) {
-			paintNodes(painter, content, origin, ctx);
-		} else if (content.breakResult) {
-			const model = content.boxModel;
-			paintLines(
-				painter,
-				content.breakResult,
-				flowContent(element),
-				element,
-				element,
-				{
-					x: origin.x + model.paddingLeft + model.borderLeftWidth,
-					y: origin.y + model.paddingTop + model.borderTopWidth,
-				},
-				ctx,
-			);
-		}
+		paintNodes(painter, node, origin, ctx);
 		if (overflowX !== "visible") {
 			paintOverflowMarkers(painter, element, ctx);
 		}
@@ -1685,14 +1583,6 @@ function paintOverflowMarkers(
 	}
 }
 
-function ownLeaf(lines: Lines, element: Element): InlineBlockLeaf | null {
-	if (lines.count !== 1 || lines.leaves.length !== 1) {
-		return null;
-	}
-	const leaf = lines.getInlineBlock(0);
-	return leaf?.node === element ? leaf : null;
-}
-
 function paintNodes(
 	painter: Painter,
 	node: LayoutNode,
@@ -1730,7 +1620,7 @@ function paintNodes(
 		}
 		const run = getRun(layout, child);
 		if (run !== null) {
-			paintRun(painter, run, childOrigin, ctx);
+			paintRun(painter, run, child, childOrigin, ctx);
 		} else if (
 			getNodeType(owner) === owner.ELEMENT_NODE &&
 			(implementsInterface(owner, HTMLElement) ||
@@ -1772,7 +1662,7 @@ function visibleChildren(
 	const children = node.children;
 	const top = -ctx.rowOffset + painter.scrolledRows + ctx.bandTop;
 	const bottom = top + ctx.bandBottom - ctx.bandTop;
-	const extent = paintExtent(node, painter.frame);
+	const extent = getStoredExtent(node);
 	const owner = node.owner as Node | null;
 	if (
 		extent === undefined ||
@@ -1788,7 +1678,7 @@ function visibleChildren(
 	let hi = children.length;
 	while (lo < hi) {
 		const mid = (lo + hi) >>> 1;
-		const childExtent = paintExtent(children[mid], painter.frame);
+		const childExtent = getStoredExtent(children[mid]);
 		if (childExtent !== undefined && childExtent.bottom <= top) {
 			lo = mid + 1;
 		} else {
@@ -1797,7 +1687,7 @@ function visibleChildren(
 	}
 	const visible: LayoutNode[] = [];
 	for (let i = lo; i < children.length; i++) {
-		const childExtent = paintExtent(children[i], painter.frame);
+		const childExtent = getStoredExtent(children[i]);
 		if (childExtent !== undefined && childExtent.top >= bottom) {
 			break;
 		}
@@ -2175,12 +2065,11 @@ function getCursorColor(element: Element): number | null {
 	return parsed === null || parsed.alpha === 0 ? null : parsed.color;
 }
 
-// A run's lines, from the box that broke them. The origin is the run's
-// layout node's; an atomic inline heading a run styled from it has that
-// node at its margin edge while its segment counts from its margin box.
+// A run's lines, from the box that broke them, and the boxes on them.
 function paintRun(
 	painter: Painter,
 	box: Box,
+	node: LayoutNode,
 	origin: Origin,
 	ctx: CellPainter,
 ): void {
@@ -2188,39 +2077,13 @@ function paintRun(
 	if (lines === null) {
 		return;
 	}
-	const head = box.head;
-	let x = origin.x;
-	if (
-		box.styledFrom === head &&
-		isAtomicInline(getPaintStyle(painter, head as Element).display as Display)
-	) {
-		x -= getLineMargins(head as Element).marginLeft;
-	}
-	paintLines(
-		painter,
-		lines,
-		box.members,
-		box.container,
-		box.container,
-		{x, y: origin.y},
-		ctx,
-	);
-}
-
-function paintLines(
-	painter: Painter,
-	lines: Lines,
-	members: readonly Node[],
-	container: Element,
-	alignContainer: Element,
-	origin: Origin,
-	ctx: CellPainter,
-): void {
 	const run = takeRun();
+	run.node = node;
+	run.origin = origin;
 	try {
-		resolveRun(painter, run, lines, container, alignContainer, origin);
-		for (let index = 0; index < members.length; index++) {
-			paintMember(painter, members[index], run, ctx);
+		resolveRun(painter, run, lines, box.container);
+		for (let index = 0; index < box.members.length; index++) {
+			paintMember(painter, box.members[index], run, ctx);
 		}
 	} finally {
 		releaseRun(run);
@@ -2241,15 +2104,17 @@ function paintMember(
 		return;
 	}
 	const element = node as Element;
-	const leaf = run.leaves.get(element);
-	if (leaf !== undefined) {
-		paintAtomic(painter, element, leaf.leaf, leaf.rect, ctx);
-		return;
-	}
 	if (hoistedToLayer(painter.layout, element)) {
 		return;
 	}
-	paintInline(painter, element, run, ctx);
+	const box = getLayoutNode(painter.layout, element);
+	if (box === null) {
+		paintInline(painter, element, run, ctx);
+	} else if (box.parent === run.node) {
+		const {x, y} = run.origin;
+		const origin = {x: x + box.snappedLeft, y: y + box.snappedTop};
+		paintBlock(painter, element, box, origin, ctx);
+	}
 }
 
 function paintInline(
@@ -2349,30 +2214,6 @@ function paintReplaced(
 	);
 }
 
-function paintAtomic(
-	painter: Painter,
-	element: Element,
-	leaf: InlineBlockLeaf,
-	rect: Rect,
-	ctx: CellPainter,
-): void {
-	const style = getPaintStyle(painter, element);
-	if (style.display === "none" || style.opacity === 0) {
-		return;
-	}
-	paintBox(painter, element, style, [rect], rect, ctx);
-	if (style.visible) {
-		renderOutsideMarker(painter, element, style, rect, ctx);
-	}
-	paintCaret(painter, element, style, ctx);
-
-	paintInside(painter, element, style, rect, ctx, leaf);
-}
-
-// Most nodes in a run are not moved by relative positioning, and share
-// this.
-const NO_SHIFT: Origin = Object.freeze({x: 0, y: 0});
-
 interface LineTextSpan {
 	node: Text | null;
 	left: number;
@@ -2415,11 +2256,10 @@ function resolveRun(
 	run: PainterRun,
 	lines: Lines,
 	container: Element,
-	alignContainer: Element,
-	origin: Origin,
 ): void {
+	const {origin} = run;
 	for (let line = 0; line < lines.count; line++) {
-		const lineX = origin.x + getLineStart(alignContainer, lines, line);
+		const lineX = origin.x + getLineStart(container, lines, line);
 		const lineY = origin.y + lines.getY(line);
 		const textTop = lines.getTextTop(line);
 		let spanCount = 0;
@@ -2428,7 +2268,6 @@ function resolveRun(
 			const node = lines.getNode(segment);
 			const x = lines.getX(segment);
 			const width = lines.getWidth(segment);
-			const block = lines.getInlineBlock(segment);
 			const edge = lines.getEdge(segment);
 			if (lines.getType(segment) === "text") {
 				let span: LineTextSpan | undefined;
@@ -2465,16 +2304,15 @@ function resolveRun(
 					span.right = Math.max(span.right, right);
 					span.end = lines.getDataEnd(segment);
 				}
-			} else if (block !== null) {
-				const shift = getShift(painter, container, node);
+			} else if (lines.getInlineBlock(segment) !== null) {
+				const box = getLayoutNode(painter.layout, node as Element)!;
 				const rect = takeRect(
 					painter,
-					lineX + x + shift.x,
-					lineY + lines.getDY(segment) + shift.y,
-					width,
-					lines.getHeight(segment),
+					origin.x + box.snappedLeft,
+					origin.y + box.snappedTop,
+					getComputedWidth(box),
+					getComputedHeight(box),
 				);
-				run.leaves.set(block.node, {rect, leaf: block});
 				coverAncestors(painter, run, node, container, lineY, rect);
 			} else if (edge !== null) {
 				// The margin is outside the box it edges and inside the ones

@@ -40,6 +40,9 @@ export interface Value {
 
 	/** On a percent: the expression that takes the basis instead. */
 	math?: MathExpression;
+
+	/** On a percent: the cells the box's own edges add to it. */
+	edges?: number;
 }
 
 const CSS_WIDE_KEYWORDS = new Set([

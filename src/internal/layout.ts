@@ -120,7 +120,12 @@ import {
 	writeTraceFile,
 } from "./litest.ts";
 import type {MathBox} from "./mathml.ts";
-import {getReplacedSize, isReplacedBox, measureReplaced} from "./replaced.ts";
+import {
+	getNaturalRatio,
+	getReplacedSize,
+	isReplacedBox,
+	measureReplaced,
+} from "./replaced.ts";
 import {_, implementsInterface, MAX_RESTYLED} from "./slots.ts";
 import {
 	type ClusterWidths,
@@ -471,12 +476,6 @@ export function hasItemParent(element: Element): boolean {
 	return parent !== null && hasItemChildren(getLayoutDisplay(parent));
 }
 
-// A box blockified where it stands, as a flex or grid item or a float is,
-// sized by its own width and laying its content out in its own box.
-function isBlockifiedInPlace(element: Element): boolean {
-	return hasItemParent(element) || getFloatType(element) !== "none";
-}
-
 // css-display-3 §2.7.
 function isBlockified(element: Element): boolean {
 	return answerOnce(element, BLOCKIFIED_READ, BLOCKIFIED, readBlockified);
@@ -559,13 +558,6 @@ function isInlineLevel(node: Node): boolean {
 	return isInlineDisplay(getUsedDisplay(node as Element));
 }
 
-// Computed display, not used. A flex item's inline-block is
-// blockified off its line but still measures its content as one unit
-// under a root of its own, and the used display would take that root away.
-function establishesIndependentFormattingContext(element: Element): boolean {
-	return isAtomicInline(getLayoutDisplay(element));
-}
-
 // A blockified inline holding block-level content is a block
 // container. Measured as a run, its content would end at the first
 // block inside it. One holding only inline content still measures as a
@@ -575,14 +567,10 @@ function isMeasuredAsRun(element: Element): boolean {
 }
 
 function readMeasuredAsRun(element: Element): boolean {
-	if (isOutOfFlow(element) || getFloatType(element) !== "none") {
-		return false;
-	}
-	const display = getLayoutDisplay(element);
-	if (!isInlineDisplay(display)) {
-		return false;
-	}
-	return isInlineLevel(element);
+	return !isOutOfFlow(element) &&
+		getFloatType(element) === "none" &&
+		getLayoutDisplay(element) === "inline" &&
+		isInlineLevel(element);
 }
 
 // An inline holding block-level content is broken apart (CSS2 §9.2.1.1).
@@ -838,10 +826,7 @@ function shouldCollapseWhitespaceTextNode(textNode: Text): boolean {
 
 	// Inside an inline box the space is on a line with content, and is a
 	// space.
-	if (
-		isInlineDisplay(getLayoutDisplay(parent)) &&
-		(isAtomicInline(getLayoutDisplay(parent)) || isInlineBox(parent))
-	) {
+	if (isInlineBox(parent)) {
 		return false;
 	}
 
@@ -1117,11 +1102,7 @@ function readMinMax(
 			false,
 			element,
 		);
-	return toValue(
-		typeof value === "number"
-			? value + getContentBoxEdges(element, vertical)
-			: value,
-	);
+	return value === null ? toValue(null) : toBoxValue(element, value, vertical);
 }
 
 export const INSET_EDGES = ["left", "top", "right", "bottom"] as const;
@@ -1484,6 +1465,22 @@ function getWidthSizingConstant(value: string): Sizing {
 // The solver sizes border boxes, so a content-box width gets its edges
 // added (css-sizing-3 §5.1). These are the edges the box model resolved,
 // so a none/hidden side or a percentage edge adds nothing.
+// A width, height or limit as the size of the whole box.
+function toBoxValue(
+	element: Element,
+	value: CSSValues.UnitValue,
+	vertical: boolean,
+): CSSValues.Value {
+	if (value === null) {
+		return toValue("auto");
+	}
+	const edges = getContentBoxEdges(element, vertical);
+	if (typeof value === "number") {
+		return toValue(value + edges);
+	}
+	return edges === 0 ? toValue(value) : {...toValue(value), edges};
+}
+
 function getContentBoxEdges(element: Element, vertical: boolean): number {
 	return getComputedValue(element, "box-sizing") === "content-box"
 		? getEdgeSpace(getBoxModel(element), vertical)
@@ -1521,10 +1518,7 @@ function getStyling(node: LayoutNode): Styling | null {
 }
 
 interface Extent {
-	// The root its rows are counted from: the document's, or the one an
-	// inline-block lays its own content out under, whose rows start at 0.
-	frame: LayoutNode;
-	// The box's own top, in absolute rows of its frame, and its left edge
+	// The box's own top, in document rows, and its left edge
 	// and size, which a repaint compares to find what moved.
 	origin: number;
 	left: number;
@@ -1559,7 +1553,7 @@ interface Extent {
 // Written after every solve, and read by the painter's row culling for
 // every child, so the records are kept and rewritten rather than remade.
 // A subtree roundToGrid left alone keeps its record while its top holds.
-function getStoredExtent(node: LayoutNode): Extent | undefined {
+export function getStoredExtent(node: LayoutNode): Extent | undefined {
 	return node.extent as Extent | undefined;
 }
 
@@ -1585,11 +1579,7 @@ function damageFixedRows(layout: Layout, node: LayoutNode): void {
 
 // Adds the rows of the children that left the box. False when they are not
 // known, and all of the box's own may have changed.
-function damageLostRows(
-	layout: Layout,
-	node: LayoutNode,
-	frame: LayoutNode,
-): boolean {
+function damageLostRows(layout: Layout, node: LayoutNode): boolean {
 	const lost = node.lostChildren!;
 	for (let index = 0; index < lost.length; index++) {
 		damageFixedRows(layout, lost[index]);
@@ -1602,7 +1592,6 @@ function damageLostRows(
 		const extent = getStoredExtent(child)!;
 		if (
 			child.parent !== null ||
-			extent.frame !== frame ||
 			node.style.clipsOverflow ||
 			child.style.positionType === "sticky"
 		) {
@@ -1628,7 +1617,6 @@ function computePaintExtents(
 	originTop: number,
 	settled = false,
 	fixed = false,
-	frame = node,
 ): Extent {
 	const top = originTop + node.snappedTop;
 	const left = originLeft + node.snappedLeft;
@@ -1641,7 +1629,6 @@ function computePaintExtents(
 	if (
 		extent !== undefined &&
 		extent.origin === top &&
-		extent.frame === frame &&
 		(settled || (node.settled &&
 				!node.movedSinceExtents &&
 				!node.lostChild &&
@@ -1657,9 +1644,7 @@ function computePaintExtents(
 	let moved = false;
 	// The record is kept on a frame that repaints whole too, which paints
 	// these lines, so a later frame compares against what is on the screen.
-	const measured = node.measure === null
-		? undefined
-		: getMeasuredLines(layout, node);
+	const measured = node.measure === null ? undefined : getMeasuredLines(node);
 	const subject = node.measureSubject as MeasureSubject | null;
 	// Lines align within the box they ended up in, which can be narrower than
 	// the space they were broken in.
@@ -1683,7 +1668,7 @@ function computePaintExtents(
 		moved =
 			(node.lostChildren !== null &&
 				extent !== undefined &&
-				!damageLostRows(layout, node, frame)) ||
+				!damageLostRows(layout, node)) ||
 			((shifted || resized) &&
 				(isRestyledForPaint(layout, node) || paintsOwnBox(layout, node))) ||
 			(node.measure !== null &&
@@ -1727,7 +1712,6 @@ function computePaintExtents(
 	node.lostChildren = null;
 	if (extent === undefined) {
 		extent = {
-			frame,
 			origin: top,
 			left: 0,
 			width: 0,
@@ -1768,18 +1752,13 @@ function computePaintExtents(
 	}
 	const clips = node.style.clipsOverflow;
 	let scrollRight = 0;
-	let scrollBottom: number | null = 0;
-	if (clips && node.measure !== null) {
-		if (measured === undefined) {
-			scrollBottom = null;
-		} else {
-			scrollRight =
-				node.style.border.left +
-				node.result.padding.left +
-				measured.maxLineWidth;
-			scrollBottom =
-				node.style.border.top + node.result.padding.top + measured.totalHeight;
-		}
+	let scrollBottom = 0;
+	// A replaced box has no lines, and nothing to scroll to.
+	if (clips && measured !== undefined) {
+		const {border} = node.style;
+		const {padding} = node.result;
+		scrollRight = border.left + padding.left + measured.maxLineWidth;
+		scrollBottom = border.top + padding.top + measured.totalHeight;
 	}
 	let rowOrdered = true;
 	let previousTop = -Infinity;
@@ -1793,14 +1772,13 @@ function computePaintExtents(
 			top,
 			settled || (node.settled && !node.movedSinceExtents),
 			fixed,
-			frame,
 		);
 		if (childExtent.top < previousTop || childExtent.bottom < previousBottom) {
 			rowOrdered = false;
 		}
 		previousTop = childExtent.top;
 		previousBottom = childExtent.bottom;
-		if (clips && scrollBottom !== null && child.style.displayType !== "none") {
+		if (clips && child.style.displayType !== "none") {
 			scrollRight = Math.max(
 				scrollRight,
 				child.snappedLeft + childExtent.overflowRight,
@@ -1832,7 +1810,6 @@ function computePaintExtents(
 		}
 	}
 	node.movedSinceExtents = false;
-	extent.frame = frame;
 	extent.origin = top;
 	extent.left = left;
 	extent.width = getComputedWidth(node);
@@ -1847,9 +1824,7 @@ function computePaintExtents(
 	extent.rowOrdered = rowOrdered;
 	extent.overflowRight = right;
 	extent.overflowBottom = bottom;
-	extent.scroll = clips && scrollBottom !== null
-		? {right: scrollRight, bottom: scrollBottom}
-		: null;
+	extent.scroll = clips ? {right: scrollRight, bottom: scrollBottom} : null;
 	return extent;
 }
 
@@ -1890,35 +1865,9 @@ function addLineReaches(
 			if (parentShift !== NO_SHIFT) {
 				shifts += `${segment}:${x},${y};`;
 			}
-			const leaf = lines.getInlineBlock(segment);
-			if (leaf === null) {
-				if (y !== 0) {
-					reaches.push([lineTop + y, lineTop + lines.getLineHeight(line) + y]);
-				}
-				continue;
-			}
-			const boxTop = lineTop + lines.getDY(segment) + y;
-			if (y !== 0) {
-				reaches.push([boxTop, boxTop + lines.getHeight(segment)]);
-			}
-			const top =
-				boxTop + leaf.boxModel.borderTopWidth + leaf.boxModel.paddingTop;
-			const context = layout.boxes.get(leaf.node)?.independentFormattingContext;
-			const extent = context ? getStoredExtent(context) : undefined;
-			if (extent !== undefined) {
-				reaches.push([top + extent.top, top + extent.bottom]);
-			} else if (leaf.breakResult !== undefined) {
-				reaches.push([top, top + leaf.breakResult.totalHeight]);
-				const inner = addLineReaches(
-					layout,
-					leaf.breakResult,
-					leaf.node,
-					top,
-					reaches,
-				);
-				if (inner !== "") {
-					shifts += `${segment}(${inner})`;
-				}
+			// An inline-block's own node is where the shift put it.
+			if (y !== 0 && type !== "inline-block") {
+				reaches.push([lineTop + y, lineTop + lines.getLineHeight(line) + y]);
 			}
 		}
 	}
@@ -2089,22 +2038,24 @@ function styleLayoutNode(
 // §10.3.4). Its height then follows from the used width in its measure,
 // after max-width has clamped it. In a grid, `normal` self-alignment is
 // `start` for a box with a ratio.
-function sizeReplacedBox(
-	element: Element,
-	style: Style,
-	display: Display,
-): void {
-	// On a line, an atomic inline sizes itself; a flex or grid item is
-	// blockified and sizes here.
-	if (isAtomicInline(display) && !isBlockifiedInPlace(element)) {
-		return;
-	}
+function sizeReplacedBox(element: Element, style: Style): void {
 	const width = CSSValues.parseUnitValue(getComputedValue(element, "width"));
 	if (width == null) {
-		style.width = toValue(
-			Math.round(getReplacedSize(element).width) +
-			getEdgeSpace(getBoxModel(element), false),
-		);
+		const box = getBoxModel(element);
+		const ownWidth =
+			Math.round(getReplacedSize(element).width) + getEdgeSpace(box, false);
+		// A percentage height may give it another.
+		const ratio = style.height.unit === "percent"
+			? getNaturalRatio(element)
+			: NaN;
+		if (ratio > 0 && Number.isFinite(ratio)) {
+			style.ownWidth = ownWidth;
+			style.aspectRatio = ratio;
+			style.ratioEdgeWidth = getEdgeSpace(box, false);
+			style.ratioEdgeHeight = getEdgeSpace(box, true);
+		} else {
+			style.width = toValue(ownWidth);
+		}
 	}
 	const parent = flatParentElement(element);
 	if (parent !== null && isGridDisplay(getLayoutDisplay(parent))) {
@@ -2155,6 +2106,10 @@ function applyBoxEdges(style: Style, element: Element): void {
 	style.aspectRatio = ratio !== undefined && Number.isFinite(ratio) && ratio > 0
 		? (ratio * cell.height) / cell.width
 		: NaN;
+	if (!Number.isNaN(style.aspectRatio)) {
+		style.ratioEdgeWidth = getContentBoxEdges(element, false);
+		style.ratioEdgeHeight = getContentBoxEdges(element, true);
+	}
 
 	// A blockified inline, a flex item or a positioned span, keeps its
 	// padding, margin and border like any block (css-display-3 §2.7).
@@ -2208,10 +2163,6 @@ function applyDisplayType(
 		applyFlexContainer(style, element);
 	} else if (display === "table" || display === "inline-table") {
 		applyTableContainer(style, element);
-		// On a line, the table is its context root.
-		if (display === "inline-table" && !isBlockified(element)) {
-			style.displayType = "block";
-		}
 	} else if (
 		display === "table-header-group" ||
 		display === "table-footer-group" ||
@@ -2295,8 +2246,6 @@ function styleLayoutNodeProperties(
 			style.margin[edge] = toValue(0);
 			style.padding[edge] = toValue(0);
 		}
-	} else if (isAtomicInline(display) && !isBlockified(element)) {
-		applyMinMax(style, element);
 	} else {
 		const widthValue = getComputedValue(element, "width");
 		const width = toCellLength(
@@ -2304,19 +2253,11 @@ function styleLayoutNodeProperties(
 			false,
 			element,
 		);
-		style.width = toValue(
-			typeof width === "number"
-				? width + getContentBoxEdges(element, false)
-				: (width ?? "auto"),
-		);
+		style.width = toBoxValue(element, width, false);
 		style.widthSizing = getWidthSizingConstant(widthValue);
 
 		const height = getUsedBlockSize(element, "height");
-		style.height = toValue(
-			typeof height === "number"
-				? height + getContentBoxEdges(element, true)
-				: (height ?? "auto"),
-		);
+		style.height = toBoxValue(element, height, true);
 
 		applyMinMax(style, element);
 	}
@@ -2345,20 +2286,20 @@ function styleLayoutNodeProperties(
 	const flexBasisText = getItemValue(element, inItem, "flex-basis", "auto");
 	const parent = inItem ? getBoxParentElement(element) : null;
 	const flexParent = parent !== null && isFlexContainer(parent) ? parent : null;
+	const isBasisVertical =
+		flexParent !== null &&
+		!isRow(parseFlexDirection(getComputedValue(flexParent, "flex-direction")));
 	const flexBasis = toCellLength(
 		CSSValues.parseUnitValue(flexBasisText),
-		flexParent !== null &&
-			!isRow(
-				parseFlexDirection(getComputedValue(flexParent, "flex-direction")),
-			),
+		isBasisVertical,
 		element,
 	);
 	style.basisSizing = flexBasisText === "content"
 		? "max-content"
 		: getWidthSizingConstant(flexBasisText);
-	style.flexBasis = toValue(
-		flexBasis ?? (flexBasisText === "auto" ? "auto" : undefined),
-	);
+	style.flexBasis = flexBasis === null && flexBasisText !== "auto"
+		? toValue(undefined)
+		: toBoxValue(element, flexBasis, isBasisVertical);
 
 	style.alignSelf = getAlignmentConstant(
 		toFlexAlignment(
@@ -2373,7 +2314,7 @@ function styleLayoutNodeProperties(
 		"auto",
 	);
 	if (isReplacedBox(element) && !inlineBox) {
-		sizeReplacedBox(element, style, display);
+		sizeReplacedBox(element, style);
 	}
 
 	// An absolutely positioned box can be placed in a grid further up.
@@ -2461,10 +2402,6 @@ function styleNode(
 	} else {
 		layout.overlapElements.delete(element);
 	}
-	const context = layout.boxes.get(element)?.independentFormattingContext;
-	if (context) {
-		styleContextRoot(element, context);
-	}
 	// Turning on display:none makes the whole subtree box-less, and every
 	// path that restyles a box passes through here.
 	if (!wasHidden && layoutNode.style.displayType === "none") {
@@ -2543,11 +2480,6 @@ export class Box {
 	// while a text node heads the run.
 	declare styledFrom: Element | null;
 
-	// The root an atomic inline's own children lay out under. The run
-	// measures the box as one opaque unit, so only the box's own measurement
-	// can lay them out, relative to its content edge.
-	declare independentFormattingContext: LayoutNode | null;
-
 	// The lines of the last PLACING measurement. A probe at another width
 	// never becomes what the painter sees.
 	declare fragments: Lines | null;
@@ -2578,7 +2510,6 @@ defineDefaults(Box, {
 	flags: 0,
 	layoutNode: null,
 	styledFrom: null,
-	independentFormattingContext: null,
 	fragments: null,
 });
 
@@ -2867,16 +2798,6 @@ function getPrincipalBox(
 	return box;
 }
 
-function getContainerLayoutNode(
-	layout: Layout,
-	container: Element,
-): LayoutNode | undefined {
-	return (
-		layout.boxes.get(container)?.independentFormattingContext ??
-		layout.nodeMap.get(container)
-	);
-}
-
 // The children are severed first. They belong to other DOM nodes, which
 // keep pointing at them.
 function dropLayoutNode(layout: Layout, node: Node): void {
@@ -2955,7 +2876,7 @@ function getBoxEntry(layout: Layout, node: Node): Box | null {
 		return null;
 	}
 
-	const container = getRunContainer(layout, node);
+	const container = getRunContainer(node);
 	if (!container) {
 		return getPrincipalBox(layout, node);
 	}
@@ -3023,7 +2944,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 		return;
 	}
 
-	const containerFlex = getContainerLayoutNode(layout, container);
+	const containerFlex = getLayoutNode(layout, container);
 	if (!containerFlex || containerFlex.measure) {
 		// One box holds all of it, except an out-of-flow box, which no box
 		// list names and no run walk finds. This is the derivation that reaches
@@ -3106,15 +3027,22 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 			index++;
 			syncRunMembers(layout, entry);
 			// A float met in a run is the container's box, after the run.
-			const floats = getRunFloats(layout, entry);
-			for (let at = 0; at < floats.length; at++) {
-				addNode(layout, floats[at], containerFlex, null);
-				const floatNode = layout.nodeMap.get(floats[at]);
-				if (floatNode && floatNode.parent === containerFlex) {
-					placeChild(containerFlex, floatNode, index);
-					index++;
+			const boxes = getRunBoxes(layout, entry);
+			let onLines = 0;
+			for (let at = 0; at < boxes.length; at++) {
+				const element = boxes[at];
+				const floats = getFloatType(element) !== "none";
+				const holder = floats ? containerFlex : layoutNode;
+				const kept = layout.nodeMap.get(element);
+				if (kept?.parent !== holder || isTouched(layout, element)) {
+					addNode(layout, element, holder, null);
+				}
+				const boxNode = layout.nodeMap.get(element);
+				if (boxNode?.parent === holder) {
+					placeChild(holder, boxNode, floats ? index++ : onLines++);
 				}
 			}
+			dropUnplacedParts(layoutNode, onLines);
 			continue;
 		}
 		// A box a fresh build would have made differently is remade, and one
@@ -3177,11 +3105,11 @@ function dropUnplacedParts(wrapper: LayoutNode, count: number): void {
 	}
 }
 
-const NO_FLOATS: Element[] = Object.freeze([]) as unknown as Element[];
+const NO_ELEMENTS: Element[] = Object.freeze([]) as unknown as Element[];
 
-// The floats met in a run, in order. One inside an atomic inline belongs to
-// that box's own formatting context.
-function getRunFloats(layout: Layout, run: Box): Element[] {
+// The boxes met in a run, in order: its floats, and the atomic inlines on its
+// lines.
+function getRunBoxes(layout: Layout, run: Box): Element[] {
 	let found: Element[] | null = null;
 	const visit = (nodes: readonly Node[]): void => {
 		for (let index = 0; index < nodes.length; index++) {
@@ -3189,20 +3117,35 @@ function getRunFloats(layout: Layout, run: Box): Element[] {
 			if (
 				getNodeType(element) !== element.ELEMENT_NODE ||
 				isOutOfFlow(element) ||
+				getHTMLLocalName(element) === "br" ||
 				// What a broken inline holds is among the members on its own.
-				layout.boxes.get(element)?.broken
+				// Only the container's own are marked.
+				(nodes === run.members && layout.boxes.get(element)?.broken)
 			) {
 				continue;
 			}
-			if (getFloatType(element) !== "none") {
+			const display = getLayoutDisplay(element);
+			if (getFloatType(element) !== "none" || isAtomicInline(display)) {
 				(found ??= []).push(element);
-			} else if (getLayoutDisplay(element) === "inline") {
+			} else if (display === "inline") {
 				visit(flowContent(element));
 			}
 		}
 	};
 	visit(run.members);
-	return found ?? NO_FLOATS;
+	return found ?? NO_ELEMENTS;
+}
+
+// Whether the node is an atomic inline, whose box is on a line.
+function isOnLine(node: Node): boolean {
+	return getNodeType(node) === node.ELEMENT_NODE &&
+		isInlineLevel(node) &&
+		isAtomicInline(getLayoutDisplay(node as Element));
+}
+
+// Whether a run's lines place the node's box.
+function isPlacedOnLine(layout: Layout, node: LayoutNode): boolean {
+	return node.parent !== null && layout.anonymousBoxes.has(node.parent);
 }
 
 // One run measures the members as a single unit, so no box under them
@@ -3218,18 +3161,13 @@ function syncRunMembers(layout: Layout, run: Box): void {
 			addNode(layout, element, null);
 			continue;
 		}
-		if (getFloatType(element) !== "none") {
+		if (
+			getFloatType(element) !== "none" ||
+			isAtomicInline(getLayoutDisplay(element))
+		) {
 			continue;
 		}
-		// Whether it lays its content out under a root of its own follows
-		// its display as it is now. A root it keeps is restyled with it.
-		if (
-			needsContextRoot(element) !==
-			Boolean(getPrincipalBox(layout, element).independentFormattingContext)
-		) {
-			syncIndependentFormattingContext(layout, element);
-		}
-		// A member is measured by its run, and has no box of its own for a
+		// An inline is measured by its run, and has no box of its own for a
 		// node to describe. One left from an earlier shape answers for where
 		// the element was.
 		dropLayoutNode(layout, element);
@@ -3237,42 +3175,20 @@ function syncRunMembers(layout: Layout, run: Box): void {
 	}
 }
 
-function getRunContainer(layout: Layout, node: Node): Element | null {
-	return getRunContainerFromParent(layout, getBoxParentElement(node));
+function getRunContainer(node: Node): Element | null {
+	return getRunContainerFromParent(getBoxParentElement(node));
 }
 
 // getRunContainer for a node whose box parent is known without the
 // node. This is how a removed node, with no parent left to climb from,
 // is handled.
-function getRunContainerFromParent(
-	layout: Layout,
-	box: Element | null,
-): Element | null {
-	for (
-		let current = box; current; current = getBoxParentElement(current)
-	) {
-		// A float holds its content as a block does, whatever its display.
-		if (isOutOfFlow(current) || getFloatType(current) !== "none") {
-			return current;
-		}
-		// An inline box is transparent. Its content belongs to the run around
-		// it.
-		if (isInlineBox(current)) {
-			continue;
-		}
-		const display = getLayoutDisplay(current);
-		if (isAtomicInline(display)) {
-			if (
-				hasItemParent(current) ||
-				layout.boxes.get(current)?.independentFormattingContext
-			) {
-				return current;
-			}
-			continue;
-		}
-		return current;
+function getRunContainerFromParent(box: Element | null): Element | null {
+	let container = box;
+	// An inline box is transparent. Its content belongs to the run around it.
+	while (container !== null && isInlineBox(container)) {
+		container = getBoxParentElement(container);
 	}
-	return null;
+	return container;
 }
 
 function isReachableFrom(from: LayoutNode | null, target: LayoutNode): boolean {
@@ -3312,7 +3228,7 @@ function addNode(
 	if (getNodeType(node) === node.ELEMENT_NODE && isDisplayContents(node)) {
 		dropLayoutNode(layout, node);
 		// The container learns of the dissolved children only by enumerating.
-		const container = getRunContainer(layout, node);
+		const container = getRunContainer(node);
 		if (container) {
 			layout.derivedContainers.delete(container);
 			layout.dirtyRunContainers.add(container);
@@ -3330,12 +3246,10 @@ function addNode(
 		}
 	}
 
-	// A measure-function node owns no layout children. Inserting under one
-	// leaves a node the flex engine never lays out, with extent 0..0, which
-	// paint culling reads as nothing to draw. An <input> alone inside an
-	// inline-block painted nothing while the same input beside a letter of
-	// text painted fine.
-	if (parentLayoutNode?.measure) {
+	// A replaced box shows nothing it holds.
+	if (
+		parentLayoutNode?.measure && !layout.anonymousBoxes.has(parentLayoutNode)
+	) {
 		const stale = layout.nodeMap.get(node);
 		if (stale && stale.parent === parentLayoutNode) {
 			parentLayoutNode.removeChild(stale);
@@ -3353,7 +3267,9 @@ function addNode(
 			isInlineLevel(node) &&
 			(known !== undefined ? known : getBox(layout, node))
 		) {
-			dropLayoutNode(layout, node);
+			if (!isOnLine(node)) {
+				dropLayoutNode(layout, node);
+			}
 			if (getNodeType(node) === node.ELEMENT_NODE) {
 				addElementNode(layout, node as Element, parentLayoutNode, known);
 			} else {
@@ -3376,11 +3292,6 @@ function addNode(
 			if (getStyling(existingLayoutNode)?.pass !== layout.pass) {
 				styleNode(layout, element, existingLayoutNode);
 			}
-			// A kept box is re-derived exactly as if built from scratch.
-			if (isMeasuredAsRun(element)) {
-				syncIndependentFormattingContext(layout, element);
-				dropRunContent(layout, element);
-			}
 		}
 		if (existingLayoutNode && parentLayoutNode) {
 			const currentParent = existingLayoutNode.parent;
@@ -3394,7 +3305,7 @@ function addNode(
 					existingLayoutNode,
 					parentLayoutNode.children.length,
 				);
-				const container = getRunContainer(layout, node);
+				const container = getRunContainer(node);
 				if (container) {
 					layout.dirtyRunContainers.add(container);
 				}
@@ -3417,19 +3328,17 @@ function addElementNode(
 	known?: Box | null,
 ): void {
 	const display = getLayoutDisplay(element);
-	const asRun = isMeasuredAsRun(element);
-
-	if (asRun) {
+	if (isInlineLevel(element)) {
 		const box = known !== undefined ? known : getBox(layout, element);
 		if (box) {
-			invalidateBox(layout, box);
+			invalidateBox(box);
 			// Its container drops what its content had when it syncs the run.
 			layout.dirtyRunContainers.add(box.container);
-			syncIndependentFormattingContext(layout, element);
 			return;
 		}
-		// No anonymous box holds it (a flex container's blockified
-		// children). Its own box lays it out below.
+		if (display === "inline") {
+			return;
+		}
 	}
 
 	// Appended. The container's box list decides the order.
@@ -3461,25 +3370,7 @@ function addElementNode(
 			placeChild(parentLayoutNode, layoutNode, flexIndex);
 		}
 		return;
-	} else if (asRun) {
-		setMeasure(layoutNode, {
-			layout,
-			kind: "run",
-			box: getPrincipalBox(layout, element),
-		});
-
-		if (layoutNode && parentLayoutNode) {
-			placeChild(parentLayoutNode, layoutNode, flexIndex);
-		}
-
-		syncIndependentFormattingContext(layout, element);
-		dropRunContent(layout, element);
-		return;
 	}
-
-	// A independent formatting context left behind would go on claiming the
-	// same children.
-	dropIndependentFormattingContext(getPrincipalBox(layout, element));
 
 	// Only DIRECT children. A broken inline's boxes reach the tree through
 	// this container's own box reconciliation. The container's box list
@@ -3513,7 +3404,7 @@ function addElementNode(
 		placeChild(parentLayoutNode, layoutNode, flexIndex);
 		// The index counted DOM siblings, which know nothing of the anonymous
 		// boxes between them. The container's box list decides the order.
-		const container = getRunContainer(layout, element);
+		const container = getRunContainer(element);
 		if (container) {
 			layout.dirtyRunContainers.add(container);
 		}
@@ -3536,7 +3427,7 @@ function addTextNode(
 
 	const box = known !== undefined ? known : getBox(layout, text);
 	if (box) {
-		invalidateBox(layout, box);
+		invalidateBox(box);
 		layout.dirtyRunContainers.add(box.container);
 		return;
 	}
@@ -3586,135 +3477,11 @@ function flowChildren(
 	return into;
 }
 
-// The box each independent formatting context's root lays content out
-// for, which places the root's rows on a line of its own frame.
-const contextHosts = new WeakMap<LayoutNode, Element>();
-
-// An inline-grid, inline-flex or inline-table always lays its own content
-// out, because a line cannot contain one piecemeal. An inline-block does
-// so only once it holds a block-level box. Never a plain inline: it is
-// broken instead, and taking its content here would steal back the
-// container's boxes. Only a run's measure lays the root out, so a box no
-// run measures, as an out-of-flow one, lays its content out on its own
-// node.
-function needsContextRoot(element: Element): boolean {
-	const display = getLayoutDisplay(element);
-	return (
-		establishesIndependentFormattingContext(element) &&
-		isMeasuredAsRun(element) &&
-		(display === "inline-grid" ||
-			display === "inline-flex" ||
-			display === "inline-table" ||
-			hasBlockLevelBox(element))
-	);
-}
-
-// An inline-block is measured as ONE unit by its run, and a run ends at
-// a block-level box, so block content inside it is laid out by the box's
-// own measurement. Only the run that placed the box knows its content
-// edge.
-function syncIndependentFormattingContext(
-	layout: Layout,
-	element: Element,
-): void {
-	const box = getPrincipalBox(layout, element);
-	if (!needsContextRoot(element)) {
-		if (box.independentFormattingContext) {
-			dropIndependentFormattingContext(box);
-			if (isMeasuredAsRun(element)) {
-				dropRunContent(layout, element);
-			}
-			hangOutOfFlowDescendants(layout, element);
-		}
-		return;
-	}
-
-	let root = box.independentFormattingContext;
-	const isNew = root === null;
-	if (!root) {
-		root = new LayoutNode(layout.cachePool);
-		box.independentFormattingContext = root;
-		contextHosts.set(root, element);
-		// A change inside, a restyle no run records, leaves the box's
-		// measure answering with the old size unless the box hears of it.
-		root.onStale = () => {
-			layout.staleHosts.add(element);
-		};
-	}
-	// Kept through a change of display, from inline-block to inline-flex,
-	// it lays its content out as the new one does.
-	styleContextRoot(element, root);
-
-	for (const child of flowContent(element)) {
-		if (getNodeType(child) === child.ELEMENT_NODE) {
-			// The box's children have it as their parent, as a container's
-			// enumeration gives them: a blockified inline among them paints
-			// its own lines from it.
-			getPrincipalBox(layout, child, box);
-			addNode(layout, child, root);
-		} else if (getNodeType(child) === child.TEXT_NODE) {
-			addNode(layout, child, root);
-		}
-	}
-	if (isNew) {
-		hangOutOfFlowDescendants(layout, element);
-	}
-
-	// The measure laying this root out may be running right now. Its boxes
-	// have to be in it before that measure returns.
-	if (layout.dirtyRunContainers.has(element)) {
-		syncContainerRuns(layout, element);
-	}
-}
-
-// The root IS the box's formatting context, so it gets the display and
-// the grid or table container properties, from the element as it is now.
-// The element's own node is the run's.
-function styleContextRoot(element: Element, root: LayoutNode): void {
-	const display = getLayoutDisplay(element);
-	const style = createStyle();
-	style.blockFormattingContext = true;
-	style.displayType = "block";
-	if (display === "inline-table") {
-		applyTableContainer(style, element);
-	} else if (display === "inline-grid" || display === "inline-flex") {
-		// The root holds the box's content, so it lays its children out as
-		// the box would: an inline-flex box's children are flex items, not
-		// blocks stacked in turn.
-		if (display === "inline-grid") {
-			style.displayType = "grid";
-			applyGridContainer(style, element);
-		} else {
-			style.displayType = "flex";
-			applyFlexContainer(style, element);
-		}
-		applyGaps(style, element);
-	}
-	root.style = style;
-	root.invalidate();
-}
-
-function dropIndependentFormattingContext(box: Box): void {
-	const root = box.independentFormattingContext;
-	if (!root) {
-		return;
-	}
-	box.independentFormattingContext = null;
-	// The children stay tracked in nodeMap, so only the root is dropped.
-	while (root.children.length > 0) {
-		root.removeChild(root.children[0]);
-	}
-}
-
 // Layout never descends past a display:none boundary, so a node built
 // while the subtree was visible goes on returning stale geometry from
 // getRect until dropped.
 function dropHiddenContent(layout: Layout, element: Element): void {
 	dropContainerBoxes(layout, element);
-	const box = layout.boxes.get(element);
-	if (box) {
-		dropIndependentFormattingContext(box);
-	}
 	for (const child of flatChildren(element)) {
 		dropLayoutNode(layout, child);
 		if (getNodeType(child) === child.ELEMENT_NODE) {
@@ -3750,10 +3517,8 @@ function dropContainerBoxes(layout: Layout, element: Element): void {
 // alone: out-of-flow boxes (hoisted instead) and atomic inlines with
 // independent formatting contexts.
 function dropRunContent(layout: Layout, element: Element): void {
-	if (layout.boxes.get(element)?.independentFormattingContext) {
-		return;
-	}
 	dropContainerBoxes(layout, element);
+	const inline = isInlineBox(element);
 	const broken = isSplitAroundBlock(element);
 	for (let node = flowNext(element, element, false); node !== null;) {
 		if (getNodeType(node) === node.ELEMENT_NODE) {
@@ -3763,18 +3528,13 @@ function dropRunContent(layout: Layout, element: Element): void {
 				node = flowNext(node, element, true);
 				continue;
 			}
-			// The container that holds the run places it, as it does a block
-			// the inline is broken around.
+			// The run places it, or the container that holds the run, as it does a
+			// block the inline is broken around.
 			if (
 				getFloatType(child) !== "none" ||
+				(inline && isAtomicInline(getLayoutDisplay(child))) ||
 				(broken && !isInlineLevel(child) && !isDisplayContents(child))
 			) {
-				node = flowNext(node, element, true);
-				continue;
-			}
-			if (layout.boxes.get(child)?.independentFormattingContext) {
-				// It keeps what it lays out, and not the node it had as an item.
-				dropLayoutNode(layout, node);
 				node = flowNext(node, element, true);
 				continue;
 			}
@@ -3844,18 +3604,8 @@ function getContainingBlockLayoutNode(
 		ancestor = getContainingElement(ancestor)
 	) {
 		const layoutNode = layout.nodeMap.get(ancestor);
-		// A measure-function node cannot take flex children, so a
-		// positioned inline-block cannot serve, and the hoist keeps
-		// climbing. One blockified in place holds them in the root its
-		// content lays out under.
 		if (layoutNode && !layoutNode.measure) {
 			return layoutNode;
-		}
-		const context = isBlockifiedInPlace(ancestor)
-			? layout.boxes.get(ancestor)?.independentFormattingContext
-			: null;
-		if (context) {
-			return context;
 		}
 		if (layoutNode === undefined && !early) {
 			early = true;
@@ -3890,59 +3640,6 @@ function isHiddenByAncestor(node: Node): boolean {
 		memo?.set(ancestor, hidden);
 	}
 	return hidden;
-}
-
-function getLayoutRoot(node: LayoutNode): LayoutNode {
-	let root = node;
-	while (root.parent !== null) {
-		root = root.parent;
-	}
-	return root;
-}
-
-// Coordinates under an independent formatting context start at the box
-// that owns it: the ancestor whose root the node was laid out under, not
-// the nearest one. An out-of-flow descendant hangs from its containing block
-// instead.
-function getDocumentPosition(
-	layout: Layout,
-	layoutNode: LayoutNode,
-): {x: number; y: number} {
-	const position = getAbsolutePosition(layout, layoutNode);
-	const origin = getContextOrigin(layout, getLayoutRoot(layoutNode));
-	return origin === null
-		? position
-		: {x: position.x + origin.x, y: position.y + origin.y};
-}
-
-// Where the content of the box that owns a formatting context starts, or null
-// for the document's own. Kept until something moves, since a page reads the
-// rects of everything in a row one after another.
-function getContextOrigin(
-	layout: Layout,
-	root: LayoutNode,
-): {x: number; y: number} | null {
-	const host = contextHosts.get(root);
-	if (host === undefined) {
-		return null;
-	}
-	const known = layout.inPass ? undefined : layout.contextOrigins?.get(root);
-	if (known !== undefined) {
-		return known;
-	}
-	const rect = layout.getRect(host);
-	if (rect === null) {
-		return null;
-	}
-	const box = getBoxModel(host);
-	const origin = {
-		x: rect.x + box.borderLeftWidth + box.paddingLeft,
-		y: rect.y + box.borderTopWidth + box.paddingTop,
-	};
-	if (!layout.inPass) {
-		(layout.contextOrigins ??= new Map()).set(root, origin);
-	}
-	return origin;
 }
 
 // A node already under this parent is MOVED. A build that reaches the
@@ -3988,35 +3685,6 @@ function untrackNode(layout: Layout, domNode: Node): void {
 	}
 }
 
-// The first flat-tree child that can start an inline run. A UA shadow
-// tree's <style> would otherwise end leaf collection at position zero.
-function flatFirstRenderableChild(element: Element): Node | null {
-	for (const child of flowContent(element)) {
-		if (
-			getNodeType(child) === child.ELEMENT_NODE &&
-			(getLayoutDisplay(child as Element) === "none" || isOutOfFlow(child))
-		) {
-			continue;
-		}
-		return child;
-	}
-	return null;
-}
-
-// Then the flex algorithm, not the element's own CSS width, owns its
-// used width.
-function isRowFlexItem(element: Element): boolean {
-	const parent = getBoxParentElement(element);
-	if (!parent) {
-		return false;
-	}
-	if (!isFlexContainer(parent)) {
-		return false;
-	}
-	const direction = getComputedValue(parent, "flex-direction") || "row";
-	return direction === "row" || direction === "row-reverse";
-}
-
 // Both sets, because they mean different things. Dropping derivation
 // says the ENUMERATION is wrong. Dirtying says only that the layout
 // children must be synced against it, which is what the far commoner
@@ -4032,7 +3700,7 @@ function invalidateContainerDerivation(
 
 function invalidateBoxDerivation(layout: Layout, node: Node): void {
 	touch(layout, node);
-	const container = getRunContainer(layout, node);
+	const container = getRunContainer(node);
 	if (container) {
 		invalidateContainerDerivation(layout, container);
 	}
@@ -4052,7 +3720,7 @@ function invalidateChildDerivation(layout: Layout, parent: Element): void {
 	// lays out boxes of its own, so the box itself is derived again.
 	touch(layout, box);
 	invalidateContainerDerivation(layout, box);
-	const container = getRunContainerFromParent(layout, box);
+	const container = getRunContainerFromParent(box);
 	if (container) {
 		invalidateContainerDerivation(layout, container);
 	}
@@ -4139,14 +3807,16 @@ function invalidateInlineRun(
 	// stand. Deriving the container here, for each of its children a sheet
 	// edit restyles, made giving or taking a ::before from n buttons or
 	// spans on a line cost n squared.
-	const pending = flatIsConnected(node) ? getRunContainer(layout, node) : null;
+	const pending = flatIsConnected(node) ? getRunContainer(node) : null;
 	if (pending !== null && !layout.derivedContainers.has(pending)) {
 		if (dirtied === null || !dirtied.has(pending)) {
 			dirtied?.add(pending);
 			invalidateBoxes(layout, layout.boxes.get(pending)?.children ?? []);
 		}
 		layout.dirtyRunContainers.add(pending);
-		dropLayoutNode(layout, node);
+		if (!isOnLine(node)) {
+			dropLayoutNode(layout, node);
+		}
 		return;
 	}
 	const entry = getBoxEntry(layout, node);
@@ -4158,10 +3828,12 @@ function invalidateInlineRun(
 		layout.dirtyRunContainers.add(entry.container);
 		// A node left over from an earlier shape of the container measures the
 		// same content a second time, in a box the container no longer has.
-		dropLayoutNode(layout, node);
+		if (!isOnLine(node)) {
+			dropLayoutNode(layout, node);
+		}
 		return;
 	}
-	const container = getRunContainer(layout, entry.node!);
+	const container = getRunContainer(entry.node!);
 	if (container) {
 		invalidateContainerBoxes(layout, container);
 	}
@@ -4178,13 +3850,14 @@ function invalidateNode(
 
 	if (isInlineLevel(node)) {
 		invalidateInlineRun(layout, node, dirtied);
-		// The blocks that split it, or that an inline-block lays out, have boxes
-		// of their own.
-		const box = layout.boxes.get(node);
-		if (box?.broken || box?.independentFormattingContext) {
+		// The blocks that split it have boxes of their own.
+		if (layout.boxes.get(node)?.broken) {
 			invalidateNodeChildren(layout, node as Element, dirtied);
 		}
-	} else if (getNodeType(node) === node.ELEMENT_NODE) {
+	}
+	if (
+		getNodeType(node) === node.ELEMENT_NODE && !isInlineBox(node as Element)
+	) {
 		const layoutNode = layout.nodeMap.get(node);
 		if (layoutNode) {
 			// The re-add sweep puts a node back under its parent element, and
@@ -4242,7 +3915,7 @@ function invalidateNodeChildren(
 function dropBreakResultCache(layout: Layout, node: Node): void {
 	const entry = getBoxEntry(layout, node);
 	if (entry?.kind === "anonymous") {
-		invalidateBox(layout, entry);
+		invalidateBox(entry);
 	} else if (entry) {
 		// Dirtying the measure is what drops the lines. A clean node keeps
 		// both.
@@ -4250,38 +3923,9 @@ function dropBreakResultCache(layout: Layout, node: Node): void {
 	}
 }
 
-// Drop an anonymous box's lines and dirty the measure that refills them,
-// including, under an independent formatting context, the box whose measure is
-// the only thing that ever lays that content out.
-function invalidateBox(
-	layout: Layout,
-	box: Box,
-	done: Set<object> | null = null,
-): void {
-	// Invalidating a node adds the box that lays its root out to staleHosts.
-	if (box.layoutNode) {
-		box.layoutNode.invalidate();
-		return;
-	}
-	const host = getEnclosingIndependentFormattingContext(layout, box.container);
-	if (host) {
-		invalidateEnclosingMeasure(layout, host, done);
-	}
-}
-
-// A DOM question, not a flex-tree one. A box whose layout node is
-// momentarily detached would report that it is in no tree at all,
-// leaving the only measure that ever runs it un-dirtied.
-function getEnclosingIndependentFormattingContext(
-	layout: Layout,
-	from: Element | null,
-): Element | null {
-	for (let current = from; current; current = getBoxParentElement(current)) {
-		if (layout.boxes.get(current)?.independentFormattingContext) {
-			return current;
-		}
-	}
-	return null;
+// Drop an anonymous box's lines and dirty the measure that refills them.
+function invalidateBox(box: Box): void {
+	box.layoutNode?.invalidate();
 }
 
 // Every box, not just the one that changed. What reshapes one commonly
@@ -4295,7 +3939,7 @@ function invalidateBoxes(layout: Layout, boxes: readonly Box[]): void {
 	for (let index = 0; index < boxes.length; index++) {
 		const entry = boxes[index];
 		if (entry.kind === "anonymous") {
-			invalidateBox(layout, entry);
+			invalidateBox(entry);
 		} else if (entry.fragments) {
 			markRunMeasureDirty(layout, entry.node!);
 		}
@@ -4308,102 +3952,44 @@ function invalidateBoxes(layout: Layout, boxes: readonly Box[]): void {
 // child under a measure-function node. Walks to the nearest ancestor
 // that owns one. In a batch, `done` holds the boxes already dirtied, and the
 // parents of the nodes in none, which every other child of theirs shares.
-function invalidateEnclosingMeasure(
-	layout: Layout,
-	node: Node,
-	done: Set<object> | null = null,
-): void {
+function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 	// A restyle may have given the node a box or taken one away. The
 	// container's box list is what records that.
-	const runContainer = getRunContainer(layout, node);
+	const runContainer = getRunContainer(node);
 	if (runContainer) {
 		layout.dirtyRunContainers.add(runContainer);
 	}
-	// The box may be an ANCESTOR's. A node inside a run member is not
-	// itself a member, and the climb below would walk straight past its
-	// box.
-	let entry = getBoxEntry(layout, node);
-	// An inline-block laid out as an item measures its own content.
-	if (entry === null && layout.nodeMap.get(node)?.measure) {
-		markRunMeasureDirty(layout, node, done);
-		return;
-	}
-	const parent = entry === null ? getBoxParentElement(node) : null;
-	if (done !== null) {
-		const shared = entry ?? parent;
-		if (shared === null || done.has(shared)) {
+	for (
+		let at: Node | null = getEnclosingMath(layout, node) ?? node;
+		at !== null;
+		at = getBoxParentElement(at)
+	) {
+		// A replaced box measures its own content, on a line or off one.
+		const own = layout.nodeMap.get(at);
+		if (own?.measure) {
+			own.invalidate();
 			return;
 		}
-		done.add(shared);
-	}
-	for (
-		let ancestor = parent;
-		ancestor && entry === null;
-		ancestor = getBoxParentElement(ancestor)
-	) {
-		entry = getBoxEntry(layout, ancestor);
 		// A block lays its own content out, though an inline further up may
 		// hold the block.
-		if (entry === null && layout.nodeMap.has(ancestor)) {
-			break;
-		}
-	}
-	if (entry?.kind === "anonymous") {
-		if (entry.layoutNode) {
-			invalidateBox(layout, entry, done);
+		if (own !== undefined && at !== node) {
 			return;
 		}
-		// A run with no layout node is measured INSIDE another run. The
-		// measure to drop is that outer one, up through the container.
-		if (entry.container !== node) {
-			invalidateEnclosingMeasure(layout, entry.container, done);
+		const entry = getBoxEntry(layout, at);
+		if (entry !== null) {
+			(entry.layoutNode ?? layout.nodeMap.get(entry.node!))?.invalidate();
 			return;
 		}
-	} else if (entry) {
-		if (layout.nodeMap.get(entry.node!)?.measure) {
-			markRunMeasureDirty(layout, entry.node!, done);
-			return;
-		}
-	}
-	let current = parent ?? getBoxParentElement(node);
-	while (current) {
-		// An ancestor that is itself a run member is measured by its box, and
-		// everything nested inside it with it. The climb ends here.
-		const enclosing = getBoxEntry(layout, current);
-		if (enclosing?.kind === "anonymous" && enclosing.layoutNode) {
-			invalidateBox(layout, enclosing, done);
-			return;
-		}
-		if (layout.nodeMap.has(current)) {
-			markRunMeasureDirty(layout, current, done);
-			return;
-		}
-		current = getBoxParentElement(current);
 	}
 }
 
 // Under an independent formatting context, dirtying just the run invalidates it
 // forever. Nothing above the box ever visits those nodes, so the cleared break
 // result is never rebuilt and the run paints nothing.
-function markRunMeasureDirty(
-	layout: Layout,
-	runHead: Node,
-	done: Set<object> | null = null,
-): void {
+function markRunMeasureDirty(layout: Layout, runHead: Node): void {
 	const layoutNode = layout.nodeMap.get(runHead);
-	if (!layoutNode) {
-		return;
-	}
-	if (layoutNode.measure) {
+	if (layoutNode?.measure) {
 		layoutNode.invalidate();
-		return;
-	}
-	const host = getEnclosingIndependentFormattingContext(
-		layout,
-		getBoxParentElement(runHead),
-	);
-	if (host) {
-		invalidateEnclosingMeasure(layout, host, done);
 	}
 }
 
@@ -4569,12 +4155,7 @@ function getWhiteSpace(textNode: Text): string {
 }
 
 function getInlineBlockWidth(leaf: InlineBlockLeaf): number {
-	return (
-		leaf.contentWidth +
-		getEdgeSpace(leaf.boxModel, false) +
-		leaf.marginLeft +
-		leaf.marginRight
-	);
+	return leaf.width + leaf.marginLeft + leaf.marginRight;
 }
 
 function getAdvances(
@@ -4609,14 +4190,8 @@ function sumAdvances(advances: Float64Array, widths: Float64Array): void {
 	}
 }
 
-// Measures the inline-blocks on a run's lines for lines of a width, each in
-// place of the last time it was measured.
-function measureInlineBlocks(
-	layout: Layout,
-	content: ProcessedContent,
-	width: number,
-	widthSpace: AvailableSpace,
-): void {
+// Reads the sizes the solver gave the boxes on a run's lines.
+function readLineBoxes(layout: Layout, content: ProcessedContent): void {
 	const {advances, items} = content;
 	if (advances === null) {
 		return;
@@ -4624,7 +4199,7 @@ function measureInlineBlocks(
 	for (let index = 0; index < items.length; index++) {
 		const item = items[index];
 		if (item.leafNode.type === "inline-block") {
-			const leaf = measureInlineBlock(layout, item.leafNode, width, widthSpace);
+			const leaf = readLineBox(layout, item.leafNode);
 			item.leafNode = leaf;
 			// The placeholder stands for the whole margin box. A <br>'s newline
 			// stands for nothing.
@@ -4632,6 +4207,63 @@ function measureInlineBlocks(
 		}
 	}
 	sumAdvances(advances, content.prefixWidths);
+}
+
+function readLineBox(layout: Layout, leaf: InlineBlockLeaf): InlineBlockLeaf {
+	const node = layout.nodeMap.get(leaf.node)!;
+	const {width, margin} = node.result;
+	const height = Math.round(node.result.height);
+	return {
+		...leaf,
+		width,
+		height,
+		marginLeft: margin.left,
+		marginRight: margin.right,
+		baseline: getAtomicBaseline(layout, leaf.node, node, height),
+	};
+}
+
+// Whether the boxes on the lines have the sizes they had when the lines broke.
+function hasSameLineBoxes(layout: Layout, lines: Lines): boolean {
+	for (const leaf of lines.leaves) {
+		if ("type" in leaf && leaf.type === "inline-block") {
+			const now = readLineBox(layout, leaf);
+			if (
+				now.width !== leaf.width ||
+				now.height !== leaf.height ||
+				now.marginLeft !== leaf.marginLeft ||
+				now.marginRight !== leaf.marginRight ||
+				now.baseline !== leaf.baseline
+			) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+// Moves the boxes on a run's lines to where the lines put them, and as far as
+// relative positioning moves each and the inlines it is in.
+function placeLineBoxes(
+	layout: Layout,
+	container: Element,
+	lines: Lines,
+	width: number,
+): void {
+	for (let line = 0; line < lines.count; line++) {
+		const end = lines.getEnd(line);
+		for (let segment = lines.getStart(line); segment < end; segment++) {
+			const leaf = lines.getInlineBlock(segment);
+			if (leaf === null) {
+				continue;
+			}
+			const shift = sumRelativeOffsets(layout, leaf.node, container, width);
+			const {result} = layout.nodeMap.get(leaf.node)!;
+			result.left =
+				getLineStart(container, lines, line) + lines.getX(segment) + shift.x;
+			result.top = lines.getY(line) + lines.getDY(segment) + shift.y;
+		}
+	}
 }
 
 // Whether a piece of a line comes after a node taken out of the lines.
@@ -4713,6 +4345,9 @@ function measureInlineRun(
 	}
 	if (placing) {
 		box.fragments = breakResult;
+		if (box.layoutNode !== null && box.layoutNode.children.length > 0) {
+			placeLineBoxes(layout, box.container, breakResult, width);
+		}
 	}
 
 	// css2 §10.3.5: shrink-to-fit is the lesser of the preferred width and
@@ -4830,545 +4465,6 @@ function collectLeafNodes(layout: Layout, source: Box): Leaf[] {
 	return leafNodes;
 }
 
-const ATOMIC_WIDTH_PROPERTIES = [
-	"width",
-	"min-width",
-	"max-width",
-	"margin-left",
-	"margin-right",
-	"padding-left",
-	"padding-right",
-];
-
-function hasPercentage(
-	element: Element,
-	properties: readonly string[],
-): boolean {
-	return properties.some((property) =>
-		CSSValues.mentions(getComputedValue(element, property), "%"),
-	);
-}
-
-// How many times a measure has laid out an atomic inline's own content.
-// A probe that did leaves that content at the probe's width, so the box
-// it measured cannot keep the layout it was placed with.
-let contextLayouts = 0;
-
-// An inline-block's leaf with its box laid out for a line of a width.
-function measureInlineBlock(
-	layout: Layout,
-	leaf: InlineBlockLeaf,
-	width: number,
-	widthSpace: AvailableSpace,
-): InlineBlockLeaf {
-	const element = leaf.node;
-	// An `indefinite` request is NaN, so a percentage can't resolve. Any other
-	// resolves it, a `shrink-to-fit` 0 included.
-	const availableWidth = widthSpace === "indefinite" ? NaN : width;
-	// A box sized whole on the line takes a percentage of the line's width
-	// however it is sized, and with no width takes it as auto.
-	if (hasPercentage(element, ATOMIC_WIDTH_PROPERTIES)) {
-		readsLineWidth = true;
-	}
-	const replaced = isReplacedBox(element);
-	if (!replaced && !isMathRoot(element)) {
-		return measureAtomicInline(
-			layout,
-			element,
-			leaf.style,
-			availableWidth,
-			widthSpace,
-		);
-	}
-	const box = replaced
-		? getReplacedSize(element, availableWidth, getHeightPercentBase(element))
-		: measureMath(layout, element);
-	const margins = getLineMargins(element);
-	noteLineOverlap(layout, element);
-	return {
-		...leaf,
-		boxModel: getBoxModel(element),
-		marginLeft: margins.marginLeft,
-		marginRight: margins.marginRight,
-		contentWidth: box.width,
-		contentHeight: box.height,
-		sameFrom: -Infinity,
-	};
-}
-
-// An atomic inline's leaf: its box laid out at the size the run offers,
-// with min/max and its explicit dimensions applied.
-function measureAtomicInline(
-	layout: Layout,
-	element: Element,
-	style: TextStyle,
-	availableWidth: number,
-	availableWidthMode: AvailableSpace,
-): InlineBlockLeaf {
-	const ownBox = getPrincipalBox(layout, element);
-	// An inline-block nested in another inline is a run member, and
-	// addElementNode is never called on one. This is the first
-	// moment its block content is known to need a root, or to need none.
-	if (
-		needsContextRoot(element) !== Boolean(ownBox.independentFormattingContext)
-	) {
-		syncIndependentFormattingContext(layout, element);
-	}
-
-	noteLineOverlap(layout, element);
-	const boxModel = {...getBoxModel(element)};
-	const {marginLeft, marginRight} = getLineMargins(element);
-	const inItem = hasItemParent(element);
-	const percentBase = getHeightPercentBase(element);
-	const usedHeight = toRows(getUsedBlockSize(element, "height"), percentBase);
-	if (typeof usedHeight === "number") {
-		boxModel.height = usedHeight;
-	}
-
-	// getBoxModel carries only absolute widths. A percentage
-	// resolves here against the run's available width, which is
-	// what lets `input { width: 100% }` fill its container instead
-	// of collapsing to a void element's zero. An intrinsic probe's
-	// width is not the container's, so the percentage is auto there
-	// (css-sizing-3 §5.2.1), as it is for an indefinite width, and a
-	// text input or select takes the width its attributes give.
-	if (boxModel.width === undefined) {
-		const widthValue = CSSValues.parseUnitValue(
-			getComputedValue(element, "width"),
-		);
-		if (
-			widthValue !== null &&
-			typeof widthValue === "object" &&
-			availableWidthMode === "definite" &&
-			Number.isFinite(availableWidth) &&
-			availableWidth < Number.MAX_SAFE_INTEGER
-		) {
-			boxModel.width = Math.max(
-				0,
-				CSSValues.resolvePercentage(
-					toCellLength(widthValue, false, element) as typeof widthValue,
-					availableWidth,
-				),
-			);
-		} else if (widthValue !== null && typeof widthValue === "object") {
-			const fallback = getElementDefaults(element)?.width;
-			const width = fallback === undefined
-				? null
-				: toCellLength(CSSValues.parseUnitValue(fallback), false, element);
-			if (typeof width === "number") {
-				boxModel.width = width;
-			}
-		}
-	}
-
-	const horizontalBoxSpace = getEdgeSpace(boxModel, false);
-	const verticalBoxSpace = getEdgeSpace(boxModel, true);
-	// What comes off a declared size or bound to reach the content box.
-	const borderBox = getComputedValue(element, "box-sizing") === "border-box";
-	const horizontalInset = borderBox ? horizontalBoxSpace : 0;
-	const verticalInset = borderBox ? verticalBoxSpace : 0;
-
-	let contentWidth = Number.MAX_SAFE_INTEGER;
-	let contentHeight = Number.MAX_SAFE_INTEGER;
-	let contentWidthMode: AvailableSpace = "indefinite";
-	let contentHeightMode: AvailableSpace = "indefinite";
-
-	// A sizing keyword picks the probe the content is measured under.
-	// An auto width fits its content to the line, as fit-content
-	// does, wherever the line's width is known.
-	const declaredSizing = boxModel.width === undefined
-		? getWidthSizingConstant(getComputedValue(element, "width"))
-		: "none";
-	let widthSizing =
-		declaredSizing === "none" &&
-			boxModel.width === undefined &&
-			getHTMLLocalName(element) !== "textarea" &&
-			Number.isFinite(availableWidth) &&
-			availableWidth < Number.MAX_SAFE_INTEGER
-			? "fit-content"
-			: declaredSizing;
-	if (boxModel.width !== undefined) {
-		contentWidth = Math.max(0, boxModel.width - horizontalInset);
-		contentWidthMode = "definite";
-	} else if (widthSizing === "min-content") {
-		contentWidth = 0;
-		contentWidthMode = "shrink-to-fit";
-	} else if (
-		widthSizing === "fit-content" &&
-		Number.isFinite(availableWidth) &&
-		availableWidth < Number.MAX_SAFE_INTEGER
-	) {
-		// The content's widest line, capped at the space the line
-		// offers less the box's own edges (css2 §10.3.9, §10.3.5).
-		contentWidth = Math.max(
-			0,
-			availableWidth - horizontalBoxSpace - marginLeft - marginRight,
-		);
-		contentWidthMode = "shrink-to-fit";
-	} else if (getHTMLLocalName(element) === "textarea") {
-		// cols sizes the CONTENT box (spec default 20). The UA
-		// sheet carries no width for it. A constant that pre-baked
-		// the UA chrome could not be undone by an author's `border:
-		// none`.
-		const cols = parseInt(getAttributeValue(element, "cols") ?? "", 10);
-		contentWidth = Number.isFinite(cols) && cols > 0
-			? Math.min(cols, MAX_TEXTAREA_SIZE)
-			: 20;
-		contentWidthMode = "definite";
-	}
-
-	// A flex or grid container owns its item's used width, stretched or
-	// flexed, and a `definite` request is that width. On a row flex
-	// item's main axis a `shrink-to-fit` request below the CSS width is
-	// an intrinsic probe wanting the CONTENT's minimum, not the basis.
-	// Elsewhere a `definite` request describes the container, and a
-	// definite-width inline-block in a narrow block overflows rather
-	// than re-wrapping.
-	let offerOwnsWidth = false;
-	if (Number.isFinite(availableWidth) && inItem) {
-		const offered = Math.max(0, availableWidth - horizontalBoxSpace);
-		if (availableWidthMode === "definite") {
-			contentWidth = offered;
-			contentWidthMode = "definite";
-			offerOwnsWidth = true;
-		} else if (
-			availableWidthMode === "shrink-to-fit" &&
-			offered < contentWidth &&
-			isRowFlexItem(element)
-		) {
-			contentWidth = offered;
-			contentWidthMode = "shrink-to-fit";
-			offerOwnsWidth = true;
-			if (widthSizing === "none") {
-				widthSizing = "fit-content";
-			}
-		}
-	}
-
-	// max-width caps the width the content BREAKS at, not just the
-	// reported box. Otherwise it wraps at its natural width and
-	// overflows the capped box. A percentage resolves against the
-	// run's available width, or `max-width: 100%` (every text
-	// control's value part) broke at its natural width and
-	// overflowed its text control. An item's container has applied it already.
-	const maxWidthValue = toCellLength(
-		CSSValues.parseUnitValue(getComputedValue(element, "max-width")),
-		false,
-		element,
-	);
-	let maxWidthCap: number | undefined;
-	if (typeof maxWidthValue === "number") {
-		maxWidthCap = maxWidthValue;
-	} else if (
-		maxWidthValue &&
-		"percentage" in maxWidthValue &&
-		!inItem &&
-		!(availableWidth === 0 && availableWidthMode === "shrink-to-fit") &&
-		Number.isFinite(availableWidth) &&
-		availableWidth < Number.MAX_SAFE_INTEGER
-	) {
-		maxWidthCap = CSSValues.resolvePercentage(maxWidthValue, availableWidth);
-	}
-	if (maxWidthCap !== undefined) {
-		const cap = Math.max(0, maxWidthCap - horizontalInset);
-		if (cap < contentWidth) {
-			contentWidth = cap;
-			if (contentWidthMode === "indefinite") {
-				contentWidthMode = "shrink-to-fit";
-			}
-			// A max-content probe fits under the cap too, or its height is
-			// that of lines the capped box never holds.
-			if (widthSizing === "none" && boxModel.width === undefined) {
-				widthSizing = "fit-content";
-			}
-		}
-	}
-
-	// This leaf IS where an inline-block's box gets its size (the
-	// layout node only reports the whole run), so min/max apply here.
-	// Values are of the box box-sizing names. Convert to content-box.
-	let minWidthValue = toCellLength(
-		CSSValues.parseUnitValue(getComputedValue(element, "min-width")),
-		false,
-		element,
-	);
-	if (
-		minWidthValue !== null &&
-		typeof minWidthValue === "object" &&
-		"percentage" in minWidthValue &&
-		!inItem &&
-		!(availableWidth === 0 && availableWidthMode === "shrink-to-fit") &&
-		Number.isFinite(availableWidth) &&
-		availableWidth < Number.MAX_SAFE_INTEGER
-	) {
-		minWidthValue = CSSValues.resolvePercentage(minWidthValue, availableWidth);
-	}
-
-	const maxHeight = toRows(
-		getUsedBlockSize(element, "max-height"),
-		percentBase,
-	);
-	const minHeight = toRows(
-		getCellBlockSize(element, "min-height"),
-		percentBase,
-	);
-	const boundHeight = (height: number): number => {
-		const most = typeof maxHeight === "number"
-			? Math.min(height, maxHeight - verticalInset)
-			: height;
-		return Math.max(
-			0,
-			typeof minHeight === "number"
-				? Math.max(most, minHeight - verticalInset)
-				: most,
-		);
-	};
-	if (boxModel.height !== undefined) {
-		contentHeight = boundHeight(boxModel.height - verticalInset);
-		contentHeightMode = "definite";
-	}
-
-	// The COMPOSED first child. A shadow host renders its shadow
-	// content, and measuring the light children sized it to zero.
-	const independentFormattingContext = ownBox.independentFormattingContext;
-	let inlineBlockResult: Lines | undefined;
-	let finalContentWidth: number;
-	let finalContentHeight: number;
-
-	if (independentFormattingContext) {
-		// Laid out here because nothing above the box will. NaN
-		// shrinks the axis to fit. A sizing keyword on the root
-		// turns a passed width into the matching probe, and results are kept
-		// by probe, so a new keyword drops none of them.
-		independentFormattingContext.style.widthSizing = widthSizing;
-		independentFormattingContext.performLayout(
-			contentWidthMode === "definite" ||
-				(widthSizing !== "none" && contentWidthMode === "shrink-to-fit")
-				? contentWidth
-				: Number.NaN,
-			contentHeightMode === "definite" ? contentHeight : Number.NaN,
-		);
-		computePaintExtents(layout, independentFormattingContext, 0, 0);
-		contextLayouts++;
-		finalContentWidth = getComputedWidth(independentFormattingContext);
-		finalContentHeight = getComputedHeight(independentFormattingContext);
-	} else {
-		const contentStart = flatFirstRenderableChild(element);
-		const box = contentStart === null
-			? null
-			: getPrincipalBox(layout, contentStart);
-		const readsOuterWidth = readsLineWidth;
-		let widthFound = false;
-		let widths = box === null || contentWidthMode === "definite"
-			? undefined
-			: layout.contentWidths?.get(box);
-		readsLineWidth = false;
-		if (box !== null && widths === undefined) {
-			inlineBlockResult = breakNodes(
-				layout,
-				box,
-				contentWidth,
-				contentWidthMode,
-			);
-			if (readsLineWidth && contentWidthMode !== "definite") {
-				widths = {
-					widest: breakNodes(
-						layout,
-						box,
-						Number.MAX_SAFE_INTEGER,
-						"indefinite",
-					).maxLineWidth,
-					narrowest: null,
-				};
-				if (layout.inPass) {
-					(layout.contentWidths ??= new Map()).set(box, widths);
-				}
-			}
-		}
-		// A percentage of a width its content sets counts as auto in finding
-		// that width, and is of the width found (css-sizing-3 §5.2.1).
-		if (box !== null && widths !== undefined) {
-			if (contentWidthMode === "indefinite") {
-				contentWidth = widths.widest;
-			} else {
-				widths.narrowest ??=
-					breakNodes(layout, box, 0, "shrink-to-fit").maxLineWidth;
-				contentWidth = Math.min(
-					widths.widest,
-					Math.max(contentWidth, widths.narrowest),
-					Math.max(0, (maxWidthCap ?? Infinity) - horizontalInset),
-				);
-			}
-			if (typeof minWidthValue === "number") {
-				contentWidth = Math.max(contentWidth, minWidthValue - horizontalInset);
-			}
-			contentWidthMode = "definite";
-			inlineBlockResult = breakNodes(
-				layout,
-				box,
-				contentWidth,
-				contentWidthMode,
-			);
-			widthFound = true;
-		}
-		readsLineWidth = readsOuterWidth;
-		finalContentWidth = widthFound
-			? contentWidth
-			: inlineBlockResult?.maxLineWidth ?? 0;
-		finalContentHeight = inlineBlockResult?.totalHeight ?? 0;
-		// Shrink-to-fit is the lesser of the preferred width and the
-		// space offered, so content that had to wrap takes all the
-		// space, not its longest line (css2 §10.3.5).
-		if (
-			contentStart &&
-			widthSizing === "fit-content" &&
-			contentWidthMode === "shrink-to-fit" &&
-			inlineBlockResult !== undefined &&
-			inlineBlockResult.count > 1 &&
-			finalContentWidth < contentWidth
-		) {
-			const preferred = breakNodes(
-				layout,
-				getPrincipalBox(layout, contentStart),
-				Number.MAX_SAFE_INTEGER,
-				"indefinite",
-			).maxLineWidth;
-			finalContentWidth = Math.max(
-				finalContentWidth,
-				Math.min(preferred, contentWidth),
-			);
-		}
-	}
-
-	// A definite offer to a flex or grid item is its used width, which its
-	// lines align within.
-	if (offerOwnsWidth && contentWidthMode === "definite") {
-		finalContentWidth = contentWidth;
-	}
-
-	// And the REPORTED box. Content that cannot wrap (a single-line
-	// text control's pre text) overflows and is clipped rather than
-	// stretching the box, or the text control's horizontal scroll
-	// has nothing to window.
-	if (maxWidthCap !== undefined) {
-		finalContentWidth = Math.min(
-			finalContentWidth,
-			Math.max(0, maxWidthCap - horizontalInset),
-		);
-	}
-
-	// An input whose UA parts are all empty text still occupies a row.
-	if (!element.firstChild && finalContentHeight === 0) {
-		finalContentHeight = 1;
-	}
-
-	// rows floor the content height (spec default 2). A floor, not
-	// a height: the text control grows with its content, where a
-	// browser would scroll inside a fixed box. cols fix the
-	// reported width. The box is attribute-sized however short the
-	// value is.
-	if (getHTMLLocalName(element) === "textarea") {
-		if (boxModel.height === undefined) {
-			const rows = parseInt(getAttributeValue(element, "rows") ?? "", 10);
-			finalContentHeight = Math.max(
-				finalContentHeight,
-				Number.isFinite(rows) && rows > 0
-					? Math.min(rows, MAX_TEXTAREA_SIZE)
-					: 2,
-			);
-		}
-		if (boxModel.width === undefined && !offerOwnsWidth) {
-			finalContentWidth = contentWidth;
-		}
-	}
-
-	if (typeof minWidthValue === "number") {
-		finalContentWidth = Math.max(
-			finalContentWidth,
-			minWidthValue - horizontalInset,
-		);
-	}
-
-	// Explicit dimensions win, unless the request owned the width
-	// above. An intrinsic probe's result must be the content's.
-	// max-width still caps a width, and min-width floors both
-	// (css2 §10.4).
-	if (boxModel.width !== undefined && !offerOwnsWidth) {
-		let width = boxModel.width;
-		if (maxWidthCap !== undefined) {
-			width = Math.min(width, maxWidthCap);
-		}
-		if (typeof minWidthValue === "number") {
-			width = Math.max(width, minWidthValue);
-		}
-		finalContentWidth = Math.max(0, width - horizontalInset);
-	}
-	finalContentHeight = boxModel.height === undefined
-		? boundHeight(finalContentHeight)
-		: contentHeight;
-
-	// Its lines align within the box it ended up in, as text-align
-	// asks, not within the space they were broken in.
-	if (inlineBlockResult !== undefined) {
-		inlineBlockResult.containerWidth = finalContentWidth;
-	}
-	// And a flex or grid box's items within the box a minimum made of it.
-	if (independentFormattingContext) {
-		const wider =
-			finalContentWidth > getComputedWidth(independentFormattingContext);
-		const taller =
-			finalContentHeight > getComputedHeight(independentFormattingContext);
-		// A row is as wide as its min-content width, whatever it is offered,
-		// so a maximum or the width of its item is given to it as its own.
-		const capped =
-			(maxWidthCap !== undefined || offerOwnsWidth) &&
-			finalContentWidth < getComputedWidth(independentFormattingContext);
-		if (wider || taller || capped) {
-			// The width is the used one now, not a ceiling to fit under.
-			independentFormattingContext.style.widthSizing = "none";
-			independentFormattingContext.performLayout(
-				finalContentWidth,
-				taller || contentHeightMode === "definite"
-					? finalContentHeight
-					: Number.NaN,
-			);
-			computePaintExtents(layout, independentFormattingContext, 0, 0);
-			contextLayouts++;
-		}
-	}
-	const lineWidth =
-		finalContentWidth + horizontalBoxSpace + marginLeft + marginRight;
-	// A width of its own, or content with room to spare, leaves a wider line
-	// nothing to change.
-	const fits =
-		contentWidthMode === "indefinite" ||
-		finalContentWidth < contentWidth ||
-		(inlineBlockResult !== undefined &&
-			inlineBlockResult.sameFrom <= finalContentWidth);
-	return {
-		type: "inline-block",
-		node: element,
-		style,
-		sameFrom: inItem || readsLineWidth
-			? Infinity
-			: boxModel.width !== undefined ? -Infinity : fits ? lineWidth : Infinity,
-		sameAt:
-			inItem &&
-				!readsLineWidth &&
-				boxModel.width === undefined &&
-				widthSizing === "none" &&
-				contentWidthMode === "indefinite"
-				? lineWidth
-				: undefined,
-		breakResult: inlineBlockResult,
-		boxModel,
-		marginLeft,
-		marginRight,
-		contentWidth: finalContentWidth,
-		contentHeight: finalContentHeight,
-	};
-}
-
 // Lists what is on a run's lines. Its inline-blocks are measured later, for
 // each width the lines are broken at.
 function collectLeaves(
@@ -5447,14 +4543,13 @@ function collectLeaves(
 					type: "inline-block",
 					node: element,
 					style,
-					boxModel: getBoxModel(element),
+					width: 0,
+					height: 0,
 					marginLeft: 0,
 					marginRight: 0,
-					contentWidth: 0,
-					contentHeight: 0,
-					sameFrom: Infinity,
+					baseline: 0,
 				});
-				// Its children are measured with it.
+				// Its own box lays them out.
 				skipChildren = true;
 			} else if (display === "inline") {
 				if (hasInlineEdges(element)) {
@@ -5503,12 +4598,7 @@ interface SplitRun extends SplitText {
 	readsTo: number;
 }
 
-function splitRun(
-	layout: Layout,
-	source: Box,
-	width: number,
-	widthSpace: AvailableSpace,
-): SplitRun | null {
+function splitRun(layout: Layout, source: Box): SplitRun | null {
 	const known = layout.splitRuns?.get(source);
 	if (known !== undefined) {
 		replayStyleReads(known.reads, known.readsFrom, known.readsTo);
@@ -5516,7 +4606,7 @@ function splitRun(
 	}
 	const log = getStyleReadLog();
 	const readsFrom = log === null ? 0 : log.runStart;
-	const split = readSplitRun(layout, source, width, widthSpace);
+	const split = readSplitRun(layout, source);
 	const reads = log === null ? null : log.reads;
 	if (split === null) {
 		return null;
@@ -5533,12 +4623,7 @@ function splitRun(
 	return run;
 }
 
-function readSplitRun(
-	layout: Layout,
-	source: Box,
-	width: number,
-	widthSpace: AvailableSpace,
-): SplitText | null {
+function readSplitRun(layout: Layout, source: Box): SplitText | null {
 	const leafNodes = collectLeafNodes(layout, source);
 	if (leafNodes.length === 0) {
 		return null;
@@ -5561,7 +4646,7 @@ function readSplitRun(
 	for (let index = 0; tabbed && index < leafNodes.length; index++) {
 		const leaf = leafNodes[index];
 		if (leaf.type === "inline-block") {
-			leafNodes[index] = measureInlineBlock(layout, leaf, width, widthSpace);
+			leafNodes[index] = readLineBox(layout, leaf);
 		}
 	}
 	const processedContent = processWhitespace(layout, leafNodes);
@@ -5615,17 +4700,10 @@ interface BrokenRun {
 	readsTo: number;
 }
 
-// The widths of a run's longest line with no room short, and with none to
-// spare. The second is null until it is asked for.
-interface ContentWidths {
-	widest: number;
-	narrowest: number | null;
-}
-
 // Breaks a run into lines. A pass asks for the same run at several widths,
 // and one that has room for every line as it last broke breaks it the same.
-// Only the last answer is kept, as an inline-block's own content is left laid
-// out the way it was last measured.
+// Only the last answer is kept, and only while the boxes on the lines are as
+// large as they were.
 function breakNodes(
 	layout: Layout,
 	source: Box,
@@ -5646,22 +4724,17 @@ function breakNodes(
 	const log = getStyleReadLog();
 	if (!layout.inPass || log === null || lineFloats !== null) {
 		layout.brokenRuns?.delete(source);
-		return breakRun(layout, source, width, widthSpace, maxWidth, lineFloats);
+		return breakRun(layout, source, widthSpace, maxWidth, lineFloats);
 	}
 	const known = layout.brokenRuns?.get(source);
-	const only = known?.lines.leaves.length === 1 ? known.lines.leaves[0] : null;
 	if (
 		known !== undefined &&
 		((known.widthSpace === widthSpace &&
 			Object.is(known.width, width) &&
 			known.maxWidth === maxWidth) ||
 			(known.lines.sameFrom <= maxWidth &&
-				(widthSpace === "indefinite" || known.lines.sameFrom <= width)) ||
-			(widthSpace === "definite" &&
-				only !== null &&
-				"type" in only &&
-				only.type === "inline-block" &&
-				only.sameAt === width))
+				(widthSpace === "indefinite" || known.lines.sameFrom <= width))) &&
+		hasSameLineBoxes(layout, known.lines)
 	) {
 		replayStyleReads(known.reads, known.readsFrom, known.readsTo);
 		readsLineWidth ||= known.readsLineWidth;
@@ -5670,15 +4743,9 @@ function breakNodes(
 	const readsFrom = log.runStart;
 	const outerReadsWidth = readsLineWidth;
 	readsLineWidth = false;
-	const lines = breakRun(layout, source, width, widthSpace, maxWidth, null);
+	const lines = breakRun(layout, source, widthSpace, maxWidth, null);
 	if (!lines.wrapped && !readsLineWidth && !outerReadsWidth) {
-		let sameFrom = lines.maxLineWidth;
-		for (const leaf of lines.leaves) {
-			if ("type" in leaf && leaf.type === "inline-block") {
-				sameFrom = Math.max(sameFrom, leaf.sameFrom);
-			}
-		}
-		lines.sameFrom = sameFrom;
+		lines.sameFrom = lines.maxLineWidth;
 	}
 	if (log.reads !== null) {
 		(layout.brokenRuns ??= new Map()).set(source, {
@@ -5699,16 +4766,15 @@ function breakNodes(
 function breakRun(
 	layout: Layout,
 	source: Box,
-	width: number,
 	widthSpace: AvailableSpace,
 	maxWidth: number,
 	lineFloats: LineFloats | null,
 ): Lines {
-	const split = splitRun(layout, source, width, widthSpace);
+	const split = splitRun(layout, source);
 	if (split === null) {
 		return new Lines();
 	}
-	measureInlineBlocks(layout, split.processedContent, width, widthSpace);
+	readLineBoxes(layout, split.processedContent);
 	const {
 		styleElement,
 		processedContent,
@@ -6352,7 +5418,7 @@ function buildLines(
 			}
 
 			if (lineNodes.length > 0) {
-				({lineHeight, textTop} = placeOnLine(layout, lineNodes));
+				({lineHeight, textTop} = placeOnLine(lineNodes));
 
 				// css2 §10.8.1: a line is as tall as the line-height of its block
 				// and of the text on it, with the leading split above and below.
@@ -6457,10 +5523,10 @@ function getControlRows(element: Element): number {
 // the line's baseline and an atomic inline with its baseline on it, and
 // the line is as tall as what reaches furthest above the baseline and
 // below it. In whole rows: text is a row, with the baseline its bottom.
-function placeOnLine(
-	layout: Layout,
-	segments: Segment[],
-): {lineHeight: number; textTop: number} {
+function placeOnLine(segments: Segment[]): {
+	lineHeight: number;
+	textTop: number;
+} {
 	let above = 1;
 	let below = 0;
 	const atomics: Array<{
@@ -6475,16 +5541,14 @@ function placeOnLine(
 			continue;
 		}
 		const leaf = segment.leaf;
-		const height = Math.round(
-			leaf.contentHeight + getEdgeSpace(leaf.boxModel, true),
-		);
+		const {height} = leaf;
 		const align = getTextStyle(leaf.node).verticalAlign;
 		// `middle` puts the box's middle on the text's row. Of two middle
 		// rows it is the upper, as the middle of the text is below the
 		// middle of its row (css2 §10.8.1).
 		const baseline = align === "middle"
 			? Math.max(1, Math.ceil(height / 2))
-			: getAtomicBaseline(layout, leaf, height);
+			: leaf.baseline;
 		atomics.push({segment, height, baseline, align});
 		if (align !== "top" && align !== "bottom") {
 			above = Math.max(above, baseline);
@@ -6511,10 +5575,10 @@ function placeOnLine(
 // bottom edge.
 function getAtomicBaseline(
 	layout: Layout,
-	leaf: InlineBlockLeaf,
+	element: Element,
+	node: LayoutNode,
 	height: number,
 ): number {
-	const element = leaf.node;
 	const display = getLayoutDisplay(element);
 	const first =
 		display === "inline-table" ||
@@ -6528,16 +5592,10 @@ function getAtomicBaseline(
 	) {
 		return height;
 	}
-	const inset = leaf.boxModel.borderTopWidth + leaf.boxModel.paddingTop;
-	const context = layout.boxes.get(element)?.independentFormattingContext;
-	const line = context
-		? getLineInTree(layout, context, first)
-		: leaf.breakResult === undefined || leaf.breakResult.count === 0
-		? null
-		: leaf.breakResult.getY(first ? 0 : leaf.breakResult.count - 1);
+	const line = getLineInTree(layout, node, first);
 	return line === null
 		? height
-		: Math.min(height, Math.max(1, Math.round(inset + line + 1)));
+		: Math.min(height, Math.max(1, Math.round(line + 1)));
 }
 
 // The top of the first or last line laid out in a tree, from its root's
@@ -6556,16 +5614,14 @@ function getLineInTree(
 		) {
 			continue;
 		}
-		const lines = child.measure === null
-			? undefined
-			: getMeasuredLines(layout, child);
+		const lines = child.measure === null ? undefined : getMeasuredLines(child);
 		const line = lines !== undefined && lines.count > 0
 			? lines.getY(first ? 0 : lines.count - 1) +
 				child.style.border.top +
 				child.result.padding.top
 			: getLineInTree(layout, child, first);
 		if (line !== null) {
-			return child.snappedTop + line;
+			return child.result.top + line;
 		}
 	}
 	return null;
@@ -6743,22 +5799,6 @@ function getLineIndent(
 		: CSSValues.resolvePercentage(parsed, containerWidth);
 }
 
-function findInlineBlockSegment(
-	lines: Lines,
-	element: Element,
-): {line: number; segment: number; leaf: InlineBlockLeaf} | null {
-	for (let line = 0; line < lines.count; line++) {
-		const end = lines.getEnd(line);
-		for (let segment = lines.getStart(line); segment < end; segment++) {
-			const leaf = lines.getInlineBlock(segment);
-			if (leaf?.node === element) {
-				return {line, segment, leaf};
-			}
-		}
-	}
-	return null;
-}
-
 // Where a line's boxes start across its container: past the floats on
 // its left, text-align's offset within the room they leave, and the first
 // line's indent, as the painter places them.
@@ -6783,7 +5823,10 @@ export function getLineStart(
 // and body, whose scroll is the document's and is applied once at paint.
 function getScrollOwner(node: LayoutNode): Element | null {
 	const owner = node.owner as Node | undefined;
-	if (!owner || getNodeType(owner) !== owner.ELEMENT_NODE) {
+	// A run's owner is what it starts with, and a replaced box never scrolls.
+	if (
+		node.measure !== null || !owner || getNodeType(owner) !== owner.ELEMENT_NODE
+	) {
 		return null;
 	}
 	const element = owner as Element;
@@ -6802,7 +5845,7 @@ function getStickyShift(
 	layout: Layout,
 	node: LayoutNode,
 ): {x: number; y: number} {
-	const parent = node.parent;
+	let parent = node.parent;
 	if (parent === null) {
 		return {x: 0, y: 0};
 	}
@@ -6825,50 +5868,13 @@ function getStickyShift(
 			break;
 		}
 	}
-	// Past an inline-block's own root the walk goes on from the
-	// inline-block, which places the root's rows in its own frame. Both it
-	// and the scroller are read where they are drawn, and the scroller's
-	// own offset undone, so the position counts as the scroller's do. The
-	// inline-block can be the scroller itself.
-	let crossedScroller: Element | null = null;
-	let crossedRect: DOMRect | null = null;
-	if (scroller === null && current !== layout.initialBlock) {
-		const host = contextHosts.get(current);
-		const origin = getContextOrigin(layout, current);
-		if (host === undefined || origin === null) {
-			return {x: 0, y: 0};
-		}
-		x += origin.x;
-		y += origin.y;
-		for (
-			let outer: Element | null = host;
-			outer !== null;
-			outer = flatParentElement(outer)
-		) {
-			if (isScrollContainer(outer) && !isRootBox(outer)) {
-				crossedRect = layout.getRect(outer);
-				crossedScroller = crossedRect === null ? null : outer;
-				break;
-			}
-		}
-		if (crossedScroller !== null) {
-			x -= crossedRect!.x;
-			y -= crossedRect!.y;
-			if (crossedScroller !== host) {
-				x += getScrollOffset(crossedScroller, "left");
-				y += getScrollOffset(crossedScroller, "top");
-			}
-		}
-	}
 	let portLeft: number;
 	let portTop: number;
 	let portWidth: number;
 	let portHeight: number;
-	if (crossedScroller !== null || scroller !== null) {
-		const element = crossedScroller ?? (scroller!.owner as Element);
-		const {width, height} =
-			crossedRect ??
-			{width: scroller!.snappedWidth, height: scroller!.snappedHeight};
+	if (scroller !== null) {
+		const element = scroller.owner as Element;
+		const {snappedWidth: width, snappedHeight: height} = scroller;
 		const box = getBoxModel(element);
 		portLeft = box.borderLeftWidth + getScrollOffset(element, "left");
 		portTop = box.borderTopWidth + getScrollOffset(element, "top");
@@ -6887,8 +5893,14 @@ function getStickyShift(
 	}
 	// The box the sticky one flows in bounds the shift: its content box,
 	// or everything it scrolls when it is the scroller itself.
-	const parentX = x - node.snappedLeft;
-	const parentY = y - node.snappedTop;
+	let parentX = x - node.snappedLeft;
+	let parentY = y - node.snappedTop;
+	// One on a line flows in the block that holds the line.
+	if (isPlacedOnLine(layout, node)) {
+		parentX -= parent.snappedLeft;
+		parentY -= parent.snappedTop;
+		parent = parent.parent!;
+	}
 	const owner = parent.owner as Node | undefined;
 	const edges = owner && getNodeType(owner) === owner.ELEMENT_NODE
 		? getBoxModel(owner as Element)
@@ -6899,15 +5911,8 @@ function getStickyShift(
 	let bottom = parentY + parent.snappedHeight - (edges?.borderBottomWidth || 0);
 	const scrolled = parent === scroller
 		? layout.getScrollExtent(owner as Element)
-		: crossedScroller !== null && contextHosts.get(parent) === crossedScroller
-			? layout.getScrollExtent(crossedScroller)
-			: null;
+		: null;
 	if (scrolled !== null) {
-		if (parent !== scroller) {
-			const {paddingLeft, paddingTop} = getBoxModel(crossedScroller!);
-			left -= paddingLeft;
-			top -= paddingTop;
-		}
 		right = left + scrolled.width;
 		bottom = top + scrolled.height;
 	} else {
@@ -7008,8 +6013,10 @@ function getMovers(
 				movers = {scroller: element, sticky: null, outer: movers ?? null};
 			}
 		};
-		// An inline-block scrolls what is under its own root.
-		const owner = contextHosts.get(next) ?? next.owner as Node | undefined;
+		// A run is placed by the block it is in, and scrolls nothing itself.
+		const owner = next.measure !== null
+			? undefined
+			: next.owner as Node | undefined;
 		// A positioned box on a line has no node to hang an absolute box from, so
 		// that hangs further out. What moves the box on the line moves it too.
 		const crossed: Element[] = [];
@@ -7184,7 +6191,7 @@ function hitTestInFlow(
 					getPosition(element) !== "relative"
 					? getBox(layout, element)?.layoutNode
 					: undefined);
-			const extent = node ? paintExtent(node, layout.initialBlock) : undefined;
+			const extent = node ? getStoredExtent(node) : undefined;
 			if (extent !== undefined && (y < extent.top || y >= extent.bottom)) {
 				return null;
 			}
@@ -7210,9 +6217,9 @@ function hitTestInFlow(
 		(getScrollOffset(element, "top") === 0 || isRootBox(element));
 	// Floats paint over the blocks of their formatting context, or of the
 	// layer they paint in, so they take the point first.
-	const context = boxless ? undefined : getContainerLayoutNode(layout, element);
+	const context = boxless ? null : getLayoutNode(layout, element);
 	if (
-		context !== undefined &&
+		context !== null &&
 		((context.floats !== null && context.floats.count > 0) ||
 			(layerRoot && context.floatCount !== 0))
 	) {
@@ -7290,9 +6297,7 @@ function hitTestFloats(
 			) {
 				continue;
 			}
-			const extent = unscrolled
-				? paintExtent(node, layout.initialBlock)
-				: undefined;
+			const extent = unscrolled ? getStoredExtent(node) : undefined;
 			if (extent !== undefined && (y < extent.top || y >= extent.bottom)) {
 				continue;
 			}
@@ -7331,39 +6336,6 @@ function isOnClippingEdge(
 		!(x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom);
 }
 
-// Where a node starts in the tree of `root` while that is being solved. A node
-// in an atomic inline's own tree is reached through the line that holds the
-// inline.
-function getSolvingOrigin(
-	layout: Layout,
-	node: LayoutNode,
-	root: LayoutNode,
-): {x: number; y: number} | null {
-	const origin = getAbsolutePosition(layout, node, true);
-	const ownRoot = getLayoutRoot(node);
-	if (ownRoot === root) {
-		return origin;
-	}
-	const host = contextHosts.get(ownRoot);
-	const hostNode = host === undefined ? undefined : layout.nodeMap.get(host);
-	if (host !== undefined && hostNode !== undefined) {
-		const hostOrigin = getSolvingOrigin(layout, hostNode, root);
-		const box = getBoxModel(host);
-		return hostOrigin === null
-			? null
-			: {
-				x: origin.x + hostOrigin.x + box.borderLeftWidth + box.paddingLeft,
-				y: origin.y + hostOrigin.y + box.borderTopWidth + box.paddingTop,
-			};
-	}
-	const content = host === undefined
-		? null
-		: getAtomicContent(layout, host, root);
-	return content === null
-		? null
-		: {x: origin.x + content.x, y: origin.y + content.y};
-}
-
 // The nearest box around a node whose lines it is on, or would be on.
 function getLineHolder(node: Node): Element | null {
 	let holder = getBoxParentElement(node);
@@ -7371,68 +6343,6 @@ function getLineHolder(node: Node): Element | null {
 		holder = getBoxParentElement(holder);
 	}
 	return holder;
-}
-
-// Whether the lines in the box are kept in the line that holds it.
-function isLaidOutInLine(layout: Layout, container: Element): boolean {
-	return isAtomicInline(getLayoutDisplay(container)) &&
-		!layout.nodeMap.has(container) &&
-		!layout.boxes.get(container)?.independentFormattingContext;
-}
-
-// The lines of the container that hold the node, and where they start in the
-// tree of `root`.
-function getSolvedLines(
-	layout: Layout,
-	container: Element,
-	node: Node,
-	root: LayoutNode,
-): {x: number; y: number; lines: Lines | null} | null {
-	if (isLaidOutInLine(layout, container)) {
-		return getAtomicContent(layout, container, root);
-	}
-	const run = getEntryIn(getContainerBox(layout, container), container, node);
-	if (run?.kind !== "anonymous" || !run.layoutNode || !run.fragments) {
-		return null;
-	}
-	const origin = getSolvingOrigin(layout, run.layoutNode, root);
-	return origin && {...origin, lines: run.fragments};
-}
-
-// Where the content of an atomic inline starts in the tree of `root`, and its
-// lines, where it has no tree of its own.
-function getAtomicContent(
-	layout: Layout,
-	host: Element,
-	root: LayoutNode,
-): {x: number; y: number; lines: Lines | null} | null {
-	const container = getLineHolder(host);
-	if (container === null) {
-		return null;
-	}
-	const around = getSolvedLines(layout, container, host, root);
-	const lines = around?.lines;
-	const placed = lines ? findInlineBlockSegment(lines, host) : null;
-	if (!around || !lines || placed === null) {
-		return null;
-	}
-	const {line, segment, leaf} = placed;
-	const {boxModel} = leaf;
-	return {
-		x:
-			around.x +
-			getLineStart(container, lines, line) +
-			lines.getX(segment) +
-			boxModel.borderLeftWidth +
-			boxModel.paddingLeft,
-		y:
-			around.y +
-			lines.getY(line) +
-			lines.getDY(segment) +
-			boxModel.borderTopWidth +
-			boxModel.paddingTop,
-		lines: leaf.breakResult ?? null,
-	};
 }
 
 // CSS 2 §10.3.7, read from the flow the box left: after the previous
@@ -7452,33 +6362,12 @@ function getStaticPosition(
 	if (!container) {
 		return null;
 	}
-	const root = getLayoutRoot(containingBlock);
-	if (isLaidOutInLine(layout, container)) {
-		const content = getAtomicContent(layout, container, root);
-		if (content === null) {
-			return null;
-		}
-		const origin = getAbsolutePosition(layout, containingBlock, true);
-		const cursor = getCursorBefore(content.lines, container, element);
-		return {
-			left: content.x - origin.x + cursor.x,
-			top: content.y - origin.y + cursor.y,
-			across: "start",
-		};
-	}
-	const containerNode = getContainerLayoutNode(layout, container);
+	const containerNode = layout.nodeMap.get(container);
 	if (!containerNode) {
 		return null;
 	}
 
-	const origin = getSolvingOrigin(
-		layout,
-		containerNode,
-		getLayoutRoot(containingBlock),
-	);
-	if (origin === null) {
-		return null;
-	}
+	const origin = getAbsolutePosition(layout, containerNode, true);
 	const containingOrigin = getAbsolutePosition(layout, containingBlock, true);
 	const offsetLeft = origin.x - containingOrigin.x;
 	const offsetTop = origin.y - containingOrigin.y;
@@ -7580,8 +6469,8 @@ function getEntryIn(box: Box, container: Element, node: Node): Box | null {
 // CSS 2 §10.1: a positioned inline-level box contains the absolute boxes
 // in it. A run measures it with no node to lay them out from, so they
 // hang from an outer node and take its padding box from the lines that
-// placed it, during that node's solve: an atomic inline's own box, or the
-// bounding box of an inline's first and last boxes.
+// placed it, during that node's solve: the bounding box of the inline's first
+// and last boxes.
 function getInlineContainingArea(
 	layout: Layout,
 	element: Element,
@@ -7593,60 +6482,24 @@ function getInlineContainingArea(
 	const block = getContainingElement(element);
 	if (
 		block === null ||
-		layout.nodeMap.get(block) === node ||
-		!isInlineDisplay(getLayoutDisplay(block))
+		layout.nodeMap.has(block) ||
+		getLayoutDisplay(block) !== "inline"
 	) {
 		return null;
-	}
-	// A flex or grid item, or a float, is placed by its own node, which
-	// measures its content as one unit and so cannot hold them: they hang
-	// from the root its content lays out under, at its content edge, or
-	// with no such root, from an outer node.
-	if (isBlockifiedInPlace(block)) {
-		const box = getBoxModel(block);
-		if (layout.boxes.get(block)?.independentFormattingContext === node) {
-			return {
-				left: -box.paddingLeft,
-				top: -box.paddingTop,
-				width: node.result.width + box.paddingLeft + box.paddingRight,
-				height: node.result.height + box.paddingTop + box.paddingBottom,
-			};
-		}
-		const blockNode = layout.nodeMap.get(block);
-		const origin = blockNode === undefined
-			? null
-			: getSolvingOrigin(layout, blockNode, getLayoutRoot(node));
-		if (blockNode === undefined || origin === null) {
-			return null;
-		}
-		const nodeOrigin = getAbsolutePosition(layout, node, true);
-		return {
-			left: origin.x - nodeOrigin.x + box.borderLeftWidth,
-			top: origin.y - nodeOrigin.y + box.borderTopWidth,
-			width: Math.max(
-				0,
-				blockNode.result.width - box.borderLeftWidth - box.borderRightWidth,
-			),
-			height: Math.max(
-				0,
-				blockNode.result.height - box.borderTopWidth - box.borderBottomWidth,
-			),
-		};
 	}
 	const container = getLineHolder(block);
 	if (!container) {
 		return null;
 	}
-	const origin = getSolvedLines(layout, container, block, getLayoutRoot(node));
-	const lines = origin?.lines;
-	if (!origin || !lines) {
+	const run = getEntryIn(getContainerBox(layout, container), container, block);
+	const lines = run?.fragments;
+	if (!lines || !run.layoutNode) {
 		return null;
 	}
-	const atomic = isAtomicInline(getLayoutDisplay(block));
+	const origin = getAbsolutePosition(layout, run.layoutNode, true);
 	let first = -1;
 	let last = -1;
-	const isIn = (node: Node): boolean =>
-		atomic ? node === block : block.contains(node);
+	const isIn = (node: Node): boolean => block.contains(node);
 	for (let line = 0; line < lines.count; line++) {
 		const end = lines.getEnd(line);
 		for (let segment = lines.getStart(line); segment < end; segment++) {
@@ -7665,9 +6518,6 @@ function getInlineContainingArea(
 	let bottom = -Infinity;
 	// An empty inline is a box of no width where the line had reached.
 	if (first < 0) {
-		if (atomic) {
-			return null;
-		}
 		const cursor = getInlineCursorBefore(lines, container, block);
 		left = right = cursor.x;
 		top = cursor.y;
@@ -7692,15 +6542,11 @@ function getInlineContainingArea(
 			bottom = Math.max(bottom, y + (height > 0 ? height : 1));
 		}
 	}
-	// The padding box: inside an atomic inline's border.
-	const border = atomic
-		? findInlineBlockSegment(lines, block)!.leaf.boxModel
-		: null;
 	const nodeOrigin = getAbsolutePosition(layout, node, true);
-	left += origin.x - nodeOrigin.x + (border?.borderLeftWidth ?? 0);
-	top += origin.y - nodeOrigin.y + (border?.borderTopWidth ?? 0);
-	right += origin.x - nodeOrigin.x - (border?.borderRightWidth ?? 0);
-	bottom += origin.y - nodeOrigin.y - (border?.borderBottomWidth ?? 0);
+	left += origin.x - nodeOrigin.x;
+	top += origin.y - nodeOrigin.y;
+	right += origin.x - nodeOrigin.x;
+	bottom += origin.y - nodeOrigin.y;
 	return {
 		left,
 		top,
@@ -7895,17 +6741,12 @@ function layoutRect(engine: Layout, element: Element): DOMRect | null {
 	return element.isConnected ? engine.getRect(element) : null;
 }
 
-// Every layout node the document can reach: its trees, the detached
-// nodes it keeps for the re-add sweep, and the trees of its independent
-// formatting contexts.
+// Every layout node the document can reach: its tree, and the detached
+// nodes it keeps for the re-add sweep.
 function getLiveLayoutNodes(layout: Layout): LayoutNode[] {
 	const pending: LayoutNode[] = [layout.initialBlock];
-	for (const [node, layoutNode] of layout.nodeMap) {
+	for (const layoutNode of layout.nodeMap.values()) {
 		pending.push(layoutNode);
-		const root = layout.boxes.get(node)?.independentFormattingContext;
-		if (root) {
-			pending.push(root);
-		}
 	}
 	for (const layoutNode of layout.anonymousBoxes.keys()) {
 		pending.push(layoutNode);
@@ -8051,9 +6892,6 @@ export class Layout {
 	geometryMoved: boolean;
 	// Null once anything changes that could reorder them.
 	stackingLayers: StackingLayers | null;
-	// Where the content of each box that owns a formatting context starts, as
-	// read since anything moved.
-	contextOrigins: Map<LayoutNode, {x: number; y: number}> | null;
 	// Where the lines of each run start, as read since anything moved.
 	runOrigins: Map<LayoutNode, {x: number; y: number}> | null;
 	// Whether the last pass found nothing to do and no box has changed since.
@@ -8072,9 +6910,6 @@ export class Layout {
 	splitRuns: WeakMap<Box, SplitRun> | null;
 	// How each run last broke in the pass under way.
 	brokenRuns: Map<Box, BrokenRun> | null;
-	// For the content of an inline-block that reads the width it is in, what
-	// this pass found that width between.
-	contentWidths: Map<Box, ContentWidths> | null;
 	// Counts the passes that solved the tree, so a reader can tell whether
 	// geometry changed since it last looked.
 	solves: number;
@@ -8092,9 +6927,6 @@ export class Layout {
 	// Every element restyled since the last layout, for the measures that
 	// read it.
 	restyledSinceLayout: Set<Element>;
-	// Boxes whose own formatting context went stale, so that their measure,
-	// which lays it out, is answered again.
-	staleHosts: Set<Element>;
 	selectionMoved: boolean;
 	// The rows each sticky box painted at the last solve, shift included.
 	// A shift moves a box's rows with no change to its rect, and only a
@@ -8115,7 +6947,6 @@ export class Layout {
 		this.measuredAdvances = clusterWidths.advances.size;
 		this.geometryMoved = false;
 		this.stackingLayers = null;
-		this.contextOrigins = null;
 		this.runOrigins = null;
 		this.clean = false;
 		this.pass = 0;
@@ -8124,14 +6955,12 @@ export class Layout {
 		this.answers = null;
 		this.splitRuns = null;
 		this.brokenRuns = null;
-		this.contentWidths = null;
 		this.solves = 0;
 		this.damage = [];
 		this.wholeDamage = true;
 		this.collecting = false;
 		this.restyledForPaint = new Map();
 		this.restyledSinceLayout = new Set();
-		this.staleHosts = new Set();
 		this.selectionMoved = false;
 		this.stickyRows = new Map();
 		this.selectionRows = null;
@@ -8225,7 +7054,6 @@ export class Layout {
 			this.restyled.size === 0 &&
 			this.restyledSinceLayout.size === 0 &&
 			this.overlapChanges === null &&
-			this.staleHosts.size === 0 &&
 			(document === null || isSettledForLayout(document));
 	}
 
@@ -8268,7 +7096,6 @@ export class Layout {
 			this.added = null;
 			this.splitRuns = null;
 			this.brokenRuns = null;
-			this.contentWidths = null;
 			if (import.meta.litest) {
 				if (traced !== null) {
 					endTracedPass(this, traced);
@@ -8320,7 +7147,6 @@ export class Layout {
 		// can be resolved against the current styles.
 		restyleOverlaps(this);
 		applyRestyles(this);
-		flushStaleHosts(this);
 		if (import.meta.litest) {
 			markTracedPass(this);
 		}
@@ -8356,7 +7182,7 @@ export class Layout {
 				// strands the child in an orphan subtree.
 				let parent = getBoxParentElement(node);
 				while (parent) {
-					const parentLayoutNode = getContainerLayoutNode(this, parent);
+					const parentLayoutNode = getLayoutNode(this, parent);
 					if (parentLayoutNode) {
 						addNode(this, node, parentLayoutNode);
 						break;
@@ -8374,14 +7200,8 @@ export class Layout {
 		}
 		this.invalidatedNodes.clear();
 
-		const synced = syncDirtyRuns(this);
-		this.touched = new Set<Node>();
-		invalidateStaleMeasures(this, synced);
-
-		// The boxes added above may have joined a box's own formatting
-		// context, whose box is measured again in the runs around it.
-		flushStaleHosts(this);
 		syncDirtyRuns(this);
+		this.touched = new Set<Node>();
 
 		// Syncing the runs builds the last of the containing blocks.
 		const early = this.hungEarly;
@@ -8392,7 +7212,6 @@ export class Layout {
 					addNode(this, element);
 				}
 			}
-			flushStaleHosts(this);
 			syncDirtyRuns(this);
 			this.hungEarly = null;
 		}
@@ -8414,48 +7233,17 @@ export class Layout {
 		}
 		const root = this.initialBlock;
 		root.performLayout(root.style.width.value, root.style.height.value);
-		// A context that went stale while the solve ran and was not laid out
-		// after, as one whose box's measure was already answered, is laid out
-		// now. One its own measure rebuilt is laid out already.
-		// A box laid out under a root of its own may build what it holds
-		// while the solve measures it, and the runs that adds are synced too.
-		for (
-			let pass = 0;
-			pass < 2 &&
-			(this.staleHosts.size > 0 || this.dirtyRunContainers.size > 0);
-			pass++
-		) {
-			const hosts = [...this.staleHosts];
-			this.staleHosts.clear();
-			let again = false;
-			for (const host of hosts) {
-				const context = this.boxes.get(host)?.independentFormattingContext;
-				if (host.isConnected && context?.stale) {
-					invalidateHost(this, host);
-					again = true;
-				}
-			}
-			invalidateStaleMeasures(this, syncDirtyRuns(this));
-			if (!again && !root.stale) {
-				break;
-			}
-			syncDirtyRuns(this);
-			root.performLayout(root.style.width.value, root.style.height.value);
-		}
-		this.staleHosts.clear();
 		this.collecting = !this.wholeDamage;
 		computePaintExtents(this, root, 0, 0);
 		damageShiftedStickyBoxes(this);
 		this.collecting = false;
 		this.solves++;
-		this.contextOrigins = null;
 		this.runOrigins = null;
 	}
 
 	// A scroll moved what it holds, with no layout.
 	noteScroll(): void {
 		this.scrolled = true;
-		this.contextOrigins = null;
 		this.runOrigins = null;
 		this.clean = false;
 	}
@@ -8517,7 +7305,7 @@ export class Layout {
 	}
 
 	gridTracks(element: Element, rows: boolean): number[] | null {
-		const layoutNode = getContainerLayoutNode(this, element);
+		const layoutNode = getLayoutNode(this, element);
 		if (!layoutNode) {
 			return null;
 		}
@@ -8853,15 +7641,8 @@ export class Layout {
 		const blockified =
 			isBlockifiedByLayout(element) && this.nodeMap.has(element);
 
-		if (!blockified && isInlineDisplay(display)) {
-			if (isAtomicInline(display)) {
-				const rect = findInlineBlock(this, element)?.rect ?? null;
-				if (rect) {
-					return rect;
-				}
-			}
-
-			if (display === "inline" && holdsBlock(element)) {
+		if (!blockified && display === "inline") {
+			if (holdsBlock(element)) {
 				const rects = getSplitInlineRects(this, element)
 					.filter((rect) => rect.width !== 0 && rect.height !== 0);
 				if (rects.length > 0) {
@@ -8882,44 +7663,35 @@ export class Layout {
 			// An empty inline gets a zero-width rect at its position, as in a
 			// browser. The block fallback below would give it the layout node's
 			// width, which for an empty inline is its containing block's.
-			// inline-block keeps the fallback, since its node IS its box.
-			if (display === "inline") {
-				const elementLayoutNode = runLayoutNode(this, element);
-				if (elementLayoutNode) {
-					const position = getAbsolutePosition(this, elementLayoutNode);
-					return new this.domRect(position.x, position.y, 0, 0);
-				}
-				// An empty inline that does not open its run still has a place:
-				// the cursor the line had reached, so the span in
-				// `<div>ab<span></span>cd</div>` sits at 2.
-				const run = getBox(this, element);
-				if (run?.layoutNode) {
-					const origin = getAbsolutePosition(this, run.layoutNode);
-					const cursor = getInlineCursorBefore(
-						run.fragments,
-						run.parent !== null ? run.container : null,
-						element,
-					);
-					return new this.domRect(
-						origin.x + cursor.x,
-						origin.y + cursor.y,
-						0,
-						0,
-					);
-				}
-				// Removed, or never laid out.
-				return null;
+			const elementLayoutNode = runLayoutNode(this, element);
+			if (elementLayoutNode) {
+				const position = getAbsolutePosition(this, elementLayoutNode);
+				return new this.domRect(position.x, position.y, 0, 0);
 			}
+			// An empty inline that does not open its run still has a place:
+			// the cursor the line had reached, so the span in
+			// `<div>ab<span></span>cd</div>` sits at 2.
+			const run = getBox(this, element);
+			if (run?.layoutNode) {
+				const origin = getAbsolutePosition(this, run.layoutNode);
+				const cursor = getInlineCursorBefore(
+					run.fragments,
+					run.parent !== null ? run.container : null,
+					element,
+				);
+				return new this.domRect(origin.x + cursor.x, origin.y + cursor.y, 0, 0);
+			}
+			// Removed, or never laid out.
+			return null;
 		}
 
-		const layoutNode =
-			this.nodeMap.get(element) ?? runLayoutNode(this, element);
+		const layoutNode = this.nodeMap.get(element);
 
 		if (!layoutNode) {
 			return null;
 		}
 
-		const {x, y} = getDocumentPosition(this, layoutNode);
+		const {x, y} = getAbsolutePosition(this, layoutNode);
 
 		return new this.domRect(
 			x,
@@ -9232,7 +8004,6 @@ export class Layout {
 		usedValuesChanged(document);
 		this.geometryMoved = true;
 		this.stackingLayers = null;
-		this.contextOrigins = null;
 		this.runOrigins = null;
 		this.clean = false;
 		if (whole) {
@@ -9364,32 +8135,14 @@ export class Layout {
 	// A chain reaching a fixed box puts the geometry in viewport space
 	// rather than document space.
 	// Read from the boxes, whose position type is a field, rather than
-	// from every ancestor's computed style. A box laid out in an
-	// inline-block's own context has no parent past it, and the elements
-	// answer from there.
+	// from every ancestor's computed style.
 	isInFixedSpace(element: Element): boolean {
 		let box: Element | null = element;
 		while (box !== null && !this.nodeMap.has(box)) {
 			box = flatParentElement(box);
 		}
-		let node = box === null ? undefined : this.nodeMap.get(box);
-		for (; node !== undefined; node = node.parent ?? undefined) {
-			if (node.style.positionType === "fixed") {
-				return true;
-			}
-			if (node.parent === null && node !== this.initialBlock) {
-				break;
-			}
-		}
-		if (node === undefined) {
-			return false;
-		}
-		for (let el: Element | null = element; el; el = flatParentElement(el)) {
-			if (getPosition(el) === "fixed") {
-				return true;
-			}
-		}
-		return false;
+		const node = box === null ? undefined : this.nodeMap.get(box);
+		return node !== undefined && isInFixedSpace(node);
 	}
 
 	/** The principal box of an element, or null before its container derived one. */
@@ -9481,11 +8234,6 @@ function damageShiftedStickyBoxes(layout: Layout): void {
 			continue;
 		}
 		const rows = getStickyRows(layout, node);
-		if (rows === "unknown") {
-			layout.wholeDamage = true;
-			layout.collecting = false;
-			continue;
-		}
 		if (rows === null) {
 			continue;
 		}
@@ -9520,50 +8268,27 @@ interface StickyRows {
 }
 
 // The document rows a sticky box paints on, and its shift. Null for one
-// that shows nowhere, and "unknown" for one whose rows no extent in the
-// document's rows covers.
-function getStickyRows(
-	layout: Layout,
-	node: LayoutNode,
-): StickyRows | null | "unknown" {
-	let root: LayoutNode = node;
-	for (; root.parent !== null; root = root.parent) {
-		if (root.style.displayType === "none") {
+// that shows nowhere.
+function getStickyRows(layout: Layout, node: LayoutNode): StickyRows | null {
+	for (
+		let box: LayoutNode | null = node;
+		box !== layout.initialBlock;
+		box = box.parent
+	) {
+		if (box === null || box.style.displayType === "none") {
 			return null;
 		}
 	}
-	if (root === layout.initialBlock) {
-		const extent = paintExtent(node, layout.initialBlock);
-		if (extent === undefined) {
-			return null;
-		}
-		const moved = getScrollShift(layout, node).y;
-		return {
-			top: extent.top + moved,
-			bottom: extent.bottom + moved,
-			fixed: isInFixedSpace(node),
-			shift: getStickyShift(layout, node).y,
-		};
-	}
-	const host = contextHosts.get(root);
-	if (host === undefined || !host.isConnected) {
+	const extent = getStoredExtent(node);
+	if (extent === undefined) {
 		return null;
 	}
-	const shift = getStickyShift(layout, node).y;
-	const hostNode =
-		getLayoutNode(layout, host) ?? getBox(layout, host)?.layoutNode;
-	const extent = hostNode
-		? paintExtent(hostNode, layout.initialBlock)
-		: undefined;
-	if (!hostNode || extent === undefined) {
-		return "unknown";
-	}
-	const moved = getScrollShift(layout, hostNode).y;
+	const moved = getScrollShift(layout, node).y;
 	return {
 		top: extent.top + moved,
 		bottom: extent.bottom + moved,
-		fixed: isInFixedSpace(hostNode),
-		shift,
+		fixed: isInFixedSpace(node),
+		shift: getStickyShift(layout, node).y,
 	};
 }
 
@@ -9756,20 +8481,7 @@ function checkTreeShape(layout: Layout): string[] {
 			visit(child);
 		}
 	};
-	// The root, and the formatting context of every box that lays its own
-	// content out, which a run measures and no parent holds.
 	visit(layout.initialBlock);
-	const document = layout.rootElement.ownerDocument!;
-	for (const each of flatDescendants(document.documentElement!)) {
-		if (getNodeType(each) !== each.ELEMENT_NODE) {
-			continue;
-		}
-		const context = layout.boxes.get(each as Element)
-			?.independentFormattingContext;
-		if (context && !seen.has(context)) {
-			visit(context);
-		}
-	}
 	for (const [domNode, node] of layout.nodeMap) {
 		if (node.parent !== null && !seen.has(node)) {
 			problems.push(`${name(node)} hangs where the root cannot reach`);
@@ -10030,31 +8742,17 @@ function describeGeometry(layout: Layout, element: Element): string {
 	const rect = layout.getRect(element);
 	const extent = layout.getScrollExtent(element);
 	// The shift the layout gives the box for scrolling, taken from the node
-	// it is placed by, its own or its nearest box's, and from the box that
-	// lays out each formatting context it is in.
-	const shift = {x: 0, y: 0};
-	for (let from: Element | undefined = element; from !== undefined;) {
-		let node: LayoutNode | undefined;
-		for (
-			let at: Element | null = from;
-			at !== null && node === undefined;
-			at = flatParentElement(at)
-		) {
-			node =
-				layout.nodeMap.get(at) ?? getBox(layout, at)?.layoutNode ?? undefined;
-		}
-		if (node === undefined) {
-			break;
-		}
-		const each = getScrollShift(layout, node);
-		shift.x += each.x;
-		shift.y += each.y;
-		let root = node;
-		while (root.parent !== null) {
-			root = root.parent;
-		}
-		from = contextHosts.get(root);
+	// it is placed by, its own or its nearest box's.
+	let node: LayoutNode | undefined;
+	for (
+		let at: Element | null = element;
+		at !== null && node === undefined;
+		at = flatParentElement(at)
+	) {
+		node =
+			layout.nodeMap.get(at) ?? getBox(layout, at)?.layoutNode ?? undefined;
 	}
+	const shift = node === undefined ? NO_SHIFT : getScrollShift(layout, node);
 	const position = rect === null
 		? "none"
 		: `${rect.x - shift.x},${rect.y - shift.y} ${rect.width}x${rect.height}`;
@@ -10077,7 +8775,7 @@ function isMarked(layout: Layout, element: Element): boolean {
 	if (node !== undefined) {
 		return node.selfStale;
 	}
-	const container = getRunContainer(layout, element);
+	const container = getRunContainer(element);
 	return container !== null &&
 		(layout.dirtyRunContainers.has(container) ||
 			layout.nodeMap.get(container)?.stale === true);
@@ -10249,47 +8947,6 @@ function describeOwner(node: LayoutNode): string {
 	return owner !== null && getNodeType(owner) === owner.ELEMENT_NODE
 		? (owner as Element).localName
 		: "box";
-}
-
-// A formatting context a box lays out for itself hangs off that box's
-// measure, not off the tree, so a sync that changed one leaves the tree
-// clean. Its box is measured again, and the tree with it.
-function invalidateStaleMeasures(
-	layout: Layout,
-	synced: ReturnType<typeof syncDirtyRuns>,
-): void {
-	for (const container of synced) {
-		const host = getEnclosingIndependentFormattingContext(layout, container);
-		if (
-			host !== null &&
-			host.isConnected &&
-			layout.boxes.get(host)!.independentFormattingContext!.stale
-		) {
-			invalidateEnclosingMeasure(layout, host);
-		}
-	}
-}
-
-// A box whose own formatting context went stale lays it out again in its
-// measure, which is what is invalidated.
-function flushStaleHosts(layout: Layout): void {
-	if (layout.staleHosts.size === 0) {
-		return;
-	}
-	for (const host of layout.staleHosts) {
-		invalidateHost(layout, host);
-	}
-	layout.staleHosts.clear();
-}
-
-// The box's own node when it has one, a block in a flex or grid
-// container, and the run that measures it when it sits on a line.
-function invalidateHost(layout: Layout, host: Element): void {
-	if (!host.isConnected) {
-		return;
-	}
-	layout.nodeMap.get(host)?.invalidate();
-	invalidateEnclosingMeasure(layout, host);
 }
 
 // The rows the selection paints on, or null when an end has no caret
@@ -10495,23 +9152,8 @@ function addElementRows(
 	while (box !== null && !layout.nodeMap.has(box)) {
 		box = flatParentElement(box);
 	}
-	let node = box === null ? undefined : layout.nodeMap.get(box);
-	// A box an inline-block lays out in its own context has rows counted
-	// from that context. The inline-block's own rows hold them.
-	while (
-		box !== null &&
-		node !== undefined &&
-		getExtentFrame(node) !== layout.initialBlock
-	) {
-		box = getEnclosingIndependentFormattingContext(
-			layout,
-			getBoxParentElement(box),
-		);
-		node = box === null ? undefined : layout.nodeMap.get(box);
-	}
-	const extent = node === undefined
-		? undefined
-		: paintExtent(node, layout.initialBlock);
+	const node = box === null ? undefined : layout.nodeMap.get(box);
+	const extent = node === undefined ? undefined : getStoredExtent(node);
 	if (node === undefined || extent === undefined) {
 		return false;
 	}
@@ -10565,7 +9207,7 @@ function getVisibleChildren(
 	bottom: number,
 ): Node[] | null {
 	const layoutNode = layout.nodeMap.get(element);
-	const extent = layoutNode && paintExtent(layoutNode, layout.initialBlock);
+	const extent = layoutNode && getStoredExtent(layoutNode);
 	if (
 		!layoutNode ||
 		// A measure-function leaf never decomposes into layout children, so
@@ -10656,7 +9298,7 @@ function addBoxesOnRow(
 			if (child.style.displayType === "none") {
 				return true;
 			}
-			const extent = paintExtent(child, layout.initialBlock);
+			const extent = getStoredExtent(child);
 			if (extent === undefined) {
 				return false;
 			}
@@ -10672,11 +9314,9 @@ function addBoxesOnRow(
 				addBoxesOnRow(layout, child, row, end, found);
 		});
 	}
-	const extent = paintExtent(node, layout.initialBlock);
+	const extent = getStoredExtent(node);
 	const subject = node.measureSubject as MeasureSubject | null;
-	const lines = subject?.kind === "run"
-		? getMeasuredLines(layout, node)
-		: undefined;
+	const lines = subject?.kind === "run" ? getMeasuredLines(node) : undefined;
 	// Relative positioning moves what it holds off its line.
 	if (extent === undefined || lines === undefined || extent.shifts !== "") {
 		return false;
@@ -11034,22 +9674,6 @@ export function getLayoutNode(
 	return layout.nodeMap.get(element) ?? null;
 }
 
-/** The rows a node's subtree can paint, in document rows. */
-// The extent, when its rows are counted in the frame the caller counts
-// in. Rows of another frame mean nothing there, so there is none.
-export function paintExtent(
-	node: LayoutNode,
-	frame: LayoutNode,
-): Extent | undefined {
-	const extent = getStoredExtent(node);
-	return extent?.frame === frame ? extent : undefined;
-}
-
-// The root a node's extent counts from, once it has one.
-export function getExtentFrame(node: LayoutNode): LayoutNode | undefined {
-	return getStoredExtent(node)?.frame;
-}
-
 /**
  * The box whose lines a layout node lays out, when it is a run's. Null
  * for a principal box's node.
@@ -11340,7 +9964,6 @@ function measureRecordingReads(
 ): Size {
 	const node = this;
 	const subject = node.measureSubject as MeasureSubject;
-	const contextLayoutsBefore = contextLayouts;
 	const log = createStyleReadLog();
 	const outer = beginStyleReads(log);
 	let size: Size;
@@ -11350,9 +9973,6 @@ function measureRecordingReads(
 		endStyleReads(outer);
 	}
 	const reads = log.reads!;
-	if (!placing && contextLayouts !== contextLayoutsBefore) {
-		node.hasCachedLayout = false;
-	}
 	const current = node.measureSubject as MeasureSubject | null;
 	if (current === null) {
 		return size;
@@ -11617,9 +10237,8 @@ function readRecords(
 		}
 		measured.add(node);
 	}
-	const done = new Set<object>();
 	for (const node of measured) {
-		invalidateEnclosingMeasure(layout, node, done);
+		invalidateEnclosingMeasure(layout, node);
 	}
 }
 
@@ -11743,7 +10362,6 @@ function applyRestyles(layout: Layout): void {
 	);
 	layout.restyledSinceLayout.clear();
 	const measured = new Set<Element>();
-	const rebuilt: Element[] = [];
 	while (layout.restyled.size > 0) {
 		const restyled = withPseudoElements(layout.restyled);
 		layout.restyled.clear();
@@ -11845,6 +10463,8 @@ function applyRestyles(layout: Layout): void {
 			// restyle, whole or in pieces, or was hidden.
 			const wasKind = layoutNode === undefined
 				? null
+				: isPlacedOnLine(layout, layoutNode)
+				? "inline"
 				: getPlacementKind(layoutNode.style);
 			const nowKind = getElementPlacementKind(element);
 			// A box that joins a run is measured by the run, which no node
@@ -11876,7 +10496,6 @@ function applyRestyles(layout: Layout): void {
 			if (element === layout.rootElement && layoutNode !== undefined) {
 				styleNode(layout, element, layoutNode);
 			}
-			rebuilt.push(element);
 			if (layout.boxes.get(element)?.children) {
 				invalidateContainerBoxes(layout, element);
 				// An element that becomes a flex container, or stops being one,
@@ -11890,15 +10509,8 @@ function applyRestyles(layout: Layout): void {
 			invalidateOutOfFlowDescendants(layout, element);
 		}
 	}
-	// Whether an element lays its content out under a root of its own follows
-	// its display, and a node kept through the change keeps no root it no longer
-	// has. This styles its children, so those restyled too come first.
-	for (const element of rebuilt) {
-		syncIndependentFormattingContext(layout, element);
-	}
-	const done = new Set<object>();
 	for (const element of measured) {
-		invalidateEnclosingMeasure(layout, element, done);
+		invalidateEnclosingMeasure(layout, element);
 	}
 }
 
@@ -11931,20 +10543,6 @@ function getElementPlacementKind(
 		: isOutOfFlow(element)
 		? "out of flow"
 		: getComputedValue(element, "float") !== "none" ? "float" : "block";
-}
-
-// What an element holds has moved under another root, so an out-of-flow box
-// among it may have to hang from another node. The box itself is as it was.
-function hangOutOfFlowDescendants(layout: Layout, element: Element): void {
-	for (const child of flatChildren(element)) {
-		if (getNodeType(child) !== child.ELEMENT_NODE) {
-			continue;
-		}
-		if (layout.nodeMap.has(child) && isOutOfFlow(child)) {
-			addNode(layout, child);
-		}
-		hangOutOfFlowDescendants(layout, child as Element);
-	}
 }
 
 // The box an out-of-flow descendant hangs from, and for a fixed one its
@@ -12070,7 +10668,8 @@ function invalidateForRecord(
 		// Which rules now match is the cascade's to announce, through
 		// styleInvalidated, and it does so for every attribute change. Only
 		// an attribute layout reads for itself dirties anything here.
-		if (record.attributeName === "rows" || record.attributeName === "cols") {
+		const name = record.attributeName;
+		if (name === "rows" || name === "cols" || name === "size") {
 			layout.restyled.add(target as Element);
 			invalidateBoxDerivation(layout, target);
 			invalidateChildDerivation(layout, target as Element);
@@ -12093,14 +10692,6 @@ function invalidateForRecord(
 	// through the target rather than through them.
 	if (getNodeType(target) === target.ELEMENT_NODE) {
 		invalidateChildDerivation(layout, target as Element);
-		// A box in a line that lays out under a root of its own while it
-		// holds a block lets the root go once it holds none.
-		if (
-			layout.boxes.get(target)?.independentFormattingContext &&
-			!needsContextRoot(target as Element)
-		) {
-			syncIndependentFormattingContext(layout, target as Element);
-		}
 	}
 	// A member gaining or losing a descendant changes no box list (the
 	// member is still there, holding more or less), so the box measuring it
@@ -12648,55 +11239,18 @@ function collapsesAway(children: ArrayLike<Node>, index: number): boolean {
 	return isBlockBox(children[index - 1]) && isBlockBox(children[index + 1]);
 }
 
-// The document rows an element's subtree can paint, where its box counts
-// them in the document's own frame: none under an inline-block's own root.
+// The document rows an element's subtree can paint.
 function getSubtreeRows(
 	layout: Layout,
 	element: Element,
 ): {top: number; bottom: number} | null {
 	const node = layout.nodeMap.get(element);
-	const extent = node && paintExtent(node, layout.initialBlock);
+	const extent = node && getStoredExtent(node);
 	if (!extent) {
 		return null;
 	}
 	const shift = getScrollShift(layout, node!);
 	return {top: extent.top + shift.y, bottom: extent.bottom + shift.y};
-}
-
-// Where a run head's lines count from. An atomic inline heading a run
-// styled from it, as a flex or grid item's is, has the run's layout node,
-// which the container's layout placed at the head's own margin edge,
-// while the segments count from its margin box: its own segment sits one
-// margin in. Every other head's node is where its lines start. A head
-// whose own box holds the lines, as a flex item's of only text does,
-// scrolls them by its own offsets.
-function getRunOrigin(
-	layout: Layout,
-	runHead: Node,
-	headLayoutNode: LayoutNode,
-): {x: number; y: number} {
-	const position = getDocumentPosition(layout, headLayoutNode);
-	if (getNodeType(runHead) !== runHead.ELEMENT_NODE) {
-		return position;
-	}
-	const head = runHead as Element;
-	const anonymous = layout.anonymousBoxes.get(headLayoutNode);
-	if (anonymous !== undefined && anonymous.styledFrom !== head) {
-		return position;
-	}
-	if (isAtomicInline(getLayoutDisplay(head))) {
-		if (anonymous !== undefined) {
-			position.x -= getLineMargins(head).marginLeft;
-		}
-		return position;
-	}
-	// html and body report the document scroll, which is applied elsewhere.
-	if (isRootBox(head)) {
-		return position;
-	}
-	position.x -= getScrollOffset(head, "left");
-	position.y -= getScrollOffset(head, "top");
-	return position;
 }
 
 // Whether a percentage of the element's height resolves (css2 §10.5).
@@ -12710,22 +11264,6 @@ function hasDefiniteHeight(element: Element): boolean {
 	}
 	const parent = getBoxParentElement(element);
 	return parent === null || hasDefiniteHeight(parent);
-}
-
-// What a percentage in the heights of a box on a line is taken of: the content
-// height in rows of the box the line is in. NaN where that height follows its
-// content, or the box has no percentage to take.
-function getHeightPercentBase(element: Element): number {
-	if (hasItemParent(element)) {
-		return NaN;
-	}
-	for (const property of ["height", "min-height", "max-height"] as const) {
-		const size = getCellBlockSize(element, property);
-		if (size !== null && typeof size === "object") {
-			return getContainerHeight(element);
-		}
-	}
-	return NaN;
 }
 
 // Read from what is declared, since a line is measured before the box around
@@ -12815,10 +11353,11 @@ function getUnsnappedContentSize(
 export function getRelativeOffset(
 	layout: Layout,
 	element: Element,
+	width = NaN,
 ): {x: number; y: number} {
 	return {
-		x: getRelativeAxisOffset(layout, element, "left", "right"),
-		y: getRelativeAxisOffset(layout, element, "top", "bottom"),
+		x: getRelativeAxisOffset(layout, element, "left", "right", width),
+		y: getRelativeAxisOffset(layout, element, "top", "bottom", width),
 	};
 }
 
@@ -12827,6 +11366,7 @@ function getRelativeAxisOffset(
 	element: Element,
 	start: Edge,
 	end: Edge,
+	width: number,
 ): number {
 	let length = readInset(element, start);
 	let sign = 1;
@@ -12841,7 +11381,10 @@ function getRelativeAxisOffset(
 	while (block !== null && getLayoutDisplay(block) === "inline") {
 		block = getBoxParentElement(block);
 	}
-	const content = block && getUnsnappedContentSize(layout, block);
+	// While the line is laid out, its block has no size yet.
+	const content = Number.isNaN(width)
+		? block && getUnsnappedContentSize(layout, block)
+		: {width, height: getContainerHeight(element)};
 	if (!content || (start === "top" && !hasDefiniteHeight(block!))) {
 		return 0;
 	}
@@ -12860,6 +11403,7 @@ function sumRelativeOffsets(
 	layout: Layout,
 	box: Element | null,
 	end: Node | null,
+	width = NaN,
 ): {readonly x: number; readonly y: number} {
 	let shift = NO_SHIFT;
 	for (
@@ -12868,7 +11412,7 @@ function sumRelativeOffsets(
 		ancestor = flatParentElement(ancestor)
 	) {
 		if (getPosition(ancestor) === "relative") {
-			const {x, y} = getRelativeOffset(layout, ancestor);
+			const {x, y} = getRelativeOffset(layout, ancestor, width);
 			shift = {x: shift.x + x, y: shift.y + y};
 		}
 	}
@@ -12897,127 +11441,6 @@ function getRunShift(
 		? (node as Element)
 		: flatParentElement(node);
 	return sumRelativeOffsets(layout, box, getRunEnd(layout, runNode));
-}
-
-// The box is either laid out as its own node or placed on lines, which are
-// its run's or those of another inline-block. `lines` is what it holds,
-// unless it is laid out under a root of its own.
-function findInlineBlock(
-	layout: Layout,
-	element: Element,
-): {rect: DOMRect; lines: Lines | undefined} | null {
-	const placed = findPlacedLines(layout, element);
-	if (placed === null) {
-		return null;
-	}
-	const {lines: around, runNode} = placed;
-	const target = findInlineBlockSegment(around, element);
-	if (target === null) {
-		return null;
-	}
-
-	// In another inline-block's lines, any layout node the box still holds
-	// belongs to a layout it is no longer part of. The run a box heads in a
-	// block is not its box.
-	const ownLayoutNode = placed.nested
-		? undefined
-		: runLayoutNode(layout, element);
-	const anonymous = ownLayoutNode && layout.anonymousBoxes.get(ownLayoutNode);
-	const lines = target.leaf.breakResult;
-	const width = around.getWidth(target.segment);
-	const height = around.getHeight(target.segment);
-	if (ownLayoutNode && (!anonymous || anonymous.styledFrom === element)) {
-		const {x, y} = getDocumentPosition(layout, ownLayoutNode);
-		return {rect: new layout.domRect(x, y, width, height), lines};
-	}
-	const shift = getRunShift(layout, element, runNode);
-	const rect = new layout.domRect(
-		placed.x +
-		getLineStart(placed.alignContainer, around, target.line) +
-			around.getX(target.segment) +
-			shift.x,
-		placed.y +
-		around.getY(target.line) +
-		around.getDY(target.segment) +
-		shift.y,
-		width,
-		height,
-	);
-	return {rect, lines};
-}
-
-// The lines a node of a run is in: the run's own, or those of the innermost
-// inline-block between the two. With where they start, and whose text-align
-// governs them.
-function findHoldingLines(
-	layout: Layout,
-	node: Node,
-	runHead: Node,
-	runNode: LayoutNode,
-	runLines: Lines,
-): Omit<PlacedLines, "runNode"> {
-	let origin = layout.inPass ? undefined : layout.runOrigins?.get(runNode);
-	if (origin === undefined) {
-		origin = getRunOrigin(layout, runHead, runNode);
-		if (!layout.inPass) {
-			(layout.runOrigins ??= new Map()).set(runNode, origin);
-		}
-	} else if (import.meta.litest) {
-		if (!isSameValue(origin, getRunOrigin(layout, runHead, runNode))) {
-			throw createInvariantError("A run kept where it was before");
-		}
-	}
-	let {x, y} = origin;
-	let lines = runLines;
-	// A run an element heads in its own box, as a blockified flex item
-	// does, starts at that element's origin. One it heads in an anonymous box
-	// of its parent's lines sits in them.
-	const headsOwnBox =
-		getNodeType(runHead) === runHead.ELEMENT_NODE &&
-		!layout.anonymousBoxes.get(runNode);
-	let alignContainer: Element | null = headsOwnBox
-		? runHead as Element
-		: flatParentElement(runHead);
-
-	// Taken outermost first, as the lines of each are found in the lines of
-	// the one around it. The box the run is in has already placed the run.
-	const container = getBoxParentElement(runHead);
-	let enclosing: Element[] | null = null;
-	for (let current = node; current !== runHead;) {
-		const parent = flatParentElement(current);
-		if (parent === null || parent === container) {
-			break;
-		}
-		if (establishesIndependentFormattingContext(parent)) {
-			(enclosing ??= []).push(parent);
-		}
-		current = parent;
-	}
-	for (let depth = (enclosing?.length ?? 0) - 1; depth >= 0; depth--) {
-		const parent = enclosing![depth];
-		x -= getScrollOffset(parent, "left");
-		y -= getScrollOffset(parent, "top");
-		const hop = findInlineBlockSegment(lines, parent);
-		if (hop === null) {
-			continue;
-		}
-		const {line, segment, leaf} = hop;
-		const {boxModel} = leaf;
-		if (parent !== runHead || !headsOwnBox) {
-			x += getLineStart(alignContainer, lines, line) + lines.getX(segment);
-		}
-		x += boxModel.paddingLeft + boxModel.borderLeftWidth;
-		y +=
-			lines.getY(line) +
-			lines.getDY(segment) +
-			boxModel.paddingTop +
-			boxModel.borderTopWidth;
-		if (leaf.breakResult) {
-			lines = leaf.breakResult;
-			alignContainer = parent;
-		}
-	}
-	return {x, y, lines, nested: lines !== runLines, alignContainer};
 }
 
 function rangeTextNodes(layout: Layout, range: Range): Text[] {
@@ -13735,8 +12158,6 @@ function hitTestContext(
 // The lines a node is on, and where they start in the document.
 interface PlacedLines {
 	lines: Lines;
-	// Whether they are those of an inline-block in the run.
-	nested: boolean;
 	x: number;
 	y: number;
 	// The element that aligns the lines.
@@ -13759,24 +12180,23 @@ function findPlacedLines(layout: Layout, node: Node): PlacedLines | null {
 	if (!runLines || !runNode) {
 		return null;
 	}
-	const found: PlacedLines = {
-		...findHoldingLines(layout, node, runHead, runNode, runLines),
-		runNode,
-	};
-	// The run's origin is the border box of a blockified inline flex item
-	// that heads it, and the text sits inside that item's padding and border.
-	if (getNodeType(runHead) === runHead.ELEMENT_NODE) {
-		const runHeadElement = runHead as Element;
-		if (
-			getLayoutDisplay(runHeadElement) === "inline" &&
-			hasItemParent(runHeadElement)
-		) {
-			const runHeadBox = getBoxModel(runHeadElement);
-			found.x += runHeadBox.paddingLeft + runHeadBox.borderLeftWidth;
-			found.y += runHeadBox.paddingTop + runHeadBox.borderTopWidth;
+	let origin = layout.inPass ? undefined : layout.runOrigins?.get(runNode);
+	if (origin === undefined) {
+		origin = getAbsolutePosition(layout, runNode);
+		if (!layout.inPass) {
+			(layout.runOrigins ??= new Map()).set(runNode, origin);
+		}
+	} else if (import.meta.litest) {
+		if (!isSameValue(origin, getAbsolutePosition(layout, runNode))) {
+			throw createInvariantError("A run kept where it was before");
 		}
 	}
-	return found;
+	return {
+		lines: runLines,
+		...origin,
+		alignContainer: flatParentElement(runHead),
+		runNode,
+	};
 }
 
 // Nothing outside layout may reason about processed text. Geometry
@@ -13934,37 +12354,25 @@ function measureScrollExtent(
 	element: Element,
 ): {width: number; height: number} | null {
 	const layoutNode = layout.nodeMap.get(element);
-	// A node measured as the inline-block it holds has that box on its line,
-	// and not what is in the box.
-	if (
-		!layoutNode ||
-		(layoutNode.measure !== null && isAtomicInline(getLayoutDisplay(element)))
-	) {
-		return measureInlineScrollExtent(layout, element);
-	}
-	if (layoutNode.style.displayType === "none") {
+	if (!layoutNode || layoutNode.style.displayType === "none") {
 		return null;
 	}
 	const border = layoutNode.style.border;
 	const result = layoutNode.result;
 	let right = 0;
 	let bottom = 0;
-	const extent = layoutNode.style.clipsOverflow
-		? getStoredExtent(layoutNode)
-		: undefined;
-	if (extent !== undefined) {
+	const scroll = layoutNode.style.clipsOverflow
+		? (getStoredExtent(layoutNode)?.scroll ?? null)
+		: null;
+	if (scroll !== null) {
 		// The layout pass found it.
-		if (extent.scroll === null) {
-			return null;
-		}
-		({right, bottom} = extent.scroll);
+		({right, bottom} = scroll);
 	} else {
-		if (layoutNode.measure !== null) {
-			// Its own lines are its content.
-			const lines = getMeasuredLines(layout, layoutNode);
-			if (lines === undefined) {
-				return null;
-			}
+		// Its own lines are its content. A replaced box has none.
+		const lines = layoutNode.measure === null
+			? undefined
+			: getMeasuredLines(layoutNode);
+		if (lines !== undefined) {
 			right = border.left + result.padding.left + lines.maxLineWidth;
 			bottom = border.top + result.padding.top + lines.totalHeight;
 		}
@@ -13995,58 +12403,13 @@ function measureScrollExtent(
 	};
 }
 
-// The extent of a box that sits on a line, an inline-block among them, whose
-// content is lines of its own or is laid out under a root of its own.
-function measureInlineScrollExtent(
-	layout: Layout,
-	element: Element,
-): {width: number; height: number} | null {
-	const client = getContentBoxSize(layout, element);
-	if (client === null || !isAtomicInline(getLayoutDisplay(element))) {
-		return null;
-	}
-	let right = 0;
-	let bottom = 0;
-	const root = layout.boxes.get(element)?.independentFormattingContext;
-	if (root) {
-		for (const child of root.children) {
-			const reach = child.style.displayType === "none"
-				? undefined
-				: getStoredExtent(child);
-			if (reach !== undefined) {
-				right = Math.max(right, child.snappedLeft + reach.overflowRight);
-				bottom = Math.max(bottom, child.snappedTop + reach.overflowBottom);
-			}
-		}
-	} else {
-		const lines = findInlineBlock(layout, element)?.lines;
-		if (lines === undefined) {
-			return null;
-		}
-		right = lines.maxLineWidth;
-		bottom = lines.totalHeight;
-	}
-	const box = getBoxModel(element);
-	return {
-		width: Math.round(
-			Math.max(client.width, box.paddingLeft + right + box.paddingRight),
-		),
-		height: Math.round(
-			Math.max(client.height, box.paddingTop + bottom + box.paddingBottom),
-		),
-	};
-}
-
 // The lines a measured node broke: an anonymous run's, or those of the
 // element whose own box is the run.
-function getMeasuredLines(layout: Layout, node: LayoutNode): Lines | undefined {
-	const anonymous = layout.anonymousBoxes.get(node);
-	if (anonymous !== undefined) {
-		return anonymous.fragments ?? undefined;
-	}
-	return node.owner === null
-		? undefined
-		: runBreakResult(layout, node.owner as Node);
+function getMeasuredLines(node: LayoutNode): Lines | undefined {
+	const subject = node.measureSubject as MeasureSubject | null;
+	return subject?.kind === "run"
+		? (subject.box.fragments ?? undefined)
+		: undefined;
 }
 
 function getContentBoxSize(
