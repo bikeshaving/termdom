@@ -802,7 +802,7 @@ export function renderTextFragment(
 function isZeroSized(text: Text): boolean {
 	const parent = flatParentElement(text);
 	return parent !== null &&
-		parseFloat(getComputedValue(parent, "font-size")) === 0;
+		CSSValues.parsePixels(getComputedValue(parent, "font-size")) === 0;
 }
 
 // White space renders nothing where the run it would open has no
@@ -4851,7 +4851,7 @@ function measureInlineRun(
 		? (box.node as Element)
 		: box.node === null ? null : flatParentElement(box.node);
 	readsLineWidth =
-		block !== null && getTextStyle(block).textIndent.includes("%");
+		block !== null && CSSValues.mentions(getTextStyle(block).textIndent, "%");
 	const lineFloats = getLineFloats();
 	const breakResult = breakNodes(
 		layout,
@@ -5022,7 +5022,7 @@ function hasPercentage(
 	properties: readonly string[],
 ): boolean {
 	return properties.some((property) =>
-		getComputedValue(element, property).includes("%"),
+		CSSValues.mentions(getComputedValue(element, property), "%"),
 	);
 }
 
@@ -6685,10 +6685,11 @@ function getLineInTree(
 // One that resolves to no length (normal, or a font size the engine cannot
 // measure) is one row.
 function getLineHeightRows(value: string, fontSizeValue: string): number {
-	const fontSize = parseFloat(fontSizeValue);
-	const ratio = value.endsWith("px")
-		? parseFloat(value) / fontSize
-		: Number(value);
+	const fontSize = CSSValues.parsePixels(fontSizeValue) ?? NaN;
+	const length = CSSValues.parseUnitValue(value);
+	const ratio =
+		CSSValues.parseCSSNumber(value) ??
+		(typeof length === "number" ? length / fontSize : NaN);
 	return ratio >= 2 && Number.isFinite(ratio) ? Math.floor(ratio) : 1;
 }
 
@@ -9846,7 +9847,7 @@ function isStartAligned(node: LayoutNode): boolean {
 	return align !== "center" &&
 		align !== "right" &&
 		align !== "end" &&
-		!getTextStyle(element).textIndent.includes("%");
+		!CSSValues.mentions(getTextStyle(element).textIndent, "%");
 }
 
 // Whether a box that only grew or shrank downward draws its other rows as it
@@ -11267,7 +11268,7 @@ export function isStackingContext(element: Element): boolean {
 function isIsolated(element: Element): boolean {
 	return getComputedValue(element, "isolation") === "isolate" ||
 		hasLayoutOrPaintContainment(element) ||
-		getComputedValue(element, "clip-path").startsWith("inset(");
+		CSSValues.mentions(getComputedValue(element, "clip-path"), "inset(");
 }
 
 // What paints in its stacking context's layers rather than in flow: a
@@ -12877,7 +12878,7 @@ function hasDefiniteHeight(element: Element): boolean {
 	if (CSSValues.parseUnitValue(height) === null) {
 		return false;
 	}
-	if (!height.includes("%") || isOutOfFlow(element)) {
+	if (!CSSValues.mentions(height, "%") || isOutOfFlow(element)) {
 		return true;
 	}
 	const parent = getBoxParentElement(element);
@@ -13695,7 +13696,7 @@ function getClipPropertyRect(
 // here, and the other shapes are not rectangles, so they clip nothing.
 function getInsetClipRect(layout: Layout, element: Element): ClipRect | null {
 	const value = getComputedValue(element, "clip-path");
-	const inset = value.includes("inset(")
+	const inset = CSSValues.mentions(value, "inset(")
 		? CSSValues.parseFunctionList(value).find(({name}) => name === "inset")
 		: undefined;
 	const rect = inset === undefined ? null : layout.getRect(element);
@@ -13730,7 +13731,7 @@ function getInsetClipRect(layout: Layout, element: Element): ClipRect | null {
 
 function getClipRect(layout: Layout, element: Element): ClipRect | null {
 	const value = getComputedValue(element, "clip");
-	const args = value.includes("rect(")
+	const args = CSSValues.mentions(value, "rect(")
 		? CSSValues.parseFunctionList(value)[0]?.args
 		: undefined;
 	if (args === undefined) {

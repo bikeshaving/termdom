@@ -59,7 +59,7 @@ export function readBackgroundImages(
 	element: Element,
 ): BackgroundImage[] | null {
 	const value = getComputedValue(element, "background-image");
-	if (!value.includes("url(")) {
+	if (!CSSValues.mentions(value, "url(")) {
 		return null;
 	}
 	// A list shorter than the images repeats (css-backgrounds-3 §3).

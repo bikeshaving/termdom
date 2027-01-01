@@ -22,6 +22,7 @@ import {
 	type internals,
 	type Slots,
 } from "../slots.ts";
+import {toASCIILowercase} from "../text.ts";
 import {queueMicrotask} from "../timers.ts";
 import {ELEMENT_NODE, getAttachedDocument, getNodeType} from "../tree.ts";
 import {
@@ -1048,25 +1049,21 @@ const MARGIN_UNITS: Record<string, number> = {
 	pc: 16,
 };
 
-const MARGIN_COMPONENT =
-	/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|in|cm|mm|q|pt|pc|%)$/i;
-
 // IntersectionObserver's "parse a margin": one to four absolute lengths or
 // percentages. Returns all four sides, with lengths in pixels, as the getter
 // serializes them. Throws a SyntaxError for anything else.
 function checkObserverMargin(margin: string, what: string): string {
-	const parts = margin.trim().split(/\s+/).filter(Boolean);
-	const values = parts.map((part) => {
-		const match = MARGIN_COMPONENT.exec(part);
-		if (match === null) {
-			return null;
+	const values = (CSSValues.getCSSValueChildren(margin) ?? []).map((node) => {
+		const number = Number(node.value);
+		if (node.type === "Percentage") {
+			return `${number}%`;
 		}
-		const unit = match[2].toLowerCase();
-		if (unit === "%") {
-			return `${Number(match[1])}%`;
-		}
-		const px = Number(match[1]) * MARGIN_UNITS[unit];
-		return `${Math.round(px * 1e6) / 1e6}px`;
+		const unit = node.type === "Dimension"
+			? MARGIN_UNITS[toASCIILowercase(node.unit ?? "")]
+			: undefined;
+		return unit === undefined
+			? null
+			: `${Math.round(number * unit * 1e6) / 1e6}px`;
 	});
 	if (
 		values.length === 0 ||

@@ -922,3 +922,25 @@ test("flex reads back all three of its values", () => {
 	expect(div.style.cssText).toBe("flex: 1 1 auto;");
 	dom.dispose();
 });
+
+test("values read escapes, comments and strings as CSS does", () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = dom;
+	document.head.innerHTML = `<style>
+		.nested { content: "{"; .in { color: red } }
+	</style>`;
+	document.body.innerHTML = "<div>x</div>";
+	const div = document.querySelector("div")!;
+	for (const [value, computed] of [
+		["v\\61r(--x)", "7px"],
+		["var( --x /* , 9px */ )", "7px"],
+		["var(--a\\;b)", "3px"],
+		["var(--unset, 5px)", "5px"],
+	]) {
+		div.style.cssText = `--x: 7px; --a\\;b: 3px; margin-left: ${value}`;
+		expect(window.getComputedStyle(div).marginLeft).toBe(computed);
+	}
+	const rule = document.styleSheets[0].cssRules[0] as CSSStyleRule;
+	expect(rule.style.content).toBe('"{"');
+	dom.dispose();
+});

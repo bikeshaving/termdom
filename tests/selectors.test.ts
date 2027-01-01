@@ -10,10 +10,8 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
-import {
-	parseSelectorList,
-	splitSelectorList,
-} from "../src/internal/cssselectors.ts";
+import {parseSelectorList} from "../src/internal/cssselectors.ts";
+import {splitCommaList} from "../src/internal/cssvalues.ts";
 import {
 	type Document,
 	type Element,
@@ -638,7 +636,7 @@ test("a selector list splits only at the commas that separate it", () => {
 		[".w-\\[calc\\(1px\\,2px\\)\\], p", [".w-\\[calc\\(1px\\,2px\\)\\]", "p"]],
 		['a[title="x,y"], b', ['a[title="x,y"]', "b"]],
 	] as Array<[string, string[]]>) {
-		expect(splitSelectorList(text)).toEqual(selectors);
+		expect(splitCommaList(text)).toEqual(selectors);
 	}
 });
 
@@ -717,4 +715,23 @@ test(":indeterminate follows a radio group as its buttons change", () => {
 	expect(unchecked()).toEqual(["a", "b"]);
 
 	dom.dispose();
+});
+
+test("a selector's escapes and comments are not its punctuation", () => {
+	const dom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = dom;
+	const element = document.createElement("a|b");
+	document.body.append(element);
+	expect(document.querySelector("a\\|b")).toBe(element);
+	expect(parseSelectorList("a\\|b")!.prefixed).toBe(false);
+	expect(parseSelectorList("*|b")!.prefixed).toBe(true);
+	expect(parseSelectorList('[x="&"]')!.nesting).toBe(false);
+	expect(parseSelectorList(":is(& b)")!.nesting).toBe(true);
+	expect(parseSelectorList("a, /* b */")).toBe(null);
+	expect(parseSelectorList("a /* , */")).not.toBe(null);
+	document.head.innerHTML =
+		"<style>p { & /* & */ b { text-transform: uppercase } }</style>";
+	document.body.innerHTML = "<p><b>x</b></p>";
+	expect(window.getComputedStyle(document.querySelector("b")!).textTransform)
+		.toBe("uppercase");
 });

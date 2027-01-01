@@ -117,8 +117,11 @@ function resolveFontWeight(weight: string): {bold: boolean; dim: boolean} {
 }
 
 function parseOpacity(value: string): number {
-	const opacity = parseFloat(value) / (value.endsWith("%") ? 100 : 1);
-	return Number.isNaN(opacity) ? 1 : Math.min(1, Math.max(0, opacity));
+	const parsed = CSSValues.parseSignedUnitValue(value);
+	const opacity = parsed === null
+		? 1
+		: typeof parsed === "number" ? parsed : parsed.percentage / 100;
+	return Math.min(1, Math.max(0, opacity));
 }
 
 // Canvas is the terminal's own background. Highlight is inverse.
@@ -139,7 +142,7 @@ function getBackgroundFill(
 
 function getGradient(element: Element): Gradient | null {
 	const image = getComputedValue(element, "background-image");
-	const gradient = image.includes("gradient(")
+	const gradient = image !== "none"
 		? loadGradients().parseGradient(image)
 		: null;
 	return gradient &&
@@ -286,7 +289,9 @@ function showsTransparentText(element: Element, pseudo: string): boolean {
 		node !== null;
 		node = flatParentElement(node), own = ""
 	) {
-		if (getComputedValue(node, "background-clip", own).includes("text")) {
+		if (
+			CSSValues.mentions(getComputedValue(node, "background-clip", own), "text")
+		) {
 			return true;
 		}
 		const color = CSSValues.parseColor(getComputedValue(node, "color", own));
