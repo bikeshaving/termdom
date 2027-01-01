@@ -105,3 +105,19 @@ test("datetime-local compares as a moment", () => {
 		).validity.valid,
 	).toBe(true);
 });
+
+test("min, max and step are read as HTML numbers, not as JavaScript ones", () => {
+	const {validity} =
+		input('<input type=number min="0x10" max="0x1" value="5">');
+	expect(validity.rangeUnderflow).toBe(false);
+	expect(validity.rangeOverflow).toBe(false);
+	const stepped = input('<input type=number step="0x10">');
+	stepped.value = "17";
+	expect(stepped.validity.stepMismatch).toBe(false);
+});
+
+test("a pattern that is valid only inside a group is ignored", () => {
+	expect(
+		input('<input pattern="a)|(?:b" value="c">').validity.patternMismatch,
+	).toBe(false);
+});

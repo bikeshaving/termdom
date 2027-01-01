@@ -268,3 +268,85 @@ test("an elapsedTime that is not a number is refused", () => {
 		);
 	}
 });
+
+test("dataset reads, writes, lists and deletes data-* attributes", () => {
+	const document = createHTMLDocument("") as any;
+	const element = document.createElement("p");
+	element.setAttribute("data-foo-1", "a");
+	element.setAttribute("data-date-of-birth", "b");
+	element.setAttribute("data-id-", "c");
+	const {dataset} = element;
+	expect(Object.keys(dataset)).toEqual(["foo-1", "dateOfBirth", "id-"]);
+	expect({...dataset}).toEqual({"foo-1": "a", dateOfBirth: "b", "id-": "c"});
+
+	dataset.newName = 1;
+	expect(element.getAttribute("data-new-name")).toBe("1");
+	Object.defineProperty(dataset, "defined", {value: "d"});
+	expect(element.getAttribute("data-defined")).toBe("d");
+	dataset.toString = "own";
+	expect(dataset.toString).toBe("own");
+
+	delete dataset.dateOfBirth;
+	expect(element.hasAttribute("data-date-of-birth")).toBe(false);
+	expect("dateOfBirth" in dataset).toBe(false);
+	expect(dataset.dateOfBirth).toBe(undefined);
+	expect("valueOf" in dataset).toBe(true);
+	expect(delete dataset.missing).toBe(true);
+
+	expect(dataset["a-b"]).toBe(undefined);
+	expect(() => dataset["a-b"] = "x").toThrow("a-b");
+	expect(() => dataset["a b"] = "x").toThrow();
+	expect(element.dataset).toBe(dataset);
+});
+
+test("a dataset change is a mutation and a custom element reaction", async () => {
+	const changes: unknown[] = [];
+
+	class Watched extends (realm.HTMLElement as any) {
+		static observedAttributes = ["data-state"];
+		attributeChangedCallback(...change: unknown[]): void {
+			changes.push(change.slice(0, 3));
+		}
+	}
+
+	customElements.define("x-dataset", Watched as any);
+	const element = new (Watched as any)();
+	const observer = new realm.MutationObserver(() => {});
+	observer.observe(element, {attributes: true});
+	element.dataset.state = "open";
+	delete element.dataset.state;
+	expect(changes).toEqual([
+		["data-state", null, "open"],
+		["data-state", "open", null],
+	]);
+	expect(observer.takeRecords().map((record) => record.attributeName))
+		.toEqual(["data-state", "data-state"]);
+});
+
+test("an ARIA element is reachable from a shadow tree, and not into one", () => {
+	const document = createHTMLDocument("") as any;
+	document.body.innerHTML = "<p id=light></p><div id=host></div>";
+	const light = document.getElementById("light");
+	const root = document.getElementById("host").attachShadow({mode: "closed"});
+	root.innerHTML = "<input>";
+	const inner = root.firstChild;
+	inner.ariaLabelledByElements = [light];
+	inner.ariaActiveDescendantElement = light;
+	light.ariaLabelledByElements = [inner];
+	light.ariaActiveDescendantElement = inner;
+	expect(inner.ariaLabelledByElements).toEqual([light]);
+	expect(inner.ariaActiveDescendantElement).toBe(light);
+	expect(light.ariaLabelledByElements).toEqual([]);
+	expect(light.ariaActiveDescendantElement).toBe(null);
+});
+
+test("rootElement is the svg root of an SVG document", () => {
+	const document = createHTMLDocument("") as any;
+	expect(document.rootElement).toBe(null);
+	const svg = document.implementation.createDocument(
+		"http://www.w3.org/2000/svg",
+		"svg",
+		null,
+	);
+	expect(svg.rootElement).toBe(svg.documentElement);
+});

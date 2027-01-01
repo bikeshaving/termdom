@@ -253,6 +253,7 @@ import {
 	getNamespace,
 	getNodeType,
 	getOwnerDocument,
+	getParentOrHost,
 	getRoot,
 	hasAttributeByName,
 	HTML_NAMESPACE,
@@ -1943,9 +1944,7 @@ function runCommand(button: HTMLButtonElement, target: Element): void {
 		) {
 			hidePopover(target, true, true, false, button);
 		} else if (
-			(command === "show-popover" || command === "toggle-popover") &&
-			!showing &&
-			checkPopoverValidity(target, false, null) === true
+			(command === "show-popover" || command === "toggle-popover") && !showing
 		) {
 			showPopover(target, false, button);
 		}
@@ -6965,10 +6964,9 @@ export class HTMLElement extends Element {
 		const slots = _(this);
 		let map = slots.dataset;
 		if (map === null) {
-			map = new DOMStringMap(this);
+			map = createDataset(this);
 			slots.dataset = map;
 		}
-		syncDataset(map);
 		return map;
 	}
 
@@ -8871,13 +8869,7 @@ export class ShadowRoot
 	}
 
 	elementsFromPoint(x: number, y: number): Element[] {
-		const stack: Element[] = [];
-		let hit = this.elementFromPoint(x, y);
-		while (hit !== null) {
-			stack.push(hit);
-			hit = getFlatTreeParent(hit);
-		}
-		return stack;
+		return getHitStack(this.elementFromPoint(x, y), this);
 	}
 
 	getAnimations(): globalThis.Animation[] {
@@ -11515,7 +11507,7 @@ interface HTMLFormElementExtra extends NodeExtra {
 	// The object between the form and its interface's prototype. Unset until
 	// the form's constructor makes it.
 	lookupTarget?: object;
-	listed?: ListedElements;
+	listed?: FormControls;
 	// The controls found by name before, which keep answering to a name they
 	// no longer have (HTML's past names map).
 	pastNames?: Map<string, Element>;
@@ -11699,6 +11691,12 @@ interface ListedElements<T extends Element = Element> {
 	controls: T[];
 }
 
+// A form's image buttons are not among its listed controls, but one can be
+// its default button.
+interface FormControls extends ListedElements {
+	submitButtons: Element[];
+}
+
 function countListedChange(): void {
 	listedVersion++;
 }
@@ -11809,50 +11807,58 @@ function findNamedImage(form: HTMLFormElement, name: string): Element | null {
 	return null;
 }
 
-function getListedElements(form: HTMLFormElement): Element[] {
+function getFormControlLists(form: HTMLFormElement): FormControls {
 	const known = _(form).extra.listed;
 	if (known !== undefined && known.version === listedVersion) {
-		return [...known.controls];
+		return known;
 	}
 	listFormControls(form);
-	return [..._(form).extra.listed!.controls];
+	return _(form).extra.listed!;
+}
+
+function getListedElements(form: HTMLFormElement): Element[] {
+	return [...getFormControlLists(form).controls];
 }
 
 // Lists the controls of every form in the form's tree, which takes one walk
 // however many forms ask.
 function listFormControls(form: HTMLFormElement): void {
-	const lists = new Map<HTMLFormElement, Element[]>([[form, []]]);
+	const lists = new Map<HTMLFormElement, FormControls>();
+	const getLists = (owner: HTMLFormElement): FormControls => {
+		let found = lists.get(owner);
+		if (found === undefined) {
+			found = {version: listedVersion, controls: [], submitButtons: []};
+			lists.set(owner, found);
+		}
+		return found;
+	};
+	getLists(form);
 	for (const node of descendants(getRoot(form))) {
 		if (getNodeType(node) !== ELEMENT_NODE) {
 			continue;
 		}
 		const element = node as Element;
 		if (implementsInterface(element, HTMLFormElement)) {
-			if (!lists.has(element)) {
-				lists.set(element, []);
-			}
+			getLists(element);
 			continue;
 		}
-		if (
-			!isListed(element) ||
-			(implementsInterface(element, HTMLInputElement) &&
-				element.type === "image")
-		) {
-			continue;
-		}
-		const owner = getFormOwner(element);
+		const owner = isListed(element) ? getFormOwner(element) : null;
 		if (owner === null) {
 			continue;
 		}
-		const controls = lists.get(owner);
-		if (controls === undefined) {
-			lists.set(owner, [element]);
-		} else {
+		const {controls, submitButtons} = getLists(owner);
+		if (isSubmitButton(element)) {
+			submitButtons.push(element);
+		}
+		if (
+			!implementsInterface(element, HTMLInputElement) ||
+			element.type !== "image"
+		) {
 			controls.push(element);
 		}
 	}
-	for (const [owner, controls] of lists) {
-		_(owner).extra.listed = {version: listedVersion, controls};
+	for (const [owner, listed] of lists) {
+		_(owner).extra.listed = listed;
 	}
 }
 
@@ -12023,15 +12029,15 @@ function implicitlySubmit(input: HTMLInputElement): void {
 	if (form === null) {
 		return;
 	}
-	const listed = getListedElements(form);
-	const defaultButton = listed.find(isSubmitButton);
+	const {controls, submitButtons} = getFormControlLists(form);
+	const defaultButton = submitButtons[0];
 	if (defaultButton !== undefined) {
 		if (!isActuallyDisabled(defaultButton)) {
 			(defaultButton as HTMLElement).click();
 		}
 		return;
 	}
-	const blockers = listed.filter(
+	const blockers = controls.filter(
 		(element) =>
 			implementsInterface(element, HTMLInputElement) &&
 			IMPLICIT_SUBMISSION_BLOCKERS.has(element.type),
@@ -15340,14 +15346,14 @@ function clampRangeValue(input: HTMLInputElement, value: string): number {
 	return number;
 }
 
-// The step an input names, 1 by default, and null for "any".
+// The step an input names, or its type's default, and null for "any".
 function getStep(input: HTMLInputElement): number | null {
 	const attribute = getAttributeValue(input, "step")?.trim();
 	if (attribute !== undefined && /^any$/i.test(attribute)) {
 		return null;
 	}
 	const step = parseFloatingPoint(attribute ?? "");
-	return step !== null && step > 0 ? step : 1;
+	return step !== null && step > 0 ? step : STEP_RULES[input.type].defaultStep;
 }
 
 // Returns the value nearest `number` that is on the step grid, which starts
@@ -17247,7 +17253,7 @@ function handleSelectKeydown(
 			);
 		} else if (key === "Enter" || key === " ") {
 			slots.extra.pickerHighlight = null;
-			if (highlight !== current && !optionIsDisabled(options[highlight])) {
+			if (highlight !== current && !isDisabledOption(options[highlight])) {
 				commitSelectOption(select, highlight);
 				return;
 			}
@@ -17319,7 +17325,7 @@ function handleSelectMousedown(
 		// A disabled row does nothing. The picker stays open and
 		// nothing commits.
 		const option = getOptionList(select)[index];
-		if (option && !optionIsDisabled(option)) {
+		if (option && !isDisabledOption(option)) {
 			slots.extra.pickerHighlight = null;
 			if (index !== select.selectedIndex) {
 				commitSelectOption(select, index);
@@ -17373,7 +17379,7 @@ function getPickerRows(select: HTMLSelectElement): PickerRow[] {
 		rows.push({
 			part: "option",
 			label: option.label,
-			disabled: optionIsDisabled(option),
+			disabled: isDisabledOption(option),
 			grouped,
 			highlighted: index === selectSlots.extra.pickerHighlight,
 		});
@@ -17451,7 +17457,7 @@ function stepSelectHighlight(
 	for (
 		let i = from + direction; i >= 0 && i < options.length; i += direction
 	) {
-		if (!optionIsDisabled(options[i])) {
+		if (!isDisabledOption(options[i])) {
 			return i;
 		}
 	}
@@ -17465,7 +17471,7 @@ function openPicker(select: HTMLSelectElement): void {
 	}
 	let index = select.selectedIndex;
 	if (index < 0) {
-		index = options.findIndex((o) => !optionIsDisabled(o));
+		index = options.findIndex((o) => !isDisabledOption(o));
 	}
 	_(select).extra.pickerHighlight = index;
 	syncUAShadowTree(select);
@@ -17486,15 +17492,6 @@ interface PickerRow {
 	// Whether the option is in a group. Grouped options are indented.
 	grouped: boolean;
 	highlighted: boolean;
-}
-
-// Whether the option is disabled by its own attribute or its group's.
-function optionIsDisabled(option: HTMLOptionElement): boolean {
-	if (option.disabled) {
-		return true;
-	}
-	const parent = getObject(_(option).parent);
-	return implementsInterface(parent, HTMLOptGroupElement) && parent.disabled;
 }
 
 function rectContains(rect: globalThis.DOMRect, x: number, y: number): boolean {
@@ -19318,21 +19315,10 @@ function getAttributeElement(node: Node, attribute: string): Element | null {
 	const explicit = _(element).attributeElements?.get(attribute);
 	if (explicit !== undefined) {
 		// The reference is valid while the target is in the invoker's own tree or
-		// in a tree containing its shadow host. If the target has moved out of
-		// those, return null.
-		for (let root: Node = getRoot(element); ;) {
-			if (nodeContains(root, explicit as unknown as globalThis.Node)) {
-				return explicit;
-			}
-			if (!isShadowRoot(root)) {
-				return null;
-			}
-			const host = _((root as ShadowRoot)).extra.host;
-			if (host === null) {
-				return null;
-			}
-			root = getRoot(host);
-		}
+		// in a tree containing its shadow host.
+		return isShadowIncludingInclusiveAncestor(getRoot(explicit), element)
+			? explicit
+			: null;
 	}
 	const id = getAttributeValue(element, attribute);
 	if (id === null) {
@@ -19361,31 +19347,13 @@ function setAttributeElement(
 	setAttributeByName(element, attribute, "");
 }
 
-// Whether the node is a button as the popover target attributes define it: a
-// button element, or an input type that renders as a button.
-function isPopoverInvokerButton(node: Node): boolean {
-	if (implementsInterface(node, HTMLButtonElement)) {
-		return true;
-	}
-	if (!(implementsInterface(node, HTMLInputElement))) {
-		return false;
-	}
-	const type = node.type;
-	return (
-		type === "submit" ||
-		type === "reset" ||
-		type === "button" ||
-		type === "image"
-	);
-}
-
 // Returns the popover the button controls, or null. The attribute has no
 // effect on a button that submits a form.
 function getPopoverTargetElement(node: Node): Element | null {
-	if (!isPopoverInvokerButton(node)) {
+	const element = node as Element;
+	if (!isButtonControl(element)) {
 		return null;
 	}
-	const element = node as Element;
 	if (isActuallyDisabled(element)) {
 		return null;
 	}
@@ -19429,9 +19397,7 @@ function popoverTargetActivationBehavior(node: Element, target: unknown): void {
 		hidePopover(popover, true, true, false, node);
 		return;
 	}
-	if (checkPopoverValidity(popover, false, null) === true) {
-		showPopover(popover, false, node);
-	}
+	showPopover(popover, false, node);
 }
 
 // Like isShadowIncludingInclusiveAncestor, but for the flat tree.
@@ -19741,20 +19707,12 @@ function enterFullscreen(element: Element): void {
 	fireFullscreenEvent("fullscreenchange", element);
 }
 
-function getDatasetAttributeName(property: string): string {
-	let name = "data-";
-	for (const character of property) {
-		if (character === "-") {
-			throw domError(
-				"SyntaxError",
-				`"${property}" is not a name a data-* attribute has`,
-			);
-		}
-		name += character >= "A" && character <= "Z"
-			? `-${toASCIILowercase(character)}`
-			: character;
-	}
-	return name;
+// Returns null for a name with a hyphen before a lowercase letter, which no
+// attribute has: that attribute's property has an uppercase letter there.
+function getDatasetAttributeName(property: string): string | null {
+	return /-[a-z]/.test(property)
+		? null
+		: `data-${property.replace(/[A-Z]/g, (letter) => `-${toASCIILowercase(letter)}`)}`;
 }
 
 function getDatasetPropertyName(attribute: string): string | null {
@@ -19782,68 +19740,124 @@ function getDatasetPropertyName(attribute: string): string | null {
 
 interface DOMStringMapSlots {
 	datasetElement: Element;
-	datasetNames: string[];
 }
 
 export interface DOMStringMap {
 	readonly [internals]: DOMStringMapSlots;
 }
 
-// Each data-* attribute is an own accessor of the map. The accessors are
-// synced each time the map is requested, and read and write the attribute
-// directly.
+// Pages see this through a proxy whose own properties are the element's
+// data-* attributes.
 export class DOMStringMap {
 	[name: string]: string | undefined;
 
 	constructor(element: Element) {
 		seal(this, new.target, DOMStringMap);
-		const slots = _(this);
-		slots.datasetNames = [];
-		slots.datasetElement = element;
+		_(this).datasetElement = element;
 	}
 }
 
 declareSealedRoot(DOMStringMap);
 
-function syncDataset(map: DOMStringMap): void {
-	const mapSlots = _(map);
-	const element = mapSlots.datasetElement;
-	const names: string[] = [];
-	for (const attribute of _(element).attributeList) {
-		if (attribute.namespace !== null) {
-			continue;
+function getDatasetValue(
+	map: DOMStringMap,
+	key: string | symbol,
+): string | null {
+	const attribute = typeof key === "string"
+		? getDatasetAttributeName(key)
+		: null;
+	return attribute === null
+		? null
+		: getAttributeValue(_(map).datasetElement, attribute);
+}
+
+const DATASET_HANDLER: ProxyHandler<DOMStringMap> = {
+	get(map, key): unknown {
+		return getDatasetValue(map, key) ?? Reflect.get(map, key);
+	},
+
+	has(map, key): boolean {
+		return getDatasetValue(map, key) !== null || Reflect.has(map, key);
+	},
+
+	set(map, key, value: unknown): boolean {
+		if (typeof key !== "string") {
+			return Reflect.set(map, key, value);
 		}
-		const property = getDatasetPropertyName(attribute.localName);
-		if (property === null) {
-			continue;
+		const attribute = getDatasetAttributeName(key);
+		if (attribute === null) {
+			throw domError(
+				"SyntaxError",
+				`"${key}" is not a name a data-* attribute has`,
+			);
 		}
-		names.push(property);
-	}
-	names.sort();
-	for (const name of mapSlots.datasetNames) {
-		if (!names.includes(name)) {
-			delete (map as never)[name];
+		const text = `${value as string}`;
+		beginReactions();
+		try {
+			setAttributeByName(_(map).datasetElement, attribute, text);
+		} finally {
+			endReactions();
 		}
-	}
-	for (const name of names) {
-		if (mapSlots.datasetNames.includes(name)) {
-			continue;
+		return true;
+	},
+
+	deleteProperty(map, key): boolean {
+		if (getDatasetValue(map, key) === null) {
+			return Reflect.deleteProperty(map, key);
 		}
-		const attribute = getDatasetAttributeName(name);
-		Object.defineProperty(map, name, {
-			get(this: DOMStringMap): string {
-				return getAttributeValue(mapSlots.datasetElement, attribute) as string;
-			},
-			set: wrapWithReactions(
-				function (this: DOMStringMap, value: unknown): void {
-					setAttributeByName(_(this).datasetElement, attribute, String(value));
-				},
-			) as (value: unknown) => void,
-			enumerable: true,
-			configurable: true,
-		});
-	}
-	mapSlots.datasetNames = names;
+		beginReactions();
+		try {
+			removeAttributeByName(
+				_(map).datasetElement,
+				getDatasetAttributeName(key as string)!,
+			);
+		} finally {
+			endReactions();
+		}
+		return true;
+	},
+
+	defineProperty(map, key, descriptor): boolean {
+		if (typeof key !== "string") {
+			return Reflect.defineProperty(map, key, descriptor);
+		}
+		return "value" in descriptor &&
+			DATASET_HANDLER.set!(map, key, descriptor.value, map);
+	},
+
+	getOwnPropertyDescriptor(map, key): PropertyDescriptor | undefined {
+		const value = getDatasetValue(map, key);
+		return value === null
+			? Reflect.getOwnPropertyDescriptor(map, key)
+			: {value, writable: true, enumerable: true, configurable: true};
+	},
+
+	ownKeys(map): Array<string | symbol> {
+		const keys: Array<string | symbol> = [];
+		for (const attribute of _(_(map).datasetElement).attributeList) {
+			const property = attribute.namespace === null
+				? getDatasetPropertyName(attribute.localName)
+				: null;
+			if (property !== null) {
+				keys.push(property);
+			}
+		}
+		for (const key of Reflect.ownKeys(map)) {
+			if (!keys.includes(key)) {
+				keys.push(key);
+			}
+		}
+		return keys;
+	},
+
+	preventExtensions(): boolean {
+		return false;
+	},
+};
+
+function createDataset(element: Element): DOMStringMap {
+	// eslint-disable-next-line no-restricted-globals
+	return new Proxy(new DOMStringMap(element), DATASET_HANDLER);
 }
 
 /** The elements a form can own. */
@@ -20519,23 +20533,6 @@ for (const [property, attribute] of ARIA_STRING_REFLECTIONS) {
 	});
 }
 
-// The target must be in this element's tree or in a tree above it.
-function isReachableARIATarget(from: Element, target: Element): boolean {
-	const fromRoot = getRoot(from);
-	for (
-		let root: Node | null = getRoot(target);
-		root !== null;
-		root = isShadowRoot(root)
-			? getRoot(_((root as ShadowRoot)).extra.host as Node)
-			: null
-	) {
-		if (root === fromRoot) {
-			return true;
-		}
-	}
-	return false;
-}
-
 function getARIATargetsFromAttribute(
 	element: Element,
 	attribute: string,
@@ -20570,7 +20567,9 @@ function getARIATargets(
 	if (explicit === undefined) {
 		return getARIATargetsFromAttribute(element, attribute);
 	}
-	return explicit.filter((target) => isReachableARIATarget(element, target));
+	return explicit.filter((target) =>
+		isShadowIncludingInclusiveAncestor(getRoot(target), element),
+	);
 }
 
 function setARIATargets(
@@ -20636,15 +20635,8 @@ for (const [property, attribute, many] of ARIA_ELEMENT_REFLECTIONS) {
 	Object.defineProperty(Element.prototype, property, descriptor);
 	Object.defineProperty(ElementInternals.prototype, property, {
 		get(this: ElementInternals): Element | readonly Element[] | null {
-			const target = _(this).elementInternalsTarget;
-			const targets = getARIATargets(target, property, attribute);
-			if (targets === null) {
-				return null;
-			}
-			if (many) {
-				return Object.freeze(targets);
-			}
-			return targets.length === 0 ? null : targets[0];
+			return descriptor.get!.call(_(this).elementInternalsTarget) as
+				Element | readonly Element[] | null;
 		},
 		set(this: ElementInternals, value: unknown): void {
 			(descriptor.set as (this: Element, value: unknown) => void).call(
@@ -20772,23 +20764,11 @@ function willValidate(element: Element): boolean {
 		// validation, but not a button or a checkbox.
 		return false;
 	}
-	for (let nodeSlots: Slots<Node> | null = getSlots(element);
-		nodeSlots !== null;
-		nodeSlots = nodeSlots.parent) {
-		const node = getObject(nodeSlots);
-		if (isHTMLElementNamed(node, "datalist")) {
-			return false;
-		}
-	}
-	return true;
+	return !hasDataListAncestor(element);
 }
 
 function checkValidity(element: Element): boolean {
-	if (!willValidate(element)) {
-		return true;
-	}
-	const flags = getValidityFlags(element);
-	if (!VALIDITY_FLAG_NAMES.some((name) => flags[name])) {
+	if (!isInvalidCandidate(element)) {
 		return true;
 	}
 	dispatch(
@@ -20905,6 +20885,8 @@ function collectInputValidity(
 function matchesPattern(pattern: string, value: string): boolean {
 	let expression: RegExp;
 	try {
+		// The pattern has to be valid by itself, not only inside the group.
+		void new RegExp(pattern, "v");
 		expression = new RegExp(`^(?:${pattern})$`, "v");
 	} catch (error) {
 		if (error instanceof SyntaxError) {
@@ -20932,15 +20914,6 @@ function collectLengthValidity(
 	flags.tooShort = min !== null && value !== "" && value.length < min;
 }
 
-function parseNumberAttribute(element: Element, name: string): number | null {
-	const value = getAttributeValue(element, name);
-	if (value === null) {
-		return null;
-	}
-	const parsed = Number(value.trim());
-	return value.trim() !== "" && Number.isFinite(parsed) ? parsed : null;
-}
-
 function collectRangeValidity(
 	input: HTMLInputElement,
 	value: string,
@@ -20959,14 +20932,11 @@ function collectRangeValidity(
 	const max = getInputValueNumber(type, getAttributeValue(input, "max") ?? "");
 	flags.rangeUnderflow = min !== null && number < min;
 	flags.rangeOverflow = max !== null && number > max;
-	const stepAttribute = getAttributeValue(input, "step");
-	if (stepAttribute !== null && stepAttribute.trim().toLowerCase() === "any") {
+	const spacing = getStep(input);
+	if (spacing === null) {
 		return;
 	}
-	const parsedStep = parseNumberAttribute(input, "step");
-	const step =
-		(parsedStep !== null && parsedStep > 0 ? parsedStep : rules.defaultStep) *
-		rules.scale;
+	const step = spacing * rules.scale;
 	const base =
 		min ??
 		getInputValueNumber(type, getAttributeValue(input, "value") ?? "") ??
@@ -21091,17 +21061,6 @@ export function pseudoElement<T>(
 export function pseudoElementCount(host: globalThis.Element): number {
 	const slots = _((host as Element)).pseudoElements;
 	return slots == null ? 0 : Object.keys(slots).length;
-}
-
-/** Whether `ancestor` is a shadow-including inclusive ancestor of `node`. */
-export function isShadowIncludingAncestor(
-	ancestor: globalThis.Node,
-	node: globalThis.Node,
-): boolean {
-	return isShadowIncludingInclusiveAncestor(
-		ancestor as unknown as Node,
-		node as unknown as Node,
-	);
 }
 
 /**
@@ -21435,11 +21394,6 @@ export function flowNext(
 	return null;
 }
 
-function getPseudoSlot(element: Element, name: string): Element | null {
-	const slots = _(element).pseudoElements;
-	return slots?.[name] ?? null;
-}
-
 function flatFirstChild(node: Node): Node | null {
 	if (getNodeType(node) !== ELEMENT_NODE) {
 		return getObject(_(node).firstChild);
@@ -21490,14 +21444,16 @@ function flatNextSibling(node: Node): Node | null {
 	if (host != null) {
 		const name = slots.pseudoName;
 		if (name === "::marker") {
-			const before = getPseudoSlot(host, "::before");
+			const before = pseudoElement<Element>(host, "::before");
 			if (before !== null) {
 				return before;
 			}
 		}
 		if (name !== "::after") {
 			const content = flatContentFirstChild(host);
-			return content !== null ? content : getPseudoSlot(host, "::after");
+			return content !== null
+				? content
+				: pseudoElement<Element>(host, "::after");
 		}
 		return null;
 	}
@@ -21518,7 +21474,7 @@ function flatNextSibling(node: Node): Node | null {
 		// other element.
 		return index < assigned.length - 1
 			? assigned[index + 1]
-			: getPseudoSlot(slot, "::after");
+			: pseudoElement<Element>(slot, "::after");
 	}
 
 	const next = getObject(slots.next);
@@ -21531,7 +21487,7 @@ function flatNextSibling(node: Node): Node | null {
 	// host's ::after.
 	const parent = flatParentNode(node);
 	if (parent !== null && getNodeType(parent) === ELEMENT_NODE) {
-		return getPseudoSlot(parent as Element, "::after");
+		return pseudoElement<Element>(parent as Element, "::after");
 	}
 	return null;
 }
@@ -22171,22 +22127,12 @@ export class Document extends Node implements globalThis.Document {
 	// Standard.
 	get head(): globalThis.HTMLHeadElement {
 		const root = this.documentElement as unknown as Element | null;
-		if (root === null) {
-			return null as unknown as globalThis.HTMLHeadElement;
-		}
-		for (let nodeSlots = _(root).firstChild;
-			nodeSlots !== null;
-			nodeSlots = nodeSlots.next) {
-			const node = getObject(nodeSlots);
-			if (
-				nodeSlots.nodeType === ELEMENT_NODE &&
-				(nodeSlots as Slots<Element>).namespace === HTML_NAMESPACE &&
-				(nodeSlots as Slots<Element>).localName === "head"
-			) {
-				return node as unknown as globalThis.HTMLHeadElement;
-			}
-		}
-		return null as unknown as globalThis.HTMLHeadElement;
+		return (root === null
+			? null
+			: getFirstChildElement(
+				root,
+				"head",
+			)) as unknown as globalThis.HTMLHeadElement;
 	}
 
 	get body(): globalThis.HTMLElement {
@@ -22434,9 +22380,14 @@ export class Document extends Node implements globalThis.Document {
 		return false;
 	}
 
-	/** The root element of an SVG document. An HTML document has none. */
+	/** The root element if it is an `<svg>`, and null otherwise. */
 	get rootElement(): globalThis.SVGSVGElement | null {
-		return null;
+		const root = this.documentElement;
+		return root !== null &&
+			getNamespace(root) === SVG_NAMESPACE &&
+			getLocalName(root) === "svg"
+			? (root as unknown as globalThis.SVGSVGElement)
+			: null;
 	}
 
 	// The rest of lib.dom's Document. Members this engine doesn't support throw
@@ -23147,22 +23098,28 @@ export class Document extends Node implements globalThis.Document {
 	// point without containing the hit element (such as a sibling under an
 	// absolutely positioned box) is missing.
 	elementsFromPoint(x: number, y: number): globalThis.Element[] {
-		const stack: globalThis.Element[] = [];
-		const attached = getAttachedDocument(this);
-		const cell = getCellSize(this);
-		let hit = attached === undefined
-			? null
-			: elementAtDocumentPoint(
-				this,
-				x / cell.width + _(attached).extra.framebuffer.scrollCol,
-				y / cell.height + _(attached).extra.framebuffer.scrollRow,
-			);
-		while (hit !== null) {
-			stack.push(hit as globalThis.Element);
-			hit = getFlatTreeParent(hit as unknown as Element);
-		}
-		return stack;
+		return getHitStack(
+			this.elementFromPoint(x, y) as unknown as Element | null,
+			this,
+		) as unknown as globalThis.Element[];
 	}
+}
+
+// The element and its flat-tree ancestors, without those in shadow trees that
+// `context` can't see into.
+function getHitStack(
+	hit: Element | null,
+	context: Document | ShadowRoot,
+): Element[] {
+	const stack: Element[] = [];
+	for (let element = hit;
+		element !== null;
+		element = getFlatTreeParent(element)) {
+		if (isShadowIncludingInclusiveAncestor(getRoot(element), context)) {
+			stack.push(element);
+		}
+	}
+	return stack;
 }
 
 defineSteps(Document, {
@@ -23212,35 +23169,19 @@ function leaveFullscreen(document: Document): Element | null {
 	return exiting;
 }
 
-// CSSOM View's "potentially scrollable": neither the element nor its parent
-// has visible overflow on both axes. Doesn't check that the element has a
-// box.
+// CSSOM View's "potentially scrollable": the element and its parent both have
+// an overflow other than visible or clip. Doesn't check that the element has
+// a box.
 function isPotentiallyScrollable(body: Element): boolean {
-	const view = body.ownerDocument?.defaultView as
-		{
-			getComputedStyle?(element: Element): {
-				getPropertyValue(p: string): string;
-			};
-		} |
-		null |
-		undefined;
-	if (view?.getComputedStyle === undefined) {
-		return false;
-	}
-	// An absent computed value is the initial one, and overflow's initial
-	// value is visible.
-	const hidden = (value: string): boolean =>
-		value !== "" && value !== "visible";
-	const scrolls = (element: Element): boolean => {
-		const style = view.getComputedStyle!(element);
-		return (
-			hidden(style.getPropertyValue("overflow-x")) ||
-			hidden(style.getPropertyValue("overflow-y"))
-		);
-	};
+	flushStyle(body);
+	const scrolls = (element: Element): boolean =>
+		["overflow-x", "overflow-y"].some((property) => {
+			const value = getComputedValue(element, property);
+			return value !== "" && value !== "visible" && value !== "clip";
+		});
 	const parent = getObject(_(body).parent);
 	return (
-		parent != null &&
+		parent !== null &&
 		getNodeType(parent) === ELEMENT_NODE &&
 		scrolls(parent as Element) &&
 		scrolls(body)
@@ -23330,7 +23271,7 @@ export class HTMLAllCollection {
 			return null;
 		}
 		const key = String(nameOrIndex);
-		if (/^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 4294967295) {
+		if (isArrayIndex(key)) {
 			const items = ensureList(this);
 			const at = Number(key);
 			return at < items.length
@@ -23569,12 +23510,14 @@ function getCaretAtPoint(
 
 /**
  * Moves a caret position out of each shadow tree that the caller did not pass
- * in `shadowRoots`, to the position of the tree's host, per CSSOM View.
+ * in `shadowRoots`, to the position before the tree's host, or after it when
+ * `after` is set, per CSSOM View and the Selection API.
  */
 function retargetCaret(
 	node: Node,
 	offset: number,
 	shadowRoots: readonly ShadowRoot[],
+	after = false,
 ): [Node, number] {
 	for (
 		let root = getRoot(node);
@@ -23585,8 +23528,13 @@ function retargetCaret(
 		root = getRoot(node)
 	) {
 		const host = _(root).extra.host as Element;
-		offset = getNodeIndex(host);
-		node = getObject(_(host).parent)!;
+		const parent = getObject(_(host).parent);
+		// The host has been taken out of the document.
+		if (parent === null) {
+			break;
+		}
+		offset = getNodeIndex(host) + (after ? 1 : 0);
+		node = parent;
 	}
 	return [node, offset];
 }
@@ -23893,11 +23841,7 @@ export class DOMImplementation {
 
 	createHTMLDocument(title?: string): Document {
 		return createDocumentIn(getDocumentRealm(_(this).document), () =>
-			createHTMLDocument(
-				title === undefined ? undefined : String(title),
-				"about:blank",
-				null,
-			));
+			createHTMLDocument(title === undefined ? undefined : String(title)));
 	}
 
 	hasFeature(..._args: any[]): true {
@@ -23916,20 +23860,12 @@ function validateDoctypeName(name: string): void {
 	}
 }
 
-// Builds an HTML document without the parser. Its only caller,
-// DOMImplementation.createHTMLDocument(), passes no registry, because a
-// document made by script has no browsing context and no registry until one
-// claims it.
-function createHTMLDocument(
-	title?: string,
-	url = "about:blank",
-	registry: CustomElementRegistry | null = null,
-): Document {
+// Builds an HTML document without the parser. It has no custom element
+// registry, because a document made by script has no browsing context.
+function createHTMLDocument(title?: string): Document {
 	const document = new Document();
-	const documentSlots = _(document);
-	documentSlots.registry = registry;
+	_(document).registry = null;
 	fillHTMLDocument(document, title);
-	setDocumentURL(document, url);
 	return document;
 }
 
@@ -25283,7 +25219,7 @@ function isPartiallyContained(node: Node, range: Range): boolean {
 	return holdsStart !== holdsEnd;
 }
 
-function getCommonAncestor(range: Range): Node {
+function getCommonAncestor(range: AbstractRange): Node {
 	const rangeSlots = _(range);
 	let container = rangeSlots.startNode;
 	while (!isInclusiveAncestor(container, rangeSlots.endNode)) {
@@ -25749,16 +25685,7 @@ export class Range extends AbstractRange implements globalThis.Range {
 		if (getRoot(node) !== rangeRoot(this)) {
 			return false;
 		}
-		if (getNodeType(node) === DOCUMENT_TYPE_NODE) {
-			throw domError(
-				"InvalidNodeTypeError",
-				"A boundary point cannot be a doctype",
-			);
-		}
-		const at = toUnsignedLong(offset);
-		if (at > getNodeLength(node)) {
-			throw indexSizeError("The offset is past the end of the node");
-		}
+		const at = checkBoundaryPoint(node, offset);
 		const slots = _(this);
 		return (
 			comparePoints(node, at, slots.startNode, slots.startOffset) !== BEFORE &&
@@ -25773,16 +25700,7 @@ export class Range extends AbstractRange implements globalThis.Range {
 				"The point is in a different tree from the range",
 			);
 		}
-		if (getNodeType(node) === DOCUMENT_TYPE_NODE) {
-			throw domError(
-				"InvalidNodeTypeError",
-				"A boundary point cannot be a doctype",
-			);
-		}
-		const at = toUnsignedLong(offset);
-		if (at > getNodeLength(node)) {
-			throw indexSizeError("The offset is past the end of the node");
-		}
+		const at = checkBoundaryPoint(node, offset);
 		const slots = _(this);
 		if (
 			comparePoints(node, at, slots.startNode, slots.startOffset) === BEFORE
@@ -26127,25 +26045,15 @@ function scheduleSelectionChange(document: Document): void {
 	}, 0);
 }
 
-// Returns a shadow root's host as its parent. A shadow root is ordered before
-// the host's children, so a boundary point in a shadow tree can be compared
-// with one in the light tree.
-function getComposedParent(node: Node): Node | null {
-	const parent = getObject(_(node).parent);
-	if (parent !== null) {
-		return parent;
-	}
-	return isShadowRoot(node)
-		? (_((node as ShadowRoot)).extra.host as Node)
-		: null;
-}
-
+// The shadow-including ancestors of a node and the node, outermost first. A
+// shadow root is ordered before the host's children, so a boundary point in a
+// shadow tree can be compared with one in the light tree.
 function getComposedChain(node: Node): Node[] {
 	const chain: Node[] = [];
 	for (
 		let current: Node | null = node;
 		current !== null;
-		current = getComposedParent(current)
+		current = getParentOrHost(current) as Node | null
 	) {
 		chain.push(current);
 	}
@@ -26215,7 +26123,7 @@ export function getFocusInTreeOf(
 	for (
 		let node: Node | null = focus as Node;
 		node !== null;
-		node = getComposedParent(node)
+		node = getParentOrHost(node) as Node | null
 	) {
 		const parent = getObject(_(node).parent);
 		if (parent !== null && getRoot(node) === root) {
@@ -26445,43 +26353,17 @@ export class Selection implements globalThis.Selection {
 		}
 		const start = slots.start;
 		const end = slots.end;
-		const rescope = (
-			node: Node,
-			offset: number,
-			after: boolean,
-		): [Node, number] => {
-			let current = node;
-			let at = offset;
-			for (;;) {
-				const root = getRoot(current);
-				if (!isShadowRoot(root)) {
-					break;
-				}
-				if (
-					roots.some((given) => isShadowIncludingInclusiveAncestor(root, given))
-				) {
-					break;
-				}
-				const host = _((root as ShadowRoot)).extra.host as Element;
-				at = getNodeIndex(host) + (after ? 1 : 0);
-				const parent = getObject(_(host).parent);
-				if (parent === null) {
-					break;
-				}
-				current = parent;
-			}
-			return [current, at];
-		};
 		const startSlots = _(start);
-		const [startNode, startOffset] = rescope(
+		const [startNode, startOffset] = retargetCaret(
 			startSlots.startNode,
 			startSlots.startOffset,
-			false,
+			roots,
 		);
 		const endSlots = _(end);
-		const [endNode, endOffset] = rescope(
+		const [endNode, endOffset] = retargetCaret(
 			endSlots.endNode,
 			endSlots.endOffset,
+			roots,
 			true,
 		);
 		return [
@@ -26499,11 +26381,7 @@ export class Selection implements globalThis.Selection {
 			this.removeAllRanges();
 			return;
 		}
-		assertBoundaryNode(node);
-		const at = toUnsignedLong(offset);
-		if (at > getNodeLength(node)) {
-			throw indexSizeError("The offset is past the end of the node");
-		}
+		const at = checkBoundaryPoint(node, offset);
 		const slots = _(this);
 		if (!isShadowIncludingInclusiveAncestor(slots.document, node)) {
 			return;
@@ -26539,19 +26417,7 @@ export class Selection implements globalThis.Selection {
 			throw domError("InvalidStateError", "The selection has no range");
 		}
 		const anchor = getAnchorPoint(this) as [Node, number];
-		const focus: [Node, number] = [node, toUnsignedLong(offset)];
-		const anchorFirst =
-			compareComposedPoints(anchor[0], anchor[1], focus[0], focus[1]) !== AFTER;
-		const range = anchorFirst
-			? createRangeBetween(this, anchor, focus)
-			: createRangeBetween(this, focus, anchor);
-		associateSelectionRange(
-			this,
-			range,
-			anchor,
-			focus,
-			anchorFirst ? "forwards" : "backwards",
-		);
+		selectBetween(this, anchor, [node, toUnsignedLong(offset)]);
 	}
 
 	setBaseAndExtent(
@@ -26574,20 +26440,7 @@ export class Selection implements globalThis.Selection {
 		) {
 			return;
 		}
-		const anchor: [Node, number] = [anchorNode, anchorAt];
-		const focus: [Node, number] = [focusNode, focusAt];
-		const anchorFirst =
-			compareComposedPoints(anchorNode, anchorAt, focusNode, focusAt) !== AFTER;
-		const range = anchorFirst
-			? createRangeBetween(this, anchor, focus)
-			: createRangeBetween(this, focus, anchor);
-		associateSelectionRange(
-			this,
-			range,
-			anchor,
-			focus,
-			anchorFirst ? "forwards" : "backwards",
-		);
+		selectBetween(this, [anchorNode, anchorAt], [focusNode, focusAt]);
 	}
 
 	selectAllChildren(node: Node): void {
@@ -26796,8 +26649,8 @@ interface SelectionText {
 // Offsets into the flattened text.
 interface SelectionLine {
 	y: number;
-	start: number;
-	end: number;
+	startOffset: number;
+	endOffset: number;
 }
 
 function isPaintedText(node: Text, layout: Layout | null): boolean {
@@ -26849,19 +26702,13 @@ function getSelectionTextNodes(
 	attached: AttachedDocument | undefined,
 	within?: globalThis.Range,
 ): Array<Text | Element> {
-	return [...selectionTextNodes(document, attached, within)];
-}
-
-function *selectionTextNodes(
-	document: Document,
-	attached: AttachedDocument | undefined,
-	within?: globalThis.Range,
-): Generator<Text | Element> {
+	const nodes: Array<Text | Element> = [];
 	for (const {node, kept} of selectionCandidates(document, attached, within)) {
 		if (kept()) {
-			yield node;
+			nodes.push(node);
 		}
 	}
+	return nodes;
 }
 
 // A text node or <br> in rendered order. `kept` checks whether it is painted
@@ -27146,13 +26993,13 @@ function getSelectionLines(
 	layout: Layout,
 ): SelectionLine[] {
 	const rows = new Map<number, SelectionLine>();
-	const add = (y: number, start: number, end: number): void => {
+	const add = (y: number, startOffset: number, endOffset: number): void => {
 		const row = rows.get(y);
 		if (row === undefined) {
-			rows.set(y, {y, start, end});
+			rows.set(y, {y, startOffset, endOffset});
 		} else {
-			row.start = Math.min(row.start, start);
-			row.end = Math.max(row.end, end);
+			row.startOffset = Math.min(row.startOffset, startOffset);
+			row.endOffset = Math.max(row.endOffset, endOffset);
 		}
 	};
 	for (const part of run.parts) {
@@ -27178,22 +27025,6 @@ function getSelectionLines(
 	return [...rows.values()].sort((a, b) => a.y - b.y);
 }
 
-// A caret exactly at a soft wrap belongs to the next line's start. Both
-// lines claim the offset and the later one wins, the same rule the
-// textarea's vertical motion uses.
-function getSelectionLine(lines: SelectionLine[], index: number): number {
-	for (let i = 0; i < lines.length; i++) {
-		if (index <= lines[i].end) {
-			const next = lines[i + 1];
-			if (next !== undefined && next.start <= index) {
-				continue;
-			}
-			return i;
-		}
-	}
-	return lines.length - 1;
-}
-
 // Moves a caret up or down a line. Moving up from the first line goes to its
 // start, and moving down from the last line goes to its end, as in a browser.
 // Otherwise the caret keeps its screen column, and layout's hit test finds
@@ -27213,16 +27044,16 @@ function selectionLineMove(
 	const at = getCaretLine(lines, layout, from, index);
 	const target = at + (forward ? 1 : -1);
 	if (target < 0) {
-		return getSelectionPoint(run, lines[0].start, true);
+		return getSelectionPoint(run, lines[0].startOffset, true);
 	}
 	if (target >= lines.length) {
-		return getSelectionPoint(run, lines[lines.length - 1].end);
+		return getSelectionPoint(run, lines[lines.length - 1].endOffset);
 	}
 	const column = layout.getCaretRect(from[0], from[1])?.x ?? null;
 	// Search only the target line's block. If the line is scrolled out of its
 	// box, other content can cover the same rows, and a search of the whole
 	// document would land in that.
-	const lineStart = getSelectionPoint(run, lines[target].start, true);
+	const lineStart = getSelectionPoint(run, lines[target].startOffset, true);
 	const root =
 		(lineStart === null ? null : getEnclosingBlock(lineStart[0])) ??
 		document.body ??
@@ -27241,10 +27072,10 @@ function selectionLineMove(
 	if (
 		found === null ||
 		landed === null ||
-		landed < lines[target].start ||
-		landed > lines[target].end
+		landed < lines[target].startOffset ||
+		landed > lines[target].endOffset
 	) {
-		return getSelectionPoint(run, lines[target].start, true);
+		return getSelectionPoint(run, lines[target].startOffset, true);
 	}
 	return [found.node as unknown as Node, found.offset];
 }
@@ -27326,7 +27157,9 @@ export function selectUnits(
 		}
 		const parent = flatParentElement(part.node);
 		const whiteSpace = parent === null ? "" : getWhiteSpace(parent as Element);
-		return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(whiteSpace);
+		return whiteSpace !== "" &&
+			whiteSpace !== "normal" &&
+			whiteSpace !== "nowrap";
 	};
 	const [anchorStart, anchorEnd] = getUnitBounds(run.text, from, unit, isBreak);
 	const [focusStart, focusEnd] = getUnitBounds(run.text, to, unit, isBreak);
@@ -27414,8 +27247,8 @@ function getModifiedPoint(
 		}
 		const line = lines[getCaretLine(lines, layout, from, index)];
 		return forward
-			? getSelectionPoint(run, line.end)
-			: getSelectionPoint(run, line.start, true);
+			? getSelectionPoint(run, line.endOffset)
+			: getSelectionPoint(run, line.startOffset, true);
 	}
 	if (granularity === "line") {
 		return selectionLineMove(document, run, layout, from, index, forward);
@@ -27457,7 +27290,7 @@ function getCaretLine(
 			return at;
 		}
 	}
-	return getSelectionLine(lines, index);
+	return getTextareaLine(lines, index);
 }
 
 function isInDocument(selection: Selection, node: Node): boolean {
@@ -27536,6 +27369,25 @@ function createRangeBetween(
 	return range;
 }
 
+function selectBetween(
+	selection: Selection,
+	anchor: [Node, number],
+	focus: [Node, number],
+): void {
+	const forwards =
+		compareComposedPoints(anchor[0], anchor[1], focus[0], focus[1]) !== AFTER;
+	associateSelectionRange(
+		selection,
+		forwards
+			? createRangeBetween(selection, anchor, focus)
+			: createRangeBetween(selection, focus, anchor),
+		anchor,
+		focus,
+		forwards ? "forwards" : "backwards",
+	);
+}
+
+// The anchor comes after the focus only when `direction` is "backwards".
 function associateSelectionRange(
 	selection: Selection,
 	range: Range,
@@ -27553,10 +27405,9 @@ function associateSelectionRange(
 	}
 	selectionSlots.range = range;
 	_(range).rangeSelection = selection;
-	const anchorFirst =
-		compareComposedPoints(anchor[0], anchor[1], focus[0], focus[1]) !== AFTER;
-	const start = anchorFirst ? anchor : focus;
-	const end = anchorFirst ? focus : anchor;
+	const [start, end] = direction === "backwards"
+		? [focus, anchor]
+		: [anchor, focus];
 	movePoint(selectionSlots.start, start[0], start[1]);
 	movePoint(selectionSlots.end, end[0], end[1]);
 	selectionSlots.direction = direction;
@@ -27812,24 +27663,26 @@ export function forEachCoveredText(
 	const slots = _((range as AbstractRange));
 	const start = slots.startNode;
 	const end = slots.endNode;
+	const {startOffset, endOffset} = slots;
+	// A static range can hold points that are no longer valid, and covers
+	// nothing then.
+	if (
+		startOffset > getNodeLength(start) ||
+		endOffset > getNodeLength(end) ||
+		getRoot(start) !== getRoot(end)
+	) {
+		return;
+	}
 	if (start === end) {
-		if (slots.startOffset === slots.endOffset) {
+		if (startOffset >= endOffset) {
 			return;
 		}
 		if (getNodeType(start) === TEXT_NODE) {
-			if (slots.endOffset <= getNodeLength(start)) {
-				visit(name, start as Text, slots.startOffset, slots.endOffset);
-			}
+			visit(name, start as Text, startOffset, endOffset);
 			return;
 		}
 	}
-	if (getRoot(start) !== getRoot(end)) {
-		return;
-	}
-	let container = start;
-	while (!isInclusiveAncestor(container, end)) {
-		container = getObject(_(container).parent) as Node;
-	}
+	const container = getCommonAncestor(range as AbstractRange);
 	for (
 		let node: Node | null = container;
 		node !== null;
@@ -27838,47 +27691,17 @@ export function forEachCoveredText(
 		if (!(implementsInterface(node, Text))) {
 			continue;
 		}
-		const offsets = getHighlightedOffsets(range, node);
+		const from = start === node ? startOffset : 0;
+		const to = end === node ? endOffset : getNodeLength(node);
 		if (
-			offsets !== null && visit(name, node, offsets.from, offsets.to) === false
+			to > from &&
+			comparePoints(node, from, end, endOffset) === BEFORE &&
+			comparePoints(node, to, start, startOffset) === AFTER &&
+			visit(name, node, from, to) === false
 		) {
 			return;
 		}
 	}
-}
-
-/**
- * Returns the offsets of a text node covered by one of a highlight's ranges,
- * or null if there are none. A static range whose boundary points are no
- * longer valid covers nothing.
- */
-function getHighlightedOffsets(
-	range: globalThis.AbstractRange,
-	textNode: globalThis.Text,
-): {from: number; to: number} | null {
-	const start = _((range as AbstractRange)).startNode;
-	const startOffset = _((range as AbstractRange)).startOffset;
-	const end = _((range as AbstractRange)).endNode;
-	const endOffset = _((range as AbstractRange)).endOffset;
-	const node = textNode as Text;
-	if (
-		startOffset > getNodeLength(start) ||
-		endOffset > getNodeLength(end) ||
-		getRoot(start) !== getRoot(node) ||
-		getRoot(end) !== getRoot(node)
-	) {
-		return null;
-	}
-	const from = start === node ? startOffset : 0;
-	const to = end === node ? endOffset : getNodeLength(node);
-	if (
-		to <= from ||
-		comparePoints(node, from, end, endOffset) !== BEFORE ||
-		comparePoints(node, to, start, startOffset) !== AFTER
-	) {
-		return null;
-	}
-	return {from, to};
 }
 
 export type NodeFilterInput =
@@ -27941,17 +27764,8 @@ export function getActiveElement(
 // Whether the element is the pressed element or one of its flat-tree
 // ancestors.
 export function isActive(element: Element): boolean {
-	const document = _(element).document;
-	for (
-		let node: Element | null = _(document).extra.pressedElement ?? null;
-		node !== null;
-		node = getFlatTreeParent(node)
-	) {
-		if (node === element) {
-			return true;
-		}
-	}
-	return false;
+	const pressed = _(_(element).document).extra.pressedElement ?? null;
+	return pressed !== null && isFlatInclusiveAncestor(element, pressed);
 }
 
 /**
@@ -28332,59 +28146,30 @@ export function isPlaceholderShown(element: Element): boolean {
 		return false;
 	}
 	if (
-		name === "input" && !PLACEHOLDER_INPUT_TYPES.has(getInputTypeValue(element))
+		name === "input" &&
+		!PLACEHOLDER_INPUT_TYPES.has((element as HTMLInputElement).type)
 	) {
 		return false;
 	}
 	return (element as unknown as {value: string}).value === "";
 }
 
-function getInputTypeValue(element: Element): string {
-	return toASCIILowercase(getAttributeValue(element, "type") ?? "text");
-}
-
 export function isDefaultControl(element: Element): boolean {
-	if (getNamespace(element) !== HTML_NAMESPACE) {
+	if (getHTMLLocalName(element) === "option") {
+		return hasAttributeByName(element, "selected");
+	}
+	if (
+		implementsInterface(element, HTMLInputElement) &&
+		(element.type === "checkbox" || element.type === "radio")
+	) {
+		return hasAttributeByName(element, "checked");
+	}
+	if (!isSubmitButton(element)) {
 		return false;
 	}
-	const name = getLocalName(element);
-	if (name === "option") {
-		return getAttributeValue(element, "selected") !== null;
-	}
-	if (name === "input") {
-		const type = getInputTypeValue(element);
-		if (type === "checkbox" || type === "radio") {
-			return getAttributeValue(element, "checked") !== null;
-		}
-	}
-	if (name !== "button" && name !== "input") {
-		return false;
-	}
-	const type = name === "button"
-		? toASCIILowercase(getAttributeValue(element, "type") ?? "submit")
-		: getInputTypeValue(element);
-	if (type !== "submit" && type !== "image") {
-		return false;
-	}
-	const form = (element as unknown as {form?: Element | null}).form ?? null;
-	if (form === null) {
-		return false;
-	}
-	// The default button is the first submit button in tree order.
-	for (const candidate of form.querySelectorAll(
-		"button, input",
-	) as unknown as Iterable<
-		Element
-	>) {
-		const local = getLocalName(candidate);
-		const kind = local === "button"
-			? toASCIILowercase(getAttributeValue(candidate, "type") ?? "submit")
-			: getInputTypeValue(candidate);
-		if (kind === "submit" || kind === "image") {
-			return candidate === element;
-		}
-	}
-	return false;
+	const form = getFormOwner(element);
+	return form !== null &&
+		getFormControlLists(form).submitButtons[0] === element;
 }
 
 /** Whether `:open` matches. */
@@ -28427,17 +28212,8 @@ export function isInQuirksMode(node: Node): boolean {
 // Whether the element is the hovered element or one of its flat-tree
 // ancestors. Slotting makes these differ from the node tree's.
 export function isHovered(element: Element): boolean {
-	const document = _(element).document;
-	for (
-		let node: Element | null = _(document).extra.hoveredElement ?? null;
-		node !== null;
-		node = getFlatTreeParent(node)
-	) {
-		if (node === element) {
-			return true;
-		}
-	}
-	return false;
+	const hovered = _(_(element).document).extra.hoveredElement ?? null;
+	return hovered !== null && isFlatInclusiveAncestor(element, hovered);
 }
 
 export function isFocusVisible(element: Element): boolean {
@@ -28528,7 +28304,7 @@ export function isCheckedControl(element: Element): boolean {
 	if (getLocalName(element) !== "input") {
 		return false;
 	}
-	const type = getInputTypeValue(element);
+	const type = (element as HTMLInputElement).type;
 	return (
 		(type === "checkbox" || type === "radio") &&
 		(element as unknown as HTMLInputElement).checked
@@ -28547,7 +28323,7 @@ export function isIndeterminateControl(element: Element): boolean {
 	if (getLocalName(element) !== "input") {
 		return false;
 	}
-	const type = getInputTypeValue(element);
+	const type = (element as HTMLInputElement).type;
 	if (type === "checkbox") {
 		return (element as unknown as HTMLInputElement).indeterminate;
 	}
@@ -28598,13 +28374,14 @@ export function getValidityMatch(element: Element): "valid" | "invalid" | null {
 	if (!willValidate(element)) {
 		return null;
 	}
-	return isInvalidCandidate(element) ? "invalid" : "valid";
+	return hasValidityFlag(element) ? "invalid" : "valid";
 }
 
 function isInvalidCandidate(element: Element): boolean {
-	if (!willValidate(element)) {
-		return false;
-	}
+	return willValidate(element) && hasValidityFlag(element);
+}
+
+function hasValidityFlag(element: Element): boolean {
 	const flags = getValidityFlags(element);
 	return VALIDITY_FLAG_NAMES.some((flag) => flags[flag]);
 }
@@ -29847,10 +29624,9 @@ export function revealPendingCaret(document: globalThis.Document): void {
 	}
 }
 
-// Everything except painting: the flat-tree memo, UA shadow tree upgrades,
-// the cascade, the layout tree and the focus default actions, always in
-// the same order, because mutations reach here both from the observer
-// and from synchronous drains.
+// Everything except painting: UA shadow tree upgrades, the cascade, the
+// layout tree and the focus default actions, always in the same order, because
+// mutations reach here both from the observer and from synchronous drains.
 function handleMutationRecords(
 	document: Document,
 	mutations: MutationRecord[],
@@ -29859,9 +29635,8 @@ function handleMutationRecords(
 	if (attached === undefined) {
 		return;
 	}
-	// Any mutation can move a node in the flat tree, so drop the memoized
-	// flat-tree links before anything reads them. Layout works out for itself
-	// what changed on screen.
+	// Any mutation can change what a read of used values or stacking order
+	// returns. Layout works out for itself what changed on screen.
 	_(attached).extra.layout.invalidateFrame(false);
 	// Drop attribute records whose value did not change. Frameworks often
 	// reassign className and style with identical values on every update, and
@@ -29964,13 +29739,11 @@ function getControlsWithStates(attached: AttachedDocument): Element[] {
 		if (!implementsInterface(owner, HTMLFormElement)) {
 			continue;
 		}
-		let first = true;
-		for (const control of getListedElements(owner)) {
-			if (isSubmitButton(control)) {
-				if (first || _(control).reportedControlStates !== 0) {
-					controls.push(control);
-				}
-				first = false;
+		const {submitButtons} = getFormControlLists(owner);
+		for (let index = 0; index < submitButtons.length; index++) {
+			const button = submitButtons[index];
+			if (index === 0 || _(button).reportedControlStates !== 0) {
+				controls.push(button);
 			}
 		}
 	}
@@ -32638,7 +32411,7 @@ function syncNamedProperty(document: Document, name: string): void {
 	const documentSlots = _(document);
 	const window = documentSlots.extra.defaultView as Window | null;
 	const properties = _maybe(window)?.namedProperties;
-	if (properties === undefined || /^(?:0|[1-9]\d*)$/.test(name)) {
+	if (properties === undefined || isArrayIndex(name)) {
 		return;
 	}
 	const supported =

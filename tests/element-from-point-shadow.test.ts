@@ -58,3 +58,36 @@ test("elementFromPoint finds content that overflows an inline-block", async () =
 	expect(document.elementFromPoint(1, 8)!.id).toBe("c");
 	dom.dispose();
 });
+
+test("elementsFromPoint leaves out the shadow trees it can't see into", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 6}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML = "<div id=host><span id=slotted>text</span></div>";
+	const host = document.getElementById("host")!;
+	const outer = host.attachShadow({mode: "closed"});
+	outer.innerHTML = "<section id=outer><slot></slot></section>";
+	await nextFrame(dom);
+	const at = (root: Document | ShadowRoot): string[] =>
+		root.elementsFromPoint(1, 0).map((element) =>
+			element.id || element.localName);
+
+	expect(at(document)).toEqual(["slotted", "host", "body", "html"]);
+	expect(at(outer)).toEqual([
+		"slotted",
+		"slot",
+		"outer",
+		"host",
+		"body",
+		"html",
+	]);
+
+	const section = outer.getElementById("outer")!;
+	const inner = section.attachShadow({mode: "open"});
+	inner.innerHTML = "<p id=inner><slot></slot></p>";
+	await nextFrame(dom);
+	expect(at(outer)).not.toContain("inner");
+	expect(at(inner)).toContain("inner");
+	dom.dispose();
+});

@@ -69,3 +69,9 @@ test("an element in a shadow tree is not named on the window", () => {
 	root.innerHTML = "<b id=inside></b>";
 	expect("inside" in window).toBe(false);
 });
+
+test("an id of digits past the last array index is a name", () => {
+	const {window} = open("<p id=4294967295></p><p id=7></p>");
+	expect(window["4294967295"].localName).toBe("p");
+	expect("7" in window).toBe(false);
+});
