@@ -5811,11 +5811,9 @@ interface RuleSummary {
 	// rules that declare an inherited property. This may include extra keys,
 	// which only make invalidation wider.
 	reachingClasses: Set<string>;
-	// The classes, ids and attributes tested by rules that declare more than
-	// paint properties. Changing any other key can't affect layout.
-	classesBeyondPaint: Set<string>;
-	idsBeyondPaint: Set<string>;
-	attributesBeyondPaint: Set<string>;
+	// The keys (`.class`, `#id`, `[attribute]`) tested by rules that declare
+	// more than paint properties. Changing any other key can't affect layout.
+	keysBeyondPaint: Set<string>;
 	reachingIds: Set<string>;
 	reachingAttributes: Set<string>;
 	// Attributes tested on a compound whose other keys identify the elements it
@@ -5896,9 +5894,7 @@ function createRuleSummary(): RuleSummary {
 		rootRules: new Map(),
 		sheetRules: new Map(),
 		reachingClasses: new Set(),
-		classesBeyondPaint: new Set(),
-		idsBeyondPaint: new Set(),
-		attributesBeyondPaint: new Set(),
+		keysBeyondPaint: new Set(),
 		reachingIds: new Set(),
 		reachingAttributes: new Set(),
 		attributeReaches: new Map(),
@@ -10379,6 +10375,18 @@ function attachPseudoElementsToDocument(cascade: Cascade): void {
 		attachPseudoElementsFromRules(cascade, byType);
 	}
 
+	// Only a marker inside its box is a node. If no rule puts one there, a
+	// <summary> or a style attribute has to.
+	if (
+		!cascade.summary.insideMarkerRulesExist &&
+		![cascade.document, ...cascade.shadowRoots].some((tree) =>
+			tree.querySelector("summary") !== null ||
+			[...tree.querySelectorAll("[style]")].some((element) =>
+				mayPlaceMarkerInside(readInlineBlock(element))))
+	) {
+		return;
+	}
+
 	// A ::marker needs no rule, since list-style-type gives it content. List
 	// items are found by tag, by inline style, and by every rule that declares
 	// the display.
@@ -14720,7 +14728,7 @@ function isPaintOnlyChange(
 	) {
 		return false;
 	}
-	if (cascade.summary.attributesBeyondPaint.has(name)) {
+	if (cascade.summary.keysBeyondPaint.has(`[${name}]`)) {
 		return false;
 	}
 	if (name === "class") {
@@ -14744,11 +14752,13 @@ function isPaintOnlyChange(
 }
 
 function classPaintsOnly(cascade: Cascade, token: string): boolean {
-	return token === "" || !cascade.summary.classesBeyondPaint.has(token);
+	return token === "" || !cascade.summary.keysBeyondPaint.has(`.${token}`);
 }
 
 function idPaintsOnly(cascade: Cascade, id: string | null): boolean {
-	return id === null || id === "" || !cascade.summary.idsBeyondPaint.has(id);
+	return id === null ||
+		id === "" ||
+		!cascade.summary.keysBeyondPaint.has(`#${id}`);
 }
 
 // The list's padding-left is a function of its items' markers and
@@ -15949,16 +15959,9 @@ function indexReachingKeys(
 		fileSiblingReads(index, complex, inherits, throughPseudo, scoped);
 	}
 	if (!paintsOnly) {
-		const summary = cascade.summary;
 		for (const read of reads) {
 			for (const key of read.names) {
-				if (key.startsWith(".")) {
-					summary.classesBeyondPaint.add(key.slice(1));
-				} else if (key.startsWith("#")) {
-					summary.idsBeyondPaint.add(key.slice(1));
-				} else {
-					summary.attributesBeyondPaint.add(key.slice(1, -1));
-				}
+				cascade.summary.keysBeyondPaint.add(key);
 			}
 		}
 	}
@@ -16095,7 +16098,7 @@ function addInheritedReads(cascade: Cascade, read: NamesRead): void {
 	for (const name of ["lang", "dir"]) {
 		if (read.tested.includes(name)) {
 			cascade.summary.reachingAttributes.add(name);
-			cascade.summary.attributesBeyondPaint.add(name);
+			cascade.summary.keysBeyondPaint.add(`[${name}]`);
 		}
 	}
 }
@@ -16112,16 +16115,14 @@ function fileReachingSelector(
 		addInheritedReads(cascade, read);
 		for (const key of read.names) {
 			const name = key.slice(1);
+			summary.keysBeyondPaint.add(key);
 			if (key.startsWith(".")) {
 				summary.reachingClasses.add(name);
 				summary.classSubjects.set(name, null);
-				summary.classesBeyondPaint.add(name);
 			} else if (key.startsWith("#")) {
 				summary.reachingIds.add(name);
-				summary.idsBeyondPaint.add(name);
 			} else {
 				summary.reachingAttributes.add(name.slice(0, -1));
-				summary.attributesBeyondPaint.add(name.slice(0, -1));
 			}
 		}
 		if (read.tested.some((name) => STATE_PSEUDO_CLASSES.has(name))) {
@@ -16298,18 +16299,18 @@ function indexPseudoContentKeys(
 			keys ??= reads.flatMap((read) => read.names);
 			addInputKeys(summary, input, scoped ? null : keys);
 		}
-		if (custom && CSSValues.mayUseVar(block, property)) {
-			const names = getVarNames(block.declarations[property] ?? "");
-			if (names === null) {
-				summary.pseudoContentKeys = null;
-			} else if (names.length > 0) {
-				let reads = summary.customPropertyReads.get(property);
-				if (reads === undefined) {
-					summary.customPropertyReads.set(property, (reads = new Set()));
-				}
-				for (const name of names) {
-					reads.add(name);
-				}
+	}
+	for (const property of CSSValues.getVarReaders(block)) {
+		const names = getVarNames(block.declarations[property] ?? "");
+		if (names === null) {
+			summary.pseudoContentKeys = null;
+		} else if (names.length > 0) {
+			let reads = summary.customPropertyReads.get(property);
+			if (reads === undefined) {
+				summary.customPropertyReads.set(property, (reads = new Set()));
+			}
+			for (const name of names) {
+				reads.add(name);
 			}
 		}
 	}
@@ -16477,9 +16478,9 @@ function parseSelector(
 	if (import.meta.litest) {
 		countStyleStep();
 	}
-	if (startsTransitions(block)) {
-		cascade.transitionsExist = true;
-	}
+	// Each of these questions can parse the block, so none is asked again once
+	// a rule has answered it.
+	cascade.transitionsExist ||= startsTransitions(block);
 	const layer = context.layer;
 	let compiled: CompiledSelector;
 	try {
@@ -16575,9 +16576,7 @@ function parseSelector(
 		block,
 		context.scopes.length > 0,
 	);
-	if (usesCounters(block)) {
-		cascade.summary.counterRulesExist = true;
-	}
+	cascade.summary.counterRulesExist ||= usesCounters(block);
 	const origin = uaOriginSheet || (scope != null && isUAShadowTree(scope))
 		? "ua"
 		: "author";
@@ -16585,11 +16584,9 @@ function parseSelector(
 	// tests that read this flag. If that rule set it too, the flag would always
 	// be on, and every element would be checked for a ::marker.
 	const gated = origin === "author" || readingOtherUASheet;
-	if (gated && isListItemBlock(block)) {
-		cascade.summary.listItemRulesExist = true;
-	}
-	if (gated && mayPlaceMarkerInside(block)) {
-		cascade.summary.insideMarkerRulesExist = true;
+	if (gated) {
+		cascade.summary.listItemRulesExist ||= isListItemBlock(block);
+		cascade.summary.insideMarkerRulesExist ||= mayPlaceMarkerInside(block);
 	}
 	if (origin === "author" && complex.pseudoElement?.name === "marker") {
 		cascade.summary.markerRulesExist = true;

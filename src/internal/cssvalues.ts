@@ -3764,11 +3764,14 @@ export function getDeclaredNames(block: DeclarationBlock): readonly string[] {
 }
 
 /**
- * Whether a custom property's value may use var(). An escape could spell it.
+ * The custom properties whose values may use var(). An escape could spell it.
  */
-export function mayUseVar(block: DeclarationBlock, name: string): boolean {
-	return block.names == null || block.written!.some((each) =>
-		each.name === name && /var\(|\\/i.test(each.value));
+export function getVarReaders(block: DeclarationBlock): string[] {
+	const names = block.names == null
+		? Object.keys(block.declarations)
+		: block.written!.filter(({value}) => /var\(|\\/i.test(value))
+			.map(({name}) => name);
+	return names.filter((name) => name.startsWith("--"));
 }
 
 /** A longhand's declared value. Parses the block only if it could have one. */
