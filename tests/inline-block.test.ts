@@ -890,3 +890,43 @@ test("vertical-align: middle puts a box's middle on the text's row", async () =>
 		dom.dispose();
 	}
 });
+
+for (const [name, box, inner] of [
+	["positioned", "", "position: absolute; top: 0; right: 0"],
+	["transformed", "transform: translateX(1ch)", "position: fixed; top: 1lh"],
+	["with no insets", "", "position: absolute"],
+]) {
+	test(`a box an inline-block contains moves with a scroller outside: ${name}`, async () => {
+		const terminal = new MockProcess({cols: 30, rows: 10});
+		const dom = new TermDOM({
+			transport: terminal.transport,
+			html:
+				"<main style='overflow: auto; height: 4lh'>top<br>" +
+				`<b style="display: inline-block; position: relative; ${box}">` +
+				`x<br>y<i style="${inner}">@</i></b>` +
+				"<p style='height: 20lh'></p></main>",
+		});
+		await dom.attach();
+		await nextFrame(dom);
+		const {document} = dom;
+		const main = document.querySelector("main")!;
+		const top = (): number =>
+			document.querySelector("i")!.getBoundingClientRect().y;
+		const row = (): number => terminal.getPlainText().split("\n")
+			.findIndex((line) => line.includes("@"));
+		const start = top();
+		expect(row()).toBe(start);
+		main.scrollTop = 1;
+		expect(top()).toBe(start - 1);
+		await nextFrame(dom);
+		expect(row()).toBe(start - 1);
+		// A layout made while scrolled doesn't keep the scrolling.
+		document.querySelector("b")!.style.paddingRight = "1ch";
+		expect(top()).toBe(start - 1);
+		main.scrollTop = 0;
+		expect(top()).toBe(start);
+		await nextFrame(dom);
+		expect(row()).toBe(start);
+		dom.dispose();
+	});
+}
