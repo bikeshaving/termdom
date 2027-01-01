@@ -210,3 +210,32 @@ test("a node moves into a host whose slot leaves for another tree at once", asyn
 	expect(moved.getClientRects().length).toBe(0);
 	dom.dispose();
 });
+
+test("what moves into a slot already filled loses its box", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({transport: terminal.transport});
+	const {document} = dom;
+	document.head.innerHTML =
+		"<style>button { display: list-item; " +
+		"list-style-position: inside; list-style-type: none }</style>";
+	document.body.innerHTML = "<button>go</button><div>shown</div>";
+	const host = document.querySelector("div")!;
+	const button = document.querySelector("button")!;
+	const root = host.attachShadow({mode: "open"});
+	root.innerHTML = "<slot></slot>";
+	await nextFrame(dom);
+	const slot = root.querySelector("slot")!;
+	document.body.append(host);
+	slot.style.position = "relative";
+	slot.append(button);
+	await nextFrame(dom);
+	expect(button.getClientRects().length).toBe(0);
+	const shown = (): string =>
+		terminal.terminal.buffer.active.getLine(0)!.translateToString(true).trim();
+	expect(shown()).toBe("shown");
+	host.textContent = "";
+	await nextFrame(dom);
+	await nextFrame(dom);
+	expect(shown()).toBe("[ go ]");
+	dom.dispose();
+});
