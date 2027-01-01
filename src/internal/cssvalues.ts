@@ -54,6 +54,12 @@ export function isCSSWideKeyword(value: string): boolean {
 	return CSS_WIDE_KEYWORDS.has(value);
 }
 
+// The CSS-wide keyword a value is, in lowercase, or null.
+function getCSSWideKeyword(value: string): string | null {
+	const keyword = getKeyword(getSingleValueNode(value));
+	return CSS_WIDE_KEYWORDS.has(keyword) ? keyword : null;
+}
+
 const EASING_KEYWORDS = new Set(CSS_EASING_KEYWORDS);
 
 // A value's parse, and its top-level nodes, which hold their offsets in
@@ -322,6 +328,12 @@ export function serializeCSSValue(input: string, property = ""): string {
 		space = false;
 	});
 	const out = parts.join("");
+	if (parts.length === 1) {
+		const keyword = toASCIILowercase(CSSTree.ident.decode(out));
+		if (CSS_WIDE_KEYWORDS.has(keyword)) {
+			return keyword;
+		}
+	}
 	return custom ? out : canonicalizeValue(property, out);
 }
 
@@ -3013,7 +3025,7 @@ export function isValidDeclaration(
 		return true;
 	}
 	const text = value.trim();
-	if (!text || CSS_WIDE_KEYWORDS.has(toASCIILowercase(text))) {
+	if (!text || getCSSWideKeyword(text) !== null) {
 		return true;
 	}
 	if (holdsVariables(text)) {
@@ -3965,10 +3977,9 @@ function readShorthandValue(
 	}
 	// A CSS-wide keyword is the whole value of every longhand the shorthand
 	// covers, which for `all` is all of them.
-	if (CSS_WIDE_KEYWORDS.has(toASCIILowercase(value))) {
-		return Object.fromEntries(
-			longhands.map((longhand) => [longhand, toASCIILowercase(value)]),
-		);
+	const wide = getCSSWideKeyword(value);
+	if (wide !== null) {
+		return Object.fromEntries(longhands.map((longhand) => [longhand, wide]));
 	}
 	if (holdsVariables(value)) {
 		const pending = `${PENDING_MARK}${property}${PENDING_MARK}${value}`;
@@ -4882,6 +4893,17 @@ export function getLayerNames(prelude: string): string[] | null {
 		return null;
 	}
 	return (nodes[0].children?.toArray() ?? []).map((node) => node.name ?? "");
+}
+
+/** The layers a layer's name nests, outermost first, without escapes. */
+export function splitLayerName(name: string): string[] {
+	const names: string[] = [];
+	CSSTree.tokenize(name, (type, start, end) => {
+		if (type === CSSTree.tokenTypes.Ident) {
+			names.push(CSSTree.ident.decode(name.slice(start, end)));
+		}
+	});
+	return names;
 }
 
 // A used length in the one unit a terminal has: a cell, spelled `px`.
