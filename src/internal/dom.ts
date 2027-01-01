@@ -24665,10 +24665,7 @@ function clampHeldOffsets(attached: AttachedDocument): boolean {
 		if (!extent || !port) {
 			continue;
 		}
-		// An unknowable horizontal extent leaves that axis unclamped.
-		const maxLeft = extent.width === null
-			? offsets.left
-			: Math.max(0, extent.width - Math.round(port.width));
+		const maxLeft = Math.max(0, extent.width - Math.round(port.width));
 		const maxTop = Math.max(0, extent.height - Math.round(port.height));
 		if (offsets.left <= maxLeft && offsets.top <= maxTop) {
 			continue;

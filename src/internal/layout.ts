@@ -1505,10 +1505,9 @@ interface Extent {
 	overflowRight: number;
 	overflowBottom: number;
 	// For a box that clips, where its content reaches from its own origin:
-	// what it scrolls through. The right edge is null when a line inside
-	// took the width it was offered and the true one is unknowable, and
-	// the whole is null when the box's own lines are not broken yet.
-	scroll: {right: number | null; bottom: number} | null;
+	// what it scrolls through. Null when the box's own lines are not broken
+	// yet.
+	scroll: {right: number; bottom: number} | null;
 	// How far relative positioning moves what is on the box's own lines, to
 	// tell when it changes. Empty when nothing on them is positioned so.
 	shifts: string;
@@ -1725,12 +1724,12 @@ function computePaintExtents(
 		}
 	}
 	const clips = node.style.clipsOverflow;
-	let scrollRight: number | null = 0;
+	let scrollRight = 0;
 	let scrollBottom: number | null = 0;
 	if (clips && node.measure !== null) {
 		const own = getMeasuredLines(layout, node);
 		if (own === undefined) {
-			scrollRight = scrollBottom = null;
+			scrollBottom = null;
 		} else {
 			scrollRight =
 				node.style.border.left + node.result.padding.left + own.maxLineWidth;
@@ -1758,16 +1757,10 @@ function computePaintExtents(
 		previousTop = childExtent.top;
 		previousBottom = childExtent.bottom;
 		if (clips && scrollBottom !== null && child.style.displayType !== "none") {
-			if (scrollRight !== null) {
-				scrollRight =
-					child.measure !== null &&
-						getMeasuredLines(layout, child) === undefined
-						? null
-						: Math.max(
-							scrollRight,
-							child.snappedLeft + childExtent.overflowRight,
-						);
-			}
+			scrollRight = Math.max(
+				scrollRight,
+				child.snappedLeft + childExtent.overflowRight,
+			);
 			scrollBottom = Math.max(
 				scrollBottom,
 				child.snappedTop + childExtent.overflowBottom,
@@ -2908,21 +2901,25 @@ function dropLayoutNode(layout: Layout, node: Node): void {
 	untrackNode(layout, node);
 }
 
-// Whether the node is still the KIND of box the element generates:
-// measured (a run, a replaced box or a math root) vs boxes of its own,
-// and hidden vs not. Neither is fixable by re-measuring. A block image
-// that loads after showing its alt text goes from boxes of its own to
-// replaced.
+// Whether the node is still the kind of box the element generates: lines of
+// its own, a replaced box, a math root, boxes of its own, or hidden. Measuring
+// again fixes none of them. An image that loads after showing its alt text
+// becomes replaced, and one whose alt text goes does too.
 function isBoxKindMatch(element: Element, layoutNode: LayoutNode): boolean {
 	const hidden = getLayoutDisplay(element) === "none";
-	const measured =
-		!hidden && (
-			isReplacedBox(element) || isMathRoot(element) || isMeasuredAsRun(element)
-		);
-	if (measured !== (layoutNode.measureSubject !== null)) {
-		return false;
+	const subject = layoutNode.measureSubject as MeasureSubject | null;
+	let kind: MeasureSubject["kind"] | null = null;
+	if (!hidden && isReplacedBox(element)) {
+		kind = "replaced";
+	} else if (!hidden && isMathRoot(element)) {
+		kind = "math";
+	} else if (!hidden && isMeasuredAsRun(element)) {
+		kind = "run";
 	}
-	return hidden === (layoutNode.style.displayType === "none");
+	return (
+		kind === (subject?.kind ?? null) &&
+		hidden === (layoutNode.style.displayType === "none")
+	);
 }
 
 function dropAnonymousBox(layout: Layout, box: Box): void {
@@ -6980,7 +6977,7 @@ function getStickyShift(
 		? layout.getScrollExtent(owner as Element)
 		: null;
 	if (scrolled !== null) {
-		right = scrolled.width === null ? right : left + scrolled.width;
+		right = left + scrolled.width;
 		bottom = top + scrolled.height;
 	} else {
 		left += edges?.paddingLeft || 0;
@@ -8618,13 +8615,9 @@ export class Layout {
 	}
 
 	// What scrollWidth/scrollHeight report and scroll offsets clamp
-	// against. A measured inline run's leaf takes the width it was offered,
-	// so with one present the horizontal extent is unknowable and reported
-	// null. Callers must not clamp against a result that does not exist.
-	// Null overall for a box the tree does not decompose into child boxes.
-	getScrollExtent(
-		element: Element,
-	): {width: number | null; height: number} | null {
+	// against. Null for a box the tree does not decompose into child boxes,
+	// and callers must not clamp against that.
+	getScrollExtent(element: Element): {width: number; height: number} | null {
 		if (import.meta.litest) {
 			checkLayoutCurrent(this, "getScrollExtent");
 		}
@@ -11291,6 +11284,10 @@ function setMeasure(
 	const reads = before?.reads ?? null;
 	const painted = before?.painted ?? null;
 	const {layout} = subject;
+	// An image that showed its alt text has no lines once it stops.
+	if (before?.kind === "run" && subject.kind !== "run") {
+		before.box.fragments = null;
+	}
 	node.measureSubject = subject.kind === "run"
 		? {layout, kind: subject.kind, box: subject.box, reads, painted}
 		: {layout, kind: subject.kind, element: subject.element, reads, painted};
@@ -13965,14 +13962,14 @@ function getDocumentOverflowBottom(engine: Layout): number {
 function measureScrollExtent(
 	layout: Layout,
 	element: Element,
-): {width: number | null; height: number} | null {
+): {width: number; height: number} | null {
 	const layoutNode = layout.nodeMap.get(element);
 	if (!layoutNode || layoutNode.style.displayType === "none") {
 		return null;
 	}
 	const border = layoutNode.style.border;
 	const result = layoutNode.result;
-	let right: number | null = 0;
+	let right = 0;
 	let bottom = 0;
 	const extent = layoutNode.style.clipsOverflow
 		? getStoredExtent(layoutNode)
@@ -14003,13 +14000,7 @@ function measureScrollExtent(
 			if (reach === undefined) {
 				continue;
 			}
-			if (right !== null) {
-				right =
-					child.measure !== null &&
-						getMeasuredLines(layout, child) === undefined
-						? null
-						: Math.max(right, child.snappedLeft + reach.overflowRight);
-			}
+			right = Math.max(right, child.snappedLeft + reach.overflowRight);
 			bottom = Math.max(bottom, child.snappedTop + reach.overflowBottom);
 		}
 	}
@@ -14017,11 +14008,9 @@ function measureScrollExtent(
 	const clientHeight =
 		getComputedHeight(layoutNode) - border.top - border.bottom;
 	return {
-		width: right === null
-			? null
-			: Math.round(
-				Math.max(clientWidth, right - border.left + result.padding.right),
-			),
+		width: Math.round(
+			Math.max(clientWidth, right - border.left + result.padding.right),
+		),
 		height: Math.round(
 			Math.max(clientHeight, bottom - border.top + result.padding.bottom),
 		),
