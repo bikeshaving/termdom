@@ -121,7 +121,6 @@ import {
 	getInputValueMode,
 	getInputValueNumber,
 	parseFloatingPoint,
-	parseWeekString,
 	STEP_RULES,
 	VALID_DATE,
 	VALID_DATETIME_LOCAL,
@@ -779,6 +778,15 @@ function setUserValidity(element: Element, value: boolean): void {
 	}
 	slots.userValidity = value;
 	reportControlStates(element);
+}
+
+function dispatchUserInput(control: Element): void {
+	dispatch(
+		control,
+		constructInternal(() =>
+			new Event("input", {bubbles: true, composed: true}),
+		),
+	);
 }
 
 /** Sets user validity and fires change after a user changes a control. */
@@ -1775,10 +1783,7 @@ function followHyperlink(link: Element, event: Event): void {
 	if (window === null || !link.isConnected || !targetsSelf(link, window)) {
 		return;
 	}
-	const url = parseURL(
-		getAttributeValue(link, "href")!,
-		getDocumentBaseURL(document),
-	);
+	const url = getAttributeURL(link, "href");
 	if (url === null) {
 		return;
 	}
@@ -1964,12 +1969,7 @@ function activateInput(input: HTMLInputElement, event: Event): void {
 		if (!input.isConnected) {
 			return;
 		}
-		dispatch(
-			input,
-			constructInternal(() =>
-				new Event("input", {bubbles: true, composed: true}),
-			),
-		);
+		dispatchUserInput(input);
 		dispatchUserChange(input);
 		return;
 	}
@@ -2062,9 +2062,8 @@ function dispatchVisibilityChange(document: Document): void {
 		document,
 		constructInternal(() => new Event("visibilitychange", {bubbles: true})),
 	);
-	for (const frame of document.querySelectorAll("iframe")) {
-		const inner = _(frame as unknown as HTMLIFrameElement).extra
-			.contentDocument;
+	for (const frame of getDocumentFrames(document).slice()) {
+		const inner = _(frame).extra.contentDocument;
 		if (inner !== null) {
 			dispatchVisibilityChange(inner);
 		}
@@ -2089,7 +2088,7 @@ export function setSystemFocus(
 	const chain: Array<{target: EventTarget; realm: Realm | null}> = [];
 	let level: Document | null = attached;
 	while (level !== null) {
-		const active = getInnermostActive(level);
+		const active = getFocusedElement(level);
 		const levelAttached = getAttachedDocument(level as unknown as Node);
 		if (levelAttached !== undefined) {
 			_(levelAttached).extra.cascade.handleFocusChange(
@@ -2113,29 +2112,24 @@ export function setSystemFocus(
 	const fire = (
 		{target, realm}: {target: EventTarget; realm: Realm | null},
 		type: string,
-		bubbles: boolean,
 	) =>
 		dispatchAsUserAgent(
 			target,
-			runInRealm(realm, () =>
-				constructInternal(() =>
-					new FocusEvent(type, {relatedTarget: null, bubbles, composed: true}),
-				),
-			),
+			runInRealm(realm, () => createFocusEvent(type, null)),
 		);
 	if (!focused) {
 		for (const entry of chain) {
-			fire(entry, "blur", false);
+			fire(entry, "blur");
 			if (!isWindow(entry.target)) {
-				fire(entry, "focusout", true);
+				fire(entry, "focusout");
 			}
 		}
 		return;
 	}
 	for (const entry of chain.reverse()) {
-		fire(entry, "focus", false);
+		fire(entry, "focus");
 		if (!isWindow(entry.target)) {
-			fire(entry, "focusin", true);
+			fire(entry, "focusin");
 		}
 	}
 }
@@ -3060,7 +3054,8 @@ function moveNode(node: Node, newParent: Node, child: Node | null): void {
 	) {
 		signalASlotChange(oldParent);
 	}
-	if (hasInclusiveDescendantSlot(node)) {
+	const holdsSlot = hasInclusiveDescendantSlot(node);
+	if (holdsSlot) {
 		assignSlottablesForTree(getRoot(oldParent));
 		assignSlottablesForTree(node);
 	}
@@ -3100,10 +3095,8 @@ function moveNode(node: Node, newParent: Node, child: Node | null): void {
 	const shadow = getNodeType(newParent) === ELEMENT_NODE
 		? _((newParent as Element)).shadowRoot
 		: null;
-	if (shadow !== null && _(shadow).extra.slotAssignment === "named") {
-		if (isSlottable(node)) {
-			assignASlot(node as Slottable);
-		}
+	if (shadow !== null) {
+		assignInsertedChild(shadow, node);
 	}
 	if (
 		isShadowRoot(getRoot(newParent)) &&
@@ -3112,7 +3105,9 @@ function moveNode(node: Node, newParent: Node, child: Node | null): void {
 	) {
 		signalASlotChange(newParent);
 	}
-	assignSlottablesForTree(getRoot(node));
+	if (holdsSlot && isShadowRoot(newRoot)) {
+		assignSlottablesForTree(newRoot);
+	}
 	if (newParent.isConnected) {
 		for (const descendant of shadowIncludingInclusiveDescendants(node)) {
 			if (
@@ -3224,16 +3219,7 @@ export function insertNode(
 			? (parentSlots as Slots<Element>).shadowRoot
 			: null;
 		if (shadow !== null) {
-			if (_(shadow).extra.slotAssignment === "named") {
-				if (isSlottable(inserted)) {
-					assignASlot(inserted as Slottable);
-				}
-			} else {
-				// A manually assigned node counts only while it is a child of the
-				// host, so any change to the host's children can add or remove an
-				// assignment.
-				assignSlottablesForTree(shadow);
-			}
+			assignInsertedChild(shadow, inserted);
 		}
 		if (
 			implementsInterface(parent, HTMLSlotElement) &&
@@ -3415,21 +3401,22 @@ function replaceChild(child: Node, node: Node, parent: Node): Node {
 			}
 			if (
 				elementCount === 1 &&
-				(hasOtherElementChild(parent, child) ||
+				(hasOtherChild(parent, child, ELEMENT_NODE) ||
 					hasFollowing(getObject(childSlots.next), DOCUMENT_TYPE_NODE))
 			) {
 				throw hierarchyRequestError("A document can have one element child");
 			}
 		} else if (type === ELEMENT_NODE) {
 			if (
-				hasOtherElementChild(parent, child) ||
+				hasOtherChild(parent, child, ELEMENT_NODE) ||
 				hasFollowing(getObject(childSlots.next), DOCUMENT_TYPE_NODE)
 			) {
 				throw hierarchyRequestError("A document can have one element child");
 			}
 		} else if (type === DOCUMENT_TYPE_NODE) {
 			if (
-				hasOtherDoctypeChild(parent, child) || hasPreceding(child, ELEMENT_NODE)
+				hasOtherChild(parent, child, DOCUMENT_TYPE_NODE) ||
+				hasPreceding(child, ELEMENT_NODE)
 			) {
 				throw hierarchyRequestError("A document can have one doctype child");
 			}
@@ -3464,24 +3451,12 @@ function replaceChild(child: Node, node: Node, parent: Node): Node {
 	return child;
 }
 
-function hasOtherElementChild(parent: Node, exclude: Node): boolean {
+function hasOtherChild(parent: Node, exclude: Node, type: number): boolean {
 	for (let nodeSlots = _(parent).firstChild;
 		nodeSlots !== null;
 		nodeSlots = nodeSlots.next) {
 		const node = getObject(nodeSlots);
-		if (node !== exclude && getNodeType(node) === ELEMENT_NODE) {
-			return true;
-		}
-	}
-	return false;
-}
-
-function hasOtherDoctypeChild(parent: Node, exclude: Node): boolean {
-	for (let nodeSlots = _(parent).firstChild;
-		nodeSlots !== null;
-		nodeSlots = nodeSlots.next) {
-		const node = getObject(nodeSlots);
-		if (node !== exclude && getNodeType(node) === DOCUMENT_TYPE_NODE) {
+		if (node !== exclude && getNodeType(node) === type) {
 			return true;
 		}
 	}
@@ -3998,13 +3973,9 @@ export class DOMTokenList implements globalThis.DOMTokenList {
 
 	add(...tokens: string[]): void {
 		validateTokens(tokens);
-		const current = getTokens(this).slice();
-		for (const token of tokens) {
-			if (!current.includes(token)) {
-				current.push(String(token));
-			}
-		}
-		writeTokenList(this, current);
+		writeTokenList(this, [
+			...new Set([...getTokens(this), ...tokens.map(String)]),
+		]);
 	}
 
 	remove(...tokens: string[]): void {
@@ -4088,14 +4059,8 @@ defineSteps(DOMTokenList, {
 	listMembers(): Node[] {
 		const slots = this;
 		const value = getAttributeValue(slots.element, slots.attribute);
-		const tokens = value === null ? [] : splitOnASCIIWhitespace(value);
-		const ordered: string[] = [];
-		for (const token of tokens) {
-			if (!ordered.includes(token)) {
-				ordered.push(token);
-			}
-		}
-		return ordered as unknown as Node[];
+		const tokens = value === null ? [] : [...getValueTokens(value)];
+		return tokens as unknown as Node[];
 	},
 });
 
@@ -5191,8 +5156,6 @@ export interface ElementSlots extends NodeSlots {
 	slottableName: string;
 	assignedSlot: HTMLSlotElement | null;
 	manualSlot: HTMLSlotElement | null;
-	// The last slot the node was unassigned from. Its boxes need updating when
-	// the node is removed.
 	reactionQueue: Reaction[] | null;
 	pseudoElements: Record<string, Element> | null;
 	pseudoHost: Element | null;
@@ -5504,17 +5467,7 @@ export class Element extends Node implements globalThis.Element {
 	// the document itself, so their offset is the document scroll's. On a
 	// headless document a write is stored and read back but moves nothing.
 	get scrollLeft(): number {
-		const attached = isDocumentScroller(this)
-			? getAttachedDocument(this)
-			: undefined;
-		if (attached) {
-			return pxFromCells(_(attached).extra.framebuffer.scrollCol, false, this);
-		}
-		if (getAttachedDocument(this) === undefined) {
-			return _(this).scrollOffsets?.left ?? 0;
-		}
-		settleScrollOffset(this);
-		return pxFromCells(_(this).scrollOffsets?.left ?? 0, false, this);
+		return getElementScroll(this, "left");
 	}
 
 	set scrollLeft(value: number) {
@@ -5522,17 +5475,7 @@ export class Element extends Node implements globalThis.Element {
 	}
 
 	get scrollTop(): number {
-		const attached = isDocumentScroller(this)
-			? getAttachedDocument(this)
-			: undefined;
-		if (attached) {
-			return pxFromCells(_(attached).extra.framebuffer.scrollRow, true, this);
-		}
-		if (getAttachedDocument(this) === undefined) {
-			return _(this).scrollOffsets?.top ?? 0;
-		}
-		settleScrollOffset(this);
-		return pxFromCells(_(this).scrollOffsets?.top ?? 0, true, this);
+		return getElementScroll(this, "top");
 	}
 
 	set scrollTop(value: number) {
@@ -5607,10 +5550,6 @@ export class Element extends Node implements globalThis.Element {
 		const attached = getAttachedDocument(this);
 		if (attached !== undefined) {
 			observeShadowRoot(slots.document, root);
-			// Add the root's <style> elements to the cascade, scoped to this tree.
-			// They sync when the observer registered above delivers their mutation
-			// records.
-			_(attached).extra.cascade.registerShadowRoot(root);
 			// attachShadow is not a DOM mutation, so no observer record fires
 			// for it. But on a CONNECTED host the composed tree just changed
 			// wholesale: light children stop rendering as soon as the root
@@ -6785,11 +6724,6 @@ export class HTMLElement extends Element {
 		if (definition === null) {
 			throw new TypeError("This constructor is not a custom element's");
 		}
-		if (definition.localName !== definition.name) {
-			throw new TypeError(
-				"A customized built-in element is not implemented here",
-			);
-		}
 		const stack = definition.constructionStack;
 		if (stack.length > 0) {
 			// A prototype that is not an object means the interface's own
@@ -6996,11 +6930,10 @@ export class HTMLElement extends Element {
 			node !== null && getNodeType(node) === ELEMENT_NODE;
 			node = getObject(_(node).parent)
 		) {
-			const state = (node as HTMLElement).contentEditable;
-			if (state === "true" || state === "plaintext-only") {
+			if (isEditingHost(node as Element)) {
 				return true;
 			}
-			if (state === "false") {
+			if ((node as HTMLElement).contentEditable === "false") {
 				return false;
 			}
 		}
@@ -7142,7 +7075,7 @@ export class HTMLElement extends Element {
 	// headless document paints nothing, so it only moves the state.
 	focus(options?: globalThis.FocusOptions): void {
 		runFocusingSteps(this);
-		const focused = getInnermostActive(_(this).document);
+		const focused = getFocusedElement(_(this).document);
 		if (
 			options?.preventScroll !== true &&
 			focused !== null &&
@@ -7161,7 +7094,7 @@ export class HTMLElement extends Element {
 		// If the host delegated focus into its shadow tree, blur the element that
 		// has it.
 		const shadow = slots.shadowRoot as ShadowRoot | null;
-		const innermost = getInnermostActive(document);
+		const innermost = getFocusedElement(document);
 		if (
 			shadow != null &&
 			_(shadow).extra.delegatesFocus &&
@@ -7188,26 +7121,8 @@ export class HTMLElement extends Element {
 		_(attached).extra.framebuffer.invalidate();
 		void _(attached).extra.render();
 		reportProgramFocus(this as unknown as Element, false);
-		dispatchAsUserAgent(
-			this,
-			constructInternal(() =>
-				new FocusEvent("blur", {
-					relatedTarget: null,
-					bubbles: false,
-					composed: true,
-				}),
-			),
-		);
-		dispatchAsUserAgent(
-			this,
-			constructInternal(() =>
-				new FocusEvent("focusout", {
-					relatedTarget: null,
-					bubbles: true,
-					composed: true,
-				}),
-			),
-		);
+		dispatchAsUserAgent(this, createFocusEvent("blur", null));
+		dispatchAsUserAgent(this, createFocusEvent("focusout", null));
 	}
 
 	// Adds the element to the top layer, above everything else in the document.
@@ -7312,7 +7227,7 @@ function runFocusingSteps(element: HTMLElement): void {
 	// focusable, and an element hidden in it has already lost the focus and
 	// fired blur.
 	flushStyle(element);
-	const previous = getInnermostActive(document);
+	const previous = getFocusedElement(document);
 	// When nothing is focused the active element is the body, which does not
 	// match :focus.
 	const held = _(document).extra.activeElement != null;
@@ -7357,11 +7272,11 @@ function runFocusingSteps(element: HTMLElement): void {
 		// Focusing an element in a frame also focuses the frame element in the
 		// parent document, following HTML's focus chain.
 		const owner = getFrameOwner(document);
-		if (owner !== null && getInnermostActive(_(owner).document) !== owner) {
+		if (owner !== null && getFocusedElement(_(owner).document) !== owner) {
 			runFocusingSteps(owner);
 		}
 	}
-	if (previous === element || getInnermostActive(document) !== element) {
+	if (previous === element || getFocusedElement(document) !== element) {
 		return;
 	}
 	const attached = getAttachedDocument(element);
@@ -7381,64 +7296,25 @@ function runFocusingSteps(element: HTMLElement): void {
 	// The body holds focus whenever nothing else does, so moving focus off
 	// the body fires no blur.
 	if (previous !== null && previous !== (document.body as unknown)) {
-		dispatchAsUserAgent(
-			previous,
-			constructInternal(() =>
-				new FocusEvent("blur", {
-					relatedTarget: element,
-					bubbles: false,
-					composed: true,
-				}),
-			),
-		);
-		dispatchAsUserAgent(
-			previous,
-			constructInternal(() =>
-				new FocusEvent("focusout", {
-					relatedTarget: element,
-					bubbles: true,
-					composed: true,
-				}),
-			),
-		);
+		dispatchAsUserAgent(previous, createFocusEvent("blur", element));
+		dispatchAsUserAgent(previous, createFocusEvent("focusout", element));
 	}
-	dispatchAsUserAgent(
-		element,
-		constructInternal(() =>
-			new FocusEvent("focus", {
-				relatedTarget: previous,
-				bubbles: false,
-				composed: true,
-			}),
-		),
-	);
-	dispatchAsUserAgent(
-		element,
-		constructInternal(() =>
-			new FocusEvent("focusin", {
-				relatedTarget: previous,
-				bubbles: true,
-				composed: true,
-			}),
-		),
-	);
+	dispatchAsUserAgent(element, createFocusEvent("focus", previous));
+	dispatchAsUserAgent(element, createFocusEvent("focusin", previous));
 }
 
-// Returns the focused element, through shadow roots. document.activeElement
-// is retargeted to the shadow host, so this follows each shadow root's
-// activeElement down.
-function getInnermostActive(document: Document): Element | null {
-	let current = document.activeElement as unknown as Element | null;
-	while (current !== null) {
-		const inner =
-			(_(current).shadowRoot?.activeElement ?? null) as unknown as Element |
-			null;
-		if (inner === null) {
-			break;
-		}
-		current = inner;
-	}
-	return current;
+// Only the events that say where focus moved to or from inside a tree bubble.
+function createFocusEvent(
+	type: string,
+	relatedTarget: Element | null,
+): FocusEvent {
+	return constructInternal(() =>
+		new FocusEvent(type, {
+			relatedTarget,
+			bubbles: type === "focusin" || type === "focusout",
+			composed: true,
+		}),
+	);
 }
 
 // Returns the focus delegate of a host whose shadow root delegates focus, or
@@ -7488,10 +7364,13 @@ function isFocusableArea(element: Element): boolean {
 	if (hasAttributeByName(element, "tabindex")) {
 		return true;
 	}
-	if (hasAttributeByName(element, "contenteditable")) {
-		return true;
-	}
-	return getDefaultTabIndex(element) >= 0;
+	return isEditingHost(element) || getDefaultTabIndex(element) >= 0;
+}
+
+// Whether an element's own contenteditable makes it editable.
+function isEditingHost(element: Element): boolean {
+	const state = (element as HTMLElement).contentEditable;
+	return state === "true" || state === "plaintext-only";
 }
 
 // Delivers pending mutation records and recomputes the layout, so that
@@ -7547,16 +7426,8 @@ function getDefaultTabIndex(element: Element): number {
 			return 0;
 		case "embed":
 			return isPTYEmbed(element) ? 0 : -1;
-		case "summary": {
-			const parent = getObject(elementSlots.parent);
-			return parent !== null &&
-				getNodeType(parent) === ELEMENT_NODE &&
-				_((parent as Element)).namespace === HTML_NAMESPACE &&
-				_((parent as Element)).localName === "details" &&
-				getFirstChildElement(parent, "summary") === element
-				? 0
-				: -1;
-		}
+		case "summary":
+			return isDetailsSummary(element) ? 0 : -1;
 		default:
 			return -1;
 	}
@@ -7958,14 +7829,7 @@ export function createElementInternal(
 		inRegistry,
 		namespace,
 		localName,
-		is,
 	);
-	if (definition !== null && definition.name !== definition.localName) {
-		throw domError(
-			"NotSupportedError",
-			"A customized built-in element is not implemented here",
-		);
-	}
 	if (definition !== null) {
 		if (!synchronous) {
 			const element = buildElement(
@@ -8103,7 +7967,6 @@ let formAssociatedDefined = false;
 
 interface CustomElementDefinition {
 	registry: CustomElementRegistry;
-	name: string;
 	localName: string;
 	constructor: CustomElementConstructor;
 	observedAttributes: Set<string>;
@@ -8425,7 +8288,6 @@ export class CustomElementRegistry {
 		}
 		const definition: CustomElementDefinition = {
 			registry: this,
-			name: localName,
 			localName,
 			constructor,
 			observedAttributes: new Set(observedAttributes),
@@ -8471,7 +8333,7 @@ export class CustomElementRegistry {
 	}
 
 	getName(constructor: CustomElementConstructor): string | null {
-		return findDefinition(this, constructor)?.name ?? null;
+		return findDefinition(this, constructor)?.localName ?? null;
 	}
 
 	whenDefined(name: string): Promise<CustomElementConstructor> {
@@ -8576,10 +8438,6 @@ function toCallback(
 	return value as (...args: unknown[]) => void;
 }
 
-// Returns null for a null registry. An element takes its document's registry
-// when created, or its tree's when inserted if it has none. A shadow root
-// takes its host's unless the caller gave another. A node's registry stays
-// null until a registry is assigned to it.
 function findDefinition(
 	registry: CustomElementRegistry,
 	constructor: CustomElementConstructor,
@@ -8588,24 +8446,18 @@ function findDefinition(
 	return definitions?.find((entry) => entry.registry === registry) ?? null;
 }
 
+// Returns null for a null registry. An element takes its document's registry
+// when created, or its tree's when inserted if it has none. A shadow root
+// takes its host's unless the caller gave another. A node's registry stays
+// null until a registry is assigned to it.
 function lookUpCustomElementDefinition(
 	registry: CustomElementRegistry | null,
 	namespace: string | null,
 	localName: string,
-	is: string | null,
 ): CustomElementDefinition | null {
-	if (registry === null || namespace !== HTML_NAMESPACE) {
-		return null;
-	}
-	const {definitions} = _(registry);
-	const named = definitions[localName];
-	if (named !== undefined && named.localName === localName) {
-		return named;
-	}
-	const extended = is === null ? undefined : definitions[is];
-	return extended !== undefined && extended.localName === localName
-		? extended
-		: null;
+	return registry === null || namespace !== HTML_NAMESPACE
+		? null
+		: _(registry).definitions[localName] ?? null;
 }
 
 // HTML's element constructors look the constructor up in the registry whose
@@ -8770,7 +8622,6 @@ function getUpgradeDefinition(
 		elementSlots.registry,
 		elementSlots.namespace,
 		elementSlots.localName,
-		elementSlots.isValue,
 	);
 }
 
@@ -9082,7 +8933,6 @@ function attachShadowRoot(
 			elementSlots.registry,
 			elementSlots.namespace,
 			localName,
-			elementSlots.isValue,
 		);
 		if (definition !== null && definition.disableShadow) {
 			throw domError(
@@ -9178,6 +9028,17 @@ export function getShadowRoot(
 
 export type Slottable = Element | Text;
 
+// Assigns a node that became a child of the shadow root's host.
+function assignInsertedChild(shadow: ShadowRoot, child: Node): void {
+	if (_(shadow).extra.slotAssignment === "manual") {
+		// A manually assigned node counts only while it is a child of the host,
+		// so any change to the host's children can add or remove an assignment.
+		assignSlottablesForTree(shadow);
+	} else if (isSlottable(child)) {
+		assignASlot(child as Slottable);
+	}
+}
+
 function hasInclusiveDescendantSlot(node: Node): boolean {
 	let current: Node | null = node;
 	while (current !== null) {
@@ -9210,15 +9071,8 @@ function findASlot(slottable: Slottable, open = false): HTMLSlotElement | null {
 		return null;
 	}
 	if (_(shadow).extra.slotAssignment === "manual") {
-		for (const descendant of descendants(shadow)) {
-			if (
-				implementsInterface(descendant, HTMLSlotElement) &&
-				_(descendant).extra.manualAssignment?.includes(slottable)
-			) {
-				return descendant;
-			}
-		}
-		return null;
+		const slot = _(slottable).manualSlot;
+		return slot !== null && getRoot(slot) === shadow ? slot : null;
 	}
 	const name = isElement(slottable) ? _(slottable).slottableName : "";
 	for (const descendant of descendants(shadow)) {
@@ -9380,17 +9234,11 @@ function updateSlottableName(
 	oldValue: string | null,
 	value: string | null,
 ): void {
-	if (value === oldValue) {
-		return;
-	}
-	if (value === null && oldValue === "") {
-		return;
-	}
-	if (value === "" && oldValue === null) {
+	if ((value ?? "") === (oldValue ?? "")) {
 		return;
 	}
 	const elementSlots = _(element);
-	elementSlots.slottableName = value === null || value === "" ? "" : value;
+	elementSlots.slottableName = value ?? "";
 	const assigned = elementSlots.assignedSlot;
 	if (assigned !== null) {
 		assignSlottables(assigned);
@@ -9403,16 +9251,10 @@ function updateSlotName(
 	oldValue: string | null,
 	value: string | null,
 ): void {
-	if (value === oldValue) {
+	if ((value ?? "") === (oldValue ?? "")) {
 		return;
 	}
-	if (value === null && oldValue === "") {
-		return;
-	}
-	if (value === "" && oldValue === null) {
-		return;
-	}
-	_(slot).extra.slotName = value === null || value === "" ? "" : value;
+	_(slot).extra.slotName = value ?? "";
 	assignSlottablesForTree(getRoot(slot));
 }
 
@@ -9994,19 +9836,6 @@ export class HTMLAnchorElement extends HTMLElement {
 	}
 }
 
-defineSteps(HTMLAnchorElement, {
-	hasActivationBehavior(): boolean {
-		return true;
-	},
-
-	activationBehavior(event: Event): void {
-		const link = getOwner(this);
-		if (hasAttributeByName(link, "href")) {
-			followHyperlink(link, event);
-		}
-	},
-});
-
 const HYPERLINK_PARTS = [
 	"protocol",
 	"username",
@@ -10110,18 +9939,20 @@ export class HTMLAreaElement extends HTMLElement {
 	declare username: globalThis.HTMLAreaElement["username"];
 }
 
-defineSteps(HTMLAreaElement, {
-	hasActivationBehavior(): boolean {
-		return true;
-	},
+for (const link of [HTMLAnchorElement, HTMLAreaElement]) {
+	defineSteps(link as typeof HTMLElement, {
+		hasActivationBehavior(): boolean {
+			return true;
+		},
 
-	activationBehavior(event: Event): void {
-		const link = getOwner(this);
-		if (hasAttributeByName(link, "href")) {
-			followHyperlink(link, event);
-		}
-	},
-});
+		activationBehavior(event: Event): void {
+			const link = getOwner(this);
+			if (hasAttributeByName(link, "href")) {
+				followHyperlink(link, event);
+			}
+		},
+	});
+}
 
 Object.defineProperties(HTMLAreaElement.prototype, hyperlinkMembers);
 
@@ -11043,10 +10874,6 @@ function closeDialog(
 	const document = dialogSlots.document;
 	const wasModal = isModalDialog(dialog);
 	removeAttributeByName(dialog, "open");
-	if (wasModal) {
-		getTopLayer(document).delete(dialog);
-		stateChanged(dialog, ["modal"]);
-	}
 	// Restore the previous focus if the dialog was modal or contains the focus.
 	const previous = dialogSlots.extra.previouslyFocused;
 	dialogSlots.extra.previouslyFocused = null;
@@ -11351,6 +11178,12 @@ function getProgramColors(
 	return {foreground, background};
 }
 
+// A width or height attribute in pixels. Null for a percentage, zero or none.
+function getPixelDimension(element: Element, name: string): number | null {
+	const dimension = parseDimension(getAttributeValue(element, name), true);
+	return dimension === null ? null : CSSValues.parsePixels(dimension);
+}
+
 // Returns the embed's natural size in CSS pixels, from its width and height
 // attributes. Defaults to 80 by 24 cells.
 function getProgramNaturalSize(embed: HTMLEmbedElement): {
@@ -11359,8 +11192,7 @@ function getProgramNaturalSize(embed: HTMLEmbedElement): {
 } {
 	const cell = getCellSize(embed as unknown as Node);
 	const read = (name: string, cells: number, size: number) => {
-		const value = parseFloat(getAttributeValue(embed, name) ?? "");
-		return Number.isFinite(value) && value > 0 ? value : cells * size;
+		return getPixelDimension(embed, name) ?? cells * size;
 	};
 	return {
 		width: read("width", 80, cell.width),
@@ -11779,14 +11611,7 @@ export class HTMLFormElement extends HTMLElement {
 
 	requestSubmit(submitter: HTMLElement | null = null): void {
 		if (submitter != null) {
-			if (
-				!(implementsInterface(submitter, Element)) || !isSubmitButton(submitter)
-			) {
-				throw new TypeError("That element is not a submit button");
-			}
-			if (getFormOwner(submitter) !== this) {
-				throw notFoundError("That button does not belong to this form");
-			}
+			checkSubmitter(submitter, this);
 		} else {
 			submitter = null;
 		}
@@ -12364,14 +12189,7 @@ export class FormData extends (
 			throw new TypeError("A FormData takes a form element");
 		}
 		if (submitter != null) {
-			if (
-				!(implementsInterface(submitter, Element)) || !isSubmitButton(submitter)
-			) {
-				throw new TypeError("That element is not a submit button");
-			}
-			if (getFormOwner(submitter) !== form) {
-				throw notFoundError("That button does not belong to this form");
-			}
+			checkSubmitter(submitter, form);
 		}
 		const entries = constructEntryList(form, submitter ?? null);
 		if (entries === null) {
@@ -12615,22 +12433,20 @@ function isSubmittable(element: Element): boolean {
 	return isHTMLTag(element, SUBMITTABLE_TAGS);
 }
 
+function checkSubmitter(submitter: unknown, form: HTMLFormElement): void {
+	if (!implementsInterface(submitter, Element) || !isSubmitButton(submitter)) {
+		throw new TypeError("That element is not a submit button");
+	}
+	if (getFormOwner(submitter) !== form) {
+		throw notFoundError("That button does not belong to this form");
+	}
+}
+
 // Whether the element is any kind of button. A form skips every button except
 // the submitter, including reset and plain buttons.
 function isButtonControl(element: Element): boolean {
-	if (implementsInterface(element, HTMLButtonElement)) {
-		return true;
-	}
-	if (implementsInterface(element, HTMLInputElement)) {
-		const type = element.type;
-		return (
-			type === "submit" ||
-			type === "image" ||
-			type === "reset" ||
-			type === "button"
-		);
-	}
-	return false;
+	return implementsInterface(element, HTMLButtonElement) ||
+		(implementsInterface(element, HTMLInputElement) && isButtonInput(element));
 }
 
 function hasDataListAncestor(element: Element): boolean {
@@ -13099,20 +12915,11 @@ function getDocumentFrames(document: Document): HTMLIFrameElement[] {
 		return known;
 	}
 	const frames: HTMLIFrameElement[] = [];
-	const visit = (node: Node) => {
-		const childNodes = getChildNodeArray(node);
-		for (let index = 0; index < childNodes.length; index++) {
-			const child = childNodes[index];
-			if (getNodeType(child) !== ELEMENT_NODE) {
-				continue;
-			}
-			if (implementsInterface(child, HTMLIFrameElement)) {
-				frames.push(child);
-			}
-			visit(child);
+	for (const node of descendants(document)) {
+		if (implementsInterface(node, HTMLIFrameElement)) {
+			frames.push(node);
 		}
-	};
-	visit(document);
+	}
 	extra.frames = frames;
 	return frames;
 }
@@ -13301,8 +13108,8 @@ function discardFrame(frame: HTMLIFrameElement): void {
 
 /** Discards the document of every frame in `document`, as unloading it does. */
 export function discardFrames(document: globalThis.Document | Document): void {
-	for (const frame of document.querySelectorAll("iframe")) {
-		discardFrame(frame as unknown as HTMLIFrameElement);
+	for (const frame of getDocumentFrames(document as Document).slice()) {
+		discardFrame(frame);
 	}
 }
 
@@ -13939,11 +13746,8 @@ function readImageDimension(
 			return Math.round(pxFromCells(cells, vertical, image as unknown as Node));
 		}
 	}
-	const attribute = parseInt(getAttributeValue(image, axis) ?? "", 10);
-	if (Number.isFinite(attribute) && attribute >= 0) {
-		return attribute;
-	}
-	return getDensityCorrectedSize(image)[axis];
+	return parseNonNegativeInteger(getAttributeValue(image, axis) ?? "") ??
+		getDensityCorrectedSize(image)[axis];
 }
 
 // Returns the natural size in CSS pixels, corrected for density. The image is
@@ -14025,11 +13829,9 @@ function isLazyImage(image: HTMLImageElement): boolean {
 function getExpectedSize(
 	image: HTMLImageElement,
 ): {width: number; height: number} | null {
-	const width = parseDimension(getAttributeValue(image, "width"), true);
-	const height = parseDimension(getAttributeValue(image, "height"), true);
-	return width?.endsWith("px") && height?.endsWith("px")
-		? {width: parseFloat(width), height: parseFloat(height)}
-		: null;
+	const width = getPixelDimension(image, "width");
+	const height = getPixelDimension(image, "height");
+	return width !== null && height !== null ? {width, height} : null;
 }
 
 function startLazyImage(image: HTMLImageElement): void {
@@ -14249,7 +14051,7 @@ export interface ImageLoad {
 async function loadImage(
 	extra: DocumentExtra,
 	url: string,
-	image: HTMLImageElement,
+	element: Element,
 	signal: AbortSignal,
 ): Promise<Bitmap> {
 	const images = extra.shownImages ??= new Map();
@@ -14258,7 +14060,7 @@ async function loadImage(
 		return shown;
 	}
 	const loads = extra.imageLoads ??= new Map();
-	const load = loads.get(url) ?? startImageLoad(extra, url, image);
+	const load = loads.get(url) ?? startImageLoad(extra, url, element);
 	loads.set(url, load);
 	load.waiting++;
 	const onAbort = () => {
@@ -14291,7 +14093,7 @@ async function loadImage(
 function startImageLoad(
 	extra: DocumentExtra,
 	url: string,
-	image: HTMLImageElement,
+	element: Element,
 ): ImageLoad {
 	const abort = new globalThis.AbortController();
 	const request = new Request(url, {
@@ -14306,14 +14108,14 @@ function startImageLoad(
 	const onEnded = () => abort.abort(ended.reason);
 	ended.addEventListener("abort", onEnded, {once: true});
 	const bitmap = extra
-		.load(request, {initiator: image as unknown as globalThis.Element})
+		.load(request, {initiator: element as unknown as globalThis.Element})
 		.then((response) => readImageResponse(response))
 		.then((bytes) => extra.imageDecoder.decode(
 			bytes,
 			abort.signal,
 			() => repaintAll(extra),
 			// An image out of the page is most often loaded for a canvas.
-			!isConnectedNode(image),
+			!isConnectedNode(element),
 		))
 		.finally(() => ended.removeEventListener("abort", onEnded));
 	return {bitmap, waiting: 0, abort};
@@ -14351,24 +14153,12 @@ export function getBackgroundBitmap(
 		return known;
 	}
 	bitmaps.set(url, null);
-	let request: Request;
-	try {
-		request = new Request(url, {
-			headers: {accept: IMAGE_ACCEPT},
-			signal: extra.loadSignal,
-		});
-	} catch (_err) {
-		return null;
-	}
-	setRequestDestination(request, "image");
-	extra
-		.load(request, {initiator: document.documentElement})
-		.then((response) => readImageResponse(response))
-		.then((bytes) =>
-			extra.imageDecoder.decode(bytes, extra.loadSignal, () =>
-				repaintAll(extra),
-			),
-		)
+	loadImage(
+		extra,
+		url,
+		attached.documentElement as unknown as Element,
+		extra.loadSignal,
+	)
 		.then((bitmap) => {
 			bitmaps.set(url, bitmap);
 			repaintAll(extra);
@@ -14386,6 +14176,26 @@ const SELECTABLE_INPUT_TYPES = new Set([
 	"tel",
 	"password",
 ]);
+
+// A date as the value of a date input, or "" for an invalid date.
+function formatInputDate(type: string, date: Date): string {
+	if (Number.isNaN(date.getTime())) {
+		return "";
+	}
+	const iso = date.toISOString();
+	switch (type) {
+		case "date":
+			return iso.slice(0, 10);
+		case "month":
+			return iso.slice(0, 7);
+		case "week":
+			return formatWeekString(date);
+		case "time":
+			return iso.slice(11, 19);
+		default:
+			return iso.slice(0, 19);
+	}
+}
 
 function formatWeekString(date: Date): string {
 	const thursday = new Date(date.getTime());
@@ -14599,32 +14409,34 @@ export class HTMLInputElement extends HTMLElement {
 		syncUAShadowTree(this);
 	}
 
-	// NaN when the value does not parse. Only the numeric types return a
-	// number. Assigning NaN empties the text control. Assigning a non-finite
-	// number throws the TypeError the spec requires.
+	// NaN when the value is empty or the type is not a number or a date.
+	// Assigning NaN empties the text control. Assigning a non-finite number
+	// throws the TypeError the spec requires.
 	get valueAsNumber(): number {
-		if (this.type !== "number" && this.type !== "range") {
-			return NaN;
-		}
-		return parseFloatingPoint(this.value) ?? NaN;
+		return getInputValueNumber(this.type, this.value) ?? NaN;
 	}
 
 	set valueAsNumber(value: number) {
-		if (this.type !== "number" && this.type !== "range") {
+		const type = this.type;
+		if (STEP_RULES[type] === undefined) {
 			throw domError(
 				"InvalidStateError",
 				"This input type does not hold a number",
 			);
 		}
 		const number = Number(value);
-		if (Number.isNaN(number)) {
-			this.value = "";
-			return;
-		}
-		if (!Number.isFinite(number)) {
+		if (number === Infinity || number === -Infinity) {
 			throw new TypeError("valueAsNumber must be finite");
 		}
-		this.value = String(number);
+		if (type === "number" || type === "range") {
+			this.value = Number.isNaN(number) ? "" : String(number);
+			return;
+		}
+		// A month counts from January 1970.
+		this.value = formatInputDate(
+			type,
+			new Date(type === "month" ? Date.UTC(1970, number) : number),
+		);
 	}
 
 	get checked(): boolean {
@@ -14749,33 +14561,20 @@ export class HTMLInputElement extends HTMLElement {
 	}
 
 	get valueAsDate(): Date | null {
-		const value = this.value;
-		if (value === "") {
+		const number = this.valueAsNumber;
+		if (Number.isNaN(number)) {
 			return null;
 		}
-		let date: Date;
 		switch (this.type) {
-			case "date":
-				date = new Date(`${value}T00:00:00Z`);
-				break;
 			case "month":
-				date = new Date(`${value}-01T00:00:00Z`);
-				break;
+				return new Date(Date.UTC(1970, number));
+			case "date":
+			case "week":
 			case "time":
-				date = new Date(`1970-01-01T${value}Z`);
-				break;
-			case "week": {
-				const parsed = parseWeekString(value);
-				if (parsed === null) {
-					return null;
-				}
-				date = parsed;
-				break;
-			}
+				return new Date(number);
 			default:
 				return null;
 		}
-		return Number.isNaN(date.getTime()) ? null : date;
 	}
 
 	set valueAsDate(value: Date | null) {
@@ -14791,16 +14590,7 @@ export class HTMLInputElement extends HTMLElement {
 		if (value !== null && !(value instanceof Date)) {
 			throw new TypeError("valueAsDate takes a Date or null");
 		}
-		if (value === null || Number.isNaN(value.getTime())) {
-			this.value = "";
-			return;
-		}
-		const iso = value.toISOString();
-		this.value = type === "date"
-			? iso.slice(0, 10)
-			: type === "month"
-					? iso.slice(0, 7)
-					: type === "week" ? formatWeekString(value) : iso.slice(11, 19);
+		this.value = value === null ? "" : formatInputDate(type, value);
 	}
 
 	showPicker(): void {}
@@ -15220,12 +15010,7 @@ function handleInputKeydown(
 			event.preventDefault();
 			if (next !== input.value) {
 				input.value = next;
-				dispatch(
-					input,
-					constructInternal(() =>
-						new Event("input", {bubbles: true, composed: true}),
-					),
-				);
+				dispatchUserInput(input);
 				dispatchUserChange(input);
 			}
 		}
@@ -15415,8 +15200,7 @@ function stepInput(input: HTMLInputElement, steps: number): void {
 	if (input.type !== "number" && input.type !== "range") {
 		throw domError("InvalidStateError", "This input type does not step");
 	}
-	const stepAttribute = getAttributeValue(input, "step")?.trim();
-	if (stepAttribute !== undefined && /^any$/i.test(stepAttribute)) {
+	if (getStep(input) === null) {
 		throw domError(
 			"InvalidStateError",
 			'A step of "any" names no grid to step on',
@@ -15441,11 +15225,7 @@ function getSteppedValue(
 	input: HTMLInputElement,
 	steps: number,
 ): string | null {
-	const stepAttribute = getAttributeValue(input, "step")?.trim();
-	const step = stepAttribute === undefined || /^any$/i.test(stepAttribute)
-		? 1
-		: (parseFloatingPoint(stepAttribute) ?? 1);
-	const spacing = step > 0 ? step : 1;
+	const spacing = getStep(input) ?? 1;
 	const min = parseFloatingPoint(getAttributeValue(input, "min")?.trim() ?? "");
 	const max = parseFloatingPoint(getAttributeValue(input, "max")?.trim() ?? "");
 	const inputSlots = _(input);
@@ -15469,7 +15249,7 @@ function getSteppedValue(
 		return null;
 	}
 	const places = Math.max(
-		getDecimalPlaces(stepAttribute),
+		getDecimalPlaces(getAttributeValue(input, "step")),
 		getDecimalPlaces(getAttributeValue(input, "min")),
 		getDecimalPlaces(inputSlots.uaValue),
 	);
@@ -15545,8 +15325,8 @@ function clampRangeValue(input: HTMLInputElement, value: string): number {
 	return number;
 }
 
-// A range's step, 1 unless it names another, and null for "any".
-function getRangeStep(input: HTMLInputElement): number | null {
+// The step an input names, 1 by default, and null for "any".
+function getStep(input: HTMLInputElement): number | null {
 	const attribute = getAttributeValue(input, "step")?.trim();
 	if (attribute !== undefined && /^any$/i.test(attribute)) {
 		return null;
@@ -15559,7 +15339,7 @@ function getRangeStep(input: HTMLInputElement): number | null {
 // at min, and between min and max.
 function snapRangeValue(input: HTMLInputElement, number: number): string {
 	const {min, max} = getRangeBounds(input);
-	const step = getRangeStep(input);
+	const step = getStep(input);
 	let value = Math.min(max, Math.max(min, number));
 	if (step !== null) {
 		value = min + Math.round((value - min) / step) * step;
@@ -15578,7 +15358,7 @@ function snapRangeValue(input: HTMLInputElement, number: number): string {
 // move the thumb.
 function getRangeKeyValue(input: HTMLInputElement, key: string): string | null {
 	const {min, max} = getRangeBounds(input);
-	const step = getRangeStep(input) ?? 1;
+	const step = getStep(input) ?? 1;
 	const value = parseFloatingPoint(input.value) ?? min;
 	const page = Math.max(step, (max - min) / 10);
 	switch (key) {
@@ -15668,12 +15448,7 @@ export function moveRangeThumb(
 	const next = snapRangeValue(element, min + fraction * (max - min));
 	if (next !== element.value) {
 		element.value = next;
-		dispatch(
-			element,
-			constructInternal(() =>
-				new Event("input", {bubbles: true, composed: true}),
-			),
-		);
+		dispatchUserInput(element);
 	}
 	return true;
 }
@@ -16349,15 +16124,6 @@ function setGaugeFill(
 	}
 }
 
-const METER_ATTRIBUTES = new Set([
-	"value",
-	"min",
-	"max",
-	"low",
-	"high",
-	"optimum",
-]);
-
 // Six numbers, each parsed relative to the ones around it. The element
 // renders a closed shadow tree it owns: a bar filled to where `value`
 // sits between `min` and `max`, with a level attribute
@@ -16474,18 +16240,6 @@ defineSteps(HTMLMeterElement, {
 		const part = `bar ${barLevel}`;
 		if (getAttributeValue(bar, "part") !== part) {
 			setAttributeByName(bar, "part", part);
-		}
-	},
-
-	attributeChangeSteps(
-		localName: string,
-		oldValue: string | null,
-		value: string | null,
-		namespace: string | null,
-	): void {
-		super.attributeChangeSteps(localName, oldValue, value, namespace);
-		if (namespace === null && METER_ATTRIBUTES.has(localName)) {
-			syncUAShadowTree(getOwner(this));
 		}
 	},
 });
@@ -17032,18 +16786,6 @@ defineSteps(HTMLProgressElement, {
 		}
 		const position = getOwner(this).position;
 		setGaugeFill(slots.extra.bar!, position < 0 ? null : position);
-	},
-
-	attributeChangeSteps(
-		localName: string,
-		oldValue: string | null,
-		value: string | null,
-		namespace: string | null,
-	): void {
-		super.attributeChangeSteps(localName, oldValue, value, namespace);
-		if (namespace === null && (localName === "value" || localName === "max")) {
-			syncUAShadowTree(getOwner(this));
-		}
 	},
 });
 
@@ -17717,12 +17459,7 @@ function openPicker(select: HTMLSelectElement): void {
 function commitSelectOption(select: HTMLSelectElement, index: number): void {
 	_(select).extra.pickerHighlight = null;
 	select.selectedIndex = index; // The setter reconciles (closes + label).
-	dispatch(
-		select,
-		constructInternal(() =>
-			new Event("input", {bubbles: true, composed: true}),
-		),
-	);
+	dispatchUserInput(select);
 	dispatchUserChange(select);
 }
 
@@ -24603,6 +24340,20 @@ interface ScrollRequest {
 
 type ScrollRequests = {left?: ScrollRequest; top?: ScrollRequest};
 
+function getElementScroll(element: Element, side: "left" | "top"): number {
+	const attached = getAttachedDocument(element);
+	if (attached === undefined) {
+		return _(element).scrollOffsets?.[side] ?? 0;
+	}
+	const vertical = side === "top";
+	if (isDocumentScroller(element)) {
+		const {scrollCol, scrollRow} = _(attached).extra.framebuffer;
+		return pxFromCells(vertical ? scrollRow : scrollCol, vertical, element);
+	}
+	settleScrollOffset(element);
+	return pxFromCells(_(element).scrollOffsets?.[side] ?? 0, vertical, element);
+}
+
 // Queues a scroll written by script on a connected box until the next layout,
 // so that writes between DOM changes do not each force a layout. Reads call
 // settleScrollOffset() first.
@@ -29897,6 +29648,10 @@ export function getFocusHolder(
 }
 
 /** Returns the focused element, looking inside shadow trees. */
+export function getFocusedElement(document: Document): Element | null;
+export function getFocusedElement(
+	document: globalThis.Document,
+): globalThis.Element | null;
 export function getFocusedElement(
 	document: globalThis.Document,
 ): globalThis.Element | null {
@@ -30294,11 +30049,11 @@ export function runFocusFixup(document: globalThis.Document): void {
 // because it or a flat-tree ancestor became inert or display: none.
 function dropUnfocusableFocus(document: Document): void {
 	const active = getFocusedElement(document);
-	if (active === null || active === document.body) {
+	if (active === null || active === (document.body as unknown)) {
 		return;
 	}
 	if (isHiddenFromFocus(active)) {
-		(active as globalThis.HTMLElement).blur();
+		(active as HTMLElement).blur();
 	}
 }
 
