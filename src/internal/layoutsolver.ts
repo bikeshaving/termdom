@@ -300,11 +300,10 @@ export interface Style {
 	position: Edges<CSSValues.Value>;
 	padding: Edges<CSSValues.Value>;
 	border: Edges<number>;
-	// Padding and border the node's measure counts in the size it returns,
-	// which the node holds none of. They floor the box's size on each axis,
-	// as its own padding and border would, and take no space inside it.
-	measuredEdgesRow: number;
-	measuredEdgesColumn: number;
+	// The width a box has wherever it is given none, as a form control does,
+	// or NaN, and the rows its content takes at least.
+	ownWidth: number;
+	contentRows: number;
 	// The row equal padding above and below loses to rounding, which a box
 	// taller than one row inside gets back.
 	paddingRemainder: number;
@@ -1580,8 +1579,8 @@ const RARE_STYLES: Partial<Style> = {
 	colSpan: 1,
 	rowSpan: 1,
 	order: 0,
-	measuredEdgesRow: 0,
-	measuredEdgesColumn: 0,
+	ownWidth: NaN,
+	contentRows: 0,
 	paddingRemainder: 0,
 	aspectRatio: NaN,
 	alignSelf: "auto",
@@ -1617,8 +1616,8 @@ function isSameStyle(a: Style, b: Style): boolean {
 		a.margin === b.margin &&
 		a.padding === b.padding &&
 		a.border === b.border &&
-		a.measuredEdgesRow === b.measuredEdgesRow &&
-		a.measuredEdgesColumn === b.measuredEdgesColumn &&
+		isSameNumber(a.ownWidth, b.ownWidth) &&
+		a.contentRows === b.contentRows &&
 		a.paddingRemainder === b.paddingRemainder &&
 		a.position === b.position &&
 		a.gap === b.gap &&
@@ -1904,12 +1903,9 @@ function boundAxis(
 	axisSize: number,
 	ownerWidth: number,
 ): number {
-	const measuredEdges = isRow(axis)
-		? node.style.measuredEdgesRow
-		: node.style.measuredEdgesColumn;
 	return Math.max(
 		boundAxisWithinMinMax(node, axis, value, axisSize),
-		getAxisPaddingAndBorder(node, axis, ownerWidth) + measuredEdges,
+		getAxisPaddingAndBorder(node, axis, ownerWidth),
 	);
 }
 
@@ -2107,7 +2103,7 @@ function layoutMeasuredContent(
 		: measured.width + paddingBorderRow;
 	const height = heightSpace === "definite"
 		? availableHeight - marginColumn
-		: withPaddingRemainder(node, measured.height) + paddingBorderColumn;
+		: getContentRows(node, measured.height) + paddingBorderColumn;
 
 	// Not clamped to an `shrink-to-fit` request. An unbreakable word overflows,
 	// and a box claiming less than it occupies made min-content zero and let
@@ -2115,8 +2111,10 @@ function layoutMeasuredContent(
 	setMeasuredSize(node, width, height, ownerWidth, ownerHeight);
 }
 
-// One line keeps equal rows around it, as a button's label does.
-function withPaddingRemainder(node: LayoutNode, contentHeight: number): number {
+// The rows a box gives its content: no fewer than it asks for. One line keeps
+// equal rows around it, as a button's label does.
+function getContentRows(node: LayoutNode, contentHeight: number): number {
+	contentHeight = Math.max(contentHeight, node.style.contentRows);
 	return Math.round(contentHeight) > 1
 		? contentHeight + node.style.paddingRemainder
 		: contentHeight;
@@ -2767,7 +2765,7 @@ function layoutFlexbox(
 			: boundAxis(
 				node,
 				mainAxis,
-				withPaddingRemainder(node, maxMainDim) + paddingBorderMain,
+				getContentRows(node, maxMainDim) + paddingBorderMain,
 				ownerHeight,
 				ownerWidth,
 			);
@@ -2781,7 +2779,7 @@ function layoutFlexbox(
 		: boundAxis(
 			node,
 			cross,
-			(crossIsRow ? totalCrossDim : withPaddingRemainder(node, totalCrossDim)) +
+			(crossIsRow ? totalCrossDim : getContentRows(node, totalCrossDim)) +
 				paddingBorderCross,
 			crossIsRow ? ownerWidth : ownerHeight,
 			ownerWidth,
@@ -7242,7 +7240,7 @@ function layoutGrid(
 		: boundAxis(
 			node,
 			"column",
-			withPaddingRemainder(node, rowsTotal) + paddingBorderColumn,
+			getContentRows(node, rowsTotal) + paddingBorderColumn,
 			ownerHeight,
 			ownerWidth,
 		);
@@ -7916,6 +7914,7 @@ function readCollapseBottom(child: LayoutNode, into: MarginSet): void {
 function isShrinkToFitWidth(node: LayoutNode): boolean {
 	return (
 		node.style.displayType === "table" ||
+		!Number.isNaN(node.style.ownWidth) ||
 		isStrayTablePart(node) ||
 		node.style.widthSizing !== "none"
 	);
@@ -8707,8 +8706,7 @@ function layoutBlock(
 
 	const height = heightSpace === "definite"
 		? availableHeight - marginColumn
-		: withPaddingRemainder(node, Math.max(0, contentHeight)) +
-			paddingBorderColumn;
+		: getContentRows(node, Math.max(0, contentHeight)) + paddingBorderColumn;
 
 	setMeasuredSize(node, borderBoxWidth, height, ownerWidth, ownerHeight);
 
@@ -8927,6 +8925,11 @@ function layoutNode(
 		above = above.parent
 	) {
 		above.childrenPlaced = false;
+	}
+	if (widthSpace !== "definite" && !Number.isNaN(node.style.ownWidth)) {
+		availableWidth =
+			node.style.ownWidth + getAxisMargin(node, "row", ownerWidth);
+		widthSpace = "definite";
 	}
 	// css-sizing-4 §5: the open axis follows a settled (`definite`) one
 	// through the ratio. With both settled the ratio yields. Margins come

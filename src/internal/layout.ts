@@ -582,13 +582,10 @@ function readMeasuredAsRun(element: Element): boolean {
 	if (!isInlineDisplay(display)) {
 		return false;
 	}
-	if (isAtomicInline(display)) {
-		return true;
-	}
 	if (isInlineLevel(element)) {
 		return true;
 	}
-	return !hasBlockLevelBox(element);
+	return !isAtomicInline(display) && !hasBlockLevelBox(element);
 }
 
 // An inline holding block-level content is broken apart (CSS2 §9.2.1.1).
@@ -958,20 +955,6 @@ function parseFlexWrap(value: string): Wrap {
 
 const EDGES = ["top", "right", "bottom", "left"] as const;
 
-// A flex or grid item declared inline-block, inline-flex, inline-grid or
-// inline-table is measured as a run, and the run's measure returns its
-// border-box size. Its layout node must not add padding and border again,
-// so the node holds none, though the box has them.
-function getMaskedEdges(element: Element): readonly Edge[] {
-	return isAtomicInline(getLayoutDisplay(element)) &&
-		hasItemParent(element) &&
-		!isOutOfFlow(element) &&
-		!isReplacedBox(element) &&
-		!isMathRoot(element)
-		? EDGES
-		: [];
-}
-
 const GRID_PLACEMENTS = [
 	["gridRowStart", "grid-row-start"],
 	["gridRowEnd", "grid-row-end"],
@@ -1013,6 +996,44 @@ function applyLegacyAlignment(
 // Left unset, never pinned to 0. min-width auto is a flex item's
 // content-based minimum, and 0 lets it shrink under its own text. A length
 // in content-box sizing gets the box's edges, as width and height do.
+// The size a form control has of its own: the columns and rows a textarea's
+// attributes ask for, which its text can grow past, and the width a text
+// input or a select has where a percentage has nothing to be of.
+function applyControlSize(style: Style, element: Element): void {
+	const name = getHTMLLocalName(element);
+	if (name !== "textarea" && name !== "input" && name !== "select") {
+		return;
+	}
+	let width: ReturnType<typeof toCellLength> = null;
+	if (name === "textarea") {
+		width = getTextareaSize(element, "cols", 20);
+		style.contentRows = getTextareaSize(element, "rows", 2);
+	} else {
+		// The parts of an empty one have no text to take a row.
+		style.contentRows = 1;
+		if (style.width.unit === "percent") {
+			const own = getElementDefaults(element)?.width;
+			width = own === undefined
+				? null
+				: toCellLength(CSSValues.parseUnitValue(own), false, element);
+		}
+	}
+	if (typeof width === "number") {
+		style.ownWidth = width + getEdgeSpace(getBoxModel(element), false);
+	}
+}
+
+function getTextareaSize(
+	element: Element,
+	attribute: "cols" | "rows",
+	initial: number,
+): number {
+	const size = parseInt(getAttributeValue(element, attribute) ?? "", 10);
+	return Number.isFinite(size) && size > 0
+		? Math.min(size, MAX_TEXTAREA_SIZE)
+		: initial;
+}
+
 function applyMinMax(style: Style, element: Element): void {
 	style.minWidth = readMinMax(element, "min-width", false);
 	style.minHeight = readMinMax(element, "min-height", true);
@@ -1948,6 +1969,7 @@ function getLayoutStyle(
 		getStyleReadLog() === null &&
 		KEPT_DISPLAYS.has(display) &&
 		!isReplacedBox(element) &&
+		getHTMLLocalName(element) !== "textarea" &&
 		getFloatType(element) === "none"
 			? getSharedValues(element)
 			: null;
@@ -2189,9 +2211,8 @@ function applyDisplayType(
 		applyFlexContainer(style, element);
 	} else if (display === "table" || display === "inline-table") {
 		applyTableContainer(style, element);
-		// An inline-table's own node is its run's. The table is its context
-		// root.
-		if (display === "inline-table" && !floated) {
+		// On a line, the table is its context root.
+		if (display === "inline-table" && !isBlockified(element)) {
 			style.displayType = "block";
 		}
 	} else if (
@@ -2304,22 +2325,9 @@ function styleLayoutNodeProperties(
 	}
 
 	if (!inlineBox) {
+		applyControlSize(style, element);
 		applyBoxEdges(style, element);
 		applyLegacyAlignment(style, element, display, inItem);
-	}
-
-	const masked = getMaskedEdges(element);
-	for (const edge of masked) {
-		style.padding[edge] = toValue(0);
-		style.border[edge] = 0;
-		if (edge === "top" || edge === "bottom") {
-			style.paddingRemainder = 0;
-		}
-	}
-	if (masked.length > 0) {
-		const box = getBoxModel(element);
-		style.measuredEdgesRow = getEdgeSpace(box, false);
-		style.measuredEdgesColumn = getEdgeSpace(box, true);
 	}
 
 	// Item properties are consulted only inside a flex or grid container,
@@ -3257,7 +3265,10 @@ function getRunContainerFromParent(
 		}
 		const display = getLayoutDisplay(current);
 		if (isAtomicInline(display)) {
-			if (layout.boxes.get(current)?.independentFormattingContext) {
+			if (
+				hasItemParent(current) ||
+				layout.boxes.get(current)?.independentFormattingContext
+			) {
 				return current;
 			}
 			continue;
@@ -4909,10 +4920,7 @@ function measureAtomicInline(
 
 	noteLineOverlap(layout, element);
 	const boxModel = {...getBoxModel(element)};
-	// A flex or grid item's margins are its layout node's, around the run.
-	const {marginLeft, marginRight} = getMaskedEdges(element).length > 0
-		? {marginLeft: 0, marginRight: 0}
-		: getLineMargins(element);
+	const {marginLeft, marginRight} = getLineMargins(element);
 	const inItem = hasItemParent(element);
 	const percentBase = getHeightPercentBase(element);
 	const usedHeight = toRows(getUsedBlockSize(element, "height"), percentBase);
@@ -8573,8 +8581,7 @@ export class Layout {
 		let top: number;
 		let right: number;
 		let bottom: number;
-		// Edges its measure counts in its size are not on its node.
-		if (node !== undefined && getMaskedEdges(element).length === 0) {
+		if (node !== undefined) {
 			const {border} = node.style;
 			const {result} = node;
 			left = border.left + result.padding.left;
@@ -12067,6 +12074,7 @@ function invalidateForRecord(
 		// styleInvalidated, and it does so for every attribute change. Only
 		// an attribute layout reads for itself dirties anything here.
 		if (record.attributeName === "rows" || record.attributeName === "cols") {
+			layout.restyled.add(target as Element);
 			invalidateBoxDerivation(layout, target);
 			invalidateChildDerivation(layout, target as Element);
 		}
@@ -12780,7 +12788,7 @@ function getUnsnappedContentSize(
 	element: Element,
 ): {width: number; height: number} | null {
 	const node = layout.nodeMap.get(element);
-	if (node === undefined || getMaskedEdges(element).length > 0) {
+	if (node === undefined) {
 		return layout.contentRect(element);
 	}
 	const {border} = node.style;

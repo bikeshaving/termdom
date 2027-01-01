@@ -597,3 +597,38 @@ test("a flex item field in a centered flex container has its cursor after its te
 	expect([buffer.cursorX, buffer.cursorY]).toEqual([4, 0]);
 	dom.dispose();
 });
+
+test("cols and rows size a textarea wherever its box is", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({rows: 20, cols: 60}).transport,
+		cellSize: {width: 8, height: 16},
+	});
+	const {document} = dom;
+	const textarea = document.createElement("textarea");
+	textarea.style.cssText = "border:0;padding:0";
+	const parent = document.createElement("div");
+	parent.append(textarea);
+	document.body.append(parent);
+	for (
+		const [container, style] of [
+			["", ""],
+			["", "float:left"],
+			["", "position:absolute"],
+			["display:flex", ""],
+			["display:grid;justify-items:start", ""],
+		]
+	) {
+		parent.style.cssText = container;
+		textarea.style.cssText = `border:0;padding:0;${style}`;
+		textarea.cols = 7;
+		textarea.rows = 3;
+		await nextFrame(dom);
+		expect([textarea.offsetWidth, textarea.offsetHeight]).toEqual([56, 48]);
+
+		textarea.removeAttribute("cols");
+		textarea.rows = 5;
+		await nextFrame(dom);
+		expect([textarea.offsetWidth, textarea.offsetHeight]).toEqual([160, 80]);
+	}
+	dom.dispose();
+});

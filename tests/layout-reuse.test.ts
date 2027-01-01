@@ -44,7 +44,7 @@ test("shrink-to-fit text takes the same width wherever its box was before", asyn
 		"<button id=\"t\">word xx axx longer 日本</button></div></div>",
 		"display:inline-flex",
 	);
-	expect(moved).toEqual(["button 23,0 16x2"]);
+	expect(moved).toEqual([]);
 });
 
 test("margins that escape a box come with the size it was measured at", async () => {
