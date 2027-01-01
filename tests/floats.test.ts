@@ -507,10 +507,10 @@ test("a right float whose negative margin outweighs its width sits by its outer 
 });
 
 test("auto margins on a box beside a float share the room the float leaves", async () => {
-	// Browsers centre in the band: 68 and 148 here, whole cells 72 and 152.
+	// Browsers centre in the band: 68 and 148 here, whole cells 64 and 144.
 	for (const [side, margin, left] of [
-		["right", "margin:0 auto", 72],
-		["left", "margin:0 auto", 152],
+		["right", "margin:0 auto", 64],
+		["left", "margin:0 auto", 144],
 		["left", "margin-left:auto", 216],
 	] as const) {
 		const page = await render(

@@ -181,11 +181,11 @@ function resolveMargin(value: CSSValues.Value, ownerWidth: number): number {
 	return !Number.isNaN(resolved) ? resolved : 0;
 }
 
-function isRow(axis: FlexDirection): boolean {
+export function isRow(axis: FlexDirection): boolean {
 	return axis === "row" || axis === "row-reverse";
 }
 
-function isReverse(axis: FlexDirection): boolean {
+export function isReverse(axis: FlexDirection): boolean {
 	return (axis === "row-reverse" || axis === "column-reverse");
 }
 
@@ -613,8 +613,8 @@ function getSpaceCode(space: AvailableSpace): number {
 		: space === "definite" ? DEFINITE : SHRINK_TO_FIT;
 }
 
-// Undefined constraints are NaN, and NaN !== NaN.
-function isSameConstraint(a: number, b: number): boolean {
+// What is undefined is NaN, and NaN !== NaN.
+function isSameNumber(a: number, b: number): boolean {
 	return a === b || (Number.isNaN(a) && Number.isNaN(b));
 }
 
@@ -632,11 +632,11 @@ function isMatchingConstraints(
 	return (
 		cache[at + WIDTH_SPACE] === widthSpace &&
 		cache[at + HEIGHT_SPACE] === heightSpace &&
-		isSameConstraint(cache[at + AVAILABLE_WIDTH], availableWidth) &&
-		isSameConstraint(cache[at + AVAILABLE_HEIGHT], availableHeight) &&
+		isSameNumber(cache[at + AVAILABLE_WIDTH], availableWidth) &&
+		isSameNumber(cache[at + AVAILABLE_HEIGHT], availableHeight) &&
 		(ownerFree ||
-			(isSameConstraint(cache[at + OWNER_WIDTH], ownerWidth) &&
-				isSameConstraint(cache[at + OWNER_HEIGHT], ownerHeight)))
+			(isSameNumber(cache[at + OWNER_WIDTH], ownerWidth) &&
+				isSameNumber(cache[at + OWNER_HEIGHT], ownerHeight)))
 	);
 }
 
@@ -754,7 +754,7 @@ function isCachedSizeValid(
 	mode: number,
 	available: number,
 ): boolean {
-	if (cachedSpace === mode && isSameConstraint(cachedAvailable, available)) {
+	if (cachedSpace === mode && isSameNumber(cachedAvailable, available)) {
 		return true;
 	}
 	// A size measured under a narrower request than it came out at broke its
@@ -777,11 +777,6 @@ function isCachedSizeValid(
 	return false;
 }
 
-// Text breaks into the same lines at any width between the widest line
-// it broke into and the bound it broke against, since each line ended at
-// a word that did not fit the bound. So a measured box's size under such
-// a bound, or with none, gives its height at a definite width in that
-// range, and the definite width is its own.
 // A box whose cached width is the width its text broke to. A replaced box
 // scales with the width it is given, and a max-width can cut the cached
 // width below the width the text broke at.
@@ -791,6 +786,11 @@ function isTextBrokenAtItsWidth(node: LayoutNode): boolean {
 		node.style.maxWidth.unit === "undefined";
 }
 
+// Text breaks into the same lines at any width between the widest line
+// it broke into and the bound it broke against, since each line ended at
+// a word that did not fit the bound. So a measured box's size under such
+// a bound, or with none, gives its height at a definite width in that
+// range, and the definite width is its own.
 function isSameBreakWidth(
 	cachedSpace: number,
 	cachedAvailable: number,
@@ -878,7 +878,7 @@ function measureCellWidth(
 	minContent: boolean,
 	ownerWidth: number,
 	ownerHeight: number,
-): void {
+): number {
 	const outer = widthOnly;
 	const skippedAbove = heightSkipped;
 	widthOnly = true;
@@ -893,6 +893,7 @@ function measureCellWidth(
 			ownerHeight,
 			false,
 		);
+		return cell.result.width;
 	} finally {
 		widthOnly = outer;
 		heightSkipped = skippedAbove;
@@ -1308,15 +1309,6 @@ export function insertChild(
 	invalidateAncestors(layoutNode);
 }
 
-// Searches from the tail. Callers mostly ask about the child they just
-// appended.
-export function getChildIndex(
-	layoutNode: LayoutNode,
-	child: LayoutNode,
-): number {
-	return layoutNode.children.lastIndexOf(child);
-}
-
 export function getComputedGridTracks(
 	layoutNode: LayoutNode,
 	rows: boolean,
@@ -1608,10 +1600,6 @@ shareStyleEdges(DEFAULT_STYLE);
 DEFAULT_STYLE.percent = false;
 Object.freeze(DEFAULT_STYLE);
 
-function isSameNumber(a: number, b: number): boolean {
-	return a === b || (Number.isNaN(a) && Number.isNaN(b));
-}
-
 function isSameStyle(a: Style, b: Style): boolean {
 	return (
 		a.displayType === b.displayType &&
@@ -1760,18 +1748,10 @@ function resolveFlexBasis(
 	return isRow(mainAxis) ? node.style.width : node.style.height;
 }
 
-function getAlignSelf(parent: LayoutNode, child: LayoutNode): Align {
-	const align = child.style.alignSelf === "auto"
-		? parent.style.alignItems
-		: child.style.alignSelf;
-	// css-align-3 §4.2.
-	return align === "normal" ? "stretch" : align;
-}
-
 // Whether a flex item fills its line across. Auto margins take that space
 // instead, and a width keyword names a width of its own.
 function stretchesAcross(node: LayoutNode, child: LayoutNode): boolean {
-	if (getAlignSelf(node, child) !== "stretch") {
+	if (getSelfAlign(node.style, child.style, false) !== "stretch") {
 		return false;
 	}
 	const cross = getCrossAxis(node.style.flexDirection);
@@ -1781,11 +1761,6 @@ function stretchesAcross(node: LayoutNode, child: LayoutNode): boolean {
 		!(isRow(cross) && widthSizing !== "none");
 }
 
-// A cell grid has no font metrics, so a text run's baseline is the top
-// of its first row. A box takes its first in-flow child's baseline
-// (css-flexbox-1 §8.5), and an empty one its content edge. Not
-// flex-start: leading border and padding push the first row down, and
-// this compensates for them.
 // Where a box's first line sits below its border edge, read from its
 // styles alone, so a box only measured, and not yet placed, has one.
 function getFirstLineOffset(node: LayoutNode, ownerWidth: number): number {
@@ -1809,6 +1784,11 @@ function getFirstLineOffset(node: LayoutNode, ownerWidth: number): number {
 	return top;
 }
 
+// A cell grid has no font metrics, so a text run's baseline is the top
+// of its first row. A box takes its first in-flow child's baseline
+// (css-flexbox-1 §8.5), and an empty one its content edge. Not
+// flex-start: leading border and padding push the first row down, and
+// this compensates for them.
 function getBaselineWithinBorderBox(
 	node: LayoutNode,
 	ownerWidth: number,
@@ -1850,11 +1830,7 @@ function getEdgePaddingAndBorder(
 	edge: Edge,
 	ownerWidth: number,
 ): number {
-	const padding = resolveValue(node.style.padding[edge], ownerWidth);
-	return (
-		(!Number.isNaN(padding) ? Math.max(padding, 0) : 0) +
-		node.style.border[edge]
-	);
+	return getPadding(node, edge, ownerWidth) + node.style.border[edge];
 }
 
 function getAxisPaddingAndBorder(
@@ -2205,13 +2181,6 @@ function computeFlexBasisForChild(
 	const basis = resolveFlexBasis(child, mainAxis);
 	const resolvedBasis = resolveValue(basis, mainAxisOwnerSize);
 
-	const rowDimDefined = isStyleDimensionDefined(child, "row", ownerWidth);
-	const columnDimDefined = isStyleDimensionDefined(
-		child,
-		"column",
-		ownerHeight,
-	);
-
 	if (hasStatedBasis(child, mainAxis, mainAxisSize, mainAxisOwnerSize)) {
 		child.result.computedFlexBasis = Math.max(
 			resolvedBasis,
@@ -2220,19 +2189,16 @@ function computeFlexBasisForChild(
 		return;
 	}
 
-	const sizedByContent = child.style.basisSizing !== "none";
-	if (mainIsRow && rowDimDefined && !sizedByContent) {
+	if (
+		child.style.basisSizing === "none" &&
+		isStyleDimensionDefined(child, mainAxis, mainAxisOwnerSize)
+	) {
 		child.result.computedFlexBasis = Math.max(
-			resolveValue(child.style.width, ownerWidth),
-			getAxisPaddingAndBorder(child, "row", ownerWidth),
-		);
-		return;
-	}
-
-	if (!mainIsRow && columnDimDefined && !sizedByContent) {
-		child.result.computedFlexBasis = Math.max(
-			resolveValue(child.style.height, ownerHeight),
-			getAxisPaddingAndBorder(child, "column", ownerWidth),
+			resolveValue(
+				mainIsRow ? child.style.width : child.style.height,
+				mainAxisOwnerSize,
+			),
+			getAxisPaddingAndBorder(child, mainAxis, ownerWidth),
 		);
 		return;
 	}
@@ -2398,9 +2364,6 @@ function collectFlexLines(
 		}
 
 		lines.push(line);
-		if (line.items.length === 0) {
-			break;
-		}
 	}
 	return lines;
 }
@@ -2538,6 +2501,19 @@ function getRowContribution(
 // An automatic minimum below the item's basis, not found yet. Being negative,
 // it floors nothing.
 const UNKNOWN_MINIMUM = -1;
+
+function getInFlowChildren(node: LayoutNode): LayoutNode[] {
+	const inFlow: LayoutNode[] = [];
+	for (let index = 0; index < node.children.length; index++) {
+		const child = node.children[index];
+		if (child.style.displayType === "none") {
+			zeroLayout(child);
+		} else if (!isOutOfFlowType(child.style.positionType)) {
+			inFlow.push(child);
+		}
+	}
+	return inFlow;
+}
 
 // css-flexbox-1 §9.2-9.7.
 function layoutFlexbox(
@@ -2735,14 +2711,29 @@ function layoutFlexbox(
 			placing,
 		);
 
+		// Items on a baseline reach above it and below it (css-flexbox-1 §9.4
+		// step 8). Their baselines are read from styles, as an item only
+		// measured has none placed.
 		let lineCross = 0;
+		let above = -Infinity;
+		let below = -Infinity;
 		for (let childIndex = 0; childIndex < line.items.length; childIndex++) {
 			const child = line.items[childIndex];
 			const childCross =
 				(isRow(cross) ? child.result.width : child.result.height) +
 				getAxisMargin(child, cross, itemOwnerWidth);
 			lineCross = Math.max(lineCross, childCross);
+			if (
+				mainIsRow && getSelfAlign(node.style, child.style, false) === "baseline"
+			) {
+				const baseline =
+					resolveMargin(child.style.margin.top, itemOwnerWidth) +
+					getFirstLineOffset(child, itemOwnerWidth);
+				above = Math.max(above, baseline);
+				below = Math.max(below, childCross - baseline);
+			}
 		}
+		lineCross = Math.max(lineCross, above + below);
 		// A single line in a definite cross size is that size, even where an
 		// item overflows it (css-flexbox-1 §9.4 step 15). An `shrink-to-fit`
 		// bound treated as definite becomes the container's content size,
@@ -2758,18 +2749,11 @@ function layoutFlexbox(
 
 	totalCrossDim += crossGap * Math.max(0, lines.length - 1);
 
+	// A row with no definite width was laid out again in one above.
 	const measuredMain = mainIsRow
-		? widthSpace === "definite"
-			? Math.max(availableWidth - marginRow, paddingBorderRow)
-			: boundAxis(
-				node,
-				mainAxis,
-				maxMainDim + paddingBorderMain,
-				ownerWidth,
-				ownerWidth,
-			)
+		? availableWidth - marginRow
 		: heightSpace === "definite"
-			? Math.max(availableHeight - marginColumn, paddingBorderColumn)
+			? availableHeight - marginColumn
 			: boundAxis(
 				node,
 				mainAxis,
@@ -2782,13 +2766,8 @@ function layoutFlexbox(
 	const crossExactly = crossIsRow
 		? widthSpace === "definite"
 		: heightSpace === "definite";
-	const crossAvailable = Math.max(
-		crossIsRow ? availableWidth - marginRow : availableHeight - marginColumn,
-		paddingBorderCross,
-	);
-
 	const measuredCross = crossExactly
-		? crossAvailable
+		? crossIsRow ? availableWidth - marginRow : availableHeight - marginColumn
 		: boundAxis(
 			node,
 			cross,
@@ -2838,9 +2817,11 @@ function layoutFlexbox(
 	// A minimum or a maximum can leave its size over or under its content's,
 	// and the lines are justified within what it came to.
 	if (mainSpace !== "definite") {
-		const innerMeasured = mainIsRow
-			? measuredMain - paddingBorderMain
-			: getInnerHeight(node, measuredMain, paddingBorderColumn);
+		const innerMeasured = getInnerHeight(
+			node,
+			measuredMain,
+			paddingBorderColumn,
+		);
 		for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
 			const line = lines[lineIndex];
 			if (innerMeasured !== line.mainDim) {
@@ -3594,7 +3575,7 @@ function stretchFlexItem(
 // cell.
 function roundTiesDown(value: number): number {
 	const fraction = value - Math.floor(value);
-	return Math.abs(fraction - 0.5) < 1e-6 ? value - 1e-6 : value;
+	return value > 0 && Math.abs(fraction - 0.5) < 1e-6 ? value - 1e-6 : value;
 }
 
 function positionMainAxis(
@@ -3670,7 +3651,7 @@ function positionMainAxis(
 		);
 
 		if (placing) {
-			const at = cursor + (free > 0 ? roundTiesDown(shared) : shared);
+			const at = cursor + roundTiesDown(shared);
 			if (mainIsRow) {
 				child.result.left = at;
 			} else {
@@ -3712,43 +3693,18 @@ function positionCrossAxis(
 		? containerInnerCross - totalCrossDim
 		: 0;
 
-	let lineLeading = 0;
-	let lineBetween = 0;
-	const lineCount = lines.length;
+	const alignContent = getContentAlign(node.style.alignContent);
+	const {leading, between} = distributeSpace(
+		alignContent,
+		freeCross,
+		lines.length,
+	);
+	const stretchPerLine = alignContent === "stretch"
+		? Math.max(freeCross, 0) / lines.length
+		: 0;
 
-	switch (node.style.alignContent) {
-		case "flex-end":
-			lineLeading = freeCross;
-			break;
-		case "center":
-			lineLeading = freeCross / 2;
-			break;
-		case "space-between":
-			if (lineCount > 1) {
-				lineBetween = Math.max(freeCross, 0) / (lineCount - 1);
-			}
-			break;
-		case "space-around":
-			if (lineCount > 0) {
-				lineBetween = Math.max(freeCross, 0) / lineCount;
-				lineLeading = lineBetween / 2;
-			}
-			break;
-		case "space-evenly":
-			if (lineCount > 0) {
-				lineBetween = Math.max(freeCross, 0) / (lineCount + 1);
-				lineLeading = lineBetween;
-			}
-			break;
-	}
-
-	const stretchPerLine =
-		(node.style.alignContent === "stretch" ||
-			node.style.alignContent === "normal") && lineCount > 0 && freeCross > 0
-			? freeCross / lineCount
-			: 0;
-
-	let cursor = leadingPaddingBorderCross + lineLeading;
+	let shared = leading;
+	let cursor = leadingPaddingBorderCross;
 
 	for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
 		const line = lines[lineIndex];
@@ -3758,13 +3714,10 @@ function positionCrossAxis(
 		// Row containers only. A column's cross axis is horizontal, and
 		// baseline degenerates to flex-start.
 		let maxBaseline = 0;
-		const lineHasBaseline =
-			!crossIsRow &&
-			line.items.some((child) => getAlignSelf(node, child) === "baseline");
-		if (lineHasBaseline) {
+		if (!crossIsRow) {
 			for (let childIndex = 0; childIndex < line.items.length; childIndex++) {
 				const child = line.items[childIndex];
-				if (getAlignSelf(node, child) !== "baseline") {
+				if (getSelfAlign(node.style, child.style, false) !== "baseline") {
 					continue;
 				}
 				const childBaseline =
@@ -3776,7 +3729,7 @@ function positionCrossAxis(
 
 		for (let childIndex = 0; childIndex < line.items.length; childIndex++) {
 			const child = line.items[childIndex];
-			const align = getAlignSelf(node, child);
+			const align = getSelfAlign(node.style, child.style, false);
 			const leadingMargin = resolveMargin(
 				child.style.margin[getLeadingEdge(cross)],
 				ownerWidth,
@@ -3818,39 +3771,22 @@ function positionCrossAxis(
 			const availableCross =
 				lineCross - childCross - leadingMargin - trailingMargin;
 
-			let offset: number;
-			if (leadingAuto && trailingAuto) {
-				offset = roundTiesDown(Math.max(availableCross, 0) / 2);
-			} else if (trailingAuto) {
-				offset = 0;
-			} else if (leadingAuto) {
-				offset = Math.max(availableCross, 0);
-			} else {
-				switch (align) {
-					// A cell left over goes after the item, as on the main axis.
-					case "center":
-						offset = availableCross > 0
-							? roundTiesDown(availableCross / 2)
-							: availableCross / 2;
-						break;
-					case "flex-end":
-						offset = availableCross;
-						break;
-					case "baseline":
-						if (crossIsRow) {
-							offset = 0;
-						} else {
-							const childBaseline =
-								leadingMargin + getBaselineWithinBorderBox(child, ownerWidth);
-							offset = maxBaseline - childBaseline;
-						}
-						break;
-					default:
-						offset = 0;
-				}
-			}
+			const offset =
+				align === "baseline" &&
+				!crossIsRow &&
+				!leadingAuto &&
+				!trailingAuto
+					? maxBaseline -
+						leadingMargin -
+						getBaselineWithinBorderBox(child, ownerWidth)
+					: getAlignmentOffset(
+						getContentAlign(align),
+						availableCross,
+						leadingAuto,
+						trailingAuto,
+					);
 
-			const position = cursor + leadingMargin + offset;
+			const position = cursor + roundTiesDown(shared) + leadingMargin + offset;
 			if (crossIsRow) {
 				child.result.left = position;
 			} else {
@@ -3858,7 +3794,8 @@ function positionCrossAxis(
 			}
 		}
 
-		cursor += lineCross + lineBetween + crossGap;
+		shared += between;
+		cursor += lineCross + crossGap;
 	}
 }
 
@@ -3921,22 +3858,15 @@ export function getItemStaticPosition(
 	let across: ContentAlign;
 	let down: ContentAlign;
 	if (isGrid) {
-		const {justifyItems, alignItems} = container.style;
-		across = getContentAlign(
-			style.justifySelf === "auto" ? justifyItems : style.justifySelf,
-		);
-		down = getContentAlign(
-			style.alignSelf === "auto" ? alignItems : style.alignSelf,
-		);
+		across = getContentAlign(getSelfAlign(container.style, style, true));
+		down = getContentAlign(getSelfAlign(container.style, style, false));
 	} else {
 		let main = getContentAlign(container.style.justifyContent);
 		if (main === "space-around" || main === "space-evenly") {
 			main = "center";
 		}
-		let cross = getContentAlign(
-			style.alignSelf === "auto" ? container.style.alignItems : style.alignSelf,
-		);
-		if (flexDirection.endsWith("-reverse")) {
+		let cross = getContentAlign(getSelfAlign(container.style, style, false));
+		if (isReverse(flexDirection)) {
 			main = reverseAlign(main);
 		}
 		if (flexWrap === "wrap-reverse") {
@@ -3946,25 +3876,20 @@ export function getItemStaticPosition(
 		down = isRow(flexDirection) ? cross : main;
 	}
 	return {
-		left: border.left + padding.left + getSoleOffset(across, spareWidth),
-		top: border.top + padding.top + getSoleOffset(down, spareHeight),
+		left:
+			border.left +
+			padding.left +
+			getAlignmentOffset(across, spareWidth, false, false),
+		top:
+			border.top +
+			padding.top +
+			getAlignmentOffset(down, spareHeight, false, false),
 		across,
 	};
 }
 
 function reverseAlign(align: ContentAlign): ContentAlign {
 	return align === "center" ? "center" : align === "end" ? "start" : "end";
-}
-
-function getSoleOffset(align: ContentAlign, spare: number): number {
-	switch (align) {
-		case "center":
-			return spare > 0 ? roundTiesDown(spare / 2) : spare / 2;
-		case "end":
-			return spare;
-		default:
-			return 0;
-	}
 }
 
 // The room from where a box would have been to the edge of its containing
@@ -3987,6 +3912,40 @@ function getStaticRoom(
 		default:
 			return after;
 	}
+}
+
+// Where an absolute box's margin box starts along one axis of its containing
+// block, by its insets there, or with none, by the alignment a grid gives it.
+// Auto margins share the room between two insets (css2 §10.3.7).
+function getAbsoluteOffset(
+	start: number,
+	end: number,
+	free: number,
+	leadingAuto: boolean,
+	trailingAuto: boolean,
+	align: Align | null,
+): number {
+	if (Number.isNaN(start)) {
+		return Number.isNaN(end)
+			? align === null
+				? 0
+				: getAlignmentOffset(
+					getContentAlign(align),
+					free,
+					leadingAuto,
+					trailingAuto,
+				)
+			: free - end;
+	}
+	return Number.isNaN(end)
+		? start
+		: start +
+			getAlignmentOffset(
+				"start",
+				free - start - end,
+				leadingAuto,
+				trailingAuto,
+			);
 }
 
 // CSS 2 §10.3.7: an axis with no inset takes the static position.
@@ -4106,52 +4065,33 @@ function layoutAbsoluteChild(
 			) ?? null)
 			: null;
 
-	if (shrinkAcross) {
-		const free = blockWidth - left - right - child.result.width;
-		child.result.left = blockLeft + left + Math.max(free, 0) / 2;
-	} else if (!Number.isNaN(left)) {
-		child.result.left = blockLeft + left + marginLeft;
-	} else if (!Number.isNaN(right)) {
-		child.result.left =
-			blockLeft + blockWidth - child.result.width - right - marginRight;
-	} else if (staticPosition) {
-		child.result.left = staticPosition.left + marginLeft;
-	} else {
-		const free = blockWidth - child.result.width;
-		// A grid aligns an out-of-flow box by its own justify-self.
-		const align = gridArea ? getGridSelfAlign(node, child, true) : "flex-start";
-		if (align === "center") {
-			child.result.left = blockLeft + free / 2;
-		} else if (align === "flex-end") {
-			child.result.left = blockLeft + free;
-		} else {
-			child.result.left = blockLeft + marginLeft;
-		}
-	}
-
-	if (shrinkDown) {
-		const free = blockHeight - top - bottom - child.result.height;
-		child.result.top = blockTop + top + Math.max(free, 0) / 2;
-	} else if (!Number.isNaN(top)) {
-		child.result.top = blockTop + top + marginTop;
-	} else if (!Number.isNaN(bottom)) {
-		child.result.top =
-			blockTop + blockHeight - child.result.height - bottom - marginBottom;
-	} else if (staticPosition) {
-		child.result.top = staticPosition.top + marginTop;
-	} else {
-		const free = blockHeight - child.result.height;
-		const align = gridArea
-			? getGridSelfAlign(node, child, false)
-			: "flex-start";
-		if (align === "center") {
-			child.result.top = blockTop + free / 2;
-		} else if (align === "flex-end") {
-			child.result.top = blockTop + free;
-		} else {
-			child.result.top = blockTop + marginTop;
-		}
-	}
+	child.result.left =
+		staticPosition &&
+		Number.isNaN(left) &&
+		Number.isNaN(right)
+			? staticPosition.left + marginLeft
+			: blockLeft +
+				marginLeft +
+				getAbsoluteOffset(
+					left,
+					right,
+					blockWidth - child.result.width - marginLeft - marginRight,
+					autoLeft,
+					autoRight,
+					gridArea && getSelfAlign(node.style, child.style, true),
+				);
+	child.result.top = staticPosition && Number.isNaN(top) && Number.isNaN(bottom)
+		? staticPosition.top + marginTop
+		: blockTop +
+				marginTop +
+				getAbsoluteOffset(
+					top,
+					bottom,
+					blockHeight - child.result.height - marginTop - marginBottom,
+					autoTop,
+					autoBottom,
+					gridArea && getSelfAlign(node.style, child.style, false),
+				);
 
 	// Placed in the containing block's space, but read relative to the
 	// parent, which is rarely the containing block, so subtract the boxes
@@ -4218,8 +4158,6 @@ interface TableRow {
 	cells: LayoutNode[];
 }
 
-// Visual order: header groups first and footer groups last, wherever they
-// were written.
 // A positioned box hangs from its containing block wherever it sits in
 // the tree, and takes no cell of the table it is in.
 function getInFlowCells(row: LayoutNode): LayoutNode[] {
@@ -4228,6 +4166,8 @@ function getInFlowCells(row: LayoutNode): LayoutNode[] {
 		: row.children;
 }
 
+// Visual order: header groups first and footer groups last, wherever they
+// were written.
 function collectTableRows(table: LayoutNode): {
 	rows: TableRow[];
 	captions: LayoutNode[];
@@ -4461,16 +4401,6 @@ function buildTableGrid(rows: TableRow[]): {
 	return {cells, columnCount};
 }
 
-function getIntrinsicCellWidth(
-	cell: LayoutNode,
-	minContent: boolean,
-	ownerWidth: number,
-	ownerHeight: number,
-): number {
-	measureCellWidth(cell, minContent, ownerWidth, ownerHeight);
-	return cell.result.width;
-}
-
 function distributeAcross(
 	widths: number[],
 	from: number,
@@ -4486,30 +4416,23 @@ function distributeAcross(
 	}
 }
 
-// To the rows of auto height, or to all when every one has a height, in
-// proportion to their heights, or evenly when they have none.
-function distributeRowHeight(
-	heights: number[],
+// Adds `extra` to those of `indices` whose size is auto, or to all when every
+// one is fixed, in proportion to their sizes, or evenly when they have none.
+function distributeSurplus(
+	sizes: number[],
+	indices: number[],
 	fixed: boolean[],
 	extra: number,
 ): void {
-	const autoRows: number[] = [];
-	for (let i = 0; i < heights.length; i++) {
-		if (!fixed[i]) {
-			autoRows.push(i);
-		}
-	}
-	const receivers = autoRows.length > 0
-		? autoRows
-		: Array.from({length: heights.length}, (_, i) => i);
-
+	const auto = indices.filter((i) => !fixed[i]);
+	const receivers = auto.length > 0 ? auto : indices;
 	let weight = 0;
 	for (const i of receivers) {
-		weight += heights[i];
+		weight += sizes[i];
 	}
 	for (const i of receivers) {
-		heights[i] += weight > 0
-			? (extra * heights[i]) / weight
+		sizes[i] += weight > 0
+			? (extra * sizes[i]) / weight
 			: extra / receivers.length;
 	}
 }
@@ -4676,12 +4599,7 @@ function resolveColumnWidths(
 			const styleWidth = Number.isNaN(percent)
 				? resolveValue(node.style.width, lengthBasis)
 				: NaN;
-			const minWidth = getIntrinsicCellWidth(
-				node,
-				true,
-				ownerWidth,
-				ownerHeight,
-			);
+			const minWidth = measureCellWidth(node, true, ownerWidth, ownerHeight);
 			let maxWidth: number;
 			if (!Number.isNaN(styleWidth)) {
 				// css-tables-3 §3.9.2: a cell's width is the width it would
@@ -4692,7 +4610,7 @@ function resolveColumnWidths(
 					fixed[cell.column] = true;
 				}
 			} else {
-				maxWidth = getIntrinsicCellWidth(node, false, ownerWidth, ownerHeight);
+				maxWidth = measureCellWidth(node, false, ownerWidth, ownerHeight);
 				if (!Number.isNaN(percent)) {
 					cellPercents[index] = Math.max(cellPercents[index], percent);
 				}
@@ -4905,24 +4823,10 @@ function fitColumns(
 	if (target >= totalMax) {
 		// Before the cannot-fit case. With totalMin === totalMax that case
 		// would give the surplus to the fixed columns too.
-		const extra = target - totalMax;
-		const autoColumns = columns.filter((i) => !fixed[i]);
-		// Every column is fixed. Spread it anyway rather than come up short.
-		const receivers = autoColumns.length > 0 ? autoColumns : columns;
-
-		let weight = 0;
-		for (const i of receivers) {
-			weight += maxs[i];
-		}
-
 		for (const i of columns) {
 			widths[i] = maxs[i];
 		}
-		for (const i of receivers) {
-			widths[i] += weight > 0
-				? (extra * maxs[i]) / weight
-				: extra / receivers.length;
-		}
+		distributeSurplus(widths, columns, fixed, target - totalMax);
 	} else if (target <= totalMin) {
 		// The table overflows rather than let a word paint over the next cell.
 		for (const i of columns) {
@@ -5209,7 +5113,7 @@ function layoutTable(
 		const innerHeight = availableHeight - marginColumn - paddingBorderColumn;
 		const extra = innerHeight - captionHeight - gridHeight;
 		if (extra > 0) {
-			distributeRowHeight(rowHeights, fixedRows, extra);
+			distributeSurplus(rowHeights, [...rowHeights.keys()], fixedRows, extra);
 			gridHeight = stackRows();
 		}
 	}
@@ -6071,7 +5975,6 @@ interface TrackSizing {
 	availableSpace: number;
 	gap: number;
 	ownerSize: number;
-	ownerWidth: number;
 	ownerHeight: number;
 
 	// The row pass measures an item's height at the width its columns
@@ -6123,6 +6026,18 @@ function isStatedSize(
 		isStyleDimensionDefined(node, axis, ownerSize);
 }
 
+// The width an item's percentages are of, known once the columns are.
+function getAreaWidth(sizing: TrackSizing, item: GridItem): number {
+	return sizing.columns
+		? NaN
+		: getTrackSpan(
+			sizing.columnSizes!,
+			sizing.columnGap,
+			item.columnStart,
+			item.columnEnd,
+		);
+}
+
 function getGridItemContribution(
 	sizing: TrackSizing,
 	item: GridItem,
@@ -6133,15 +6048,7 @@ function getGridItemContribution(
 	}
 	const child = item.node;
 	const {ownerHeight} = sizing;
-	// Percentages are of the grid area, known once the columns are.
-	const ownerWidth = sizing.columns
-		? NaN
-		: getTrackSpan(
-			sizing.columnSizes!,
-			sizing.columnGap,
-			item.columnStart,
-			item.columnEnd,
-		);
+	const ownerWidth = getAreaWidth(sizing, item);
 	const marginRow = getAxisMargin(child, "row", ownerWidth);
 	// A width or height the item states is its contribution on that axis,
 	// as it is the size the item is laid out at (css-grid-2 §6.6). A
@@ -6203,7 +6110,7 @@ function getGridItemContribution(
 	sizing.measuredItem = item;
 	sizing.measuredHeight =
 		child.result.height +
-		getAxisMargin(child, "column", sizing.ownerWidth) +
+		getAxisMargin(child, "column", ownerWidth) +
 		(sizing.baselineShims?.get(child) ?? 0);
 	return sizing.measuredHeight;
 }
@@ -6212,7 +6119,7 @@ function getGridItemContribution(
 function getBaselineGroups(node: LayoutNode, items: GridItem[]): GridItem[][] {
 	const rows = new Map<number, GridItem[]>();
 	for (const item of items) {
-		if (getGridSelfAlign(node, item.node, false) !== "baseline") {
+		if (getSelfAlign(node.style, item.node.style, false) !== "baseline") {
 			continue;
 		}
 		const group = rows.get(item.rowStart);
@@ -6225,33 +6132,27 @@ function getBaselineGroups(node: LayoutNode, items: GridItem[]): GridItem[][] {
 	return [...rows.values()].filter((group) => group.length > 1);
 }
 
-// css-grid-2 §10.1, over this engine's baseline (getBaselineWithinBorderBox).
+// css-grid-2 §10.1, over this engine's baseline (getFirstLineOffset).
 function measureBaselineShims(
 	node: LayoutNode,
 	items: GridItem[],
 	columnSizes: number[],
 	columnGap: number,
-	ownerWidth: number,
-	ownerHeight: number,
 ): Map<LayoutNode, number> {
 	const shims = new Map<LayoutNode, number>();
 	for (const group of getBaselineGroups(node, items)) {
 		const baselines = new Map<GridItem, number>();
 		let furthest = 0;
 		for (const item of group) {
-			layoutNode(
-				item.node,
-				getTrackSpan(columnSizes, columnGap, item.columnStart, item.columnEnd),
-				NaN,
-				"definite",
-				"indefinite",
-				ownerWidth,
-				ownerHeight,
-				false,
+			const areaWidth = getTrackSpan(
+				columnSizes,
+				columnGap,
+				item.columnStart,
+				item.columnEnd,
 			);
 			const baseline =
-				resolveMargin(item.node.style.margin.top, ownerWidth) +
-				getBaselineWithinBorderBox(item.node, ownerWidth);
+				resolveMargin(item.node.style.margin.top, areaWidth) +
+				getFirstLineOffset(item.node, areaWidth);
 			baselines.set(item, baseline);
 			furthest = Math.max(furthest, baseline);
 		}
@@ -6262,9 +6163,6 @@ function measureBaselineShims(
 	return shims;
 }
 
-// css-grid-2 §6.6 and §12.4: an item's specified minimum size, or where
-// that is auto, its content-based minimum, which a fixed max on the one
-// track the item sits in caps.
 function spansFlexibleTrack(
 	sizing: TrackSizing,
 	start: number,
@@ -6278,6 +6176,9 @@ function spansFlexibleTrack(
 	return false;
 }
 
+// css-grid-2 §6.6 and §12.4: an item's specified minimum size, or where
+// that is auto, its content-based minimum, which a fixed max on the one
+// track the item sits in caps.
 function getMinimumContribution(
 	sizing: TrackSizing,
 	item: GridItem,
@@ -6301,12 +6202,9 @@ function getMinimumContribution(
 			? 0
 			: specified;
 	if (!Number.isNaN(minimum)) {
-		return (
-			Math.max(
-				minimum,
-				getAxisPaddingAndBorder(child, axis, sizing.ownerWidth),
-			) + getAxisMargin(child, axis, sizing.ownerWidth)
-		);
+		const areaWidth = getAreaWidth(sizing, item);
+		return Math.max(minimum, getAxisPaddingAndBorder(child, axis, areaWidth)) +
+			getAxisMargin(child, axis, areaWidth);
 	}
 	const minContent = getGridItemContribution(sizing, item, true);
 	if (end - start === 1) {
@@ -6408,7 +6306,6 @@ function distributeExtraSpace(
 	}
 }
 
-// css-grid-2 §12.5.
 // Grows the flexible tracks `affected` names among those an item spans until
 // they hold its contribution.
 function growFlexibleTracks(
@@ -6439,6 +6336,7 @@ function growFlexibleTracks(
 	}
 }
 
+// css-grid-2 §12.5.
 function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 	const {tracks, items, ownerSize} = sizing;
 
@@ -6459,9 +6357,6 @@ function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 			continue;
 		}
 		const track = tracks[start];
-		if (track.collapsed) {
-			continue;
-		}
 		if (!intrinsicMin(track) && !intrinsicMax(track)) {
 			continue;
 		}
@@ -6510,12 +6405,7 @@ function resolveIntrinsicTrackSizes(sizing: TrackSizing): void {
 		const [start, end] = getItemTrackRange(sizing, item);
 		const indices: number[] = [];
 		for (let i = start; i < end; i++) {
-			if (!tracks[i].collapsed) {
-				indices.push(i);
-			}
-		}
-		if (indices.length === 0) {
-			continue;
+			indices.push(i);
 		}
 		const gaps = sizing.gap * Math.max(0, indices.length - 1);
 		const baseSum = indices.reduce((sum, i) => sum + tracks[i].base, 0);
@@ -6745,20 +6635,12 @@ function sizeTracks(sizing: TrackSizing): void {
 			}
 			for (const item of sizing.items) {
 				const [start, end] = getItemTrackRange(sizing, item);
-				let spansFlex = false;
-				for (let i = start; i < end; i++) {
-					if (tracks[i].size.max.kind === "flex") {
-						spansFlex = true;
-					}
-				}
-				if (!spansFlex) {
+				if (!spansFlexibleTrack(sizing, start, end)) {
 					continue;
 				}
 				const indices: number[] = [];
 				for (let i = start; i < end; i++) {
-					if (!tracks[i].collapsed) {
-						indices.push(i);
-					}
+					indices.push(i);
 				}
 				const contribution = getGridItemContribution(sizing, item, false);
 				frSize = Math.max(
@@ -6851,16 +6733,10 @@ function distributeSpace(
 	}
 }
 
-// `normal` on a grid item means stretch (css-align-3 §4.2).
-function getGridSelfAlign(
-	container: LayoutNode,
-	item: LayoutNode,
-	inline: boolean,
-): Align {
-	const own = inline ? item.style.justifySelf : item.style.alignSelf;
-	const fallback = inline
-		? container.style.justifyItems
-		: container.style.alignItems;
+// `normal` on a flex or grid item means stretch (css-align-3 §4.2).
+function getSelfAlign(container: Style, item: Style, inline: boolean): Align {
+	const own = inline ? item.justifySelf : item.alignSelf;
+	const fallback = inline ? container.justifyItems : container.alignItems;
 	const value = own === "auto" ? fallback : own;
 	return value === "auto" || value === "normal" ? "stretch" : value;
 }
@@ -6877,13 +6753,15 @@ function positionTracks(
 		tracks.filter((track) => !track.collapsed).length,
 	);
 
-	let cursor = leading;
+	let shared = leading;
+	let cursor = 0;
 	for (const track of tracks) {
-		track.position = cursor;
+		track.position = cursor + roundTiesDown(shared);
 		if (track.collapsed) {
 			continue;
 		}
-		cursor += track.base + gap + between;
+		shared += between;
+		cursor += track.base + gap;
 	}
 }
 
@@ -6894,34 +6772,25 @@ function layoutGridItem(
 	areaTop: number,
 	areaWidth: number,
 	areaHeight: number,
-	placing: boolean,
 ): void {
 	// The area is the item's containing block (css-grid-2 §6.4).
-	const ownerWidth = areaWidth;
-	const ownerHeight = areaHeight;
 	const child = item.node;
-	const justify = getGridSelfAlign(node, child, true);
-	const align = getGridSelfAlign(node, child, false);
+	const justify = getSelfAlign(node.style, child.style, true);
+	const align = getSelfAlign(node.style, child.style, false);
 
 	const autoLeft = child.style.margin.left.unit === "auto";
 	const autoRight = child.style.margin.right.unit === "auto";
 	const autoTop = child.style.margin.top.unit === "auto";
 	const autoBottom = child.style.margin.bottom.unit === "auto";
 
-	const marginRow = getAxisMargin(child, "row", ownerWidth);
-	const marginColumn = getAxisMargin(child, "column", ownerWidth);
+	const marginRow = getAxisMargin(child, "row", areaWidth);
+	const marginColumn = getAxisMargin(child, "column", areaWidth);
 
 	const childWidth = {value: NaN, mode: "indefinite" as AvailableSpace};
 	const childHeight = {value: NaN, mode: "indefinite" as AvailableSpace};
 
-	if (isStyleDimensionDefined(child, "row", ownerWidth)) {
-		childWidth.value =
-			boundAxisWithinMinMax(
-				child,
-				"row",
-				resolveValue(child.style.width, ownerWidth),
-				areaWidth,
-			) + marginRow;
+	if (isStyleDimensionDefined(child, "row", areaWidth)) {
+		childWidth.value = resolveValue(child.style.width, areaWidth) + marginRow;
 		childWidth.mode = "definite";
 	} else if (
 		applyWidthKeyword(
@@ -6941,14 +6810,9 @@ function layoutGridItem(
 		childWidth.mode = "shrink-to-fit";
 	}
 
-	if (isStyleDimensionDefined(child, "column", ownerHeight)) {
+	if (isStyleDimensionDefined(child, "column", areaHeight)) {
 		childHeight.value =
-			boundAxisWithinMinMax(
-				child,
-				"column",
-				resolveValue(child.style.height, ownerHeight),
-				areaHeight,
-			) + marginColumn;
+			resolveValue(child.style.height, areaHeight) + marginColumn;
 		childHeight.mode = "definite";
 	} else if (align === "stretch" && !autoTop && !autoBottom) {
 		childHeight.value = Math.max(0, areaHeight);
@@ -6958,41 +6822,30 @@ function layoutGridItem(
 		childHeight.mode = "shrink-to-fit";
 	}
 
-	layoutWithinMax(
-		child,
-		childWidth,
-		childHeight,
-		ownerWidth,
-		ownerHeight,
-		placing,
-	);
-
-	if (!placing) {
-		return;
-	}
+	layoutWithinMax(child, childWidth, childHeight, areaWidth, areaHeight, true);
 
 	const freeX = areaWidth - child.result.width - marginRow;
 	const freeY = areaHeight - child.result.height - marginColumn;
 
 	child.result.left =
 		areaLeft +
-		getAlignmentOffset(justify, freeX, autoLeft, autoRight) +
-		resolveMargin(child.style.margin.left, ownerWidth);
+		getAlignmentOffset(getContentAlign(justify), freeX, autoLeft, autoRight) +
+		resolveMargin(child.style.margin.left, areaWidth);
 	child.result.top =
 		areaTop +
-		getAlignmentOffset(align, freeY, autoTop, autoBottom) +
-		resolveMargin(child.style.margin.top, ownerWidth);
+		getAlignmentOffset(getContentAlign(align), freeY, autoTop, autoBottom) +
+		resolveMargin(child.style.margin.top, areaWidth);
 }
 
 // Auto margins take the space before alignment does (css-align-3 §5.3).
 function getAlignmentOffset(
-	align: Align,
+	align: ContentAlign,
 	free: number,
 	leadingAuto: boolean,
 	trailingAuto: boolean,
 ): number {
 	if (leadingAuto && trailingAuto) {
-		return Math.max(free, 0) / 2;
+		return roundTiesDown(Math.max(free, 0) / 2);
 	}
 	if (leadingAuto) {
 		return Math.max(free, 0);
@@ -7002,8 +6855,8 @@ function getAlignmentOffset(
 	}
 	switch (align) {
 		case "center":
-			return free / 2;
-		case "flex-end":
+			return roundTiesDown(free / 2);
+		case "end":
 			return free;
 		default:
 			return 0;
@@ -7017,16 +6870,16 @@ function alignGridBaselines(
 	ownerWidth: number,
 ): void {
 	for (const group of getBaselineGroups(node, items)) {
-		let furthest = 0;
-		for (const item of group) {
+		let furthest = -Infinity;
+		for (const {node: child} of group) {
 			furthest = Math.max(
 				furthest,
-				getBaselineWithinBorderBox(item.node, ownerWidth),
+				child.result.top + getBaselineWithinBorderBox(child, ownerWidth),
 			);
 		}
-		for (const item of group) {
-			item.node.result.top +=
-				furthest - getBaselineWithinBorderBox(item.node, ownerWidth);
+		for (const {node: child} of group) {
+			child.result.top =
+				furthest - getBaselineWithinBorderBox(child, ownerWidth);
 		}
 	}
 }
@@ -7158,18 +7011,7 @@ function layoutGrid(
 	const definiteHeight =
 		heightSpace === "definite" && !Number.isNaN(innerHeight);
 
-	const children: LayoutNode[] = [];
-	for (const child of node.children) {
-		if (child.style.displayType === "none") {
-			zeroLayout(child);
-			continue;
-		}
-		resolveNodeMargins(child, ownerWidth);
-		if (isOutOfFlowType(child.style.positionType)) {
-			continue;
-		}
-		children.push(child);
-	}
+	const children = getInFlowChildren(node);
 	// Auto-placement runs in order-modified document order (css-grid-2 §8.5).
 	if (children.some((child) => child.style.order !== 0)) {
 		children.sort((a, b) => a.style.order - b.style.order);
@@ -7297,7 +7139,6 @@ function layoutGrid(
 			availableSpace: space,
 			gap: columnGap,
 			ownerSize: innerWidth,
-			ownerWidth,
 			ownerHeight,
 			columnSizes: null,
 			columnGap,
@@ -7344,8 +7185,6 @@ function layoutGrid(
 		items,
 		columnSizes,
 		columnGap,
-		ownerWidth,
-		ownerHeight,
 	);
 
 	const sizeRows = (space: number): GridTrack[] => {
@@ -7365,7 +7204,6 @@ function layoutGrid(
 			availableSpace: space,
 			gap: rowGap,
 			ownerSize: innerHeight,
-			ownerWidth,
 			ownerHeight,
 			columnSizes,
 			columnGap,
@@ -7457,7 +7295,6 @@ function layoutGrid(
 			contentTop + areaTop,
 			Math.max(0, areaRight - areaLeft),
 			Math.max(0, areaBottom - areaTop),
-			true,
 		);
 	}
 
@@ -7631,7 +7468,7 @@ const NO_HEIGHT_QUERY = 1e-6;
 // coordinates and whole cells (css2 §9.5). Each side lists its floats'
 // margin boxes as top, bottom and the edge facing the content, in the
 // order placed, which is also order of top (rule 5).
-export class FloatContext {
+class FloatContext {
 	left: number[];
 	right: number[];
 	// Floats placed since the root's layout began, kept or rolled back.
@@ -7767,8 +7604,6 @@ export class FloatContext {
 	room(top: number, height: number, lo: number, hi: number): boolean {
 		this.highestRead = Math.min(this.highestRead, top);
 		const bottom = top + (height > 0 ? height : NO_HEIGHT_QUERY);
-		const left = lo;
-		const right = hi;
 		let floatsLeft = -Infinity;
 		let floatsRight = Infinity;
 		let met = false;
@@ -7792,12 +7627,12 @@ export class FloatContext {
 				floatsRight = Math.min(floatsRight, rights[i + 2]);
 			}
 		}
-		this.roomLeft = Math.max(left, floatsLeft);
-		this.roomRight = Math.min(right, floatsRight);
+		this.roomLeft = Math.max(lo, floatsLeft);
+		this.roomRight = Math.min(hi, floatsRight);
 		this.floatBeside = met;
 		this.floatsLeft = floatsLeft;
 		this.floatsRight = floatsRight;
-		return floatsLeft > left || floatsRight < right;
+		return floatsLeft > lo || floatsRight < hi;
 	}
 
 	// The first row below top where a float that reaches rows
@@ -8096,13 +7931,7 @@ function layoutBlockChild(
 	const childHeight = {value: NaN, mode: "indefinite" as AvailableSpace};
 
 	if (isStyleDimensionDefined(child, "row", ownerWidth)) {
-		childWidth.value =
-			boundAxisWithinMinMax(
-				child,
-				"row",
-				resolveValue(child.style.width, ownerWidth),
-				ownerWidth,
-			) + marginRow;
+		childWidth.value = resolveValue(child.style.width, ownerWidth) + marginRow;
 		childWidth.mode = "definite";
 	} else if (
 		!Number.isNaN(child.style.aspectRatio) &&
@@ -8111,10 +7940,9 @@ function layoutBlockChild(
 	) {
 		// A transferred width beats fill. The box is as wide as its ratio
 		// says, not as wide as the container (css-sizing-4 §5).
-		const transferred =
-			resolveValue(child.style.height, ownerHeight) * child.style.aspectRatio;
 		childWidth.value =
-			boundAxisWithinMinMax(child, "row", transferred, ownerWidth) + marginRow;
+			resolveValue(child.style.height, ownerHeight) * child.style.aspectRatio +
+			marginRow;
 		childWidth.mode = "definite";
 	} else if (
 		!applyWidthKeyword(child.style.widthSizing, childWidth, contentWidth) &&
@@ -8147,17 +7975,24 @@ function hasNoLineBox(child: LayoutNode): boolean {
 	return child.measure !== null && child.result.height === 0;
 }
 
+// The room a block's auto margins put before it.
+function getAutoMarginOffset(child: LayoutNode, free: number): number {
+	const {left, right} = child.style.margin;
+	return getAlignmentOffset(
+		"start",
+		free,
+		left.unit === "auto",
+		right.unit === "auto",
+	);
+}
+
 // Where a block's border box starts in its container's content box, by
 // its margins, an auto one taking the room left.
 function getBlockLeft(child: LayoutNode, contentWidth: number): number {
 	const leading = child.result.margin.left;
 	const free =
 		contentWidth - child.result.width - leading - child.result.margin.right;
-	const leadingAuto = child.style.margin.left.unit === "auto";
-	if (!leadingAuto || free <= 0) {
-		return leading;
-	}
-	return leading + (child.style.margin.right.unit === "auto" ? free / 2 : free);
+	return leading + getAutoMarginOffset(child, free);
 }
 
 function getMarginBoxWidth(child: LayoutNode): number {
@@ -8207,8 +8042,7 @@ function getEstimatedLeft(child: LayoutNode, contentWidth: number): number {
 			resolveValue(child.style.width, contentWidth),
 			contentWidth,
 		);
-	return leading +
-		Math.max(free, 0) / (child.style.margin.right.unit === "auto" ? 2 : 1);
+	return leading + getAutoMarginOffset(child, free);
 }
 
 // Lays an in-flow child out, joining root's formatting context with its
@@ -8417,9 +8251,7 @@ function placeBesideFloats(
 		if (child.result.width <= right - left + 0.0001 && right > left) {
 			// An auto margin takes its share of the room beside the floats.
 			const free = right - left - child.result.width;
-			floatLeftOut = child.style.margin.left.unit === "auto" && free > 0
-				? left + (child.style.margin.right.unit === "auto" ? free / 2 : free)
-				: left;
+			floatLeftOut = left + getAutoMarginOffset(child, free);
 			return top;
 		}
 		const next = moves < MAX_FLOAT_MOVES
@@ -8505,6 +8337,22 @@ function layOutAmongFloats(
 	const placementsBefore = root.floats === null ? 0 : root.floats.placements;
 	let anchoredUntil = 0;
 
+	// For a box that came to rest off its estimated place, which its floats
+	// and lines were placed from.
+	const layOutAgain =
+		(child: LayoutNode, mark: FloatMark, top: number): void => {
+			root.floats!.rollback(mark);
+			layOutInFlow(
+				root,
+				child,
+				originLeft + getBlockLeft(child, contentWidth),
+				originTop + top,
+				contentWidth,
+				innerHeight,
+				placing,
+			);
+		};
+
 	for (let i = 0; i < inFlow.length; i++) {
 		const child = inFlow[i];
 		resolveNodeMargins(child, contentWidth);
@@ -8582,33 +8430,23 @@ function layOutAmongFloats(
 			// An empty box that clears floats ends below them, and the
 			// margins above it no longer meet those below (css2 §9.5.2).
 			if (clearTo > -Infinity) {
-				const clear = clearTo;
 				const hypothetical = collecting
 					? cursor
 					: cursor +
 						Math.max(adjoining.positive, childTop.positive) +
 						Math.min(adjoining.negative, childTop.negative);
-				if (clear > hypothetical) {
+				if (clearTo > hypothetical) {
 					collecting = false;
-					tops[i] = clear;
-					cursor = clear;
+					tops[i] = clearTo;
+					cursor = clearTo;
 					placedContent = true;
 					if (
 						!beside &&
 						floats !== null &&
 						(child.floatShaped || child.holdsFloats) &&
-						clear !== estimatedTop
+						clearTo !== estimatedTop
 					) {
-						floats.rollback(mark);
-						layOutInFlow(
-							root,
-							child,
-							originLeft + getBlockLeft(child, contentWidth),
-							originTop + clear,
-							contentWidth,
-							innerHeight,
-							placing,
-						);
+						layOutAgain(child, mark!, clearTo);
 					}
 					resetMarginSet(adjoining);
 					readCollapseBottom(child, adjoining);
@@ -8628,16 +8466,7 @@ function layOutAmongFloats(
 				child.holdsFloats &&
 				tops[i] !== estimatedTop
 			) {
-				floats.rollback(mark);
-				layOutInFlow(
-					root,
-					child,
-					originLeft + getBlockLeft(child, contentWidth),
-					originTop + tops[i],
-					contentWidth,
-					innerHeight,
-					placing,
-				);
+				layOutAgain(child, mark!, tops[i]);
 			}
 			continue;
 		}
@@ -8678,8 +8507,6 @@ function layOutAmongFloats(
 		collecting = false;
 		tops[i] = top;
 
-		// The box was laid out from where its margins were thought to put
-		// it, and its floats and lines placed from there.
 		if (
 			!beside &&
 			floats !== null &&
@@ -8687,16 +8514,7 @@ function layOutAmongFloats(
 			(top !== estimatedTop ||
 				getBlockLeft(child, contentWidth) !== estimatedLeft)
 		) {
-			floats.rollback(mark);
-			layOutInFlow(
-				root,
-				child,
-				originLeft + getBlockLeft(child, contentWidth),
-				originTop + top,
-				contentWidth,
-				innerHeight,
-				placing,
-			);
+			layOutAgain(child, mark!, top);
 		}
 
 		resetMarginSet(adjoining);
@@ -8743,20 +8561,7 @@ function layoutBlock(
 	const leftPaddingBorder = getEdgePaddingAndBorder(node, "left", ownerWidth);
 	const topPaddingBorder = getEdgePaddingAndBorder(node, "top", ownerWidth);
 
-	const inFlow: LayoutNode[] = [];
-	for (let childIndex = 0; childIndex < node.children.length; childIndex++) {
-		const child = node.children[childIndex];
-		if (child.style.displayType === "none") {
-			zeroLayout(child);
-			continue;
-		}
-		resolveNodeMargins(child, ownerWidth);
-		if (isOutOfFlowType(child.style.positionType)) {
-			continue;
-		}
-		inFlow.push(child);
-	}
-
+	const inFlow = getInFlowChildren(node);
 	const innerWidth = !Number.isNaN(availableWidth)
 		? Math.max(0, availableWidth - marginRow - paddingBorderRow)
 		: NaN;
@@ -9157,8 +8962,8 @@ function layoutNode(
 	}
 	// css-sizing-4 §5: the open axis follows a settled (`definite`) one
 	// through the ratio. With both settled the ratio yields. Margins come
-	// off the settled request and back onto the derived one. min/max on the
-	// derived axis still clamp in setMeasuredSize.
+	// off the settled request and back onto the derived one. The settled size
+	// is bounded first. layoutNodeImpl bounds the derived one.
 	const ratio = node.style.aspectRatio;
 	if (!Number.isNaN(ratio) && ratio > 0) {
 		const marginRow = getAxisMargin(node, "row", ownerWidth);
@@ -9168,14 +8973,28 @@ function layoutNode(
 			heightSpace !== "definite" &&
 			!Number.isNaN(availableWidth)
 		) {
-			availableHeight = (availableWidth - marginRow) / ratio + marginColumn;
+			const width = boundAxis(
+				node,
+				"row",
+				availableWidth - marginRow,
+				ownerWidth,
+				ownerWidth,
+			);
+			availableHeight = width / ratio + marginColumn;
 			heightSpace = "definite";
 		} else if (
 			heightSpace === "definite" &&
 			widthSpace !== "definite" &&
 			!Number.isNaN(availableHeight)
 		) {
-			availableWidth = (availableHeight - marginColumn) * ratio + marginRow;
+			const height = boundAxis(
+				node,
+				"column",
+				availableHeight - marginColumn,
+				ownerHeight,
+				ownerWidth,
+			);
+			availableWidth = height * ratio + marginRow;
 			widthSpace = "definite";
 		}
 	}
@@ -9221,13 +9040,13 @@ function layoutNode(
 			) {
 				if (
 					(node.ownerFree ||
-						(isSameConstraint(cache[at + OWNER_WIDTH], ownerWidth) &&
-							isSameConstraint(cache[at + OWNER_HEIGHT], ownerHeight))) &&
+						(isSameNumber(cache[at + OWNER_WIDTH], ownerWidth) &&
+							isSameNumber(cache[at + OWNER_HEIGHT], ownerHeight))) &&
 					cache[at + WIDTH] >= 0 &&
 					(cache[at + HEIGHT] >= 0 || widthOnly) &&
 					(node.widthDependent
 						? cache[at + WIDTH_SPACE] === widthCode &&
-							isSameConstraint(cache[at + AVAILABLE_WIDTH], availableWidth)
+							isSameNumber(cache[at + AVAILABLE_WIDTH], availableWidth)
 						: isCachedSizeValid(
 							cache[at + WIDTH_SPACE],
 							cache[at + AVAILABLE_WIDTH] - marginRow,
@@ -9580,6 +9399,26 @@ function layoutNodeImpl(
 		return;
 	}
 
+	// What is in the box lays out in the size its minimum and maximum leave it.
+	if (widthSpace === "definite") {
+		const margin = getAxisMargin(node, "row", ownerWidth);
+		availableWidth =
+			margin +
+			boundAxis(node, "row", availableWidth - margin, ownerWidth, ownerWidth);
+	}
+	if (heightSpace === "definite") {
+		const margin = getAxisMargin(node, "column", ownerWidth);
+		availableHeight =
+			margin +
+			boundAxis(
+				node,
+				"column",
+				availableHeight - margin,
+				ownerHeight,
+				ownerWidth,
+			);
+	}
+
 	if (node.measure) {
 		layoutMeasuredContent(
 			node,
@@ -9644,13 +9483,7 @@ function layoutNodeImpl(
 		return;
 	}
 
-	const hasInFlowChild = node.children.some(
-		(child) =>
-			child.style.displayType !== "none" &&
-			!isOutOfFlowType(child.style.positionType),
-	);
-
-	if (!hasInFlowChild && node.children.length === 0) {
+	if (node.children.length === 0) {
 		layoutEmptyContainer(
 			node,
 			availableWidth,

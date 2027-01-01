@@ -78,16 +78,16 @@ import {
 	type FlexDirection,
 	type FloatAnchor,
 	type FloatType,
-	getChildIndex,
 	getComputedGridTracks,
 	getComputedHeight,
 	getComputedWidth,
 	getDrawnColumns,
 	getItemStaticPosition,
 	getLineFloats,
-	type Gutter,
 	insertChild,
 	isContainingBlock,
+	isReverse,
+	isRow,
 	type Justify,
 	LayoutNode,
 	type LineFloats,
@@ -178,7 +178,7 @@ function hasPosition(element: Element, among: ReadonlySet<string>): boolean {
 	return among.has(getComputedValue(element, "position"));
 }
 
-export function isPositioned(element: Element): boolean {
+function isPositioned(element: Element): boolean {
 	return hasPosition(element, POSITIONED);
 }
 
@@ -455,7 +455,7 @@ export function hasItemParent(element: Element): boolean {
 
 // A box blockified where it stands, as a flex or grid item or a float is,
 // sized by its own width and laying its content out in its own box.
-export function isBlockifiedInPlace(element: Element): boolean {
+function isBlockifiedInPlace(element: Element): boolean {
 	return hasItemParent(element) || getFloatType(element) !== "none";
 }
 
@@ -473,7 +473,7 @@ function readBlockified(element: Element): boolean {
 // css2 §9.7: neither an absolutely positioned box nor a flex or grid item
 // floats (css-flexbox-1 §3), and the root and body hold the page. The
 // flow-relative sides follow the containing block's direction.
-export function getFloatType(element: Element): FloatType {
+function getFloatType(element: Element): FloatType {
 	if (!getBoxFlag(element, FLOATING)) {
 		return "none";
 	}
@@ -973,9 +973,9 @@ function applyLegacyAlignment(
 	style: Style,
 	element: Element,
 	display: Display,
-	parentIsFlex: boolean,
+	inItem: boolean,
 ): void {
-	if (parentIsFlex || isInlineDisplay(display) || isOutOfFlow(element)) {
+	if (inItem || isInlineDisplay(display) || isOutOfFlow(element)) {
 		return;
 	}
 	const parent = getBoxParentElement(element);
@@ -1022,13 +1022,7 @@ function applyMinMax(style: Style, element: Element): void {
 		getComputedValue(element, "list-style-position") !== "inside" &&
 		getComputedValue(element, "list-style-type") !== "none"
 	) {
-		const box = getBoxModel(element);
-		const line =
-			1 +
-			box.paddingTop +
-			box.paddingBottom +
-			box.borderTopWidth +
-			box.borderBottomWidth;
+		const line = 1 + getEdgeSpace(getBoxModel(element), true);
 		const min = style.minHeight;
 		if (!(min.unit === "cell" && min.value >= line)) {
 			style.minHeight = toValue(line);
@@ -1099,7 +1093,7 @@ function readMinMax(
 	);
 }
 
-const INSET_EDGES = ["left", "top", "right", "bottom"] as const;
+export const INSET_EDGES = ["left", "top", "right", "bottom"] as const;
 
 // The part of `translate` and `transform` that moves the box, which is the
 // part a grid of cells can draw. A rotation, scale or skew draws the box
@@ -1177,21 +1171,27 @@ function addTranslation(
 	}
 }
 
+function readInset(
+	element: Element,
+	edge: Edge,
+): ReturnType<typeof toCellLength> {
+	return toCellLength(
+		CSSValues.parseSignedUnitValue(getComputedValue(element, edge)),
+		edge === "top" || edge === "bottom",
+		element,
+	);
+}
+
 // `auto` is a declaration only an absolute box acts on ("wherever the
 // box would have been"). A relative or fixed box takes no offset on that
 // edge.
 function applyInsets(
 	style: Style,
 	element: Element,
-	edges: readonly Edge[],
 	autoWhenUnset: boolean,
 ): void {
-	for (const edge of edges) {
-		const value = toCellLength(
-			CSSValues.parseSignedUnitValue(getComputedValue(element, edge)),
-			edge === "top" || edge === "bottom",
-			element,
-		);
+	for (const edge of INSET_EDGES) {
+		const value = readInset(element, edge);
 		if (value !== null) {
 			style.position[edge] = toValue(value);
 		} else if (autoWhenUnset) {
@@ -1220,8 +1220,7 @@ function getCellAlignment(verticalAlign: string): Align {
 }
 
 // safe/unsafe make no difference on whole cells (the item overflows
-// either way). first/last baseline both name the one baseline a cell
-// grid has.
+// either way).
 const ALIGNMENT_CONSTANTS: Record<string, Align> = {
 	normal: "normal",
 	stretch: "stretch",
@@ -1361,12 +1360,12 @@ function applyFlexContainer(style: Style, element: Element): void {
 		getComputedValue(element, "flex-direction"),
 	);
 	style.flexWrap = parseFlexWrap(getComputedValue(element, "flex-wrap"));
-	const mainReversed = style.flexDirection.endsWith("-reverse");
+	const mainReversed = isReverse(style.flexDirection);
 	const crossReversed = style.flexWrap === "wrap-reverse";
 	let justify = getComputedValue(element, "justify-content");
 	// Left and right are not along a column, and count as start there.
 	if (
-		style.flexDirection.startsWith("column") &&
+		!isRow(style.flexDirection) &&
 		["left", "right"].includes(CSSValues.parseAlignmentKeyword(justify))
 	) {
 		justify = "start";
@@ -1455,24 +1454,22 @@ function getWidthSizingConstant(value: string): Sizing {
 // added (css-sizing-3 §5.1). These are the edges the box model resolved,
 // so a none/hidden side or a percentage edge adds nothing.
 function getContentBoxEdges(element: Element, vertical: boolean): number {
-	if (getComputedValue(element, "box-sizing") !== "content-box") {
-		return 0;
-	}
-	const box = getBoxModel(element);
-	if (vertical) {
-		return (
-			box.paddingTop +
+	return getComputedValue(element, "box-sizing") === "content-box"
+		? getEdgeSpace(getBoxModel(element), vertical)
+		: 0;
+}
+
+// The padding and border a box has along one axis.
+function getEdgeSpace(box: CSSValues.BoxModel, vertical: boolean): number {
+	return vertical
+		? box.paddingTop +
 			box.paddingBottom +
 			box.borderTopWidth +
 			box.borderBottomWidth
-		);
-	}
-	return (
-		box.paddingLeft +
-		box.paddingRight +
-		box.borderLeftWidth +
-		box.borderRightWidth
-	);
+		: box.paddingLeft +
+			box.paddingRight +
+			box.borderLeftWidth +
+			box.borderRightWidth;
 }
 
 interface Styling {
@@ -1742,14 +1739,15 @@ function computePaintExtents(
 	let scrollRight = 0;
 	let scrollBottom: number | null = 0;
 	if (clips && node.measure !== null) {
-		const own = getMeasuredLines(layout, node);
-		if (own === undefined) {
+		if (measured === undefined) {
 			scrollBottom = null;
 		} else {
 			scrollRight =
-				node.style.border.left + node.result.padding.left + own.maxLineWidth;
+				node.style.border.left +
+				node.result.padding.left +
+				measured.maxLineWidth;
 			scrollBottom =
-				node.style.border.top + node.result.padding.top + own.totalHeight;
+				node.style.border.top + node.result.padding.top + measured.totalHeight;
 		}
 	}
 	let rowOrdered = true;
@@ -2071,14 +2069,10 @@ function sizeReplacedBox(
 	}
 	const width = CSSValues.parseUnitValue(getComputedValue(element, "width"));
 	if (width == null) {
-		const box = getBoxModel(element);
-		const horizontal =
-			box.paddingLeft +
-			box.paddingRight +
-			box.borderLeftWidth +
-			box.borderRightWidth;
-		const contentWidth = getReplacedSize(element).width;
-		style.width = toValue(Math.round(contentWidth) + horizontal);
+		style.width = toValue(
+			Math.round(getReplacedSize(element).width) +
+			getEdgeSpace(getBoxModel(element), false),
+		);
 	}
 	const parent = flatParentElement(element);
 	if (parent !== null && isGridDisplay(getLayoutDisplay(parent))) {
@@ -2236,6 +2230,27 @@ function getItemValue(
 	return inItem ? getComputedValue(element, property) : initial;
 }
 
+// The gap shorthand is expanded in the cascade, so the longhands are enough.
+// A row gap is whole rows, as a vertical margin is, so equal gaps draw equal.
+function applyGaps(style: Style, element: Element): void {
+	const row = toCellLength(
+		CSSValues.parseUnitValue(getComputedValue(element, "row-gap")),
+		true,
+		element,
+	);
+	if (typeof row === "number") {
+		style.gap.row = Math.max(0, toWholeCells(row));
+	}
+	const column = toCellLength(
+		CSSValues.parseUnitValue(getComputedValue(element, "column-gap")),
+		false,
+		element,
+	);
+	if (typeof column === "number") {
+		style.gap.column = Math.max(0, column);
+	}
+}
+
 // Fills a fresh record, so a property the element no longer declares
 // falls back to its initial value rather than to the last restyle's.
 function styleLayoutNodeProperties(
@@ -2256,7 +2271,7 @@ function styleLayoutNodeProperties(
 	style.scrollContainer =
 		isScrollingOverflow(overflowX) || isScrollingOverflow(overflowY);
 	// A blockified inline's width applies like any block's.
-	const parentIsFlex = hasItemParent(element);
+	const inItem = hasItemParent(element);
 	const inlineBox = display === "inline" && !isBlockified(element);
 	// An inline box has no size, ratio, margin, padding or border of its
 	// own: the record's initial values stand, and the edges are zero.
@@ -2293,7 +2308,7 @@ function styleLayoutNodeProperties(
 
 	if (!inlineBox) {
 		applyBoxEdges(style, element);
-		applyLegacyAlignment(style, element, display, parentIsFlex);
+		applyLegacyAlignment(style, element, display, inItem);
 	}
 
 	const masked = getMaskedEdges(element);
@@ -2306,46 +2321,34 @@ function styleLayoutNodeProperties(
 	}
 	if (masked.length > 0) {
 		const box = getBoxModel(element);
-		style.measuredEdgesRow =
-			(box.paddingLeft || 0) +
-			(box.paddingRight || 0) +
-			(box.borderLeftWidth || 0) +
-			(box.borderRightWidth || 0);
-		style.measuredEdgesColumn =
-			(box.paddingTop || 0) +
-			(box.paddingBottom || 0) +
-			(box.borderTopWidth || 0) +
-			(box.borderBottomWidth || 0);
+		style.measuredEdgesRow = getEdgeSpace(box, false);
+		style.measuredEdgesColumn = getEdgeSpace(box, true);
 	}
 
 	// Item properties are consulted only inside a flex or grid container,
 	// which is what CSS says of them. Outside one they are read as their
 	// initial values without asking the cascade, which is most elements.
 	const grow = CSSValues.parseCSSNumber(
-		getItemValue(element, parentIsFlex, "flex-grow", "0"),
+		getItemValue(element, inItem, "flex-grow", "0"),
 	);
 	style.flexGrow = grow !== null && grow >= 0 ? grow : NaN;
 	style.order =
-		CSSValues.parseCSSInteger(
-			getItemValue(element, parentIsFlex, "order", "0"),
-		) ?? 0;
+		CSSValues.parseCSSInteger(getItemValue(element, inItem, "order", "0")) ?? 0;
 	const shrink = CSSValues.parseCSSNumber(
-		getItemValue(element, parentIsFlex, "flex-shrink", "1"),
+		getItemValue(element, inItem, "flex-shrink", "1"),
 	);
 	style.flexShrink = shrink !== null && shrink >= 0 ? shrink : NaN;
 
 	// A basis runs along the container's main axis.
-	const flexBasisText = getItemValue(
-		element,
-		parentIsFlex,
-		"flex-basis",
-		"auto",
-	);
+	const flexBasisText = getItemValue(element, inItem, "flex-basis", "auto");
+	const parent = inItem ? getBoxParentElement(element) : null;
+	const flexParent = parent !== null && isFlexContainer(parent) ? parent : null;
 	const flexBasis = toCellLength(
 		CSSValues.parseUnitValue(flexBasisText),
-		parentIsFlex &&
-		getComputedValue(getBoxParentElement(element)!, "flex-direction")
-			.startsWith("column"),
+		flexParent !== null &&
+			!isRow(
+				parseFlexDirection(getComputedValue(flexParent, "flex-direction")),
+			),
 		element,
 	);
 	style.basisSizing = flexBasisText === "content"
@@ -2357,15 +2360,14 @@ function styleLayoutNodeProperties(
 
 	style.alignSelf = getAlignmentConstant(
 		toFlexAlignment(
-			getItemValue(element, parentIsFlex, "align-self", "auto"),
-			parentIsFlex &&
-				getComputedValue(getBoxParentElement(element)!, "flex-wrap") ===
-				"wrap-reverse",
+			getItemValue(element, inItem, "align-self", "auto"),
+			flexParent !== null &&
+				getComputedValue(flexParent, "flex-wrap") === "wrap-reverse",
 		),
 		"auto",
 	);
 	style.justifySelf = getAlignmentConstant(
-		getItemValue(element, parentIsFlex, "justify-self", "auto"),
+		getItemValue(element, inItem, "justify-self", "auto"),
 		"auto",
 	);
 	if (isReplacedBox(element) && !inlineBox) {
@@ -2375,34 +2377,15 @@ function styleLayoutNodeProperties(
 	for (let index = 0; index < GRID_PLACEMENTS.length; index++) {
 		const [key, property] = GRID_PLACEMENTS[index];
 		const placement = CSSValues.parseGridPlacement(
-			getItemValue(element, parentIsFlex, property, "auto"),
+			getItemValue(element, inItem, property, "auto"),
 		);
 		if (placement) {
 			style[key] = placement;
 		}
 	}
 
-	// The gap shorthand is expanded in the cascade. The longhands are
-	// enough, and only a flex or grid container has a gap.
 	if (hasItemChildren(display)) {
-		const rowGap = toCellLength(
-			CSSValues.parseUnitValue(getComputedValue(element, "row-gap")),
-			true,
-			element,
-		);
-		// Whole rows, as a vertical margin is, so equal gaps draw equal.
-		if (typeof rowGap === "number") {
-			style.gap.row = Math.max(0, toWholeCells(rowGap));
-		}
-
-		const columnGap = toCellLength(
-			CSSValues.parseUnitValue(getComputedValue(element, "column-gap")),
-			false,
-			element,
-		);
-		if (typeof columnGap === "number") {
-			style.gap.column = Math.max(0, columnGap);
-		}
+		applyGaps(style, element);
 	}
 
 	const position = getPosition(element);
@@ -2425,7 +2408,7 @@ function styleLayoutNodeProperties(
 		getComputedValue(element, "overflow") !== "visible" ||
 		isOutOfFlow(element) ||
 		hasLayoutOrPaintContainment(element) ||
-		parentIsFlex;
+		inItem;
 
 	style.containsPositioned = establishesFixedContainingBlock(element);
 	style.translate = getTranslation(element);
@@ -2440,19 +2423,18 @@ function styleLayoutNodeProperties(
 	}
 	if (position === "absolute") {
 		style.positionType = "absolute";
-		applyInsets(style, element, INSET_EDGES, true);
+		applyInsets(style, element, true);
 	} else if (position === "relative") {
 		style.positionType = "relative";
-		// Only the start-edge offsets apply. right/bottom alone do not move it.
-		applyInsets(style, element, INSET_EDGES.slice(0, 2), false);
+		applyInsets(style, element, false);
 	} else if (position === "fixed") {
 		// The viewport contains it, and the document scroll is what keeps it
 		// still.
 		style.positionType = "fixed";
-		applyInsets(style, element, INSET_EDGES, false);
+		applyInsets(style, element, false);
 	} else if (position === "sticky") {
 		style.positionType = "sticky";
-		applyInsets(style, element, INSET_EDGES, false);
+		applyInsets(style, element, false);
 	} else {
 		style.positionType = "static";
 	}
@@ -2506,6 +2488,10 @@ function styleNode(
 // §17.2.1).
 type BoxKind = "node" | "anonymous" | "table";
 
+// What a principal box lays out of its own: nothing, as only an anonymous
+// box holds members, which are a list of its own once a run takes it.
+const NO_MEMBERS: Node[] = Object.freeze([]) as unknown as Node[];
+
 // A box either is LAID OUT (it has a layout node the solver sized) or
 // is a run MEMBER whose geometry lives in the break result of the run
 // around it. `getOwnLayoutNode` tells them apart. Identity outlives derivation:
@@ -2513,10 +2499,6 @@ type BoxKind = "node" | "anonymous" | "table";
 // its container's runs, and a rebuild syncs against the boxes it
 // replaces. That is what lets layout nodes and fragments be keyed by
 // box.
-// What a principal box lays out of its own: nothing, as only an anonymous
-// box holds members, which are a list of its own once a run takes it.
-const NO_MEMBERS: Node[] = Object.freeze([]) as unknown as Node[];
-
 export class Box {
 	declare readonly kind: BoxKind;
 
@@ -3077,10 +3059,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 			}
 			const layoutNode = layout.nodeMap.get(node);
 			if (!isOutOfFlow(node) && layoutNode?.parent === wrapper) {
-				if (wrapper.children[partIndex] !== layoutNode) {
-					wrapper.removeChild(layoutNode);
-					insertChild(wrapper, layoutNode, partIndex);
-				}
+				placeChild(wrapper, layoutNode, partIndex);
 				partIndex++;
 			}
 			continue;
@@ -3116,10 +3095,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 			} else if (layoutNode.owner !== entry.head) {
 				layoutNode.owner = entry.head;
 			}
-			if (containerFlex.children[index] !== layoutNode) {
-				layoutNode.parent?.removeChild(layoutNode);
-				insertChild(containerFlex, layoutNode, index);
-			}
+			placeChild(containerFlex, layoutNode, index);
 			index++;
 			syncRunMembers(layout, entry);
 			// A float an inline box holds is the container's box, after the
@@ -3129,10 +3105,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 				addNode(layout, floats[at], containerFlex, null);
 				const floatNode = layout.nodeMap.get(floats[at]);
 				if (floatNode && floatNode.parent === containerFlex) {
-					if (containerFlex.children[index] !== floatNode) {
-						containerFlex.removeChild(floatNode);
-						insertChild(containerFlex, floatNode, index);
-					}
+					placeChild(containerFlex, floatNode, index);
 					index++;
 				}
 			}
@@ -3155,10 +3128,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 		if (layoutNode && layoutNode.parent === containerFlex) {
 			// DOM siblings know nothing of the anonymous boxes between them, so
 			// the position is decided here, with the whole list available.
-			if (containerFlex.children[index] !== layoutNode) {
-				containerFlex.removeChild(layoutNode);
-				insertChild(containerFlex, layoutNode, index);
-			}
+			placeChild(containerFlex, layoutNode, index);
 			index++;
 		}
 	}
@@ -3171,14 +3141,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 	// reordering above. A node that moved under a display:none ancestor is
 	// never re-placed, and a container that kept it would go on laying it
 	// out.
-	for (let i = containerFlex.children.length - 1; i >= index; i--) {
-		const child = containerFlex.children[i];
-		const node = child.owner as Node | undefined;
-		if (node && isOutOfFlow(node)) {
-			continue;
-		}
-		containerFlex.removeChild(child);
-	}
+	dropUnplacedParts(containerFlex, index);
 }
 
 function placeTableBox(
@@ -3194,10 +3157,7 @@ function placeTableBox(
 		wrapper.style = style;
 		table.layoutNode = wrapper;
 	}
-	if (containerFlex.children[index] !== wrapper) {
-		wrapper.parent?.removeChild(wrapper);
-		insertChild(containerFlex, wrapper, index);
-	}
+	placeChild(containerFlex, wrapper, index);
 }
 
 function dropUnplacedParts(wrapper: LayoutNode, count: number): void {
@@ -3737,21 +3697,7 @@ function styleContextRoot(element: Element, root: LayoutNode): void {
 			style.displayType = "flex";
 			applyFlexContainer(style, element);
 		}
-		const gaps: Array<[string, Gutter]> = [
-			["row-gap", "row"],
-			["column-gap", "column"],
-		];
-		for (const [property, gutter] of gaps) {
-			const gap = toCellLength(
-				CSSValues.parseUnitValue(getComputedValue(element, property)),
-				gutter === "row",
-				element,
-			);
-			// Whole rows, as the box's own node rounds its row gap.
-			style.gap[gutter] = typeof gap !== "number"
-				? 0
-				: Math.max(0, gutter === "row" ? toWholeCells(gap) : gap);
-		}
+		applyGaps(style, element);
 	}
 	root.style = style;
 	root.invalidate();
@@ -4022,13 +3968,10 @@ function placeChild(
 	child: LayoutNode,
 	index: number,
 ): void {
-	if (child.parent === parent) {
-		if (getChildIndex(parent, child) === index) {
-			return;
-		}
-		parent.removeChild(child);
+	if (parent.children[index] !== child) {
+		child.parent?.removeChild(child);
+		insertChild(parent, child, index);
 	}
-	insertChild(parent, child, index);
 }
 
 function trackNode(
@@ -4557,7 +4500,7 @@ interface ProcessedContent {
 	// subtraction. An inline-block's whole box sits on its placeholder
 	// character. A fragment of a grapheme cluster carries none of its
 	// width.
-	getPrefixWidths: Float64Array;
+	prefixWidths: Float64Array;
 
 	// Whether any text keeps the spaces that end its lines.
 	keepsEndSpaces: boolean;
@@ -4647,10 +4590,7 @@ function getWhiteSpace(textNode: Text): string {
 function getInlineBlockWidth(leaf: InlineBlockLeaf): number {
 	return (
 		leaf.contentWidth +
-		leaf.boxModel.paddingLeft +
-		leaf.boxModel.paddingRight +
-		leaf.boxModel.borderLeftWidth +
-		leaf.boxModel.borderRightWidth +
+		getEdgeSpace(leaf.boxModel, false) +
 		leaf.marginLeft +
 		leaf.marginRight
 	);
@@ -5098,16 +5038,8 @@ function measureAtomicInline(
 		}
 	}
 
-	const horizontalBoxSpace =
-		boxModel.paddingLeft +
-		boxModel.paddingRight +
-		boxModel.borderLeftWidth +
-		boxModel.borderRightWidth;
-	const verticalBoxSpace =
-		boxModel.paddingTop +
-		boxModel.paddingBottom +
-		boxModel.borderTopWidth +
-		boxModel.borderBottomWidth;
+	const horizontalBoxSpace = getEdgeSpace(boxModel, false);
+	const verticalBoxSpace = getEdgeSpace(boxModel, true);
 	// What comes off a declared size or bound to reach the content box.
 	const borderBox = getComputedValue(element, "box-sizing") === "border-box";
 	const horizontalInset = borderBox ? horizontalBoxSpace : 0;
@@ -5697,7 +5629,7 @@ function readSplitRun(
 	const styleElement = getNodeType(opener) === opener.TEXT_NODE
 		? flatParentElement(opener)!
 		: (opener as Element);
-	const {whiteSpace, wordBreak, overflowWrap} = getTextStyle(styleElement);
+	const {wordBreak, overflowWrap} = getTextStyle(styleElement);
 	const processedContent = processWhitespace(layout, leafNodes);
 	const blockNowrap = isNowrap(
 		getTextStyle(getLineBlock(source) ?? styleElement).whiteSpace,
@@ -5707,11 +5639,7 @@ function readSplitRun(
 		blockNowrap && processedContent.items.every(({leafNode}) =>
 			leafNode.type !== "text" || isNowrap(getWhiteSpace(leafNode.node)),
 		);
-	let breaks = findBreakPoints(
-		processedContent,
-		whiteSpace || "normal",
-		nowrap,
-	);
+	let breaks = findBreakPoints(processedContent, nowrap);
 	if (!nowrap && (blockNowrap || nowrapLeaf)) {
 		breaks = withoutBreaksInsideNowrap(processedContent, breaks);
 	}
@@ -6149,7 +6077,7 @@ function processWhitespace(
 	return {
 		items,
 		text,
-		getPrefixWidths: getPrefixWidths(items, text, layout.clusterWidths),
+		prefixWidths: getPrefixWidths(items, text, layout.clusterWidths),
 		keepsEndSpaces,
 	};
 }
@@ -6211,24 +6139,17 @@ function isInInput(element: Element): boolean {
 
 function findBreakPoints(
 	content: ProcessedContent,
-	whiteSpace: string,
 	nowrap: boolean,
 ): BreakPoint[] {
-	// A nowrap run still breaks where the content demands (a newline under
-	// `pre`, a <br>). Dropping every break point collapsed a three-line pre
-	// block onto one line.
+	// A nowrap run still breaks where the content demands: at a <br>, at a
+	// newline that its white-space kept, and at U+2028, U+2029 and U+0085.
 	if (nowrap) {
 		const forced = new Set<number>();
-		if (whiteSpace === "pre" || whiteSpace === "pre-wrap") {
-			for (let i = content.text.indexOf("\n"); i !== -1;) {
-				forced.add(i + 1);
-				i = content.text.indexOf("\n", i + 1);
-			}
-		}
-		// U+2028, U+2029 and U+0085 force a break under every white-space.
 		for (let i = 0; i < content.text.length; i++) {
 			const code = content.text.charCodeAt(i);
-			if (code === 0x2028 || code === 0x2029 || code === 0x85) {
+			if (
+				code === 0x0a || code === 0x2028 || code === 0x2029 || code === 0x85
+			) {
 				forced.add(i + 1);
 			}
 		}
@@ -6548,12 +6469,7 @@ function getControlRows(element: Element): number {
 		typeof height === "number" ? height : 0,
 		typeof minHeight === "number" ? minHeight : 0,
 	);
-	const box = getBoxModel(element);
-	return outer -
-		box.paddingTop -
-		box.paddingBottom -
-		box.borderTopWidth -
-		box.borderBottomWidth;
+	return outer - getEdgeSpace(getBoxModel(element), true);
 }
 
 // css2 §10.8: each box on a line is placed by its vertical-align, text on
@@ -6579,11 +6495,7 @@ function placeOnLine(
 		}
 		const leaf = segment.leaf;
 		const height = Math.round(
-			leaf.contentHeight +
-				leaf.boxModel.paddingTop +
-				leaf.boxModel.paddingBottom +
-				leaf.boxModel.borderTopWidth +
-				leaf.boxModel.borderBottomWidth,
+			leaf.contentHeight + getEdgeSpace(leaf.boxModel, true),
 		);
 		const align = getTextStyle(leaf.node).verticalAlign;
 		// `middle` puts the box's middle on the text's row. Of two middle
@@ -6730,15 +6642,9 @@ function measureText(
 	start: number,
 	end: number,
 ): number {
-	return content.getPrefixWidths[end] - content.getPrefixWidths[start];
+	return content.prefixWidths[end] - content.prefixWidths[start];
 }
 
-// Both halves are needed. Each segment's characters reorder (bidi.ts,
-// through text.ts), and in an RTL paragraph the segments mirror across the
-// line.
-// Reordering stays within each leaf. Whole-line reordering would merge
-// and re-split segments, losing the leaf identity painting, hit-testing
-// and selection key on.
 function someSegmentHasRTL(segments: Segment[]): boolean {
 	for (let index = 0; index < segments.length; index++) {
 		if (hasRTL(segments[index].processedText)) {
@@ -6748,6 +6654,12 @@ function someSegmentHasRTL(segments: Segment[]): boolean {
 	return false;
 }
 
+// Both halves are needed. Each segment's characters reorder (bidi.ts,
+// through text.ts), and in an RTL paragraph the segments mirror across the
+// line.
+// Reordering stays within each leaf. Whole-line reordering would merge
+// and re-split segments, losing the leaf identity painting, hit-testing
+// and selection key on.
 function toVisualLine(
 	layout: Layout,
 	segments: Segment[],
@@ -6826,7 +6738,7 @@ export function getLineAlignOffset(
 // Added on top of text-align's offset rather than shrinking the line
 // box as a browser would. Indent with center/right is rare enough not
 // to matter.
-export function getLineIndent(
+function getLineIndent(
 	isFirstLine: boolean,
 	container: Element | null,
 	containerWidth: number | undefined,
@@ -6941,13 +6853,12 @@ function getStickyShift(
 	let crossedRect: DOMRect | null = null;
 	if (scroller === null && current !== layout.initialBlock) {
 		const host = contextHosts.get(current);
-		const hostRect = host === undefined ? null : layout.getRect(host);
-		if (host === undefined || hostRect === null) {
+		const origin = getContextOrigin(layout, current);
+		if (host === undefined || origin === null) {
 			return {x: 0, y: 0};
 		}
-		const hostBox = getBoxModel(host);
-		x += hostRect.x + hostBox.borderLeftWidth + hostBox.paddingLeft;
-		y += hostRect.y + hostBox.borderTopWidth + hostBox.paddingTop;
+		x += origin.x;
+		y += origin.y;
 		for (
 			let outer: Element | null = host;
 			outer !== null;
@@ -6972,21 +6883,17 @@ function getStickyShift(
 	let portTop: number;
 	let portWidth: number;
 	let portHeight: number;
-	if (crossedScroller !== null) {
-		const box = getBoxModel(crossedScroller);
-		portLeft =
-			(box.borderLeftWidth || 0) + getScrollOffset(crossedScroller, "left");
-		portTop =
-			(box.borderTopWidth || 0) + getScrollOffset(crossedScroller, "top");
-		portWidth =
-			crossedRect!.width -
-			(box.borderLeftWidth || 0) -
-			(box.borderRightWidth || 0);
-		portHeight =
-			crossedRect!.height -
-			(box.borderTopWidth || 0) -
-			(box.borderBottomWidth || 0);
-	} else if (scroller === null) {
+	if (crossedScroller !== null || scroller !== null) {
+		const element = crossedScroller ?? (scroller!.owner as Element);
+		const {width, height} =
+			crossedRect ??
+			{width: scroller!.snappedWidth, height: scroller!.snappedHeight};
+		const box = getBoxModel(element);
+		portLeft = box.borderLeftWidth + getScrollOffset(element, "left");
+		portTop = box.borderTopWidth + getScrollOffset(element, "top");
+		portWidth = width - box.borderLeftWidth - box.borderRightWidth;
+		portHeight = height - box.borderTopWidth - box.borderBottomWidth;
+	} else {
 		// CSS pixels: a whole number of cells.
 		const window = layout.window;
 		const cell = getCellSize(window.document);
@@ -6996,19 +6903,6 @@ function getStickyShift(
 		portTop = fixed ? 0 : window.scrollY / cell.height;
 		portWidth = layout.initialBlock.snappedWidth;
 		portHeight = layout.initialBlock.style.height.value;
-	} else {
-		const element = scroller.owner as Element;
-		const box = getBoxModel(element);
-		portLeft = (box.borderLeftWidth || 0) + getScrollOffset(element, "left");
-		portTop = (box.borderTopWidth || 0) + getScrollOffset(element, "top");
-		portWidth =
-			scroller.snappedWidth -
-			(box.borderLeftWidth || 0) -
-			(box.borderRightWidth || 0);
-		portHeight =
-			scroller.snappedHeight -
-			(box.borderTopWidth || 0) -
-			(box.borderBottomWidth || 0);
 	}
 	// The box the sticky one flows in bounds the shift: its content box,
 	// or everything it scrolls when it is the scroller itself.
@@ -7924,7 +7818,7 @@ function getCursorBefore(
 	container: Element,
 	element: Element,
 ): {x: number; y: number} {
-	return getDeclaredDisplay(element).startsWith("inline")
+	return isInlineDisplay(getDeclaredDisplay(element) as Display)
 		? getInlineCursorBefore(lines, container, element)
 		: {x: 0, y: getLinesBottomBefore(lines, element)};
 }
@@ -8065,29 +7959,6 @@ function layoutRect(engine: Layout, element: Element): DOMRect | null {
 	return element.isConnected ? engine.getRect(element) : null;
 }
 
-// Every box of the document's tree and of the formatting contexts boxes
-// in it lay out for themselves.
-function forEachLayoutNode(
-	layout: Layout,
-	visit: (node: LayoutNode) => void,
-): void {
-	const walk = (node: LayoutNode): void => {
-		visit(node);
-		for (const child of node.children) {
-			walk(child);
-		}
-		const owner = node.owner as Node | null;
-		if (owner !== null && getNodeType(owner) === owner.ELEMENT_NODE) {
-			const context = layout.boxes.get(owner as Element)
-				?.independentFormattingContext;
-			if (context) {
-				walk(context);
-			}
-		}
-	};
-	walk(layout.initialBlock);
-}
-
 // Every layout node the document can reach: its trees, the detached
 // nodes it keeps for the re-add sweep, and the trees of its independent
 // formatting contexts.
@@ -8182,10 +8053,6 @@ export class Layout {
 	// lines stay logical. One reordering is correct and two is backwards
 	// again.
 	terminalReordersText: boolean;
-
-	// Each text node's last rendering, keyed by the data and white-space it
-	// was rendered under. One run is broken once per width the sizing pass
-	// tries, and the rendering is the same every time.
 
 	// Per break result, each text node's placed fragments in segment order.
 	// Keyed on the break result object. Re-breaking builds a fresh object,
@@ -8682,11 +8549,7 @@ export class Layout {
 	dispose(): void {
 		// What each measure read is kept on the elements it read, which
 		// outlive the layout.
-		forEachLayoutNode(this, forgetReads);
-		for (const node of this.nodeMap.values()) {
-			forgetReads(node);
-		}
-		for (const node of this.anonymousBoxes.keys()) {
+		for (const node of getLiveLayoutNodes(this)) {
 			forgetReads(node);
 		}
 		// The maps are not the only owners: every box hangs from the root,
@@ -9207,16 +9070,16 @@ export class Layout {
 			: [];
 	}
 
-	// The text a text node's boxes show, in logical order, as innerText
-	// reads it: white space processed, case transformed, and a preserved
-	// newline between two lines kept. A soft wrap is no break, and the
-	// space it swallowed is a space again.
 	// The one-line text of a <math> element, for innerText. The DOM asks
 	// here rather than importing the MathML layout, which reads the DOM.
 	getMathText(element: Element): string {
 		return loadMathML().linearizeMath(element);
 	}
 
+	// The text a text node's boxes show, in logical order, as innerText
+	// reads it: white space processed, case transformed, and a preserved
+	// newline between two lines kept. A soft wrap is no break, and the
+	// space it swallowed is a space again.
 	getRenderedText(textNode: Text): string {
 		const data = textNode.data;
 		const whiteSpace = getWhiteSpace(textNode);
@@ -9347,7 +9210,7 @@ export class Layout {
 		const display = body && getDeclaredDisplay(body);
 		return display === null ||
 			display === "contents" ||
-			display.startsWith("inline")
+			isInlineDisplay(display as Display)
 			? this.rootElement
 			: body!;
 	}
@@ -11403,11 +11266,6 @@ function addWithContent(top: Node, into: Set<Node>): void {
 	}
 }
 
-// Nothing here builds a box. A restyle says only that the boxes around
-// an element may no longer match the enumeration, and what the element
-// now generates is derived where every box is derived.
-// Measures are dropped after every restyle has dropped its enumerations,
-// as handleMutations does with records.
 function addMeasureReader(element: Element, node: LayoutNode): void {
 	const slots = _(element as DOMElement);
 	const readers = slots.measureReaders;
@@ -11912,6 +11770,11 @@ function withPseudoElements(elements: Iterable<Element>): Element[] {
 	return all;
 }
 
+// Nothing here builds a box. A restyle says only that the boxes around
+// an element may no longer match the enumeration, and what the element
+// now generates is derived where every box is derived.
+// Measures are dropped after every restyle has dropped its enumerations,
+// as readRecords does with records.
 function applyRestyles(layout: Layout): void {
 	if (layout.restyledSinceLayout.size === 0 && layout.restyled.size === 0) {
 		return;
@@ -12197,9 +12060,6 @@ function isSameValue(a: unknown, b: unknown): boolean {
 	return true;
 }
 
-// Nothing here builds a box. A mutation says only which containers no
-// longer hold the boxes their enumeration names, and which nodes' measures
-// to drop once every record has said so.
 // The first and last boxes in a bordered one may share its border's rows, so
 // those that become the first or last, or stop being it, are restyled.
 function restyleBesideChange(layout: Layout, record: MutationRecord): void {
@@ -12229,6 +12089,9 @@ function restyleBesideChange(layout: Layout, record: MutationRecord): void {
 	}
 }
 
+// Nothing here builds a box. A mutation says only which containers no
+// longer hold the boxes their enumeration names, and which nodes' measures
+// to drop once every record has said so.
 function invalidateForRecord(
 	layout: Layout,
 	record: MutationRecord,
@@ -12929,12 +12792,8 @@ function getContainerHeight(element: Element): number {
 	}
 	const most = read(getUsedBlockSize(block, "max-height"));
 	const least = read(getCellBlockSize(block, "min-height"));
-	const box = getBoxModel(block);
 	const inset = getComputedValue(block, "box-sizing") === "border-box"
-		? box.paddingTop +
-			box.paddingBottom +
-			box.borderTopWidth +
-			box.borderBottomWidth
+		? getEdgeSpace(getBoxModel(block), true)
 		: 0;
 	return Math.max(
 		0,
@@ -12984,52 +12843,51 @@ function getUnsnappedContentSize(
 }
 
 /**
- * How far `left` and `top` move a relatively positioned box in a run, in
- * cells. A percentage is of the content box of the block or atomic inline
- * around it, and of a height that is not definite is zero (css2 §9.4.3).
+ * How far its insets move a relatively positioned box in a run, in cells. The
+ * end inset counts where the start one is auto. A percentage is of the content
+ * box of the block or atomic inline around it, and of a height that is not
+ * definite is zero (css2 §9.4.3).
  */
 export function getRelativeOffset(
 	layout: Layout,
 	element: Element,
 ): {x: number; y: number} {
-	const left = toCellLength(
-		CSSValues.parseSignedUnitValue(getComputedValue(element, "left")),
-		false,
-		element,
-	);
-	const top = toCellLength(
-		CSSValues.parseSignedUnitValue(getComputedValue(element, "top")),
-		true,
-		element,
-	);
-	const offset = {
-		x: typeof left === "number" ? left : 0,
-		y: typeof top === "number" ? top : 0,
+	return {
+		x: getRelativeAxisOffset(layout, element, "left", "right"),
+		y: getRelativeAxisOffset(layout, element, "top", "bottom"),
 	};
-	const leftPercent = left !== null && typeof left === "object" ? left : null;
-	const topPercent = top !== null && typeof top === "object" ? top : null;
-	if (leftPercent === null && topPercent === null) {
-		return offset;
+}
+
+function getRelativeAxisOffset(
+	layout: Layout,
+	element: Element,
+	start: Edge,
+	end: Edge,
+): number {
+	let length = readInset(element, start);
+	let sign = 1;
+	if (length === null) {
+		length = readInset(element, end);
+		sign = -1;
+	}
+	if (length === null || typeof length === "number") {
+		return sign * (length ?? 0);
 	}
 	let block = getBoxParentElement(element);
 	while (block !== null && getLayoutDisplay(block) === "inline") {
 		block = getBoxParentElement(block);
 	}
 	const content = block && getUnsnappedContentSize(layout, block);
-	if (!content) {
-		return offset;
+	if (!content || (start === "top" && !hasDefiniteHeight(block!))) {
+		return 0;
 	}
-	if (leftPercent !== null) {
-		offset.x = Math.round(
-			CSSValues.resolvePercentage(leftPercent, content.width),
+	return sign *
+		Math.round(
+			CSSValues.resolvePercentage(
+				length,
+				start === "top" ? content.height : content.width,
+			),
 		);
-	}
-	if (topPercent !== null && hasDefiniteHeight(block!)) {
-		offset.y = Math.round(
-			CSSValues.resolvePercentage(topPercent, content.height),
-		);
-	}
-	return offset;
 }
 
 // How far relative positioning moves a box in a run, from it and the boxes
@@ -13125,66 +12983,15 @@ function findInlineBlock(
 		runHead = parent;
 	}
 
-	const runPosition = getRunOrigin(layout, runHead, headLayoutNode);
-	let originX = runPosition.x;
-	let originY = runPosition.y;
-
-	// Outermost first. Each hop's offsets are expressed in the frame the
-	// previous hop established. The run head itself is in the chain when it
-	// is an inline-block.
-	const enclosing: Element[] = [];
-	for (
-		let ancestor = flatParentElement(element);
-		ancestor;
-		ancestor = flatParentElement(ancestor)
-	) {
-		enclosing.unshift(ancestor);
-		if (ancestor === runHead) {
-			break;
-		}
-	}
-	let descended = false;
-	const headsOwnBox =
-		getNodeType(runHead) === runHead.ELEMENT_NODE &&
-		!layout.anonymousBoxes.get(headLayoutNode);
-	// Whose text-align governs the run's lines: the run head's when the run
-	// is in its own box, as a blockified flex item's is, and the block
-	// container's otherwise.
-	let alignContainer: Element | null = headsOwnBox
-		? runHead as Element
-		: flatParentElement(runHead);
-	for (const ancestor of enclosing) {
-		if (!establishesIndependentFormattingContext(ancestor)) {
-			continue;
-		}
-		const hop = findInlineBlockSegment(breakResult, ancestor);
-		if (!hop) {
-			continue;
-		}
-		// Border and padding both occupy cells. A run headed in its own box
-		// starts at its head's origin.
-		originX +=
-			(ancestor === runHead && headsOwnBox
-				? 0
-				: getLineStart(alignContainer, breakResult, hop.line) +
-					breakResult.getX(hop.segment)) +
-			hop.leaf.boxModel.paddingLeft +
-			hop.leaf.boxModel.borderLeftWidth;
-		originY +=
-			breakResult.getY(hop.line) +
-			breakResult.getDY(hop.segment) +
-			hop.leaf.boxModel.paddingTop +
-			hop.leaf.boxModel.borderTopWidth;
-		if (hop.leaf.breakResult) {
-			originX -= getScrollOffset(ancestor, "left");
-			originY -= getScrollOffset(ancestor, "top");
-			breakResult = hop.leaf.breakResult;
-			alignContainer = ancestor;
-			descended = true;
-		}
-	}
-
-	const target = findInlineBlockSegment(breakResult, element);
+	const held = findHoldingLines(
+		layout,
+		element,
+		runHead,
+		headLayoutNode,
+		breakResult,
+	);
+	const {lines: around} = held;
+	const target = findInlineBlockSegment(around, element);
 	if (!target) {
 		return null;
 	}
@@ -13192,29 +12999,91 @@ function findInlineBlock(
 	// Once the walk descends into a nested measurement, any layout node the
 	// box still holds belongs to a layout it is no longer part of. The run
 	// a box heads in a block is not its box.
-	const ownLayoutNode = descended ? undefined : runLayoutNode(layout, element);
+	const ownLayoutNode = around === breakResult
+		? runLayoutNode(layout, element)
+		: undefined;
 	const anonymous = ownLayoutNode && layout.anonymousBoxes.get(ownLayoutNode);
 	const lines = target.leaf.breakResult;
-	const width = breakResult.getWidth(target.segment);
-	const height = breakResult.getHeight(target.segment);
+	const width = around.getWidth(target.segment);
+	const height = around.getHeight(target.segment);
 	if (ownLayoutNode && (!anonymous || anonymous.styledFrom === element)) {
 		const {x, y} = getDocumentPosition(layout, ownLayoutNode);
 		return {rect: new layout.domRect(x, y, width, height), lines};
 	}
 	const shift = getRunShift(layout, element, headLayoutNode);
 	const rect = new layout.domRect(
-		originX +
-		getLineStart(alignContainer, breakResult, target.line) +
-			breakResult.getX(target.segment) +
+		held.x +
+		getLineStart(held.alignContainer, around, target.line) +
+			around.getX(target.segment) +
 			shift.x,
-		originY +
-			breakResult.getY(target.line) +
-			breakResult.getDY(target.segment) +
-			shift.y,
+		held.y + around.getY(target.line) + around.getDY(target.segment) + shift.y,
 		width,
 		height,
 	);
 	return {rect, lines};
+}
+
+// The lines a node of a run is in: the run's own, or those of the innermost
+// inline-block between the two. With where they start, and whose text-align
+// governs them.
+function findHoldingLines(
+	layout: Layout,
+	node: Node,
+	runHead: Node,
+	runNode: LayoutNode,
+	runLines: Lines,
+): {x: number; y: number; lines: Lines; alignContainer: Element | null} {
+	let {x, y} = getRunOrigin(layout, runHead, runNode);
+	let lines = runLines;
+	// A run an element heads in its own box, as a blockified flex item
+	// does, starts at that element's origin. One it heads in an anonymous box
+	// of its parent's lines sits in them.
+	const headsOwnBox =
+		getNodeType(runHead) === runHead.ELEMENT_NODE &&
+		!layout.anonymousBoxes.get(runNode);
+	let alignContainer: Element | null = headsOwnBox
+		? runHead as Element
+		: flatParentElement(runHead);
+
+	// Taken outermost first, as the lines of each are found in the lines of
+	// the one around it. The box the run is in has already placed the run.
+	const container = getBoxParentElement(runHead);
+	let enclosing: Element[] | null = null;
+	for (let current = node; current !== runHead;) {
+		const parent = flatParentElement(current);
+		if (parent === null || parent === container) {
+			break;
+		}
+		if (establishesIndependentFormattingContext(parent)) {
+			(enclosing ??= []).push(parent);
+		}
+		current = parent;
+	}
+	for (let depth = (enclosing?.length ?? 0) - 1; depth >= 0; depth--) {
+		const parent = enclosing![depth];
+		x -= getScrollOffset(parent, "left");
+		y -= getScrollOffset(parent, "top");
+		const hop = findInlineBlockSegment(lines, parent);
+		if (hop === null) {
+			continue;
+		}
+		const {line, segment, leaf} = hop;
+		const {boxModel} = leaf;
+		if (parent !== runHead || !headsOwnBox) {
+			x += getLineStart(alignContainer, lines, line) + lines.getX(segment);
+		}
+		x += boxModel.paddingLeft + boxModel.borderLeftWidth;
+		y +=
+			lines.getY(line) +
+			lines.getDY(segment) +
+			boxModel.paddingTop +
+			boxModel.borderTopWidth;
+		if (leaf.breakResult) {
+			lines = leaf.breakResult;
+			alignContainer = parent;
+		}
+	}
+	return {x, y, lines, alignContainer};
 }
 
 function rangeTextNodes(layout: Layout, range: Range): Text[] {
@@ -13987,8 +13856,8 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		entry = getBoxEntry(layout, runHead);
 	}
 
-	let breakResult = runBreakResult(layout, runHead, entry);
-	if (!breakResult) {
+	const runLines = runBreakResult(layout, runHead, entry);
+	if (!runLines) {
 		return [];
 	}
 
@@ -13997,15 +13866,12 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		return [];
 	}
 
-	let {x: containerX, y: containerY} = getRunOrigin(
-		layout,
-		runHead,
-		layoutNode,
-	);
+	const held = findHoldingLines(layout, node, runHead, layoutNode, runLines);
+	const {lines, alignContainer} = held;
+	let {x: containerX, y: containerY} = held;
 
 	// getDocumentPosition gives the border box, and a blockified inline flex
-	// item heading its own run reserved padding and border in it (the
-	// parentIsFlex exception) that its text sits inside, as the painter
+	// item heading its own run reserved padding and border in it that its text sits inside, as the painter
 	// insets it. A normal inline's box model is cleared, an inline-block's
 	// offset is getDocumentPosition's, and a block's run head is a text node
 	// with no box.
@@ -14021,79 +13887,6 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		}
 	}
 
-	// A run an element heads in its own box, as a blockified flex item
-	// does, starts at that element's origin, as the painter draws it. One
-	// it heads in an anonymous box of its parent's lines sits in them.
-	const headsOwnBox =
-		getNodeType(runHead) === runHead.ELEMENT_NODE &&
-		!layout.anonymousBoxes.get(layoutNode);
-	let currentBreakResult = breakResult;
-	let accumulatedOffsetX = 0;
-	let accumulatedOffsetY = 0;
-	// Whose text-align governs these lines: the run head's when the run is
-	// in its own box, and the block container's otherwise, until the walk
-	// descends into an inline-block's nested breakResult, a fresh
-	// formatting context with its own alignment.
-	let alignContainer: Element | null = headsOwnBox
-		? runHead as Element
-		: flatParentElement(runHead);
-
-	// The flat-tree parents that establish an independent formatting
-	// context, taken outermost first, since each nested breakResult is
-	// found in the one its parent's hop descended into. A UA shadow tree's
-	// UA shadow text has no parentElement chain to its host, and the walk
-	// would stop at the shadow boundary. The box the run is in has already
-	// placed the run.
-	const container = getBoxParentElement(runHead);
-	let enclosing: Element[] | null = null;
-	for (
-		let current = node;
-		current !== runHead && flatParentElement(current);
-		current = flatParentElement(current)!
-	) {
-		const parent = flatParentElement(current)!;
-		if (parent === container) {
-			break;
-		}
-		if (establishesIndependentFormattingContext(parent)) {
-			(enclosing ??= []).push(parent);
-		}
-	}
-	for (let depth = (enclosing?.length ?? 0) - 1; depth >= 0; depth--) {
-		const parent = enclosing![depth];
-		// A text control's windowed value shifts its content by its own
-		// scroll, so the caret stays in view, independent of whether its
-		// segment is found below.
-		accumulatedOffsetX -= getScrollOffset(parent as Element, "left");
-		accumulatedOffsetY -= getScrollOffset(parent as Element, "top");
-		const hop = findInlineBlockSegment(currentBreakResult, parent);
-		if (hop === null) {
-			continue;
-		}
-		// To the CONTENT edge. Border and padding occupy cells.
-		const {line, segment, leaf} = hop;
-		accumulatedOffsetX +=
-			(parent === runHead && headsOwnBox
-				? 0
-				: getLineStart(alignContainer, currentBreakResult, line) +
-					currentBreakResult.getX(segment)) +
-			leaf.boxModel.paddingLeft +
-			leaf.boxModel.borderLeftWidth;
-		accumulatedOffsetY +=
-			currentBreakResult.getY(line) +
-			currentBreakResult.getDY(segment) +
-			leaf.boxModel.paddingTop +
-			leaf.boxModel.borderTopWidth;
-		if (leaf.breakResult) {
-			currentBreakResult = leaf.breakResult;
-			alignContainer = parent;
-		}
-	}
-
-	containerX += accumulatedOffsetX;
-	containerY += accumulatedOffsetY;
-	breakResult = currentBreakResult;
-
 	const shift = getRunShift(layout, node, layoutNode);
 	containerX += shift.x;
 	containerY += shift.y;
@@ -14101,7 +13894,7 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 	// Without the index every text node's lookup scanned every segment of
 	// its run. Painting a run of N boxes cost O(N^2) segment visits per
 	// frame.
-	const index = getBreakResultTextIndex(layout, breakResult);
+	const index = getBreakResultTextIndex(layout, lines);
 
 	// The fragments in line order, and in run order on a line. A text
 	// node's own entries are usually in that order already.
@@ -14177,18 +13970,12 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		first ??= entries[start];
 		last ??= entries[end - 1];
 
-		const lineStart = getLineStart(
-			alignContainer,
-			currentBreakResult,
-			lineIndex,
-		);
+		const lineStart = getLineStart(alignContainer, lines, lineIndex);
 
 		rectTexts.push({
 			rect: createLineRect(
 				containerX + minX + lineStart,
-				containerY +
-					breakResult.getY(lineIndex) +
-					breakResult.getTextTop(lineIndex),
+				containerY + lines.getY(lineIndex) + lines.getTextTop(lineIndex),
 				maxX - minX,
 				1,
 			),
@@ -14233,7 +14020,12 @@ function measureScrollExtent(
 	element: Element,
 ): {width: number; height: number} | null {
 	const layoutNode = layout.nodeMap.get(element);
-	if (!layoutNode) {
+	// A node measured as the inline-block it holds has that box on its line,
+	// and not what is in the box.
+	if (
+		!layoutNode ||
+		(layoutNode.measure !== null && isAtomicInline(getLayoutDisplay(element)))
+	) {
 		return measureInlineScrollExtent(layout, element);
 	}
 	if (layoutNode.style.displayType === "none") {
@@ -14364,8 +14156,6 @@ function isRootBox(element: Element): boolean {
 	return isDocumentElement(element) || isBodyElement(element);
 }
 
-// Document-relative rects on both sides: the element wherever its
-// current offsets put it, against the scroller's padding box.
 // How far a scroll port moves to show [start, end) at the given place in
 // [portStart, portEnd). "nearest" moves the least, and not at all when the
 // span is already in view.
@@ -14421,6 +14211,8 @@ function revealRectInScrollPorts(
 	}
 }
 
+// Document-relative rects on both sides: the element wherever its
+// current offsets put it, against the scroller's padding box.
 function revealInPort(
 	engine: Layout,
 	rect: DOMRect | null,
