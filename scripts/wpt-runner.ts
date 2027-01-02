@@ -10,8 +10,8 @@
 
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join} from "node:path";
-import {fileURLToPath} from "node:url";
 import {setTimeout as delay} from "node:timers/promises";
+import {fileURLToPath} from "node:url";
 import {createContext, runInContext} from "node:vm";
 
 import {TermDOM} from "../src/index.ts";
