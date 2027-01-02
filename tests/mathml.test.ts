@@ -921,3 +921,11 @@ test("a bar over or under a wide base is a line on its edge", async () => {
 	expect(buffer.getLine(0).getCell(column + 2).isUnderline()).toBeTruthy();
 	dom.dispose();
 });
+
+test("a length far past the screen is cut short", async () => {
+	const lines = await renderLines(
+		"<math display='block'><mpadded width='100000em' height='100000em'>" +
+			"<mi>x</mi></mpadded></math>",
+	);
+	expect(lines.length).toBeLessThan(600);
+});

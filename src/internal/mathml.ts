@@ -1218,6 +1218,10 @@ function readMathLength(
 		: null;
 }
 
+// A box keeps every cell it covers, so a length can't ask for more than a
+// screen would show.
+const MAX_LENGTH = 500;
+
 /**
  * A length attribute in cells along one axis, unrounded, measured as CSS
  * measures the element's lengths. A bare number counts cells. A
@@ -1233,15 +1237,19 @@ function parseMathLength(
 		return null;
 	}
 	const {number, unit} = match;
-	if (unit === "") {
-		return number;
-	}
-	if (!isLengthUnit(unit)) {
+	if (unit !== "" && !isLengthUnit(unit)) {
 		return null;
 	}
-	const px = resolveLength(element, number, unit, vertical);
-	const cell = getCellSize(element);
-	return px === null ? null : px / (vertical ? cell.height : cell.width);
+	let cells = number;
+	if (unit !== "") {
+		const px = resolveLength(element, number, unit, vertical);
+		if (px === null) {
+			return null;
+		}
+		const cell = getCellSize(element);
+		cells = px / (vertical ? cell.height : cell.width);
+	}
+	return Math.min(MAX_LENGTH, Math.max(-MAX_LENGTH, cells));
 }
 
 /** An operator's form: the attribute, else its position in the row. */
