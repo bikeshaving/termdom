@@ -2,8 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main, "perf/**"]
+    branches: [main]
   pull_request:
+
+# A new push to a pull request stops the run for the one before it. Each
+# commit on main gets a run of its own.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   check:
