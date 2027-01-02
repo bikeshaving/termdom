@@ -373,29 +373,49 @@ function liveScrolledPage(dom: TermDOM, by: number): string {
 }
 
 test("a focused field in a scrolled box keeps the terminal's cursor on it", async () => {
-	const {terminal, dom} = await open(
-		"<style>body { margin: 0 } div { height: 6em; overflow: hidden }" +
-		" input { border: 0; padding: 0 }</style><div>" +
-		Array.from({length: 4}, (_, i) => `<p style='margin: 0'>row ${i}</p>`)
-			.join("") +
-		"<input value='typed'>" +
-		Array.from({length: 10}, (_, i) => `<p style='margin: 0'>row ${i}</p>`)
-			.join("") +
-		"</div>",
-	);
-	const input = dom.document.querySelector("input")!;
-	input.focus();
-	await nextFrame(dom);
-	const row = (): number => Math.round(input.getBoundingClientRect().top);
-	expect(cursor(terminal).row).toBe(row());
-	const div = dom.document.querySelector("div")!;
-	for (const at of [1, 2, 3, 1]) {
-		div.scrollTop = at;
-		takePartialFrame(dom);
+	for (const display of ["inline-block", "block"]) {
+		const {terminal, dom} = await open(
+			"<style>body { margin: 0 } div { height: 6em; overflow: hidden }" +
+			` input { border: 0; padding: 0; display: ${display} }</style><div>` +
+			Array.from({length: 4}, (_, i) => `<p style='margin: 0'>row ${i}</p>`)
+				.join("") +
+			"<input value='typed'>" +
+			Array.from({length: 10}, (_, i) => `<p style='margin: 0'>row ${i}</p>`)
+				.join("") +
+			"</div>",
+		);
+		const input = dom.document.querySelector("input")!;
+		input.focus();
 		await nextFrame(dom);
-		expect(takePartialFrame(dom)).toBe(true);
-		expect(row()).toBe(4 - at);
+		const row = (): number => Math.round(input.getBoundingClientRect().top);
 		expect(cursor(terminal).row).toBe(row());
+		const div = dom.document.querySelector("div")!;
+		for (const at of [1, 2, 3, 1]) {
+			div.scrollTop = at;
+			takePartialFrame(dom);
+			await nextFrame(dom);
+			expect(takePartialFrame(dom)).toBe(true);
+			expect(row()).toBe(4 - at);
+			expect(cursor(terminal).row).toBe(row());
+		}
+		dom.dispose();
+	}
+});
+
+test("a focused field in a fixed bar keeps the terminal's cursor as the page scrolls", async () => {
+	const {terminal, dom} = await open(
+		"<style>body { margin: 0 } input { border: 0; padding: 0; display: block;" +
+		" position: fixed; top: 0; width: 100% } p { margin: 0 }</style>" +
+		"<input value='typed'>" +
+		Array.from({length: 60}, (_, i) => `<p>row ${i}</p>`).join(""),
+	);
+	dom.document.querySelector("input")!.focus();
+	await nextFrame(dom);
+	expect(cursor(terminal).row).toBe(0);
+	for (const at of [1, 3, 2]) {
+		dom.window.scrollTo(0, at);
+		await nextFrame(dom);
+		expect(cursor(terminal).row).toBe(0);
 	}
 	dom.dispose();
 });

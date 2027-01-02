@@ -1382,6 +1382,16 @@ export class Framebuffer {
 		painter.layers = layers;
 		if (partial) {
 			painter.partial = true;
+			const {caret} = prevFrame;
+			if (scrolling && caret !== null) {
+				// The caret is kept too, and moves with its row.
+				const from = caret.row + prevFrame.offset;
+				const moves = from >= bandStart && from < bandEnd;
+				const to = moves ? from - delta : from;
+				prevFrame.caret = moves && (to < bandStart || to >= bandEnd)
+					? null
+					: {...caret, row: to - offset};
+			}
 			const prev = this.prev!;
 			next.cluster.set(prev.cluster);
 			next.fg.set(prev.fg);
