@@ -9154,18 +9154,22 @@ export function takeDamageBands(
 	return rows;
 }
 
-// The fixed and sticky boxes each element holds, whose rows are not among
-// its own.
+// The boxes each element holds whose rows are not among its own: fixed and
+// sticky ones, and absolute ones placed by a box further out.
 function collectStuckBoxes(layout: Layout): Map<Element, Element[]> {
 	const stuck = new Map<Element, Element[]>();
 	for (const element of layout.positionedElements) {
 		const position = getPosition(element);
-		if (position !== "fixed" && position !== "sticky") {
+		if (position === "static" || position === "relative") {
 			continue;
 		}
+		const container = position === "absolute"
+			? layout.nodeMap.get(element)?.parent ?? null
+			: null;
 		for (
 			let box = flatParentElement(element);
-			box !== null;
+			box !== null &&
+			(container === null || layout.nodeMap.get(box) !== container);
 			box = flatParentElement(box)
 		) {
 			const held = stuck.get(box);

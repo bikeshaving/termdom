@@ -762,3 +762,26 @@ test("generated content that loses its border clears the rows it had", async () 
 	expect(shown().trim()).toBe("a");
 	dom.dispose();
 });
+
+test("an absolute box outside its parent's rows repaints with the parent", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 6});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		colorDepth: "rgb",
+		html:
+			"<style>body { margin: 0; background: #222 }</style><div id='x'>" +
+			"<div style='background: #36f; position: absolute'>in</div></div>",
+	});
+	const readColor = async (): Promise<number> => {
+		await nextFrame(dom);
+		await new Promise<void>((resolve) => terminal.terminal.write("", resolve));
+		return terminal.terminal.buffer.active
+			.getLine(0)!
+			.getCell(0)!
+			.getBgColor();
+	};
+	expect(await readColor()).toBe(0x3366ff);
+	dom.document.getElementById("x")!.style.opacity = "0.5";
+	expect(await readColor()).toBe(0x2a4490);
+	await dom.dispose();
+});
