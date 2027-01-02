@@ -587,6 +587,20 @@ document.addEventListener("keydown", (event) => {
 });
 ```
 
+A key whose `keydown` moves the focus off the embed isn't sent either,
+but still does what it does in the page. This lets `Ctrl+Z` suspend the
+whole app:
+
+```ts
+document.addEventListener("keydown", (event) => {
+  const embed = document.activeElement;
+  if (event.ctrlKey && event.key === "z" && embed.localName === "embed") {
+    embed.blur();
+    setTimeout(() => embed.focus());
+  }
+});
+```
+
 A program that asks for the mouse gets clicks, drags and the wheel in
 its box. Cancel `pointerdown`, `mousedown` or `wheel` to keep one.
 Otherwise the wheel scrolls the scrollback, then the page.

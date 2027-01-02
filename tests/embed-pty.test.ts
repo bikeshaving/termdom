@@ -824,6 +824,51 @@ test("a focused embed sends keys to the program, unless the page takes them", as
 	await dom.dispose();
 });
 
+test("a listener that moves the focus off an embed keeps the key, so Ctrl+Z suspends", async () => {
+	const {spawn, children} = fakeSpawner();
+	replaceSpawner(spawn);
+	const terminal = new MockProcess({cols: 20, rows: 5});
+	let suspends = 0;
+	const dom = new TermDOM({
+		transport: {
+			...terminal.transport,
+			cols: terminal.transport.cols,
+			rows: terminal.transport.rows,
+			suspend: () => {
+				suspends++;
+				return Promise.resolve();
+			},
+		},
+		ptyEmbeds: "shell",
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`;
+	dom.attach();
+	await until(() => children.length > 0);
+	await settle(dom);
+	const embed = document.querySelector("embed")!;
+	embed.focus();
+	await send(terminal, "\x1a");
+	expect(children[0].written).toEqual(["\x1a"]);
+	expect(suspends).toBe(0);
+
+	document.addEventListener("keydown", (event) => {
+		if (event.ctrlKey && event.key === "z") {
+			embed.blur();
+			setTimeout(() => embed.focus());
+		}
+	});
+	await send(terminal, "\x1a");
+	await until(() => suspends === 1 && document.activeElement === embed);
+	expect(suspends).toBe(1);
+	expect(document.activeElement).toBe(embed);
+	await settle(dom);
+	await send(terminal, "a");
+	expect(children[0].written).toEqual(["\x1a", "a"]);
+	await dom.dispose();
+});
+
 test("load fires when the program starts, and close when it ends", async () => {
 	const {spawn, children} = fakeSpawner();
 	const {dom, heard} = await mount(

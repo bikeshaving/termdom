@@ -1959,8 +1959,11 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 
 	// A focused program takes the key as its terminal would send it, in
 	// place of every default action a key has in the page: Tab, Escape,
-	// Ctrl+L and Ctrl+Z are the program's.
-	const program = notCanceled ? getRunningProgram(targetElement) : null;
+	// Ctrl+L and Ctrl+Z are the program's. Not if a listener moved the focus:
+	// a browser types the key where the focus went.
+	const program = notCanceled && getKeyTarget(input.document) === active
+		? getRunningProgram(targetElement)
+		: null;
 	if (program !== null && program.sendKey(stroke)) {
 		dispatchKeyup();
 		return;
