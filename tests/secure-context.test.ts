@@ -44,6 +44,9 @@ test("secureContext: false withholds what browsers keep for secure pages", async
 		expect("ClipboardItem" in window).toBe(false);
 		expect("CryptoKey" in window).toBe(false);
 		expect("SubtleCrypto" in window).toBe(false);
+		const prototype = Object.getPrototypeOf(window.crypto);
+		expect(() => prototype.randomUUID.call(window.crypto)).toThrow("secure");
+		expect(Reflect.get(prototype, "subtle", window.crypto)).toBe(undefined);
 		// A page's fallback can take the place of what is missing.
 		window.crypto.randomUUID = () => "a-b-c-d-e";
 		expect(window.crypto.randomUUID()).toBe("a-b-c-d-e");

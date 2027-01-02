@@ -239,6 +239,9 @@ const getTypedArrayName = Object.getOwnPropertyDescriptor(
 )!.get!;
 
 interface CryptoSlots {
+	// Whether the page is a secure context, which alone has subtle and
+	// randomUUID().
+	secure: boolean;
 	subtle: SubtleCrypto | null;
 	realm: Realm | null;
 }
@@ -254,6 +257,7 @@ export class Crypto {
 			throw new TypeError("Illegal constructor");
 		}
 		const slots = _(this);
+		slots.secure = secure;
 		slots.subtle = null;
 		slots.realm = realm;
 		if (!secure) {
@@ -270,6 +274,9 @@ export class Crypto {
 
 	get subtle(): globalThis.SubtleCrypto {
 		const slots = _(this);
+		if (!slots.secure) {
+			return undefined as unknown as globalThis.SubtleCrypto;
+		}
 		slots.subtle ??= runInRealm(slots.realm, () =>
 			constructInternal(() => new SubtleCrypto(slots.realm)),
 		);
@@ -298,7 +305,9 @@ export class Crypto {
 
 	// eslint-disable-next-line acrocase/acrocase
 	randomUUID(): `${string}-${string}-${string}-${string}-${string}` {
-		_(this);
+		if (!_(this).secure) {
+			throw new TypeError("randomUUID() needs a secure context");
+		}
 		return getRuntimeCrypto().randomUUID();
 	}
 }
