@@ -17272,7 +17272,9 @@ function handleSelectMousedown(
 		return;
 	}
 	const attached = getAttachedDocument(select)!;
-	select.focus(); // A press focuses the control, as in a browser.
+	// A press focuses without scrolling, as in a browser. A scroll here would
+	// put another option under the point.
+	select.focus({preventScroll: true});
 	if (slots.extra.pickerHighlight === null) {
 		openPicker(select);
 		return;

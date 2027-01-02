@@ -242,6 +242,34 @@ test("picker: clicking the closed select opens it", async () => {
 	dom.dispose();
 });
 
+test("picker: a click after the page scrolls picks the row under it", async () => {
+	const terminal = new MockProcess({rows: 10, cols: 40});
+	const dom = new TermDOM({transport: terminal.transport});
+	dom.attach();
+	const {document} = dom;
+	const select = document.createElement("select");
+	for (let i = 10; i < 40; i++) {
+		select.appendChild(document.createElement("option")).textContent =
+			`Country ${i}`;
+	}
+	const below = document.createElement("div");
+	below.style.height = "60px";
+	document.body.append(select, below);
+	await nextFrame(dom);
+
+	await click(terminal, 2, 1);
+	await nextFrame(dom);
+	await type(terminal, "\x1b[<65;3;5M\x1b[<65;3;5M");
+	await nextFrame(dom);
+	expect(dom.window.scrollY).toBeGreaterThan(0);
+	const shown = terminal.getPlainText().split("\n")[4];
+	await click(terminal, 3, 5);
+	await nextFrame(dom);
+
+	expect(shown).toContain(select.value);
+	dom.dispose();
+});
+
 test("picker: clicking an option row commits it, fires change, and closes", async () => {
 	const terminal = new MockProcess({rows: 10, cols: 40});
 	const dom = new TermDOM({transport: terminal.transport});
