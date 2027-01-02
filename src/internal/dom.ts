@@ -13197,12 +13197,20 @@ export function getDocumentURL(document: globalThis.Document): string {
 	return _(document as unknown as Document).extra.documentURL;
 }
 
-/** Whether the document was a frame's that has been removed. */
+/** Whether the document is under a frame that has been removed. */
 export function isDiscarded(document: globalThis.Document): boolean {
-	const window =
-		_(document as unknown as Document).extra.defaultView as Window |
-		null;
-	return window !== null && _(window).discarded;
+	let inner = document as unknown as Document;
+	for (;;) {
+		const window = _(inner).extra.defaultView as Window | null;
+		if (window !== null && _(window).discarded) {
+			return true;
+		}
+		const owner = getFrameOwner(inner);
+		if (owner === null) {
+			return false;
+		}
+		inner = _(owner).document;
+	}
 }
 
 /** Returns the document of the page the document's frame is in, or itself. */
@@ -13386,10 +13394,13 @@ function ensureFrameDocument(frame: HTMLIFrameElement): void {
 		ensureFrameRenderer(frame);
 		return;
 	}
-	// A document with no window has no browsing context, so it can't have child
-	// frames.
+	// A document with no window, or in a frame that has been removed, has no
+	// browsing context, so it can't have child frames.
 	const parent = _(frameSlots.document).extra.defaultView as Window | null;
-	if (parent === null) {
+	if (
+		parent === null ||
+		isDiscarded(frameSlots.document as unknown as globalThis.Document)
+	) {
 		return;
 	}
 	const srcdoc = getAttributeValue(frame, "srcdoc");

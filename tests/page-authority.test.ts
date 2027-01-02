@@ -157,3 +157,54 @@ test("a click in a frame lets the frame use the clipboard", async () => {
 	expect(written()).toContain(`\x1b]52;c;${btoa("copied")}`);
 	await dom.dispose();
 });
+
+test("a frame made inside a removed frame has no window", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 8}).transport,
+		html: "<iframe></iframe>",
+	});
+	await nextFrame(dom);
+	const frame = dom.document.querySelector("iframe")!;
+	const inside = frame.contentDocument!;
+	frame.remove();
+	const nested = inside.createElement("iframe");
+	inside.body.append(nested);
+	expect(nested.contentWindow).toBe(null);
+	await dom.dispose();
+});
+
+test("a frame inside one that is removed loads nothing", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 8}).transport,
+		html: "<iframe srcdoc='<iframe></iframe>'></iframe>",
+	});
+	await nextFrame(dom);
+	const frame = dom.document.querySelector("iframe")!;
+	const nested = frame.contentDocument!.querySelector("iframe")!;
+	const window = nested.contentWindow as unknown as typeof globalThis;
+	frame.remove();
+	await expect(window.fetch("data:text/plain,secret")).rejects.toThrow(
+		"removed",
+	);
+	await dom.dispose();
+});
+
+test("a listener that ignores a request's body still answers it", async () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 30, rows: 8}).transport,
+		url: "https://page.test/",
+	});
+	dom.addEventListener("fetch", (event) => {
+		event.respondWith(new Response("answer"));
+	});
+	// The timer keeps Node running, which would end before a stuck request did.
+	let timer!: ReturnType<typeof setTimeout>;
+	const late = new Promise<string>((resolve) => {
+		timer = setTimeout(() => resolve("no answer"), 5000);
+	});
+	const answer = dom.window.fetch("/", {method: "POST", body: "sent"})
+		.then((response) => response.text());
+	expect(await Promise.race([answer, late])).toBe("answer");
+	clearTimeout(timer);
+	await dom.dispose();
+});

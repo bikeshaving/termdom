@@ -199,20 +199,21 @@ export async function answerRequest(
 				policy,
 			);
 		} catch (error) {
-			await response.body?.cancel().catch(() => {});
+			void response.body?.cancel().catch(() => {});
 			throw error;
 		}
 	}
 	if (!isRedirect(response)) {
-		// Nothing sends the body again, so it need not be held.
-		await unsent?.body!.cancel().catch(() => {});
+		// Nothing sends the body again, so it need not be held. A cancel waits
+		// for the body's other copy, which a listener may never read.
+		void unsent?.body!.cancel().catch(() => {});
 	}
 	let current = new URL(response.url || request.url);
 	const headers = new Headers(request.headers);
 	let {method} = request;
 	let body: ArrayBuffer | null = null;
 	for (let redirects = 1; isRedirect(response); redirects++) {
-		await response.body?.cancel().catch(() => {});
+		void response.body?.cancel().catch(() => {});
 		if (request.redirect !== "follow") {
 			throw new TypeError(`${request.url} redirects`);
 		}
