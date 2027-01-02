@@ -15141,6 +15141,10 @@ function readScopeCondition(rule: CSSScopeRule): CSSValues.ScopeCondition {
 	};
 }
 
+// A nested rule whose selectors are longer than this together, once resolved
+// against the rules around it, is dropped with what it holds.
+const MAX_NESTED_SELECTOR_LENGTH = 8192;
+
 // `parent` is the selector list of the rule this one is nested in, which
 // its own selectors are resolved against.
 function parseStyleRule(
@@ -15165,14 +15169,22 @@ function parseStyleRule(
 			? written.selectors
 			: null;
 	const nested = getChildRules(styleRule);
-	const selectors: readonly string[] = compiled !== null && nested.length === 0
+	let selectors = compiled !== null && nested.length === 0
 		? [written.text]
-		: CSSValues.splitCommaList(styleRule.selectorText)
-			.map((selector) =>
-				parent === undefined
-					? selector
-					: resolveNestedSelector(selector, parent),
-			);
+		: CSSValues.splitCommaList(styleRule.selectorText);
+	if (parent !== undefined) {
+		const resolved: string[] = [];
+		let room = MAX_NESTED_SELECTOR_LENGTH;
+		for (const selector of selectors) {
+			const absolute = resolveNestedSelector(selector, parent, room);
+			if (absolute === null) {
+				return;
+			}
+			room -= absolute.length;
+			resolved.push(absolute);
+		}
+		selectors = resolved;
+	}
 	// One selector a page may not write makes its whole list invalid.
 	const internal = uaOriginSheet || (scope != null && isUAShadowTree(scope));
 	if (written.internal && !internal) {

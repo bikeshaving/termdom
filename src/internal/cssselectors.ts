@@ -4403,15 +4403,20 @@ export function parsePseudoElementArgument(
 // in (css-nesting-1 §3). Each `&` stands for the parent's whole list, as
 // :is() does, which also gives it the list's specificity. A selector with
 // no `&` reaches down from the parent, or across from it when it opens
-// with a combinator.
+// with a combinator. Null when it is longer than `limit`, since two `&` a
+// level double it at each.
 export function resolveNestedSelector(
 	selector: string,
 	parent: string,
-): string {
+	limit: number,
+): string | null {
 	const replacement = `:is(${parent})`;
 	let out = "";
 	let found = false;
 	CSSTree.tokenize(selector, (type, start, end) => {
+		if (out.length > limit) {
+			return;
+		}
 		const token = selector.slice(start, end);
 		if (type === CSSTree.tokenTypes.Delim && token === "&") {
 			out += replacement;
@@ -4420,10 +4425,10 @@ export function resolveNestedSelector(
 			out += token;
 		}
 	});
-	if (found) {
-		return out;
+	if (!found) {
+		out = `${replacement} ${selector.trim()}`;
 	}
-	return `${replacement} ${selector.trim()}`;
+	return out.length > limit ? null : out;
 }
 
 // A prefix no `@namespace` declared names no namespace, and a selector

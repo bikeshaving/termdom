@@ -5,6 +5,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {resolveNestedSelector} from "../src/internal/cssselectors.ts";
 import {MockProcess, nextFrame} from "./test-utils";
 
 const SHALLOW = "#a{color:rgb(1,2,3)}";
@@ -58,4 +59,32 @@ test("@scope applies inside a style rule", async () => {
 		await render("body { @scope (body) { p { font-style: italic } } }");
 	const p = dom.document.getElementById("a")!;
 	expect(dom.window.getComputedStyle(p).fontStyle).toBe("italic");
+});
+
+test("a nested selector that doubles at each level is dropped", () => {
+	const levels = ["a,b", ...Array<string>(20).fill("&,&")];
+	let parent = "p";
+	let absolute: string | null = parent;
+	let depth = 0;
+	for (; depth < levels.length && absolute !== null; depth++) {
+		parent = absolute;
+		absolute = resolveNestedSelector(levels[depth], parent, 8192);
+	}
+	expect(absolute).toBe(null);
+	expect(parent.length).toBeLessThan(8193);
+});
+
+test("rules beside and above one that is too long still apply", async () => {
+	const dom = await render(
+		"#a { &:is(p) { background: rgb(4, 5, 6) } " +
+			"&,& { ".repeat(40) +
+		"color: red" +
+		"}".repeat(40) +
+			" &.b, & > i { color: red } } p { margin: 1px }",
+	);
+	const style = dom.window.getComputedStyle(dom.document.getElementById("a")!);
+	expect(style.color).toBe("rgb(1, 2, 3)");
+	expect(style.backgroundColor).toBe("rgb(4, 5, 6)");
+	expect(style.marginTop).toBe("1px");
+	await dom.dispose();
 });
