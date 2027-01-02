@@ -797,6 +797,15 @@ const workbench = css`
 		pointer-events: none;
 		z-index: 1;
 	}
+
+	/* A terminal draws the stroke in a cell of its own. */
+	@media (grid) {
+		padding: 1lh 1ch;
+
+		&::before {
+			inset: 0;
+		}
+	}
 `;
 
 /* The editor half. Its height is a whole number of the editor's own rows, and
@@ -1083,6 +1092,15 @@ const card = css`
 		border: 1px solid currentColor;
 		pointer-events: none;
 		z-index: 1;
+	}
+
+	/* A terminal draws the stroke in a cell of its own. */
+	@media (grid) {
+		padding: 1lh 1ch;
+
+		&::before {
+			inset: 0;
+		}
 	}
 	&:hover {
 		text-decoration: none;
