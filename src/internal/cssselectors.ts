@@ -323,6 +323,13 @@ function isLegacyPseudoElement(name: string): boolean {
 	return LEGACY_PSEUDO_ELEMENTS.has(name);
 }
 
+/** Whether the part names a pseudo-element, with two colons or one. */
+function isPseudoElement(part: CSSTree.SelectorNode): boolean {
+	return part.type === "PseudoElementSelector" ||
+		(part.type === "PseudoClassSelector" &&
+			isLegacyPseudoElement(pseudoName(String(part.name ?? ""))));
+}
+
 const FUNCTIONAL_PSEUDO_CLASSES: ReadonlySet<string> = new Set([
 	"dir",
 	"has",
@@ -919,7 +926,7 @@ function compileComplex(
 		if (pending.length === 0) {
 			throw new SelectorError("two combinators in a row");
 		}
-		if (pending.some((part) => part.type === "PseudoElementSelector")) {
+		if (pending.some(isPseudoElement)) {
 			throw new SelectorError("no combinator follows a pseudo-element");
 		}
 		compounds.push(compileCompound(pending, compiling));
@@ -1844,12 +1851,12 @@ function compilePseudoClass(
 ): void {
 	const name = pseudoName(String(part.name ?? ""));
 	const args = getChildren(part);
-	const pseudoClass: CompiledPseudoClass = {name, args: null};
-	compound.pseudoClasses.push(pseudoClass);
 	if (LEGACY_PSEUDO_ELEMENTS.has(name)) {
 		compilePseudoElement(part, compound, compiling);
 		return;
 	}
+	const pseudoClass: CompiledPseudoClass = {name, args: null};
+	compound.pseudoClasses.push(pseudoClass);
 	if (
 		!PSEUDO_CLASSES.has(name) ||
 		(INTERNAL_PSEUDO_CLASSES.has(name) && !compiling.internal)
@@ -2194,12 +2201,14 @@ function compileTrailingPseudoElement(
 
 function findTrailingPseudoElement(parts: CSSTree.SelectorNode[]): number {
 	let index = parts.length - 1;
-	while (index >= 0 && parts[index].type === "PseudoClassSelector") {
+	while (
+		index >= 0 &&
+		parts[index].type === "PseudoClassSelector" &&
+		!isPseudoElement(parts[index])
+	) {
 		index--;
 	}
-	return index >= 0 && parts[index].type === "PseudoElementSelector"
-		? index
-		: -1;
+	return index >= 0 && isPseudoElement(parts[index]) ? index : -1;
 }
 
 function compileNth(

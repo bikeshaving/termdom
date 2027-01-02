@@ -554,3 +554,32 @@ test("a pseudo-element after a combinator originates on any element there", asyn
 	expect(terminal.getScreenContents()).toContain("b+");
 	termdom.dispose();
 });
+
+test("one colon writes a CSS 2 pseudo-element", () => {
+	const termdom = new TermDOM({transport: new MockProcess().transport});
+	const {document, window} = termdom;
+	const content = (css: string, pseudo: string): string => {
+		document.head.innerHTML = `<style>${css}</style>`;
+		document.body.innerHTML =
+			"<p class=b>t</p><button class=b aria-label=Menu></button>";
+		return Array.from(
+			document.body.children,
+			(element) => window.getComputedStyle(element, pseudo).content,
+		).join(" ");
+	};
+	expect(content(".b:before { content: 'A' }", "::before")).toBe("\"A\" \"A\"");
+	expect(content(".b:AFTER { content: 'A' }", "::after")).toBe("\"A\" \"A\"");
+	expect(content(".b:not(.c):before { content: '' }", "::before"))
+		.toBe("\"\" \"\"");
+	expect(
+		content(
+			".b::before { content: '1' } .b:before { content: '2' }",
+			"::before",
+		),
+	).toBe("\"2\" \"2\"");
+	expect(content("p:before .b { content: 'A' }", "::before"))
+		.toBe("normal \"[ \" attr(aria-label)");
+	expect(termdom.renderANSI("<style>p:before { content: 'A' }</style><p>t"))
+		.toContain("At");
+	termdom.dispose();
+});
