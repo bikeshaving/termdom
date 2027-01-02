@@ -120,8 +120,18 @@ Node and Bun. There are no native dependencies, so
 ## Compatibility
 
 TermDOM runs the [web-platform-tests](https://web-platform-tests.org), the
-suite browsers are tested with, and passes 98.6% of the DOM tests it can
-run. [COMPATIBILITY.md](./COMPATIBILITY.md) lists which CSS features work.
+suite browsers are tested with:
+
+| | Passing |
+| --- | ---: |
+| [DOM, events, selection, shadow DOM](./docs/dom-conformance.md) | 98.6% |
+| [CSSOM](./docs/cssom-conformance.md) | 96.2% |
+| [Restyling when the page changes](./docs/selector-invalidation-conformance.md) | 99.0% |
+| [Media queries](./docs/mediaqueries-conformance.md) | 83.2% |
+
+Each report lists what fails, and what was left out because a terminal
+can't run it. [COMPATIBILITY.md](./COMPATIBILITY.md) lists which CSS
+features work.
 
 ## Name
 

@@ -26,10 +26,10 @@ in a handler attribute's code, so the few tests that rely on either fail.
 - Reference tests (no testharness, scored by pixels): 59
 - Excluded, each with its reason below: 238
 - Optional-feature subtests reporting unsupported: 6
-- Files whose harness completed: 855
-- Files whose harness did not complete: 97
-- Subtests passed: 96387
-- Subtests failed: 1391
+- Files whose harness completed: 868
+- Files whose harness did not complete: 84
+- Subtests passed: 96488
+- Subtests failed: 1349
 
 ## Exclusions
 
@@ -315,7 +315,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 | File | Harness | Passed | Failed |
 | --- | --- | ---: | ---: |
-| dom/nodes/Attr-prefix.html | OK | 6 | 0 |
+| dom/nodes/Attr-prefix.html | ERROR (Illegal invocation) | 0 | 0 |
 | dom/nodes/CharacterData-appendChild.html | OK | 9 | 0 |
 | dom/nodes/CharacterData-appendData.html | OK | 14 | 0 |
 | dom/nodes/CharacterData-data.html | OK | 16 | 0 |
@@ -329,7 +329,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/nodes/ChildNode-before.html | OK | 45 | 0 |
 | dom/nodes/ChildNode-replaceWith.html | OK | 33 | 0 |
 | dom/nodes/Comment-constructor.html | OK | 16 | 0 |
-| dom/nodes/DOMImplementation-createDocument-no-browsing-context.html | OK | 4 | 1 |
+| dom/nodes/DOMImplementation-createDocument-no-browsing-context.html | OK | 5 | 0 |
 | dom/nodes/DOMImplementation-createDocument.html | OK | 434 | 0 |
 | dom/nodes/DOMImplementation-createDocumentType.html | OK | 82 | 0 |
 | dom/nodes/DOMImplementation-createHTMLDocument-with-saved-implementation.html | OK | 1 | 0 |
@@ -441,7 +441,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/nodes/MutationObserver-takeRecords.html | OK | 3 | 0 |
 | dom/nodes/MutationObserver-textContent.html | OK | 4 | 0 |
 | dom/nodes/Node-appendChild-cereactions-vs-script.window.js | OK | 0 | 1 |
-| dom/nodes/Node-appendChild.html | OK | 8 | 3 |
+| dom/nodes/Node-appendChild.html | OK | 11 | 0 |
 | dom/nodes/Node-baseURI.html | OK | 9 | 0 |
 | dom/nodes/Node-childNodes-cache-2.html | OK | 1 | 0 |
 | dom/nodes/Node-childNodes-cache.html | OK | 1 | 0 |
@@ -471,17 +471,17 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/nodes/Node-parentNode-iframe.html | REFTEST | 0 | 0 |
 | dom/nodes/Node-parentNode.html | EXCLUDED (requires-browsing-context: a frame's document element parentage) | 0 | 0 |
 | dom/nodes/Node-properties.html | OK | 726 | 0 |
-| dom/nodes/Node-removeChild.html | OK | 19 | 9 |
+| dom/nodes/Node-removeChild.html | OK | 28 | 0 |
 | dom/nodes/Node-replaceChild.html | OK | 29 | 0 |
 | dom/nodes/Node-textContent.html | OK | 81 | 0 |
 | dom/nodes/NodeList-Iterable.html | OK | 8 | 0 |
 | dom/nodes/NodeList-live-mutations.window.js | OK | 4 | 0 |
 | dom/nodes/NodeList-static-length-getter-tampered-1.html | OK | 1 | 0 |
 | dom/nodes/NodeList-static-length-getter-tampered-2.html | OK | 1 | 0 |
-| dom/nodes/NodeList-static-length-getter-tampered-3.html | ERROR (Illegal invocation) | 0 | 0 |
+| dom/nodes/NodeList-static-length-getter-tampered-3.html | ERROR | 1 | 0 |
 | dom/nodes/NodeList-static-length-getter-tampered-indexOf-1.html | OK | 1 | 0 |
 | dom/nodes/NodeList-static-length-getter-tampered-indexOf-2.html | OK | 1 | 0 |
-| dom/nodes/NodeList-static-length-getter-tampered-indexOf-3.html | ERROR (Illegal invocation) | 0 | 0 |
+| dom/nodes/NodeList-static-length-getter-tampered-indexOf-3.html | ERROR | 1 | 0 |
 | dom/nodes/NonDocumentTypeChildNode-sibling-element.html | OK | 6 | 0 |
 | dom/nodes/ParentNode-append.html | OK | 25 | 0 |
 | dom/nodes/ParentNode-children.html | OK | 1 | 0 |
@@ -500,8 +500,8 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/nodes/ParentNode-querySelector-dupe-id.html | OK | 2 | 0 |
 | dom/nodes/ParentNode-querySelector-empty-attribute-value.html | OK | 2 | 0 |
 | dom/nodes/ParentNode-querySelector-escapes.html | OK | 68 | 0 |
-| dom/nodes/ParentNode-querySelector-host-pseudo-class.html | OK | 0 | 1 |
-| dom/nodes/ParentNode-querySelector-hyphen-prefix.html | OK | 3 | 1 |
+| dom/nodes/ParentNode-querySelector-host-pseudo-class.html | OK | 1 | 0 |
+| dom/nodes/ParentNode-querySelector-hyphen-prefix.html | OK | 4 | 0 |
 | dom/nodes/ParentNode-querySelector-innerHTML.html | OK | 1 | 0 |
 | dom/nodes/ParentNode-querySelector-invalid-comment-like.html | OK | 3 | 0 |
 | dom/nodes/ParentNode-querySelector-is-nested-pseudo-class.html | OK | 2 | 0 |
@@ -628,7 +628,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/nodes/moveBefore/stylesheet-no-refetch.html | TIMEOUT | 0 | 1 |
 | dom/nodes/moveBefore/throws-exception.html | OK | 1 | 0 |
 | dom/nodes/name-validation.html | OK | 5 | 0 |
-| dom/nodes/namespaced-attribute-mutations.html | OK | 14 | 10 |
+| dom/nodes/namespaced-attribute-mutations.html | OK | 21 | 3 |
 | dom/nodes/node-creation-realm.html | OK | 13 | 0 |
 | dom/nodes/node-realm-adoption-after-frame-removal.html | OK | 3 | 0 |
 | dom/nodes/node-realm-mixed-across-adoption.html | OK | 4 | 0 |
@@ -673,9 +673,9 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/collections/HTMLCollection-live-item-removal.html | OK | 2 | 0 |
 | dom/collections/HTMLCollection-live-mutations.window.js | OK | 5 | 0 |
 | dom/collections/HTMLCollection-own-props.html | OK | 6 | 2 |
-| dom/collections/HTMLCollection-supported-property-indices.html | OK | 2 | 5 |
+| dom/collections/HTMLCollection-supported-property-indices.html | OK | 4 | 3 |
 | dom/collections/HTMLCollection-supported-property-names.html | OK | 4 | 2 |
-| dom/collections/domstringmap-supported-property-names.html | OK | 2 | 3 |
+| dom/collections/domstringmap-supported-property-names.html | OK | 5 | 0 |
 | dom/collections/namednodemap-supported-property-names.html | OK | 3 | 0 |
 | dom/lists/DOMTokenList-Iterable.html | OK | 6 | 0 |
 | dom/lists/DOMTokenList-coverage-for-attributes.html | OK | 173 | 2 |
@@ -723,7 +723,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/events/Event-returnValue.html | OK | 7 | 0 |
 | dom/events/Event-stopImmediatePropagation.html | OK | 1 | 0 |
 | dom/events/Event-stopPropagation-cancel-bubbling.html | OK | 1 | 0 |
-| dom/events/Event-subclasses-constructors.html | OK | 43 | 6 |
+| dom/events/Event-subclasses-constructors.html | OK | 49 | 0 |
 | dom/events/Event-timestamp-cross-realm-getter.html | OK | 1 | 0 |
 | dom/events/Event-timestamp-high-resolution.html | OK | 4 | 0 |
 | dom/events/Event-timestamp-high-resolution.https.html | OK | 0 | 1 |
@@ -759,10 +759,10 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/events/event-global-is-still-set-when-reporting-exception-onerror.html | OK | 0 | 1 |
 | dom/events/event-global-replaceable.html | OK | 2 | 0 |
 | dom/events/event-global-set-before-handleEvent-lookup.window.js | OK | 1 | 0 |
-| dom/events/event-global.html | OK | 7 | 1 |
+| dom/events/event-global.html | OK | 6 | 2 |
 | dom/events/event-handler-attribute-replace-preserves-passive.html | OK | 2 | 0 |
 | dom/events/event-src-element-nullable.html | OK | 1 | 0 |
-| dom/events/focus-event-document-move.html | ERROR | 0 | 1 |
+| dom/events/focus-event-document-move.html | OK | 1 | 0 |
 | dom/events/handler-count.html | ERROR | 0 | 2 |
 | dom/events/label-default-action.html | OK | 1 | 0 |
 | dom/events/legacy-pre-activation-behavior.window.js | OK | 1 | 0 |
@@ -817,7 +817,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/events/relatedTarget.window.js | OK | 1 | 5 |
 | dom/events/remove-all-listeners.html | OK | 2 | 0 |
 | dom/events/scrolling/iframe-chains.html | OK | 0 | 1 |
-| dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html | TIMEOUT | 0 | 0 |
+| dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html | TIMEOUT | 0 | 2 |
 | dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html | TIMEOUT | 0 | 2 |
 | dom/events/scrolling/save-iframe-scroll-offset-when-display-none.sub.html | REFTEST | 0 | 0 |
 | dom/events/scrolling/scroll-cross-origin-iframes.html | TIMEOUT | 0 | 1 |
@@ -828,42 +828,42 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html | OK | 1 | 1 |
 | dom/events/scrolling/scrollIntoView-in-onscroll-to-sticky.html | TIMEOUT | 0 | 1 |
 | dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html | TIMEOUT | 0 | 1 |
-| dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fired-after-snap.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fired-to-document.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fired-to-element-with-overscroll-behavior.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fired-to-window.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html | TIMEOUT | 0 | 0 |
+| dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html | OK | 2 | 0 |
+| dom/events/scrolling/scrollend-event-fired-after-snap.html | OK | 0 | 2 |
+| dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html | OK | 0 | 1 |
+| dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html | TIMEOUT | 1 | 7 |
+| dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html | TIMEOUT | 2 | 6 |
+| dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html | OK | 0 | 5 |
+| dom/events/scrolling/scrollend-event-fired-to-document.html | ERROR | 0 | 2 |
+| dom/events/scrolling/scrollend-event-fired-to-element-with-overscroll-behavior.html | OK | 0 | 1 |
+| dom/events/scrolling/scrollend-event-fired-to-window.html | OK | 0 | 1 |
+| dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html | OK | 0 | 1 |
 | dom/events/scrolling/scrollend-event-fires-on-visual-viewport.html | ERROR | 0 | 0 |
 | dom/events/scrolling/scrollend-event-fires-to-iframe-inner-frame.html | REFTEST | 0 | 0 |
-| dom/events/scrolling/scrollend-event-fires-to-iframe-window.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-for-user-scroll.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-handler-content-attributes.html | TIMEOUT | 0 | 0 |
-| dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html | TIMEOUT | 0 | 0 |
+| dom/events/scrolling/scrollend-event-fires-to-iframe-window.html | OK | 1 | 5 |
+| dom/events/scrolling/scrollend-event-for-user-scroll.html | OK | 3 | 2 |
+| dom/events/scrolling/scrollend-event-handler-content-attributes.html | OK | 4 | 0 |
+| dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html | OK | 3 | 0 |
 | dom/events/scrolling/scrollend-event-not-fired-on-no-scroll.html | OK | 1 | 3 |
-| dom/events/scrolling/scrollend-fires-to-text-input.html | OK | 5 | 0 |
+| dom/events/scrolling/scrollend-fires-to-text-input.html | TIMEOUT | 0 | 5 |
 | dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html | OK | 0 | 1 |
 | dom/events/scrolling/visibility-hidden-scrolls.html | OK | 0 | 2 |
 | dom/events/scrolling/wheel-event-composed.html | ERROR | 0 | 1 |
 | dom/events/scrolling/wheel-event-no-scroll-after-prevent-default.html | OK | 0 | 1 |
-| dom/events/scrolling/wheel-event-transactions-basic.html | TIMEOUT | 0 | 0 |
+| dom/events/scrolling/wheel-event-transactions-basic.html | OK | 0 | 3 |
 | dom/events/scrolling/wheel-event-transactions-multiple-action-chains.html | TIMEOUT | 0 | 1 |
-| dom/events/scrolling/wheel-event-transactions-target-display-change.html | TIMEOUT | 0 | 0 |
+| dom/events/scrolling/wheel-event-transactions-target-display-change.html | OK | 0 | 2 |
 | dom/events/scrolling/wheel-event-transactions-target-elements.html | OK | 0 | 1 |
 | dom/events/scrolling/wheel-event-transactions-target-move.html | TIMEOUT | 0 | 1 |
 | dom/events/scrolling/wheel-event-transactions-target-removal.html | TIMEOUT | 0 | 1 |
-| dom/events/scrolling/wheel-event-transactions-target-resize.html | TIMEOUT | 0 | 0 |
+| dom/events/scrolling/wheel-event-transactions-target-resize.html | OK | 0 | 2 |
 | dom/events/shadow-relatedTarget.html | OK | 2 | 0 |
 | dom/events/webkit-animation-end-event.html | EXCLUDED (requires-css-animations: a running CSS animation) | 0 | 0 |
 | dom/events/webkit-animation-iteration-event.html | EXCLUDED (requires-css-animations: a running CSS animation) | 0 | 0 |
 | dom/events/webkit-animation-start-event.html | EXCLUDED (requires-css-animations: a running CSS animation) | 0 | 0 |
 | dom/events/webkit-transition-end-event.html | OK | 13 | 0 |
 | dom/events/window-composed-path.html | OK | 1 | 0 |
-| dom/events/window-event-restored-after-throwing-onerror.html | OK | 1 | 0 |
+| dom/events/window-event-restored-after-throwing-onerror.html | OK | 0 | 1 |
 | dom/ranges/Range-adopt-test.html | OK | 4 | 0 |
 | dom/ranges/Range-attribute-nodes.html | OK | 26 | 0 |
 | dom/ranges/Range-attributes.html | OK | 1 | 0 |
@@ -1002,7 +1002,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | selection/fire-selectionchange-event-on-pressing-backspace.html | OK | 2 | 0 |
 | selection/fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html | OK | 1 | 0 |
 | selection/getRangeAt.html | OK | 4 | 0 |
-| selection/getSelection.html | OK | 14 | 4 |
+| selection/getSelection.html | OK | 18 | 0 |
 | selection/idlharness.window.js | ERROR (missing script /resources/WebIDLParser.js) | 0 | 0 |
 | selection/isCollapsed.html | OK | 29 | 0 |
 | selection/modify-extend-word-trailing-inline-block.tentative.html | OK | 1 | 0 |
@@ -1023,7 +1023,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | selection/script-and-style-elements.html | OK | 0 | 1 |
 | selection/select-end-of-line-image.tentative.html | OK | 0 | 1 |
 | selection/selectAllChildren.html | OK | 2242 | 0 |
-| selection/selection-content-visibility-hidden.html | OK | 1 | 0 |
+| selection/selection-content-visibility-hidden.html | OK | 0 | 1 |
 | selection/selection-direction-on-double-click.tentative.html | OK | 0 | 1 |
 | selection/selection-direction-on-single-click.html | OK | 0 | 1 |
 | selection/selection-direction-on-triple-click.tentative.html | OK | 0 | 1 |
@@ -1069,9 +1069,9 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | selection/textcontrols/selectionchange-on-shadow-dom.html | OK | 0 | 1 |
 | selection/textcontrols/selectionchange.html | OK | 44 | 16 |
 | selection/toString-ff-bug-001.html | OK | 1 | 0 |
-| selection/toString-user-select-none.html | OK | 0 | 3 |
+| selection/toString-user-select-none.html | OK | 1 | 2 |
 | selection/type.html | OK | 29 | 0 |
-| selection/user-select-on-input-and-contenteditable.html | OK | 0 | 5 |
+| selection/user-select-on-input-and-contenteditable.html | OK | 3 | 2 |
 | shadow-dom/Document-caretPositionFromPoint.tentative.html | OK | 11 | 3 |
 | shadow-dom/Document-prototype-adoptNode.html | OK | 2 | 0 |
 | shadow-dom/Document-prototype-currentScript.html | TIMEOUT | 2 | 6 |
@@ -1086,7 +1086,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | shadow-dom/MouseEvent-prototype-offsetX-offsetY.html | OK | 1 | 2 |
 | shadow-dom/Node-prototype-cloneNode.html | OK | 4 | 0 |
 | shadow-dom/Range-prototype-insertNode.html | OK | 1 | 0 |
-| shadow-dom/ShadowRoot-interface.html | OK | 10 | 2 |
+| shadow-dom/ShadowRoot-interface.html | OK | 12 | 0 |
 | shadow-dom/Slottable-mixin.html | OK | 4 | 0 |
 | shadow-dom/accesskey.tentative.html | TIMEOUT | 0 | 2 |
 | shadow-dom/assign-slottables-after-removing-shadow-tree-from-document.html | OK | 1 | 0 |
@@ -1101,11 +1101,11 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | shadow-dom/declarative/declarative-shadow-dom-basic.html | OK | 22 | 0 |
 | shadow-dom/declarative/declarative-shadow-dom-opt-in.html | EXCLUDED (requires-script-execution: the opt-in is read by a script the parser runs) | 0 | 0 |
 | shadow-dom/declarative/declarative-shadow-dom-repeats-2.html | EXCLUDED (requires-script-execution: the second template is judged by a script the parser runs between them) | 0 | 0 |
-| shadow-dom/declarative/declarative-shadow-dom-repeats-slot-assignment.html | OK | 0 | 2 |
+| shadow-dom/declarative/declarative-shadow-dom-repeats-slot-assignment.html | OK | 2 | 0 |
 | shadow-dom/declarative/declarative-shadow-dom-repeats.html | OK | 3 | 0 |
 | shadow-dom/declarative/declarative-shadow-dom-serialization.html | OK | 2 | 0 |
-| shadow-dom/declarative/declarative-shadow-dom-slot-assignment-serialization.html | OK | 1 | 2 |
-| shadow-dom/declarative/declarative-shadow-dom-slot-assignment.html | OK | 3 | 5 |
+| shadow-dom/declarative/declarative-shadow-dom-slot-assignment-serialization.html | OK | 3 | 0 |
+| shadow-dom/declarative/declarative-shadow-dom-slot-assignment.html | OK | 7 | 1 |
 | shadow-dom/declarative/declarative-shadow-dom-write-to-iframe.html | EXCLUDED (requires-browsing-context: the markup is written into a frame's document) | 0 | 0 |
 | shadow-dom/declarative/declarative-with-disabled-shadow.html | EXCLUDED (requires-script-execution: the definition that disables shadow roots is registered by a script the parser runs) | 0 | 0 |
 | shadow-dom/declarative/gethtml-ordering.html | EXCLUDED (requires-script-execution: the serialization order is read by a script the parser runs mid-document) | 0 | 0 |
@@ -1220,7 +1220,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | shadow-dom/focus/click-focus-delegatesFocus-tabindex-zero.html | OK | 0 | 1 |
 | shadow-dom/focus/click-focus-slot-ancestor.html | OK | 2 | 1 |
 | shadow-dom/focus/delegatesFocus-tabindex-change.html | OK | 1 | 0 |
-| shadow-dom/focus/focus-autofocus.html | OK | 5 | 0 |
+| shadow-dom/focus/focus-autofocus.html | OK | 2 | 3 |
 | shadow-dom/focus/focus-click-on-shadow-host.html | OK | 0 | 1 |
 | shadow-dom/focus/focus-method-delegatesFocus-nested-browsing-context.html | OK | 1 | 0 |
 | shadow-dom/focus/focus-method-delegatesFocus.html | OK | 15 | 0 |
@@ -1260,7 +1260,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | shadow-dom/imperative-slot-api-disconnected.html | OK | 1 | 0 |
 | shadow-dom/imperative-slot-api-slotchange.html | OK | 13 | 0 |
 | shadow-dom/imperative-slot-api.html | OK | 16 | 0 |
-| shadow-dom/imperative-slot-fallback-clear.html | OK | 0 | 2 |
+| shadow-dom/imperative-slot-fallback-clear.html | OK | 2 | 0 |
 | shadow-dom/imperative-slot-initial-fallback.html | OK | 2 | 0 |
 | shadow-dom/imperative-slot-layout-invalidation-001.html | REFTEST | 0 | 0 |
 | shadow-dom/input-element-list.html | OK | 2 | 0 |
@@ -1342,7 +1342,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | shadow-dom/untriaged/events/test-001.html | OK | 1 | 0 |
 | shadow-dom/untriaged/html-elements-in-shadow-trees/html-forms/test-001.html | OK | 2 | 0 |
 | shadow-dom/untriaged/html-elements-in-shadow-trees/html-forms/test-002.html | OK | 3 | 0 |
-| shadow-dom/untriaged/html-elements-in-shadow-trees/html-forms/test-003.html | OK | 0 | 1 |
+| shadow-dom/untriaged/html-elements-in-shadow-trees/html-forms/test-003.html | TIMEOUT | 0 | 1 |
 | shadow-dom/untriaged/html-elements-in-shadow-trees/inert-html-elements/test-001.html | EXCLUDED (requires-browsing-context: the fixture is a rendered document in a frame) | 0 | 0 |
 | shadow-dom/untriaged/html-elements-in-shadow-trees/inert-html-elements/test-002.html | OK | 1 | 0 |
 | shadow-dom/untriaged/shadow-trees/nested-shadow-trees/nested_tree_reftest.html | REFTEST | 0 | 0 |
@@ -1391,13 +1391,13 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | custom-elements/HTMLElement-constructor.html | OK | 6 | 6 |
 | custom-elements/adopted-callback.html | OK | 61 | 10 |
 | custom-elements/append-children-to-new-parent-cycle.html | OK | 1 | 0 |
-| custom-elements/attribute-changed-callback.html | OK | 12 | 1 |
+| custom-elements/attribute-changed-callback.html | OK | 13 | 0 |
 | custom-elements/builtin-coverage.html | EXCLUDED (customized built-ins: every case defines a customized built-in with an extends option) | 0 | 0 |
 | custom-elements/connected-callbacks-html-fragment-parsing.html | OK | 7 | 1 |
 | custom-elements/connected-callbacks-template.html | EXCLUDED (requires-script-execution: the definition is registered by a script the parser runs inside the template) | 0 | 0 |
 | custom-elements/connected-callbacks.html | OK | 35 | 5 |
 | custom-elements/createElement-reentrant-construction.window.js | OK | 2 | 0 |
-| custom-elements/cross-realm-callback-report-exception.html | ERROR (Cannot set properties of undefined (setting 'onerror')) | 0 | 0 |
+| custom-elements/cross-realm-callback-report-exception.html | OK | 0 | 5 |
 | custom-elements/custom-element-reaction-queue.html | EXCLUDED (requires-script-execution: the reaction order under test is the parser's own) | 0 | 0 |
 | custom-elements/customized-built-in-constructor-exceptions.html | ERROR (A customized built-in element is not implemented here) | 0 | 0 |
 | custom-elements/disconnected-callbacks.html | OK | 35 | 5 |
@@ -1430,7 +1430,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | custom-elements/form-associated/form-disabled-legend.html | OK | 5 | 1 |
 | custom-elements/form-associated/form-elements-namedItem.html | OK | 1 | 2 |
 | custom-elements/form-associated/form-reset-callback.html | OK | 2 | 1 |
-| custom-elements/form-associated/label-delegatesFocus.html | OK | 0 | 2 |
+| custom-elements/form-associated/label-delegatesFocus.html | OK | 2 | 0 |
 | custom-elements/historical.html | OK | 3 | 0 |
 | custom-elements/htmlconstructor/newtarget-customized-builtins.html | OK | 0 | 10 |
 | custom-elements/htmlconstructor/newtarget.html | OK | 1 | 9 |
@@ -1449,7 +1449,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | custom-elements/perform-microtask-checkpoint-before-construction.html | OK | 0 | 2 |
 | custom-elements/pseudo-class-defined-customized-builtins.html | ERROR | 3 | 1 |
 | custom-elements/pseudo-class-defined-print.html | REFTEST | 0 | 0 |
-| custom-elements/pseudo-class-defined.html | ERROR | 21 | 3 |
+| custom-elements/pseudo-class-defined.html | ERROR | 23 | 1 |
 | custom-elements/range-and-constructors.html | OK | 2 | 0 |
 | custom-elements/reaction-timing.html | OK | 3 | 0 |
 | custom-elements/reactions/Animation.html | OK | 1 | 2 |
@@ -1457,10 +1457,10 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | custom-elements/reactions/AriaMixin-string-attributes.html | OK | 80 | 0 |
 | custom-elements/reactions/AriaMixin-string-attributes.tentative.html | OK | 8 | 0 |
 | custom-elements/reactions/Attr.html | OK | 2 | 0 |
-| custom-elements/reactions/CSSStyleDeclaration.html | OK | 11 | 19 |
+| custom-elements/reactions/CSSStyleDeclaration.html | OK | 22 | 8 |
 | custom-elements/reactions/ChildNode.html | OK | 7 | 0 |
-| custom-elements/reactions/DOMStringMap.html | OK | 4 | 4 |
-| custom-elements/reactions/DOMTokenList.html | OK | 16 | 3 |
+| custom-elements/reactions/DOMStringMap.html | OK | 8 | 0 |
+| custom-elements/reactions/DOMTokenList.html | OK | 19 | 0 |
 | custom-elements/reactions/Document.html | OK | 3 | 9 |
 | custom-elements/reactions/Element.html | OK | 47 | 0 |
 | custom-elements/reactions/ElementContentEditable.html | OK | 2 | 0 |
@@ -1530,14 +1530,14 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | custom-elements/registries/constructor-reentry-createElement.window.js | OK | 2 | 2 |
 | custom-elements/registries/constructor-reentry-with-different-definition.html | OK | 0 | 4 |
 | custom-elements/registries/define-customized-builtins.html | OK | 15 | 0 |
-| custom-elements/registries/define.html | OK | 48 | 22 |
+| custom-elements/registries/define.html | OK | 70 | 0 |
 | custom-elements/registries/element-mutation-null-registry-removal.html | OK | 1 | 0 |
 | custom-elements/registries/element-mutation.html | OK | 15 | 0 |
 | custom-elements/registries/global.window.js | OK | 0 | 5 |
 | custom-elements/registries/initial-about-blank.window.js | OK | 0 | 1 |
 | custom-elements/registries/per-document.html | OK | 1 | 2 |
 | custom-elements/registries/pseudo-class-defined.window.js | OK | 3 | 0 |
-| custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute.html | OK | 6 | 17 |
+| custom-elements/registries/scoped-custom-element-registry-customelementregistry-attribute.html | OK | 7 | 16 |
 | custom-elements/registries/scoped-registry-append.html | OK | 9 | 7 |
 | custom-elements/registries/scoped-registry-define-upgrade-criteria.html | ERROR | 3 | 11 |
 | custom-elements/registries/scoped-registry-define-upgrade-order.html | OK | 0 | 7 |
@@ -1566,10 +1566,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 | custom-elements/upgrading/upgrading-parser-created-element.html | EXCLUDED (requires-script-execution: the element under test is one the parser created around a script it ran) | 0 | 0 |
 
 ## Failing subtests
-
-### dom/nodes/DOMImplementation-createDocument-no-browsing-context.html
-
-- createHTMLDocument: iframe should not load in a document without a browsing context: assert_equals: contentWindow should be null before setting src expected null but got object "[object Window]"
 
 ### dom/nodes/Document-createElement-namespace.html
 
@@ -2135,39 +2131,13 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - Custom element reactions follow script execution: A customized built-in element is not implemented here
 
-### dom/nodes/Node-appendChild.html
-
-- Appending a document: Cannot read properties of undefined (reading 'document')
-- Adopting an orphan: Cannot read properties of undefined (reading 'document')
-- Adopting a non-orphan: Cannot read properties of undefined (reading 'document')
-
 ### dom/nodes/Node-cloneNode-document-allow-declarative-shadow-roots.window.js
 
 - cloneNode() and document's allow declarative shadow roots: This document is not a stream
 
-### dom/nodes/Node-removeChild.html
-
-- Passing a detached element from a frame document to removeChild should not affect it.: Cannot read properties of undefined (reading 'document')
-- Passing a non-detached element from a frame document to removeChild should not affect it.: Cannot read properties of undefined (reading 'document')
-- Calling removeChild on a element from a frame document with no children should throw NOT_FOUND_ERR.: Cannot read properties of undefined (reading 'document')
-- Passing a detached text from a frame document to removeChild should not affect it.: Cannot read properties of undefined (reading 'document')
-- Passing a non-detached text from a frame document to removeChild should not affect it.: Cannot read properties of undefined (reading 'document')
-- Calling removeChild on a text from a frame document with no children should throw NOT_FOUND_ERR.: Cannot read properties of undefined (reading 'document')
-- Passing a detached comment from a frame document to removeChild should not affect it.: Cannot read properties of undefined (reading 'document')
-- Passing a non-detached comment from a frame document to removeChild should not affect it.: Cannot read properties of undefined (reading 'document')
-- Calling removeChild on a comment from a frame document with no children should throw NOT_FOUND_ERR.: Cannot read properties of undefined (reading 'document')
-
 ### dom/nodes/ParentNode-querySelector-All.html
 
 - Selectors-API Test Suite: HTML: Cannot read properties of null (reading 'appendChild')
-
-### dom/nodes/ParentNode-querySelector-host-pseudo-class.html
-
-- Using :host pseudo-class selector in shadow DOM: assert_equals: querySelector with :host pseudo-class should find the element expected Element node <article></article> but got null
-
-### dom/nodes/ParentNode-querySelector-hyphen-prefix.html
-
-- ID selector with hyphen-prefix followed by numbers: assert_throws_dom: function "() => {
 
 ### dom/nodes/getElementById-namespaced-id.html
 
@@ -2249,15 +2219,8 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 ### dom/nodes/namespaced-attribute-mutations.html
 
-- change a namespaced style attribute preserves HTML inline style: assert_equals: expected "green" but got ""
-- replace a namespaced style attribute preserves HTML inline style: assert_equals: expected "green" but got ""
-- change a namespaced style attribute preserves SVG inline style: assert_equals: expected "green" but got ""
-- replace a namespaced style attribute preserves SVG inline style: assert_equals: expected "green" but got ""
-- A namespaced slot attribute does not assign a slot: assert_equals: expected "" but got "target"
-- A namespaced open attribute does not fire a toggle event: assert_false: expected false got true
-- A namespaced src attribute does not navigate an iframe: assert_equals: expected "" but got "data:text/html,namespaced"
-- A namespaced type attribute does not change an input's state: assert_equals: expected "text" but got "file"
 - A namespaced selected attribute does not change an option's selectedness: assert_equals: expected -1 but got 0
+- A namespaced multiple attribute does not reset a select: assert_equals: expected -1 but got 0
 - A namespaced size attribute does not reset a select: assert_equals: expected -1 but got 0
 
 ### dom/nodes/post-connection-steps-shadow-tree.html
@@ -2295,8 +2258,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 ### dom/collections/HTMLCollection-supported-property-indices.html
 
-- Handling of property names that look like integers around 2^31: assert_equals: expected (undefined) undefined but got (object) Element node <foo id="2147483645"></foo>
-- Handling of property names that look like integers around 2^32: assert_equals: expected (undefined) undefined but got (object) Element node <foo id="4294967293"></foo>
 - Trying to set an expando that would shadow an already-existing indexed property: assert_equals: expected (object) Element node <foo id="-2"></foo> but got (undefined) undefined
 - Trying to set an expando with an indexed property name past the end of the list: assert_equals: expected (undefined) undefined but got (number) 5
 - Trying to delete an indexed property name should never work: assert_equals: expected (object) Element node <foo id="-2"></foo> but got (undefined) undefined
@@ -2305,12 +2266,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - Trying to set an expando that would shadow an already-existing named property: assert_throws_js: function "function() {
 - Trying to set an expando that shadows a named property that gets added later: assert_equals: expected (object) Element node <span id="new-id"></span> but got (undefined) undefined
-
-### dom/collections/domstringmap-supported-property-names.html
-
-- Object.getOwnPropertyNames on DOMStringMap, data attribute trailing hyphen: "id-" is not a name a data-* attribute has
-- Object.getOwnPropertyNames on DOMStringMap, multiple data attributes: assert_array_equals: expected property 0 to be "id" but got "dateOfBirth" (expected array ["id", "user", "dateOfBirth"] got ["dateOfBirth", "id", "user"])
-- Object.getOwnPropertyNames on DOMStringMap, attribute set on element in JS: assert_array_equals: expected property 0 to be "uniqueId" but got "age" (expected array ["uniqueId", "age"] got ["age", "uniqueId"])
 
 ### dom/lists/DOMTokenList-coverage-for-attributes.html
 
@@ -2360,15 +2315,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - Calling initEvent must unset the stop propagation flag.: assert_false: cancelBubble must be false expected false got true
 
-### dom/events/Event-subclasses-constructors.html
-
-- UIEvent constructor (argument with non-default values): There is no window for an event to come through
-- FocusEvent constructor (argument with non-default values): There is no window for an event to come through
-- MouseEvent constructor (argument with non-default values): There is no window for an event to come through
-- WheelEvent constructor (argument with non-default values): There is no window for an event to come through
-- KeyboardEvent constructor (argument with non-default values): There is no window for an event to come through
-- CompositionEvent constructor (argument with non-default values): There is no window for an event to come through
-
 ### dom/events/Event-timestamp-high-resolution.https.html
 
 - Constructed GamepadEvent timestamp should be high resolution and have the same time origin as performance.now(): window[eventType] is not a constructor
@@ -2398,15 +2344,12 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 ### dom/events/event-global-is-still-set-when-reporting-exception-onerror.html
 
-- window.onerror handler restores window.event after it reports an exception: Cannot read properties of undefined (reading 'Function')
+- window.onerror handler restores window.event after it reports an exception: Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.
 
 ### dom/events/event-global.html
 
+- window.event is undefined inside window.onerror if the target is in a shadow tree (ErrorEvent dispatched inside shadow tree): Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.
 - window.event is set to the current event, which is the event passed to dispatch (2): XMLHttpRequest is not defined
-
-### dom/events/focus-event-document-move.html
-
-- Moving a node during mousedown should not crash: Test timed out
 
 ### dom/events/handler-count.html
 
@@ -2517,6 +2460,11 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - Wheel scroll in iframe chains to containing element.: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
 
+### dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html
+
+- Scroll event fired for <input> element.: Test timed out
+- Scroll event fired for <textarea> element.: 
+
 ### dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html
 
 - Ensure that the scroll position is not lost when the local iframe is set to display:none and shown again.: Test timed out
@@ -2543,11 +2491,85 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - scrolling state is false at the end of the test: Test timed out
 
+### dom/events/scrolling/scrollend-event-fired-after-snap.html
+
+- Tests that scrollend is fired after scroll snap animation completion.: promise_test: Unhandled rejection with value: object "Error: testdriver: a terminal reports no touch input"
+- Tests that scrollend is fired after fling snap animation completion.: promise_test: Unhandled rejection with value: object "Error: testdriver: a terminal reports no touch input"
+
+### dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html
+
+- scrollend event fired after load for mandatory snap point: promise_test: Unhandled rejection with value: "No scrollend event received for target [object HTMLDivElement]"
+
+### dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html
+
+- Tests scrollend event for calling scrollTo with behavior 'smooth' on subframe.: promise_test: Unhandled rejection with value: "No scrollend event received for target [object HTMLDivElement]"
+- Tests scrollend event for calling scrollBy with behavior 'auto' on subframe.: promise_test: Unhandled rejection with value: "No scrollend event received for target [object HTMLDivElement]"
+- Tests scrollend event for calling scrollBy with behavior 'smooth' on subframe.: Test timed out
+- Tests scrollend event for calling scrollTo with behavior 'auto' on root.: 
+- Tests scrollend event for calling scrollTo with behavior 'smooth' on root.: 
+- Tests scrollend event for calling scrollBy with behavior 'auto' on root.: 
+- Tests scrollend event for calling scrollBy with behavior 'smooth' on root.: 
+
+### dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html
+
+- Tests scrollend event for [scrollTop] behavior:'smooth' on root.: assert_false: Scrollend should not fire to target that has not scrolled expected false got true
+- Tests scrollend event for [scrollLeft] behavior:'smooth' on root.: assert_false: Scrollend should not fire to target that has not scrolled expected false got true
+- Tests scrollend event for [scrollTop] behavior:'auto' on subframe.: promise_test: Unhandled rejection with value: "No scrollend event received for target [object HTMLDivElement]"
+- Tests scrollend event for [scrollLeft] behavior:'auto' on subframe.: promise_test: Unhandled rejection with value: "No scrollend event received for target [object HTMLDivElement]"
+- Tests scrollend event for [scrollTop] behavior:'auto' on root.: Test timed out
+- Tests scrollend event for [scrollLeft] behavior:'auto' on root.: 
+
+### dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html
+
+- Tests scrollend event for scrollIntoView with behavior 'auto' on subframe.: assert_false: subframe targetted, but document scrollend arrived expected false got true
+- Tests scrollend event for scrollIntoView with behavior 'smooth' on subframe.: assert_false: subframe targetted, but document scrollend arrived expected false got true
+- Tests scrollend event for scrollIntoView with behavior 'auto' on root.: assert_false: root element targetted, but element scrollend arrived expected false got true
+- Tests scrollend event for scrollIntoView with behavior 'smooth' on root.: assert_false: root element targetted, but element scrollend arrived expected false got true
+- Tests scrollend event for nested scrollIntoView.: assert_equals: Nested scrollIntoView root_element scrollLeft expected 0 but got 20
+
+### dom/events/scrolling/scrollend-event-fired-to-document.html
+
+- testing, vertical: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+- testing, horizontal: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+
+### dom/events/scrolling/scrollend-event-fired-to-element-with-overscroll-behavior.html
+
+- Tests that the scroll is not propagated beyond div with non-auto overscroll-behavior.: promise_test: Unhandled rejection with value: object "Error: testdriver: a terminal reports no touch input"
+
+### dom/events/scrolling/scrollend-event-fired-to-window.html
+
+- testing, vertical: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+
+### dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html
+
+- scrollend event is fired after repeated Page Down key presses reach the end of the scroll region.: assert_unreached: window got unexpected scrollend event. Reached unreachable code
+
+### dom/events/scrolling/scrollend-event-fires-to-iframe-window.html
+
+- Tests that the target_div within iframe gets scrollend event when clicking scrollbar.: promise_test: Unhandled rejection with value: object "TypeError: Cannot read properties of null (reading 'offsetWidth')"
+- Tests that the target_div within iframe gets scrollend event when dragging the scrollbar thumb.: promise_test: Unhandled rejection with value: object "TypeError: Cannot read properties of null (reading 'offsetWidth')"
+- Tests that the target_div within iframe gets scrollend event when mouse wheel scrolling.: promise_test: Unhandled rejection with value: object "TypeError: Cannot read properties of null (reading 'scrollTop')"
+- Tests that the target_div within iframe gets scrollend event when sending DOWN key to the target.: promise_test: Unhandled rejection with value: object "TypeError: Cannot read properties of null (reading 'scrollTop')"
+- scrollend fires to iframe window on mousewheelscroll: promise_test: Unhandled rejection with value: object "TypeError: Cannot read properties of null (reading 'getBoundingClientRect')"
+
+### dom/events/scrolling/scrollend-event-for-user-scroll.html
+
+- Tests that the target_div gets scrollend event when mouse wheel scrolling.: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+- Tests that the target_div gets scrollend event when sending DOWN key to the target.: assert_unreached: window got unexpected scrollend event. Reached unreachable code
+
 ### dom/events/scrolling/scrollend-event-not-fired-on-no-scroll.html
 
 - No scroll via wheel on div shouldn't fire scrollend.: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
 - No scroll via wheel on document shouldn't fire scrollend.: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
 - No scroll via keys on document shouldn't fire scrollend.: assert_unreached: no scroll, so no scrollend expected Reached unreachable code
+
+### dom/events/scrolling/scrollend-fires-to-text-input.html
+
+- scrolled input field should receive scrollend when setting scrollLeft.: Test timed out
+- scrolled input field should receive scrollend with scrollBy({ behavior: 'smooth' }).: 
+- scrolled input field should receive scrollend with scrollBy({ behavior: 'instant' }).: 
+- scrolled input field should receive scrollend with scrollTo({ behavior: 'smooth' }).: 
+- scrolled input field should receive scrollend with scrollTo({ behavior: 'instant' }).: 
 
 ### dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html
 
@@ -2566,9 +2588,20 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - When `preventDefault` is called on a WheelEvent, scrolling should be prevented.: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
 
+### dom/events/scrolling/wheel-event-transactions-basic.html
+
+- Wheel events should be captured to one target #1: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+- Wheel events should be captured to one target #2: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+- The wheel event transactions target may not be a scroll frame: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+
 ### dom/events/scrolling/wheel-event-transactions-multiple-action-chains.html
 
 - Two separate webdriver action chains should have different wheel event transactions: Test timed out
+
+### dom/events/scrolling/wheel-event-transactions-target-display-change.html
+
+- Modify the initial wheel event target to display:none: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+- Modify the initial wheel event target to display:contents: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
 
 ### dom/events/scrolling/wheel-event-transactions-target-elements.html
 
@@ -2581,6 +2614,15 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 ### dom/events/scrolling/wheel-event-transactions-target-removal.html
 
 - Remove the initial wheel event target.: Test timed out
+
+### dom/events/scrolling/wheel-event-transactions-target-resize.html
+
+- Resize the initial target and use a passive:false listener: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+- Resize the initial target and use a passive:true listener: promise_test: Unhandled rejection with value: object "Error: testdriver: wheel action sources are not sent"
+
+### dom/events/window-event-restored-after-throwing-onerror.html
+
+- window.event is restored after a throwing window.onerror handler: Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.
 
 ### dom/ranges/Range-in-shadow-after-the-shadow-removed.html
 
@@ -2814,13 +2856,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - selectionchange event fired on the document in case TextControl element is in Shadow Tree: assert_equals: element.value should be hell expected "hell" but got "hello"
 
-### selection/getSelection.html
-
-- getSelection() on HTML document with null defaultView must be null: assert_equals: expected null but got object ""
-- getSelection() on XML document with null defaultView must be null: assert_equals: expected null but got object ""
-- getSelection() on HTML document with null defaultView must be null inside an iframe onload: assert_equals: expected null but got object ""
-- getSelection() on HTML document with null defaultView must be null inside an iframe immediately after appendChild: assert_equals: expected null but got object ""
-
 ### selection/modify-line-flex-column.tentative.html
 
 - forward: assert_equals: expected "e\n\nTwo\n\nTh" but got "e\nTwo\nTh"
@@ -2860,6 +2895,10 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 ### selection/select-end-of-line-image.tentative.html
 
 - Select image at the end of the line.: promise_test: Unhandled rejection with value: object "Error: testdriver: pointer position (125, 21) is outside the viewport"
+
+### selection/selection-content-visibility-hidden.html
+
+- Text with content-visibility: hidden is not selected: assert_equals: Text with content-visibility: hidden should not be selected expected "" but got "This is hidden text."
 
 ### selection/selection-direction-on-double-click.tentative.html
 
@@ -2947,15 +2986,11 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - Selection.toString() excludes basic user-select: none content: assert_equals: Basic user-select: none content should be excluded expected "ac" but got "\n    ac\n  "
 - Selection.toString() excludes nested user-select: none content: assert_equals: Nested user-select: none content should be excluded expected "start  end" but got "\n    start  end\n  "
-- Selection.toString() includes selectable children in unselectable container: assert_equals: Selectable children should be included even in unselectable container expected "selectabletext" but got ""
 
 ### selection/user-select-on-input-and-contenteditable.html
 
-- selection for auto: promise_test: Unhandled rejection with value: object "Error: element click intercepted error"
-- selection for text: promise_test: Unhandled rejection with value: object "Error: element click intercepted error"
-- selection for none: promise_test: Unhandled rejection with value: object "Error: element click intercepted error"
-- selection for contain: promise_test: Unhandled rejection with value: object "Error: element click intercepted error"
-- selection for all: promise_test: Unhandled rejection with value: object "Error: element click intercepted error"
+- selection for none: assert_not_equals: Selection should've moved on click. got disallowed value 0
+- selection for contain: assert_not_equals: Selection should've moved on click. got disallowed value 0
 
 ### shadow-dom/Document-caretPositionFromPoint.tentative.html
 
@@ -3018,11 +3053,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 - MouseEvent's offsetX and offsetY attributes must be relative to the target.: assert_equals: expected 21 but got 6
 - MouseEvent's offsetX and offsetY attributes must be relative to the shadow host when an event is dispatched inside its shadow tree.: assert_equals: expected 21 but got 6
 
-### shadow-dom/ShadowRoot-interface.html
-
-- ShadowRoot.styleSheets must return a StyleSheetList sequence containing the shadow root style sheets when shadow root is open.: assert_equals: shadowRoot.styleSheets must be empty when the shadow root is not connected expected 0 but got 2
-- ShadowRoot.styleSheets must return a StyleSheetList sequence containing the shadow root style sheets when shadow root is closed.: assert_equals: shadowRoot.styleSheets must be empty when the shadow root is not connected expected 0 but got 2
-
 ### shadow-dom/accesskey.tentative.html
 
 - button element with accesskey in the shadow tree of open mode: Test timed out
@@ -3032,22 +3062,8 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - Declarative Shadow DOM: shadow root should be available to element internals: assert_true: expected true got false
 
-### shadow-dom/declarative/declarative-shadow-dom-repeats-slot-assignment.html
-
-- attachShadow() on declarative shadow root with manual slotAssignment: assert_equals: slotAssignment should be "manual" from declarative attribute expected "manual" but got "named"
-- attachShadow() on declarative shadow root does not change slotAssignment: assert_equals: expected "manual" but got "named"
-
-### shadow-dom/declarative/declarative-shadow-dom-slot-assignment-serialization.html
-
-- shadowrootslotassignment=manual is serialized and appears before shadowrootclonable and shadowrootserializable: assert_equals: expected "manual" but got "named"
-- shadowrootslotassignment=manual serializes between shadowrootdelegatesfocus and shadowrootclonable: assert_equals: expected "manual" but got "named"
-
 ### shadow-dom/declarative/declarative-shadow-dom-slot-assignment.html
 
-- shadowrootslotassignment reflection: assert_equals: Missing attribute should map to named expected (string) "named" but got (undefined) undefined
-- shadowrootslotassignment reflection, setter: assert_equals: expected (string) "manual" but got (object) null
-- Declarative Shadow DOM: shadowrootslotassignment=manual: assert_equals: slotAssignment should be "manual" expected "manual" but got "named"
-- Declarative Shadow DOM: shadowrootslotassignment is case insensitive: assert_equals: slotAssignment should be "manual" (case insensitive) expected "manual" but got "named"
 - Declarative Shadow DOM: shadowrootslotassignment on closed shadows can be set to manual: assert_true: No shadow root found expected true got false
 
 ### shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/shadowrootadoptedstylesheets-idl-feature-detection.html
@@ -3094,6 +3110,12 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - Clicking on non-focusable slot inside focusable div will make the flat-tree focusable ancestor get focused: assert_equals: expected Element node <div id="normalDiv" tabindex="0"><span id="normalSpan">Te... but got Element node <body><div id="normalDiv" tabindex="0"><span id="normalSp...
 
+### shadow-dom/focus/focus-autofocus.html
+
+- Focus should not be delegated to the autofocus element because the inner host doesn't have delegates focus: assert_equals: expected Element node <body>
+- Focus should not be delegated to the slotted elements: assert_equals: expected Element node <div id="host"><div tabindex="0" autofocus="true"></div><... but got Element node <div tabindex="0" autofocus="true"></div>
+- Focus should be delegated to the nested div which has autofocus based on the tree order: assert_equals: expected Element node <div tabindex="0" autofocus="true"></div> but got Element node <div></div>
+
 ### shadow-dom/focus/focus-click-on-shadow-host.html
 
 - :focus should be applied to the host and the child node when the focus is moved by mouse click: promise_test: Unhandled rejection with value: object "Error: testdriver: pointer position (40, -476) is outside the viewport"
@@ -3113,7 +3135,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 ### shadow-dom/focus/text-selection-with-delegatesFocus-text-control.html
 
-- shadow root has selectable text when focus is delegated. Selection goes to text control if it is the delegated focusable area.: assert_equals: expected Element node <x-shadow id="xShadow"></x-shadow> but got Element node <body>
+- shadow root has selectable text when focus is delegated. Selection goes to text control if it is the delegated focusable area.: assert_greater_than: drag text will update selection. expected a number greater than 0 but got 0
 
 ### shadow-dom/focus/text-selection-with-delegatesFocus.html
 
@@ -3126,11 +3148,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 ### shadow-dom/imperative-slot-api-cross-shadow-root.html
 
 - HTMLSlotElement.assign drops DidSlotChange for previous_slot in different shadow root: assert_equals: slotB slotchange should fire because it gained its assigned node (even if not rendered) expected 1 but got 0
-
-### shadow-dom/imperative-slot-fallback-clear.html
-
-- Text node fallback should be cleared in a subsequently layout: assert_equals: Fallback content should not be rendered expected 0 but got 1
-- Element fallback should be cleared in a subsequent layout: assert_equals: Fallback content should not be rendered expected 0 but got 1
 
 ### shadow-dom/offsetParent-across-shadow-boundaries.html
 
@@ -3151,7 +3168,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 ### shadow-dom/untriaged/html-elements-in-shadow-trees/html-forms/test-003.html
 
-- A_08_02_03_T01: Illegal invocation
+- A_08_02_03_T01: Test timed out
 
 ### shadow-dom/wheel-event-related-target.html
 
@@ -3203,10 +3220,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 - Moving the <template>'s content of a custom element from the owner document into an HTML document fetched by XHR must enqueue and invoke adoptedCallback: promise_test: Unhandled rejection with value: object "ReferenceError: XMLHttpRequest is not defined"
 - Inserting a custom element into a detached shadow tree that belongs to an HTML document fetched by XHR must enqueue and invoke adoptedCallback: promise_test: Unhandled rejection with value: object "ReferenceError: XMLHttpRequest is not defined"
 
-### custom-elements/attribute-changed-callback.html
-
-- attributedChangedCallback must be enqueued for style attribute change by mutating inline style declaration: assert_equals: expected 1 but got 0
-
 ### custom-elements/connected-callbacks-html-fragment-parsing.html
 
 - Inserting a custom element into an HTML document fetched by XHR using HTML fragment parsing must enqueue a custom element upgrade reaction, not synchronously invoke its constructor: promise_test: Unhandled rejection with value: object "ReferenceError: XMLHttpRequest is not defined"
@@ -3218,6 +3231,14 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 - Inserting a custom element into a shadow tree in an HTML document fetched by XHR must enqueue and invoke connectedCallback: promise_test: Unhandled rejection with value: object "ReferenceError: XMLHttpRequest is not defined"
 - Inserting the shadow host of a custom element into an HTML document fetched by XHR must enqueue and invoke connectedCallback: promise_test: Unhandled rejection with value: object "ReferenceError: XMLHttpRequest is not defined"
 - Inserting a custom element into a detached shadow tree that belongs to an HTML document fetched by XHR must not enqueue and invoke connectedCallback: promise_test: Unhandled rejection with value: object "ReferenceError: XMLHttpRequest is not defined"
+
+### custom-elements/cross-realm-callback-report-exception.html
+
+- constructor: assert_array_equals: expected property 0 to be "frame1" but got "frame0" (expected array ["frame1"] got ["frame0"])
+- connectedCallback: assert_array_equals: expected property 0 to be "frame1" but got "frame0" (expected array ["frame1"] got ["frame0"])
+- disconnectedCallback: assert_array_equals: expected property 0 to be "frame1" but got "frame0" (expected array ["frame1"] got ["frame0"])
+- attributeChangedCallback: assert_array_equals: expected property 0 to be "frame1" but got "frame0" (expected array ["frame1"] got ["frame0"])
+- adoptedCallback: assert_array_equals: expected property 0 to be "frame1" but got "top" (expected array ["frame1"] got ["top"])
 
 ### custom-elements/disconnected-callbacks.html
 
@@ -3344,11 +3365,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 - Clicking a reset button invokes formResetCallback in a microtask: assert_false: expected false got true
 
-### custom-elements/form-associated/label-delegatesFocus.html
-
-- Clicking on a label for a form associated custom element with delegatesFocus should focus the custom element's focus delegate.: assert_true: should have received focus expected true got false
-- Clicking on a span in a label for a form associated custom element with delegatesFocus should focus the custom element's focus delegate.: assert_true: should have received focus expected true got false
-
 ### custom-elements/htmlconstructor/newtarget-customized-builtins.html
 
 - If prototype is not object (null), derives the fallback from NewTarget's realm (customized built-in elements): promise_test: Unhandled rejection with value: object "NotSupportedError: A customized built-in element is not implemented here"
@@ -3386,8 +3402,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 ### custom-elements/pseudo-class-defined.html
 
 - this.matches(:defined) should not match during an upgrade: assert_equals: expected 2 but got 0
-- Upgraded createElement("a-a") should be :defined: assert_equals: matches(":defined") expected true but got false
-- Upgraded createElementNS("http://www.w3.org/1999/xhtml", "a-a") should be :defined: assert_equals: matches(":defined") expected true but got false
 
 ### custom-elements/reactions/Animation.html
 
@@ -3396,17 +3410,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 ### custom-elements/reactions/CSSStyleDeclaration.html
 
-- cssText on CSSStyleDeclaration must enqueue an attributeChanged reaction when it adds the observed style attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- cssText on CSSStyleDeclaration must enqueue an attributeChanged reaction when it mutates the observed style attribute: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
-- setProperty on CSSStyleDeclaration must enqueue an attributeChanged reaction when it adds the observed style attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- setProperty on CSSStyleDeclaration must enqueue an attributeChanged reaction when it mutates the observed style attribute: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
-- setProperty on CSSStyleDeclaration must enqueue an attributeChanged reaction when it makes a property important and the style attribute is observed: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- removeProperty on CSSStyleDeclaration must enqueue an attributeChanged reaction when it removes a property from the observed style attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- cssFloat on CSSStyleDeclaration must enqueue an attributeChanged reaction when it adds the observed style attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- A camel case attribute (borderWidth) on CSSStyleDeclaration must enqueue an attributeChanged reaction when it adds the observed style attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- A camel case attribute (borderWidth) on CSSStyleDeclaration must enqueue an attributeChanged reaction when it mutates the observed style attribute: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
-- A dashed property (border-width) on CSSStyleDeclaration must enqueue an attributeChanged reaction when it adds the observed style attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- A dashed property (border-width) on CSSStyleDeclaration must enqueue an attributeChanged reaction when it mutates the observed style attribute: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
 - A webkit prefixed camel case attribute (webkitFilter) on CSSStyleDeclaration must enqueue an attributeChanged reaction when it adds the observed style attribute: assert_equals: expected (string) "filter: grayscale(20%);" but got (object) null
 - A webkit prefixed camel case attribute (webkitFilter) on CSSStyleDeclaration must not enqueue an attributeChanged reaction when it adds the style attribute but the style attribute is not observed: assert_equals: expected (string) "filter: grayscale(20%);" but got (object) null
 - A webkit prefixed camel case attribute (webkitFilter) on CSSStyleDeclaration must enqueue an attributeChanged reaction when it mutates the observed style attribute: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
@@ -3415,19 +3418,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 - A webkit prefixed dashed property (-webkit-filter) on CSSStyleDeclaration must not enqueue an attributeChanged reaction when it adds the style attribute but the style attribute is not observed: assert_equals: expected (string) "filter: grayscale(20%);" but got (object) null
 - A webkit prefixed dashed property (-webkit-filter) on CSSStyleDeclaration must enqueue an attributeChanged reaction when it mutates the observed style attribute: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
 - A webkit prefixed dashed property (-webkit-filter) on CSSStyleDeclaration must not enqueue an attributeChanged reaction when it mutates the style attribute but the style attribute is not observed: assert_equals: expected (string) "filter: grayscale(30%);" but got (object) null
-
-### custom-elements/reactions/DOMStringMap.html
-
-- setter on DOMStringMap must enqueue an attributeChanged reaction when adding an observed data attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- setter on DOMStringMap must enqueue an attributeChanged reaction when mutating the value of an observed data attribute: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
-- setter on DOMStringMap must enqueue an attributeChanged reaction when mutating the value of an observed data attribute to the same value: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
-- deleter on DOMStringMap must enqueue an attributeChanged reaction when removing an observed data attribute: assert_array_equals: lengths differ, expected array ["constructed", "attributeChanged"] length 2, got ["constructed"] length 1
-
-### custom-elements/reactions/DOMTokenList.html
-
-- the stringifier of DOMTokenList must enqueue an attributeChanged reaction when adding an observed attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- the stringifier of DOMTokenList must enqueue an attributeChanged reaction when mutating the value of an observed attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
-- the stringifier of DOMTokenList must enqueue an attributeChanged reaction when the setter is called with the original value of the attribute: assert_array_equals: lengths differ, expected array ["attributeChanged"] length 1, got [] length 0
 
 ### custom-elements/reactions/Document.html
 
@@ -3541,31 +3531,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 - Re-entry via direct constructor call before calling super(): assert_true: expected true got false
 - Re-entry via direct constructor call after calling super(): assert_true: expected true got false
 
-### custom-elements/registries/define.html
-
-- If no arguments, should throw a TypeError: assert_throws_js: function "() =>  {
-- If one argument, should throw a TypeError: assert_throws_js: function "() =>  {
-- If constructor is undefined, should throw a TypeError: assert_throws_js: function "() =>  {
-- If constructor is null, should throw a TypeError: assert_throws_js: function "() =>  {
-- If constructor is object, should throw a TypeError: assert_throws_js: function "() =>  {
-- If constructor is string, should throw a TypeError: assert_throws_js: function "() =>  {
-- If constructor is arrow function, should throw a TypeError: assert_throws_js: function "() =>  {
-- If constructor is method, should throw a TypeError: assert_throws_js: function "() =>  {
-- If Type(constructor.prototype) is undefined, should throw a TypeError: assert_throws_js: function "() =>  {
-- If Type(constructor.prototype) is string, should throw a TypeError: assert_throws_js: function "() =>  {
-- If constructor.prototype.connectedCallback is null, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.connectedCallback is object, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.connectedCallback is integer, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.disconnectedCallback is null, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.disconnectedCallback is object, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.disconnectedCallback is integer, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.adoptedCallback is null, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.adoptedCallback is object, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.adoptedCallback is integer, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.attributeChangedCallback is null, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.attributeChangedCallback is object, should throw a TypeError: assert_throws_js: function "() => {
-- If constructor.prototype.attributeChangedCallback is integer, should throw a TypeError: assert_throws_js: function "() => {
-
 ### custom-elements/registries/global.window.js
 
 - initialize() of global registry should throw for nodes from another document: assert_throws_dom: function "() => customElements.initialize(contentDocument.createElement("x"))" did not throw
@@ -3591,7 +3556,6 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 - Cloning a custom element candidate with null regsitry should create an element with null registry: assert_equals: expected null but got object "[object CustomElementRegistry]"
 - HTML parser should create a custom element with null registry if customelementregistry is set: assert_equals: expected null but got object "[object CustomElementRegistry]"
 - Cloning a custom element with null regsitry should create an element with null registry: assert_equals: expected null but got object "[object CustomElementRegistry]"
-- Setting customelementregistry content attribute during constructor should not make it use null registry: assert_equals: expected object "[object CustomElementRegistry]" but got null
 - Body with customelementregistry attribute during initial parse should have null registry and propagate to children: assert_equals: body should have null registry expected null but got object "[object CustomElementRegistry]"
 - Custom element candidate child of body with customelementregistry should have null registry during initial parse: assert_equals: custom element candidate child of body with customelementregistry should have null registry expected null but got object "[object CustomElementRegistry]"
 - Descendants of body with customelementregistry should all have null registry during initial parse: assert_equals: div child should have null registry expected null but got object "[object CustomElementRegistry]"
@@ -3668,7 +3632,7 @@ An element in the SVG or MathML namespace is an SVGElement or a MathMLElement an
 
 ### custom-elements/state/state-css-selector-nth-of.html
 
-- state selector has influence on nth-of when state is applied: assert_equals: expected "rgb(0, 0, 255)" but got "rgb(255, 0, 0)"
+- style is invalided on clear(): assert_equals: expected "rgb(255, 0, 0)" but got "rgb(0, 255, 0)"
 
 ### custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html
 

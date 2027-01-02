@@ -11,6 +11,7 @@
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {setTimeout as delay} from "node:timers/promises";
 import {createContext, runInContext} from "node:vm";
 
 import {TermDOM} from "../src/index.ts";
@@ -56,6 +57,7 @@ export interface Suite {
  * a timeout here is one that never reached even testharness's own limit.
  */
 const TIMEOUT_MS = 15000;
+const FRAME_TIMEOUT_MS = 2000;
 
 // Everything a file leaves behind: its engines, the frames' engines among
 // them, and the timers its realm set. Each file's are released when it is
@@ -123,6 +125,10 @@ function mountEngine(
 			readable: input,
 			writable: new WritableStream<string>({
 				write(text) {
+					// White, as the page a browser draws the suite on is.
+					if (text.includes("\x1b]11;?")) {
+						answer("\x1b]11;rgb:ffff/ffff/ffff\x1b\\");
+					}
 					if (text.includes("\x1b[c")) {
 						answer("\x1b[?62c");
 					}
@@ -232,6 +238,21 @@ async function runFileIn(
 			const style = document.createElement("style");
 			style.textContent = text;
 			link.replaceWith(style);
+		}
+	}
+
+	// Nor are frames loaded from the network, so each holds its page's text.
+	for (const frame of document.querySelectorAll("iframe[src]")) {
+		const text = await cached(
+			resolvePath(frame.getAttribute("src")!, suite.path),
+		);
+		if (text !== null) {
+			const loaded = new Promise((resolve) =>
+				frame.addEventListener("load", resolve, {once: true}),
+			);
+			frame.removeAttribute("src");
+			frame.setAttribute("srcdoc", text);
+			await Promise.race([loaded, delay(FRAME_TIMEOUT_MS)]);
 		}
 	}
 

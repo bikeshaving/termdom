@@ -137,7 +137,7 @@ async function replacedFrame(css: string): Promise<string> {
 		}
 		canvas.setAttribute(
 			"style",
-			`display: block; width: 8ch; height: 4px; ${css}`,
+			`display: block; width: 8ch; height: 6px; ${css}`,
 		);
 		dom.document.body.appendChild(canvas);
 		await nextFrame(dom);
