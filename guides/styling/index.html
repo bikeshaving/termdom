@@ -106,7 +106,10 @@ browser.</p><h3 id="appearance">appearance <a class="heading-anchor" href="#appe
 until the page draws its own (css-ui-4 §7.2). <code>-webkit-appearance</code> and
 <code>-moz-appearance</code> are the same property.</p><ul><li><code>appearance: none</code> takes the native look away. A button and a text
 field lose their brackets, a checkbox or radio its mark, a range all
-but its thumb, a meter or progress its bar, and a select its icon.</li><li>A button, text field, textarea or select also loses it when the page
+but its thumb, a meter or progress its bar, and a select its icon.</li><li>A button loses its brackets when the page gives it a border, or a
+background other than the page&#039;s own. <code>border: none</code> with no background
+keeps them, since the label would look like plain text. A style for
+<code>:hover</code>, <code>:active</code> or focus never adds or removes them.</li><li>A text field, textarea or select also loses it when the page
 declares a <code>background-*</code> (but <code>background-repeat</code>), a border side&#039;s
 color, style or width, a <code>border-image-*</code>, or a corner radius on it.
 Only that the page declares one counts, not its value. A textarea
