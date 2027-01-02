@@ -3,6 +3,7 @@
 import {expect, test} from "@b9g/libuild/test";
 
 import {TermDOM} from "../src/index.ts";
+import {CellPainter} from "../src/internal/cells.ts";
 import {MockProcess, nextFrame} from "./test-utils.js";
 
 const PAGE = "<style>body { margin: 0 } div { background: #36f }</style>";
@@ -109,4 +110,22 @@ test("a corner of the color behind it is filled, not drawn", () => {
 				"<div style='height: 48px; border-radius: 999px'></div></div>",
 		),
 	).toEqual(["██████████", "██████████", "██████████"]);
+});
+
+test("a corner millions of cells wide is drawn only where it shows", () => {
+	const {getIndex} = CellPainter.prototype;
+	let count = 0;
+	CellPainter.prototype.getIndex = function (row, col) {
+		count++;
+		return getIndex.call(this, row, col);
+	};
+	try {
+		draw(
+			"<div style='width: 33000000px; height: 48px; " +
+				"border-radius: 16000000px / 24px'></div>",
+		);
+	} finally {
+		CellPainter.prototype.getIndex = getIndex;
+	}
+	expect(count).toBeLessThan(1000);
 });

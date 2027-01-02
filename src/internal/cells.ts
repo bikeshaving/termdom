@@ -946,7 +946,6 @@ function readPixel(
 	return toCellColor(mix(16) | mix(8) | mix(0));
 }
 
-/** Draws into a grid, within the rows, columns and clip it is given. */
 // By the quarters filled: 1 and 2 are the upper left and right, 4 and 8 the
 // lower.
 const QUARTER_BLOCKS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█";
@@ -959,6 +958,7 @@ export interface CornerRadii {
 	bottomLeft: {x: number; y: number};
 }
 
+/** Draws into a grid, within the rows, columns and clip it is given. */
 export class CellPainter {
 	grid: CellGrid;
 	rows: number;
@@ -1193,8 +1193,9 @@ export class CellPainter {
 				row = below - 1;
 				continue;
 			}
-			let start = 0;
-			let end = width;
+			// Only the columns that show: a box can be millions wide.
+			let start = clip.left - x;
+			let end = clip.right - x;
 			const cut = (col: number): boolean => {
 				const quarters = getQuarters(col, row);
 				if (quarters !== 15 && quarters !== 0) {
