@@ -964,3 +964,49 @@ test("a row inside a row is as wide as its item's flex-basis, whatever its text"
 	expect(rect(inner).width).toBe(2);
 	expect(rect(item).width).toBe(2);
 });
+
+describe("a reversed axis keeps uneven edges on their own sides", () => {
+	test("row-reverse starts at the right padding edge", () => {
+		const root = node();
+		root.style.width = toValue(40);
+		root.style.height = toValue(10);
+		root.style.flexDirection = "row-reverse";
+		root.style.padding.left = toValue(10);
+		root.style.padding.right = toValue(3);
+		const item = box(root);
+		item.style.width = toValue(2);
+		item.style.height = toValue(1);
+		item.style.margin.right = toValue(4);
+		root.performLayout(40, 10);
+		// 40 - 3 padding - 4 margin - 2 wide.
+		expect(rect(item).left).toBe(31);
+	});
+
+	test("column-reverse starts at the bottom padding edge", () => {
+		const root = node();
+		root.style.width = toValue(40);
+		root.style.height = toValue(10);
+		root.style.flexDirection = "column-reverse";
+		root.style.padding.top = toValue(4);
+		const item = box(root);
+		item.style.height = toValue(1);
+		root.performLayout(40, 10);
+		expect(rect(item).top).toBe(9);
+	});
+
+	test("wrap-reverse keeps top and bottom margins and padding", () => {
+		const root = node();
+		root.style.width = toValue(40);
+		root.style.height = toValue(10);
+		root.style.flexWrap = "wrap-reverse";
+		root.style.padding.top = toValue(2);
+		root.style.alignItems = "flex-start";
+		const item = box(root);
+		item.style.width = toValue(2);
+		item.style.height = toValue(1);
+		item.style.margin.bottom = toValue(3);
+		root.performLayout(40, 10);
+		// The cross axis starts at the bottom: 10 - 3 margin - 1 tall.
+		expect(rect(item).top).toBe(6);
+	});
+});

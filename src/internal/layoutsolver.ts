@@ -205,8 +205,9 @@ export function isReverse(axis: FlexDirection): boolean {
 	return (axis === "row-reverse" || axis === "column-reverse");
 }
 
-function getCrossAxis(axis: FlexDirection): FlexDirection {
-	return isRow(axis) ? "column" : "row";
+function getCrossAxis(style: Style): FlexDirection {
+	const axis = isRow(style.flexDirection) ? "column" : "row";
+	return style.flexWrap === "wrap-reverse" ? `${axis}-reverse` : axis;
 }
 
 function getLeadingEdge(axis: FlexDirection): Edge {
@@ -1763,7 +1764,7 @@ function stretchesAcross(node: LayoutNode, child: LayoutNode): boolean {
 	if (getSelfAlign(node.style, child.style, false) !== "stretch") {
 		return false;
 	}
-	const cross = getCrossAxis(node.style.flexDirection);
+	const cross = getCrossAxis(node.style);
 	const {margin, widthSizing} = child.style;
 	return margin[getLeadingEdge(cross)].unit !== "auto" &&
 		margin[getTrailingEdge(cross)].unit !== "auto" &&
@@ -2578,7 +2579,7 @@ function layoutFlexbox(
 	placing: boolean,
 ): void {
 	const mainAxis = node.style.flexDirection;
-	const cross = getCrossAxis(mainAxis);
+	const cross = getCrossAxis(node.style);
 	const mainIsRow = isRow(mainAxis);
 	const wrap = node.style.flexWrap !== "nowrap";
 
@@ -2919,14 +2920,16 @@ function layoutFlexbox(
 			mainAxis,
 			containerInnerMain,
 			leadingPaddingBorderMain,
+			paddingBorderMain - leadingPaddingBorderMain,
 		);
 	}
-	if (node.style.flexWrap === "wrap-reverse") {
+	if (isReverse(cross)) {
 		mirrorWithinContentBox(
 			lines,
 			cross,
 			containerInnerCross,
 			leadingPaddingBorderCross,
+			paddingBorderCross - leadingPaddingBorderCross,
 		);
 	}
 
@@ -3494,7 +3497,7 @@ function layoutFlexItem(
 	placing: boolean,
 ): void {
 	const mainAxis = node.style.flexDirection;
-	const cross = getCrossAxis(mainAxis);
+	const cross = getCrossAxis(node.style);
 	const mainIsRow = isRow(mainAxis);
 
 	const mainSize = child.result.computedFlexBasis;
@@ -3593,7 +3596,7 @@ function stretchFlexItem(
 	ownerHeight: number,
 ): void {
 	const mainAxis = node.style.flexDirection;
-	const cross = getCrossAxis(mainAxis);
+	const cross = getCrossAxis(node.style);
 	const mainIsRow = isRow(mainAxis);
 
 	const mainSize = mainIsRow ? child.result.width : child.result.height;
@@ -3730,8 +3733,7 @@ function positionCrossAxis(
 	ownerWidth: number,
 	ownerHeight: number,
 ): void {
-	const mainAxis = node.style.flexDirection;
-	const cross = getCrossAxis(mainAxis);
+	const cross = getCrossAxis(node.style);
 	const crossIsRow = isRow(cross);
 	const crossGap = getAxisGap(node, cross);
 
@@ -3845,13 +3847,14 @@ function positionCrossAxis(
 	}
 }
 
-// Positions are border-box relative but offset by the leading padding,
-// so the mirror is taken in content-box coordinates and shifted back.
+// Mirrors items placed `leadingPaddingBorder` in from the side their axis
+// starts at, in a content box `contentStart` in from the left or top.
 function mirrorWithinContentBox(
 	lines: FlexLine[],
 	axis: FlexDirection,
 	innerSize: number,
 	leadingPaddingBorder: number,
+	contentStart: number,
 ): void {
 	const axisIsRow = isRow(axis);
 
@@ -3862,7 +3865,7 @@ function mirrorWithinContentBox(
 
 			const relative = start - leadingPaddingBorder;
 			const mirrored = innerSize - relative - childSize;
-			const position = leadingPaddingBorder + mirrored;
+			const position = contentStart + mirrored;
 
 			if (axisIsRow) {
 				child.result.left = position;
