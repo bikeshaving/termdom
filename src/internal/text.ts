@@ -209,7 +209,8 @@ export function isWidthUncertain(cluster: string): boolean {
 
 // The width the tables give. What a terminal draws is ClusterWidths' to
 // say. Bun.stringWidth charges a cell per code point, so "שָׁלוֹם" measures 7
-// instead of 4. It is used only where no mark can be.
+// instead of 4. It is used only where no mark can be. An escape sequence
+// in text is drawn without its ESC, so the rest of it counts.
 export function getStringWidth(str: string): number {
 	if (PRINTABLE_ASCII.test(str)) {
 		return str.length;
@@ -221,7 +222,8 @@ export function getStringWidth(str: string): number {
 	}
 
 	const width = bun !== undefined && !COMBINING.test(str)
-		? bun.stringWidth(str)
+		// eslint-disable-next-line acrocase/acrocase -- Bun's own option name
+		? bun.stringWidth(str, {countAnsiEscapeCodes: true})
 		: getStringWidthFallback(str);
 	widthCache.set(str, width);
 	return width;

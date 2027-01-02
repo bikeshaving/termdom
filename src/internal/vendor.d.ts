@@ -54,6 +54,10 @@ declare namespace globalThis {
 		{
 
 			/** The rendered column width of a string. */
-			stringWidth(input: string): number;
+			stringWidth(
+				input: string,
+				// eslint-disable-next-line acrocase/acrocase -- Bun's own option name
+				options?: {countAnsiEscapeCodes?: boolean},
+			): number;
 		} | undefined;
 }

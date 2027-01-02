@@ -924,3 +924,8 @@ test("math makes room for the symbols a terminal draws wide", async () => {
 	expect(text).toContain("a\u2502b");
 	await dom.dispose();
 });
+
+test("an escape sequence in text is as wide as what is drawn of it", () => {
+	expect(getStringWidth("\x1b[31mhi")).toBe(6);
+	expect(getStringWidth("\x1b]8;;a\x07日本")).toBe(9);
+});
