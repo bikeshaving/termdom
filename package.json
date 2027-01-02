@@ -1,6 +1,6 @@
 {
   "name": "@b9g/termdom",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "description": "A browser engine for the terminal.",
   "license": "MIT",
   "author": "Brian Kim",
