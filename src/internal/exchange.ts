@@ -3441,6 +3441,10 @@ export function transportFromProcess(
 	const signalListeners: Array<[ProcessSignal, () => void]> = [];
 
 	const disengage = () => {
+		for (const [signal, listener] of signalListeners) {
+			proc.removeListener?.(signal, listener);
+		}
+		signalListeners.length = 0;
 		if (!engaged) {
 			return;
 		}
@@ -3449,10 +3453,6 @@ export function transportFromProcess(
 			proc.stdin.removeListener?.("data", dataListener);
 			dataListener = null;
 		}
-		for (const [signal, listener] of signalListeners) {
-			proc.removeListener?.(signal, listener);
-		}
-		signalListeners.length = 0;
 		const others = engagedProcesses.get(proc);
 		others?.delete(panicState);
 		if (others !== undefined && others.size > 0) {
@@ -3484,6 +3484,29 @@ export function transportFromProcess(
 					return;
 				}
 				listen();
+				// In raw mode Ctrl-C comes as data, so a SIGINT here is an
+				// external kill. Close, then exit once the session has disposed,
+				// which prints the page where there is no terminal.
+				// A process a signal ends exits with 128 plus the signal's
+				// number, as a shell reports it. An app that listens for the
+				// signal itself has taken over the exit, as in Node.
+				const closeOn = (signal: ProcessSignal, status: number | null) => {
+					const listener = () => {
+						closedResolve({status: status ?? undefined});
+						const others = (proc.listeners?.(signal) ?? []).filter(
+							(other) => !ownSignalListeners.has(other as object),
+						);
+						if (status !== null && others.length === 0) {
+							queueTask(() => proc.exit(status));
+						}
+					};
+					ownSignalListeners.add(listener);
+					signalListeners.push([signal, listener]);
+					proc.on(signal, listener);
+				};
+				closeOn("SIGINT", 130);
+				closeOn("SIGTERM", 143);
+				closeOn("SIGHUP", 129);
 				if (!proc.stdin?.isTTY) {
 					stopWatching ??= watchForOrphaning(proc, () => {
 						closedResolve({});
@@ -3512,29 +3535,6 @@ export function transportFromProcess(
 				engagedProcesses.set(proc, others.add(panicState));
 				installCursorRestoreOnExit();
 
-				// A SIGINT here is an external kill, since raw mode delivers
-				// Ctrl-C as data. Close, then exit once the session has
-				// disposed.
-				// A process a signal ends exits with 128 plus the signal's
-				// number, as a shell reports it. An app that listens for the
-				// signal itself has taken over the exit, as in Node.
-				const closeOn = (signal: ProcessSignal, status: number | null) => {
-					const listener = () => {
-						closedResolve({status: status ?? undefined});
-						const others = (proc.listeners?.(signal) ?? []).filter(
-							(other) => !ownSignalListeners.has(other as object),
-						);
-						if (status !== null && others.length === 0) {
-							queueTask(() => proc.exit(status));
-						}
-					};
-					ownSignalListeners.add(listener);
-					signalListeners.push([signal, listener]);
-					proc.on(signal, listener);
-				};
-				closeOn("SIGINT", 130);
-				closeOn("SIGTERM", 143);
-				closeOn("SIGHUP", 129);
 				closeOn("exit", null);
 			},
 			cancel: () => {

@@ -266,3 +266,22 @@ test("a page with nothing on screen erases nothing at the end", async () => {
 	await dom.dispose();
 	expect(getWritten().slice(before)).not.toMatch(/\x1b\[[\d;]*[HJK]/);
 });
+
+test("a piped session that a signal ends still prints the document", async () => {
+	for (const [signal, status] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
+		const terminal = new MockProcess({cols: 40, rows: 10});
+		(terminal.stdout as any).isTTY = false;
+		(terminal.stdin as any).isTTY = false;
+		const exits: unknown[] = [];
+		(terminal as any).exit = (code: number) => exits.push(code);
+		const written = captureRawOutput(terminal, {forward: false});
+		const dom = new TermDOM({transport: terminal.transport});
+		dom.document.body.innerHTML = "<p>still running</p>";
+		await nextFrame(dom);
+		expect(written()).toBe("");
+		(terminal as any).emit(signal);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(written().match(/still running/g)?.length).toBe(1);
+		expect(exits[0]).toBe(status);
+	}
+});
