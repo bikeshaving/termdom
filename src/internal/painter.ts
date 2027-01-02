@@ -1789,9 +1789,11 @@ function paintBox(
 			const width = Math.round(fragment.width);
 			const height = Math.round(fragment.height);
 			// A border's corner glyphs curve by themselves, and a box broken over
-			// lines is square where it breaks.
+			// lines is square where it breaks. In one or two rows a cut corner
+			// looks like a notch.
 			const radii =
 				style.rounded &&
+				height > 2 &&
 				typeof color === "number" &&
 				fragments.length === 1 &&
 				style.border === null &&

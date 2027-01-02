@@ -39,6 +39,12 @@ test("a long radius makes a pill", () => {
 	).toEqual(["▗▟██████▙▖", "██████████", "▝▜██████▛▘"]);
 });
 
+test("a box under three rows tall stays square", () => {
+	expect(
+		draw("<div style='width: 80px; height: 32px; border-radius: 999px'></div>"),
+	).toEqual(["██████████", "██████████"]);
+});
+
 test("each corner follows its own radius", () => {
 	expect(
 		draw(
