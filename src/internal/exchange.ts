@@ -8,7 +8,12 @@ import {
 	type Window,
 } from "./dom.ts";
 import {constructInternal} from "./dom/conversions.ts";
-import {dispatchAsUserAgent, Event, EventTarget} from "./dom/events.ts";
+import {
+	createEventIn,
+	dispatchAsUserAgent,
+	Event,
+	EventTarget,
+} from "./dom/events.ts";
 import type {Framebuffer} from "./framebuffer.ts";
 import {dispatchInput, type Input} from "./input.ts";
 import {wrapForTmux} from "./kitty.ts";
@@ -2707,7 +2712,7 @@ function announceResize(session: Exchange): void {
 	if (sizeChanged && !session.defersResize) {
 		dispatchAsUserAgent(
 			window,
-			constructInternal(() => new window.Event("resize")),
+			createEventIn(window.document, () => new Event("resize")),
 		);
 	}
 	syncMediaQueries(window.document);

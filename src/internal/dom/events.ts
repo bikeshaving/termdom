@@ -34,7 +34,12 @@ import {
 	isShadowRoot,
 	isSlottable,
 } from "../tree.ts";
-import {getFunctionRealm, seal} from "../webidl.ts";
+import {
+	getDocumentRealm,
+	getFunctionRealm,
+	runInRealm,
+	seal,
+} from "../webidl.ts";
 import {
 	callInRealm,
 	constructInternal,
@@ -3461,6 +3466,20 @@ export function hasTransientActivation(document: Document): boolean {
 	const last = _(document).extra.lastActivation;
 	return last !== undefined &&
 		performanceNow() - last <= TRANSIENT_ACTIVATION_MS;
+}
+
+/**
+ * An event the engine makes, as an object of the document's realm. `create`
+ * names the engine's own class, since a page can put anything under a
+ * name of its window.
+ */
+export function createEventIn<T>(
+	document: globalThis.Document | Document,
+	create: () => T,
+): T {
+	return runInRealm(getDocumentRealm(document), () =>
+		constructInternal(create),
+	);
 }
 
 /**

@@ -58,8 +58,17 @@ import {
 	topmostModalDialog,
 	type Window,
 } from "./dom.ts";
-import {constructInternal} from "./dom/conversions.ts";
-import {dispatchAsUserAgent} from "./dom/events.ts";
+import {DataTransfer} from "./dom/datatransfer.ts";
+import {
+	ClipboardEvent,
+	createEventIn,
+	dispatchAsUserAgent,
+	InputEvent,
+	KeyboardEvent,
+	MouseEvent,
+	PointerEvent,
+	WheelEvent,
+} from "./dom/events.ts";
 import {getTextControlValueText} from "./dom/textcontrols.ts";
 import {requestEditingInsert} from "./editing.ts";
 import type {WireFocus, WireKey, WireMouse, WirePaste} from "./exchange.ts";
@@ -719,7 +728,7 @@ export function deliverPendingMouse(input: Input): void {
 				extra: MouseEventInit & {relatedTarget?: Element | null},
 			): void => {
 				const related = extra.relatedTarget;
-				dispatchMouseLike(input, kind, `${kind}${type}`, node, {
+				dispatchMouseLike(kind, `${kind}${type}`, node, {
 					...init,
 					...pointFor(node),
 					...extra,
@@ -762,11 +771,11 @@ export function deliverPendingMouse(input: Input): void {
 			cancelable: true,
 			composed: true,
 		};
-		dispatchMouseLike(input, "pointer", "pointermove", target, {
+		dispatchMouseLike("pointer", "pointermove", target, {
 			...moveInit,
 			button: -1,
 		});
-		dispatchMouseLike(input, "mouse", "mousemove", target, moveInit);
+		dispatchMouseLike("mouse", "mousemove", target, moveInit);
 		input.lastMouse = {x: pending.x, y: pending.y};
 	}
 }
@@ -847,37 +856,31 @@ function updateHoveredDocuments(input: Input, target: Element): void {
 	input.hoveredDocuments = documents;
 }
 
-// The window an event at `target` is made by: the one its document is
-// shown in, a frame's for a node in a frame, so the event is an object of
-// the realm it lands in.
-function getEventWindow(input: Input, target: Element): Input["window"] {
-	const view = target.ownerDocument.defaultView;
-	return (view ?? input.window) as Input["window"];
-}
-
 // Every pointer event the mouse fires carries the same pointer. A
 // button held down presses at half pressure, as a browser reports a
 // mouse that cannot sense it.
 function dispatchMouseLike(
-	input: Input,
 	kind: "pointer" | "mouse",
 	type: string,
 	target: Element,
 	init: MouseEventInit,
 ): boolean {
 	const event = kind === "mouse"
-		? constructInternal(() =>
-			new (getEventWindow(input, target).MouseEvent)(type, init),
+		? createEventIn(target.ownerDocument, () =>
+			new MouseEvent(type, init as never),
 		)
-		: constructInternal(() =>
-			new (getEventWindow(input, target).PointerEvent)(type, {
-				...init,
-				detail: type.startsWith("pointer") ? 0 : init.detail,
-				pointerId: MOUSE_POINTER_ID,
-				pointerType: "mouse",
-				isPrimary: true,
-				pressure: (init.buttons ?? 0) === 0 ? 0 : 0.5,
-			}),
+		: createEventIn(target.ownerDocument, () =>
+			new PointerEvent(
+				type,
+				{
+					...init,
+					detail: type.startsWith("pointer") ? 0 : init.detail,
+					pointerId: MOUSE_POINTER_ID,
+					pointerType: "mouse",
+					isPrimary: true,
+					pressure: (init.buttons ?? 0) === 0 ? 0 : 0.5,
+				} as never,
+			),
 		);
 	return dispatchAsUserAgent(target, event);
 }
@@ -905,16 +908,16 @@ function processPendingPointerCapture(input: Input): void {
 	if (lost !== null) {
 		dispatchAsUserAgent(
 			lost.isConnected ? lost : input.document,
-			constructInternal(() =>
-				new input.window.PointerEvent("lostpointercapture", init),
+			createEventIn(input.document, () =>
+				new PointerEvent("lostpointercapture", init),
 			),
 		);
 	}
 	if (state.active !== null) {
 		dispatchAsUserAgent(
 			state.active,
-			constructInternal(() =>
-				new input.window.PointerEvent("gotpointercapture", init),
+			createEventIn(input.document, () =>
+				new PointerEvent("gotpointercapture", init),
 			),
 		);
 	}
@@ -1002,8 +1005,8 @@ function deliverMouseReport(input: Input, {
 	const dispatchWheel = (delta: {deltaX?: number; deltaY?: number}): boolean =>
 		dispatchAsUserAgent(
 			hit,
-			constructInternal(() =>
-				new (getEventWindow(input, hit).WheelEvent)("wheel", {
+			createEventIn(hit.ownerDocument, () =>
+				new WheelEvent("wheel", {
 					...delta,
 					deltaMode: 1,
 					...clientPoint(),
@@ -1125,12 +1128,12 @@ function deliverMouseReport(input: Input, {
 	const viewY = y - (view === input ? 0 : input.pressOffset.top);
 	const inView = view === input ? isInDocument : true;
 	if (isMotion) {
-		dispatchMouseLike(input, "pointer", "pointermove", target, {
+		dispatchMouseLike("pointer", "pointermove", target, {
 			...eventInit,
 			button: -1,
 		});
 		if (!input.mouseEventsSuppressed) {
-			dispatchMouseLike(input, "mouse", "mousemove", target, eventInit);
+			dispatchMouseLike("mouse", "mousemove", target, eventInit);
 			if (input.programPress !== null) {
 				sendToProgram(input.programPress);
 			}
@@ -1142,14 +1145,13 @@ function deliverMouseReport(input: Input, {
 	if (!isRelease) {
 		if (before === 0) {
 			input.mouseEventsSuppressed = !dispatchMouseLike(
-				input,
 				"pointer",
 				"pointerdown",
 				target,
 				eventInit,
 			);
 		} else {
-			dispatchMouseLike(input, "pointer", "pointermove", target, eventInit);
+			dispatchMouseLike("pointer", "pointermove", target, eventInit);
 		}
 		const pressed = dispatchPress(
 			view,
@@ -1173,18 +1175,18 @@ function deliverMouseReport(input: Input, {
 		}
 		// The menu itself is the browser's, and a terminal has none to open.
 		if (button === 2) {
-			dispatchMouseLike(input, "pointer", "contextmenu", target, eventInit);
+			dispatchMouseLike("pointer", "contextmenu", target, eventInit);
 		}
 		return;
 	}
 
 	if (state.buttons === 0) {
-		dispatchMouseLike(input, "pointer", "pointerup", target, eventInit);
+		dispatchMouseLike("pointer", "pointerup", target, eventInit);
 		// Capture ends with the press that set it.
 		state.pending = null;
 		processPendingPointerCapture(input);
 	} else {
-		dispatchMouseLike(input, "pointer", "pointermove", target, eventInit);
+		dispatchMouseLike("pointer", "pointermove", target, eventInit);
 	}
 	if (!input.mouseEventsSuppressed && input.programPress !== null) {
 		sendToProgram(input.programPress);
@@ -1279,13 +1281,15 @@ function deliverPaste(input: Input, text: string): void {
 	text = text.replace(/\r\n?/g, "\n");
 	const focused = getKeyTarget(input.document);
 	const target = focused ?? getDefaultTarget(input);
-	const clipboardData = new (getEventWindow(input, target).DataTransfer)();
+	const clipboardData = createEventIn(target.ownerDocument, () =>
+		new DataTransfer(),
+	);
 	clipboardData.setData("text/plain", text);
 	lockDataTransfer(clipboardData);
 	const proceed = dispatchAsUserAgent(
 		target,
-		constructInternal(() =>
-			new (getEventWindow(input, target).ClipboardEvent)("paste", {
+		createEventIn(target.ownerDocument, () =>
+			new ClipboardEvent("paste", {
 				clipboardData,
 				bubbles: true,
 				composed: true,
@@ -1300,7 +1304,7 @@ function deliverPaste(input: Input, text: string): void {
 		return;
 	}
 	if (proceed) {
-		insertText(input, target, text, "insertFromPaste");
+		insertText(target, text, "insertFromPaste");
 	}
 	requestRender(input.document);
 }
@@ -1715,8 +1719,8 @@ function dispatchPress(
 		input.cascade.handleFocusChange(getFocusHolder(input.document));
 		requestRender(input.document);
 	}
-	const mousedown = constructInternal(() =>
-		new (getEventWindow(input, target).MouseEvent)("mousedown", eventInit),
+	const mousedown = createEventIn(target.ownerDocument, () =>
+		new MouseEvent("mousedown", eventInit),
 	);
 	const notCanceled =
 		input.mouseEventsSuppressed || dispatchAsUserAgent(target, mousedown);
@@ -1848,7 +1852,7 @@ function dispatchRelease(
 ): void {
 	setPressed(input, null);
 	if (!input.mouseEventsSuppressed) {
-		dispatchMouseLike(input, "mouse", "mouseup", target, eventInit);
+		dispatchMouseLike("mouse", "mouseup", target, eventInit);
 	}
 	// Before the click, as in a browser.
 	lightDismissRelease(target, input.popoverPressTarget);
@@ -1887,16 +1891,16 @@ function dispatchRelease(
 	// Only the main button clicks. The others fire auxclick, and no
 	// activation behavior follows it.
 	if (clickTarget !== null && button !== 0) {
-		dispatchMouseLike(input, "pointer", "auxclick", clickTarget, eventInit);
+		dispatchMouseLike("pointer", "auxclick", clickTarget, eventInit);
 	} else if (clickTarget !== null) {
 		target = clickTarget;
-		dispatchMouseLike(input, "pointer", "click", target, eventInit);
+		dispatchMouseLike("pointer", "click", target, eventInit);
 		// A .checked flip is a property change no mutation record repaints.
 		requestRender(input.document);
 
 		// In addition to its own click, on every second click.
 		if (input.clickCount % 2 === 0) {
-			dispatchMouseLike(input, "mouse", "dblclick", target, eventInit);
+			dispatchMouseLike("mouse", "dblclick", target, eventInit);
 		}
 	}
 	input.mouseDownTarget = null;
@@ -1936,15 +1940,15 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 		composed: true,
 		cancelable: true,
 	};
-	const keydownEvent = constructInternal(() =>
-		new (getEventWindow(input, targetElement).KeyboardEvent)("keydown", init),
+	const keydownEvent = createEventIn(targetElement.ownerDocument, () =>
+		new KeyboardEvent("keydown", init),
 	);
 
 	const dispatchKeyup = (): void => {
 		dispatchAsUserAgent(
 			targetElement,
-			constructInternal(() =>
-				new (getEventWindow(input, targetElement).KeyboardEvent)("keyup", init),
+			createEventIn(targetElement.ownerDocument, () =>
+				new KeyboardEvent("keyup", init),
 			),
 		);
 	};
@@ -2006,8 +2010,8 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 				// A trusted click, so the full activation behavior runs.
 				dispatchAsUserAgent(
 					targetElement,
-					constructInternal(() =>
-						new (getEventWindow(input, targetElement).PointerEvent)("click", {
+					createEventIn(targetElement.ownerDocument, () =>
+						new PointerEvent("click", {
 							pointerId: -1,
 							bubbles: true,
 							cancelable: true,
@@ -2024,8 +2028,8 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 	// input event follows keypress, as in a browser.
 	if (notCanceled && char !== "") {
 		const charCode = char.codePointAt(0)!;
-		const keypressEvent = constructInternal(() =>
-			new (getEventWindow(input, targetElement).KeyboardEvent)("keypress", {
+		const keypressEvent = createEventIn(targetElement.ownerDocument, () =>
+			new KeyboardEvent("keypress", {
 				...init,
 				key: char,
 				keyCode: charCode,
@@ -2034,7 +2038,7 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 			}),
 		);
 		if (dispatchAsUserAgent(targetElement, keypressEvent)) {
-			insertText(input, targetElement, char);
+			insertText(targetElement, char);
 		}
 	}
 
@@ -2042,7 +2046,6 @@ function dispatchKey(input: Input, stroke: WireKey): void {
 }
 
 function insertText(
-	input: Input,
 	target: Element,
 	text: string,
 	inputType: "insertFromPaste" | "insertText" = "insertText",
@@ -2052,8 +2055,8 @@ function insertText(
 		requestEditingInsert(target, inputType, text);
 		return;
 	}
-	const event = constructInternal(() =>
-		new (getEventWindow(input, target).InputEvent)("beforeinput", {
+	const event = createEventIn(target.ownerDocument, () =>
+		new InputEvent("beforeinput", {
 			inputType,
 			data: text,
 			bubbles: true,

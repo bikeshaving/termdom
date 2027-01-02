@@ -25,8 +25,7 @@ import {
 	syncMediaQueries,
 	type Window,
 } from "./dom.ts";
-import {constructInternal} from "./dom/conversions.ts";
-import {dispatchAsUserAgent} from "./dom/events.ts";
+import {createEventIn, dispatchAsUserAgent, Event} from "./dom/events.ts";
 import {Framebuffer} from "./framebuffer.ts";
 import {keepNamedImages} from "./kitty.ts";
 import {framePainted, Layout} from "./layout.ts";
@@ -243,7 +242,7 @@ function resizeFrame(
 	if (changed) {
 		dispatchAsUserAgent(
 			window as unknown as globalThis.Window,
-			constructInternal(() => new window.Event("resize")) as never,
+			createEventIn(window.document, () => new Event("resize")) as never,
 		);
 	}
 	syncMediaQueries(window.document as unknown as globalThis.Document);

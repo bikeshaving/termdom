@@ -77,14 +77,15 @@ import {
 	notFoundError,
 } from "./dom/errors.ts";
 import {
-	addListener,
 	type AddListener,
+	addListener,
 	BeforeUnloadEvent,
 	type ClipboardEvent,
 	CloseEvent,
 	CommandEvent,
 	CompositionEvent,
 	countHoverListener,
+	createEventIn,
 	CustomEvent,
 	dispatch,
 	dispatchAsUserAgent,
@@ -111,8 +112,8 @@ import {
 	PointerEvent,
 	PopStateEvent,
 	PTYClipboardReadEvent,
-	removeListener,
 	type RemoveListener,
+	removeListener,
 	reportError,
 	retarget,
 	SealedAbortSignal,
@@ -11274,11 +11275,7 @@ function startProgram(embed: HTMLEmbedElement): void {
 	const run = (slots.extra.programRun = new AbortController()).signal;
 	const attachedSlots = _(attached);
 	const deliver = (build: () => Event) =>
-		embed.dispatchEvent(
-			runInRealm(getDocumentRealm(embed.ownerDocument), () =>
-				constructInternal(build),
-			),
-		);
+		embed.dispatchEvent(createEventIn(embed.ownerDocument, build));
 	const dispatch = (build: () => Event) => {
 		if (!run.aborted && !attachedSlots.extra.loadSignal.aborted) {
 			deliver(build);
@@ -13193,6 +13190,19 @@ export function getFrameOwner(
 ): HTMLIFrameElement | null {
 	const window = _(document as Document).extra.defaultView as Window | null;
 	return window === null ? null : _(window).frameOwner;
+}
+
+/** The document's URL, whatever a page has put over `document.URL`. */
+export function getDocumentURL(document: globalThis.Document): string {
+	return _(document as unknown as Document).extra.documentURL;
+}
+
+/** Whether the document was a frame's that has been removed. */
+export function isDiscarded(document: globalThis.Document): boolean {
+	const window =
+		_(document as unknown as Document).extra.defaultView as Window |
+		null;
+	return window !== null && _(window).discarded;
 }
 
 /** Returns the document of the page the document's frame is in, or itself. */
@@ -30026,7 +30036,7 @@ function reachClipboard(document: Document, what: string): Exchange {
 	if (attached === undefined) {
 		throw clipboardDenied("the document is not attached to a terminal");
 	}
-	if (!_(attached).extra.visible) {
+	if (!isDocumentVisible(document)) {
 		throw clipboardDenied("the document's visibilityState is hidden");
 	}
 	if (!_(attached).extra.exchange.interactive) {
@@ -30120,7 +30130,7 @@ export class PermissionStatus extends EventTarget {
 			window === null ||
 			!_(window).secure ||
 			attached === undefined ||
-			!_(attached).extra.visible ||
+			!isDocumentVisible(document) ||
 			!_(attached).extra.exchange.interactive
 		) {
 			return "denied";
@@ -30571,6 +30581,13 @@ function navigateDocument(
 		navigation === null ||
 		!FETCH_SCHEMES.has(url.protocol) ||
 		userInvolvement === "browser UI"
+	) {
+		return false;
+	}
+	// A page from the web can't send anyone to a local file, as in a browser.
+	if (
+		url.protocol === "file:" &&
+		/^https?:/.test(_(getTopDocument(document)).extra.documentURL)
 	) {
 		return false;
 	}
@@ -33404,9 +33421,13 @@ export class Window extends EventTarget {
 	// open. A browser would then show its own prompt. A terminal has no browser
 	// UI to show one, so the app has to ask the user itself and call close()
 	// again once they confirm. Each call fires a new beforeunload event.
+	// A frame's window closes nothing.
 	close(): void {
+		const slots = _(this);
 		const attached = getAttachedDocument(this.document);
-		if (attached === undefined) {
+		if (
+			attached === undefined || slots.frameOwner !== null || slots.discarded
+		) {
 			return;
 		}
 		const event = constructInternal(() => new BeforeUnloadEvent());

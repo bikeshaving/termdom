@@ -7,7 +7,13 @@
  * Each redirect is checked against the policy again and followed on the
  * network. Only a document that is itself a file: URL loads file: URLs.
  */
-import {getMetaPolicyTexts, setRequestDestination} from "./dom.ts";
+import {
+	getDocumentURL,
+	getFrameOwner,
+	getMetaPolicyTexts,
+	isDiscarded,
+	setRequestDestination,
+} from "./dom.ts";
 import {createFetchEvent, getFetchResponse} from "./dom/events.ts";
 import {splitOnASCIIWhitespace} from "./text.ts";
 import {runInRealm} from "./webidl.ts";
@@ -47,6 +53,9 @@ export function getDocumentLoader(window: object): DocumentLoader | null {
 	return documentLoaders.get(window) ?? null;
 }
 
+// The requests "fetch" listeners have been given.
+const offered = new WeakSet<Request>();
+
 /**
  * A window's fetch, which resolves a relative URL against `document`, as
  * a browser's does, and makes the request through `loader`.
@@ -58,7 +67,10 @@ export function createWindowFetch(
 	return setWindowFetch(async (input: RequestInfo | URL, init?: RequestInit) =>
 		loader(
 			document,
-			input instanceof Request && init === undefined
+			// A listener's own fetch of the request it was given goes on as it
+			// is. Any other is copied, so the page holds nothing that its
+			// policies are checked against.
+			input instanceof Request && init === undefined && offered.has(input)
 				? input
 				: new Request(
 					typeof input === "string" ? new URL(input, document.baseURI) : input,
@@ -120,7 +132,6 @@ export interface RequestPolicy {
 	signal: AbortSignal;
 }
 
-const offered = new WeakSet<Request>();
 let offering = 0;
 
 const REDIRECT_LIMIT = 20;
@@ -154,6 +165,10 @@ export async function answerRequest(
 	policy: RequestPolicy,
 ): Promise<Response> {
 	policy.signal.throwIfAborted();
+	// A removed frame is under no page, so no page's policy would apply.
+	if (isDiscarded(document)) {
+		throw new TypeError("The document's frame has been removed");
+	}
 	const destination = request.destination;
 	checkRequest(document, request, new URL(request.url), 0, context, policy);
 	// Sending a request uses up its body, which a redirect may send again.
@@ -273,8 +288,9 @@ function checkRequest(
 	context: RequestContext,
 	policy: RequestPolicy,
 ): void {
-	const documentURL = new URL(document.URL);
-	if (url.protocol === "file:" && documentURL.protocol !== "file:") {
+	if (
+		url.protocol === "file:" && !getDocumentURL(document).startsWith("file:")
+	) {
 		throw new TypeError("A document that is not a file cannot load a file");
 	}
 	const blocked = getBlockingDirective([
@@ -311,7 +327,7 @@ function reportViolation(
 	stated: ContentSecurityPolicy,
 ): void {
 	policy.violate(element?.isConnected ? element : document, {
-		documentURI: stripURLForReport(new URL(document.URL)),
+		documentURI: stripURLForReport(new URL(getDocumentURL(document))),
 		blockedURI,
 		effectiveDirective: directive,
 		originalPolicy: stated.text,
@@ -486,22 +502,21 @@ const metaPolicies = new Map<string, ContentSecurityPolicy>();
 
 // The document a frame's document is shown in, or null.
 function getEmbedder(document: Document): Document | null {
-	const window = document.defaultView;
-	return window === null ? null : window.frameElement?.ownerDocument ?? null;
+	return getFrameOwner(document)?.ownerDocument ?? null;
 }
 
 // What 'self' is for a document: its URL, or for a frame's about:srcdoc
 // or about:blank, that of the document it is in.
 function getPolicyURL(document: Document): URL {
 	let at = document;
-	while (at.URL.startsWith("about:")) {
+	while (getDocumentURL(at).startsWith("about:")) {
 		const embedder = getEmbedder(at);
 		if (embedder === null) {
 			break;
 		}
 		at = embedder;
 	}
-	return new URL(at.URL);
+	return new URL(getDocumentURL(at));
 }
 
 // The <meta> policies of a document and of each document it is framed

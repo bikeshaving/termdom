@@ -56,14 +56,18 @@ import {constructInternal} from "./internal/dom/conversions.ts";
 import {DOMException} from "./internal/dom/errors.ts";
 import {
 	CellChangeEvent,
+	createEventIn,
 	createPTYEmbedEvent,
 	dispatchAsUserAgent,
+	Event,
 	EventTarget,
 	type EventTargetSlots,
 	hasEventListener,
 	HistoryChangeEvent,
 	HistoryTraverseEvent,
+	PromiseRejectionEvent,
 	type PTYEmbedEvent,
+	SecurityPolicyViolationEvent,
 } from "./internal/dom/events.ts";
 import {installEditing} from "./internal/editing.ts";
 import {
@@ -1346,14 +1350,10 @@ function createRequestPolicy(
 			holdUntilSettled(_(slots.fetchTarget).lifetimes, promise);
 		},
 		violate: (at, init) => {
-			const window = term.window as unknown as typeof globalThis;
 			dispatchAsUserAgent(
 				at as never,
-				constructInternal(() =>
-					new window.SecurityPolicyViolationEvent(
-						"securitypolicyviolation",
-						init,
-					),
+				createEventIn(term.document, () =>
+					new SecurityPolicyViolationEvent("securitypolicyviolation", init),
 				) as never,
 			);
 		},
@@ -1548,7 +1548,7 @@ function startSession(term: TermDOM): void {
 			} else if (sizeChanged && measuresCell) {
 				dispatchAsUserAgent(
 					term.window,
-					constructInternal(() => new term.window.Event("resize")),
+					createEventIn(term.document, () => new Event("resize")),
 				);
 			}
 		});
@@ -1821,7 +1821,7 @@ function cellSizeChanged(termDOM: TermDOM): void {
 	const window = termDOM.window;
 	dispatchAsUserAgent(
 		window,
-		constructInternal(() => new window.Event("resize")),
+		createEventIn(window.document, () => new Event("resize")),
 	);
 	syncMediaQueries(termDOM.document);
 }
@@ -2704,8 +2704,8 @@ export function installGlobals(termDOM: TermDOM): () => void {
 	const onHandled = (promise: Promise<unknown>) => {
 		dispatchAsUserAgent(
 			termDOM.window,
-			constructInternal(() =>
-				new termDOM.window.PromiseRejectionEvent("rejectionhandled", {
+			createEventIn(termDOM.document, () =>
+				new PromiseRejectionEvent("rejectionhandled", {
 					promise,
 					reason: reasons.get(promise),
 				}),
@@ -2714,8 +2714,8 @@ export function installGlobals(termDOM: TermDOM): () => void {
 	};
 	const onRejection = (reason: unknown, promise: Promise<unknown>) => {
 		reasons.set(promise, reason);
-		const event = constructInternal(() =>
-			new termDOM.window.PromiseRejectionEvent("unhandledrejection", {
+		const event = createEventIn(termDOM.document, () =>
+			new PromiseRejectionEvent("unhandledrejection", {
 				promise,
 				reason,
 				cancelable: true,

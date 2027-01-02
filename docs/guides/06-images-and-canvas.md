@@ -143,6 +143,10 @@ against the policy and followed on the network without going back to
 the listeners. Only `http:` and `https:` targets are followed, at most
 20. A listener that responds with `fetch(event.request)` follows
 redirects itself, and the response is checked against its final URL.
+So a listener that refuses certain addresses doesn't see where a server
+redirects to. To check every hop, answer with
+`fetch(event.request, {redirect: "manual"})` and follow redirects
+yourself.
 Violation reports always name the original URL.
 
 To block images selectively, such as remote images in quoted mail,
@@ -167,6 +171,10 @@ The page's `window.fetch` resolves relative URLs against the document
 and goes through the same steps: `connect-src` (or `default-src`), then
 the `"fetch"` listeners, then the network. A listener's own `fetch`
 calls go straight to the network.
+
+There is no CORS, so the page can read any response, including one from
+a server on your own machine or network. Set `connect-src` for a page
+you don't trust.
 
 Handler attributes such as `onerror="..."` run only with
 `scripting: "enabled"`, and then with full access to everything the

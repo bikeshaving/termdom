@@ -15,8 +15,7 @@ import {
 	insertChildNode,
 	revealEditingCaret,
 } from "./dom.ts";
-import {constructInternal} from "./dom/conversions.ts";
-import {dispatchAsUserAgent} from "./dom/events.ts";
+import {createEventIn, dispatchAsUserAgent, InputEvent} from "./dom/events.ts";
 import {getNextGraphemeBoundary, getPreviousGraphemeBoundary} from "./text.ts";
 import {
 	ELEMENT_NODE,
@@ -186,8 +185,8 @@ function requestEditingInput(
 	}
 	dispatchAsUserAgent(
 		getInputTarget(host),
-		constructInternal(() =>
-			new view.InputEvent("beforeinput", {
+		createEventIn(host.ownerDocument, () =>
+			new InputEvent("beforeinput", {
 				inputType,
 				data,
 				bubbles: true,
@@ -213,8 +212,8 @@ function onEditingBeforeInput(event: globalThis.Event): void {
 	}
 	dispatchAsUserAgent(
 		getInputTarget(host),
-		constructInternal(() =>
-			new view.InputEvent("input", {
+		createEventIn(host.ownerDocument, () =>
+			new InputEvent("input", {
 				inputType: request.inputType,
 				data: request.data,
 				bubbles: true,
