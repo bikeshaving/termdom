@@ -109,7 +109,9 @@ field lose their brackets, a checkbox or radio its mark, a range all
 but its thumb, a meter or progress its bar, and a select its icon.</li><li>A button loses its brackets when the page gives it a border, or a
 background other than the page&#039;s own. <code>border: none</code> with no background
 keeps them, since the label would look like plain text. A style for
-<code>:hover</code>, <code>:active</code> or focus never adds or removes them.</li><li>A text field, textarea or select also loses it when the page
+<code>:hover</code>, <code>:active</code> or focus never adds or removes them.
+A button laid out as a grid or a flex column has none either, since
+they would take up cells of it.</li><li>A text field, textarea or select also loses it when the page
 declares a <code>background-*</code> (but <code>background-repeat</code>), a border side&#039;s
 color, style or width, a <code>border-image-*</code>, or a corner radius on it.
 Only that the page declares one counts, not its value. A textarea
