@@ -280,6 +280,19 @@ test("a negative margin with no border to overlap covers no text", () => {
 	}
 });
 
+// CodeMirror centers the line it draws as a cursor this way.
+test("a negative margin under a pixel moves a box to the nearest cell", () => {
+	const {dom} = make(EIGHT_BY_SIXTEEN);
+	dom.document.body.innerHTML =
+		"<div style=\"position: relative\">abcdef<div id=\"line\" " +
+		"style=\"position: absolute; top: 0; left: 48px; height: 16px; " +
+		"border-left: 1.2px solid; margin-left: -0.6px\"></div></div>";
+	expect(dom.document.getElementById("line")!.getBoundingClientRect().left)
+		.toBe(48);
+	expect(drawn(dom)[0]).toBe("abcdef│");
+	dom.dispose();
+});
+
 test("an inline's negative margin does not reach the block on the next line", () => {
 	const {dom} = make(EIGHT_BY_SIXTEEN);
 	dom.document.body.innerHTML =

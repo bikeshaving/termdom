@@ -438,8 +438,10 @@ export function toWholeCells(cells: number): number {
 	return Math.sign(cells) * Math.ceil(Math.abs(cells) - 0.5);
 }
 
-// The `medium` border width, in CSS pixels. A negative margin up to this size
-// is treated as overlapping two borders. A larger one just moves the box.
+// The thinnest border and the `medium` one, in CSS pixels. A negative margin
+// between these sizes is treated as overlapping two borders. Any other just
+// moves the box.
+const MIN_OVERLAP_MARGIN = 1;
 const MAX_OVERLAP_MARGIN = 3;
 
 export type Edge = "top" | "right" | "bottom" | "left";
@@ -526,7 +528,7 @@ function isOverlapMargin(
 ): boolean {
 	return (
 		typeof px === "number" &&
-		px < 0 &&
+		px <= -MIN_OVERLAP_MARGIN &&
 		px >= -MAX_OVERLAP_MARGIN &&
 		isThinBorder(-px, vertical, element)
 	);
