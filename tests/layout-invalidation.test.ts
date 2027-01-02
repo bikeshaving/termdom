@@ -1314,3 +1314,62 @@ test("an inline around a block has one rect for what is on each line", () => {
 		.toEqual([[0, 4], [1, 24], [2, 2]]);
 	dom.dispose();
 });
+
+test("a control's label and height follow its own height", async () => {
+	for (const [html, style] of [
+		["<input id=x size=4 style='min-height: 2em'>", ""],
+		["<button id=x style='min-height: 3em'>a</button>", ""],
+		["<input id=x type=submit value=ab>", "height: 3em"],
+		["<select id=x><option>a</select>", "height: 3em"],
+	]) {
+		await expectFreshBoxes("", html, (document) => {
+			document.getElementById("x")!.style.cssText = style;
+		});
+		const dom = new TermDOM({
+			transport: new MockProcess({cols: 24, rows: 6}).transport,
+		});
+		dom.document.body.innerHTML = html;
+		dom.renderANSI();
+		const x = dom.document.getElementById("x")!;
+		x.style.cssText = style;
+		const changed = dom.renderANSI();
+		const fresh = new TermDOM({
+			transport: new MockProcess({cols: 24, rows: 6}).transport,
+		});
+		fresh.document.body.innerHTML = dom.document.body.innerHTML;
+		expect(changed).toBe(fresh.renderANSI());
+		dom.dispose();
+		fresh.dispose();
+	}
+});
+
+test("an inline-block moves with the inline around it when the block grows", async () => {
+	await expectFreshBoxes(
+		"",
+		"<div id=x style='height: 64px'>a<u style='position: relative; top: 50%'>" +
+		"m<b style='display: inline-block'>q</b></u></div>",
+		(document) => {
+			document.getElementById("x")!.style.height = "128px";
+		},
+	);
+});
+
+test("a line break stays text whatever its style", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 24, rows: 6}).transport,
+	});
+	const {document} = dom;
+	for (const style of [
+		"float: left",
+		"display: inline-grid",
+		"position: relative; left: 2px",
+	]) {
+		for (const display of ["block", "flex"]) {
+			document.body.innerHTML =
+				`<div style="display: ${display}">a<br style="${style}">b</div>`;
+			const {left, top} = document.querySelector("br")!.getBoundingClientRect();
+			expect([left, top]).toEqual([1, 0]);
+		}
+	}
+	dom.dispose();
+});
