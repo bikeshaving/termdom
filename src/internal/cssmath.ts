@@ -126,6 +126,18 @@ export interface LengthContext {
 	percent: number | null;
 }
 
+// A terminal has no toolbars that come and go, so its small, large and dynamic
+// viewports are the one it has. Lines run across it.
+const VIEWPORT_UNITS = new Map<string, "width" | "height" | "min" | "max">();
+for (const size of ["", "s", "l", "d"]) {
+	VIEWPORT_UNITS.set(`${size}vw`, "width")
+		.set(`${size}vi`, "width")
+		.set(`${size}vh`, "height")
+		.set(`${size}vb`, "height")
+		.set(`${size}vmin`, "min")
+		.set(`${size}vmax`, "max");
+}
+
 const RELATIVE_LENGTHS = new Set([
 	"em",
 	"rem",
@@ -134,10 +146,7 @@ const RELATIVE_LENGTHS = new Set([
 	"ic",
 	"lh",
 	"rlh",
-	"vw",
-	"vh",
-	"vmin",
-	"vmax",
+	...VIEWPORT_UNITS.keys(),
 ]);
 
 function readLength(unit: string, context: LengthContext): number {
@@ -163,17 +172,18 @@ function readLength(unit: string, context: LengthContext): number {
 		case "lh":
 		case "rlh":
 			return context.line;
-		default:
+		default: {
 			context.readsViewport?.();
+			const {viewportWidth: width, viewportHeight: height} = context;
+			const side = VIEWPORT_UNITS.get(unit);
 			return (
-				unit === "vw"
-					? context.viewportWidth
-					: unit === "vh"
-						? context.viewportHeight
-						: unit === "vmin"
-							? Math.min(context.viewportWidth, context.viewportHeight)
-							: Math.max(context.viewportWidth, context.viewportHeight)
+				side === "width"
+					? width
+					: side === "height"
+						? height
+						: side === "min" ? Math.min(width, height) : Math.max(width, height)
 			) / 100;
+		}
 	}
 }
 

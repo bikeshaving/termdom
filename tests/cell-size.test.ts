@@ -1539,3 +1539,37 @@ test("a gap narrower than a cell shows wherever its row starts", () => {
 	expect(box("b").top).toBe(box("a").top);
 	dom.dispose();
 });
+
+test("every viewport unit is measured from the viewport and follows it", async () => {
+	const terminal = new MockProcess({cols: 40, rows: 12});
+	const dom = new TermDOM({
+		transport: terminal.transport,
+		cellSize: {width: 8, height: 16},
+	});
+	dom.attach();
+	const box = dom.document.body.appendChild(dom.document.createElement("div"));
+	const check = (width: number, height: number): void => {
+		const sides = {
+			vw: width,
+			vi: width,
+			vh: height,
+			vb: height,
+			vmin: Math.min(width, height),
+			vmax: Math.max(width, height),
+		};
+		for (const [unit, side] of Object.entries(sides)) {
+			for (const size of ["", "s", "l", "d"]) {
+				box.style.width = `50${size}${unit}`;
+				expect(box.getBoundingClientRect().width).toBe(side / 2);
+			}
+		}
+	};
+	check(320, 192);
+	box.style.height = "calc(100dvh - 32px)";
+	expect(box.getBoundingClientRect().height).toBe(160);
+	terminal.resize(60, 20);
+	await nextFrame(dom);
+	expect(box.getBoundingClientRect().height).toBe(288);
+	check(480, 320);
+	dom.dispose();
+});

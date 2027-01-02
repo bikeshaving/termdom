@@ -12,7 +12,7 @@ properties are supported.
 
 By default, `1px` and `1ch` are one cell: `width: 10px` is ten columns,
 `height: 10px` ten rows. `em`, `rem`, and `ex` scale from `font-size`,
-which defaults to `1`. Percentages, `vw`, `vh`, `calc()`, `min()`, `max()`,
+which defaults to `1`. Percentages, `vw`, `vh`, `dvh`, `calc()`, `min()`, `max()`,
 and `clamp()` work.
 Lengths round to whole cells.
 
