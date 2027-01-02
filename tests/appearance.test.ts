@@ -999,3 +999,32 @@ test("CSS.supports() and @supports refuse an internal pseudo-class however it is
 	).toBe("rgb(255, 0, 0)");
 	await dom.dispose();
 });
+
+test("a button laid out as a grid or a column has no brackets", async () => {
+	const {dom, lines} = await mount(
+		"<style>button { border: 0; background: none }" +
+			" .grid { display: grid; grid-template-columns: auto 1fr auto;" +
+			" width: 20ch }" +
+			" .column { display: flex; flex-direction: column }" +
+			" .row { display: flex }</style>" +
+			"<button id=a class=grid><i>*</i><b>Find</b><i>K</i></button>" +
+			"<button id=b class=column><i>Top</i><i>Low</i></button>" +
+			"<button id=c class=row><i>Star</i></button>" +
+			"<button id=d style=\"display: inline-grid\">x</button>",
+	);
+	expect(lines()).toEqual([
+		"*Find              K",
+		"Top",
+		"Low",
+		"[Star]",
+		"x",
+	]);
+	const button = dom.document.getElementById("c")!;
+	button.className = "column";
+	await nextFrame(dom);
+	expect(lines()[3]).toBe("Star");
+	button.className = "row";
+	await nextFrame(dom);
+	expect(lines()[3]).toBe("[Star]");
+	dom.dispose();
+});

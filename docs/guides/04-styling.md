@@ -297,6 +297,8 @@ until the page draws its own (css-ui-4 §7.2). `-webkit-appearance` and
   background other than the page's own. `border: none` with no background
   keeps them, since the label would look like plain text. A style for
   `:hover`, `:active` or focus never adds or removes them.
+  A button laid out as a grid or a flex column has none either, since
+  they would take up cells of it.
 - A text field, textarea or select also loses it when the page
   declares a `background-*` (but `background-repeat`), a border side's
   color, style or width, a `border-image-*`, or a corner radius on it.

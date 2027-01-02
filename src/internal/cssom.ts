@@ -14119,11 +14119,10 @@ function testsInteraction(rule: ParsedCSSRule): boolean {
 // The buttons whose background was compared with the page's color.
 const comparedButtons = new WeakSet<Element>();
 
-// Whether the page gives a button an edge: a border, or a background other
-// than the page's own. Without one, its label would look like plain text.
-// What a button looks like under the pointer or in focus doesn't count, so
-// its brackets never come and go as it is used.
-function hasEdge(
+// Whether the page draws a button itself. What it looks like under the
+// pointer or in focus doesn't count, so its brackets never come and go as it
+// is used.
+function isDrawnByPage(
 	cascade: Cascade,
 	element: Element,
 	rules: readonly CascadedRule[],
@@ -14134,6 +14133,28 @@ function hasEdge(
 			rule.origin === "author" && !testsInteraction(rule as ParsedCSSRule)),
 		null,
 	);
+	return stacksContent(style) ||
+		(disablesNativeAppearance(rules, readInlineBlock(element)) &&
+			hasEdge(cascade, element, style));
+}
+
+// Whether a button's content is laid out as a grid or a column, where the
+// brackets would take a place of their own.
+function stacksContent(style: ComputedStyleSlots): boolean {
+	const display = style.computedValue("display");
+	return display === "grid" ||
+		display === "inline-grid" ||
+		((display === "flex" || display === "inline-flex") &&
+			style.computedValue("flex-direction").startsWith("column"));
+}
+
+// Whether a button has a border, or a background other than the page's own.
+// Without one, its label would look like plain text.
+function hasEdge(
+	cascade: Cascade,
+	element: Element,
+	style: ComputedStyleSlots,
+): boolean {
 	for (const side of ["top", "right", "bottom", "left"]) {
 		const line = style.computedValue(`border-${side}-style`);
 		if (
@@ -14350,8 +14371,9 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 		? "primitive"
 		: kind === "devolves" &&
 				!isBlankButton(element) &&
-				disablesNativeAppearance(rules, readInlineBlock(element)) &&
-				(!isButton(element) || hasEdge(cascade, element, rules))
+				(isButton(element)
+					? isDrawnByPage(cascade, element, rules)
+					: disablesNativeAppearance(rules, readInlineBlock(element)))
 		? "devolved"
 		: "native";
 	cascade.usedAppearances.set(element, used);
