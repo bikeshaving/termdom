@@ -30,12 +30,30 @@ export function isUnwritable(code: number): boolean {
 	return isControlByte(code) || code === 0x2028 || code === 0x2029;
 }
 
-// Text with each control byte but tab and line feed written as its code,
-// such as \x1b, so that printing it doesn't make the terminal act.
+// The characters that reorder the text after them, which can make it read
+// as something else.
+const BIDI_OVERRIDES = "\\u202a-\\u202e\\u2066-\\u2069";
+const SHOWN_AS_CODES = new RegExp(
+	`[\\0-\\x08\\x0b-\\x1f\\x7f-\\x9f\\u2028\\u2029${BIDI_OVERRIDES}]`,
+	"g",
+);
+const LEFT_OUT_OF_TITLES = new RegExp(
+	`[\\0-\\x1f\\x7f-\\x9f\\u2028\\u2029${BIDI_OVERRIDES}]`,
+	"g",
+);
+
+// Text with each control but tab and line feed written as its code, such
+// as \x1b, so that printing it doesn't make the terminal act.
 export function showControlBytes(text: string): string {
-	return text.replace(/[\0-\x08\x0b-\x1f\x7f-\x9f]/g, (control) =>
-		`\\x${control.charCodeAt(0).toString(16).padStart(2, "0")}`,
-	);
+	return text.replace(SHOWN_AS_CODES, (control) => {
+		const code = control.charCodeAt(0).toString(16);
+		return code.length > 2 ? `\\u${code}` : `\\x${code.padStart(2, "0")}`;
+	});
+}
+
+// A title for the terminal's window, without the controls a cell rejects.
+export function cleanTitle(text: string): string {
+	return text.replace(LEFT_OUT_OF_TITLES, "");
 }
 
 // A regular expression literal is a new object each time it runs, so the

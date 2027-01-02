@@ -18,7 +18,7 @@ import {
 	type Layout,
 } from "./layout.ts";
 import {CSI_KEYS, getChordKey, PASTE_END, SS3_KEYS, TILDE_KEYS} from "./pty.ts";
-import {isUnwritable} from "./text.ts";
+import {cleanTitle} from "./text.ts";
 import {
 	clearInterval,
 	clearTimeout,
@@ -456,8 +456,10 @@ const CLIPBOARD_START = "\x1b]52;";
 // What a clipboard reply is made of past its opener: the selection and
 // base64.
 const CLIPBOARD_BODY = /[^A-Za-z0-9+/=;]/g;
-// A discarded reply that stops arriving for this long has ended.
+// A discarded reply that stops arriving for this long has ended, unless
+// what comes next is more of one: a long run of base64, or its end.
 const DISCARD_QUIET_MS = 500;
+const MORE_OF_REPLY = /^[A-Za-z0-9+/=]+(?:\x07|\x1b\\)|^[A-Za-z0-9+/=]{64}/;
 
 // The largest cell side, in the terminal's own pixels, it is believed about.
 const MAX_CELL_PIXELS = 1000;
@@ -560,6 +562,7 @@ class WireReader implements ParserHandlers {
 	// of it came.
 	discarding: boolean;
 	discardedAt: number;
+	endedInEscape: boolean;
 	parser: Parser;
 	// What the sequence the parser read last meant, when it was a reply or
 	// a key.
@@ -572,6 +575,7 @@ class WireReader implements ParserHandlers {
 		this.expectingReply = false;
 		this.discarding = false;
 		this.discardedAt = 0;
+		this.endedInEscape = false;
 		this.parser = new Parser(this);
 		this.item = null;
 	}
@@ -637,7 +641,11 @@ class WireReader implements ParserHandlers {
 		let data = this.tail + chunk;
 		// A held ESC that the next read does not continue as a reply or a
 		// key sequence was the Escape key, pressed in a read of its own.
-		if (this.discarding && dateNow() - this.discardedAt > DISCARD_QUIET_MS) {
+		if (
+			this.discarding &&
+			dateNow() - this.discardedAt > DISCARD_QUIET_MS &&
+			!MORE_OF_REPLY.test(data)
+		) {
 			this.discarding = false;
 		}
 		if (
@@ -649,6 +657,14 @@ class WireReader implements ParserHandlers {
 		) {
 			items.push(decodeKeyToken("\x1b"));
 			data = chunk;
+		}
+		// The ESC ahead of a paste's start marker, when a read cuts it there,
+		// has gone out as the Escape key already.
+		if (this.endedInEscape && this.tail === "" && chunk.startsWith("[200~")) {
+			data = "\x1b" + data;
+		}
+		if (chunk !== "") {
+			this.endedInEscape = chunk.endsWith("\x1b");
 		}
 		this.tail = "";
 		let i = 0;
@@ -1248,7 +1264,8 @@ export class Exchange extends EventTarget {
 	 * Hand the transport back. Cursor replies still owed are read for a
 	 * while first, because a reply after the tty is handed back is typed
 	 * into the shell, and so are the clipboard's and the background's from a
-	 * terminal known to tell it. Mode queries are not waited on. Resolves
+	 * terminal known to tell it. The other questions are followed by one
+	 * for device attributes, which every terminal answers last. Resolves
 	 * once the reader is let go.
 	 */
 	dispose(): Promise<void> {
@@ -1357,7 +1374,7 @@ const MODE_SPELLINGS = {
 	schemeReporting: {set: "\x1b[?2031h", reset: "\x1b[?2031l", panic: true},
 	// XTWINOPS 22 and 23: push the title onto the terminal's stack and pop
 	// it back.
-	titleStack: {set: "\x1b[22;0t", reset: "\x1b[23;0t", panic: true},
+	titleStack: {set: "\x1b[22;0t", reset: "\x1b[23;0t", panic: false},
 	// Negotiated, and before the alternate screen, which keeps flags of its
 	// own. The kitty keyboard protocol's flags 1 and 4: Escape and keys
 	// with modifiers as CSI u, with the key Shift makes. The flags are set
@@ -1610,6 +1627,14 @@ export function restoreEngagedModes(exchange: Exchange): void {
 	setPageBelowCursor(exchange, null);
 	for (const name of MODE_RESTORE_ORDER) {
 		if (exchange.engagedModes.delete(name)) {
+			// A process transport that reads its terminal pops the title itself.
+			if (
+				name === "titleStack" &&
+				exchange.asking &&
+				getPanicState(exchange) !== undefined
+			) {
+				continue;
+			}
 			writeMode(exchange, name, false);
 		}
 	}
@@ -1631,6 +1656,7 @@ function countOwedReplies(exchange: Exchange): number {
 			(entry) =>
 				entry.sequence !== undefined ||
 			entry.clipboard ||
+			entry.kind === "device-attributes" ||
 			(entry.kind === "background" && exchange.terminalBackground !== null),
 		).length;
 }
@@ -2411,17 +2437,8 @@ function getRowStart(row: number): string {
 	return `\x1b[${row};1H`;
 }
 
-// Untrusted text the cell grid never sees. Rejects the same bytes a
-// cell does.
 function createTitleEscape(text: string): string {
-	let safe = "";
-	for (const char of text) {
-		if (isUnwritable(char.codePointAt(0)!)) {
-			continue;
-		}
-		safe += char;
-	}
-	return `\x1b]2;${safe}\x07`;
+	return `\x1b]2;${cleanTitle(text)}\x07`;
 }
 
 function createClipboardEscape(text: string): string {
@@ -2834,7 +2851,8 @@ function drainChunk(session: Exchange, chunk: string): void {
 		if (
 			item.kind === "cursor-report" ||
 			item.kind === "background" ||
-			item.kind === "clipboard"
+			item.kind === "clipboard" ||
+			item.kind === "device-attributes"
 		) {
 			session.owedReplies--;
 		}
@@ -3174,15 +3192,25 @@ export interface ProcessLike {
 // last to let go hands its terminal back.
 const engagedProcesses = new Map<ProcessLike, Set<PanicState>>();
 
+// Each pop takes a title off the terminal's stack, and one too many takes
+// an outer program's, so it is written once for each push.
+function takeTitleRestore(state: PanicState): string {
+	const reset = state.owed.get("titleStack")?.reset ?? "";
+	state.owed.delete("titleStack");
+	return reset;
+}
+
 function takePanicRestore(states: Iterable<PanicState>): string {
 	const owed = new Map<ModeName, string>();
 	let pageBelow: number | null = null;
+	let titles = "";
 	for (const state of states) {
 		for (const [name, {reset}] of state.owed) {
 			if (!owed.has(name)) {
 				owed.set(name, reset);
 			}
 		}
+		owed.set("titleStack", (titles += takeTitleRestore(state)));
 		pageBelow ??= state.pageBelow;
 		state.pageBelow = null;
 	}
@@ -3428,6 +3456,7 @@ export function transportFromProcess(
 		const others = engagedProcesses.get(proc);
 		others?.delete(panicState);
 		if (others !== undefined && others.size > 0) {
+			proc.stdout.write(takeTitleRestore(panicState));
 			return;
 		}
 		engagedProcesses.delete(proc);

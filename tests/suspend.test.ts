@@ -345,3 +345,37 @@ test("a program resumed in fullscreen turns autowrap off after the screen switch
 	expect(resumed).not.toContain("\x1b[?7h");
 	await dom.dispose();
 });
+
+test("the terminal's title is put back once for each time it was saved", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 8});
+	const written = captureRawOutput(terminal);
+	const first = new TermDOM({transport: terminal.transport});
+	first.document.title = "safe\u202e\u2066\x1b]0;\x07title";
+	await first.attach();
+	await nextFrame(first);
+	await first.dispose();
+	const count = (sequence: string) => written().split(sequence).length - 1;
+	expect(count("\x1b[22;0t")).toBe(1);
+	expect(count("\x1b[23;0t")).toBe(1);
+	expect(written()).toContain("\x1b]2;safe]0;title\x07");
+});
+
+test("closing right after attaching waits for the startup replies", async () => {
+	const terminal = new MockProcess({cols: 30, rows: 8});
+	const stdin = terminal.stdin;
+	const reply = stdin.simulateResponse.bind(stdin);
+	const unread: string[] = [];
+	stdin.simulateResponse = (data: string) => {
+		setTimeout(() => {
+			if (stdin.listenerCount("data") === 0) {
+				unread.push(data);
+			}
+			reply(data);
+		}, 80);
+	};
+	const dom = new TermDOM({transport: terminal.transport});
+	await dom.attach();
+	await dom.dispose();
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	expect(unread).toEqual([]);
+});

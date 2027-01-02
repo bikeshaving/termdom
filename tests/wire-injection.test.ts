@@ -196,6 +196,37 @@ test("a paste ends wherever the read cuts its end marker", async () => {
 	dom.dispose();
 });
 
+test("a paste whose start marker is cut is still a paste", async () => {
+	for (const wait of [0, 80]) {
+		const {proc, dom, keys} = await mount();
+		const pasted: string[] = [];
+		dom.document.addEventListener("paste", (event) => {
+			pasted.push(
+				(event as ClipboardEvent).clipboardData?.getData("text/plain") ?? "",
+			);
+		});
+		(dom.document.getElementById("t") as HTMLTextAreaElement).focus();
+		await send(proc, "\x1b");
+		await new Promise((resolve) => setTimeout(resolve, wait));
+		await send(proc, "[200~rm -rf\r\x1b[201~");
+		await send(proc, "x");
+		expect(pasted).toEqual(["rm -rf\n"]);
+		expect(keys.filter((key) => key !== "Escape")).toEqual(["x"]);
+		dom.dispose();
+	}
+});
+
+test("a clipboard reply that stalls for a while is still not typed", async () => {
+	const {proc, dom, keys} = await mount();
+	(dom.document.getElementById("t") as HTMLTextAreaElement).focus();
+	await send(proc, "\x1b]52;c;YmVuaWdu");
+	await new Promise((resolve) => setTimeout(resolve, 1200));
+	await send(proc, "LXRleHQ=\x07");
+	await send(proc, "x");
+	expect(keys).toEqual(["x"]);
+	dom.dispose();
+});
+
 test("a string sequence that arrives whole is dropped whole", async () => {
 	const {proc, dom, keys} = await mount();
 	await send(proc, "\x1b]0;title\x07x");

@@ -45,6 +45,9 @@ const MAX_PAYLOAD = Math.ceil((MAX_KITTY_PIXELS * 4) / 3) * 4;
 // The most bytes a PNG may take, inflated or not.
 const MAX_FILE = MAX_KITTY_PIXELS * 4;
 
+// The base64 that may wait with the commands that carry it.
+const MAX_WAITING_PAYLOAD = MAX_PAYLOAD * 2;
+
 function parseControl(text: string): Map<string, string> {
 	const control = new Map<string, string>();
 	for (const pair of text.split(",")) {
@@ -152,6 +155,7 @@ export class ProgramImages {
 	work: Promise<void>;
 	// How many commands and answers wait on `work`.
 	waiting: number;
+	waitingPayload: number;
 	reply: (data: string) => void;
 	changed: () => void;
 	version: number;
@@ -162,6 +166,7 @@ export class ProgramImages {
 		this.pending = null;
 		this.work = Promise.resolve();
 		this.waiting = 0;
+		this.waitingPayload = 0;
 		this.reply = reply;
 		this.changed = changed;
 		this.version = 0;
@@ -195,15 +200,20 @@ export class ProgramImages {
 	}
 
 	queue(control: Map<string, string>, payload: string): void {
-		if (this.waiting >= MAX_WAITING) {
+		if (
+			this.waiting >= MAX_WAITING ||
+			this.waitingPayload + payload.length > MAX_WAITING_PAYLOAD
+		) {
 			return;
 		}
 		this.waiting++;
+		this.waitingPayload += payload.length;
 		this.work = this.work
 			.then(() => this.run(control, payload))
 			.catch(() => {})
 			.then(() => {
 				this.waiting--;
+				this.waitingPayload -= payload.length;
 			});
 	}
 
