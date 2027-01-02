@@ -1133,11 +1133,15 @@ function paintBand(
 	painter.scrolledRows = 0;
 	renderStackingContext(painter, root, ctx, layers);
 	for (const element of rendered) {
+		const fixed = painter.layout.isInFixedSpace(element);
+		if (fixed && painter.layout.withoutViewport) {
+			continue;
+		}
 		const previousClip = ctx.clipRect;
 		const previousRowOffset = ctx.rowOffset;
 		const previousColumnOffset = ctx.columnOffset;
 		ctx.clipRect = null;
-		if (painter.layout.isInFixedSpace(element)) {
+		if (fixed) {
 			ctx.rowOffset += painter.framebuffer.scrollRow;
 			ctx.columnOffset += painter.framebuffer.scrollCol;
 		}
@@ -1242,6 +1246,10 @@ function renderContextLayers(
 		if (parent !== null && getOpacity(painter, parent) === 0) {
 			return;
 		}
+		const fixed = !fixedRoot && painter.layout.isInFixedSpace(element);
+		if (fixed && painter.layout.withoutViewport) {
+			return;
+		}
 		const previousClip = ctx.clipRect;
 		const previousLayer = ctx.layer;
 		const previousRowOffset = ctx.rowOffset;
@@ -1251,7 +1259,7 @@ function renderContextLayers(
 		painter.scrolledRows = scrolledAncestorRows(painter.layout, element);
 		// Fixed space cancels the document scroll for the whole subtree. An
 		// absolute box inside a fixed bar moves with it.
-		if (!fixedRoot && painter.layout.isInFixedSpace(element)) {
+		if (fixed) {
 			ctx.rowOffset = previousRowOffset + painter.framebuffer.scrollRow;
 			ctx.columnOffset = previousColumnOffset + painter.framebuffer.scrollCol;
 		}

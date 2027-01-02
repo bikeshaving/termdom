@@ -5937,6 +5937,8 @@ function getStickyShift(
 		portTop = box.borderTopWidth + getScrollOffset(element, "top");
 		portWidth = width - box.borderLeftWidth - box.borderRightWidth;
 		portHeight = height - box.borderTopWidth - box.borderBottomWidth;
+	} else if (layout.withoutViewport) {
+		return {x: 0, y: 0};
 	} else {
 		// CSS pixels: a whole number of cells.
 		const window = layout.window;
@@ -6837,6 +6839,9 @@ export class Layout {
 	readingPainted: boolean;
 	// A box scrolled since the rows sticky boxes are painted on were taken.
 	scrolled: boolean;
+	// Set while the page is drawn whole, with no viewport for fixed and sticky
+	// boxes to hold to.
+	withoutViewport: boolean;
 	// How wide the terminal draws text, which a page's frames share with it,
 	// and how many advances were known when text was last measured.
 	clusterWidths: ClusterWidths;
@@ -7001,6 +7006,7 @@ export class Layout {
 		this.clusterWidths = clusterWidths;
 		this.readingPainted = false;
 		this.scrolled = false;
+		this.withoutViewport = false;
 		this.measuredAdvances = clusterWidths.advances.size;
 		this.geometryMoved = false;
 		this.stackingLayers = null;
@@ -7390,6 +7396,9 @@ export class Layout {
 		const rendered =
 			renderedTopLayer(root.ownerDocument!) as unknown as Element[];
 		for (const element of rendered) {
+			if (this.withoutViewport && this.isInFixedSpace(element)) {
+				continue;
+			}
 			if (isModalDialog(element)) {
 				height = Math.max(height, this.initialBlock.style.height.value);
 			}

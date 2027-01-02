@@ -105,6 +105,10 @@ A line takes `floor(line-height / font-size)` rows, at least one, so
 A sticky box sticks within its nearest scrolling ancestor, or the
 viewport, and never leaves its containing block.
 
+Printed output has no viewport, and neither does the page left in the
+scrollback. There, fixed boxes are left out, open modal dialogs and
+popovers among them, and sticky boxes stay where they are in the flow.
+
 `translate` and the translation part of `transform` move a box where
 it's drawn and where it takes clicks, without moving anything around
 it. Percentages are of the box's own size. Rotation, scale, and skew

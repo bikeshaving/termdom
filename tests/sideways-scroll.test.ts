@@ -237,7 +237,7 @@ test("a frame's page scrolls sideways before the page it is in", async () => {
 	dom.dispose();
 });
 
-test("static output draws fixed and sticky boxes where they are before the page scrolls", async () => {
+test("static output is the same however far the page is scrolled", async () => {
 	const terminal = new MockProcess({cols: 20, rows: 6});
 	const dom = new TermDOM({transport: terminal.transport});
 	dom.document.body.innerHTML =
@@ -248,7 +248,8 @@ test("static output draws fixed and sticky boxes where they are before the page 
 	await dom.attach();
 	await nextFrame(dom);
 	const before = dom.renderANSI();
-	expect(before).toContain("FIX");
+	expect(before).toContain("STK");
+	expect(before).not.toContain("FIX");
 	dom.window.scrollTo(7, 4);
 	await nextFrame(dom);
 	const shown = terminal.getVisibleText();

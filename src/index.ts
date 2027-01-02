@@ -2124,7 +2124,7 @@ function flushDocument(termDOM: TermDOM): void {
 		graphics.frame++;
 	}
 	const output = renderStatic(termDOM, "\r\n", graphics);
-	if (!output) {
+	if (!output && top < 0) {
 		return;
 	}
 
@@ -2162,16 +2162,14 @@ function renderStatic(
 ): string {
 	flushLayout(termDOM.document);
 	const {framebuffer, layout, painter} = _(termDOM);
-	// The whole page, so its fixed and sticky boxes are where they are before
-	// it scrolls.
+	// The whole page has no viewport. A fixed box would cover what it was drawn
+	// over, so it is left out, and a sticky box is where it is in the flow.
 	const {scrollCol, scrollRow} = framebuffer;
-	const scrolled = scrollCol !== 0 || scrollRow !== 0;
-	if (scrolled) {
-		framebuffer.scrollCol = 0;
-		framebuffer.scrollRow = 0;
-		layout.noteScroll();
-		layout.performLayout();
-	}
+	framebuffer.scrollCol = 0;
+	framebuffer.scrollRow = 0;
+	layout.withoutViewport = true;
+	layout.noteScroll();
+	layout.performLayout();
 	try {
 		return framebuffer.renderStatic(
 			layout.documentPaintHeight(),
@@ -2182,11 +2180,10 @@ function renderStatic(
 			},
 		);
 	} finally {
-		if (scrolled) {
-			framebuffer.scrollCol = scrollCol;
-			framebuffer.scrollRow = scrollRow;
-			layout.noteScroll();
-		}
+		framebuffer.scrollCol = scrollCol;
+		framebuffer.scrollRow = scrollRow;
+		layout.withoutViewport = false;
+		layout.noteScroll();
 	}
 }
 

@@ -184,3 +184,71 @@ test("borders that touch join, where a band of rows ends too", async () => {
 		expect(lines.slice(above, above + 3)).toEqual(["a │", "b │", "──┴───"]);
 	}
 });
+
+const PINNED =
+	"<style>body { margin: 0 }</style>" +
+	"<div style='position: sticky; top: 0; background: navy'>head</div>" +
+	Array.from({length: 8}, (_, i) => `<div>row ${i}</div>`).join("") +
+	"<div style='position: sticky; bottom: 0'>foot</div>" +
+	"<div style='position: fixed; bottom: 0; width: 100%; background: navy'>" +
+	"bar</div>" +
+	"<div popover>menu</div><dialog>modal</dialog>";
+const PRINTED = [
+	"head",
+	...Array.from({length: 8}, (_, i) => `row ${i}`),
+	"foot",
+];
+
+async function readLines(terminal: MockProcess): Promise<string[]> {
+	await new Promise<void>((resolve) => terminal.terminal.write("", resolve));
+	const buffer = terminal.terminal.buffer.active;
+	return Array.from(
+		{length: buffer.length},
+		(_, y) => buffer.getLine(y)!.translateToString(true).trimEnd(),
+	).filter((line) => line !== "");
+}
+
+test("printed output leaves out fixed boxes and unsticks sticky ones", () => {
+	const dom = new TermDOM({
+		html: PINNED,
+		transport: new MockProcess({cols: 20, rows: 5}).transport,
+	});
+	dom.document.querySelector<HTMLElement>("[popover]")!.showPopover();
+	dom.document.querySelector("dialog")!.showModal();
+	const output = dom.renderANSI().replace(/\x1b\[[0-9;]*m/g, "");
+	expect(output.split("\n").map((line) => line.trimEnd()))
+		.toEqual([...PRINTED, ""]);
+	dom.dispose();
+});
+
+test("the page left at the end has no fixed boxes, and the live one does", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 5});
+	const dom = new TermDOM({html: PINNED, transport: terminal.transport});
+	dom.attach();
+	dom.window.scrollTo(0, 3);
+	await nextFrame(dom);
+	const live = await readLines(terminal);
+	expect(live[0]).toBe("head");
+	expect(live[4]).toBe("bar");
+
+	dom.renderANSI();
+	dom.document.body.firstElementChild!.textContent = "HEAD";
+	await nextFrame(dom);
+	expect(await readLines(terminal)).toEqual(["HEAD", ...live.slice(1)]);
+
+	await dom.dispose();
+	expect(await readLines(terminal)).toEqual(["HEAD", ...PRINTED.slice(1)]);
+});
+
+test("a page of fixed boxes alone leaves nothing at the end", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 5});
+	const dom = new TermDOM({
+		html: "<div style='position: fixed; inset: 0'>app</div>",
+		transport: terminal.transport,
+	});
+	dom.attach();
+	await nextFrame(dom);
+	expect(await readLines(terminal)).toEqual(["app"]);
+	await dom.dispose();
+	expect(await readLines(terminal)).toEqual([]);
+});
