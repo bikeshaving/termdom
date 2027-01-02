@@ -14,6 +14,9 @@ on:
 # comparison is a report in the job summary, not a check. Three jobs run
 # at once, each on a runner of its own, so one slow machine shows as one
 # disagreeing table rather than skewing every number.
+permissions:
+  contents: read
+
 jobs:
   compare:
     runs-on: ubuntu-latest
