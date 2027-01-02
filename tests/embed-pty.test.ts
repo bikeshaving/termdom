@@ -1526,6 +1526,23 @@ test("a paste can't end its own brackets", async () => {
 	await dom.dispose();
 });
 
+test("a paste can't interrupt the program or hold any control but tab and return", async () => {
+	const {spawn, children} = fakeSpawner();
+	const {dom, document} = await mount(
+		`<embed type="application/x-pty" src="sh" width="10" height="2">`,
+		spawn,
+	);
+	const embed = document.querySelector("embed")!;
+	children[0].options.onData("\x1b[?2004h");
+	await settle(dom);
+	const text = "a\x03b\x04c\x1ad\x00e\x7ff\x85g\th\ni\r\nj";
+	embed.postMessage({type: "paste", clipboardData: {getData: () => text}});
+	expect(children[0].written.at(-1)).toBe(
+		"\x1b[200~a b c d e f g\th\ri\rj\x1b[201~",
+	);
+	await dom.dispose();
+});
+
 test("a program that asks for the mouse hears it in its box, wheel included", async () => {
 	const {spawn, children} = fakeSpawner();
 	const {dom, terminal, document} = await mount(

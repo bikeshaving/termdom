@@ -661,7 +661,7 @@ class WireReader implements ParserHandlers {
 			if (this.pasteBody !== null) {
 				const end = data.indexOf(PASTE_END, i);
 				if (end === -1) {
-					const kept = findFenceStart(data, i, holdEscape);
+					const kept = findFenceStart(data, i);
 					this.tail = data.slice(kept);
 					this.pasteBody += data.slice(i, kept);
 					if (this.pasteOverflowed || this.pasteBody.length > PASTE_LIMIT) {
@@ -879,20 +879,12 @@ function isHeldString(opened: string, replyDue: ReplyDue): boolean {
 }
 
 // Where a paste body the chunk cuts may start its end fence, or the end
-// of `data`. A lone ESC there waits only while a reply is due.
-function findFenceStart(
-	data: string,
-	from: number,
-	replyDue: ReplyDue,
-): number {
+// of `data`.
+function findFenceStart(data: string, from: number): number {
 	const esc = data.lastIndexOf("\x1b");
-	if (esc < from) {
-		return data.length;
-	}
-	const held = esc === data.length - 1
-		? holdsLoneEscape(replyDue) && data[esc - 1] !== "\x1b"
-		: PASTE_END.startsWith(data.slice(esc));
-	return held ? esc : data.length;
+	return esc >= from && PASTE_END.startsWith(data.slice(esc))
+		? esc
+		: data.length;
 }
 
 // A question awaiting its reply. The first pending question an item
@@ -1255,21 +1247,17 @@ export class Exchange extends EventTarget {
 	/**
 	 * Hand the transport back. Cursor replies still owed are read for a
 	 * while first, because a reply after the tty is handed back is typed
-	 * into the shell, and so is the background's from a terminal known to
-	 * tell it. Mode queries are not waited on. Their stragglers are
-	 * scrubbed. Resolves once the reader is let go.
+	 * into the shell, and so are the clipboard's and the background's from a
+	 * terminal known to tell it. Mode queries are not waited on. Resolves
+	 * once the reader is let go.
 	 */
 	dispose(): Promise<void> {
 		if (this.disposed) {
 			return this.drained;
 		}
 		this.disposed = true;
-		const owed =
-			this.widths.pending.length + this.pendingReplies.filter(
-				(entry) =>
-					entry.sequence !== undefined ||
-					(entry.kind === "background" && this.terminalBackground !== null),
-			).length;
+		this.endDrain?.();
+		const owed = countOwedReplies(this);
 		this.probingEnded = true;
 		const widths = this.widths;
 		clearTimeout(this.resizeTimer ?? undefined);
@@ -1633,6 +1621,33 @@ export function restoreEngagedModes(exchange: Exchange): void {
 
 export function flushExchange(exchange: Exchange): Promise<void> {
 	return exchange.lastWrite;
+}
+
+// The replies that would be typed into the shell if the terminal were
+// handed back before they came.
+function countOwedReplies(exchange: Exchange): number {
+	return exchange.widths.pending.length +
+		exchange.pendingReplies.filter(
+			(entry) =>
+				entry.sequence !== undefined ||
+			entry.clipboard ||
+			(entry.kind === "background" && exchange.terminalBackground !== null),
+		).length;
+}
+
+/** Waits a while for the replies still owed, before a suspend. */
+export function drainReplies(exchange: Exchange): Promise<void> {
+	if (countOwedReplies(exchange) === 0) {
+		return Promise.resolve();
+	}
+	return new Promise((resolve) => {
+		const timer = setTimeout(() => exchange.endDrain?.(), REPLY_DRAIN_MS);
+		exchange.endDrain = () => {
+			clearTimeout(timer);
+			exchange.endDrain = null;
+			resolve();
+		};
+	});
 }
 
 export function startExchange(exchange: Exchange, input: Input): void {
@@ -2806,13 +2821,21 @@ function routeChunk(session: Exchange, chunk: string): void {
 			routeItems(session, reader.release());
 		}, ESCAPE_HOLD_MS);
 	}
+	// A key's listener may have closed the program, which drains on its own.
+	if (!session.disposed && countOwedReplies(session) === 0) {
+		session.endDrain?.();
+	}
 }
 
 // After dispose, only the replies still owed are read, and the reader is
 // let go once they are in.
 function drainChunk(session: Exchange, chunk: string): void {
 	for (const item of session.wireReader.feed(chunk, true)) {
-		if (item.kind === "cursor-report" || item.kind === "background") {
+		if (
+			item.kind === "cursor-report" ||
+			item.kind === "background" ||
+			item.kind === "clipboard"
+		) {
 			session.owedReplies--;
 		}
 	}

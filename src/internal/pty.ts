@@ -1061,12 +1061,12 @@ export class PTYSession {
 
 	/**
 	 * Sends pasted text as a terminal would: line breaks as CR, and inside
-	 * the brackets when the program asked for bracketed paste. ESC and the
-	 * 8-bit CSI become spaces, as ESC does in xterm, so the text can't end
-	 * the paste itself.
+	 * the brackets when the program asked for bracketed paste. Control
+	 * characters become spaces, as in xterm, so the text can't end the paste
+	 * with an escape or interrupt the shell with Ctrl+C.
 	 */
 	paste(text: string): void {
-		const body = text.replace(/\r?\n/g, "\r").replace(/[\x1b\x9b]/g, " ");
+		const body = text.replace(/\r?\n/g, "\r").replace(/[^\P{Cc}\t\r]/gu, " ");
 		this.input(
 			this.terminal.bracketedPaste ? PASTE_START + body + PASTE_END : body,
 		);

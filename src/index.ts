@@ -74,6 +74,7 @@ import {
 	DEFAULT_ROWS,
 	deferResizeEvent,
 	detectAnchor,
+	drainReplies,
 	type ColorDepth as EmittedColorDepth,
 	eraseBelow,
 	Exchange,
@@ -1582,6 +1583,10 @@ async function suspendTermDOM(termDOM: TermDOM): Promise<void> {
 	forgetGraphics(termDOM);
 	releaseModes(termDOMSlots.exchange);
 	await flushExchange(termDOMSlots.exchange);
+	await drainReplies(termDOMSlots.exchange);
+	if (termDOMSlots.lifecycle !== "attached") {
+		return;
+	}
 	await suspend.call(termDOMSlots.transport);
 	termDOMSlots.suspended = false;
 	if (termDOMSlots.lifecycle !== "attached") {

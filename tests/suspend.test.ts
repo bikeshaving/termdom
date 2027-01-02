@@ -93,6 +93,46 @@ test("resuming reports pointer motion again for a page that styles :hover", asyn
 	await dom.dispose();
 });
 
+// The reply would be typed into the shell if it came after.
+for (const how of ["suspending", "closing"]) {
+	test(`${how} waits for a clipboard reply still owed`, async () => {
+		const terminal = new MockProcess({cols: 30, rows: 8});
+		const events: string[] = [];
+		captureRawOutput(terminal, {
+			onChunk: (chunk) => {
+				if (chunk.includes("\x1b]52;c;?")) {
+					setTimeout(() => {
+						events.push("reply");
+						terminal.stdin.simulateResponse("\x1b]52;c;dGV4dA==\x07");
+					}, 50);
+				}
+			},
+		});
+		const transport = {
+			...terminal.transport,
+			cols: terminal.transport.cols,
+			rows: terminal.transport.rows,
+			suspend: () => {
+				events.push("handed back");
+				return Promise.resolve();
+			},
+		};
+		const dom = new TermDOM({transport});
+		await dom.attach();
+		await nextFrame(dom);
+		dom.document.addEventListener("keydown", () => {
+			void dom.window.navigator.clipboard.readText().catch(() => {});
+			if (how === "closing") {
+				void dom.dispose().then(() => events.push("handed back"));
+			}
+		});
+		terminal.stdin.simulateResponse(how === "closing" ? "x" : CTRL_Z);
+		await until(() => events.includes("handed back"));
+		expect(events).toEqual(["reply", "handed back"]);
+		await dom.dispose();
+	});
+}
+
 test("a keydown listener that cancels Ctrl+Z keeps the program running", async () => {
 	const terminal = new MockProcess({cols: 30, rows: 8});
 	let suspends = 0;

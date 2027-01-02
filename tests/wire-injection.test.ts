@@ -175,6 +175,27 @@ test("a paste holding an OSC opener arrives while a reply is due", async () => {
 	dom.dispose();
 });
 
+test("a paste ends wherever the read cuts its end marker", async () => {
+	const {proc, dom, keys} = await mount();
+	const pasted: string[] = [];
+	dom.document.addEventListener("paste", (event) => {
+		pasted.push(
+			(event as ClipboardEvent).clipboardData?.getData("text/plain") ?? "",
+		);
+	});
+	(dom.document.getElementById("t") as HTMLTextAreaElement).focus();
+	for (let cut = 0; cut <= 6; cut++) {
+		await send(proc, "\x1b[200~text" + "\x1b[201~".slice(0, cut));
+		// Longer than a lone ESC is held for outside a paste.
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		await send(proc, "\x1b[201~".slice(cut));
+		await send(proc, String(cut));
+	}
+	expect(pasted).toEqual(Array(7).fill("text"));
+	expect(keys).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
+	dom.dispose();
+});
+
 test("a string sequence that arrives whole is dropped whole", async () => {
 	const {proc, dom, keys} = await mount();
 	await send(proc, "\x1b]0;title\x07x");
