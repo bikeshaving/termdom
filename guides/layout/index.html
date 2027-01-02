@@ -50,7 +50,9 @@ text wraps around a float&#039;s margin box.</p><h2 id="text">Text <a class="hea
 <code>overflow-wrap</code> apply. CJK characters and emoji take two cells.</p><p>A line takes <code>floor(line-height / font-size)</code> rows, at least one, so
 <code>line-height: 2</code> spaces lines two rows apart.</p><h2 id="positioning">Positioning <a class="heading-anchor" href="#positioning">#</a></h2><p><code>position: relative</code>, <code>absolute</code>, <code>fixed</code>, and <code>sticky</code> work, with
 <code>z-index</code> and stacking contexts.</p><p>A sticky box sticks within its nearest scrolling ancestor, or the
-viewport, and never leaves its containing block.</p><p><code>translate</code> and the translation part of <code>transform</code> move a box where
+viewport, and never leaves its containing block.</p><p>Printed output has no viewport, and neither does the page left in the
+scrollback. There, fixed boxes are left out, open modal dialogs and
+popovers among them, and sticky boxes stay where they are in the flow.</p><p><code>translate</code> and the translation part of <code>transform</code> move a box where
 it&#039;s drawn and where it takes clicks, without moving anything around
 it. Percentages are of the box&#039;s own size. Rotation, scale, and skew
 are ignored.</p><p><code>overflow: hidden</code> clips. <code>overflow: auto</code> and <code>scroll</code> clip and
