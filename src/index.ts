@@ -1289,9 +1289,13 @@ export class TermDOM extends EventTarget {
 		// document out now. Skip this if no frame was ever painted, because the
 		// erases would land on someone else's rows, and skip it while
 		// fullscreen, because the screen switch restores what was there before
-		// entry, and that is the record.
+		// entry, and that is the record. A pipe has no screen to switch.
 		const closingFullscreen = isFullscreen(this);
-		if (wasAttached && slots.renderCount > 0 && !closingFullscreen) {
+		if (
+			wasAttached &&
+			slots.renderCount > 0 &&
+			!(closingFullscreen && slots.transport.interactive)
+		) {
 			// A paint that fails on the way out must not keep the terminal's
 			// modes from being restored.
 			try {
@@ -2173,15 +2177,17 @@ function renderStatic(
 	const {framebuffer, layout, painter} = _(termDOM);
 	// The whole page has no viewport. A fixed box would cover what it was drawn
 	// over, so it is left out, and a sticky box is where it is in the flow.
+	// A fullscreen page is the screen, and is drawn as it is there.
+	const fullscreen = isFullscreen(termDOM);
 	const {scrollCol, scrollRow} = framebuffer;
 	framebuffer.scrollCol = 0;
 	framebuffer.scrollRow = 0;
-	layout.withoutViewport = true;
+	layout.withoutViewport = !fullscreen;
 	layout.noteScroll();
 	layout.performLayout();
 	try {
 		return framebuffer.renderStatic(
-			layout.documentPaintHeight(),
+			fullscreen ? framebuffer.rows : layout.documentPaintHeight(),
 			lineEnding,
 			(context) => {
 				context.graphics = graphics;

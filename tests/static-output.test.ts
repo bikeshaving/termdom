@@ -253,6 +253,49 @@ test("a page of fixed boxes alone leaves nothing at the end", async () => {
 	expect(await readLines(terminal)).toEqual([]);
 });
 
+test("a fullscreen page prints as the screen shows it", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	const dom = new TermDOM({
+		html:
+			"<p>behind</p><div id='app'>app" +
+			"<div style='position: fixed; bottom: 0'>bar</div></div>" +
+			"<p>under</p>".repeat(6),
+		transport: terminal.transport,
+	});
+	void dom.attach();
+	await nextFrame(dom);
+	const read = (): string[] =>
+		dom
+			.renderANSI()
+			.replace(/\x1b\[[0-9;]*m/g, "")
+			.split("\n")
+			.map((line) => line.trimEnd(),
+			);
+	const flow = read();
+	await dom.document.getElementById("app")!.requestFullscreen();
+	await nextFrame(dom);
+	expect(read()).toEqual(["app", "", "", "bar", ""]);
+	await dom.document.exitFullscreen();
+	expect(read()).toEqual(flow);
+	await dom.dispose();
+});
+
+test("a fullscreen page that is piped prints when it closes", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 4});
+	(terminal.stdout as any).isTTY = false;
+	const written = captureRawOutput(terminal, {forward: false});
+	const dom = new TermDOM({
+		html: "<div id='app'>app</div>",
+		transport: terminal.transport,
+	});
+	void dom.attach();
+	await nextFrame(dom);
+	await dom.document.getElementById("app")!.requestFullscreen();
+	await nextFrame(dom);
+	await dom.dispose();
+	expect(written().match(/app/g)?.length).toBe(1);
+});
+
 test("a page with nothing on screen erases nothing at the end", async () => {
 	const terminal = new MockProcess({cols: 20, rows: 5});
 	const getWritten = captureRawOutput(terminal);
