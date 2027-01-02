@@ -137,7 +137,9 @@ test("a media query's numbers can be math", () => {
 	expect(matches("(min-color: calc(1))")).toBe(true);
 	expect(matches("(min-color: calc(1000))")).toBe(false);
 	expect(matches("(min-aspect-ratio: calc(1 / 1000))")).toBe(true);
-	expect(matches("(grid: +0)")).toBe(true);
+	expect(matches("(grid)")).toBe(true);
+	expect(matches("(grid: +1)")).toBe(true);
+	expect(matches("(grid: 0)")).toBe(false);
 	expect(matches("not (grid: 2)")).toBe(false);
 	expect(matches("(min-width: 0)")).toBe(true);
 	expect(matches("not (min-width: 5)")).toBe(false);

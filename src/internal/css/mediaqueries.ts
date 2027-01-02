@@ -394,14 +394,13 @@ function mediaFeatureMatches(
 			: "";
 		return discrete.values.includes(wanted) ? wanted === actual : null;
 	}
-	// `grid` is always 0. A terminal is a grid of cells, but the page's px
-	// lengths work on it as on a bitmap device.
+	// A terminal is a grid of cells, which CSS gives as its example of one.
 	if (name === "grid") {
 		if (value === null) {
-			return false;
+			return true;
 		}
 		const wanted = getMediaValue(cascade, "integer", value);
-		return wanted === 0 || wanted === 1 ? wanted === 0 : null;
+		return wanted === 0 || wanted === 1 ? wanted === 1 : null;
 	}
 	const bound = name.startsWith("min-")
 		? ">="

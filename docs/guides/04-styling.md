@@ -91,6 +91,7 @@ const term = new TermDOM({colorDepth: truecolor ? 24 : "auto"});
 
 Media queries match each depth: `color-gamut` for `"rgb"`,
 `(color-index: 256)` for `"256"`, and `(color-index: 16)` for `"ansi"`.
+`(grid)` matches in every terminal and in no browser, for a page shown in both.
 
 ```css
 .banner { background: navy; }
