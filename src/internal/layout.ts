@@ -372,6 +372,10 @@ function readLayoutDisplay(element: Element): Display {
 	if (value === "block" || value === "none" || value === "contents") {
 		return value;
 	}
+	// A line break is text, which is no other kind of box.
+	if (getHTMLLocalName(element) === "br") {
+		return "inline";
+	}
 	if (value === "inline math") {
 		return "inline-block";
 	}
@@ -489,6 +493,7 @@ function getFloatType(element: Element): FloatType {
 	if (
 		isDocumentElement(element) ||
 		getHTMLLocalName(element) === "body" ||
+		getHTMLLocalName(element) === "br" ||
 		isOutOfFlow(element) ||
 		hasItemParent(element)
 	) {
@@ -2994,7 +2999,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 			// element it starts with.
 			const styledFrom =
 				getNodeType(entry.head) === entry.head.ELEMENT_NODE &&
-				hasItemChildren(getLayoutDisplay(container))
+				hasItemParent(entry.head as Element)
 					? (entry.head as Element)
 					: null;
 			// A run that changes hands starts fresh rather than keeping the
@@ -4315,6 +4320,9 @@ function followsInFlatTree(node: Node, other: Node): boolean {
 // Set while a run is measured when its content's size depends on the
 // width the run is given other than through where its lines break.
 let readsLineWidth = false;
+// Set while a run's boxes are placed when one is moved by a percentage of the
+// height of the block they are in.
+let readsBlockHeight = false;
 
 /** Lines broken from a run of text and the boxes on it. */
 class RunContent implements NodeContent {
@@ -4368,6 +4376,7 @@ class RunContent implements NodeContent {
 		if (Number.isFinite(width)) {
 			breakResult.containerWidth = width;
 		}
+		readsBlockHeight = false;
 		if (placing) {
 			box.fragments = breakResult;
 			if (box.layoutNode !== null && box.layoutNode.children.length > 0) {
@@ -4400,6 +4409,7 @@ class RunContent implements NodeContent {
 			lineColumns,
 			floatLeft: lineFloats === null ? undefined : left,
 			widthDependent,
+			heightDependent: readsBlockHeight,
 		};
 	}
 }
@@ -10213,7 +10223,10 @@ function applyRestyles(layout: Layout): void {
 				) {
 					const displayChanged =
 						probe.style.displayType !== layoutNode!.style.displayType;
-					const measureChanged = probe.measureKey !== measureKey;
+					// A one-line control places its line by its own height.
+					const measureChanged =
+						probe.measureKey !== measureKey ||
+						ONE_LINE_CONTROLS.has(getHTMLLocalName(element) as string);
 					styleNode(layout, element, layoutNode!);
 					if (displayChanged || measureChanged) {
 						touchChildren(layout, element);
@@ -11172,6 +11185,7 @@ function getRelativeAxisOffset(
 	const content = Number.isNaN(width)
 		? block && getUnsnappedContentSize(layout, block)
 		: {width, height: getContainerHeight(element)};
+	readsBlockHeight ||= start === "top";
 	if (!content || (start === "top" && !hasDefiniteHeight(block!))) {
 		return 0;
 	}
@@ -11198,7 +11212,7 @@ function sumRelativeOffsets(
 		ancestor !== null && ancestor !== end;
 		ancestor = flatParentElement(ancestor)
 	) {
-		if (getPosition(ancestor) === "relative") {
+		if (getPosition(ancestor) === "relative" && !isLineBreak(ancestor)) {
 			const {x, y} = getRelativeOffset(layout, ancestor, width);
 			shift = {x: shift.x + x, y: shift.y + y};
 		}

@@ -92,6 +92,9 @@ export interface Size {
 	// Whether the content resolved a percentage against the width given,
 	// so that measured at another request it would not be the same.
 	widthDependent?: boolean;
+	// Whether what it placed is moved by a percentage of its container's
+	// height.
+	heightDependent?: boolean;
 }
 
 /** What a node holds other than blocks: lines, an image or math. */
@@ -739,7 +742,10 @@ function hasPercentLength(style: Style): boolean {
 // A block or flex box is its children's owner, so only its own style reads
 // the one it has. A grid, a table or a run hands its owner on.
 function isOwnerFree(node: LayoutNode): boolean {
-	if (usesPercent(node.style)) {
+	if (
+		usesPercent(node.style) ||
+		(node.content !== null && node.measured?.heightDependent === true)
+	) {
 		return false;
 	}
 	const {displayType} = node.style;
