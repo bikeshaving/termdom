@@ -139,7 +139,9 @@ A border takes one cell per side. The style picks the characters:
 | `dotted` | `┄ ┊` |
 | `hidden`, `none` | Nothing |
 
-Any `border-radius` above zero gives `╭ ╮ ╰ ╯` corners. Widths above
+Any `border-radius` above zero gives `╭ ╮ ╰ ╯` corners. A box with a
+background color and no visible border has its corners cut to the real
+radius instead, by quarters of a cell. Widths above
 `1px` still take one cell.
 
 Borders that meet in a cell join:

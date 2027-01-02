@@ -5,7 +5,7 @@ import {
 	CSS_PROPERTIES,
 	CSS_SHORTHANDS,
 } from "../generated/cssproperties.ts";
-import {LINE_STYLES, type LineStyle} from "./cells.ts";
+import {type CornerRadii, LINE_STYLES, type LineStyle} from "./cells.ts";
 import {
 	constructedSheets,
 	countDeliveredBatch,
@@ -5186,6 +5186,57 @@ function getBorderSide(
 	const style = getComputedValue(element, `border-${side}-style`);
 	// An unknown style keyword draws as solid.
 	return LINE_KEYWORDS.has(style) ? (style as LineStyle["style"]) : "solid";
+}
+
+/**
+ * How far the corners of a box of `width` columns and `height` rows curve, or
+ * null for square ones. Radii too long for a side shrink together
+ * (css-backgrounds-3 §5.5).
+ */
+export function getCornerRadii(
+	element: Element,
+	width: number,
+	height: number,
+): CornerRadii | null {
+	const cell = getCellSize(element);
+	const read = (corner: string): {x: number; y: number} => {
+		const [across, down = across] = CSSValues.splitComponents(
+			getComputedValue(element, `border-${corner}-radius`),
+		);
+		const measure = (radius: string, size: number, unit: number): number => {
+			const percentage = CSSValues.parsePercentage(radius);
+			return percentage === null
+				? (CSSValues.parsePixels(radius) ?? 0) / unit
+				: (percentage / 100) * size;
+		};
+		return {
+			x: measure(across, width, cell.width),
+			y: measure(down, height, cell.height),
+		};
+	};
+	const radii = {
+		topLeft: read("top-left"),
+		topRight: read("top-right"),
+		bottomRight: read("bottom-right"),
+		bottomLeft: read("bottom-left"),
+	};
+	const {topLeft, topRight, bottomRight, bottomLeft} = radii;
+	const corners = Object.values(radii);
+	if (corners.every((radius) => !(radius.x > 0 && radius.y > 0))) {
+		return null;
+	}
+	const shrink = Math.min(
+		1,
+		width / (topLeft.x + topRight.x),
+		width / (bottomLeft.x + bottomRight.x),
+		height / (topLeft.y + bottomLeft.y),
+		height / (topRight.y + bottomRight.y),
+	);
+	for (const radius of corners) {
+		radius.x *= shrink;
+		radius.y *= shrink;
+	}
+	return radii;
 }
 
 // Returns "round" if the radius is nonzero on BOTH axes, since browsers draw

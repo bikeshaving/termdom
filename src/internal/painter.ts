@@ -21,6 +21,7 @@ import {
 	getCellMargins,
 	getCellPadding,
 	getComputedValue,
+	getCornerRadii,
 	getDeclaredDisplay,
 	getFieldBackground,
 	getLengthContext,
@@ -167,6 +168,8 @@ interface PaintStyle {
 	gradient: Gradient | null;
 	images: BackgroundImage[] | null;
 	border: BorderPaint | null;
+	// Whether a fill with no border over it has corners to cut.
+	rounded: boolean;
 	outlineColor: number | undefined | null;
 	textTransform: string;
 	whiteSpace: string;
@@ -196,6 +199,10 @@ const PAINTED_ELSEWHERE = [
 	"list-style-position",
 	"list-style-image",
 	"outline-offset",
+	"border-top-left-radius",
+	"border-top-right-radius",
+	"border-bottom-right-radius",
+	"border-bottom-left-radius",
 	"caret-color",
 	"caret-shape",
 	"caret-animation",
@@ -395,6 +402,12 @@ function readPaintStyle(element: Element): PaintStyle {
 		border: border.top || border.right || border.bottom || border.left
 			? border
 			: null,
+		rounded: Boolean(
+			border.topLeft ||
+			border.topRight ||
+			border.bottomRight ||
+			border.bottomLeft,
+		),
 		outlineColor,
 		textTransform: getComputedValue(element, "text-transform"),
 		whiteSpace: getWhiteSpace(element),
@@ -1767,15 +1780,35 @@ function paintBox(
 			? getJoinedSides(element, style.border)
 			: null;
 		const fill = getFill(element, style);
+		const color = typeof fill === "number" && fill !== 0 && opacity < 1
+			? CSSValues.fadeColor(fill, opacity)
+			: fill;
 		for (const fragment of fragments) {
+			const x = Math.round(fragment.left);
+			const y = Math.round(fragment.top);
+			const width = Math.round(fragment.width);
+			const height = Math.round(fragment.height);
+			// A border's corner glyphs curve by themselves, and a box broken over
+			// lines is square where it breaks.
+			const radii =
+				style.rounded &&
+				typeof color === "number" &&
+				fragments.length === 1 &&
+				style.border === null &&
+				style.gradient === null &&
+				style.images === null
+					? getCornerRadii(element, width, height)
+					: null;
+			if (radii !== null) {
+				ctx.drawRoundedRect(x, y, width, height, color as number, radii);
+				continue;
+			}
 			ctx.drawRect(
-				Math.round(fragment.left),
-				Math.round(fragment.top),
-				Math.round(fragment.width),
-				Math.round(fragment.height),
-				typeof fill === "number" && fill !== 0 && opacity < 1
-					? CSSValues.fadeColor(fill, opacity)
-					: fill,
+				x,
+				y,
+				width,
+				height,
+				color,
 				joined,
 				fragments.length === 1 ? style.border : null,
 			);

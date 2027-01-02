@@ -947,6 +947,18 @@ function readPixel(
 }
 
 /** Draws into a grid, within the rows, columns and clip it is given. */
+// By the quarters filled: 1 and 2 are the upper left and right, 4 and 8 the
+// lower.
+const QUARTER_BLOCKS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█";
+
+/** How far each corner of a box curves, in columns and rows. */
+export interface CornerRadii {
+	topLeft: {x: number; y: number};
+	topRight: {x: number; y: number};
+	bottomRight: {x: number; y: number};
+	bottomLeft: {x: number; y: number};
+}
+
 export class CellPainter {
 	grid: CellGrid;
 	rows: number;
@@ -1135,6 +1147,72 @@ export class CellPainter {
 					this.setCell(row, col, " ", style);
 				}
 			}
+		}
+	}
+
+	/**
+	 * A rectangle with its corners cut to an ellipse, by quarters of a cell.
+	 * A quarter is filled where its center is inside the curve, and the rest
+	 * of the cell keeps the background it had.
+	 */
+	drawRoundedRect(
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+		background: number,
+		{topLeft, topRight, bottomRight, bottomLeft}: CornerRadii,
+	): void {
+		const isInside = (col: number, row: number): boolean => {
+			for (const [radius, across, down] of [
+				[topLeft, col, row],
+				[topRight, width - col, row],
+				[bottomRight, width - col, height - row],
+				[bottomLeft, col, height - row],
+			] as const) {
+				if (across < radius.x && down < radius.y) {
+					return Math.hypot(1 - across / radius.x, 1 - down / radius.y) <= 1;
+				}
+			}
+			return true;
+		};
+		const getQuarters = (col: number, row: number): number =>
+			(isInside(col + 0.25, row + 0.25) ? 1 : 0) +
+			(isInside(col + 0.75, row + 0.25) ? 2 : 0) +
+			(isInside(col + 0.25, row + 0.75) ? 4 : 0) +
+			(isInside(col + 0.75, row + 0.75) ? 8 : 0);
+
+		const above = Math.ceil(Math.max(topLeft.y, topRight.y));
+		const below = height - Math.ceil(Math.max(bottomLeft.y, bottomRight.y));
+		if (below > above) {
+			this.drawRect(x, y + above, width, below - above, background);
+		}
+		const clip = this.clip(x, y, width, height);
+		for (let row = clip.top - y; row < clip.bottom - y; row++) {
+			if (row >= above && row < below) {
+				row = below - 1;
+				continue;
+			}
+			let start = 0;
+			let end = width;
+			const cut = (col: number): boolean => {
+				const quarters = getQuarters(col, row);
+				if (quarters !== 15 && quarters !== 0) {
+					const index = this.getIndex(y + row, x + col);
+					const fg = index >= 0 && background >= TRANSPARENCY_UNIT
+						? this.blendOver(index, background)
+						: background;
+					this.setCell(y + row, x + col, QUARTER_BLOCKS[quarters], {fg});
+				}
+				return quarters !== 15;
+			};
+			while (start < end && cut(start)) {
+				start++;
+			}
+			while (end > start && cut(end - 1)) {
+				end--;
+			}
+			this.drawRect(x + start, y + row, end - start, 1, background);
 		}
 	}
 
