@@ -1,8 +1,5 @@
 import {toLinearLength} from "./cssmath.ts";
 import {
-	beginStyleReads,
-	createStyleReadLog,
-	endStyleReads,
 	establishesFixedContainingBlock,
 	FLOATING,
 	getBoxFlag,
@@ -20,7 +17,6 @@ import {
 	getPaddingRemainder,
 	getSharedValues,
 	getStyleGroup,
-	getStyleReadLog,
 	getTabSize,
 	getThinBorderFloor,
 	getUsedOverflow,
@@ -28,8 +24,6 @@ import {
 	isSettledForLayout,
 	OUT_OF_FLOW,
 	readCellLength,
-	readStyleAgain,
-	replayStyleReads,
 	settleBeforeLayout,
 	type StyleGroup,
 	toCellLength,
@@ -307,20 +301,17 @@ function shareAnswers(layout: Layout): PassAnswers | null {
 	return outer;
 }
 
-// Answers a yes or no question once per pass. A measurement that is logging
-// the styles it reads has to read them, so it is answered afresh.
+// Answers a yes or no question once per pass.
 function answerOnce(
 	element: Element,
 	read: number,
 	yes: number,
 	ask: (element: Element) => boolean,
 ): boolean {
-	const kinds = passAnswers === null || getStyleReadLog() !== null
-		? null
-		: passAnswers.kinds;
-	if (kinds === null) {
+	if (passAnswers === null) {
 		return ask(element);
 	}
+	const {kinds} = passAnswers;
 	const kind = kinds.get(element) ?? 0;
 	if ((kind & read) !== 0) {
 		const answer = (kind & yes) !== 0;
@@ -1912,7 +1903,6 @@ function getLayoutStyle(
 ): Style {
 	const display = getLayoutDisplay(element);
 	const values =
-		getStyleReadLog() === null &&
 		KEPT_DISPLAYS.has(display) &&
 		!isReplacedBox(element) &&
 		getHTMLLocalName(element) !== "textarea" &&
@@ -3669,7 +3659,6 @@ function untrackNode(layout: Layout, domNode: Node): void {
 	const layoutNode = layout.nodeMap.get(domNode);
 	if (layoutNode) {
 		layoutNode.owner = null;
-		forgetReads(layoutNode);
 		releaseCache(layoutNode);
 	}
 	// The lines are the product of the layout node that is being removed,
@@ -3958,6 +3947,13 @@ function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 	const runContainer = getRunContainer(node);
 	if (runContainer) {
 		layout.dirtyRunContainers.add(runContainer);
+		// What one of these holds can be in several of the container's runs.
+		if (
+			getNodeType(node) === node.ELEMENT_NODE &&
+			(isDisplayContents(node) || layout.boxes.get(node)?.broken)
+		) {
+			invalidateContainerBoxes(layout, runContainer);
+		}
 	}
 	for (
 		let at: Node | null = getEnclosingMath(layout, node) ?? node;
@@ -4575,11 +4571,10 @@ function collectLeaves(
 }
 
 // A run's text with white space processed, and where its lines may break: the
-// same at every width, unless a tab follows an inline-block. A pass that measures a run more than once,
-// as a table's min- and max-content probes do, splits it once, and each
-// measure replays the style reads the split made, so it is invalidated
-// as though it had read them itself.
-interface SplitText {
+// same at every width, unless a tab follows an inline-block. A pass that
+// measures a run more than once, as a table's min- and max-content probes do,
+// splits it once.
+interface SplitRun {
 	styleElement: Element;
 	processedContent: ProcessedContent;
 	breaks: ReturnType<typeof findBreakPoints>;
@@ -4591,39 +4586,19 @@ interface SplitText {
 	tabbed: boolean;
 }
 
-interface SplitRun extends SplitText {
-	// The part of the measure's log that holds the reads.
-	reads: Array<Element | string>;
-	readsFrom: number;
-	readsTo: number;
-}
-
 function splitRun(layout: Layout, source: Box): SplitRun | null {
 	const known = layout.splitRuns?.get(source);
 	if (known !== undefined) {
-		replayStyleReads(known.reads, known.readsFrom, known.readsTo);
 		return known;
 	}
-	const log = getStyleReadLog();
-	const readsFrom = log === null ? 0 : log.runStart;
 	const split = readSplitRun(layout, source);
-	const reads = log === null ? null : log.reads;
-	if (split === null) {
-		return null;
+	if (split !== null && layout.inPass && !split.tabbed) {
+		(layout.splitRuns ??= new WeakMap()).set(source, split);
 	}
-	const run = {
-		...split,
-		reads: reads ?? [],
-		readsFrom,
-		readsTo: reads?.length ?? 0,
-	};
-	if (layout.inPass && reads !== null && !run.tabbed) {
-		(layout.splitRuns ??= new WeakMap()).set(source, run);
-	}
-	return run;
+	return split;
 }
 
-function readSplitRun(layout: Layout, source: Box): SplitText | null {
+function readSplitRun(layout: Layout, source: Box): SplitRun | null {
 	const leafNodes = collectLeafNodes(layout, source);
 	if (leafNodes.length === 0) {
 		return null;
@@ -4687,17 +4662,13 @@ function getLineBlock(source: Box): Element | null {
 		(source.parent ? source.container : flatParentElement(source.head));
 }
 
-// A run's lines, the request they answered, and the part of the measure's
-// log that holds the reads they were made from.
+// A run's lines, and the request they answered.
 interface BrokenRun {
 	lines: Lines;
 	width: number;
 	widthSpace: AvailableSpace;
 	maxWidth: number;
 	readsLineWidth: boolean;
-	reads: Array<Element | string>;
-	readsFrom: number;
-	readsTo: number;
 }
 
 // Breaks a run into lines. A pass asks for the same run at several widths,
@@ -4721,8 +4692,7 @@ function breakNodes(
 	const maxWidth = widthSpace === "indefinite"
 		? Number.MAX_SAFE_INTEGER
 		: width > 0 ? getDrawnColumns(left, width) + 0.4999 : width;
-	const log = getStyleReadLog();
-	if (!layout.inPass || log === null || lineFloats !== null) {
+	if (!layout.inPass || lineFloats !== null) {
 		layout.brokenRuns?.delete(source);
 		return breakRun(layout, source, widthSpace, maxWidth, lineFloats);
 	}
@@ -4736,29 +4706,22 @@ function breakNodes(
 				(widthSpace === "indefinite" || known.lines.sameFrom <= width))) &&
 		hasSameLineBoxes(layout, known.lines)
 	) {
-		replayStyleReads(known.reads, known.readsFrom, known.readsTo);
 		readsLineWidth ||= known.readsLineWidth;
 		return known.lines.copy();
 	}
-	const readsFrom = log.runStart;
 	const outerReadsWidth = readsLineWidth;
 	readsLineWidth = false;
 	const lines = breakRun(layout, source, widthSpace, maxWidth, null);
 	if (!lines.wrapped && !readsLineWidth && !outerReadsWidth) {
 		lines.sameFrom = lines.maxLineWidth;
 	}
-	if (log.reads !== null) {
-		(layout.brokenRuns ??= new Map()).set(source, {
-			lines,
-			width,
-			widthSpace,
-			maxWidth,
-			readsLineWidth,
-			reads: log.reads,
-			readsFrom,
-			readsTo: log.reads.length,
-		});
-	}
+	(layout.brokenRuns ??= new Map()).set(source, {
+		lines,
+		width,
+		widthSpace,
+		maxWidth,
+		readsLineWidth,
+	});
 	readsLineWidth ||= outerReadsWidth;
 	return lines;
 }
@@ -6927,9 +6890,6 @@ export class Layout {
 	// Elements whose style changed with no layout change, and whether the
 	// selection moved. Their rows are found once layout is current.
 	restyledForPaint: Map<Element, object | null>;
-	// Every element restyled since the last layout, for the measures that
-	// read it.
-	restyledSinceLayout: Set<Element>;
 	selectionMoved: boolean;
 	// The rows each sticky box painted at the last solve, shift included.
 	// A shift moves a box's rows with no change to its rect, and only a
@@ -6963,7 +6923,6 @@ export class Layout {
 		this.wholeDamage = true;
 		this.collecting = false;
 		this.restyledForPaint = new Map();
-		this.restyledSinceLayout = new Set();
 		this.selectionMoved = false;
 		this.stickyRows = new Map();
 		this.selectionRows = null;
@@ -7055,7 +7014,6 @@ export class Layout {
 			this.records === null &&
 			this.slotted === null &&
 			this.restyled.size === 0 &&
-			this.restyledSinceLayout.size === 0 &&
 			this.overlapChanges === null &&
 			(document === null || isSettledForLayout(document));
 	}
@@ -7285,11 +7243,6 @@ export class Layout {
 	}
 
 	dispose(): void {
-		// What each measure read is kept on the elements it read, which
-		// outlive the layout.
-		for (const node of getLiveLayoutNodes(this)) {
-			forgetReads(node);
-		}
 		// The maps are not the only owners: every box hangs from the root,
 		// holding a style record and a measure closure, so the tree goes too.
 		const root = this.initialBlock;
@@ -8675,8 +8628,6 @@ interface LayoutTrace {
 	geometry: WeakMap<Element, string>;
 	changes: Set<string>;
 	counts: Map<string, number>;
-	// By the mode of the element read, each distinct set of style reads.
-	readSets: Map<string, Map<string, number>>;
 	examples: Map<string, string[]>;
 	passes: {count: number};
 	pass: TracedPass | null;
@@ -8686,8 +8637,6 @@ interface TracedPass {
 	marked: Set<Element>;
 	// The boxes whose subtree the solve visits, which places what is in it.
 	visited: Set<Element>;
-	log: ReturnType<typeof createStyleReadLog>;
-	outer: ReturnType<typeof beginStyleReads>;
 }
 
 function getLayoutTrace(layout: Layout): LayoutTrace | null {
@@ -8695,7 +8644,6 @@ function getLayoutTrace(layout: Layout): LayoutTrace | null {
 		// The counts are the process's, which every page adds to.
 		const scope = globalThis as {
 			termdomLayoutCounts?: Map<string, number>;
-			termdomLayoutReadSets?: Map<string, Map<string, number>>;
 			termdomLayoutPasses?: {count: number};
 			termdomLayoutExamples?: Map<string, string[]>;
 		};
@@ -8704,7 +8652,6 @@ function getLayoutTrace(layout: Layout): LayoutTrace | null {
 				geometry: new WeakMap(),
 				changes: new Set(),
 				counts: (scope.termdomLayoutCounts ??= new Map()),
-				readSets: (scope.termdomLayoutReadSets ??= new Map()),
 				passes: (scope.termdomLayoutPasses ??= {count: 0}),
 				examples: (scope.termdomLayoutExamples ??= new Map()),
 				pass: null,
@@ -8789,13 +8736,7 @@ function beginTracedPass(layout: Layout): TracedPass | null {
 	if (trace === null || !layout.built) {
 		return null;
 	}
-	const log = createStyleReadLog();
-	const traced: TracedPass = {
-		marked: new Set(),
-		visited: new Set(),
-		log,
-		outer: beginStyleReads(log),
-	};
+	const traced: TracedPass = {marked: new Set(), visited: new Set()};
 	trace.pass = traced;
 	return traced;
 }
@@ -8823,7 +8764,6 @@ function markTracedPass(layout: Layout): void {
 // the same, live where it changed with nothing above it or itself
 // marked, carried where it changed with a marked box above it.
 function endTracedPass(layout: Layout, traced: TracedPass): void {
-	endStyleReads(traced.outer);
 	const trace = layout.trace!;
 	trace.pass = null;
 	const changes = [...trace.changes].sort().join("+") || "none";
@@ -8872,25 +8812,6 @@ function endTracedPass(layout: Layout, traced: TracedPass): void {
 			);
 		}
 	}
-	const reads = traced.log.reads ?? [];
-	const byElement = new Map<Element, Set<string>>();
-	for (let index = 0; index + 2 < reads.length; index += 3) {
-		const element = reads[index] as Element;
-		let set = byElement.get(element);
-		if (set === undefined) {
-			byElement.set(element, set = new Set());
-		}
-		set.add(reads[index + 1] as string);
-	}
-	for (const [element, set] of byElement) {
-		const mode = element.isConnected ? describeLayoutMode(element) : "gone";
-		let sets = trace.readSets.get(mode);
-		if (sets === undefined) {
-			trace.readSets.set(mode, sets = new Map());
-		}
-		const text = [...set].sort().join(",");
-		sets.set(text, (sets.get(text) ?? 0) + 1);
-	}
 	const passes = ++trace.passes.count;
 	if ((passes & (passes - 1)) === 0) {
 		writeLayoutTrace(trace);
@@ -8903,7 +8824,6 @@ function writeLayoutTrace(trace: LayoutTrace): void {
 		() =>
 			JSON.stringify({
 				counts: [...trace.counts],
-				readSets: [...trace.readSets].map(([mode, sets]) => [mode, [...sets]]),
 				examples: [...trace.examples],
 			}),
 		trace.passes.count === 1,
@@ -9856,35 +9776,9 @@ function addWithContent(top: Node, into: Set<Node>): void {
 	}
 }
 
-function addMeasureReader(element: Element, node: LayoutNode): void {
-	const slots = _(element as DOMElement);
-	const readers = slots.measureReaders;
-	if (readers === null) {
-		slots.measureReaders = node;
-	} else if (readers instanceof Set) {
-		readers.add(node);
-	} else if (readers !== node) {
-		slots.measureReaders = new Set([readers, node]);
-	}
-}
-
-function removeMeasureReader(element: Element, node: LayoutNode): void {
-	const slots = _(element as DOMElement);
-	const readers = slots.measureReaders;
-	if (readers === node) {
-		slots.measureReaders = null;
-	} else if (readers instanceof Set) {
-		readers.delete(node);
-	}
-}
-
 // What a node measures: a run's lines, a replaced element or a math root.
 type MeasureSubject =
 	(RunSubject | ElementSubject) & {
-		// The style values the measure last read, as element, read and value in
-		// turn. Its result is a function of what it read, so it stands until one
-		// of those reads differently.
-		reads: Array<Element | string> | null;
 		// The lines painted at the last paint extents, to tell a box laid out
 		// again into the same lines from one whose text changed.
 		painted: Lines | null;
@@ -9907,7 +9801,6 @@ function setMeasure(
 	subject: RunSubject | ElementSubject,
 ): void {
 	const before = node.measureSubject as MeasureSubject | null;
-	const reads = before?.reads ?? null;
 	const painted = before?.painted ?? null;
 	const {layout} = subject;
 	// An image that showed its alt text has no lines once it stops.
@@ -9915,24 +9808,24 @@ function setMeasure(
 		before.box.fragments = null;
 	}
 	node.measureSubject = subject.kind === "run"
-		? {layout, kind: subject.kind, box: subject.box, reads, painted}
-		: {layout, kind: subject.kind, element: subject.element, reads, painted};
-	node.measure = measureRecordingReads;
+		? {layout, kind: subject.kind, box: subject.box, painted}
+		: {layout, kind: subject.kind, element: subject.element, painted};
+	node.measure = measureByKind;
 }
 
 function stopMeasuring(node: LayoutNode): void {
-	forgetReads(node);
 	node.measureSubject = null;
 }
 
 function measureByKind(
-	subject: MeasureSubject,
+	this: LayoutNode,
 	width: number,
 	widthSpace: AvailableSpace,
 	placing: boolean,
 	left: number,
 	lineFloats: LineFloats | null,
 ): Size {
+	const subject = this.measureSubject as MeasureSubject;
 	switch (subject.kind) {
 		case "run":
 			return measureInlineRun(
@@ -9949,137 +9842,6 @@ function measureByKind(
 		case "math": {
 			const box = measureMath(subject.layout, subject.element);
 			return {width: box.width, height: box.height};
-		}
-	}
-}
-
-// Every node's measure, called on the node. The readers are registered
-// once the measure has returned, and only while the layout still measures
-// the box: a measure can drop its own box on the way, and a reader dropped
-// would be held by every element it read.
-function measureRecordingReads(
-	this: LayoutNode,
-	width: number,
-	widthSpace: AvailableSpace,
-	placing: boolean,
-	left: number,
-	lineFloats: LineFloats | null,
-): Size {
-	const node = this;
-	const subject = node.measureSubject as MeasureSubject;
-	const log = createStyleReadLog();
-	const outer = beginStyleReads(log);
-	let size: Size;
-	try {
-		size = measureByKind(subject, width, widthSpace, placing, left, lineFloats);
-	} finally {
-		endStyleReads(outer);
-	}
-	const reads = log.reads!;
-	const current = node.measureSubject as MeasureSubject | null;
-	if (current === null) {
-		return size;
-	}
-	const previous = current.reads;
-	if (previous === null || !isSameReaders(previous, reads)) {
-		forgetReads(node);
-		for (let i = 0; i < reads.length; i += 3) {
-			if (reads[i] !== reads[i - 3]) {
-				addMeasureReader(reads[i] as Element, node);
-			}
-		}
-	}
-	current.reads = fitToLength(reads);
-	return size;
-}
-
-// Whether two lists of reads name their elements in one order, so the
-// readers registered for the first serve the second.
-function isSameReaders(
-	before: Array<Element | string>,
-	after: Array<Element | string>,
-): boolean {
-	let i = 0;
-	let j = 0;
-	for (;;) {
-		while (i < before.length && before[i] === before[i - 3]) {
-			i += 3;
-		}
-		while (j < after.length && after[j] === after[j - 3]) {
-			j += 3;
-		}
-		if (i >= before.length || j >= after.length) {
-			return i >= before.length && j >= after.length;
-		}
-		if (before[i] !== after[j]) {
-			return false;
-		}
-		i += 3;
-		j += 3;
-	}
-}
-
-// A box that leaves takes its reads with it, so no element it read keeps
-// it.
-function forgetReads(node: LayoutNode): void {
-	const subject = node.measureSubject as MeasureSubject | null;
-	if (subject !== null && subject.reads !== null) {
-		const {reads} = subject;
-		for (let i = 0; i < reads.length; i += 3) {
-			if (reads[i] !== reads[i - 3]) {
-				removeMeasureReader(reads[i] as Element, node);
-			}
-		}
-		subject.reads = null;
-	}
-}
-
-// Every measure that read the elements and would read one differently
-// now measures again. Each box is gone over once for all the elements it
-// read: a run of n restyled inline-blocks read each of them, and going
-// over its reads for each element cost n squared.
-function invalidateMeasureReaders(elements: Iterable<Element>): void {
-	const byNode = new Map<LayoutNode, Set<Element>>();
-	for (const element of elements) {
-		const readers = _(element as DOMElement).measureReaders;
-		if (readers === null) {
-			continue;
-		}
-		for (const node of readers instanceof Set ? readers : [readers]) {
-			let read = byNode.get(node);
-			if (read === undefined) {
-				byNode.set(node, (read = new Set()));
-			}
-			read.add(element);
-		}
-	}
-	for (const [node, restyled] of byNode) {
-		const reads = (node.measureSubject as MeasureSubject | null)?.reads;
-		const found = new Set<Element>();
-		let stale = false;
-		if (reads) {
-			for (let i = 0; i < reads.length; i += 3) {
-				const element = reads[i] as Element;
-				if (!restyled.has(element)) {
-					continue;
-				}
-				found.add(element);
-				if (
-					!stale &&
-					readStyleAgain(element, reads[i + 1] as string) !== reads[i + 2]
-				) {
-					stale = true;
-				}
-			}
-		}
-		if (stale) {
-			node.invalidate();
-		}
-		// A box that no longer reads an element stops being its reader.
-		for (const element of restyled) {
-			if (!found.has(element)) {
-				removeMeasureReader(element, node);
-			}
 		}
 	}
 }
@@ -10102,7 +9864,12 @@ function noteLineOverlap(layout: Layout, element: Element): void {
 // inline is recorded: an element waiting for its first box has none.
 const inlineStylings = new WeakMap<
 	Element,
-	{style: Style; measureKey: TextStyle; display: string}
+	{
+		style: Style;
+		measureKey: TextStyle;
+		display: string;
+		edges: CSSValues.BoxModel;
+	}
 >();
 
 type CellMargins = ReturnType<typeof getCellMargins>;
@@ -10355,15 +10122,6 @@ function withPseudoElements(elements: Iterable<Element>): Element[] {
 // Measures are dropped after every restyle has dropped its enumerations,
 // as readRecords does with records.
 function applyRestyles(layout: Layout): void {
-	if (layout.restyledSinceLayout.size === 0 && layout.restyled.size === 0) {
-		return;
-	}
-	// What a measure read is checked first, whatever the restyle changed,
-	// a property the cascade calls paint-only included.
-	invalidateMeasureReaders(
-		withPseudoElements(layout.restyledSinceLayout).filter(flatIsConnected),
-	);
-	layout.restyledSinceLayout.clear();
 	const measured = new Set<Element>();
 	while (layout.restyled.size > 0) {
 		const restyled = withPseudoElements(layout.restyled);
@@ -10485,6 +10243,11 @@ function applyRestyles(layout: Layout): void {
 			// box placed as it was changes nothing of it.
 			const parent = getBoxParentElement(element);
 			if (parent !== null && wasKind !== nowKind) {
+				// The runs beside it gain or lose what it holds.
+				const beside = getRunContainer(element);
+				if (beside !== null) {
+					invalidateContainerBoxes(layout, beside);
+				}
 				invalidateChildDerivation(layout, parent);
 				const container = getBoxParentElement(parent);
 				if (container !== null) {
@@ -10578,8 +10341,16 @@ function keepsInlineStyling(element: Element): boolean {
 	const probe = probeLayoutStyle(element);
 	const {style} = probe;
 	const known = inlineStylings.get(element);
-	inlineStylings.set(element, {style, measureKey: probe.measureKey, display});
+	// An inline box keeps its edges on its lines, not in its style.
+	const edges = getBoxModel(element);
+	inlineStylings.set(element, {
+		style,
+		measureKey: probe.measureKey,
+		display,
+		edges,
+	});
 	return known !== undefined &&
+		known.edges === edges &&
 		known.measureKey === probe.measureKey &&
 		(known.style === style || isSameValue(style, known.style));
 }

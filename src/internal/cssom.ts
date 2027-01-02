@@ -957,128 +957,37 @@ export interface StyleGroup<T extends object> {
 	read(element: Element): T;
 }
 
-// The prefix that marks a logged read as a whole group rather than one
-// property.
-const GROUP_READ = "group:";
-const styleGroups = new Map<string, StyleGroup<object>>();
-// Each group's log key, built once because every measurement that reads the
-// group stores it.
-const groupReads = new Map<StyleGroup<object>, string>();
-
-function getGroupRead(group: StyleGroup<object>): string {
-	let read = groupReads.get(group);
-	if (read === undefined) {
-		read = GROUP_READ + group.name;
-		groupReads.set(group, read);
-		styleGroups.set(group.name, group);
-	}
-	return read;
-}
-
 const internedGroups = new Map<StyleGroup<object>, Map<string, object>>();
 // How many value resolutions are currently nested.
 let valueDepth = 0;
-const groupIds = new WeakMap<object, string>();
-let nextGroupId = 0;
+// The element a group is being read for, when all elements of its style are to
+// share it. The group may not read values kept per element.
+let sharedRead: {element: Element; depth: number; group: string} | null = null;
+
+// Only the group's own reads are checked. Reads made while resolving the
+// element's values, such as those of its parent or children, are allowed.
+function checkSharedRead(
+	element: Element,
+	property: string,
+	pseudoElement: string,
+): void {
+	if (
+		sharedRead !== null &&
+		sharedRead.element === element &&
+		sharedRead.depth === valueDepth &&
+		(pseudoElement !== "" || isOwnProperty(property))
+	) {
+		throw new Error(
+			`The ${sharedRead.group} group read ${property}, not shared`,
+		);
+	}
+}
 
 /**
- * Every style value read while a log is active, as repeating element, read
- * and value entries. A computation that caches its result logs what it read,
- * and is invalidated when any of those reads returns a different value. Reads
- * come in runs on one element, so a repeated read within a run updates its
- * value in place.
+ * Returns the element's values for a group, as one object for all elements
+ * whose values are equal.
  */
-interface StyleReadLog {
-	// Null if the log records nothing.
-	reads: Array<Element | string> | null;
-	runStart: number;
-	// The element a shared group is being read for. The group may not read
-	// values kept per element.
-	sharedElement: Element | null;
-	sharedDepth: number;
-	sharedGroup: string;
-}
-
-let readLog: StyleReadLog | null = null;
-
-const UNRECORDED_READS: StyleReadLog = {
-	reads: null,
-	runStart: 0,
-	sharedElement: null,
-	sharedDepth: 0,
-	sharedGroup: "",
-};
-
-export function createStyleReadLog(): StyleReadLog {
-	return {
-		reads: [],
-		runStart: 0,
-		sharedElement: null,
-		sharedDepth: 0,
-		sharedGroup: "",
-	};
-}
-
-export function getStyleReadLog(): StyleReadLog | null {
-	return readLog;
-}
-
-/** Makes `log` the active one, and returns the one it replaces. */
-export function beginStyleReads(log: StyleReadLog): StyleReadLog | null {
-	const outer = readLog;
-	readLog = log;
-	return outer;
-}
-
-export function endStyleReads(outer: StyleReadLog | null): void {
-	readLog = outer;
-}
-
-function noteStyleRead(element: Element, read: string, value: string): void {
-	const log = readLog;
-	if (log === null) {
-		return;
-	}
-	// Only the group's own reads are checked. Reads made while resolving the
-	// element's values, such as those of its parent or children, are allowed.
-	if (
-		log.sharedElement === element &&
-		valueDepth === log.sharedDepth &&
-		!read.startsWith(GROUP_READ) &&
-		(read.includes("|") || isOwnProperty(read))
-	) {
-		throw new Error(`The ${log.sharedGroup} group read ${read}, not shared`);
-	}
-	const reads = log.reads;
-	if (reads === null) {
-		return;
-	}
-	if (reads[log.runStart] !== element) {
-		log.runStart = reads.length;
-	}
-	for (let index = log.runStart; index < reads.length; index += 3) {
-		if (reads[index + 1] === read) {
-			reads[index + 2] = value;
-			return;
-		}
-	}
-	reads.push(element, read, value);
-}
-
 export function getStyleGroup<T extends object>(
-	element: Element,
-	group: StyleGroup<T>,
-): T {
-	const value = readStyleGroup(element, group);
-	noteStyleRead(
-		element,
-		getGroupRead(group as StyleGroup<object>),
-		getGroupId(value),
-	);
-	return value;
-}
-
-function readStyleGroup<T extends object>(
 	element: Element,
 	group: StyleGroup<T>,
 ): T {
@@ -1146,8 +1055,7 @@ export function getPseudoStyleGroup<T extends object>(
 	group: PseudoStyleGroup<T>,
 ): T {
 	parseStylesheetsIfStale(cascade);
-	// While a log is active, each value is logged as its own read.
-	if (readLog !== null || cascade.activeTransitions.size > 0) {
+	if (cascade.activeTransitions.size > 0) {
 		return group.read(cascade, element, pseudoElement);
 	}
 	const slots = _(getPseudoDeclaration(cascade, element, pseudoElement));
@@ -1156,11 +1064,12 @@ export function getPseudoStyleGroup<T extends object>(
 	}
 	let value = slots.resolved.getGroup(group);
 	if (value === undefined) {
-		const outer = beginStyleReads(UNRECORDED_READS);
+		const outer = sharedRead;
+		sharedRead = null;
 		try {
 			value = group.read(cascade, element, pseudoElement);
 		} finally {
-			endStyleReads(outer);
+			sharedRead = outer;
 		}
 		value = internGroup(group as unknown as StyleGroup<T>, value);
 		slots.resolved.setGroup(group, value);
@@ -1171,14 +1080,15 @@ export function getPseudoStyleGroup<T extends object>(
 function readGroup<T extends object>(
 	element: Element,
 	group: StyleGroup<T>,
-	reads: Parameters<typeof beginStyleReads>[0],
+	shared: typeof sharedRead,
 ): T {
-	const outer = beginStyleReads(reads);
+	const outer = sharedRead;
+	sharedRead = shared;
 	let value: T;
 	try {
 		value = group.read(element);
 	} finally {
-		endStyleReads(outer);
+		sharedRead = outer;
 	}
 	return internGroup(group, value);
 }
@@ -1187,7 +1097,7 @@ function readUnsharedGroup<T extends object>(
 	element: Element,
 	group: StyleGroup<T>,
 ): T {
-	return readGroup(element, group, UNRECORDED_READS);
+	return readGroup(element, group, null);
 }
 
 function readSharedGroup<T extends object>(
@@ -1195,11 +1105,9 @@ function readSharedGroup<T extends object>(
 	group: StyleGroup<T>,
 ): T {
 	return readGroup(element, group, {
-		reads: null,
-		runStart: 0,
-		sharedElement: element,
-		sharedDepth: valueDepth,
-		sharedGroup: group.name,
+		element,
+		depth: valueDepth,
+		group: group.name,
 	});
 }
 
@@ -1242,15 +1150,6 @@ function freezeDeep<T>(value: T): T {
 		}
 	}
 	return value;
-}
-
-function getGroupId(group: object): string {
-	let id = groupIds.get(group);
-	if (id === undefined) {
-		id = String(nextGroupId++);
-		groupIds.set(group, id);
-	}
-	return id;
 }
 
 /**
@@ -2226,67 +2125,10 @@ export function getComputedValue(
 	property: string,
 	pseudoElement = "",
 ): string {
-	const value = readComputedValue(element, property, pseudoElement);
-	if (readLog !== null) {
-		noteStyleRead(
-			element,
-			pseudoElement === "" ? property : `${pseudoElement}|${property}`,
-			value,
-		);
+	if (import.meta.litest) {
+		checkSharedRead(element, property, pseudoElement);
 	}
-	return value;
-}
-
-/**
- * Adds a part of an earlier log (repeating element, read and value) to the
- * active one.
- */
-export function replayStyleReads(
-	reads: ReadonlyArray<Element | string>,
-	from: number,
-	to: number,
-): void {
-	if (readLog === null) {
-		return;
-	}
-	const into = readLog.reads;
-	let i = from;
-	// What the log's last element read may be read again here. Past it, the
-	// reads are already without repeats.
-	if (into !== null) {
-		const last = into[readLog.runStart];
-		while (i < to && reads[i] === last) {
-			i += 3;
-		}
-	}
-	for (let at = from; at < i; at += 3) {
-		noteStyleRead(
-			reads[at] as Element,
-			reads[at + 1] as string,
-			reads[at + 2] as string,
-		);
-	}
-	if (into === null) {
-		return;
-	}
-	for (; i < to; i += 3) {
-		if (into[readLog.runStart] !== reads[i]) {
-			readLog.runStart = into.length;
-		}
-		into.push(reads[i], reads[i + 1], reads[i + 2]);
-	}
-}
-
-/** Returns the current value of a logged read. */
-export function readStyleAgain(element: Element, read: string): string {
-	if (read.startsWith(GROUP_READ)) {
-		const group = styleGroups.get(read.slice(GROUP_READ.length));
-		return group ? getGroupId(readStyleGroup(element, group)) : "";
-	}
-	const bar = read.indexOf("|");
-	return bar === -1
-		? readComputedValue(element, read, "")
-		: readComputedValue(element, read.slice(bar + 1), read.slice(0, bar));
+	return readComputedValue(element, property, pseudoElement);
 }
 
 // The style an element holds, if it can be read as it is: nothing is waiting
@@ -13488,9 +13330,6 @@ function recordRestyle(
 ): void {
 	// The new style can move or hide other elements' boxes too.
 	cascade.usedStale = true;
-	if (cascade.layout.built) {
-		cascade.layout.restyledSinceLayout.add(element);
-	}
 	// An element with no style has not been painted, and is as a new box.
 	if (
 		dropped === undefined &&
@@ -14569,7 +14408,8 @@ function dropStyle(
 }
 
 // Properties the painter reads and layout never does. A rule declaring
-// only these moves nothing when it starts or stops matching.
+// only these moves nothing when it starts or stops matching. A border's color
+// is not one, as a transparent border takes no cells.
 const PAINT_ONLY_PROPERTIES = new Set([
 	"color",
 	"background",
@@ -14583,13 +14423,6 @@ const PAINT_ONLY_PROPERTIES = new Set([
 	"background-attachment",
 	"background-clip",
 	"background-origin",
-	"border-color",
-	"border-top-color",
-	"border-right-color",
-	"border-bottom-color",
-	"border-left-color",
-	"border-block-color",
-	"border-inline-color",
 	"outline",
 	"outline-color",
 	"outline-style",
