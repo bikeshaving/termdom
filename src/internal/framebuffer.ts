@@ -9,25 +9,30 @@ import {
 	TABLE_WIDTHS,
 } from "./text.ts";
 
+// The nearest of the palette's fixed colors: its 6x6x6 cube, whose levels
+// are 0, 95, 135, 175, 215 and 255, and its 24 grays from 8 to 238.
 function rgbTo256(color: number): number {
 	const r = (color >> 16) & 0xff;
 	const g = (color >> 8) & 0xff;
 	const b = color & 0xff;
+	const r6 = getCubeLevel(r);
+	const g6 = getCubeLevel(g);
+	const b6 = getCubeLevel(b);
+	const gray = Math.min(
+		23,
+		Math.max(0, Math.round(((r + g + b) / 3 - 8) / 10)),
+	);
+	const level = 8 + 10 * gray;
+	const cubeDistance =
+		(r - (r6 && 55 + 40 * r6)) ** 2 +
+		(g - (g6 && 55 + 40 * g6)) ** 2 +
+		(b - (b6 && 55 + 40 * b6)) ** 2;
+	const grayDistance = (r - level) ** 2 + (g - level) ** 2 + (b - level) ** 2;
+	return grayDistance < cubeDistance ? 232 + gray : 16 + 36 * r6 + 6 * g6 + b6;
+}
 
-	if (r === g && g === b) {
-		if (r < 8) {
-			return 0;
-		}
-		if (r > 248) {
-			return 15;
-		}
-		return Math.round(((r - 8) / 247) * 23) + 232;
-	}
-
-	const r6 = Math.round((r / 255) * 5);
-	const g6 = Math.round((g / 255) * 5);
-	const b6 = Math.round((b / 255) * 5);
-	return 16 + 36 * r6 + 6 * g6 + b6;
+function getCubeLevel(channel: number): number {
+	return channel < 48 ? 0 : channel < 115 ? 1 : Math.floor((channel - 35) / 40);
 }
 
 // The 16 SGR colors as xterm draws them by default.

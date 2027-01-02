@@ -272,3 +272,16 @@ test("colorDepth takes what screen.colorDepth reports, or its name", () => {
 		).toThrow(TypeError);
 	}
 });
+
+test("256 colors take the nearest the palette has, dark ones too", () => {
+	const dom = new TermDOM({colorDepth: 8});
+	const readIndex = (color: string): string | undefined =>
+		/48;5;(\d+)/.exec(
+			dom.renderANSI(`<div style="background: ${color}">x</div>`)!,
+		)?.[1];
+	expect(readIndex("#2c3e50")).toBe("237");
+	expect(readIndex("#34495e")).toBe("239");
+	expect(readIndex("#5f87af")).toBe("67");
+	expect(readIndex("#808080")).toBe("244");
+	void dom.dispose();
+});
