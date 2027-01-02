@@ -62,6 +62,27 @@ test("a stream that breaks as a session ends does not exit the process", async (
 	expect(exits).toEqual([]);
 });
 
+test("a stream that breaks while a session waits for replies does not exit the process", async () => {
+	const proc = new MockProcess({cols: 20, rows: 5});
+	const exits: number[] = [];
+	proc.exit = ((code?: number) => {
+		exits.push(code ?? 0);
+	}) as never;
+	// The emoji's width is asked for, and the answer never comes.
+	proc.stdin.simulateResponse = () => {};
+	const dom = new TermDOM({
+		html: "<p>\u2600\uFE0F</p>",
+		transport: transportFromProcess(proc),
+	});
+	await dom.attach();
+	await nextFrame(dom);
+	const disposed = dom.dispose();
+	proc.stdout.emit("error", new Error("EPIPE"));
+	await disposed;
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(exits).toEqual([]);
+});
+
 test("nothing is asked of a terminal whose replies stdin cannot read", async () => {
 	const proc = new MockProcess({cols: 30, rows: 6});
 	proc.stdin.isTTY = false;

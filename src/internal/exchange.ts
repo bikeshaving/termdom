@@ -1278,6 +1278,10 @@ export class Exchange extends EventTarget {
 			return this.drained;
 		}
 		this.disposed = true;
+		const panicState = getPanicState(this);
+		if (panicState !== undefined) {
+			panicState.ended = true;
+		}
 		this.endDrain?.();
 		const owed = countOwedReplies(this);
 		this.probingEnded = true;
@@ -1447,6 +1451,8 @@ interface PanicState {
 	// the restore steps past to a line of its own, or null when nothing of
 	// the page is left there. A step moves the cursor, so it is written once.
 	pageBelow: number | null;
+	// Whether the session has ended and only reads the replies still owed.
+	ended: boolean;
 }
 
 const kPanicState = Symbol("panicState");
@@ -3395,15 +3401,21 @@ export function transportFromProcess(
 		closedResolve = resolve;
 	});
 
+	const panicState: PanicState = {
+		owed: new Map(),
+		pageBelow: null,
+		ended: false,
+	};
+
 	// A stream that fails (EPIPE when the reading end of a pipe has gone,
 	// EIO when the terminal has) is a terminal that is gone. The session
 	// closes as when its input ends, instead of crashing or hanging. This
-	// holds from the session's first read until it has ended and written
-	// its last bytes, whose failure exits nothing.
+	// holds from the session's first read until it ends. Its last bytes
+	// failing to be written exits nothing.
 	let broken = false;
 	let released = false;
 	const onBroken = () => {
-		if (broken || released) {
+		if (broken || released || panicState.ended) {
 			return;
 		}
 		broken = true;
@@ -3438,7 +3450,6 @@ export function transportFromProcess(
 		}));
 	};
 
-	const panicState: PanicState = {owed: new Map(), pageBelow: null};
 	let engaged = false;
 	let stopWatching: (() => void) | undefined;
 	let dataListener:

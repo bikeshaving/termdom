@@ -181,6 +181,8 @@ test("dispose() restores shell-critical modes synchronously", async () => {
 	const dom = new TermDOM({transport: terminal.transport});
 	dom.attach();
 	await nextFrame(dom);
+	// While a reply is owed, the restore waits for it or for the exit.
+	await new Promise((resolve) => setTimeout(resolve, 300));
 
 	const restored = captureRawOutput(terminal);
 
