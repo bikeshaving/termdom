@@ -1,6 +1,6 @@
 # TermDOM
 
-**Build terminal apps with HTML, CSS, and DOM.**
+**A browser engine for the terminal.**
 
 ![Klondike solitaire rendered by TermDOM](./docs/solitaire.gif)
 
@@ -67,14 +67,14 @@ setInterval(() => {
 - **Fullscreen**: `requestFullscreen()` uses the alternate screen and
   restores the shell on exit.
 - **Images and canvas**: PNG, JPEG, GIF, and BMP, and 2D and cell-grid
-  canvases, drawn two pixels per cell. A `csp` option and `"fetch"`
-  listener control what loads.
+  canvases, as real images where the terminal supports them and two
+  pixels per cell elsewhere. A `csp` option and `"fetch"` listener
+  control what loads.
 
 ## How it works
 
-TermDOM is a browser engine for the terminal. It implements the DOM, the
-CSS cascade, layout and painting in pure JavaScript, and draws to a grid
-of character cells instead of pixels.
+TermDOM implements the DOM, the CSS cascade, layout and painting in pure
+JavaScript, and draws to a grid of character cells instead of pixels.
 
 By default `1px` and `1ch` are both one cell. Each frame, TermDOM
 recomputes style and layout for what changed, paints into a cell buffer,
@@ -114,8 +114,9 @@ browser at [termdom.org/examples](https://termdom.org/examples/).
 
 ## Runtimes
 
-Node and Bun. There are no native dependencies, so
-`bun build --compile` works.
+TermDOM is tested on Node and Bun. It has no native dependencies, so
+apps can be run with `npx` or `bunx`, or compiled to a single binary
+with Bun.
 
 ## Compatibility
 
