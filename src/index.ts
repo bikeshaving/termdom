@@ -2124,7 +2124,11 @@ function flushDocument(termDOM: TermDOM): void {
 		graphics.frame++;
 	}
 	const output = renderStatic(termDOM, "\r\n", graphics);
-	if (!output && top < 0) {
+	// Fixed boxes aren't in the output, but may be on screen to erase.
+	const onScreen =
+		top >= 0 &&
+		termDOMSlots.framebuffer.prev?.cluster.some((cluster) => cluster !== 0);
+	if (!output && !onScreen) {
 		return;
 	}
 

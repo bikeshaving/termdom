@@ -252,3 +252,17 @@ test("a page of fixed boxes alone leaves nothing at the end", async () => {
 	await dom.dispose();
 	expect(await readLines(terminal)).toEqual([]);
 });
+
+test("a page with nothing on screen erases nothing at the end", async () => {
+	const terminal = new MockProcess({cols: 20, rows: 5});
+	const getWritten = captureRawOutput(terminal);
+	const dom = new TermDOM({html: "<p>text</p>", transport: terminal.transport});
+	dom.attach();
+	await nextFrame(dom);
+	dom.document.body.innerHTML = "";
+	await nextFrame(dom);
+	expect(getWritten()).toContain("text");
+	const before = getWritten().length;
+	await dom.dispose();
+	expect(getWritten().slice(before)).not.toMatch(/\x1b\[[\d;]*[HJK]/);
+});
