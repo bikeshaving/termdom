@@ -482,6 +482,15 @@ ${r.map(({variableName:i,uniqueLocalName:s})=>`  reactHotLoader.register(${i}, "
 		pointer-events: none;
 		z-index: 1;
 	}
+
+	/* A terminal draws the stroke in a cell of its own. */
+	@media (grid) {
+		padding: 1lh 1ch;
+
+		&::before {
+			inset: 0;
+		}
+	}
 `;function UA(e){return qe`
 		display: flex;
 		min-width: 0;
@@ -590,6 +599,15 @@ ${r.map(({variableName:i,uniqueLocalName:s})=>`  reactHotLoader.register(${i}, "
 		border: 1px solid currentColor;
 		pointer-events: none;
 		z-index: 1;
+	}
+
+	/* A terminal draws the stroke in a cell of its own. */
+	@media (grid) {
+		padding: 1lh 1ch;
+
+		&::before {
+			inset: 0;
+		}
 	}
 	&:hover {
 		text-decoration: none;
