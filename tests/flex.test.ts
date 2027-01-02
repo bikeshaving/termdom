@@ -6,6 +6,7 @@ import {
 	getComputedWidth,
 	insertChild,
 	LayoutNode,
+	type NodeContent,
 	toValue,
 } from "../src/internal/layoutsolver.ts";
 
@@ -36,6 +37,10 @@ function box(parent: LayoutNode, index = parent.children.length): LayoutNode {
 	const child = node();
 	insertChild(parent, child, index);
 	return child;
+}
+
+function textContent(measure: NodeContent["measure"]): NodeContent {
+	return {isText: true, measure};
 }
 
 function rect(n: LayoutNode): {
@@ -615,14 +620,14 @@ describe("automatic minimum size (css-flexbox-1 §4.5)", () => {
 		full: number,
 	): LayoutNode {
 		const item = box(parent);
-		item.measure = (width, widthSpace) => {
+		item.content = textContent((width, widthSpace) => {
 			if (widthSpace === "indefinite") {
 				return {width: full, height: 1};
 			}
 			// Wrap into the offered width, but never below the longest single word.
 			const fitted = Math.max(longest, Math.min(full, width));
 			return {width: fitted, height: Math.ceil(full / Math.max(fitted, 1))};
-		};
+		});
 		return item;
 	}
 
@@ -741,7 +746,7 @@ describe("what a measurement produced, not only how big it was", () => {
 		placed: {lines: string[] | null},
 	): LayoutNode {
 		const item = box(parent);
-		item.measure = (width, widthSpace, placing) => {
+		item.content = textContent((width, widthSpace, placing) => {
 			const limit = widthSpace === "indefinite"
 				? Number.MAX_SAFE_INTEGER
 				: width;
@@ -753,7 +758,7 @@ describe("what a measurement produced, not only how big it was", () => {
 				width: Math.max(...lines.map((line) => line.length)),
 				height: lines.length,
 			};
-		};
+		});
 		return item;
 	}
 
@@ -799,14 +804,14 @@ describe("what a measurement produced, not only how big it was", () => {
 		const lines = texts.map((text, i) => {
 			const line = box(root);
 			line.style.displayType = "block";
-			line.measure = (width, widthSpace) => {
+			line.content = textContent((width, widthSpace) => {
 				calls[i]++;
 				const limit = widthSpace === "indefinite" ? Infinity : width;
 				return {
 					width: Math.min(text.value.length, limit),
 					height: Math.max(1, Math.ceil(text.value.length / limit)),
 				};
-			};
+			});
 			return line;
 		});
 		root.performLayout(NaN, NaN);
@@ -843,7 +848,7 @@ describe("what a measurement produced, not only how big it was", () => {
 		const textLine = (text: {value: string}, calls: {count: number}) => {
 			const line = box(content);
 			line.style.displayType = "block";
-			line.measure = (width, widthSpace) => {
+			line.content = textContent((width, widthSpace) => {
 				calls.count++;
 				const limit = widthSpace === "indefinite" ? Infinity : width;
 				const length = text.value.length;
@@ -851,7 +856,7 @@ describe("what a measurement produced, not only how big it was", () => {
 					width: Math.min(length, limit),
 					height: Math.max(1, Math.ceil(length / limit)),
 				};
-			};
+			});
 			return line;
 		};
 		const long = {value: "x".repeat(75)};
@@ -882,11 +887,13 @@ test("a replaced box given a definite width after an unbounded probe scales its 
 	const root = node();
 	root.style.flexDirection = "column";
 	const image = box(root);
-	image.measuresText = false;
-	image.measure = (width, widthSpace) =>
-		widthSpace === "definite"
-			? {width, height: width / 2}
-			: {width: 10, height: 5};
+	image.content = {
+		isText: false,
+		measure: (width, widthSpace) =>
+			widthSpace === "definite"
+				? {width, height: width / 2}
+				: {width: 10, height: 5},
+	};
 	root.performLayout(NaN, NaN);
 	expect(rect(image).height).toBe(5);
 	root.style.width = toValue(20);
@@ -902,13 +909,13 @@ test("text with a max-width breaks at the clamp after an unbounded probe", () =>
 	root.style.flexDirection = "column";
 	const text = box(root);
 	text.style.maxWidth = toValue(20);
-	text.measure = (width, widthSpace) => {
+	text.content = textContent((width, widthSpace) => {
 		const limit = widthSpace === "indefinite" ? Infinity : width;
 		return {
 			width: Math.min(30, limit),
 			height: Math.ceil(30 / Math.min(limit, 30)),
 		};
-	};
+	});
 	root.performLayout(NaN, NaN);
 	root.style.width = toValue(20);
 	root.invalidate();
@@ -925,13 +932,13 @@ test("text with a max-width breaks at it when a grid track asks with no width", 
 	root.style.width = toValue(25);
 	const text = box(root);
 	text.style.maxWidth = toValue(20);
-	text.measure = (width, widthSpace) => {
+	text.content = textContent((width, widthSpace) => {
 		const limit = widthSpace === "indefinite" ? Infinity : width;
 		return {
 			width: Math.min(30, limit),
 			height: Math.ceil(30 / Math.min(limit, 30)),
 		};
-	};
+	});
 	root.performLayout(NaN, NaN);
 	expect(rect(text).width).toBe(20);
 	expect(rect(text).height).toBe(2);
@@ -946,13 +953,13 @@ test("a row inside a row is as wide as its item's flex-basis, whatever its text"
 	const item = box(inner);
 	item.style.flexBasis = toValue(2);
 	item.style.scrollContainer = true;
-	item.measure = (width, widthSpace) => {
+	item.content = textContent((width, widthSpace) => {
 		const limit = widthSpace === "indefinite" ? Infinity : Math.max(width, 6);
 		return {
 			width: Math.min(30, limit),
 			height: Math.ceil(30 / Math.min(limit, 30)),
 		};
-	};
+	});
 	root.performLayout(NaN, NaN);
 	expect(rect(inner).width).toBe(2);
 	expect(rect(item).width).toBe(2);

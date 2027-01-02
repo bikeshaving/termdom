@@ -923,7 +923,7 @@ export function rowShiftCarriesPaint(
 		node = node.parent
 	) {
 		// The text on a line beside it would move with it.
-		if (node.parent.measure !== null) {
+		if (node.parent.content !== null) {
 			return false;
 		}
 		const siblings = node.parent.children;
@@ -1667,7 +1667,7 @@ function visibleChildren(
 	if (
 		extent === undefined ||
 		!extent.rowOrdered ||
-		node.measure !== null ||
+		node.content !== null ||
 		(owner !== null &&
 			getNodeType(owner) === owner.ELEMENT_NODE &&
 			layout.getBox(owner as Element)?.holdsFragments === true)

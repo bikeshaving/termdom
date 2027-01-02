@@ -94,20 +94,25 @@ export interface Size {
 	widthDependent?: boolean;
 }
 
-// `placing` is true for the measurement that places the box and
-// false for the sizing probes before it. Only the placing one may keep
-// its line breaks.
-// left is the absolute left edge of the content box, unrounded, as the
-// box was last placed, so text can break against the whole columns it is
-// drawn across. NaN before the box is first placed.
-export type Measure = (
-	this: LayoutNode,
-	width: number,
-	widthSpace: AvailableSpace,
-	placing: boolean,
-	left: number,
-	lineFloats: LineFloats | null,
-) => Size;
+/** What a node holds other than blocks: lines, an image or math. */
+export interface NodeContent {
+	// Whether it is drawn as text, whose trailing edge rounds up so it never
+	// gets less room than it measured. An image fills the width it is given,
+	// and rounds both edges as a block does.
+	readonly isText: boolean;
+	// `placing` is true for the call that places the box and false for the
+	// sizing probes before it. Only the placing one may keep its line breaks.
+	// left is the absolute left edge of the content box, unrounded, as the
+	// box was last placed, so text can break against the whole columns it is
+	// drawn across. NaN before the box is first placed.
+	measure(
+		width: number,
+		widthSpace: AvailableSpace,
+		placing: boolean,
+		left: number,
+		lineFloats: LineFloats | null,
+	): Size;
+}
 
 // The origin of CSS 2 §10.3.7's hypothetical box, in the containing
 // block's border-box coordinates. Null means the containing block's
@@ -739,7 +744,7 @@ function isOwnerFree(node: LayoutNode): boolean {
 	}
 	const {displayType} = node.style;
 	if (
-		node.measure === null && (displayType === "block" || displayType === "flex")
+		node.content === null && (displayType === "block" || displayType === "flex")
 	) {
 		return true;
 	}
@@ -792,8 +797,7 @@ function isCachedSizeValid(
 // scales with the width it is given, and a max-width can cut the cached
 // width below the width the text broke at.
 function isTextBrokenAtItsWidth(node: LayoutNode): boolean {
-	return node.measure !== null &&
-		node.measuresText &&
+	return node.content?.isText === true &&
 		node.style.maxWidth.unit === "undefined";
 }
 
@@ -948,7 +952,6 @@ const NODE_FLAGS = [
 	"hasCachedLayout",
 	"widthDependent",
 	"ownerFree",
-	"measuresText",
 	"settled",
 	"childrenPlaced",
 	"movedSinceExtents",
@@ -961,15 +964,11 @@ const NODE_FLAGS = [
 const NEW_NODE_FLAGS = getFlagBits(NODE_FLAGS, [
 	"stale",
 	"selfStale",
-	"measuresText",
 	"movedSinceExtents",
 ]);
 
 export class LayoutNode {
-	declare measureFn: Measure | null;
-	// What the measure reads its box from, for a measure every node shares
-	// rather than one each. Null once the layout stops measuring the node.
-	declare measureSubject: object | null;
+	declare heldContent: NodeContent | null;
 	declare staticPositionFn: StaticPosition | null;
 	declare containingArea: ContainingArea | null;
 	declare currentStyle: Style;
@@ -1022,11 +1021,6 @@ export class LayoutNode {
 	// because it is read during paint culling and every child sweep, and a node
 	// that left the tree cannot go stale.
 	declare owner: object | null;
-
-	// Whether the measure lays out text, whose trailing edge rounds up so
-	// it never gets less room than it measured. A replaced box fills the
-	// width it is given, and rounds both edges as a block does.
-	declare measuresText: boolean;
 
 	// Whether roundToGrid has placed the children from the node's current raw
 	// position since the node was last laid out. Their rounded results stand
@@ -1142,12 +1136,12 @@ export class LayoutNode {
 		}
 	}
 
-	get measure(): Measure | null {
-		return this.measureFn;
+	get content(): NodeContent | null {
+		return this.heldContent;
 	}
 
-	set measure(fn: Measure | null) {
-		this.measureFn = fn;
+	set content(content: NodeContent | null) {
+		this.heldContent = content;
 		this.invalidate();
 	}
 
@@ -1203,8 +1197,7 @@ export class LayoutNode {
 
 // Few nodes hold these, so the rest read them here.
 defineDefaults(LayoutNode, {
-	measureFn: null,
-	measureSubject: null,
+	heldContent: null,
 	measuredWidth: NaN,
 	measured: null,
 	outOfFlowCount: 0,
@@ -1775,7 +1768,7 @@ function stretchesAcross(node: LayoutNode, child: LayoutNode): boolean {
 // styles alone, so a box only measured, and not yet placed, has one.
 function getFirstLineOffset(node: LayoutNode, ownerWidth: number): number {
 	const top = getEdgePaddingAndBorder(node, "top", ownerWidth);
-	if (node.measure !== null) {
+	if (node.content !== null) {
 		return top;
 	}
 	for (const child of node.children) {
@@ -2121,7 +2114,7 @@ function layoutMeasuredContent(
 		}
 	}
 	sizeLineBoxes(node, breakWidth, breakSpace, ownerHeight);
-	const measured = node.measure!(
+	const measured = node.content!.measure(
 		breakWidth,
 		breakSpace,
 		placing,
@@ -8043,7 +8036,7 @@ function layoutBlockChild(
 	// A replaced box with a percentage maximum can be squeezed to nothing,
 	// so it asks for no width of its own (css-sizing-3 §5.2.2).
 	if (
-		child.measure !== null &&
+		child.content !== null &&
 		child.style.maxWidth.unit === "percent" &&
 		contentWidth === 0 &&
 		!fill &&
@@ -8096,7 +8089,7 @@ function layoutBlockChild(
 // Collapsible white space between two blocks produces no line, so the
 // margins on either side of it keep adjoining (css2 §9.4.2, §8.3.1).
 function hasNoLineBox(child: LayoutNode): boolean {
-	return child.measure !== null && child.result.height === 0;
+	return child.content !== null && child.result.height === 0;
 }
 
 // The room a block's auto margins put before it.
@@ -8142,8 +8135,7 @@ function getMarginBoxHeight(child: LayoutNode): number {
 }
 
 function isBesideFloats(child: LayoutNode): boolean {
-	return child.style.blockFormattingContext ||
-		(child.measure !== null && !child.measuresText);
+	return child.style.blockFormattingContext || child.content?.isText === false;
 }
 
 // Where a block's margins will put it before it is laid out: an auto
@@ -8445,7 +8437,7 @@ function layOutAmongFloats(
 		const clearTo = root.floats === null || child.style.clearType === "none"
 			? -Infinity
 			: root.floats.clearBottom(child.style.clearType) - originTop;
-		if (child.measure !== null && child.measuresText) {
+		if (child.content?.isText === true) {
 			child.heldFloats = null;
 			for (
 				let at = i + 1;
@@ -8676,7 +8668,7 @@ function layoutBlock(
 				widest = Math.max(widest, leftFloats + rightFloats + lineContent);
 				continue;
 			}
-			lineContent = child.measure !== null && child.measuresText ? width : 0;
+			lineContent = child.content?.isText === true ? width : 0;
 			widest = Math.max(widest, leftFloats + rightFloats + width);
 		}
 		borderBoxWidth = widest + paddingBorderRow;
@@ -9038,7 +9030,7 @@ function layoutNode(
 			widthSpace === "definite" &&
 			heightSpace !== "definite" &&
 			// A replaced box finds its own height.
-			node.measure === null &&
+			node.content === null &&
 			!Number.isNaN(availableWidth)
 		) {
 			const width = boundAxis(
@@ -9175,7 +9167,7 @@ function layoutNode(
 		node.stale &&
 		!floatBound &&
 		!widthOnly &&
-		node.measure === null &&
+		node.content === null &&
 		isPlacedUnder(
 			node,
 			availableWidth,
@@ -9261,7 +9253,7 @@ function layoutNode(
 	}
 	node.ownerFree = isOwnerFree(node);
 	node.widthDependent =
-		(node.measure !== null && node.measured?.widthDependent === true) ||
+		(node.content !== null && node.measured?.widthDependent === true) ||
 		hasWidthDependentChild(node);
 	// An entry already in the slot is written over rather than replaced. A
 	// node laid out every frame would otherwise leave one behind each time.
@@ -9300,7 +9292,7 @@ function layoutNode(
 		// placed, so its layout stands while nothing in it resolves against
 		// the owner, which the probe may have offered another size. The boxes
 		// on a run's lines were laid out for the probe.
-		if (node.measure === null || node.children.length > 0 || !node.ownerFree) {
+		if (node.content === null || node.children.length > 0 || !node.ownerFree) {
 			node.hasCachedLayout = false;
 		}
 		storeSizeEntry(
@@ -9326,7 +9318,7 @@ function getAvailableSpace(code: number): AvailableSpace {
 function settleStale(node: LayoutNode): boolean {
 	if (
 		node.selfStale ||
-		node.measure !== null ||
+		node.content !== null ||
 		!node.hasCachedLayout ||
 		!hasCache(node) ||
 		node.floatShaped ||
@@ -9488,7 +9480,7 @@ function layoutNodeImpl(
 			);
 	}
 
-	if (node.measure) {
+	if (node.content) {
 		layoutMeasuredContent(
 			node,
 			availableWidth,
@@ -9620,10 +9612,10 @@ function roundToGrid(
 	node.keptChildren = false;
 	node.rawAbsoluteLeft = absLeft;
 	node.rawAbsoluteTop = absTop;
-	if (node.measure !== null && breaksElsewhere(node)) {
+	if (node.content !== null && breaksElsewhere(node)) {
 		misplaced.push(node);
 	}
-	const isText = node.measure !== null && node.measuresText;
+	const isText = node.content?.isText === true;
 
 	// Whole cells, held as small integers so V8 keeps them unboxed in every
 	// node and in the extents made from it.
