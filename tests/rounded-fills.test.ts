@@ -101,3 +101,12 @@ test("a visible border keeps its line over the fill", () => {
 	]);
 	expect(draw(html("border-bottom: 1px solid #fff"))[2]).toBe("──────────");
 });
+
+test("a corner of the color behind it is filled, not drawn", () => {
+	expect(
+		draw(
+			"<div style='width: 80px; height: 48px'>" +
+				"<div style='height: 48px; border-radius: 999px'></div></div>",
+		),
+	).toEqual(["██████████", "██████████", "██████████"]);
+});

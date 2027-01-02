@@ -2158,9 +2158,9 @@ exports[`email fixture: nested-tables.html 1`] = `
          ┆                                                                                ┆
          ┆           xxxxx xxx xxx xxxxxx xxxxx xxxxxxxx x xxxx xxxxx xxxxxxxx            ┆
          ┆                                                                                ┆
-         ┆                                                                                ┆
+         ┆                       ▟                                 ▙                      ┆
          ┆                         XXXXX XXXX XXXXXXX XXX X XXXXXX                        ┆
-         ┆                                                                                ┆
+         ┆                       ▜                                 ▛                      ┆
          ┆                                                                                ┆
          ┆                                                                                ┆
          ┆                                   xxxx xx xxx                                  ┆
@@ -2208,9 +2208,9 @@ exports[`email fixture: nested-tables.html 1`] = `
 10: 9-91 #fff7f8
 10: 91-100 #fdeaf1
 11: 0-9 #fdeaf1
-11: 9-33 #fff7f8
-11: 33-68 #d5e1f0
-11: 68-91 #fff7f8
+11: 9-34 #fff7f8
+11: 34-67 #d5e1f0
+11: 67-91 #fff7f8
 11: 91-100 #fdeaf1
 12: 0-9 #fdeaf1
 12: 9-33 #fff7f8
@@ -2218,9 +2218,9 @@ exports[`email fixture: nested-tables.html 1`] = `
 12: 68-91 #fff7f8
 12: 91-100 #fdeaf1
 13: 0-9 #fdeaf1
-13: 9-33 #fff7f8
-13: 33-68 #d5e1f0
-13: 68-91 #fff7f8
+13: 9-34 #fff7f8
+13: 34-67 #d5e1f0
+13: 67-91 #fff7f8
 13: 91-100 #fdeaf1
 14: 0-9 #fdeaf1
 14: 9-91 #fff7f8

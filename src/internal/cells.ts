@@ -1202,7 +1202,16 @@ export class CellPainter {
 					const fg = index >= 0 && background >= TRANSPARENCY_UNIT
 						? this.blendOver(index, background)
 						: background;
-					this.setCell(y + row, x + col, QUARTER_BLOCKS[quarters], {fg});
+					// A corner of the color behind it would only be copied as text.
+					if (
+						index >= 0 &&
+						this.grid.cluster[index] !== 0 &&
+						this.grid.bg[index] === (fg & COLOR_MASK)
+					) {
+						this.drawRect(x + col, y + row, 1, 1, background);
+					} else {
+						this.setCell(y + row, x + col, QUARTER_BLOCKS[quarters], {fg});
+					}
 				}
 				return quarters !== 15;
 			};
