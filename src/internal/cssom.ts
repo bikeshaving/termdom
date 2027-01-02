@@ -803,7 +803,14 @@ export function sharesBorderRow(
 	return true;
 }
 
-/** Returns a vertical size, rounded to whole rows as vertical margins are. */
+/** The form controls that show one line of text, in the middle. */
+export const ONE_LINE_CONTROLS = new Set(["button", "input", "select"]);
+
+/**
+ * Returns a vertical size, rounded to whole rows as vertical margins are. Half
+ * a row goes to a control of one line where that leaves as many rows above
+ * the line as below it.
+ */
 export function getCellBlockSize(
 	element: Element,
 	property: "height" | "min-height" | "max-height",
@@ -813,7 +820,16 @@ export function getCellBlockSize(
 		true,
 		element,
 	);
-	return typeof size === "number" ? toWholeCells(size) : size;
+	if (typeof size !== "number") {
+		return size;
+	}
+	const rows = toWholeCells(size);
+	return size - rows === 0.5 &&
+			rows > 0 &&
+			rows % 2 === 0 &&
+			ONE_LINE_CONTROLS.has(getHTMLLocalName(element) as string)
+		? rows + 1
+		: rows;
 }
 
 /**

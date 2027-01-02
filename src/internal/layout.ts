@@ -22,6 +22,7 @@ import {
 	getUsedOverflow,
 	hasLayoutOrPaintContainment,
 	isSettledForLayout,
+	ONE_LINE_CONTROLS,
 	OUT_OF_FLOW,
 	readCellLength,
 	settleBeforeLayout,
@@ -5555,8 +5556,6 @@ function buildLines(
 
 	return {lines, wrapped, height: currentY};
 }
-
-const ONE_LINE_CONTROLS = new Set(["button", "input", "select"]);
 
 // The rows a one-line control's own height leaves its line, or 0.
 function getControlRows(element: Element): number {

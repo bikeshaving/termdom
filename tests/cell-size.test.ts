@@ -1573,3 +1573,35 @@ test("every viewport unit is measured from the viewport and follows it", async (
 	check(480, 320);
 	dom.dispose();
 });
+
+test("controls of one height are level, whether or not a border shows", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 50, rows: 8}).transport,
+		cellSize: {width: 8, height: 16},
+	});
+	// DuckDuckGo's search form. 40px is two and a half rows.
+	const control =
+		"box-sizing: border-box; height: 40px; vertical-align: middle;" +
+		" padding: 0 8px; border: 1px solid";
+	const output = dom.renderANSI(
+		"<style>body { margin: 0 }</style>" +
+		`<input style="${control} gray; width: 80px" value="query">` +
+		`<input type="submit" value="Search" style="${control} transparent">` +
+		`<button style="${control} transparent">Go</button>`,
+	)!;
+	const lines = output
+		.replace(/\x1b\[[\d;]*m/g, "")
+		.split("\n")
+		.map((line) => line.trimEnd());
+	expect(lines[1]).toMatch(/^│ query +│ +Search +Go$/);
+	expect(lines.slice(3).join("")).toBe("");
+
+	dom.document.body.innerHTML =
+		`<input id="a" style="${control} gray">` +
+		`<input id="b" type="submit" style="${control} transparent">`;
+	const a = dom.document.querySelector("#a")!.getBoundingClientRect();
+	const b = dom.document.querySelector("#b")!.getBoundingClientRect();
+	expect([a.top, a.height]).toEqual([0, 48]);
+	expect([b.top, b.height]).toEqual([0, 48]);
+	dom.dispose();
+});
