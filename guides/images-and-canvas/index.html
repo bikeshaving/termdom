@@ -84,6 +84,10 @@ against the policy and followed on the network without going back to
 the listeners. Only <code>http:</code> and <code>https:</code> targets are followed, at most
 20. A listener that responds with <code>fetch(event.request)</code> follows
 redirects itself, and the response is checked against its final URL.
+So a listener that refuses certain addresses doesn&#039;t see where a server
+redirects to. To check every hop, answer with
+<code>fetch(event.request, {redirect: &quot;manual&quot;})</code> and follow redirects
+yourself.
 Violation reports always name the original URL.</p><p>To block images selectively, such as remote images in quoted mail,
 edit the markup before inserting it.</p><p>With <code>scripting: &quot;enabled&quot;</code>, an image with <code>loading=&quot;lazy&quot;</code> waits until
 it&#039;s within a screen of the viewport, and doesn&#039;t load while it&#039;s
@@ -97,7 +101,9 @@ says. Node&#039;s <code>fetch</code> can&#039;t read files; Bun&#039;s can. To l
 local files on every runtime, answer those requests in a listener.</p><p>The page&#039;s <code>window.fetch</code> resolves relative URLs against the document
 and goes through the same steps: <code>connect-src</code> (or <code>default-src</code>), then
 the <code>&quot;fetch&quot;</code> listeners, then the network. A listener&#039;s own <code>fetch</code>
-calls go straight to the network.</p><p>Handler attributes such as <code>onerror=&quot;...&quot;</code> run only with
+calls go straight to the network.</p><p>There is no CORS, so the page can read any response, including one from
+a server on your own machine or network. Set <code>connect-src</code> for a page
+you don&#039;t trust.</p><p>Handler attributes such as <code>onerror=&quot;...&quot;</code> run only with
 <code>scripting: &quot;enabled&quot;</code>, and then with full access to everything the
 program can reach. Under a policy, they run only if the first of
 <code>script-src-attr</code>, <code>script-src</code>, and <code>default-src</code> that the policy
