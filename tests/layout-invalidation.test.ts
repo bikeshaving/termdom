@@ -1264,3 +1264,53 @@ test("a boxless element restyles every run that holds its text", () => {
 	expect(height()).toBe(6);
 	dom.dispose();
 });
+
+test("an inline moved in another style is restyled from that style", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 24, rows: 6}).transport,
+	});
+	const {document} = dom;
+	document.head.innerHTML = "<style>.in { padding-left: 2px }</style>";
+	document.body.innerHTML = "<div>a<b id=x>b</b></div><p>c</p>";
+	const x = document.getElementById("x")!;
+	const width = () => x.getBoundingClientRect().width;
+	expect(width()).toBe(1);
+	// The first restyle records the style, and the next is compared with it.
+	x.style.color = "red";
+	x.style.lineHeight = "2";
+	expect(width()).toBe(1);
+	x.remove();
+	x.className = "in";
+	document.querySelector("p")!.append(x);
+	expect(width()).toBe(3);
+	x.className = "";
+	expect(width()).toBe(1);
+	dom.dispose();
+});
+
+test("a link covers the whole cells of an image in it", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 10}).transport,
+		cellSize: {width: 8, height: 16},
+	});
+	dom.document.body.innerHTML =
+		"<div>ab<a><img width=20 height=20 alt=\"\"></a>c</div>";
+	const right = (selector: string) =>
+		dom.document.querySelector(selector)!.getBoundingClientRect().right;
+	expect(right("img")).toBe(40);
+	expect(right("a")).toBe(40);
+	dom.dispose();
+});
+
+test("an inline around a block has one rect for what is on each line", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 24, rows: 6}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML = "<i>ab<b>c</b>d<div>e</div>f</i>";
+	const i = document.querySelector("i")!;
+	i.append("g");
+	expect([...i.getClientRects()].map((rect) => [rect.y, rect.width]))
+		.toEqual([[0, 4], [1, 24], [2, 2]]);
+	dom.dispose();
+});

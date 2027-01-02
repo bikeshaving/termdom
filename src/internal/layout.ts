@@ -3977,6 +3977,22 @@ function markRunMeasureDirty(layout: Layout, runHead: Node): void {
 	}
 }
 
+// What an element with no layout node of its own, an inline in its
+// container's lines, was last restyled to, as a node's styling records
+// it, its style shared as a node's is. A restyle that leaves everything
+// layout reads as it was, an inherited color, keeps the lines it is in.
+// The first restyle has no record to compare and rebuilds them. Only an
+// inline is recorded: an element waiting for its first box has none.
+const inlineStylings = new WeakMap<
+	Element,
+	{
+		style: Style;
+		measureKey: TextStyle;
+		display: string;
+		edges: CSSValues.BoxModel;
+	}
+>();
+
 function getEdgeWidth(leaf: EdgeLeaf): number {
 	return Math.max(0, leaf.margin + leaf.border + leaf.padding);
 }
@@ -3992,8 +4008,16 @@ function createEdge(
 	side: "start" | "end",
 ): EdgeLeaf {
 	const box = getBoxModel(element);
-	const left =
-		(side === "start") === (getTextStyle(element).direction !== "rtl");
+	const text = getTextStyle(element);
+	// One moved or inserted again can be on new lines in a style it was never
+	// restyled to, which the next restyle is not to be compared with.
+	const known = inlineStylings.get(element);
+	if (
+		known !== undefined && (known.edges !== box || known.measureKey !== text)
+	) {
+		inlineStylings.delete(element);
+	}
+	const left = (side === "start") === (text.direction !== "rtl");
 	return {
 		type: "edge",
 		node: element,
@@ -4118,8 +4142,8 @@ interface TextFragmentEntry {
 	// of the boxes it is in, and carries no text.
 	edge?: EdgeLeaf;
 
-	// Whether it is an inline-block, whose own content is not on these lines.
-	atomic: boolean;
+	// An inline-block's box, whose own content is not on these lines.
+	box: LayoutNode | null;
 }
 
 // A line requested over an ELEMENT merges the fragments of every text
@@ -6172,7 +6196,7 @@ function getBreakResultTextIndex(
 				visualBase: type === "text" ? breakResult.getVisualBase(line) : null,
 				ord: ord++,
 				edge: breakResult.getEdge(segment) ?? undefined,
-				atomic: type === "inline-block",
+				box: type === "inline-block" ? layout.nodeMap.get(node)! : null,
 			});
 		}
 	}
@@ -8201,10 +8225,25 @@ function getSplitInlineRects(layout: Layout, element: Element): DOMRect[] {
 		if (getNodeType(child) === child.ELEMENT_NODE && isOutOfFlow(child)) {
 			continue;
 		}
-		if (getNodeType(child) === child.ELEMENT_NODE && isDisplayContents(child)) {
-			rects.push(...getSplitInlineRects(layout, child as Element));
-		} else {
-			rects.push(...layout.getRects(child));
+		const held =
+			getNodeType(child) === child.ELEMENT_NODE &&
+			isDisplayContents(child)
+				? getSplitInlineRects(layout, child as Element)
+				: layout.getRects(child);
+		for (const rect of held) {
+			// What stands together on a line is one fragment.
+			const last = rects.at(-1);
+			if (
+				last !== undefined &&
+				last.y === rect.y &&
+				last.height === rect.height &&
+				last.left <= rect.right &&
+				rect.left <= last.right
+			) {
+				rects[rects.length - 1] = unionRects(layout, [last, rect]);
+			} else {
+				rects.push(rect);
+			}
 		}
 	}
 	return rects;
@@ -9845,22 +9884,6 @@ function noteLineOverlap(layout: Layout, element: Element): void {
 	}
 }
 
-// What an element with no layout node of its own, an inline in its
-// container's lines, was last restyled to, as a node's styling records
-// it, its style shared as a node's is. A restyle that leaves everything
-// layout reads as it was, an inherited color, keeps the lines it is in.
-// The first restyle has no record to compare and rebuilds them. Only an
-// inline is recorded: an element waiting for its first box has none.
-const inlineStylings = new WeakMap<
-	Element,
-	{
-		style: Style;
-		measureKey: TextStyle;
-		display: string;
-		edges: CSSValues.BoxModel;
-	}
->();
-
 type CellMargins = ReturnType<typeof getCellMargins>;
 
 // The margins a box laid over another's border was last given, and the
@@ -10119,6 +10142,7 @@ function applyRestyles(layout: Layout): void {
 		for (let index = 0; index < restyled.length; index++) {
 			const element = restyled[index];
 			if (isBuiltWithParent(layout, element) || !isRendered(layout, element)) {
+				inlineStylings.delete(element);
 				continue;
 			}
 			// The body's used overflow follows the root's, which decides
@@ -12023,7 +12047,7 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		found = flowNext(found, node, skipChildren)
 	) {
 		const own = index.get(found);
-		skipChildren = own !== undefined && own[0].atomic;
+		skipChildren = own !== undefined && own[0].box !== null;
 		for (let i = 0; own !== undefined && i < own.length; i++) {
 			ordered &&=
 				entries.length === 0 ||
@@ -12038,6 +12062,7 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 	const rectTexts: RectText[] = [];
 	for (let start = 0; start < entries.length;) {
 		const lineIndex = entries[start].line;
+		const lineStart = getLineStart(alignContainer, lines, lineIndex);
 		let end = start + 1;
 		while (end < entries.length && entries[end].line === lineIndex) {
 			end++;
@@ -12049,6 +12074,12 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		for (let i = start; i < end; i++) {
 			const targetText = entries[i];
 			let {x, width} = targetText;
+			// A box covers whole cells, as its own rect does.
+			if (targetText.box !== null) {
+				const from = containerX + lineStart;
+				x = Math.round(from + x) - from;
+				width = targetText.box.snappedWidth;
+			}
 			// The node's own margin is outside its box. A descendant's is
 			// inside it.
 			const edge = targetText.edge;
@@ -12066,8 +12097,6 @@ function getRectTexts(layout: Layout, node: Node): RectText[] {
 		}
 		first ??= entries[start];
 		last ??= entries[end - 1];
-
-		const lineStart = getLineStart(alignContainer, lines, lineIndex);
 
 		rectTexts.push({
 			rect: createLineRect(
