@@ -37,6 +37,7 @@ import {
 	resolveBorderSides,
 	sharesBorderRow,
 	type StyleGroup,
+	toUsedColorScheme,
 } from "./cssom.ts";
 import * as CSSValues from "./cssvalues.ts";
 import {
@@ -278,6 +279,11 @@ function readTextCell(element: Element, pseudo = ""): CellStyle {
 		invisible:
 			CSSValues.parseColor(color)?.alpha === 0 &&
 			!showsTransparentText(element, pseudo),
+		darkScheme:
+			toUsedColorScheme(
+				getComputedValue(element, "color-scheme", pseudo),
+				element.ownerDocument,
+			) === "dark",
 	};
 }
 
@@ -337,6 +343,8 @@ function readPaintStyle(element: Element): PaintStyle {
 				borderColor !== "currentColor"
 					? CSSValues.numberFromCSSColor(borderColor)
 					: fg,
+			overText: "mark",
+			darkScheme: text.darkScheme,
 		};
 	};
 	const border: BorderPaint = {
@@ -1095,6 +1103,7 @@ export function checkPartialFrame(
 		ctx.columnOffset,
 	);
 	whole.backdrop = ctx.backdrop;
+	whole.colorScheme = ctx.colorScheme;
 	whole.graphics = ctx.graphics;
 	whole.layers = ctx.layers === null
 		? null
@@ -1939,7 +1948,7 @@ function strokeSharedBorders(
 				...side,
 				startCap: cap(border.left, start),
 				endCap: cap(border.right, end),
-				blankOnly: true,
+				overText: "keep",
 			});
 		}
 	}

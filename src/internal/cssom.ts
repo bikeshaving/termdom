@@ -15286,10 +15286,12 @@ export function setReducedMotion(
 	}
 }
 
-// The used color scheme (CSS Color Adjust 1 §2.2): the preferred one if
-// `color-scheme` supports it, else the one it does support, and light where
-// it names neither, as `normal` does.
-function toUsedColorScheme(
+/**
+ * The used color scheme (CSS Color Adjust 1 §2.2): the preferred one if
+ * `color-scheme` supports it, else the one it does support, and light where
+ * it names neither, as `normal` does.
+ */
+export function toUsedColorScheme(
 	colorScheme: string,
 	document: globalThis.Document | null,
 ): "light" | "dark" {

@@ -37,7 +37,7 @@ System colors:
 | Color | Meaning |
 | --- | --- |
 | `Canvas` | The terminal's background. A dialog or popover uses it to cover what's behind it. |
-| `CanvasText` | The terminal's foreground. |
+| `CanvasText` | The terminal's foreground, and the color of text that sets none. In a dark terminal it is black on a light background, unless the element's `color-scheme` is dark. |
 | `Field` | A text field's background: a step from the terminal's background toward its text. With 16 colors, bright black on a dark background and light gray on a light one. |
 | `Highlight`, `HighlightText` | Inverse video, used by `::selection`. |
 | `SelectedItem`, `SelectedItemText` | Inverse video. |
@@ -152,6 +152,9 @@ Borders that meet in a cell join:
 
 Table borders and a `fieldset`'s `legend` join this way by default.
 
+A border drawn over a character keeps it, and shows as the color behind
+it: the border's own, or inverse video where it has none.
+
 ### Thin borders at larger cell sizes
 
 With the [`cellSize` option](/guides/api/) set so that a cell is larger
@@ -162,7 +165,7 @@ border takes a whole cell:
 
 - A transparent thin border takes no space. Pages use them as
   placeholders, and each would leave a blank cell.
-- A small negative margin, 3px or less, becomes a whole cell. Pages
+- A small negative margin, 1px to 3px, becomes a whole cell. Pages
   write `margin: -1px` to lay one box's border over its neighbour's, so
   the margin has to cover the cell the border now takes. The two
   borders are then drawn as one line.

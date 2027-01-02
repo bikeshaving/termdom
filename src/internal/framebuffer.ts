@@ -1134,6 +1134,7 @@ export class Framebuffer {
 			const grid = new CellGrid(height, cols, this.clusterWidths);
 			const painter = new CellPainter(grid, -from);
 			painter.layers = new Uint32Array(height * cols);
+			painter.colorScheme = this.exchange?.colorScheme ?? null;
 			paint(painter);
 			grid.settleGlyphs();
 			grid.joinBorders(undefined, null, null, painter.layers);
@@ -1376,6 +1377,7 @@ export class Framebuffer {
 
 		const painter = new CellPainter(next, offset, -this.scrollCol);
 		painter.backdrop = this.exchange?.terminalBackground ?? null;
+		painter.colorScheme = this.exchange?.colorScheme ?? null;
 		// Placeholders name their image in a 24-bit color, which a terminal
 		// drawing fewer colors would change.
 		painter.graphics = this.colorDepth === "rgb" ? this.graphics : null;

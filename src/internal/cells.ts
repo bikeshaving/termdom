@@ -38,10 +38,14 @@ export interface CellStyle {
 	// Text in a fully transparent color keeps its cells and draws nothing
 	// in them, so what is under it shows.
 	invisible?: boolean;
+	// Whether the element's color-scheme is dark, where the terminal's own
+	// color is a light one on any background.
+	darkScheme?: boolean;
 }
 
 // The channels and COLOR_SET, which tells black from no color.
 const COLOR_MASK = 0x1ffffff;
+const BLACK = toCellColor(0);
 
 const ATTR_FLAGS = {
 	Bold: 1 << 0,
@@ -236,8 +240,11 @@ export interface LineStyle {
 	color?: number | null;
 	startCap?: "round" | "square";
 	endCap?: "round" | "square";
-	// Stroked only where no text is: over a box laid into the border's row.
-	blankOnly?: boolean;
+	// What becomes of text already in its cells, which it otherwise replaces:
+	// "keep" leaves it as it is, and "mark" colors the cells behind it.
+	overText?: "keep" | "mark";
+	// As in CellStyle.
+	darkScheme?: boolean;
 }
 
 const LINE_BITS: Record<LineStyle["style"], number> = {
@@ -975,6 +982,8 @@ export class CellPainter {
 	// The terminal's own background as packed RGB, where it has said, for
 	// a translucent color painted where nothing else is.
 	backdrop: number | null;
+	// The terminal's, or null where that is not known.
+	colorScheme: "light" | "dark" | null;
 	// The buffer rows a frame repaints, [top, bottom) for each band. Rows
 	// outside them keep what the last frame painted. One band of every row
 	// for a full frame.
@@ -997,6 +1006,7 @@ export class CellPainter {
 		this.caret = null;
 		this.clipRect = null;
 		this.backdrop = null;
+		this.colorScheme = null;
 		this.bands = [[0, grid.rows]];
 		this.bandTop = 0;
 		this.bandBottom = grid.rows;
@@ -1472,7 +1482,7 @@ export class CellPainter {
 			return;
 		}
 		const style: CellStyle | undefined = line.color != null
-			? {fg: line.color}
+			? {fg: line.color, darkScheme: line.darkScheme}
 			: undefined;
 		const rounded = BORDER_EDGE_STYLE.Rounded;
 
@@ -1504,7 +1514,7 @@ export class CellPainter {
 					y1,
 					(toRight << BORDER_SHIFT.Right) | (toLeft << BORDER_SHIFT.Left),
 					style,
-					line.blankOnly,
+					line.overText,
 				);
 			}
 		} else {
@@ -1529,6 +1539,7 @@ export class CellPainter {
 					row,
 					(down << BORDER_SHIFT.Bottom) | (up << BORDER_SHIFT.Top),
 					style,
+					line.overText,
 				);
 			}
 		}
@@ -1639,6 +1650,24 @@ export class CellPainter {
 			inverted ? {...style, inverse: true} : style,
 			bgColor,
 		);
+		if (char !== " " && !style?.darkScheme) {
+			this.contrastText(index);
+		}
+	}
+
+	// In a dark terminal, text in the terminal's own color is black on a light
+	// background, as it is in a browser where the page is not a dark one.
+	contrastText(index: number): void {
+		const {grid} = this;
+		if (
+			this.colorScheme === "dark" &&
+			grid.fg[index] === 0 &&
+			grid.bg[index] !== 0 &&
+			(grid.attrs[index] & ATTR.Inverse) === 0 &&
+			getContrastingColor(grid.bg[index]) === BLACK
+		) {
+			grid.fg[index] = BLACK;
+		}
 	}
 
 	// A translucent color over what the cell already shows, or over the
@@ -1684,12 +1713,25 @@ export class CellPainter {
 		return true;
 	}
 
+	// Shows a line over a character as the color behind it, or as inverse
+	// video where the line is in the terminal's own color.
+	markText(index: number, color: number): void {
+		const grid = this.grid;
+		if ((color & COLOR_MASK) === 0) {
+			grid.attrs[index] |= ATTR.Inverse;
+		} else {
+			grid.attrs[index] &= ~ATTR.Inverse;
+			grid.bg[index] = color & COLOR_MASK;
+			grid.fg[index] = getContrastingColor(color);
+		}
+	}
+
 	setBorderCell(
 		x: number,
 		y: number,
 		borderEncoding: number,
 		style?: CellStyle,
-		blankOnly = false,
+		overText?: LineStyle["overText"],
 	): void {
 		// A box whose extent touches an exposed row still stamps its whole
 		// outline. The gate drops the strokes on carried-over rows (a top border
@@ -1700,9 +1742,10 @@ export class CellPainter {
 		}
 
 		const grid = this.grid;
-		if (
-			blankOnly && grid.cluster[index] !== 0x20 && grid.cluster[index] !== 0
-		) {
+		if (overText !== undefined && isText(grid.cluster[index])) {
+			if (overText === "mark") {
+				this.markText(index, style?.fg ?? 0);
+			}
 			return;
 		}
 
@@ -1720,10 +1763,20 @@ export class CellPainter {
 				: borderEncoding,
 			style,
 		);
+		if (!style?.darkScheme) {
+			this.contrastText(index);
+		}
 		if (layers !== null) {
 			layers[index] = this.layer;
 		}
 	}
+}
+
+// Whether a cell shows a character, not a blank or part of a picture.
+function isText(cluster: number): boolean {
+	return cluster > 0x20 &&
+		!(cluster >= 0x2580 && cluster <= 0x259f) &&
+		!isPlaceholderChar(cluster);
 }
 
 /**
@@ -1761,5 +1814,5 @@ function getContrastingColor(color: number): number {
 		((color >> 16) & 0xff) * 0.299 +
 		((color >> 8) & 0xff) * 0.587 +
 		(color & 0xff) * 0.114;
-	return toCellColor(luma < 128 ? 0xffffff : 0);
+	return luma < 128 ? toCellColor(0xffffff) : BLACK;
 }

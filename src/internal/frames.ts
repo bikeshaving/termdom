@@ -210,6 +210,7 @@ export function buildFrameRenderer(
 		);
 		context.layers = layers;
 		context.graphics = graphics;
+		context.colorScheme = parentSlots.exchange.colorScheme;
 		paint(painter, context);
 		// Joined here, since the layers do not leave with the grid.
 		grid.settleBorders(layers);
