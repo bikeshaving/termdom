@@ -72,11 +72,14 @@ setInterval(() => {
 
 ## How it works
 
-TermDOM runs the browser's rendering pipeline on a grid of character
-cells. By default `1px` and `1ch` are both one cell. Each frame, it
-recomputes style and layout for what changed, paints into a cell
-buffer, and writes the difference from the last frame as ANSI escape
-sequences. Input from stdin becomes DOM events.
+TermDOM is a browser engine for the terminal. It implements the DOM, the
+CSS cascade, layout and painting in pure JavaScript, and draws to a grid
+of character cells instead of pixels.
+
+By default `1px` and `1ch` are both one cell. Each frame, TermDOM
+recomputes style and layout for what changed, paints into a cell buffer,
+and writes the difference from the last frame as ANSI escape sequences.
+Input from stdin becomes DOM events.
 
 ## Examples
 
