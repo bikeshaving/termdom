@@ -83,6 +83,7 @@ import {
 	type LineFloats,
 	MAX_FLOAT_MOVES,
 	NO_TRANSLATION,
+	type NodeContent,
 	type PaddingArea,
 	type PositionType,
 	releaseCache,
@@ -1635,11 +1636,11 @@ function computePaintExtents(
 	let moved = false;
 	// The record is kept on a frame that repaints whole too, which paints
 	// these lines, so a later frame compares against what is on the screen.
-	const measured = node.measure === null ? undefined : getMeasuredLines(node);
-	const subject = node.measureSubject as MeasureSubject | null;
+	const content = node.content as Content | null;
+	const measured = content === null ? undefined : getMeasuredLines(node);
 	// Lines align within the box they ended up in, which can be narrower than
 	// the space they were broken in.
-	if (measured !== undefined && subject?.kind === "run") {
+	if (measured !== undefined) {
 		const {width, padding} = node.result;
 		const {border} = node.style;
 		measured.containerWidth =
@@ -1662,15 +1663,15 @@ function computePaintExtents(
 				!damageLostRows(layout, node)) ||
 			((shifted || resized) &&
 				(isRestyledForPaint(layout, node) || paintsOwnBox(layout, node))) ||
-			(node.measure !== null &&
+			(node.content !== null &&
 				(shifted ||
 					(extent !== undefined && extent.shifts !== shifts) ||
 					(!settled &&
 						(!node.settled || node.movedSinceExtents) &&
-						!isSameLines(node, subject?.painted ?? undefined, measured))));
+						!isSameLines(node, content?.painted ?? undefined, measured))));
 	}
-	if (measured !== undefined && subject !== null) {
-		subject.painted = measured;
+	if (measured !== undefined && content !== null) {
+		content.painted = measured;
 	}
 	// The rows from here down are the ones that changed.
 	let changedFrom = -Infinity;
@@ -1680,7 +1681,7 @@ function computePaintExtents(
 			extent.origin === top &&
 			extent.left === left &&
 			extent.width === getComputedWidth(node) &&
-			node.measure === null &&
+			node.content === null &&
 			!isRestyledForPaint(layout, node) &&
 			isPlainBox(layout, node)
 		) {
@@ -2804,7 +2805,7 @@ function dropLayoutNode(layout: Layout, node: Node): void {
 			(layout.hungEarly ??= []).push(child.owner as Element);
 		}
 	}
-	stopMeasuring(layoutNode);
+	layoutNode.content = null;
 	untrackNode(layout, node);
 }
 
@@ -2814,17 +2815,21 @@ function dropLayoutNode(layout: Layout, node: Node): void {
 // becomes replaced, and one whose alt text goes does too.
 function isBoxKindMatch(element: Element, layoutNode: LayoutNode): boolean {
 	const hidden = getLayoutDisplay(element) === "none";
-	const subject = layoutNode.measureSubject as MeasureSubject | null;
-	let kind: MeasureSubject["kind"] | null = null;
+	const {content} = layoutNode;
+	let kind:
+		typeof RunContent |
+		typeof ReplacedContent |
+		typeof MathContent |
+		null = null;
 	if (!hidden && isReplacedBox(element)) {
-		kind = "replaced";
+		kind = ReplacedContent;
 	} else if (!hidden && isMathRoot(element)) {
-		kind = "math";
+		kind = MathContent;
 	} else if (!hidden && isMeasuredAsRun(element)) {
-		kind = "run";
+		kind = RunContent;
 	}
 	return (
-		kind === (subject?.kind ?? null) &&
+		(kind === null ? content === null : content instanceof kind) &&
 		hidden === (layoutNode.style.displayType === "none")
 	);
 }
@@ -2837,7 +2842,7 @@ function dropAnonymousBox(layout: Layout, box: Box): void {
 		return;
 	}
 	layoutNode.parent?.removeChild(layoutNode);
-	stopMeasuring(layoutNode);
+	layoutNode.content = null;
 	layout.anonymousBoxes.delete(layoutNode);
 	layoutNode.owner = null;
 	releaseCache(layoutNode);
@@ -2935,7 +2940,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 	}
 
 	const containerFlex = getLayoutNode(layout, container);
-	if (!containerFlex || containerFlex.measure) {
+	if (!containerFlex || containerFlex.content) {
 		// One box holds all of it, except an out-of-flow box, which no box
 		// list names and no run walk finds. This is the derivation that reaches
 		// it.
@@ -3007,7 +3012,7 @@ function syncContainerRuns(layout: Layout, container: Element): void {
 				if (styledFrom) {
 					styleLayoutNode(styledFrom, layoutNode, layout.positionedElements);
 				}
-				setMeasure(layoutNode, {layout, kind: "run", box: entry});
+				setContent(layoutNode, new RunContent(layout, entry));
 				layout.anonymousBoxes.set(layoutNode, entry);
 				layoutNode.owner = entry.head;
 			} else if (layoutNode.owner !== entry.head) {
@@ -3238,12 +3243,12 @@ function addNode(
 
 	// A replaced box shows nothing it holds.
 	if (
-		parentLayoutNode?.measure && !layout.anonymousBoxes.has(parentLayoutNode)
+		parentLayoutNode?.content && !layout.anonymousBoxes.has(parentLayoutNode)
 	) {
 		const stale = layout.nodeMap.get(node);
 		if (stale && stale.parent === parentLayoutNode) {
 			parentLayoutNode.removeChild(stale);
-			stopMeasuring(stale);
+			stale.content = null;
 			untrackNode(layout, node);
 		}
 		return;
@@ -3348,14 +3353,13 @@ function addElementNode(
 		}
 		return;
 	} else if (isReplacedBox(element)) {
-		layoutNode.measuresText = false;
-		setMeasure(layoutNode, {layout, kind: "replaced", element});
+		setContent(layoutNode, new ReplacedContent(element));
 		if (parentLayoutNode) {
 			placeChild(parentLayoutNode, layoutNode, flexIndex);
 		}
 		return;
 	} else if (isMathRoot(element)) {
-		setMeasure(layoutNode, {layout, kind: "math", element});
+		setContent(layoutNode, new MathContent(layout, element));
 		if (parentLayoutNode) {
 			placeChild(parentLayoutNode, layoutNode, flexIndex);
 		}
@@ -3383,9 +3387,6 @@ function addElementNode(
 		}
 	}
 
-	// Here rather than in performLayout's drain. A container built from
-	// inside a measure is laid out the moment the measure returns, with no
-	// drain in between.
 	if (layout.dirtyRunContainers.has(element)) {
 		syncContainerRuns(layout, element);
 	}
@@ -3428,11 +3429,7 @@ function addTextNode(
 		trackNode(layout, text, layoutNode);
 	}
 
-	setMeasure(layoutNode, {
-		layout,
-		kind: "run",
-		box: getPrincipalBox(layout, text),
-	});
+	setContent(layoutNode, new RunContent(layout, getPrincipalBox(layout, text)));
 
 	insertChild(parentLayoutNode, layoutNode, parentLayoutNode.children.length);
 }
@@ -3580,8 +3577,7 @@ function getContainingElement(element: Element): Element | null {
 
 // The hoist that makes absolute positioning containing-block-correct
 // (the solver's absolute type only knows its parent) and frees an
-// absolute box from a measure-function subtree. Paint order is
-// unaffected. The stacking-context painter never uses flex order for
+// absolute box from the lines it is in. Paint order is unaffected. The stacking-context painter never uses flex order for
 // positioned boxes.
 function getContainingBlockLayoutNode(
 	layout: Layout,
@@ -3594,7 +3590,7 @@ function getContainingBlockLayoutNode(
 		ancestor = getContainingElement(ancestor)
 	) {
 		const layoutNode = layout.nodeMap.get(ancestor);
-		if (layoutNode && !layoutNode.measure) {
+		if (layoutNode && !layoutNode.content) {
 			return layoutNode;
 		}
 		if (layoutNode === undefined && !early) {
@@ -3857,7 +3853,7 @@ function invalidateNode(
 			}
 
 			if (!node.isConnected || node.ownerDocument !== layout.window.document) {
-				stopMeasuring(layoutNode);
+				layoutNode.content = null;
 				untrackNode(layout, node);
 			} else {
 				// Kept for performLayout's re-add sweep, but restyled. A
@@ -3906,13 +3902,10 @@ function dropBreakResultCache(layout: Layout, node: Node): void {
 	if (entry?.kind === "anonymous") {
 		invalidateBox(entry);
 	} else if (entry) {
-		// Dirtying the measure is what drops the lines. A clean node keeps
-		// both.
 		markRunMeasureDirty(layout, entry.node!);
 	}
 }
 
-// Drop an anonymous box's lines and dirty the measure that refills them.
 function invalidateBox(box: Box): void {
 	box.layoutNode?.invalidate();
 }
@@ -3935,12 +3928,7 @@ function invalidateBoxes(layout: Layout, boxes: readonly Box[]): void {
 	}
 }
 
-// Dirty the measure that contains a node without touching the tree's
-// shape. A nested inline-block is a run head only inside its parent's
-// measurement, and manufacturing a layout node for it would insert a
-// child under a measure-function node. Walks to the nearest ancestor
-// that owns one. In a batch, `done` holds the boxes already dirtied, and the
-// parents of the nodes in none, which every other child of theirs shares.
+// Invalidates the lines, image or math that a node is part of.
 function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 	// A restyle may have given the node a box or taken one away. The
 	// container's box list is what records that.
@@ -3962,7 +3950,7 @@ function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 	) {
 		// A replaced box measures its own content, on a line or off one.
 		const own = layout.nodeMap.get(at);
-		if (own?.measure) {
+		if (own?.content) {
 			own.invalidate();
 			return;
 		}
@@ -3984,7 +3972,7 @@ function invalidateEnclosingMeasure(layout: Layout, node: Node): void {
 // result is never rebuilt and the run paints nothing.
 function markRunMeasureDirty(layout: Layout, runHead: Node): void {
 	const layoutNode = layout.nodeMap.get(runHead);
-	if (layoutNode?.measure) {
+	if (layoutNode?.content) {
 		layoutNode.invalidate();
 	}
 }
@@ -4304,74 +4292,146 @@ function followsInFlatTree(node: Node, other: Node): boolean {
 // width the run is given other than through where its lines break.
 let readsLineWidth = false;
 
-// Only the placing measurement's lines become the box's. A probe's are
-// a result about a box nothing was laid out in, and painting them
-// rendered a stretched item at its narrowest.
-function measureInlineRun(
-	layout: Layout,
-	box: Box,
-	width: number,
-	widthSpace: AvailableSpace,
-	placing: boolean,
-	left: number,
-	lineFloats: LineFloats | null,
-): Size {
-	const outer = readsLineWidth;
-	// The block the lines are indented in: the run's container, or for a
-	// box measured as a run of its own, the box's element.
-	const block = box.parent !== null
-		? box.container
-		: box.node !== null && getNodeType(box.node) === box.node.ELEMENT_NODE
-		? (box.node as Element)
-		: box.node === null ? null : flatParentElement(box.node);
-	readsLineWidth =
-		block !== null && CSSValues.mentions(getTextStyle(block).textIndent, "%");
-	const breakResult = breakNodes(
-		layout,
-		box,
-		width,
-		widthSpace,
-		left,
-		lineFloats,
-	);
-	const widthDependent = readsLineWidth;
-	readsLineWidth = outer || widthDependent;
-	if (Number.isFinite(width)) {
-		breakResult.containerWidth = width;
-	}
-	if (placing) {
-		box.fragments = breakResult;
-		if (box.layoutNode !== null && box.layoutNode.children.length > 0) {
-			placeLineBoxes(layout, box.container, breakResult, width);
-		}
+/** Lines broken from a run of text and the boxes on it. */
+class RunContent implements NodeContent {
+	declare layout: Layout;
+	declare box: Box;
+	// The lines painted at the last paint extents, to tell a box laid out
+	// again into the same lines from one whose text changed.
+	declare painted: Lines | null;
+
+	constructor(layout: Layout, box: Box) {
+		this.layout = layout;
+		this.box = box;
+		this.painted = null;
 	}
 
-	// css2 §10.3.5: shrink-to-fit is the lesser of the preferred width and
-	// the space offered, so text that had to wrap takes all the space, not
-	// its longest line, and text that fits the space's cells takes no more
-	// than the space.
-	const columns = widthSpace !== "indefinite" && width > 0
-		? getDrawnColumns(left, width)
-		: undefined;
-	const lineColumns = Math.round(breakResult.maxLineWidth);
-	let used = breakResult.maxLineWidth;
-	if (widthSpace === "shrink-to-fit" && columns !== undefined) {
-		if (lineColumns <= Math.ceil(width)) {
-			used = Math.min(used, width);
+	get isText(): boolean {
+		return true;
+	}
+
+	// Only the placing measurement's lines become the box's. A probe's are
+	// a result about a box nothing was laid out in, and painting them
+	// rendered a stretched item at its narrowest.
+	measure(
+		width: number,
+		widthSpace: AvailableSpace,
+		placing: boolean,
+		left: number,
+		lineFloats: LineFloats | null,
+	): Size {
+		const {layout, box} = this;
+		const outer = readsLineWidth;
+		// The block the lines are indented in: the run's container, or for a
+		// box measured as a run of its own, the box's element.
+		const block = box.parent !== null
+			? box.container
+			: box.node !== null && getNodeType(box.node) === box.node.ELEMENT_NODE
+			? (box.node as Element)
+			: box.node === null ? null : flatParentElement(box.node);
+		readsLineWidth =
+			block !== null && CSSValues.mentions(getTextStyle(block).textIndent, "%");
+		const breakResult = breakNodes(
+			layout,
+			box,
+			width,
+			widthSpace,
+			left,
+			lineFloats,
+		);
+		const widthDependent = readsLineWidth;
+		readsLineWidth = outer || widthDependent;
+		if (Number.isFinite(width)) {
+			breakResult.containerWidth = width;
 		}
-		if (breakResult.wrapped) {
-			used = Math.max(used, width);
+		if (placing) {
+			box.fragments = breakResult;
+			if (box.layoutNode !== null && box.layoutNode.children.length > 0) {
+				placeLineBoxes(layout, box.container, breakResult, width);
+			}
+		}
+
+		// css2 §10.3.5: shrink-to-fit is the lesser of the preferred width and
+		// the space offered, so text that had to wrap takes all the space, not
+		// its longest line, and text that fits the space's cells takes no more
+		// than the space.
+		const columns = widthSpace !== "indefinite" && width > 0
+			? getDrawnColumns(left, width)
+			: undefined;
+		const lineColumns = Math.round(breakResult.maxLineWidth);
+		let used = breakResult.maxLineWidth;
+		if (widthSpace === "shrink-to-fit" && columns !== undefined) {
+			if (lineColumns <= Math.ceil(width)) {
+				used = Math.min(used, width);
+			}
+			if (breakResult.wrapped) {
+				used = Math.max(used, width);
+			}
+		}
+		return {
+			width: used,
+			height: breakResult.totalHeight,
+			columns,
+			wrapped: breakResult.wrapped,
+			lineColumns,
+			floatLeft: lineFloats === null ? undefined : left,
+			widthDependent,
+		};
+	}
+}
+
+class ReplacedContent implements NodeContent {
+	declare element: Element;
+	// Kept from when it was a run, as an image was while it showed its alt text.
+	declare painted: Lines | null;
+
+	constructor(element: Element) {
+		this.element = element;
+		this.painted = null;
+	}
+
+	get isText(): boolean {
+		return false;
+	}
+
+	measure(width: number, widthSpace: AvailableSpace): Size {
+		return measureReplaced(this.element, width, widthSpace);
+	}
+}
+
+class MathContent implements NodeContent {
+	declare layout: Layout;
+	declare element: Element;
+	declare painted: Lines | null;
+
+	constructor(layout: Layout, element: Element) {
+		this.layout = layout;
+		this.element = element;
+		this.painted = null;
+	}
+
+	get isText(): boolean {
+		return true;
+	}
+
+	measure(): Size {
+		const {width, height} = measureMath(this.layout, this.element);
+		return {width, height};
+	}
+}
+
+type Content = RunContent | ReplacedContent | MathContent;
+
+function setContent(node: LayoutNode, content: Content): void {
+	const before = node.content as Content | null;
+	if (before !== null) {
+		content.painted = before.painted;
+		// An image that showed its alt text has no lines once it stops.
+		if (before instanceof RunContent && !(content instanceof RunContent)) {
+			before.box.fragments = null;
 		}
 	}
-	return {
-		width: used,
-		height: breakResult.totalHeight,
-		columns,
-		wrapped: breakResult.wrapped,
-		lineColumns,
-		floatLeft: lineFloats === null ? undefined : left,
-		widthDependent,
-	};
+	node.content = content;
 }
 
 // The <math> element a node is inside, itself included.
@@ -5577,7 +5637,7 @@ function getLineInTree(
 		) {
 			continue;
 		}
-		const lines = child.measure === null ? undefined : getMeasuredLines(child);
+		const lines = child.content === null ? undefined : getMeasuredLines(child);
 		const line = lines !== undefined && lines.count > 0
 			? lines.getY(first ? 0 : lines.count - 1) +
 				child.style.border.top +
@@ -5788,7 +5848,7 @@ function getScrollOwner(node: LayoutNode): Element | null {
 	const owner = node.owner as Node | undefined;
 	// A run's owner is what it starts with, and a replaced box never scrolls.
 	if (
-		node.measure !== null || !owner || getNodeType(owner) !== owner.ELEMENT_NODE
+		node.content !== null || !owner || getNodeType(owner) !== owner.ELEMENT_NODE
 	) {
 		return null;
 	}
@@ -5977,7 +6037,7 @@ function getMovers(
 			}
 		};
 		// A run is placed by the block it is in, and scrolls nothing itself.
-		const owner = next.measure !== null
+		const owner = next.content !== null
 			? undefined
 			: next.owner as Node | undefined;
 		// A positioned box on a line has no node to hang an absolute box from, so
@@ -6258,7 +6318,7 @@ function hitTestFloats(
 		if (node !== undefined) {
 			if (
 				node.style.blockFormattingContext ||
-				node.measure !== null ||
+				node.content !== null ||
 				node.floatCount === 0
 			) {
 				continue;
@@ -7244,7 +7304,7 @@ export class Layout {
 
 	dispose(): void {
 		// The maps are not the only owners: every box hangs from the root,
-		// holding a style record and a measure closure, so the tree goes too.
+		// holding a style record and its content, so the tree goes too.
 		const root = this.initialBlock;
 		while (root.children.length > 0) {
 			root.removeChild(root.children[0]);
@@ -8168,7 +8228,7 @@ export function invalidateTextMeasurement(layout: Layout): void {
 // What a measure returned was for another width or another text contract.
 function invalidateMeasuredNodes(layout: Layout): void {
 	for (const layoutNode of getLiveLayoutNodes(layout)) {
-		if (layoutNode.measureSubject !== null) {
+		if (layoutNode.content !== null) {
 			layoutNode.invalidate();
 		}
 	}
@@ -9135,7 +9195,7 @@ function getVisibleChildren(
 		!layoutNode ||
 		// A measure-function leaf never decomposes into layout children, so
 		// empty children[] means "not decomposed," not "nothing to paint."
-		layoutNode.measure !== null ||
+		layoutNode.content !== null ||
 		!extent?.rowOrdered ||
 		layoutNode.style.displayType !== "block" ||
 		// Cheap proxy for "every DOM child has exactly one children[]
@@ -9216,7 +9276,7 @@ function addBoxesOnRow(
 			found.add(box);
 		}
 	};
-	if (node.measure === null) {
+	if (node.content === null) {
 		return node.children.every((child) => {
 			if (child.style.displayType === "none") {
 				return true;
@@ -9233,13 +9293,12 @@ function addBoxesOnRow(
 				add(owner);
 				return true;
 			}
-			return child.measure !== null &&
+			return child.content !== null &&
 				addBoxesOnRow(layout, child, row, end, found);
 		});
 	}
 	const extent = getStoredExtent(node);
-	const subject = node.measureSubject as MeasureSubject | null;
-	const lines = subject?.kind === "run" ? getMeasuredLines(node) : undefined;
+	const lines = getMeasuredLines(node);
 	// Relative positioning moves what it holds off its line.
 	if (extent === undefined || lines === undefined || extent.shifts !== "") {
 		return false;
@@ -9715,7 +9774,7 @@ function pruneDisconnectedNodes(layout: Layout): void {
 		const layoutNode = layout.nodeMap.get(node);
 		if (layoutNode !== undefined) {
 			layoutNode.parent?.removeChild(layoutNode);
-			stopMeasuring(layoutNode);
+			layoutNode.content = null;
 			untrackNode(layout, node);
 		}
 		layout.invalidatedNodes.delete(node);
@@ -9772,76 +9831,6 @@ function addWithContent(top: Node, into: Set<Node>): void {
 			if (getHTMLLocalName(node as Element) === "slot") {
 				waiting.push(...(node as HTMLSlotElement).assignedNodes());
 			}
-		}
-	}
-}
-
-// What a node measures: a run's lines, a replaced element or a math root.
-type MeasureSubject =
-	(RunSubject | ElementSubject) & {
-		// The lines painted at the last paint extents, to tell a box laid out
-		// again into the same lines from one whose text changed.
-		painted: Lines | null;
-	};
-
-interface RunSubject {
-	layout: Layout;
-	kind: "run";
-	box: Box;
-}
-
-interface ElementSubject {
-	layout: Layout;
-	kind: "replaced" | "math";
-	element: Element;
-}
-
-function setMeasure(
-	node: LayoutNode,
-	subject: RunSubject | ElementSubject,
-): void {
-	const before = node.measureSubject as MeasureSubject | null;
-	const painted = before?.painted ?? null;
-	const {layout} = subject;
-	// An image that showed its alt text has no lines once it stops.
-	if (before?.kind === "run" && subject.kind !== "run") {
-		before.box.fragments = null;
-	}
-	node.measureSubject = subject.kind === "run"
-		? {layout, kind: subject.kind, box: subject.box, painted}
-		: {layout, kind: subject.kind, element: subject.element, painted};
-	node.measure = measureByKind;
-}
-
-function stopMeasuring(node: LayoutNode): void {
-	node.measureSubject = null;
-}
-
-function measureByKind(
-	this: LayoutNode,
-	width: number,
-	widthSpace: AvailableSpace,
-	placing: boolean,
-	left: number,
-	lineFloats: LineFloats | null,
-): Size {
-	const subject = this.measureSubject as MeasureSubject;
-	switch (subject.kind) {
-		case "run":
-			return measureInlineRun(
-				subject.layout,
-				subject.box,
-				width,
-				widthSpace,
-				placing,
-				left,
-				lineFloats,
-			);
-		case "replaced":
-			return measureReplaced(subject.element, width, widthSpace);
-		case "math": {
-			const box = measureMath(subject.layout, subject.element);
-			return {width: box.width, height: box.height};
 		}
 	}
 }
@@ -11041,7 +11030,7 @@ function hasDefiniteHeight(element: Element): boolean {
 }
 
 // Read from what is declared, since a line is measured before the box around
-// it has its size. The displays are read as values, for the measure to note.
+// it has its size.
 function getContainerHeight(element: Element): number {
 	let block = flatParentElement(element);
 	while (block !== null) {
@@ -12143,7 +12132,7 @@ function measureScrollExtent(
 		({right, bottom} = scroll);
 	} else {
 		// Its own lines are its content. A replaced box has none.
-		const lines = layoutNode.measure === null
+		const lines = layoutNode.content === null
 			? undefined
 			: getMeasuredLines(layoutNode);
 		if (lines !== undefined) {
@@ -12180,9 +12169,9 @@ function measureScrollExtent(
 // The lines a measured node broke: an anonymous run's, or those of the
 // element whose own box is the run.
 function getMeasuredLines(node: LayoutNode): Lines | undefined {
-	const subject = node.measureSubject as MeasureSubject | null;
-	return subject?.kind === "run"
-		? (subject.box.fragments ?? undefined)
+	const {content} = node;
+	return content instanceof RunContent
+		? (content.box.fragments ?? undefined)
 		: undefined;
 }
 
