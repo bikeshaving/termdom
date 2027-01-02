@@ -199,7 +199,6 @@ import {
 	unregisterReplacedContent,
 } from "./images.ts";
 import type {Layout} from "./layout.ts";
-import type {LayoutNode} from "./layoutsolver.ts";
 import {PTYSession, type PTYSpawner} from "./pty.ts";
 import {rehomeClone} from "./realms.ts";
 import type {ResourceLoader} from "./resources.ts";
@@ -5195,7 +5194,6 @@ interface ElementSlots extends NodeSlots {
 	computedStyle: ComputedStyleSlots | null;
 	// The boxes whose measure read the element's style. Most elements are read
 	// by one box, kept alone until a second reads it.
-	measureReaders: LayoutNode | Set<LayoutNode> | null;
 	qualifiedName: string;
 	attributeChangeSteps(
 		localName: string,
@@ -6287,7 +6285,6 @@ class ElementRecord {
 		this.attributeList = NO_ATTRIBUTES;
 		this.classTokens = null;
 		this.computedStyle = null;
-		this.measureReaders = null;
 	}
 }
 

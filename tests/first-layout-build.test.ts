@@ -102,7 +102,6 @@ test("restyles before the first frame queue nothing for layout", async () => {
 	);
 	const layout = _(dom).layout;
 	expect(layout.restyled.size).toBe(0);
-	expect(layout.restyledSinceLayout.size).toBe(0);
 	await nextFrame(dom);
 	await expectAsFresh(
 		dom,

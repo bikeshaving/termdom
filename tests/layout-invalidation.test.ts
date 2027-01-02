@@ -1208,3 +1208,59 @@ test("an out-of-flow box keeps its place when an inline was a flex box", async (
 	expect(box.getBoundingClientRect().x).toBe(5);
 	dom.dispose();
 });
+
+test("a transparent border takes its cells once a rule colors it", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 40, rows: 10}).transport,
+		cellSize: {width: 8, height: 16},
+	});
+	const {document} = dom;
+	for (const display of ["inline", "inline-block", "flow-root; float: left"]) {
+		document.head.innerHTML =
+			`<style>#x { display: ${display}; ` +
+			"border: 1px solid transparent } #x.on { border-color: red }</style>";
+		document.body.innerHTML = "<div>a<b id=x>bb</b>c</div>";
+		const width = () =>
+			document.getElementById("x")!.getBoundingClientRect().width;
+		expect(width()).toBe(16);
+		document.getElementById("x")!.className = "on";
+		expect(width()).toBe(32);
+	}
+	dom.dispose();
+});
+
+test("text in an inline that starts floating leaves the line it was on", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 24, rows: 6}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div style=\"float: left\">ab<i id=f>cd<b>e</b></i></div>";
+	const width = (selector: string) =>
+		document.querySelector(selector)!.getBoundingClientRect().left;
+	expect(width("b")).toBe(4);
+	document.getElementById("f")!.style.float = "left";
+	expect(width("b")).toBe(2);
+	dom.dispose();
+});
+
+test("a boxless element restyles every run that holds its text", () => {
+	const dom = new TermDOM({
+		transport: new MockProcess({cols: 24, rows: 12}).transport,
+	});
+	const {document} = dom;
+	document.body.innerHTML =
+		"<div><i style=\"display: contents\">ab</i></div>" +
+		"<section><i>a<div>b</div>c d</i></section>";
+	const div = document.querySelector("div")!;
+	expect(div.getBoundingClientRect().height).toBe(1);
+	div.querySelector("i")!.style.lineHeight = "3";
+	expect(div.getBoundingClientRect().height).toBe(3);
+	const split = document.querySelector("section i") as HTMLElement;
+	const height =
+		() => document.querySelector("section")!.getBoundingClientRect().height;
+	expect(height()).toBe(3);
+	split.style.lineHeight = "2";
+	expect(height()).toBe(6);
+	dom.dispose();
+});
