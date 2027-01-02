@@ -1,6 +1,6 @@
 /**
- * No style is read from @keyframes, @font-face, @property and their
- * like, so one inserted into or deleted from a sheet restyles nothing.
+ * No style is read from @keyframes, @font-face, @page and their like,
+ * so one inserted into or deleted from a sheet restyles nothing.
  */
 import {expect, test} from "@b9g/libuild/test";
 
@@ -11,7 +11,6 @@ import {MockProcess, nextFrame} from "./test-utils.js";
 const RULES = [
 	"@keyframes spin { from { opacity: 0 } to { opacity: 1 } }",
 	"@font-face { font-family: f; src: url(f.woff) }",
-	"@property --p { syntax: '*'; inherits: false }",
 	"@counter-style c { system: cyclic; symbols: '*' }",
 	"@page { margin: 1in }",
 ];

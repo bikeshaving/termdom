@@ -293,7 +293,11 @@ until the page draws its own (css-ui-4 §7.2). `-webkit-appearance` and
 - `appearance: none` takes the native look away. A button and a text
   field lose their brackets, a checkbox or radio its mark, a range all
   but its thumb, a meter or progress its bar, and a select its icon.
-- A button, text field, textarea or select also loses it when the page
+- A button loses its brackets when the page gives it a border, or a
+  background other than the page's own. `border: none` with no background
+  keeps them, since the label would look like plain text. A style for
+  `:hover`, `:active` or focus never adds or removes them.
+- A text field, textarea or select also loses it when the page
   declares a `background-*` (but `background-repeat`), a border side's
   color, style or width, a `border-image-*`, or a corner radius on it.
   Only that the page declares one counts, not its value. A textarea

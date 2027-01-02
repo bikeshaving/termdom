@@ -696,7 +696,6 @@ function stylesNothing(rule: CSSRule): boolean {
 		implementsInterface(rule, CSSFontFaceRule) ||
 		implementsInterface(rule, CSSPageRule) ||
 		implementsInterface(rule, CSSCounterStyleRule) ||
-		implementsInterface(rule, CSSPropertyRule) ||
 		implementsInterface(rule, CSSFontPaletteValuesRule) ||
 		implementsInterface(rule, CSSFontFeatureValuesRule)
 	);

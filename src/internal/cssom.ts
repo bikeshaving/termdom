@@ -4464,7 +4464,9 @@ function resolveCascadedValue(
 	// substituted, it is as `unset`.
 	if (
 		value === ""
-			? declared === "" || !property.startsWith("--")
+			? declared === "" ||
+				!property.startsWith("--") ||
+				getRegistration(declarationSlots, property) !== null
 			: CSSValues.isCSSWideKeyword(value)
 	) {
 		value = getDefaultValue(declarationSlots, property, value);
@@ -4822,13 +4824,16 @@ function getDefaultValue(
 	property: string,
 	declared: string,
 ): string {
+	const registration = getRegistration(declarationSlots, property);
+	const initial = registration === null
+		? getInitialValueFor(declarationSlots.element, property)
+		: registration.initialValue ?? "";
 	if (declared === "inherit") {
 		noteTaken(declarationSlots, property);
-		return resolveFromParent(declarationSlots, property) ||
-			getInitialValueFor(declarationSlots.element, property);
+		return resolveFromParent(declarationSlots, property) || initial;
 	}
-	if (declared === "initial") {
-		return getInitialValueFor(declarationSlots.element, property);
+	if (declared === "initial" || registration?.inherits === false) {
+		return initial;
 	}
 
 	// The UA's per-element defaults that depend on state.
@@ -4859,9 +4864,9 @@ function getDefaultValue(
 
 	// The property's initial value. A pseudo-element's readers ask for that
 	// themselves, since an empty value tells them no rule matched.
-	return declarationSlots.pseudoElement !== ""
+	return declarationSlots.pseudoElement !== "" && registration === null
 		? ""
-		: getInitialValueFor(declarationSlots.element, property);
+		: initial;
 }
 
 const NO_CUSTOM_NAMES: string[] = Object.freeze([]) as unknown as string[];
@@ -5291,6 +5296,32 @@ function getListMarker(listItem: Element, listParent: ListParent): string {
 	return "";
 }
 
+// What an element's values are filed under for the custom properties that an
+// @property rule keeps from inheriting.
+const UNINHERITED = {} as StyleGroup<Record<string, string>>;
+
+function readUninherited(
+	slots: Slots<StyleDeclaration>,
+	property: string,
+): string {
+	const values = slots.resolved;
+	const known = values.getGroup(UNINHERITED)?.[property];
+	if (known !== undefined) {
+		return known;
+	}
+	const cuts = substitutionCuts;
+	const value = resolveBaseValue(slots, property);
+	if (cuts === substitutionCuts) {
+		let group = values.getGroup(UNINHERITED);
+		if (group === undefined) {
+			group = Object.create(null) as Record<string, string>;
+			values.setGroup(UNINHERITED, group);
+		}
+		group[property] = value;
+	}
+	return value;
+}
+
 // Returns the cascade's value before any running transition overrides it
 // (the after-change style). Interpolated values change every frame and must
 // never be memoized here.
@@ -5307,6 +5338,11 @@ function readBaseValue(
 	if (own) {
 		value = getOwnValue(slots, property);
 	} else if (place === undefined) {
+		// An element that declares no custom property shares its parent's map,
+		// so a value that doesn't inherit can't be kept there.
+		if (getRegistration(slots, property)?.inherits === false) {
+			return readUninherited(slots, property);
+		}
 		value = values.custom?.[property];
 	} else {
 		value = values.getPlaced(place);
@@ -6147,8 +6183,13 @@ export class Cascade {
 	// compared with the new one once styles have settled. appearancesBefore
 	// holds the previous appearances of all controls if every style was
 	// dropped.
-	staleAppearances: Map<Element, UsedAppearance>;
+	// It is null for a button that gained or lost its content, which restyles
+	// whatever its appearance.
+	staleAppearances: Map<Element, UsedAppearance | null>;
 	appearancesBefore: WeakMap<Element, UsedAppearance> | null;
+	// The page color that a button's background was last compared with, or null
+	// if none was.
+	comparedPageColor: string | null;
 	// The result of each media condition the rules were parsed under, and
 	// whether any style has read the viewport's size.
 	mediaResults: Map<string, boolean>;
@@ -6160,6 +6201,8 @@ export class Cascade {
 	// joined by a NUL, which no name has.
 	layerPaths: Map<string, string>;
 	anonymousLayers: number;
+	// The page's @property rules by name, or null if it has none.
+	registrations: Map<string, CSSPropertyRule> | null;
 
 	// The rank of an unlayered rule, which comes after every layer.
 	unlayeredRank: number;
@@ -6257,6 +6300,7 @@ export class Cascade {
 		this.resolvingAppearances = new Set();
 		this.staleAppearances = new Map();
 		this.appearancesBefore = null;
+		this.comparedPageColor = null;
 		this.mediaResults = new Map();
 		this.viewportRead = false;
 		this.noteViewportRead = () => {
@@ -6264,6 +6308,7 @@ export class Cascade {
 		};
 		this.layerPaths = new Map();
 		this.anonymousLayers = 0;
+		this.registrations = null;
 		this.unlayeredRank = 0;
 		this.transitionsExist = false;
 		this.transitionSnapshots = new WeakMap();
@@ -6588,6 +6633,7 @@ export class Cascade {
 			for (const button of batch.buttons) {
 				if (isBlankButton(button) !== blankAppearances.has(button)) {
 					markStale(this, button);
+					this.staleAppearances.set(button, null);
 				}
 			}
 			for (const element of batch.textChanged ?? []) {
@@ -11923,7 +11969,7 @@ function findRemovedSheets(
 	const removed = new Set<CSSStyleSheet>();
 	for (const sheet of parsed) {
 		if (!now.has(sheet)) {
-			if (mayRankOtherRules(sheet)) {
+			if (affectsOtherRules(sheet)) {
 				return null;
 			}
 			removed.add(sheet);
@@ -11932,15 +11978,16 @@ function findRemovedSheets(
 	return removed;
 }
 
-// Whether the container holds a layer or an @import. A style rule's nested
-// rules may declare a layer too.
-function mayRankOtherRules(
+// Whether the container holds a layer, an @import or an @property. A style
+// rule's nested rules may declare a layer too.
+function affectsOtherRules(
 	container: CSSStyleSheet | CSSGroupingRule,
 ): boolean {
 	for (const rule of getChildRules(container)) {
 		if (
 			implementsInterface(rule, CSSLayerBlockRule) ||
 			implementsInterface(rule, CSSLayerStatementRule) ||
+			implementsInterface(rule, CSSPropertyRule) ||
 			implementsInterface(rule, CSSImportRule)
 		) {
 			return true;
@@ -11948,7 +11995,7 @@ function mayRankOtherRules(
 		if (
 			(implementsInterface(rule, CSSStyleRule) ||
 				implementsInterface(rule, CSSGroupingRule)) &&
-			mayRankOtherRules(rule as CSSGroupingRule)
+			affectsOtherRules(rule as CSSGroupingRule)
 		) {
 			return true;
 		}
@@ -12121,16 +12168,20 @@ function appendDocumentSheets(cascade: Cascade): boolean {
 	}
 	const layers = cascade.layerPaths.size;
 	const anonymousLayers = cascade.anonymousLayers;
+	const registrations = cascade.registrations;
+	cascade.registrations = null;
 	const before = cascade.parsedRules.length;
 	for (const sheet of added) {
 		parseDocumentSheet(cascade, sheet);
 	}
 	if (
 		cascade.layerPaths.size !== layers ||
-		cascade.anonymousLayers !== anonymousLayers
+		cascade.anonymousLayers !== anonymousLayers ||
+		cascade.registrations !== null
 	) {
 		return false;
 	}
+	cascade.registrations = registrations;
 	noteSheetsChange(cascade);
 	cascade.documentSheets = sheets;
 	fileFreshDocumentRules(cascade, before);
@@ -12147,6 +12198,8 @@ function readAppendedRules(cascade: Cascade): boolean {
 	const sheets = new Set(cascade.documentSheets!);
 	const layers = cascade.layerPaths.size;
 	const anonymousLayers = cascade.anonymousLayers;
+	const registrations = cascade.registrations;
+	cascade.registrations = null;
 	const before = cascade.parsedRules.length;
 	for (const rule of appended) {
 		const sheet = rule.parentStyleSheet;
@@ -12168,10 +12221,12 @@ function readAppendedRules(cascade: Cascade): boolean {
 	}
 	if (
 		cascade.layerPaths.size !== layers ||
-		cascade.anonymousLayers !== anonymousLayers
+		cascade.anonymousLayers !== anonymousLayers ||
+		cascade.registrations !== null
 	) {
 		return false;
 	}
+	cascade.registrations = registrations;
 	cascade.missedAt = cascade.revision;
 	fileFreshDocumentRules(cascade, before);
 	return true;
@@ -13970,6 +14025,11 @@ function getWidgetKind(element: Element): "devolves" | "keeps" | null {
 	}
 }
 
+function isButton(element: Element): boolean {
+	return getLocalName(element) === "button" ||
+		/^(?:button|reset|submit)$/i.test(getAttributeValue(element, "type") ?? "");
+}
+
 // css-ui-4 §7.2.1. A block holds a shorthand, `all` included, as the
 // longhands it sets.
 const APPEARANCE_DISABLING = new Set([
@@ -14039,6 +14099,109 @@ function getBlockDisabling(block: CSSValues.DeclarationBlock): number {
 
 function isRevert(value: string): boolean {
 	return value === "revert" || value === "revert-layer";
+}
+
+const INTERACTION_PSEUDO_CLASSES = new Set([
+	"active",
+	"focus",
+	"focus-visible",
+	"focus-within",
+	"hover",
+]);
+
+function testsInteraction(rule: ParsedCSSRule): boolean {
+	const complex = getComplex(rule);
+	return complex.compounds.some((_compound, index) =>
+		getCompoundRead(complex, index).tested
+			.some((name) => INTERACTION_PSEUDO_CLASSES.has(name)));
+}
+
+// The buttons whose background was compared with the page's color.
+const comparedButtons = new WeakSet<Element>();
+
+// Whether the page gives a button an edge: a border, or a background other
+// than the page's own. Without one, its label would look like plain text.
+// What a button looks like under the pointer or in focus doesn't count, so
+// its brackets never come and go as it is used.
+function hasEdge(
+	cascade: Cascade,
+	element: Element,
+	rules: readonly CascadedRule[],
+): boolean {
+	const style = createComputedStyle(
+		element,
+		rules.filter((rule) =>
+			rule.origin === "author" && !testsInteraction(rule as ParsedCSSRule)),
+		null,
+	);
+	for (const side of ["top", "right", "bottom", "left"]) {
+		const line = style.computedValue(`border-${side}-style`);
+		if (
+			line !== "" &&
+			line !== "none" &&
+			line !== "hidden" &&
+			CSSValues.parsePixels(style.computedValue(`border-${side}-width`)) !== 0
+		) {
+			return true;
+		}
+	}
+	const image = style.computedValue("background-image");
+	if (image !== "" && image !== "none") {
+		return true;
+	}
+	const color = style.computedValue("background-color");
+	if (CSSValues.isTransparentColor(color)) {
+		return false;
+	}
+	recheckPageColor(cascade);
+	const page = cascade.comparedPageColor = getPageColor(cascade);
+	comparedButtons.add(element);
+	if (CSSValues.isCanvasColor(color) && CSSValues.isCanvasColor(page)) {
+		return false;
+	}
+	const own = CSSValues.parseColor(color);
+	const under = CSSValues.parseColor(page);
+	return own === null ||
+		under === null ||
+		own.color !== under.color ||
+		own.alpha !== under.alpha;
+}
+
+// Returns the page's background color: the root's, or its body's if the root
+// has none (css-backgrounds-3 §2.11.2).
+function getPageColor(cascade: Cascade): string {
+	const {documentElement, body} = cascade.document;
+	for (const element of [documentElement, body] as Array<Element | null>) {
+		if (element !== null) {
+			const color = computedSlotsFor(cascade, element)
+				.baseValue("background-color");
+			if (!CSSValues.isTransparentColor(color)) {
+				return color;
+			}
+		}
+	}
+	return "canvas";
+}
+
+// Restyles the buttons whose background was compared with the page's color if
+// that color has changed.
+function recheckPageColor(cascade: Cascade): void {
+	if (
+		cascade.comparedPageColor === null ||
+		cascade.comparedPageColor === getPageColor(cascade)
+	) {
+		return;
+	}
+	cascade.comparedPageColor = null;
+	const roots: ParentNode[] = [cascade.document, ...cascade.shadowRoots];
+	for (const root of roots) {
+		for (const button of root.querySelectorAll("button, input")) {
+			if (comparedButtons.delete(button)) {
+				cascade.usedAppearances.delete(button);
+				cascade.staleAppearances.set(button, null);
+			}
+		}
+	}
 }
 
 // Whether the page's own declarations set any property that disables native
@@ -14187,7 +14350,8 @@ export function getUsedAppearance(element: Element): UsedAppearance | null {
 		? "primitive"
 		: kind === "devolves" &&
 				!isBlankButton(element) &&
-				disablesNativeAppearance(rules, readInlineBlock(element))
+				disablesNativeAppearance(rules, readInlineBlock(element)) &&
+				(!isButton(element) || hasEdge(cascade, element, rules))
 		? "devolved"
 		: "native";
 	cascade.usedAppearances.set(element, used);
@@ -14273,6 +14437,7 @@ const WIDGET_SELECTOR = "button, input, select, textarea, meter, progress";
 // from the page looks like a paint-only change, but it can move boxes by
 // removing the control's brackets.
 function settleAppearances(cascade: Cascade): void {
+	recheckPageColor(cascade);
 	const before = cascade.appearancesBefore;
 	if (before === null && cascade.staleAppearances.size === 0) {
 		return;
@@ -14711,6 +14876,7 @@ function parseAllStylesheets(cascade: Cascade): void {
 	cascade.lastOrder = 0;
 	cascade.layerPaths = new Map();
 	cascade.anonymousLayers = 0;
+	cascade.registrations = null;
 	takeStyleTrees(document as unknown as DOMDocument);
 
 	// Origin ordering, not source order, keeps the UA sheet beneath every
@@ -14982,6 +15148,29 @@ function parseStyleSheet(
 	}
 }
 
+// css-properties-values-api-1 §2: the syntax and whether it inherits are
+// required, and so is an initial value unless the syntax takes anything.
+function isValidRegistration(rule: CSSPropertyRule): boolean {
+	const {style} = _(rule);
+	const inherits = style.getPropertyValue("inherits");
+	return (inherits === "true" || inherits === "false") &&
+		rule.syntax !== "" &&
+		(rule.initialValue !== null || /^["']\*["']$/.test(rule.syntax));
+}
+
+// Returns the @property rule for a custom property, or null if it has none.
+function getRegistration(
+	slots: Slots<StyleDeclaration>,
+	property: string,
+): CSSPropertyRule | null {
+	if (!property.startsWith("--")) {
+		return null;
+	}
+	const cascade = slots.cascade ?? getTreeCascade(slots.element);
+	const registrations = cascade?.registrations ?? null;
+	return registrations === null ? null : registrations.get(property) ?? null;
+}
+
 // A disabled sheet, or a @media or @supports whose condition fails,
 // contributes nothing. A grouping rule with no branch here still contributes
 // its rules, because an author can see a rule that applies too widely but
@@ -15020,6 +15209,10 @@ function parseRule(
 	} else if (implementsInterface(rule, CSSSupportsRule)) {
 		if (supportsRuleMatches(rule)) {
 			parseStyleSheet(cascade, rule, scope, uaOrigin, context, parent);
+		}
+	} else if (implementsInterface(rule, CSSPropertyRule)) {
+		if (scope === undefined && isValidRegistration(rule)) {
+			(cascade.registrations ??= new Map()).set(rule.name, rule);
 		}
 	} else if (implementsInterface(rule, CSSLayerStatementRule)) {
 		// `@layer a, b;` declares layer order and nothing else.

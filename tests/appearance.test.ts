@@ -223,7 +223,7 @@ test("a border or background the page declares devolves a control, whatever its 
 		`<style>${
 			DISABLING.map((declaration, index) => `#d${index} { ${declaration}; }`).join("")
 		}</style>${
-			DISABLING.map((_, index) => `<button id=d${index}>b</button>`).join("")
+			DISABLING.map((_, index) => `<input id=d${index}>`).join("")
 		}`,
 	);
 	DISABLING.forEach((declaration, index) => {
@@ -281,9 +281,9 @@ test("a revert goes back to the default sheet, and a revert-layer to the layer b
 			#h { border-top-width: 0 !important; border-top-width: revert !important; }
 			#i { border-top-width: revert !important; } #i { border-top-width: 0; }
 		</style>${
-			"abcdefghi".split("").map((id) => `<button id=${id}>b</button>`).join("")
-		}<button id=k style="background: revert">b</button>` +
-			"<button id=l style=\"background: revert; border-radius: 0\">b</button>",
+			"abcdefghi".split("").map((id) => `<input id=${id}>`).join("")
+		}<input id=k style="background: revert">` +
+			"<input id=l style=\"background: revert; border-radius: 0\">",
 	);
 	expect("abcdefghikl".split("").map((id) => `${id} ${used(dom, id)}`))
 		.toEqual([
@@ -385,7 +385,7 @@ test("an element that is no control has no used appearance", async () => {
 test("a control's used appearance follows its class, its style attribute and an appended sheet", async () => {
 	const {dom} = await mount(
 		"<style>.own { background: red; } .bare { appearance: none; }" +
-			" .dark button { border-color: gray; }</style>" +
+			" .dark button { border: 1px solid gray; }</style>" +
 			"<div id=wrap><button id=a>b</button></div>",
 	);
 	const {document} = dom;
@@ -400,7 +400,7 @@ test("a control's used appearance follows its class, its style attribute and an 
 	button.className = "";
 	await nextFrame(dom);
 	expect(used(dom, "a")).toBe("native");
-	button.style.borderRadius = "2px";
+	button.style.border = "1px solid";
 	await nextFrame(dom);
 	expect(used(dom, "a")).toBe("devolved");
 	button.removeAttribute("style");
@@ -469,6 +469,91 @@ test("a button the page gives a border or a background draws without brackets", 
 		"edge",
 		"────",
 	]);
+	await dom.dispose();
+});
+
+test("a button keeps its brackets while it has no border and no background of its own", async () => {
+	const keeps = [
+		"border: none",
+		"background: none",
+		"border: none; background: transparent; padding: 0 1ch",
+		"border: 0 solid red",
+		"border-radius: 4px",
+		"background-color: #332532",
+		"background-color: rgb(51, 37, 50)",
+	];
+	const loses = [
+		"border: 1px solid",
+		"border: none; border-bottom: 1px solid",
+		"background: #246",
+		"background-color: canvas",
+		"background-color: buttonface",
+		"background-color: rgba(51, 37, 50, 0.5)",
+		"background-image: linear-gradient(red, blue)",
+	];
+	for (const root of ["html", "body"]) {
+		const {dom} = await mount(
+			`<style>${root} { background: #332532; }</style>${
+				[...keeps, ...loses].map((style, index) =>
+					`<button id=b${index} style="${style}">b</button>` + `<input type=submit id=i${index} style="${style}">`).join("")
+			}`,
+		);
+		[...keeps, ...loses].forEach((style, index) => {
+			const look = index < keeps.length ? "native" : "devolved";
+			expect([style, used(dom, `b${index}`), used(dom, `i${index}`)])
+				.toEqual([style, look, look]);
+		});
+		await dom.dispose();
+	}
+});
+
+test("a button in Canvas keeps its brackets on a page with no background", async () => {
+	const {dom, lines} = await mount(
+		"<style>button { border: none; background: Canvas; }</style>" +
+			"<button>a</button><button>b</button>",
+	);
+	expect(lines()).toEqual(["[ a ][ b ]"]);
+	await dom.dispose();
+});
+
+test("a button's brackets stay while the pointer or the focus gives it a background", async () => {
+	const {dom, terminal, lines} = await mount(
+		"<style>button { border: none; background: none; }" +
+			" button:hover, button:focus { background: #246; }" +
+			" .row:hover button { border: 1px solid; }</style>" +
+			"<div class=row><button id=a>a</button></div>",
+	);
+	(terminal.stdin as unknown as {emit(e: string, d: Buffer): void}).emit(
+		"data",
+		Buffer.from("\x1b[<35;3;1M"),
+	);
+	await inputDispatched();
+	await nextFrame(dom);
+	expect(dom.document.querySelector("#a:hover")).not.toBe(null);
+	expect(used(dom, "a")).toBe("native");
+	expect(lines().join("")).toContain("[ a ]");
+	dom.document.getElementById("a")!.focus();
+	await nextFrame(dom);
+	expect(used(dom, "a")).toBe("native");
+	await dom.dispose();
+});
+
+test("a button follows a change of the page's background", async () => {
+	const {dom, lines} = await mount(
+		"<style>body { background: #332532; } body.other { background: #000; }" +
+			" button { border: none; background: #332532; }</style>" +
+			"<button>a</button>",
+	);
+	expect(lines()).toEqual(["[ a ]"]);
+	dom.document.body.className = "other";
+	await nextFrame(dom);
+	expect(lines()).toEqual(["a"]);
+	dom.document.body.className = "";
+	await nextFrame(dom);
+	expect(lines()).toEqual(["[ a ]"]);
+	dom.document.documentElement.style.background = "#111";
+	await nextFrame(dom);
+	expect(lines()).toEqual(["a"]);
 	await dom.dispose();
 });
 
@@ -566,7 +651,7 @@ test("a gauge draws nothing of its own under appearance: none", async () => {
 test("a control's look follows a change of class, of style and of sheet from one frame to the next", async () => {
 	const {dom, lines} = await mount(
 		"<style>.own { background-color: #246; } .bare { appearance: none; }" +
-			" .dark button, .dark input, .dark textarea { border-color: gray; }</style>" +
+			" .dark button, .dark input, .dark textarea { background: #222; }</style>" +
 			"<div id=wrap><button id=b>b</button> <input id=s type=submit> after<br>" +
 			"<textarea id=t rows=1 cols=3>t</textarea></div>",
 	);
@@ -591,15 +676,15 @@ test("a control's look follows a change of class, of style and of sheet from one
 	expect(await frame()).toEqual(["b Submit after", ...native.slice(1)]);
 	document.getElementById("wrap")!.className = "";
 	expect(await frame()).toEqual(native);
-	document.getElementById("b")!.style.borderRadius = "1ch";
+	document.getElementById("b")!.style.background = "#222";
 	expect(await frame()).toEqual(["b [ Submit ] after", ...native.slice(1)]);
 	document.getElementById("b")!.removeAttribute("style");
 	expect(await frame()).toEqual(native);
 	const sheet = document.createElement("style");
-	sheet.textContent = "input, textarea { background: none; }";
+	sheet.textContent = "input, textarea { background: #222; }";
 	document.head.append(sheet);
 	expect(await frame()).toEqual(["[ b ] Submit after", ...native.slice(1)]);
-	sheet.textContent = "button { border: 0; }";
+	sheet.textContent = "button { background: #222; }";
 	expect(await frame()).toEqual(["b [ Submit ] after", ...native.slice(1)]);
 	sheet.remove();
 	expect(await frame()).toEqual(native);
@@ -614,7 +699,7 @@ test("a control in a shadow tree devolves by that tree's rules, and a slotted on
 	const shadow = dom.document.getElementById("host")!
 		.attachShadow({mode: "open"});
 	shadow.innerHTML =
-		"<style>.inner { border: 0; } ::slotted(.x) { background: red; }</style>" +
+		"<style>.inner { background: #222; } ::slotted(.x) { background: red; }</style>" +
 		"<button class=inner>inner</button> <button class=own>kept</button> <slot></slot>";
 	await nextFrame(dom);
 	expect(lines()).toEqual(["inner [ kept ] slotted"]);
@@ -624,7 +709,7 @@ test("a control in a shadow tree devolves by that tree's rules, and a slotted on
 test("a control in a frame's document devolves by that document's rules", async () => {
 	const {dom, lines} = await mount(
 		"<style>button { background: #246; }</style>" +
-			"<iframe srcdoc=\"<style>.own { border: 0 }</style><button>in</button> <button class=own>own</button>\"" +
+			"<iframe srcdoc=\"<style>.own { background: #222 }</style><button>in</button> <button class=own>own</button>\"" +
 			" style=\"display: block; border: 0; width: 20ch; height: 1px\"></iframe>" +
 			"<button>out</button>",
 	);
@@ -722,7 +807,7 @@ test("a rule inserted into the user-agent sheet may name them too", async () => 
 	await dom.dispose();
 });
 
-test("a button styled only while hovered loses its brackets while hovered", async () => {
+test("a button styled only while hovered keeps its brackets while hovered", async () => {
 	const {dom, terminal, lines} = await mount(
 		"<style>button:hover { background-color: #246; }</style><button>go</button>",
 	);
@@ -736,7 +821,8 @@ test("a button styled only while hovered loses its brackets while hovered", asyn
 		await nextFrame(dom);
 	};
 	await move(3);
-	expect(lines()).toEqual(["go"]);
+	expect(dom.document.querySelector("button:hover")).not.toBe(null);
+	expect(lines()).toEqual(["[ go ]"]);
 	await move(20);
 	expect(lines()).toEqual(["[ go ]"]);
 	await dom.dispose();
@@ -789,7 +875,7 @@ test("a styled button with nothing in it keeps its brackets, with its aria-label
 		"[ Search the site ]",
 		"[ Label ]",
 		"[ ]",
-		"Text",
+		"[ Text ]",
 	]);
 	const used = (id: string) =>
 		getUsedAppearance(dom.document.getElementById(id)!);
@@ -798,7 +884,7 @@ test("a styled button with nothing in it keeps its brackets, with its aria-label
 		"native",
 		"native",
 		"native",
-		"devolved",
+		"native",
 	]);
 	await dom.dispose();
 });
@@ -839,7 +925,7 @@ test("a styled button that gains or loses its content changes its look as one bu
 	expect(lines()).toEqual(["[ Go ]"]);
 	text.data = "x";
 	await nextFrame(dom);
-	expect(lines()).toEqual(["x"]);
+	expect(lines()).toEqual(["[ x ]"]);
 	await dom.dispose();
 });
 
